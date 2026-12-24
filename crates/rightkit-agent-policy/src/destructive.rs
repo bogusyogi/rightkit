@@ -32,17 +32,55 @@ const INTERPRETERS: &[&str] = &[
     "powershell",
 ];
 
+/// Programs whose script files are shell code, read as such by `exec_reason`.
+const SHELLS: &[&str] = &[
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "ksh",
+    "mksh",
+    "ash",
+    "fish",
+    "csh",
+    "tcsh",
+    "pwsh",
+    "powershell",
+];
+
+/// Whether a file run by its own path is a shell script: its `#!` line names a shell, or it has
+/// none (a shell then runs it itself).
+fn is_shell_file(head: &[u8]) -> bool {
+    let head = head.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(head);
+    let Some(line) = head.strip_prefix(b"#!") else {
+        return true;
+    };
+    let line = String::from_utf8_lossy(line.split(|b| *b == b'\n').next().unwrap_or(line));
+    let mut words = line
+        .split_whitespace()
+        .map(|word| word.rsplit('/').next().unwrap_or(word));
+    let mut program = words.next().unwrap_or("");
+    if matches!(program, "env" | "busybox") {
+        program = words
+            .find(|word| !word.starts_with('-') && !word.contains('='))
+            .unwrap_or("");
+    }
+    SHELLS.contains(&program)
+}
+
 /// The most bytes of a script file `exec_reason` inspects.
 const EXEC_FILE_CAP: usize = 1_048_576;
 
 /// The exec-boundary check (decision D6): inspect what is about to be launched, not only the command text.
 /// A host calls this immediately before each exec it is about to perform, with the resolved argv. It checks the
-/// argv as a command line, then the script file an interpreter will run (or the program file itself) with
-/// `catastrophic_reason`, so a file written earlier (through `split`, `awk`, ...) is judged when it runs.
+/// argv as a command line, then the script file a shell will run (or the program file itself, if it is a
+/// shell script) with `catastrophic_reason`, so a file written earlier (through `split`, `awk`, ...) is
+/// judged when it runs. Code of other languages (Python, Node, Ruby, Perl, awk) is not shell text and is
+/// not inspected.
 ///
 /// No check is possible for a file that does not exist yet. The caller must call this right before the exec,
 /// because the file can change afterwards. An unreadable file returns `None` (the exec fails by itself).
-/// Binary files are not inspected; a text file over 1 MiB is refused as too large to inspect.
+/// Binary files are not inspected; a shell script over 1 MiB is refused as too large to inspect.
 pub fn exec_reason(program: &str, args: &[String], cwd: &std::path::Path) -> Option<&'static str> {
     use std::io::Read;
 
@@ -89,6 +127,11 @@ pub fn exec_reason(program: &str, args: &[String], cwd: &std::path::Path) -> Opt
         return Some("a program on another computer cannot be inspected before it runs");
     }
 
+    let interpreted = INTERPRETERS.contains(&name);
+    if interpreted && !SHELLS.contains(&name) {
+        return None;
+    }
+
     let path: std::path::PathBuf = if candidate.contains('/') || candidate.contains('\\') {
         cwd.join(&candidate)
     } else {
@@ -114,6 +157,9 @@ pub fn exec_reason(program: &str, args: &[String], cwd: &std::path::Path) -> Opt
         || head.starts_with(&[0xfe, 0xed, 0xfa, 0xcf])
         || head.starts_with(b"MZ")
     {
+        return None;
+    }
+    if !interpreted && !is_shell_file(head) {
         return None;
     }
     if bytes.len() > EXEC_FILE_CAP {

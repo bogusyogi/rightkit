@@ -49,6 +49,18 @@ impl PolicyRequest {
         self.attributes.extend(attrs);
         self
     }
+
+    /// Another way to write the request's `path` (absolute, or relative to the workspace). Only a
+    /// Deny rule's `path` and `file` conditions look at it.
+    pub fn with_path_spelling(self, spelling: impl Into<String>) -> Self {
+        self.with_attribute(PATH_SPELLING, spelling)
+    }
+}
+
+const PATH_SPELLING: &str = "path.spelling";
+
+fn is_path_attribute(key: &str) -> bool {
+    matches!(key, "path" | "file")
 }
 
 /// Operator for matching attributes in conditions.
@@ -159,6 +171,42 @@ impl PolicyRule {
         }
 
         self.conditions.iter().all(|c| c.matches(&req.attributes))
+            || (self.effect == PermissionDecision::Deny && self.matches_respelled_path(req))
+    }
+
+    /// A deny on a path holds however the path is written: `.`/`..`/`//`/`\`, any letter case, and
+    /// the request's other spellings. Only widens what [`Self::matches`] already found.
+    fn matches_respelled_path(&self, req: &PolicyRequest) -> bool {
+        self.conditions.iter().all(|condition| {
+            if !is_path_attribute(&condition.attribute) {
+                return condition.matches(&req.attributes);
+            }
+            let has_path = req
+                .attributes
+                .iter()
+                .any(|attribute| attribute.key == condition.attribute);
+            let spellings: Vec<Attribute> = req
+                .attributes
+                .iter()
+                .filter(|attribute| {
+                    has_path
+                        && (attribute.key == condition.attribute || attribute.key == PATH_SPELLING)
+                })
+                .flat_map(|attribute| {
+                    [
+                        attribute.value.clone(),
+                        crate::deny_globs::collapse_dots(&attribute.value),
+                    ]
+                })
+                .map(|value| Attribute::new(condition.attribute.clone(), value.to_lowercase()))
+                .collect();
+            Condition::new(
+                condition.attribute.clone(),
+                condition.op,
+                condition.value.to_lowercase(),
+            )
+            .matches(&spellings)
+        })
     }
 }
 
@@ -655,6 +703,32 @@ mod gated_tests {
     use super::*;
     use crate::decision_log::DecisionLog;
     use crate::workspace_trust_gate::{TrustGateState, WorkspaceTrustGate};
+
+    #[test]
+    fn a_path_deny_holds_for_every_spelling_and_an_allow_for_none_new() {
+        let rule = |effect, op, value: &str| {
+            PolicyRule::new("r", effect, "read_file")
+                .with_condition(Condition::new("path", op, value))
+        };
+        let read = |path: &str| PolicyRequest::new("read_file").with_attribute("path", path);
+        let deny = rule(PermissionDecision::Deny, CondOp::StartsWith, "secrets/");
+        let allow = rule(PermissionDecision::Allow, CondOp::StartsWith, "secrets/");
+        for path in [
+            "./secrets/x",
+            "Secrets/x",
+            "src/../secrets//x",
+            "secrets\\x",
+        ] {
+            assert!(deny.matches(&read(path)), "{path}");
+            assert!(!allow.matches(&read(path)), "{path}");
+        }
+        let absolute = read("/ws/secrets/x").with_path_spelling("secrets/x");
+        assert!(deny.matches(&absolute));
+        assert!(!allow.matches(&absolute));
+        assert!(!deny.matches(&read("public/x")));
+        // A spelling alone is not a path.
+        assert!(!deny.matches(&PolicyRequest::new("read_file").with_path_spelling("secrets/x")));
+    }
 
     #[test]
     fn unknown_workspace_blocks_before_rules_are_consulted() {

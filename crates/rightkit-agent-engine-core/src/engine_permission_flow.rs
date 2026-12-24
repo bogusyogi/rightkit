@@ -58,7 +58,8 @@ impl SessionEngine {
         // ABAC + engine evaluation: hard denials remain the backstop, but ABAC
         // is consulted before the `RuleStore` seam (FM-026).
         let declares = |key: &str| self.declares_argument(&call.name, key);
-        let arguments = RuleArguments::of(call);
+        let mut arguments = RuleArguments::of(call);
+        arguments.respell(&self.workspace_root);
         // Build an engine that knows about the attached PDP so `evaluate_with_request`
         // can surface `abac:<rule-id>` when the PDP matches. When no PDP is
         // attached, this degrades to the baseline `evaluate` path.
@@ -356,10 +357,11 @@ fn policy_requests(
         .pairs()
         .into_iter()
         .map(|(command, path)| {
-            (
-                path.map(str::to_string),
-                build_policy_request(call, mode, trust, (command, path), declares),
-            )
+            let mut request = build_policy_request(call, mode, trust, (command, path), declares);
+            for spelling in path.into_iter().flat_map(|path| values.spellings_of(path)) {
+                request = request.with_path_spelling(spelling);
+            }
+            (path.map(str::to_string), request)
         })
         .collect()
 }

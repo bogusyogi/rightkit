@@ -187,14 +187,21 @@ impl Rule {
                 // OR canonical form; allow/ask only on the canonical form.
                 let canon = crate::deny_globs::collapse_dots(value);
                 let pat = arg_pattern.replace('\\', "/");
-                let canon_hit = wildcard_match(&pat, &canon);
-                return if self.effect == PermissionDecision::Deny {
-                    canon_hit
-                        || wildcard_match(&pat, value)
-                        || wildcard_match(&pat, &value.replace('\\', "/"))
-                } else {
-                    canon_hit
-                };
+                if self.effect != PermissionDecision::Deny {
+                    return wildcard_match(&pat, &canon);
+                }
+                // A deny ignores letter case: the disk may, and then it is the same file.
+                let pat = pat.to_lowercase();
+                let pat = pat.strip_prefix("./").unwrap_or(&pat);
+                // `**/x` also names `x` at the top.
+                let top = pat.strip_prefix("**/");
+                return [value.to_string(), value.replace('\\', "/"), canon]
+                    .iter()
+                    .map(|spelling| spelling.to_lowercase())
+                    .any(|spelling| {
+                        wildcard_match(pat, &spelling)
+                            || top.is_some_and(|top| wildcard_match(top, &spelling))
+                    });
             }
             return self.arg_matches(arg_pattern, value);
         }

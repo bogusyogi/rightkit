@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.2.6
+- **Security:** a Deny rule on a file was missed when the agent wrote the path in another letter case, and `**/.env*` missed `.env.local` in the top folder. A file Deny rule, and an ABAC Deny on `path` or `file`, now ignore case and `.`, `..`, `//`, `\`; new `PolicyRequest::with_path_spelling`. Allow rules match as before. Not compiled.
+- **Security:** `.env.local`, `.env.*.local`, `.env.development`, `.env.staging`, `.env.production` and `.env.test` could be read and written without a question. They are now denied like `.env`. Not compiled.
+- Ordinary Node, Python, Ruby and Perl programs were refused in every mode when their code looked like a shell command (`shutdown();`) or was over 1 MiB. `exec_reason` now reads only shell scripts. Not compiled.
 - Additive, moved from a host, not compiled: `assert_runtime_deny_in_effect`. (bogusyogi/coderight#567)
 - Security: new `names_other_computer(path)` tells a path like `\\server\share` (any mix of slashes, long and device forms) by its text. `exec_reason` on Windows refuses a script or program on another computer instead of opening it from outside the sandbox (bogusyogi/coderight#567).
 - Compatible number kept on purpose: AutoSafe asks before it reads a credential path. This is a security fix that existing hosts should get without a change of requirement.

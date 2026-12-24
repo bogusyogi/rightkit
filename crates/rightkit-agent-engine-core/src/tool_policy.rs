@@ -248,6 +248,9 @@ pub(crate) struct RuleArguments {
 pub(crate) struct RuleValues {
     commands: Vec<String>,
     paths: Vec<String>,
+    /// `(path, other spelling)`: rules that refuse or ask see these. They are never a path of
+    /// their own, so the protected-file globs do not judge the folders above the workspace.
+    respelled: Vec<(String, String)>,
 }
 
 /// Arguments that name a command or a path in most tools. They are searched for a deny in a call
@@ -331,12 +334,111 @@ impl RuleValues {
             .iter()
             .map(|command| target().with_command(command))
             .chain(self.paths.iter().map(|path| target().with_path(path)))
+            .chain(
+                self.respelled
+                    .iter()
+                    .map(|(_, spelling)| target().with_path(spelling)),
+            )
             .collect();
         if targets.is_empty() {
             targets.push(target());
         }
         targets
     }
+
+    /// The other spellings of `path`.
+    pub(crate) fn spellings_of<'a>(&'a self, path: &'a str) -> impl Iterator<Item = &'a str> {
+        self.respelled
+            .iter()
+            .filter(move |(original, _)| original == path)
+            .map(|(_, spelling)| spelling.as_str())
+    }
+}
+
+/// `path` with forward slashes and without the Windows long-path prefix.
+fn slashed(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    match path.strip_prefix("//?/") {
+        Some(rest) => match rest.strip_prefix("UNC/") {
+            Some(share) => format!("//{share}"),
+            None => rest.to_string(),
+        },
+        None => path,
+    }
+}
+
+fn has_drive(path: &str) -> bool {
+    path.as_bytes().get(1) == Some(&b':')
+}
+
+/// An absolute path without `.`, `..` and doubled slashes, by its text.
+fn collapsed(path: &str) -> String {
+    let lead = if path.starts_with("//") {
+        "//"
+    } else if path.starts_with('/') {
+        "/"
+    } else {
+        ""
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if !(parts.len() == 1 && has_drive(parts[0])) {
+                    parts.pop();
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    format!("{lead}{}", parts.join("/"))
+}
+
+/// `full` below `root`. Letter case is ignored, which can only add a spelling for a deny.
+fn below<'a>(full: &'a str, root: &str) -> Option<&'a str> {
+    let head = full.get(..root.len())?;
+    let rest = full[root.len()..].strip_prefix('/')?;
+    head.eq_ignore_ascii_case(root).then_some(rest)
+}
+
+/// The other ways to write `path`: absolute, relative to the workspace, and, where a link inside
+/// the workspace leads elsewhere in it, the place it leads to. Nothing outside the workspace is
+/// looked up.
+fn respellings(root: &std::path::Path, path: &str) -> Vec<String> {
+    let configured = collapsed(&slashed(&root.to_string_lossy()));
+    let real = std::fs::canonicalize(root)
+        .ok()
+        .map(|real| collapsed(&slashed(&real.to_string_lossy())));
+    let text = slashed(path);
+    let full = if has_drive(&text) || text.starts_with("//") {
+        collapsed(&text)
+    } else if text.starts_with('/') && has_drive(&configured) {
+        collapsed(&format!("{}{text}", &configured[..2]))
+    } else if text.starts_with('/') {
+        collapsed(&text)
+    } else {
+        collapsed(&format!("{configured}/{text}"))
+    };
+    let roots: Vec<&str> = std::iter::once(configured.as_str())
+        .chain(real.as_deref())
+        .collect();
+    let mut out = vec![full.clone()];
+    if let Some(relative) = roots.iter().find_map(|root| below(&full, root)) {
+        let mut relatives = vec![relative.to_string()];
+        if let (Some(real), Ok(led_to)) = (&real, rightkit_fs::contain_lenient(root, relative)) {
+            let led_to = collapsed(&slashed(&led_to.to_string_lossy()));
+            relatives.extend(below(&led_to, real).map(String::from));
+        }
+        for relative in relatives {
+            out.extend(roots.iter().map(|root| format!("{root}/{relative}")));
+            out.push(relative);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out.retain(|spelling| spelling != path);
+    out
 }
 
 /// Whether an argument that usually names a command or a path names something else than the
@@ -370,6 +472,7 @@ impl RuleArguments {
         let read = RuleValues {
             commands: stated.commands,
             paths: stated.paths,
+            respelled: Vec::new(),
         };
         let mut every = read.clone();
         for path in &read.paths {
@@ -381,6 +484,19 @@ impl RuleArguments {
             stated: true,
             read,
             every,
+        }
+    }
+
+    /// Let a deny written for the absolute or the workspace-relative path find the call. `read`
+    /// stays as written: an allow covers no more than before.
+    pub(crate) fn respell(&mut self, workspace_root: &std::path::Path) {
+        for path in &self.every.paths {
+            let spellings = respellings(workspace_root, path.trim());
+            self.every.respelled.extend(
+                spellings
+                    .into_iter()
+                    .map(|spelling| (path.clone(), spelling)),
+            );
         }
     }
 
@@ -674,6 +790,54 @@ mod command_argument_tests {
             Some(PermissionDecision::Deny)
         );
         assert_eq!(decide(deny(), &script("agent")), None);
+    }
+
+    #[test]
+    fn a_path_deny_holds_for_the_absolute_and_the_relative_spelling() {
+        let root = std::env::temp_dir().join(format!("rk-deny-spelling-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("secrets")).expect("workspace");
+        std::fs::write(root.join("secrets/key"), "x").expect("key");
+        let decide = |rule: Rule, path: &str| {
+            let mut rules = RuleStore::new();
+            rules.add(rule);
+            let call = call("read_file", json!({ "path": path }));
+            let mut arguments = RuleArguments::of(&call);
+            arguments.respell(&root);
+            effective_rule_match_for_call(&rules, &call, &arguments).map(|rule| rule.effect)
+        };
+        let absolute = root.join("secrets/key").to_string_lossy().into_owned();
+        let pattern = format!("read_file({})", root.join("secrets/*").to_string_lossy());
+        for (pattern, path) in [
+            ("read_file(secrets/*)", absolute.as_str()),
+            ("read_file(secrets/*)", "secrets/key"),
+            (pattern.as_str(), "secrets/key"),
+            (pattern.as_str(), "./src/../secrets//key"),
+        ] {
+            assert_eq!(
+                decide(rule(pattern, PermissionDecision::Deny), path),
+                Some(PermissionDecision::Deny),
+                "{pattern} {path}"
+            );
+        }
+        for (pattern, path) in [
+            ("read_file(secrets/*)", absolute.as_str()),
+            (pattern.as_str(), "secrets/key"),
+        ] {
+            assert_eq!(
+                decide(rule(pattern, PermissionDecision::Allow), path),
+                None,
+                "{pattern} {path}"
+            );
+        }
+        let deny = rule("read_file(secrets/*)", PermissionDecision::Deny);
+        assert_eq!(decide(deny, "public/key"), None);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("secrets"), root.join("public")).expect("link");
+            let deny = rule("read_file(secrets/*)", PermissionDecision::Deny);
+            assert_eq!(decide(deny, "public/key"), Some(PermissionDecision::Deny));
+        }
+        std::fs::remove_dir_all(&root).expect("clean up");
     }
 
     #[test]

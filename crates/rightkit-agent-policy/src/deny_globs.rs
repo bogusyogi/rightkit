@@ -77,6 +77,12 @@ pub const DEFAULT_READ_DENY: &[&str] = &[
     "**/.ssh/**",
     "**/AppData/**",
     "**/.env",
+    "**/.env.local",
+    "**/.env.*.local",
+    "**/.env.development",
+    "**/.env.staging",
+    "**/.env.production",
+    "**/.env.test",
     "**/*secret*",
     "**/*credential*",
     // Cloud provider credentials
@@ -109,6 +115,12 @@ pub const DEFAULT_WRITE_DENY: &[&str] = &[
     ".git/**",
     "**/.git/**",
     "**/.env",
+    "**/.env.local",
+    "**/.env.*.local",
+    "**/.env.development",
+    "**/.env.staging",
+    "**/.env.production",
+    "**/.env.test",
     "**/node_modules/**",
     "**/target/**",
     // Shell init / persistence vectors
@@ -152,10 +164,21 @@ pub fn shell_withholds_read_in(rel: &std::path::Path, is_dir: bool, state_dir_na
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n.eq_ignore_ascii_case(state_dir_name));
     }
-    name.eq_ignore_ascii_case(".env")
-        || name.eq_ignore_ascii_case("daemon.port")
-        || name.eq_ignore_ascii_case("daemon.lock")
-        || name.to_ascii_lowercase().ends_with(".pem")
+    let name = name.to_ascii_lowercase();
+    is_env_file(&name) || name == "daemon.port" || name == "daemon.lock" || name.ends_with(".pem")
+}
+
+/// The `.env` names of the deny lists; `.env.example` and the like stay readable.
+fn is_env_file(name: &str) -> bool {
+    matches!(
+        name,
+        ".env"
+            | ".env.local"
+            | ".env.development"
+            | ".env.staging"
+            | ".env.production"
+            | ".env.test"
+    ) || (name.starts_with(".env.") && name.ends_with(".local"))
 }
 
 /// Error type for deny-glob construction.
@@ -482,6 +505,26 @@ mod tests {
         let dgs = DenyGlobSet::new();
         assert!(dgs.is_read_denied(".env"));
         assert!(dgs.is_read_denied("config/.env"));
+    }
+
+    #[test]
+    fn env_files_with_a_suffix_are_protected_and_templates_are_not() {
+        let dgs = DenyGlobSet::new();
+        for (path, denied) in [
+            (".env.local", true),
+            ("web/.env.production", true),
+            (".env.development.local", true),
+            (".env.staging", true),
+            (".ENV.Test", true),
+            (".env.example", false),
+            (".env.sample", false),
+            (".env.template", false),
+        ] {
+            assert_eq!(dgs.is_read_denied(path), denied, "read {path}");
+            assert_eq!(dgs.is_write_denied(path), denied, "write {path}");
+            let shell = shell_withholds_read(std::path::Path::new(path), false);
+            assert_eq!(shell, denied, "shell {path}");
+        }
     }
 
     #[test]

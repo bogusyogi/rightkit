@@ -674,6 +674,34 @@ mod tests {
     }
 
     #[test]
+    fn a_file_deny_ignores_letter_case_and_covers_the_top_folder() {
+        for (pattern, path, denied) in [
+            ("read_file(secrets/*)", "Secrets/key", true),
+            ("read_file(Secrets/*)", "secrets/KEY", true),
+            ("read_file(./secrets/*)", "secrets/key", true),
+            ("read_file(**/.env*)", ".env.local", true),
+            ("read_file(**/.env*)", ".ENV", true),
+            ("read_file(**/.env*)", "app/.env", true),
+            ("read_file(**/.env*)", "src/env.rs", false),
+            ("read_file(secrets/*)", "public/key", false),
+        ] {
+            let rule = Rule::new(pattern, PermissionDecision::Deny, RuleSource::User);
+            let target = ToolRuleTarget::new("read_file").with_path(path);
+            assert_eq!(rule.matches_target(&target), denied, "{pattern} {path}");
+        }
+        // An allow matches no more than before.
+        for (pattern, path) in [
+            ("read_file(secrets/*)", "Secrets/key"),
+            ("read_file(**/.env*)", ".env.local"),
+            ("read_file(./src/*)", "src/a.rs"),
+        ] {
+            let rule = Rule::new(pattern, PermissionDecision::Allow, RuleSource::User);
+            let target = ToolRuleTarget::new("read_file").with_path(path);
+            assert!(!rule.matches_target(&target), "{pattern} {path}");
+        }
+    }
+
+    #[test]
     fn allow_rule_matches_only_the_canonical_path() {
         let mut store = RuleStore::new();
         store.add(Rule::new(
