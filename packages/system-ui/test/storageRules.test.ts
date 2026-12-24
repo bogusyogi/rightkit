@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vitest";
 import { updateControl } from "../src/appsScreen.js";
+import { sizeTotal } from "../src/cleanupScreen.js";
 import { folderNotes, listedModified, openRowMenu, rowButtonHandlers, shareText, usedFraction } from "../src/storageScreen.js";
+import { upTo } from "../src/views/storageEstimate.js";
 
 const folder = { needs_access: false, incomplete: false, limited: false };
 
@@ -49,4 +51,21 @@ it("shows a running or finished job before what the update check found", () => {
   expect(updateControl(update, { path: "a", state: "running", message: "m" } as never)?.show).toBe("running");
   expect(updateControl(update, undefined)?.show).toBe("available");
   expect(updateControl(undefined, undefined)).toBeNull();
+});
+
+it("asks to trash several items as their sum, a floor only where one was not read in full", () => {
+  const words = { storage: { upToLabel: "up to " } };
+  const confirmed = (items: { bytes: number; partial?: boolean; upper_bound?: boolean }[]) => {
+    const size = sizeTotal(items as never);
+    return { size, text: upTo(words, size.bytes, size.bound === "lower") };
+  };
+  const whole = confirmed([{ bytes: 1 }, { bytes: 2 }]);
+  expect(whole.size).toEqual({ bytes: 3, bound: null });
+  expect(whole.text).toMatch(/^up to /);
+  const partly = confirmed([{ bytes: 1, upper_bound: true }, { bytes: 2, partial: true }]);
+  expect(partly.size).toEqual({ bytes: 3, bound: "lower" });
+  expect(partly.text).toMatch(/^≥ /);
+  const shared = confirmed([{ bytes: 1, upper_bound: true }, { bytes: 2 }]);
+  expect(shared.size).toEqual({ bytes: 3, bound: "upper" });
+  expect(shared.text).toBe(whole.text);
 });

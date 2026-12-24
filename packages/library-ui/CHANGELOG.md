@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0 (unpublished)
+- Fix: `useHistoryStats` returned a new object on every render; it now returns the same one until a reading or the known term count changes. Not compiled.
 - `./queue`: `videoQualityOptions`, `accountState`, `speechRuntimeState`, `failedOf`, `fileBadgeCode`, `ingestDoctorChecks`, `INGEST_UPDATE_COMMANDS`, `INGEST_REQUEST_COMMAND`, `useDropOverlayVisible`; `usePasteBarController` returns `submitOrPick` and `onDraftKeyDown`; `useTranscriptDetailController` returns `seek`, `handleOpenTarget` and `handleRevealTarget`. Main entry: `findKeyDown`, `findPosition`. Rules moved from a host app; additive. Written, not compiled.
 - `appFilterOption`, `deliveryExportRow`, and an optional known term count on `useHistoryStats`. Rules moved from a host app; additive. Not compiled.
 - `./queue`: `openJobSignIn`, `entitledAction`, `truncatedAtMinutes`, `historyEmptyReason`, `loadedRowsNotice` and `HISTORY_PAGE_SIZE`. Rules moved from a host app; additive. Written, not compiled.

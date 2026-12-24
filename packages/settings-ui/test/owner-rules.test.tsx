@@ -3,8 +3,9 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { notSavedText } from "../src/host-settings.js";
 import { useOwnerPinEntry } from "../src/owner-pin-logic.js";
+import { useProtectedPinAsk, type ProtectedAsk } from "../src/pin-rows-logic.js";
 import { decisionPin, useRemoteApprovals, type RemoteApproval, type RemoteApprovalsClient } from "../src/remote-approvals-logic.js";
-import { useCapDraft } from "../src/secure-box-logic.js";
+import { useCapDraft, useSecureBox } from "../src/secure-box-logic.js";
 
 afterEach(cleanup);
 
@@ -93,4 +94,67 @@ it("saves a cap only once it differs from the saved one", () => {
   expect(result.current.canSave).toBe(false);
   act(() => result.current.setDraft("6"));
   expect(result.current.canSave).toBe(true);
+});
+
+it("forgets an approval's PIN once a decision is sent, before the host answers", async () => {
+  const first = { id: "1", kind: "session", scope: "terminal" } as RemoteApproval;
+  const second = { id: "2", kind: "session", scope: "terminal" } as RemoteApproval;
+  const decide = vi.fn(() => new Promise<void>(() => undefined));
+  const items = [first, second];
+  const client: RemoteApprovalsClient = {
+    pending: async () => ({ items }),
+    decide,
+    decideUnlock: async () => undefined,
+    pinStatus: async () => ({ set: true }),
+    poll: () => () => undefined,
+  };
+  const { result } = renderHook(() => useRemoteApprovals(client, { shapeError: "bad", noPinSetError: "set one" }));
+  await waitFor(() => expect(result.current.items).toHaveLength(2));
+  act(() => { result.current.setPin("1", "1234"); result.current.setPin("2", "5678"); });
+  act(() => result.current.approve(first));
+  expect(decide).toHaveBeenCalledWith(first, true, "1234");
+  expect(result.current.pins).toEqual({ "1": "", "2": "5678" });
+  act(() => result.current.decide(second, false));
+  expect(result.current.pins).toEqual({ "1": "", "2": "" });
+});
+
+it("clears the typed PIN and leaves PIN setting before the card is closed", async () => {
+  const { result } = renderHook(() => useOwnerPinEntry(async () => true));
+  await act(async () => undefined);
+  act(() => { result.current.setSettingPin(true); result.current.setPin("1234"); });
+  const close = vi.fn();
+  act(() => result.current.cancel(close));
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(result.current.pin).toBe("");
+  expect(result.current.settingPin).toBe(false);
+});
+
+it("keeps no PIN from a closed card, nor from one ask to the next", async () => {
+  let show!: (ask: ProtectedAsk | null) => void;
+  const send = vi.fn(async () => undefined);
+  const subscribe = (next: typeof show) => { show = next; return () => undefined; };
+  const { result } = renderHook(() => useProtectedPinAsk({ subscribe, submit: send, errorText: String }));
+  const ask: ProtectedAsk = { key: "k", value: true, problem: null };
+  act(() => show(ask));
+  act(() => result.current.setPin("1234"));
+  act(() => result.current.close());
+  expect(result.current.ask).toBeNull();
+  expect(result.current.pin).toBe("");
+  act(() => show(ask));
+  act(() => result.current.setPin("1234"));
+  act(() => show({ ...ask, key: "other" }));
+  expect(result.current.pin).toBe("");
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("keeps no PIN from a cancelled secure box form", () => {
+  const keys = { tools: "t", logins: "l", payments: "p", managers: "m", autoCap: "a", monthCap: "c", spot: "s" };
+  const client = { list: async () => ({ items: [] }) } as never;
+  const labels = {} as never;
+  const { result } = renderHook(() => useSecureBox({ s: {}, keys, client, errorText: String, labels }));
+  act(() => result.current.open("login"));
+  act(() => result.current.setPin("1234"));
+  act(() => result.current.reset());
+  expect(result.current.mode).toBeNull();
+  expect(result.current.pin).toBe("");
 });
