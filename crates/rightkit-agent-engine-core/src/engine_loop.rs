@@ -336,6 +336,7 @@ impl SessionEngine {
         // for again in a later turn is not taken for the loop of an earlier one, and a resumed
         // process (which starts with fresh counters) behaves exactly as the live one did.
         // Otherwise the counts of the engine's lifetime carry over from turn to turn.
+        self.stopped_hooks.clear();
         if crate::host_options::reset_loop_counters_per_turn() {
             self.stall_guardrail.reset();
             self.idempotency_axis.reset();
@@ -2370,12 +2371,7 @@ impl SessionEngine {
                     &mut turn_results,
                 );
                 self.account_stopped_reply(sid, &response, &stream_persistence, metadata);
-                self.settle_stopped_reply_edits(
-                    &response.tool_calls,
-                    &turn_results,
-                    iteration,
-                    sid,
-                );
+                self.settle_stopped_reply(&response.tool_calls, &turn_results, iteration, sid);
                 return Err(EngineError::Interrupted);
             }
             // A steer or cancel that arrives while earlier calls ran is read before the next
@@ -2431,6 +2427,7 @@ impl SessionEngine {
                                     ),
                                     &mut turn_results,
                                 );
+                                self.note_skipped_post_tool_hooks(&call.name);
                             }
                             self.record_undispatched_streaming_calls(
                                 sid,
@@ -2444,7 +2441,7 @@ impl SessionEngine {
                                 &stream_persistence,
                                 metadata,
                             );
-                            self.settle_stopped_reply_edits(
+                            self.settle_stopped_reply(
                                 &response.tool_calls,
                                 &turn_results,
                                 iteration,
@@ -2481,6 +2478,7 @@ impl SessionEngine {
                                 ),
                                 &mut turn_results,
                             );
+                            self.note_skipped_post_tool_hooks(&call.name);
                         }
                         self.record_undispatched_streaming_calls(
                             sid,
@@ -2489,7 +2487,7 @@ impl SessionEngine {
                             &mut turn_results,
                         );
                         self.account_stopped_reply(sid, &response, &stream_persistence, metadata);
-                        self.settle_stopped_reply_edits(
+                        self.settle_stopped_reply(
                             &response.tool_calls,
                             &turn_results,
                             iteration,

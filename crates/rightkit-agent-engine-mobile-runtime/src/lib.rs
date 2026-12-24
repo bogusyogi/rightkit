@@ -1937,10 +1937,7 @@ mod tests {
         assert!(!runtime.resolve_approval("no-such-call", true));
     }
 
-    /// `submit` blocks one OS thread for the whole call; this calls
-    /// `drain_events`/`resolve_approval`/`cursor` from another thread while it runs, so that
-    /// two threads use the same runtime at once.
-    #[test]
+    #[tokio::test]
     async fn a_repeated_stop_writes_one_audit_entry() {
         let dir = tempfile::tempdir().unwrap();
         let runtime = MobileRuntime::new(config(dir.path().to_path_buf())).unwrap();
@@ -1964,6 +1961,9 @@ mod tests {
         assert_eq!(stops, 1);
     }
 
+    /// `submit` blocks one OS thread for the whole call; this calls
+    /// `drain_events`/`resolve_approval`/`cursor` from another thread while it runs, so that
+    /// two threads use the same runtime at once.
     #[test]
     fn submit_is_genuinely_concurrent_with_events_and_approvals() {
         let dir = tempfile::tempdir().unwrap();

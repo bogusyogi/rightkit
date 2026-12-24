@@ -124,7 +124,7 @@ impl SessionEngine {
         else {
             // The turn loop ends the stopped turn on its next pass.
             let iteration = pending_verify.rechecks();
-            self.record_edits_not_verified(pending_verify.results(), &receipts, iteration, sid);
+            self.record_stopped_work(pending_verify.results(), iteration, sid);
             return Some(AssistantCompletionOutcome::Continue);
         };
         let required_gap = crate::verify_fanout::has_required_gap(&report);

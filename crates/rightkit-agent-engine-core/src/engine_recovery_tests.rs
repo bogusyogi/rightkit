@@ -1430,7 +1430,12 @@ impl rightkit_hooks::agent_hooks::bus::ProcessLaunchAdapter for StoppingHook {
         if command.contains("halt-turn") {
             let _ = self.0.send(true);
         }
-        self.1.lock().unwrap().push(command);
+        self.1.lock().unwrap().push(command.clone());
+        // A real hook is a process: it is still running when its stop arrives.
+        if command.contains("halt-slowly") {
+            let _ = self.0.send(true);
+            tokio::task::yield_now().await;
+        }
         Ok(std::process::Output {
             status: Default::default(),
             stdout: Vec::new(),
@@ -1470,8 +1475,9 @@ async fn a_stop_runs_no_further_call(name: &str, reply: Reply) -> String {
     assert!(root.join("one.txt").exists(), "the first call ran");
     assert!(!root.join("two.txt").exists(), "the second call never ran");
     assert_eq!(results(&engine, "two").len(), 1, "it is still answered");
-    // No verifier applies to a text file here, so none is reported as skipped.
+    // No verifier applies to a text file here, so none is reported as skipped; the hooks are.
     assert!(!said(&engine).contains(NOT_VERIFIED));
+    assert!(observed(&engine).contains(r#""hooksSkipped":"FileChanged, PostToolBatch""#));
     let ran = ran.lock().unwrap().join(" ");
     // Hooks are processes: the ones that follow a reply do not start either.
     assert!(!ran.contains("batch") && !ran.contains("changed"), "{ran}");
@@ -1522,18 +1528,21 @@ fn observed(engine: &SessionEngine) -> String {
     serde_json::to_string(&engine.conduit.events_after(-1)).expect("events")
 }
 
-/// Trusts the workspace and gives it a verification command of its own, which leaves the returned folder
-/// behind when it starts.
-fn with_project_verifier(engine: &mut SessionEngine) -> std::path::PathBuf {
+/// A command that leaves the folder `ran` behind when it starts.
+const MARKER_VERIFIER: &[&str] = &["git", "init", "--quiet", "ran"];
+
+/// Trusts the workspace and gives it the verification command `argv`; returns the folder `ran` in it.
+fn with_project_verifier(engine: &mut SessionEngine, argv: &[&str]) -> std::path::PathBuf {
     let state = engine
         .workspace_root
         .join(rightkit_agent_config::state_dir_name());
     std::fs::create_dir_all(&state).expect("state folder");
-    std::fs::write(
-        state.join("verification.json"),
-        r#"{"version":1,"commands":[{"id":"marker","category":"lint","argv":["git","init","--quiet","ran"]}]}"#,
-    )
-    .expect("verification config");
+    let config = serde_json::json!({
+        "version": 1,
+        "commands": [{ "id": "marker", "category": "lint", "argv": argv }],
+    });
+    std::fs::write(state.join("verification.json"), config.to_string())
+        .expect("verification config");
     engine.workspace_trust = rightkit_agent_policy::WorkspaceTrust::Trusted;
     engine.workspace_root.join("ran")
 }
@@ -1548,7 +1557,7 @@ async fn a_project_verifier_starts_after_an_edit() {
             streamed_text("done"),
         ],
     );
-    let ran = with_project_verifier(&mut engine);
+    let ran = with_project_verifier(&mut engine, MARKER_VERIFIER);
     engine.submit_user_message("go").await.expect("turn");
     assert!(ran.exists(), "{}", observed(&engine));
 }
@@ -1573,7 +1582,7 @@ async fn a_stopped_turn_starts_no_project_verifier_and_says_the_edit_is_unverifi
         ),
     ] {
         let mut engine = engine(name, vec![reply]);
-        let ran = with_project_verifier(&mut engine);
+        let ran = with_project_verifier(&mut engine, MARKER_VERIFIER);
         let mut tools = ToolRegistry::new();
         tools.register(Box::new(
             rightkit_agent_coding_tools::write_file::WriteFileTool,
@@ -1584,6 +1593,16 @@ async fn a_stopped_turn_starts_no_project_verifier_and_says_the_edit_is_unverifi
         engine.permission_mode = PermissionMode::Bypass;
         engine.set_interrupt_receiver(interrupt_rx);
         engine.set_questioner(Arc::new(StopsInstead(Arc::new(interrupt_tx))));
+        let hooked = with_hooks(
+            &mut engine,
+            // The hooks never stop the turn here: the question does.
+            tokio::sync::watch::channel(false).0,
+            serde_json::json!({
+                "PostToolUse": [{ "command": "use" }],
+                "PostToolBatch": [{ "command": "batch" }],
+                "FileChanged": [{ "command": "changed" }],
+            }),
+        );
         let outcome = engine.submit_user_message("go").await;
         assert!(matches!(outcome, Err(EngineError::Interrupted)), "{name}");
         assert!(!ran.exists(), "{name}: the project's command started");
@@ -1600,8 +1619,105 @@ async fn a_stopped_turn_starts_no_project_verifier_and_says_the_edit_is_unverifi
                 )),
             "{name}"
         );
-        assert!(observed(&engine).contains("pvf-stopped-"), "{name}");
+        // The edit's own hook ran before the stop; no hook started after it.
+        assert_eq!(*hooked.lock().unwrap(), ["use"], "{name}");
+        // One observation names both what was not verified and what was not run.
+        let events = observed(&engine);
+        assert_eq!(events.matches("pvf-stopped-").count(), 1, "{name}");
+        assert!(events.contains(r#""notVerified":"#), "{name}");
+        assert!(
+            events.contains(r#""hooksSkipped":"FileChanged, PostToolBatch, PostToolUse""#),
+            "{name}: {events}"
+        );
     }
+}
+
+/// Installs `hooks` over the recording launcher and returns the commands it ran.
+fn with_hooks(
+    engine: &mut SessionEngine,
+    stop: tokio::sync::watch::Sender<bool>,
+    hooks: serde_json::Value,
+) -> Arc<Mutex<Vec<String>>> {
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    let bus = rightkit_hooks::agent_hooks::HookBus::with_process_launcher(
+        8,
+        Arc::new(StoppingHook(stop, ran.clone())),
+        rightkit_sandbox::execution::ProcessLaunchContext {
+            workspace_root: std::env::temp_dir().display().to_string(),
+            sandbox_profile: None,
+            sandbox_required: false,
+            network_required: false,
+        },
+    );
+    bus.set_configured_hooks(rightkit_hooks::agent_hooks::chain::ConfiguredHooks::new(
+        Some(hooks),
+        None,
+    ));
+    engine.set_hook_bus(bus);
+    ran
+}
+
+/// Two hooks on two edited files: the stop during the first leaves the other three unstarted.
+#[tokio::test]
+async fn a_stop_ends_the_row_of_file_changed_hooks() {
+    let mut engine = engine("stop-file-hooks", vec![completed(two_writes())]);
+    let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
+    engine.set_interrupt_receiver(interrupt_rx);
+    let ran = with_hooks(
+        &mut engine,
+        interrupt_tx,
+        serde_json::json!({
+            "FileChanged": [{ "command": "halt-slowly" }, { "command": "second" }],
+        }),
+    );
+    assert!(engine.submit_user_message("go").await.is_err());
+    assert_eq!(*ran.lock().unwrap(), ["halt-slowly"]);
+    assert!(observed(&engine).contains(r#""hooksSkipped":"FileChanged""#));
+}
+
+/// A stop while the project's verifier runs ends the turn, and the verifier with all it started. It
+/// needs a working process sandbox.
+#[tokio::test]
+async fn a_stop_ends_a_running_project_verifier() {
+    let mut engine = engine(
+        "verifier-stopped",
+        vec![completed(vec![two_writes().remove(0)])],
+    );
+    // Each leaves `started`, stays three seconds in a process of its own, then leaves `finished`.
+    let slow: &[&str] = if cfg!(windows) {
+        &[
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "ni started; sleep 3; ni finished",
+        ]
+    } else {
+        &["sh", "-c", "touch started; sleep 3; touch finished"]
+    };
+    with_project_verifier(&mut engine, slow);
+    let root = engine.workspace_root.clone();
+    let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
+    engine.set_interrupt_receiver(interrupt_rx);
+    let started = root.join("started");
+    let stop = tokio::spawn(async move {
+        while !started.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        interrupt_tx.send(true).expect("engine listens");
+    });
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        engine.submit_user_message("go"),
+    )
+    .await
+    .expect("the turn ends");
+    assert!(root.join("started").exists(), "{}", observed(&engine));
+    stop.await.expect("stop sent");
+    assert!(matches!(outcome, Err(EngineError::Interrupted)));
+    assert!(observed(&engine).contains("pvf-stopped-"));
+    // Longer than the command takes: nothing of it is left to finish.
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    assert!(!root.join("finished").exists(), "the verifier ran on");
 }
 
 /// The stall guardrail still sees the result of the call that finished before a stop.

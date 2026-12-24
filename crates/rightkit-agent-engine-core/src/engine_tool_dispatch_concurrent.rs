@@ -654,10 +654,10 @@ impl SessionEngine {
                     };
                     let mut result = result;
                     // A refused call never ran, so it has no `PostToolUse`.
-                    let hook_report = if ran {
+                    let (report, mut skipped) = if ran {
                         super::run_post_tool_hooks(
                             &hook_bus,
-                            interrupt_rx,
+                            interrupt_rx.clone(),
                             &session_id,
                             &call,
                             &mut result,
@@ -666,14 +666,14 @@ impl SessionEngine {
                     } else {
                         Default::default()
                     };
-                    if let Some(bus) = &hook_bus {
-                        bus.publish(rightkit_hooks::agent_hooks::HookEvent::PostToolUse {
-                            session_id: session_id.clone(),
-                            tool: call.name.clone(),
-                            is_error: result.is_error,
-                        });
-                    }
-                    (call, result, hook_error, hook_report)
+                    skipped |= super::publish_post_tool_use(
+                        &hook_bus,
+                        &interrupt_rx,
+                        &session_id,
+                        &call.name,
+                        result.is_error,
+                    );
+                    (call, result, hook_error, (report, skipped))
                 }
             })
             .collect();
