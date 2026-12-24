@@ -5,11 +5,52 @@
 //!
 //! `P` is the host's card content; it is cloned, never read.
 
-use crate::card::{CardContent, Hit};
+use crate::card::{CardContent, Hit, Tail};
 use crate::glide::Glide;
+use crate::layout::{self, Edge};
 use crate::render::{self, Body};
 use crate::swell::SwellPair;
 use rightkit_win_ui::surface::TextPainter;
+
+/// Where a card's window goes beside its notch: centred on ring `cell`, or on a folded notch's
+/// own middle. Sets the content's tail so its point stays there. `notch` is the notch window's
+/// rectangle and `monitor` the area to stay in, both (left, top, right, bottom).
+pub fn place(
+    content: &mut CardContent,
+    (edge, folded): (Edge, bool),
+    cell: usize,
+    dpi: u32,
+    notch: (i32, i32, i32, i32),
+    monitor: (i32, i32, i32, i32),
+    text: &mut TextPainter,
+) -> (i32, i32) {
+    let s = layout::scale(dpi);
+    content.tail = Some(Tail { edge, offset: 0 });
+    let card_size = render::card_size(content, dpi, text);
+    let (ring_x, ring_y) = layout::ring_center(edge, cell, dpi);
+    let (left, top, right, bottom) = notch;
+    let centre = match (edge.is_vertical(), folded) {
+        (true, true) => (top + bottom) / 2,
+        (true, false) => top + ring_y as i32,
+        (false, true) => (left + right) / 2,
+        (false, false) => left + ring_x as i32,
+    };
+    let (x, y) = layout::card_origin(
+        edge,
+        notch,
+        centre,
+        card_size,
+        layout::neck_gap(content.lead.is_some(), s),
+        monitor,
+    );
+    let offset = if edge.is_vertical() {
+        centre - (y + card_size.1 / 2)
+    } else {
+        centre - (x + card_size.0 / 2)
+    };
+    content.tail = Some(Tail { edge, offset });
+    (x, y)
+}
 
 /// A card going back into the notch: what it showed, and where.
 pub struct Closing<P> {

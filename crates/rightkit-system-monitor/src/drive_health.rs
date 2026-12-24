@@ -54,6 +54,26 @@ impl Reading {
             || self.critical_warning.unwrap_or(0) != 0
             || self.media_errors.unwrap_or(0) > 0
     }
+
+    /// Whether there is a pass or warning verdict to show: the drive reported its health test or
+    /// shows a warning.
+    pub fn has_verdict(&self) -> bool {
+        self.passed.is_some() || self.is_warning()
+    }
+}
+
+/// A drive's written total in decimal units: one decimal from a megabyte up, whole kilobytes below.
+pub fn written_size_text(bytes: u64) -> String {
+    let b = bytes as f64;
+    if b >= 1e12 {
+        format!("{:.1} TB", b / 1e12)
+    } else if b >= 1e9 {
+        format!("{:.1} GB", b / 1e9)
+    } else if b >= 1e6 {
+        format!("{:.1} MB", b / 1e6)
+    } else {
+        format!("{:.0} KB", b / 1e3)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -43,6 +43,8 @@ public enum DictationCaptureEnding: Equatable, Sendable {
     case noWords
     case noAudio
     case cancelled(initialSilence: Bool)
+    /// The system ended transcription; the audio is kept for a retry.
+    case interrupted
 }
 
 /// Why the system surface could not be shown.
@@ -170,7 +172,8 @@ public protocol DictationCaptureHost: AnyObject, Sendable {
     func finishScheduledDecode(samples: [Float], generation: UInt64) async throws -> (text: String, value: Predecoded)
     func cancelScheduledDecode(generation: UInt64) async
     func resetDecoderLanguage(generation: UInt64) async
-    func finishLongForm(samples: [Float]) async
+    /// `seal` is false when the journal holds the only copy of the audio; a later call seals it.
+    func finishLongForm(samples: [Float], seal: Bool) async
     func cancelLongForm()
     func finishRealtimeTranscript(sessionID: String, finalText: String)
     func cancelRealtimeTranscript(sessionID: String)

@@ -409,3 +409,54 @@ pub fn claim_confirmed(conn: &mut Connection, now_ms: i64) -> Option<TickOutcome
         .collect();
     Some(claim_due(conn, &schedules, now_ms))
 }
+
+/// Opens the schedule database `file` in the folder `dir`, with the schedule and claim tables.
+/// `dir` and its parent are made private first.
+pub fn open_database(dir: &std::path::Path, file: &str) -> Result<Connection, String> {
+    if let Some(parent) = dir.parent() {
+        rightkit_fs::ensure_private_dir(parent).map_err(|e| e.to_string())?;
+    }
+    rightkit_fs::ensure_private_dir(dir).map_err(|e| e.to_string())?;
+    let conn = Connection::open(dir.join(file)).map_err(|e| e.to_string())?;
+    crate::rows::init_rows_table(&conn).map_err(|e| e.to_string())?;
+    crate::runner::init_claim_tables(&conn).map_err(|e| e.to_string())?;
+    Ok(conn)
+}
+
+/// What one [`tick`] reports to the host.
+pub enum Tick<'a> {
+    StoreFailed(&'a str),
+    ClaimFailed { id: &'a str, message: String },
+    Claimed(&'a crate::runner::Claim),
+}
+
+/// One tick: when the host's switch is on, open the store, claim the due minutes of the confirmed
+/// schedules, report each failure and then hand each claim over.
+pub fn tick(
+    enabled: bool,
+    open: impl FnOnce() -> Result<Connection, String>,
+    mut on: impl FnMut(Tick<'_>),
+) {
+    if !enabled {
+        return;
+    }
+    let mut conn = match open() {
+        Ok(conn) => conn,
+        Err(error) => {
+            on(Tick::StoreFailed(&error));
+            return;
+        }
+    };
+    let Some(outcome) = claim_confirmed(&mut conn, rightkit_time::unix_millis_now()) else {
+        return;
+    };
+    for (id, error) in &outcome.errors {
+        on(Tick::ClaimFailed {
+            id,
+            message: error.to_string(),
+        });
+    }
+    for claim in &outcome.claims {
+        on(Tick::Claimed(claim));
+    }
+}

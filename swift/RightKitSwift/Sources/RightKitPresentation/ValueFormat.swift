@@ -42,6 +42,17 @@ public enum ValueFormat {
         "\(Int((fraction * 100).rounded()))%"
     }
 
+    /// An amount with the sign of its currency, or its code when it has no sign here.
+    public static func money(_ value: Double, currency: String) -> String {
+        let symbol = switch currency.uppercased() {
+        case "CNY", "RMB", "JPY": "¥"
+        case "USD": "$"
+        case "EUR": "€"
+        default: "\(currency) "
+        }
+        return "\(symbol)\(String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), value))"
+    }
+
     /// A date as a short relative phrase. Windows has no system formatter here, so it builds the
     /// phrase from `words`; other platforms use `RelativeDateTimeFormatter`.
     public static func relative(_ date: Date, now: Date = Date(), words: ValueFormatWords) -> String {

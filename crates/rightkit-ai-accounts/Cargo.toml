@@ -29,6 +29,7 @@ rightkit-launcher = { version = "0.2.2", path = "../rightkit-launcher" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 zstd = { version = "0.14", default-features = false }
 rightkit-env = { version = "0.1.0", path = "../rightkit-env" }
+rightkit-file-watch = { version = "0.4.6", default-features = false, path = "../rightkit-file-watch" }
 rightkit-http = { version = "0.4.2", default-features = false, path = "../rightkit-http" }
 
 [target.'cfg(windows)'.dependencies]

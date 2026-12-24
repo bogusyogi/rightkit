@@ -20,6 +20,8 @@ mod secret;
 #[cfg(feature = "sql")]
 mod sql;
 mod store;
+mod view;
+pub use view::SettingsView;
 pub mod table;
 
 #[cfg(feature = "sql")]
@@ -62,7 +64,7 @@ pub use published::{
     document_snapshot, load_frontend_document, needs_confirmation, open_frontend_document,
     open_published_state, patch_frontend_document, push_json_named, push_json_optional,
     push_json_string, push_json_strings, read_published_state, read_published_state_of,
-    read_published_state_strict, StatePublisher, PUBLISHED_MAX_BYTES,
+    read_published_state_strict, FileChanges, StatePublisher, PUBLISHED_MAX_BYTES,
 };
 pub use request::{ChangeRequest, ChangeRequestQueue, RequestOutcome, RequestPolicy};
 pub use rightkit_fs::PublicationDurability;

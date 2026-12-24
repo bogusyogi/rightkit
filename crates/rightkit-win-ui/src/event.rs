@@ -53,19 +53,26 @@ pub fn close(event: usize) {
     }
 }
 
-/// Posts a message without parameters to a window given by handle value.
-pub fn post_message(window: isize, message: u32) {
-    if window != 0 {
-        // SAFETY: PostMessageW tolerates a stale handle (it just fails).
-        drop(unsafe {
-            PostMessageW(
-                Some(HWND(window as *mut std::ffi::c_void)),
-                message,
-                WPARAM(0),
-                LPARAM(0),
-            )
-        });
+/// Posts a message without parameters to a window given by handle value; a zero handle is
+/// nothing to post to.
+pub fn try_post_message(window: isize, message: u32) -> windows::core::Result<()> {
+    if window == 0 {
+        return Ok(());
     }
+    // SAFETY: PostMessageW tolerates a stale handle (it just fails).
+    unsafe {
+        PostMessageW(
+            Some(HWND(window as *mut std::ffi::c_void)),
+            message,
+            WPARAM(0),
+            LPARAM(0),
+        )
+    }
+}
+
+/// [`try_post_message`] for a caller to whom a window that has gone is no news.
+pub fn post_message(window: isize, message: u32) {
+    drop(try_post_message(window, message));
 }
 
 /// [`post_message`] that reports a post Windows refused to the error sink, with `context`.

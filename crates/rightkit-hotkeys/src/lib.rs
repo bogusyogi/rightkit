@@ -15,6 +15,7 @@
 
 pub mod chord;
 pub mod conflict;
+pub mod conflict_ask;
 pub mod decision;
 pub mod hold;
 pub mod hook_chord;

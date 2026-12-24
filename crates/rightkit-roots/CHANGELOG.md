@@ -2,6 +2,7 @@
 
 ## 0.3.5
 - Additive: `CachedAppRoot::resolve_below`, for a host that resolves from `%LOCALAPPDATA%` alone. Not compiled.
+- Additive, moved from a host: `helper::CachedHelper`. Not compiled or run.
 - Moved from a host, written, not compiled: `CachedAppRoot`.
 - Add `process::{Identity, ProcessIdentity}`: the set-once identity of one copy of an app, the service and credential namespace names derived from it, and its mode, suite and private data folders. `data_dir` refuses an app folder that is a link, belongs to someone else, or has a sibling whose name differs only in case.
 ## 0.3.4 — 2026-12-22

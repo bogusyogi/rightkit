@@ -63,6 +63,14 @@ impl MemInfo {
         self.pressure_after(None)
     }
 
+    /// The pressure word to show: `unknown` without a commit limit or a total.
+    pub fn shown_pressure(&self) -> &'static str {
+        Some(self)
+            .filter(|memory| memory.commit_limit > 0)
+            .and_then(Self::pressure)
+            .unwrap_or("unknown")
+    }
+
     /// [`MemInfo::pressure`] with 5 percentage points of hysteresis: a level already held is kept
     /// until the reading is 5 points clear of its threshold, so a reading sitting on a boundary
     /// does not flip between two words.
@@ -126,6 +134,18 @@ impl PressureHold {
         }
         false
     }
+}
+
+/// `volumes` as a list shows them: external ones first, then the system one.
+pub fn external_first(volumes: &[Volume]) -> Vec<&Volume> {
+    let mut ordered: Vec<&Volume> = volumes.iter().collect();
+    ordered.sort_by_key(|volume| (!volume.external, !volume.system));
+    ordered
+}
+
+/// Milliwatts to the nearest whole watt.
+pub fn whole_watts(milliwatts: u32) -> u64 {
+    (u64::from(milliwatts) + 500) / 1000
 }
 
 /// One drive's capacity.

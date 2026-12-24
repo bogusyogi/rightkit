@@ -33,7 +33,6 @@ import {
 } from '../lib/gallery-filters.js';
 import { NOT_RECORDED, factsRows } from '../lib/asset-facts.js';
 import { LibraryResults, ImportPanel } from './GalleryLibrary.js';
-import { hostAppName } from "../appName.js";
 
 /** Artifacts fetched per page; the engine walks every root and returns newest first. */
 const GALLERY_PAGE = 200;
@@ -566,7 +565,7 @@ export function Gallery() {
                   <Button type="button" disabled={eyesBusy} onClick={() => void approveEyes()} title="Records that you looked at this file and approved it for delivery">
                     {eyesBusy ? 'Approving...' : a.approval.eyes === 'stale' ? 'Approve the edited file for export' : 'Approve for export'}
                   </Button>
-                  <div className="foot-note" style={{ marginTop: 6 }}>Delivery to {hostAppName()} and {hostAppName()} waits for this approval. Editing the file afterwards withdraws it.</div>
+                  <div className="foot-note" style={{ marginTop: 6 }}>Delivery to another app waits for this approval. Editing the file afterwards withdraws it.</div>
                 </div>
               ) : null}
               <Kv rows={current.rows} />

@@ -14,6 +14,8 @@ name = "rightkit_memory_client"
 path = "src/lib.rs"
 
 [features]
+# A desktop host's resident and CLI views (`host_client`) and automatic enrolment (`auto_enrol`).
+host = ["dep:rightkit-context-client", "dep:rightkit-context-protocol", "dep:rightkit-daemon", "dep:rightkit-logs"]
 agent_host = ["dep:axum", "dep:rightkit-agent-engine-runtime-resources", "dep:rightkit-agent-policy", "dep:rightkit-agent-coding-tools", "dep:tracing"]
 
 [dependencies]
@@ -27,8 +29,12 @@ serde_json = { version = "1" }
 thiserror = { version = "2" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process", features = ["tokio"] }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
-rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock"] }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "digest"] }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
+rightkit-context-client = { version = "0.2.1", path = "../rightkit-context-client", optional = true }
+rightkit-context-protocol = { version = "0.2.0", path = "../rightkit-context-protocol", optional = true }
+rightkit-daemon = { version = "0.9.11", path = "../rightkit-daemon", optional = true }
+rightkit-logs = { version = "0.4.8", path = "../rightkit-logs", default-features = false, optional = true }
 async-trait = "0.1"
 tokio-util = "0.7"
 tokio = { version = "1", features = ["rt", "time", "macros"] }

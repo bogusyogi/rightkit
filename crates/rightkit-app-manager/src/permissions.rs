@@ -556,3 +556,32 @@ pub fn open_windows_permission(id: &str) -> Result<(), String> {
     };
     rightkit_child_process::open_url(uri).map_err(|e| e.to_string())
 }
+
+/// Open the system page for local network access (macOS) or the firewall (Windows).
+pub fn open_local_network_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        rightkit_child_process::open_url(
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork",
+        )
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(windows)]
+    {
+        let mut command = rightkit_child_process::OwnedCommand::new("control.exe");
+        command
+            .command_mut()
+            .arg("firewall.cpl")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        command
+            .spawn_uncontained_detached()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        Err("Not needed on this system.".to_string())
+    }
+}

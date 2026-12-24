@@ -45,9 +45,13 @@ rightkit-logs = { version = "0.4.0", default-features = false, path = "../rightk
 rightkit-notifications = { version = "0.1.4", default-features = false, path = "../rightkit-notifications", optional = true }
 rightkit-sidecar = { version = "0.3.0", path = "../rightkit-sidecar" }
 rightkit-time = { version = "0.1.0", path = "../rightkit-time" }
+# The hub's host loops (src/chat/host.rs).
+rightkit-file-watch = { version = "0.4.6", path = "../rightkit-file-watch", default-features = false }
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+rightkit-file-watch = { version = "0.4.5", default-features = false, path = "../rightkit-file-watch" }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading"] }
