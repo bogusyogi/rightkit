@@ -1,7 +1,49 @@
 import Foundation
+import RightKitEngineClient
+import RightKitHub
 import Testing
 
 @testable import RightKitSettingsModel
+
+/// Answers from a table. While `hold` is set a call waits for it to finish, so a test can look at a busy model.
+private final class ScriptedEngine: EngineClient, @unchecked Sendable {
+    var replies: [String: String] = [:]
+    var hold: AsyncStream<Void>?
+
+    func call(
+        _ method: String, params: Data, timeout: Duration?, onEvent: (@Sendable (Data) -> Void)?
+    ) async throws -> Data {
+        if let hold { for await _ in hold {} }
+        return Data((replies[method] ?? "{}").utf8)
+    }
+
+    func subscribe(_ topics: [String]) -> AsyncThrowingStream<EngineEvent, Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+
+    var lifecycle: AsyncStream<EngineLifecycle> { AsyncStream { $0.finish() } }
+}
+
+private struct StateNotch: HubNotchBridge {
+    let json: String
+
+    func state() async -> Data? { Data(json.utf8) }
+    func command(_ json: Data) async throws {}
+    func stateUpdates() -> AsyncStream<Data> { AsyncStream { $0.finish() } }
+    func ownerCommand(_ json: Data, timeout: Duration) async throws -> Data { Data() }
+}
+
+private struct EmptyStore: HubSettingsStore {
+    func get(_ keys: [String]) async throws -> [String: HubSettingValue] { [:] }
+    func set(_ key: String, _ value: HubSettingValue) async throws {}
+    func observe() -> AsyncStream<[String]> { AsyncStream { $0.finish() } }
+}
+
+private let noWords = SecureBoxWording(
+    loginNeedsLabel: "", loginNeedsCredentials: "", pinNeeded: "", otpNeedsCode: "", cardNeedsLabel: "",
+    cardNotVirtual: "", limitsInvalid: "", autoAboveMax: "", zipInvalid: "", expiryInvalid: "",
+    cardNeedsDetails: "", capInvalid: "", loginSaved: "", cardSaved: "", otpSaved: "",
+    cancelledWords: "", unavailableWords: "", refusedWords: "", touchIdOnlyRetry: "", removed: { $0 })
 
 struct SettingsViewRulesTests {
     @Test func aWindowIsLiveResetOrMissing() {
@@ -77,5 +119,74 @@ struct SettingsViewRulesTests {
         draft.text = "ctrl+option+d"
         #expect(draft.save(optionName: "opt", allowCommand: true) == "ctrl+opt+d")
         #expect(!draft.invalid)
+    }
+
+    @Test @MainActor func clearingNeedsAPickAndAnIdleModel() async {
+        let engine = ScriptedEngine()
+        let model = SettingsPermissionsModel(engine: engine)
+        #expect(!model.foundNothing)
+        #expect(!model.canClear)
+        engine.replies["tcc_stale_scan"] = "[]"
+        await model.scan()
+        #expect(model.foundNothing)
+        #expect(!model.canClear)
+        engine.replies["tcc_stale_scan"] =
+            #"[{"id":"com.a","kind":"bundle","services":[{"service":"s","label":"S"}]}]"#
+        await model.scan()
+        #expect(!model.foundNothing)
+        #expect(model.canClear)
+
+        let (hold, release) = AsyncStream<Void>.makeStream()
+        engine.hold = hold
+        let running = Task { await model.scan() }
+        while !model.busy { await Task.yield() }
+        #expect(!model.canClear)
+        release.finish()
+        await running.value
+        #expect(model.canClear)
+    }
+
+    @Test func onlyTheSignedInAccountOfAFolderIsMarked() {
+        let account = SettingsClaudeScan.Account(account: "a", name: "A", chats: 0)
+        #expect(SettingsClaudeScan.Root(dir: "d", signedIn: "a", accounts: [account]).isSignedIn(account))
+        #expect(!SettingsClaudeScan.Root(dir: "d", signedIn: "b", accounts: [account]).isSignedIn(account))
+        #expect(!SettingsClaudeScan.Root(dir: "d", accounts: [account]).isSignedIn(account))
+    }
+
+    @Test func theSearchTextHoldsTheNameSummaryFreshnessAndListedAccounts() {
+        var account = SettingsAccount(id: "c", name: "Claude")
+        account.signInExplanation = "sign in"
+        #expect(account.searchText(freshness: "now") == "Claude sign in now ")
+        var listed = SettingsClaudeAccount(id: "w", name: "Work")
+        listed.email = "a@b.c"
+        listed.plan = "max"
+        account.summary = "40% used"
+        account.claudeAccounts = [listed, SettingsClaudeAccount(id: "h", name: "Home")]
+        #expect(account.searchText(freshness: "now") == "Claude 40% used now Work a@b.c max Home  ")
+    }
+
+    @Test @MainActor func aRowShowsOnlyWithWhatItNeedsPublished() async {
+        let engine = ScriptedEngine()
+        let state = """
+            {"permissions":[],"permissionErrors":{},"conveniences":{},"version":"","displays":[],"accounts":[],
+             "gauges":[],"providerOrder":[],"launcherStatus":null,"clipboardStatus":null,"clipboardCount":0,
+             "clipboardBytes":0,"helper":"","helperError":null,"updates":{},"hubProcess":"","engineService":"",
+             "settings":{"text":"x","count":3},"options":{"offered":["a"],"empty":[]}}
+            """
+        let model = SettingsNotchPageModel<Int, Int>(
+            kind: 0, role: .other, notch: StateNotch(json: state),
+            kit: HubSettingsModel(store: EmptyStore(), groups: []),
+            share: SettingsShareModel(engine: engine, events: { _ in AsyncStream { $0.finish() } }),
+            permissions: SettingsPermissionsModel(engine: engine),
+            secureBox: SecureBoxModel(engine: engine, ownerCommand: { data, _ in data }, wording: noWords),
+            claudeMove: SettingsClaudeMoveModel(engine: engine, describeMove: { _, _ in "" }),
+            context: { _ in 0 }, lookup: { _ in [:] })
+        await model.refreshState()
+        #expect(model.publishes("text", .value))
+        #expect(!model.publishes("text", .number))
+        #expect(model.publishes("count", .number))
+        #expect(model.publishes("offered", .options))
+        #expect(!model.publishes("empty", .options))
+        #expect(!model.publishes("missing", .value))
     }
 }
