@@ -186,6 +186,41 @@ pub(crate) fn unreadable(error: &std::io::Error) -> bool {
     )
 }
 
+/// Reads that were refused, tried again: a virus scanner or a program that is saving holds a file for
+/// a moment only. One value bounds the waiting of a whole walk, so a tree full of files this user
+/// may not read costs a second in all.
+pub(crate) struct DeniedRetry {
+    waits: u32,
+}
+
+impl DeniedRetry {
+    const WAIT: Duration = Duration::from_millis(50);
+    const PER_READ: u32 = 3;
+
+    pub(crate) fn new() -> Self {
+        Self { waits: 20 }
+    }
+
+    pub(crate) fn read<T>(
+        &mut self,
+        mut read: impl FnMut() -> std::io::Result<T>,
+    ) -> std::io::Result<T> {
+        let mut answer = read();
+        for _ in 0..Self::PER_READ {
+            let denied = answer
+                .as_ref()
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied);
+            if !denied || self.waits == 0 {
+                break;
+            }
+            self.waits -= 1;
+            std::thread::sleep(Self::WAIT);
+            answer = read();
+        }
+        answer
+    }
+}
+
 fn confined(root: &Path, path: &Path) -> Result<bool, SnapshotError> {
     let canonical = match path.canonicalize() {
         Ok(value) => value,

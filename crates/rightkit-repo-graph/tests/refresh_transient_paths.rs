@@ -538,8 +538,15 @@ fn a_file_the_build_leaves_out_does_not_fail_the_refresh() {
         fs::set_permissions(&closed, fs::Permissions::from_mode(0)).expect("close file");
         // Root reads everything, whatever the mode says.
         if fs::read(&closed).is_err() {
+            let known = stored_hashes(&root)["src/closes.rs"].clone();
+            let kept = refresh(&root, "modify", &["src/closes.rs"]);
+            assert_eq!(kept["refreshMode"], "incremental_noop");
+            assert_eq!(stored_hashes(&root).get("src/closes.rs"), Some(&known));
+
+            fs::set_permissions(&closed, fs::Permissions::from_mode(0o644)).expect("open file");
+            write(&root, "src/closes.rs", "pub fn opened() {}\n");
             refresh(&root, "modify", &["src/closes.rs"]);
-            assert!(!stored_hashes(&root).contains_key("src/closes.rs"));
+            assert_ne!(stored_hashes(&root).get("src/closes.rs"), Some(&known));
         }
     }
 
@@ -551,6 +558,39 @@ fn a_file_the_build_leaves_out_does_not_fail_the_refresh() {
     let later = refresh(&root, "modify", &["src/keep.rs"]);
     assert_ne!(later["refreshMode"], "incremental_noop");
     assert!(stored_hashes(&root).contains_key("src/keep.rs"));
+}
+
+/// The discovery for another event must not drop what it cannot read just then: the watcher saw no
+/// change in those files, so nothing would bring them back.
+#[cfg(unix)]
+#[test]
+fn a_folder_closed_after_the_build_keeps_its_files() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use_shared_state();
+    let root = scratch("repo-closed-later");
+    write(&root, "src/a.rs", "pub fn alpha() {}\n");
+    write(&root, "src/goes.rs", "pub fn goes() {}\n");
+    write(&root, "lib/b.rs", "pub fn beta() {}\n");
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "fixture"]);
+    let built = cli::run_one_shot(
+        "closed-later-build",
+        Operation::Build,
+        root.to_string_lossy(),
+        None,
+    );
+    assert!(built.ok, "build failed: {:?}", built.error);
+    let mode = |mode: u32| {
+        fs::set_permissions(root.join("lib"), fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    fs::remove_file(root.join("src/goes.rs")).expect("remove file");
+    mode(0);
+    refresh(&root, "modify", &["src/goes.rs"]);
+    mode(0o755);
+    let stored = stored_hashes(&root);
+    assert!(!stored.contains_key("src/goes.rs"));
+    assert!(stored.contains_key("lib/b.rs"));
 }
 
 /// A graph built beside a folder the user may not read counted as incomplete, and an incomplete

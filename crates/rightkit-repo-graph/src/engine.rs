@@ -688,6 +688,30 @@ fn digest_delta(stored: &[(String, String)], files: &[graph::FileRecord]) -> Vec
         .collect()
 }
 
+/// A stored file the walk may not read keeps what the graph knows of it. Dropping it would lose it
+/// until its next edit, for the watcher saw no change; it reports the file once it can be read.
+fn keep_unread_files(root: &Path, stored: &[(String, String)], scan: &mut graph::ScanReport) {
+    let kept: Vec<graph::FileRecord> = {
+        let read: HashSet<&str> = scan.files.iter().map(|file| file.path.as_str()).collect();
+        stored
+            .iter()
+            .filter(|(path, _)| !read.contains(path.as_str()) && scan.could_not_read(path))
+            .map(|(path, hash)| identity_file_record(root, path, hash))
+            .collect()
+    };
+    if !kept.is_empty() {
+        scan.files.extend(kept);
+        scan.files.sort_by(|a, b| a.path.cmp(&b.path));
+    }
+}
+
+/// True for a file that is there and that this user may not read.
+fn read_denied(path: &Path) -> bool {
+    !path.is_dir()
+        && fs::File::open(path)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
 /// A file record that carries identity only: path and stored hash, no bytes.
 fn identity_file_record(root: &Path, path: &str, digest: &str) -> graph::FileRecord {
     graph::FileRecord {
@@ -880,7 +904,7 @@ fn incremental_refresh_locked(
             );
         }
     }
-    let scan = graph::scan_repository_digests_with_cancellation(
+    let mut scan = graph::scan_repository_digests_with_cancellation(
         root,
         &graph::ScanOptions::default(),
         &context.cancellation,
@@ -897,7 +921,9 @@ fn incremental_refresh_locked(
     if scan.traversal_truncated || scan.file_limit_reached {
         return Err(unsupported("change discovery is incomplete"));
     }
-    let changed = digest_delta(&view.file_hashes()?, &scan.files);
+    let stored_hashes = view.file_hashes()?;
+    keep_unread_files(root, &stored_hashes, &mut scan);
+    let changed = digest_delta(&stored_hashes, &scan.files);
     if parse_event_kind(request).is_none() {
         return Err(unsupported("event kind lacks incremental implementation"));
     }
@@ -1032,6 +1058,9 @@ fn head_move_delta(
         }
         if let Some(file) = stable_explicit_file(root, path)? {
             files.push(file);
+        } else if read_denied(&root.join(path)) {
+            let stored = stored_hashes.iter().find(|(stored, _)| stored == path);
+            files.extend(stored.map(|(path, hash)| identity_file_record(root, path, hash)));
         }
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -2048,7 +2077,11 @@ fn rederive_scope_for(
     Ok(wanted
         .into_iter()
         .filter(|path| {
-            before_paths.contains(path) && after_paths.contains(path) && !changed.contains(path)
+            before_paths.contains(path)
+                && after_paths.contains(path)
+                && !changed.contains(path)
+                // One kept without being read has nothing to derive from; refusing would block it all.
+                && !read_denied(&root.join(path))
         })
         .collect())
 }
@@ -3364,6 +3397,8 @@ fn stable_explicit_file(
     path: &str,
 ) -> Result<Option<graph::FileRecord>, BlueprintError> {
     let absolute = root.join(path);
+    // Waits out a refusal that passes; the read below answers for the file.
+    let _ = crate::watch::DeniedRetry::new().read(|| fs::File::open(&absolute));
     let read = match stable_read_with_limit(&absolute, MAX_SOURCE_FILE_BYTES) {
         Ok(read) => read,
         Err(StableReadError::TooLarge { .. }) => return Ok(None),

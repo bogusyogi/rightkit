@@ -442,6 +442,25 @@ pub struct ScanDisposition {
 
 const MAX_SCAN_ERROR_DETAIL_CHARS: usize = 256;
 
+/// The state of an entry that is there and that this user may not read.
+const UNREADABLE: &str = "unreadable";
+
+impl ScanReport {
+    /// True when the walk could not read `path` or a folder above it. What it holds is unknown, which
+    /// is not the same as gone.
+    pub(crate) fn could_not_read(&self, path: &str) -> bool {
+        self.skipped
+            .iter()
+            .filter(|entry| entry.state == UNREADABLE)
+            .any(|entry| {
+                entry.path.is_empty()
+                    || path
+                        .strip_prefix(entry.path.as_str())
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            })
+    }
+}
+
 /// An entry this user may not read, or one that went away during the walk, is left out like an
 /// oversized file: the scan is still complete, for no later scan could read it either. An incomplete
 /// one would refuse every refresh of the repository. Any other error may hide readable source.
@@ -450,11 +469,15 @@ fn record_scan_skip(report: &mut ScanReport, path: String, reason: &str, error: 
         report.traversal_truncated = true;
         report.truncation_reasons.push(reason.into());
     }
+    let denied = error.kind() == std::io::ErrorKind::PermissionDenied;
+    if denied {
+        report.scope_skips.unreadable += 1;
+    }
     let detail = error.to_string();
     let detail: String = detail.chars().take(MAX_SCAN_ERROR_DETAIL_CHARS).collect();
     report.skipped.push(ScanDisposition {
         path,
-        state: "unavailable".into(),
+        state: if denied { UNREADABLE } else { "unavailable" }.into(),
         reason: format!("{reason}:{detail}"),
     });
 }
@@ -612,6 +635,7 @@ fn scan_repository_inner(
     let mut stack = vec![root.clone()];
     let mut visited = HashSet::new();
     let mut report = ScanReport::default();
+    let mut retry = crate::watch::DeniedRetry::new();
     while let Some(dir) = stack.pop() {
         if cancellation.is_cancelled() {
             return Err(GraphError::Cancelled);
@@ -621,7 +645,7 @@ fn scan_repository_inner(
             report.truncation_reasons.push("directory_limit".into());
             break;
         }
-        let canonical = match fs::canonicalize(&dir) {
+        let canonical = match retry.read(|| fs::canonicalize(&dir)) {
             Ok(path) => path,
             Err(error) if dir == root => return Err(GraphError::Root(error.to_string())),
             Err(error) => {
@@ -635,7 +659,7 @@ fn scan_repository_inner(
             continue;
         }
         let mut entries = Vec::new();
-        let directory_entries = match fs::read_dir(&dir) {
+        let directory_entries = match retry.read(|| fs::read_dir(&dir)) {
             Ok(entries) => entries,
             Err(error) if dir == root => return Err(GraphError::Root(error.to_string())),
             Err(error) => {
@@ -701,7 +725,7 @@ fn scan_repository_inner(
             // `file_type` does not follow links.  Resolve every entry before
             // admitting it so internal links are indexed while dangling or
             // escaping links receive an explicit typed disposition.
-            let target = match fs::canonicalize(&path) {
+            let target = match retry.read(|| fs::canonicalize(&path)) {
                 Ok(v) => v,
                 Err(error) => {
                     if ty.is_symlink() {
@@ -726,7 +750,7 @@ fn scan_repository_inner(
                 }
                 continue;
             }
-            let target_meta = match fs::metadata(&path) {
+            let target_meta = match retry.read(|| fs::metadata(&path)) {
                 Ok(v) => v,
                 Err(error) => {
                     record_scan_skip(&mut report, rel, "metadata_error", error);
@@ -772,7 +796,7 @@ fn scan_repository_inner(
                     });
                     continue;
                 }
-                let bytes = match fs::read(&path) {
+                let bytes = match retry.read(|| fs::read(&path)) {
                     Ok(v) => v,
                     Err(error) => {
                         record_scan_skip(&mut report, rel, "file_read_error", error);
