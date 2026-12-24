@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.2
+- Windows `tasklist::Contender`: finds a competing program once and applies the stand-down, ask-once or override rule. `keys::open_task_view` and `keys::lock_workstation`. Moved from a host. Not compiled.
 - Windows `window_shortcuts`: the global shortcuts of every window action and one extra shortcut of the host (defaults, choices, registration, refusals, state JSON), and `window_layout::Action::group`. Moved from a host. Not compiled.
 
 - Added `occupancy` (Windows): `monitor_has_fullscreen_occupancy` and `covering_window`, the live window walks behind a panel's full-screen and covered checks. Adds `rightkit-overlay`. Not compiled.

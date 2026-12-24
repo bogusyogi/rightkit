@@ -402,6 +402,26 @@ pub fn send_input(events: &[RawInput], ctx: &str) {
     }
 }
 
+/// Opens Task View by sending Win+Tab.
+pub fn open_task_view(ctx: &str) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LWIN, VK_TAB};
+    send_input(
+        &[
+            RawInput::key_down(VK_LWIN.0),
+            RawInput::key_down(VK_TAB.0),
+            RawInput::key_up(VK_TAB.0),
+            RawInput::key_up(VK_LWIN.0),
+        ],
+        ctx,
+    );
+}
+
+/// Asks Windows to show the lock screen.
+pub fn lock_workstation() -> windows::core::Result<()> {
+    // SAFETY: no arguments; it only asks Windows to show the lock screen.
+    unsafe { windows::Win32::System::Shutdown::LockWorkStation() }
+}
+
 fn send(events: &[RawInput]) {
     send_input(events, "keys");
 }
