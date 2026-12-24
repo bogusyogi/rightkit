@@ -2,6 +2,7 @@
 
 ## 0.2.0
 
+- Fix: pull and branch switch update the files. They moved the branch and left the old files, so the next commit undid the pulled changes. Pull takes the current branch's own branch on origin, never another one, and says so when there is none. `diff` shows the changes against the last commit instead of every file, and stops at 512 KiB instead of failing. Not compiled.
 - **Security:** the Responses route masks secrets in its request, as the other two routes now do in `rightkit-llm`. Not compiled.
 - Additive, moved from a host, not compiled: `binding_c_string` and `receipt_c_string` on the context-off runtime. (bogusyogi/coderight#567)
 - `context_off`: the phone context binding, with the schema strings passed in. Moved from a host, not compiled.
