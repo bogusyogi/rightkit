@@ -159,21 +159,22 @@ impl AccountKeeper {
                 StremioError::new("storage", "the OS credential store is not available")
             })?;
         let failed = |e: String| StremioError::new("storage", e);
-        // A locked keychain, or no secret service, is found before the password goes.
-        store.get_text(&self.slot).map_err(failed)?;
+        // A locked keychain, or no secret service, is found before the password goes. A read of an item
+        // that does not exist can succeed on a locked store, so a spare item is written and removed.
+        let probe = format!("{}.probe", self.slot);
+        store
+            .set_str(&probe, "probe")
+            .map_err(|e| failed(e.to_string()))?;
+        let _ = store.delete(&probe);
         let account = send()?;
         // Held over both writes, so no sign-out runs between them.
         let mut current = self.current.lock().unwrap_or_else(|p| p.into_inner());
         let before = store.get_text(&self.slot).map_err(failed)?;
-        keep_key(store, &self.slot, &account)?;
-        if let Err(e) = self
-            .storage
-            .set(&self.record_key, Some(&account.without_key()))
-        {
-            // The key goes back to what the record on disk goes with, as far as the store allows.
-            let _ = match before {
+        // The key goes back to what the record on disk goes with, as far as the store allows.
+        let put_back = || {
+            let _ = match &before {
                 Some(item) => store
-                    .set_str(&self.slot, &item)
+                    .set_str(&self.slot, item)
                     .map(|_| ())
                     .map_err(|e| e.to_string()),
                 None => store
@@ -181,6 +182,17 @@ impl AccountKeeper {
                     .map(|_| ())
                     .map_err(|e| e.to_string()),
             };
+        };
+        if let Err(e) = keep_key(store, &self.slot, &account) {
+            // The write can have gone through although the read back failed.
+            put_back();
+            return Err(e);
+        }
+        if let Err(e) = self
+            .storage
+            .set(&self.record_key, Some(&account.without_key()))
+        {
+            put_back();
             return Err(storage_error(e));
         }
         *current = Some(account.clone());
@@ -224,6 +236,7 @@ mod tests {
         durable: bool,
         fail_next_read: AtomicBool,
         refuse_delete: AtomicBool,
+        refuse_write: AtomicBool,
     }
 
     impl Backend for Memory {
@@ -244,6 +257,9 @@ mod tests {
             Ok(self.items.lock().expect("items").contains_key(slot))
         }
         fn set(&self, _: &Namespace, slot: &str, secret: &Secret, _: Interaction) -> Outcome<()> {
+            if self.refuse_write.load(Ordering::SeqCst) {
+                return Err(rightkit_credentials::Error::Denied);
+            }
             let mut items = self.items.lock().expect("items");
             items.insert(slot.to_owned(), secret.expose_bytes().to_vec());
             Ok(())
@@ -351,6 +367,22 @@ mod tests {
                 .expect("refused");
             assert_eq!(refused.code, "storage");
         }
+    }
+
+    // rk-test: contract
+    #[test]
+    fn a_store_that_refuses_writes_never_sees_the_password_go() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let backend = Arc::new(Memory {
+            durable: true,
+            ..Memory::default()
+        });
+        backend.refuse_write.store(true, Ordering::SeqCst);
+        let refused = keeper(dir.path(), Some(open(&backend)))
+            .sign_in(|| panic!("the password was sent"))
+            .err()
+            .expect("refused");
+        assert_eq!(refused.code, "storage");
     }
 
     // rk-test: contract
