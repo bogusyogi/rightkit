@@ -78,7 +78,9 @@ pub(crate) fn derive_trust_root(workspace_root: &str) -> Result<PathBuf, PolicyE
     // The root must be a workspace this engine knows: one with a recorded trust decision (or one
     // of its subfolders, rule 60). Any other absolute path a client sends (a home directory, `/`)
     // is refused, so the file API cannot be pointed at a folder nobody opened (API-04).
-    if !crate::api_stores::is_workspace_registered(&canonical) {
+    // The decision is stored under the plain path; `canonicalize` answers `\\?\C:\x` on Windows.
+    let plain = crate::api_permissions::strip_verbatim_prefix(&canonical.to_string_lossy());
+    if !crate::api_stores::is_workspace_registered(Path::new(&plain)) {
         return Err(PolicyError::Forbidden(
             "workspaceRoot is not a registered workspace of this engine; open and trust the folder first"
                 .into(),

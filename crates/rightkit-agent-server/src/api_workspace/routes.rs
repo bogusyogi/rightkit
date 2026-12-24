@@ -374,7 +374,7 @@ async fn put_workspace_file_handler(
         return Err(StatusCode::CONFLICT);
     }
     // A client that read the file before it was refused for editing holds a damaged copy of it.
-    if std::str::from_utf8(&current).is_err() {
+    if looks_binary(&current) || std::str::from_utf8(&current).is_err() {
         return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
 
