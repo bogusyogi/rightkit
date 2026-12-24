@@ -4,6 +4,8 @@
 use serde_json::{Value, json};
 
 pub mod cleanup;
+pub mod requests;
+pub mod storage;
 pub mod volumes;
 
 /// A command that did not succeed: the JSON to print, if any, and the exit code.

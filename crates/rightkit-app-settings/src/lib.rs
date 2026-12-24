@@ -2,6 +2,7 @@
 
 mod atomic;
 mod backend;
+pub mod cli;
 #[cfg(feature = "credentials-probe")]
 mod credentials_probe;
 mod document;
