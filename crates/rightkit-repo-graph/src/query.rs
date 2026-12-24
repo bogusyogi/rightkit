@@ -2832,7 +2832,11 @@ fn execute_query_impl(
             // a weaker historical anchor.
             if state == "unresolved" {
                 if let Some(previous_evidence) = request.input.get("previousEvidence") {
-                    let candidates: Vec<Value> = generation.nodes.iter().map(node_value).collect();
+                    let candidates: Vec<Value> = generation
+                        .nodes
+                        .iter()
+                        .map(crate::reanchor::anchor_candidate)
+                        .collect();
                     let reanchor =
                         crate::reanchor::reanchor_evidence(previous_evidence, &candidates);
                     if reanchor.get("state").and_then(Value::as_str) == Some("reanchored") {

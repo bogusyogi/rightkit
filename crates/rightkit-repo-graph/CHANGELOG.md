@@ -1,6 +1,11 @@
 # Changelog
 
 ## 0.5.0
+- Fixed: a resident process searched every later task against the task-seed index of the first indexed read of a generation. The index is now keyed on the nodes it was built from.
+- Fixed: `recall` cut its candidates in node-id order, so a seed could be missing from its own answer; candidates are in traversal order, seeds first.
+- Fixed: `expand` in both directions listed an edge once per level that met it and spent its ceilings on the copies.
+- Fixed: `path` searched depth-first on one edge budget and could report no path where a short one exists; it is breadth-first and names each ceiling once. A `path` without both ends is refused instead of answering found with an empty path.
+- Fixed: `resolve` with `previousEvidence` always answered `stale`: an indexed read did not load the candidates, and their evidence properties were not read.
 - **Breaking:** `security::redact_for_egress` and `security::MAX_SECURITY_{INPUT,OUTPUT}_BYTES` are removed; `lib_redaction::redact_for_egress` is the one redaction. The removed function left the token after `Bearer ` in place and panicked on text outside ASCII.
 - Fixed: redaction covers an `Authorization:` line, a whole private key block rather than its first line, a bearer token containing `+`, `/` or `=`, a URL password that also occurs earlier in the URL or has no user name, short JWT segments, and a 40-character run ending in `=` or bounded by `_`.
 
