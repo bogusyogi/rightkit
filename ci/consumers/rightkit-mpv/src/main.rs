@@ -13,7 +13,6 @@ fn check(name: &str, ok: bool) {
 }
 
 /// Compiled, never run: driving a player needs a real mpv.
-#[allow(dead_code)]
 fn drive(mpv: Mpv, source: &Source) -> Result<(), MpvError> {
     mpv.load(source, Some(1.0))?;
     mpv.control(Control::TogglePause)?;
@@ -33,6 +32,7 @@ fn config(binary: PathBuf, flags: &[&str]) -> MpvConfig {
 }
 
 fn main() {
+    let _: fn(Mpv, &Source) -> Result<(), MpvError> = drive;
     let idle = PlayerState::default();
     check(
         "a new player state is idle",

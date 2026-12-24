@@ -5210,7 +5210,7 @@
       "files": {
         "Cargo.toml": "549b9fa031b98936ff1ba71b0a472403e0c1d8d9590f193916c657f683b6b755",
         "README.md": "913bd6889998fb309d3a2c22e46c59bb179680b3515219a372a07d692c5b88b3",
-        "src/main.rs": "3d1bddfc6e4766eea7fed2c2317696a8cfb8ea5fe6942b85842f7e6407af42f1"
+        "src/main.rs": "94a7a339ff49b0b8d42cf37203fc052fe260a853cb68086d988012e97d50145d"
       }
     }
   }
