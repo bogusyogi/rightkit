@@ -2,6 +2,7 @@
 
 ## 0.1.0 (unpublished)
 - Additive, moved from a host: `steps::StepTimers::switch_on_if_marked` and `own_usage::{Budget, report}`. Not compiled.
+- Additive, moved from an app, not compiled: `note_command`, which records only a known command and only into an existing state folder.
 - Additive, moved from a host, not compiled: `areas::{of_method, of_thread, of_gauge}` and `report::INDEX_BUDGET`.
 - `steps::StepTimers`: per-step time and call counts of a repeating loop, reported once per interval. Moved from a host. Not compiled.
 

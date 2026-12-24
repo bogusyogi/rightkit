@@ -3,6 +3,7 @@
 ## 0.3.0
 - Additive, moved from a host, not compiled: `PermissionCache::attention_changed`.
 - Additive, moved from a host: `apps_windows::installer_flow::{Prompt::choices, Prompt::has_buttons, Prompt::mark, Prompt::package_path, Mark}`, what each prompt's card offers. Not compiled.
+- Additive, moved from an app, not compiled: `cli::pages::inspect_page`, the `inspect <page>` form, with the pages a host serves outside the router.
 - Additive, moved from a host, not compiled: `cli::pages` (the command router over a hub's pages), `cli::dry_run_uninstall` and `cli::UNINSTALL_APPLY_UNIX_ONLY`.
 - Additive, moved from a host, written, not compiled: `apps_windows::github_update::GithubUpdate` (the feed request and the verify-then-start of the pinned installer), `apps_windows::signed_parent::signed_sibling_parent`, `self_update::Snapshot::to_json`, `Phase::download_percent` and `Phase::progress`, `permissions::PermissionCache` and `local_network_state`. Adds `rightkit-time`, `rightkit-launcher` and, on Windows, `rightkit-win-ui`.
 

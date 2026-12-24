@@ -59,6 +59,60 @@ pub fn monitor(arguments: Vec<String>) -> Result<Value, CliFailure> {
     Ok(value)
 }
 
+/// One figure of a sample: its value, or why there is none.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Observed<'a> {
+    Value(&'a Value),
+    /// The sample's reason, when it gave one.
+    Unavailable(Option<&'a str>),
+}
+
+pub fn observed(figure: &Value) -> Observed<'_> {
+    match figure.get("value") {
+        Some(value) if !value.is_null() => Observed::Value(value),
+        _ => Observed::Unavailable(figure["label"].as_str()),
+    }
+}
+
+/// The figures of the `monitor` answer's `extended` sample that a person is shown.
+#[derive(Debug)]
+pub struct SampleRows<'a> {
+    /// Bytes received and sent since boot, or what the sample says instead.
+    pub network_bytes: Result<(&'a Value, &'a Value), Observed<'a>>,
+    pub network_rates: Observed<'a>,
+    pub charge_percent: &'a Value,
+    pub charging: &'a Value,
+    pub seconds_remaining: &'a Value,
+    pub watts: &'a Value,
+    pub celsius: &'a Value,
+    /// How many ports are listened on, or what the sample says instead.
+    pub listening_ports: Result<usize, Observed<'a>>,
+    pub processes: usize,
+}
+
+pub fn sample_rows(extended: &Value) -> SampleRows<'_> {
+    let counters = &extended["network"]["counters"];
+    let battery = &extended["battery"];
+    let ports = &extended["listening_ports"];
+    SampleRows {
+        network_bytes: match observed(counters) {
+            Observed::Value(bytes) => Ok((&bytes["received_bytes"], &bytes["transmitted_bytes"])),
+            unavailable => Err(unavailable),
+        },
+        network_rates: observed(&extended["network"]["rates"]),
+        charge_percent: &battery["charge_percent"]["value"],
+        charging: &battery["charging"]["value"],
+        seconds_remaining: &battery["seconds_remaining"]["value"],
+        watts: &battery["watts"]["value"],
+        celsius: &battery["celsius"]["value"],
+        listening_ports: match ports["value"].as_array() {
+            Some(list) => Ok(list.len()),
+            None => Err(observed(ports)),
+        },
+        processes: extended["processes"].as_array().map_or(0, Vec::len),
+    }
+}
+
 /// The status answer before the app adds what its saved files say.
 pub fn status() -> Value {
     json!({"schema_version":1,"system":crate::system_status(),"snapshots":{"capability":"unavailable","reason":"snapshot provider pending"},"purgeable_bytes":null})
@@ -137,5 +191,29 @@ impl ProcessAnswer {
                 .map_err(|e| format!("serialize groups: {e}"))?;
         }
         Ok((data, omitted > 0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_figure_keeps_its_reason_and_ports_are_counted() {
+        let sample = json!({
+            "network": {
+                "counters": {"value": {"received_bytes": 1, "transmitted_bytes": 2}},
+                "rates": {"value": null, "label": "needs two samples"},
+            },
+            "listening_ports": {"value": [1, 2, 3]},
+        });
+        let rows = sample_rows(&sample);
+        assert_eq!(rows.network_bytes, Ok((&json!(1), &json!(2))));
+        assert_eq!(
+            rows.network_rates,
+            Observed::Unavailable(Some("needs two samples"))
+        );
+        assert_eq!(rows.listening_ports, Ok(3));
+        assert_eq!(rows.processes, 0);
     }
 }
