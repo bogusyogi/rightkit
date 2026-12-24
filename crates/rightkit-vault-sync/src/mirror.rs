@@ -698,7 +698,12 @@ impl Mirror {
                     OpKind::Delete if !self.is_clean_delete(&op) => return None,
                     _ => {}
                 }
+                let parents = op.parents.into_iter().map(|parent| {
+                    let vault = map.vault_revision(&parent).map(str::to_string);
+                    (parent, vault)
+                });
                 Some(Incoming {
+                    parents: parents.collect(),
                     seq,
                     sync_revision: op.revision,
                     kind: op.kind,
@@ -898,6 +903,8 @@ pub(crate) struct Incoming {
     pub(crate) item: String,
     pub(crate) epoch: u64,
     pub(crate) ciphertext: Vec<u8>,
+    /// The operation's parents: each sync revision, with its vault revision when already bound.
+    pub(crate) parents: Vec<(String, Option<String>)>,
 }
 
 #[derive(Default)]
@@ -1097,6 +1104,14 @@ pub(crate) fn adopt_keys(
     Ok(())
 }
 
+/// Whether `head` is the vault revision of one of the operation's parents, bound before or in this import.
+fn follows(incoming: &Incoming, head: &str, bound: &[(String, String, u64)]) -> bool {
+    incoming.parents.iter().any(|(sync, vault)| {
+        let now = || bound.iter().find(|b| &b.0 == sync).map(|b| b.1.as_str());
+        vault.as_deref().or_else(now) == Some(head)
+    })
+}
+
 /// Imports the planned revisions and applies the planned tombstones. A revision whose key or collection is missing
 /// waits; one the vault refuses, or whose envelope names another item or epoch than the signed operation, is
 /// refused for good. `purge` also drops the tombstones the sync layer collected.
@@ -1107,6 +1122,8 @@ pub(crate) fn apply_incoming(
     now: u64,
 ) -> Result<Imported, Fail> {
     let mut done = Imported::default();
+    // Puts of this plan that are still waiting: a delete that follows one waits with it.
+    let mut unmet = BTreeSet::new();
     for incoming in plan {
         match incoming.kind {
             OpKind::Put => {
@@ -1132,24 +1149,32 @@ pub(crate) fn apply_incoming(
                         envelope.epoch(),
                     )),
                     Err(VaultError::Locked) => return Err(Fail::Locked),
-                    Err(VaultError::Unknown(_)) => done.waiting += 1,
+                    Err(VaultError::Unknown(_)) => {
+                        unmet.insert(incoming.sync_revision.as_str());
+                        done.waiting += 1;
+                    }
                     Err(_) => done.refused.push(incoming.sync_revision.clone()),
                 }
             }
             OpKind::Delete => match vault.heads(&incoming.item) {
-                // The item is in another collection now. Whoever deleted it where it was had not seen the move or
-                // what was changed since, so it stays. Refused, so that a move back does not delete it later.
-                Ok(_)
-                    if vault
-                        .collection_of(&incoming.item)
-                        .is_ok_and(|now| now != incoming.collection) =>
-                {
-                    done.refused.push(incoming.sync_revision.clone())
-                }
-                Ok(_) => match vault.delete_at(&incoming.item, now) {
-                    Ok(_) => {}
-                    Err(VaultError::Locked) => return Err(Fail::Locked),
-                    Err(_) => done.refused.push(incoming.sync_revision.clone()),
+                // Deletes only what its author had seen. A head it had not (the item was moved or changed since)
+                // stays, also when the move is later undone and a restart has forgotten this refusal.
+                Ok(heads) => match heads.as_slice() {
+                    [head] if follows(incoming, &head.revision, &done.bound) => {
+                        match vault.delete_at(&incoming.item, now) {
+                            Ok(_) => {}
+                            Err(VaultError::Locked) => return Err(Fail::Locked),
+                            Err(_) => done.refused.push(incoming.sync_revision.clone()),
+                        }
+                    }
+                    _ if incoming
+                        .parents
+                        .iter()
+                        .any(|(p, _)| unmet.contains(p.as_str())) =>
+                    {
+                        done.waiting += 1
+                    }
+                    _ => done.refused.push(incoming.sync_revision.clone()),
                 },
                 // Not in this vault, or already deleted.
                 Err(VaultError::Unknown(_)) => {}

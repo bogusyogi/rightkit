@@ -3,7 +3,7 @@
 ## 0.1.8 (unpublished)
 
 - Fixed, not compiled: an item moved to another collection and back, or moved and edited before either was sent, was refused by the other devices from then on. The revision now goes out naming the item's synced heads in its other collections too. (audit rightkit-039-1)
-- Fixed, not compiled: a delete made where the item was, before the move reached that device, deleted the moved and edited item with no conflict. It now counts as a refused import and the item stays. Known limit: the device that deleted it refuses every later change of it, and while the item is back in that collection its changes are not sent.
+- Fixed, not compiled: a delete made where the item was, before the move reached that device, deleted the moved and edited item with no conflict. It now counts as a refused import and the item stays. A delete applies only to a revision its author had, so a restart (which forgets the refusal) no longer deletes the item once it is moved back; the state file is unchanged. Known limit: the device that deleted it refuses every later change of it, and while the item is back in that collection its changes are not sent.
 - Requires `rightkit-password-vault` 0.3.4.
 
 ## 0.1.7

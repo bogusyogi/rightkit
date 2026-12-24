@@ -607,7 +607,7 @@ fn a_move_and_an_edit_made_before_either_is_sent_arrive_together() -> R {
 #[test]
 fn a_delete_made_where_the_item_was_does_not_delete_what_was_moved_and_edited() -> R {
     let server = MemServer::default();
-    let (first, second, item, _, work) = two_collections(&server)?;
+    let (first, second, item, personal, work) = two_collections(&server)?;
     first.sync_off()?;
     second.sync_off()?;
     second.run("vault.delete", json!({ "id": item }))?;
@@ -621,6 +621,15 @@ fn a_delete_made_where_the_item_was_does_not_delete_what_was_moved_and_edited() 
         status["import_refused"], 1,
         "the delete is shown, not applied"
     );
+    // Moved back, and sync restarted, which forgets the refusal: the delete had not seen this either.
+    first.save(Some(&item), &personal, "three")?;
+    first.run("vault.sync.now", json!({}))?;
+    first.sync_off()?;
+    first.sync_on()?;
+    let status = first.run("vault.sync.now", json!({}))?;
+    assert_eq!(status["code"], "ok", "{status}");
+    assert_eq!(status["import_refused"], 1, "judged again after the reload");
+    assert_eq!(first.places()?, [("three".to_string(), personal)]);
     Ok(())
 }
 
