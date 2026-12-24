@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.11
+- Windows `instance_mutex::InstanceLock::acquire_newest_wins`: asks the window of an older copy to close and waits for the lock. Moved from a host. Not compiled.
 - Windows `ui_records`: finding the UI executable, reading state records, the relay heartbeat and a stalled engine phase for a `UiSupervisor` host. Moved from a host. Not compiled.
 - macOS: a host reads its start time from the system instead of starting `ps` and `date`. A program started while another thread opens a listener could hold that port for a moment after the host had shut down.
 - A call whose result was announced in pieces and then could not be fetched (handoff, lost connection, deadline) returns the new non-retryable `result_undelivered` (`ERROR_RESULT_UNDELIVERED`, the cause in `details.cause`). `ClientPool` and the retrying calls no longer send the completed method again, idempotent or not. A request refused before dispatch is still resent. Not compiled or run.
