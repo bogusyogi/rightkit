@@ -272,6 +272,8 @@ export interface TrustRowFacts {
   what: string;
   when: string;
   refused: string | null;
+  unverified: boolean;
+  canForget: boolean;
 }
 
 /** The name, proof, kind, last seen and refusals of one trusted device, as the row shows them. */
@@ -292,7 +294,13 @@ export function trustRowFacts(d: TrustDevice, t: TrustFactLabels): TrustRowFacts
   const what = [d.kind ? kindNames[d.kind] ?? t.kindDevice : null, d.model].filter(Boolean).join(" · ");
   const when = d.present ? t.nearbyNow : t.lastSeen(ageText(d.lastSeenMs));
   const refused = d.refused > 0 ? t.refused(d.refused, d.refused === 1 ? t.timeSingular : t.timePlural) : null;
-  return { name, proof, proofStatus: d.proof === "certificate" ? "granted" : "unknown", what, when, refused };
+  return {
+    name, proof, proofStatus: d.proof === "certificate" ? "granted" : "unknown", what, when, refused,
+    /** Allowed although nothing proved which device it is. */
+    unverified: !d.verified && d.state === "allow",
+    /** Only a device that is not nearby can be forgotten. */
+    canForget: !d.present,
+  };
 }
 
 export interface SharingStatusLabels {
@@ -337,6 +345,9 @@ export type ChatSwitch =
 
 /** A chat switch reads on until the hub says it is off. */
 export const chatSwitchOn = (chat: ShareState["chat"], name: ChatSwitch): boolean => chat?.[name] !== false;
+
+/** Which chat switches a platform has: the socket fallback exists only where there are Unix sockets. */
+export const chatSwitchOffered = (name: ChatSwitch, platform: string): boolean => name !== "chatSocketFallback" || platform !== "windows";
 
 /** How hook delivery is chosen while none is stored. */
 export const hookDeliveryMode = (chat: ShareState["chat"]): "auto" | "on" | "off" => chat?.claudeHookDeliveryMode ?? "auto";

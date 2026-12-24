@@ -25,6 +25,18 @@ export interface HostConveniences {
   settingsHotkey?: { shortcut: string; display: string; error: string };
 }
 
+/** One switch of a host's snapshot: whether the host has published it, and whether it is on. */
+export const publishedSwitch = (settings: object | undefined | null, key: string): { published: boolean; on: boolean } => ({
+  published: !!settings && key in settings,
+  on: (settings as Record<string, unknown> | undefined | null)?.[key] === true,
+});
+
+/** A text setting of a host's snapshot, else null. */
+export const publishedText = (settings: object | undefined | null, key: string): string | null => {
+  const value = (settings as Record<string, unknown> | undefined | null)?.[key];
+  return typeof value === "string" ? value : null;
+};
+
 /** A habit that reads the keyboard is on and accessibility is granted, but input monitoring is still missing. */
 export const needsInputMonitoring = (on: unknown, host: Pick<HostConveniences, "accessibility" | "inputMonitoring">): boolean =>
   Boolean(on) && host.accessibility && !host.inputMonitoring;
