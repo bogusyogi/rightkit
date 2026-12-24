@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { expandPackageRecipeTarget, macPackageTriple } from "./package-recipe-targets.mjs";
 import { packageHookBinaries, writePackageHookSignedReceipt } from "./package-hook-signed.mjs";
-import { assertWindowsRunSigned } from "./sign-windows.mjs";
+import { assertWindowsRunSigned, hasValidAuthenticode } from "./sign-windows.mjs";
 import { WIN_PACKAGE_DEFAULT_TRIPLE, winPackageUpdaterDisabled } from "./win-package-recipe.mjs";
 import { access, readFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -42,7 +42,7 @@ import { rightKitVersionAllowed } from "./rightkit-version-policy.mjs";
 import { RightKitRegistryError, SNAPSHOT_ENV, loadAdmittedSnapshot, prepareRightKitResolution, rightKitLockInventory, summarizeSnapshot, verifiedVersionMaps } from "./rightkit-registry-resolver.mjs";
 import { collectReleasePreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
 import { patchTauriBundleType } from "./tauri-bundle-marker.mjs";
-import { verifyNsisEmbeddedBinary } from "./nsis-payload.mjs";
+import { inspectNsisContents, verifyNsisEmbeddedBinary } from "./nsis-payload.mjs";
 import { terminateProcessTree } from "./heavy-command.mjs";
 import { materializeHardeningEvidence } from "./hardening-evidence.mjs";
 import { signingReceiptPath } from "./signing-receipts.mjs";
@@ -2105,6 +2105,12 @@ async function verifyWindowsEmbedding({ root, target, files, markers, externalBi
     verified.push({ file, entry, signedSha256, verifiedSha256, embedded });
   }
 
+  // The named files are not all an installer carries: every member of the finished installer is read before it is signed.
+  const contents = [];
+  for (const installer of files) {
+    try { contents.push(inspectNsisContents(installer, { isSigned: hasValidAuthenticode })); } catch (error) { fail(error.message); }
+  }
+
   const identity = identityFile ? verified.pop() : null;
   const [{ embedded, entry: _rawEntry, ...rawExe }, ...sidecars] = verified;
   const receiptPath = windowsReceiptPath(root, "embedding");
@@ -2116,6 +2122,7 @@ async function verifyWindowsEmbedding({ root, target, files, markers, externalBi
     ...(sidecars.length ? { sidecars, externalBinArch: externalBins.arch } : {}),
     bundleMarkers: markers ?? [],
     embedded,
+    contents,
     verifiedAt: new Date().toISOString(),
   }, null, 2)}\n`);
 }

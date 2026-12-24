@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
-import { listNsisPayload, parseSevenZipListing, resolveSevenZip, verifyNsisEmbeddedBinary } from "./nsis-payload.mjs";
+import { inspectNsisContents, listNsisPayload, parseSevenZipListing, resolveSevenZip, verifyNsisEmbeddedBinary } from "./nsis-payload.mjs";
+import { PRIVATE_DEV_ENTRY_MARKER } from "./qa-control-scan.mjs";
 
 const workspace = mkdtempSync(path.join(tmpdir(), "rightkit-nsis-"));
 after(() => rmSync(workspace, { recursive: true, force: true }));
@@ -74,6 +75,45 @@ test("listNsisPayload surfaces the 7-Zip failure instead of reporting an empty p
     }),
     /could not read the NSIS payload.*Cannot open the file as archive/s,
   );
+});
+
+// 7-Zip stands in here: it lists the members and writes them out, as `x` does.
+function installerHolding(members, { extracted = members, status = 0 } = {}) {
+  return (_command, args) => {
+    if (args[0] === "l") return { status: 0, stdout: listingFor(...Object.keys(members)), stderr: "" };
+    const destination = args.find((arg) => arg.startsWith("-o")).slice(2);
+    for (const [name, bytes] of Object.entries(extracted)) {
+      mkdirSync(path.join(destination, path.posix.dirname(name)), { recursive: true });
+      writeFileSync(path.join(destination, ...name.split("/")), bytes);
+    }
+    return { status, stdout: "", stderr: status ? "Unsupported Method" : "" };
+  };
+}
+const inspect = (members, options = {}) => {
+  const said = [];
+  const result = inspectNsisContents(path.join(workspace, "setup.exe"), { sevenZip: "7z", run: installerHolding(members, options), isSigned: (file) => readFileSync(file, "utf8").startsWith("SIGNED"), log: (line) => said.push(line) });
+  return { ...result, said };
+};
+
+test("every member of the installer is looked at: unsigned DLLs are named, NSIS's own files are not asked for a signature", () => {
+  const result = inspect({ "app.exe": "SIGNED", "runtime/tool.exe": "SIGNED", "runtime/vendor.dll": "plain", "$PLUGINSDIR/System.dll": "plain", "uninstall.exe": "plain", "legal/EULA.md": "text" });
+  assert.equal(result.members, 6);
+  assert.deepEqual(result.unsignedDlls, ["runtime/vendor.dll"]);
+  assert.match(result.said.join("\n"), /runtime\/vendor\.dll/);
+});
+
+test("an unsigned executable anywhere in the installer is refused by name", () => {
+  assert.throws(() => inspect({ "app.exe": "SIGNED", "runtime/whisper-cli.exe": "plain", "runtime/b.EXE": "plain" }), (error) => error.code === "TAURI_AUTHENTICODE_PAYLOAD_UNSIGNED_EXECUTABLE" && /runtime\/whisper-cli\.exe/.test(error.message) && /runtime\/b\.EXE/.test(error.message));
+});
+
+test("a member that carries the private dev entry is refused, whatever it is called", () => {
+  assert.throws(() => inspect({ "app.exe": "SIGNED", "resources/helper.bin": `x${PRIVATE_DEV_ENTRY_MARKER}x` }), /private dev entry point[\s\S]*helper\.bin/);
+});
+
+test("an installer that cannot be listed or wholly extracted is refused, never passed", () => {
+  assert.throws(() => inspect({ "app.exe": "SIGNED" }, { status: 2 }), /could not extract every member.*Unsupported Method/);
+  assert.throws(() => inspect({ "app.exe": "SIGNED", "data.bin": "x" }, { extracted: { "app.exe": "SIGNED" } }), /lists 2 and 1 came out/);
+  assert.throws(() => inspect({}), /lists no member/);
 });
 
 test("verifyNsisEmbeddedBinary accepts a payload whose bytes match the signed EXE", () => {

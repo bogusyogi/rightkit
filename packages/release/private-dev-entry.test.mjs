@@ -60,6 +60,20 @@ test("the dev entry point is found inside a disk image", { skip: process.platfor
   assertNoPrivateDevEntry([image("ok")], "here");
 }));
 
+// The R2 store checks a sealed file as the bytes it will send, not as a path.
+test("the dev entry point is found inside a disk image given as bytes, as the R2 store gives it", { skip: process.platform !== "darwin" }, () => withApp(async ({ tmp, write }) => {
+  write("in/App.app/app", true);
+  write("ok/App.app/app", false);
+  const image = (folder) => { const file = path.join(tmp, `${folder}.dmg`); const made = spawnSync("/usr/bin/hdiutil", ["create", "-quiet", "-fs", "HFS+", "-format", "UDZO", "-srcfolder", path.join(tmp, folder), file], { encoding: "utf8" }); assert.equal(made.status, 0, made.stderr); return fs.readFileSync(file); };
+  const marked = image("in");
+  assert.equal(marked.includes(PRIVATE_DEV_ENTRY_MARKER), false, "the image is compressed, so reading its bytes finds nothing");
+  assert.throws(() => assertNoPrivateDevEntry([marked], "here"), REFUSED);
+  assertNoPrivateDevEntry([image("ok")], "here");
+  const object = { bucket: "public", key: "app/App.dmg" };
+  const store = publicationStore({ bucket: "public", objects: [object] }, { dryRun: false, credentials: {}, fetchImpl: unreachable });
+  await assert.rejects(store.write(object, { bytes: marked, sizeBytes: marked.length }), REFUSED);
+}));
+
 test("macOS notarization refuses the dev entry point inside the app before any tool runs", () => withApp(({ tmp, write }) => {
   const archive = write("App.dmg", false);
   write("App.app/Contents/MacOS/app", true);
