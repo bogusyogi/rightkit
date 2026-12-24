@@ -19,6 +19,25 @@ public struct RightKitVolume: Sendable {
     public var usedFraction: Double { min(Double(max(total - free, 0)) / Double(total), 1) }
 }
 
+/// Which of the volumes a summary leads with.
+public struct RightKitVolumeRoles: Sendable {
+    /// The startup volume, else the first internal one, else the first.
+    public let inside: RightKitVolume
+    /// The first other volume that is not internal.
+    public let external: RightKitVolume?
+    /// Every volume, `inside` first.
+    public let ordered: [RightKitVolume]
+
+    /// Nil without volumes.
+    public init?(_ volumes: [RightKitVolume]) {
+        guard let inside = volumes.first(where: \.isStartup) ?? volumes.first(where: \.isInternal) ?? volumes.first
+        else { return nil }
+        self.inside = inside
+        external = volumes.first { !$0.isInternal && $0.id != inside.id }
+        ordered = [inside] + volumes.filter { $0.id != inside.id }
+    }
+}
+
 /// Local, writable, browsable volumes, cached briefly and forgotten when volumes change.
 public final class RightKitVolumeCatalog: @unchecked Sendable {
     private static let keys: [URLResourceKey] = [

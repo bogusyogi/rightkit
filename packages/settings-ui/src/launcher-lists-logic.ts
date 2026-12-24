@@ -106,6 +106,25 @@ export function removeAt<T>(list: T[], index: number): T[] {
   return list.filter((_, i) => i !== index);
 }
 
+type EditedList = "appHotkeys" | "quicklinks" | "snippets" | "commands" | "shortcutAliases";
+
+/** The configuration with some fields of one entry changed. */
+export function withEntry<K extends EditedList>(config: LauncherConfig, list: K, index: number, patch: Partial<LauncherConfig[K][number]>): LauncherConfig {
+  const entries = config[list] as LauncherConfig[K][number][];
+  return { ...config, [list]: entries.map((entry, i) => (i === index ? { ...entry, ...patch } : entry)) };
+}
+
+const BLANK_ENTRIES = {
+  appHotkeys: { path: "", hotkey: "" },
+  quicklinks: { name: "", keyword: "", template: "" },
+  snippets: { name: "", keyword: "", body: "" },
+  commands: { name: "", keyword: "", command: "", hotkey: "" },
+};
+
+/** The configuration with an empty entry at the end of one list. */
+export const withBlankEntry = (config: LauncherConfig, list: keyof typeof BLANK_ENTRIES): LauncherConfig =>
+  ({ ...config, [list]: [...config[list], { ...BLANK_ENTRIES[list] }] });
+
 /** The shortcuts the hotkey list offers: the host's names first, then any others the saved hotkeys name. */
 export function hotkeyNames(shortcutNames: string[], list: ShortcutHotkey[]): string[] {
   const names = [...shortcutNames];

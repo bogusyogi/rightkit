@@ -149,3 +149,34 @@ fn search_windows(
     unsafe { EnumWindows(visit, (&mut search as *mut Search) as isize) };
     search.found
 }
+
+/// The visible window of `class` that runs `program`. When the program's path is not known, a
+/// program file called `file_name` counts.
+pub fn find_program_window(
+    class: &str,
+    program: Option<&Path>,
+    file_name: &str,
+) -> Option<(u32, isize)> {
+    find_window(class, &|image| match program {
+        Some(path) => same_path(image, path),
+        None => image
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(file_name)),
+    })
+}
+
+/// The hidden window of `class`, only when it is window `number` of process `pid` and that process
+/// runs `program`.
+pub fn find_hidden_program_window(
+    class: &str,
+    program: &Path,
+    pid: u32,
+    number: u32,
+) -> Option<isize> {
+    let (owner, window) = find_hidden_window(class, pid, &|image| same_path(image, program))?;
+    (owner == pid && window != 0 && u32::try_from(window).ok()? == number).then_some(window)
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    left.as_os_str().eq_ignore_ascii_case(right.as_os_str())
+}

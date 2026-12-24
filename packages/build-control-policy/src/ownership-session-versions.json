@@ -792,7 +792,7 @@
     "rightkit-agent-engine-attention": "0.2.7",
     "rightkit-agent-engine-cli": "0.1.1",
     "rightkit-agent-engine-core": "0.3.0",
-    "rightkit-agent-engine-history": "0.1.6",
+    "rightkit-agent-engine-history": "0.1.7",
     "rightkit-agent-engine-mobile-runtime": "0.2.0",
     "rightkit-agent-engine-protocol": "0.5.0",
     "rightkit-agent-engine-runtime-middleware": "0.1.5",
@@ -817,7 +817,7 @@
     "rightkit-agent-transcript": "0.1.5",
     "rightkit-agents": "0.4.0",
     "rightkit-ai-accounts": "0.1.7",
-    "rightkit-ai-keys": "0.1.1",
+    "rightkit-ai-keys": "0.1.2",
     "rightkit-android": "0.3.9",
     "rightkit-app-cli": "0.1.0",
     "rightkit-app-host": "0.1.3",
@@ -856,9 +856,10 @@
     "rightkit-connector-gen": "0.1.0",
     "rightkit-content-plan": "0.2.2",
     "rightkit-content-proof": "0.1.1",
+    "rightkit-content-views": "0.1.0",
     "rightkit-context": "0.3.0",
     "rightkit-context-client": "0.2.1",
-    "rightkit-context-core": "0.2.0",
+    "rightkit-context-core": "0.2.1",
     "rightkit-context-federation": "0.3.0",
     "rightkit-context-protocol": "0.2.2",
     "rightkit-context-provider-sdk": "0.2.0",
@@ -871,13 +872,14 @@
     "rightkit-crypto": "0.1.4",
     "rightkit-daemon": "0.9.11",
     "rightkit-daemon-remote": "0.1.0",
-    "rightkit-db": "0.5.13",
+    "rightkit-db": "0.5.14",
     "rightkit-decimal": "0.1.0",
     "rightkit-deep-link": "0.1.3",
     "rightkit-desktop-tweaks": "0.3.2",
     "rightkit-device": "0.5.4",
     "rightkit-device-link": "0.1.0",
     "rightkit-device-link-core": "0.2.0",
+    "rightkit-device-link-host": "0.1.0",
     "rightkit-device-link-types": "0.1.5",
     "rightkit-dictation-app-runtime": "0.4.0",
     "rightkit-dictation-command-host": "0.4.0",
@@ -920,7 +922,7 @@
     "rightkit-gpu": "0.1.1",
     "rightkit-hooks": "0.4.1",
     "rightkit-hotkeys": "0.1.10",
-    "rightkit-http": "0.4.2",
+    "rightkit-http": "0.4.3",
     "rightkit-i18n": "0.1.1",
     "rightkit-identity": "0.1.4",
     "rightkit-ingest-engine": "0.1.0",
@@ -949,7 +951,9 @@
     "rightkit-media-gen-approvals": "0.2.0",
     "rightkit-media-gen-client": "0.1.2",
     "rightkit-media-gen-models": "0.2.0",
+    "rightkit-media-library": "0.1.0",
     "rightkit-media-pipeline": "0.3.0",
+    "rightkit-media-services": "0.1.0",
     "rightkit-memory": "0.4.0",
     "rightkit-memory-client": "0.3.0",
     "rightkit-memory-core": "0.2.2",
@@ -957,6 +961,7 @@
     "rightkit-mesh": "0.3.0",
     "rightkit-models": "0.7.10",
     "rightkit-motion": "0.4.2",
+    "rightkit-mpv": "0.1.0",
     "rightkit-notch-ui": "0.2.7",
     "rightkit-notifications": "0.1.4",
     "rightkit-now-playing": "0.1.0",
@@ -983,14 +988,14 @@
     "rightkit-qa": "0.11.0",
     "rightkit-qa-host": "0.1.1",
     "rightkit-record": "0.4.2",
-    "rightkit-reframe": "0.2.1",
+    "rightkit-reframe": "0.2.2",
     "rightkit-remote-compute": "0.3.0",
     "rightkit-remote-gateway": "0.2.0",
     "rightkit-remote-run": "0.1.0",
     "rightkit-repo-graph": "0.5.0",
     "rightkit-repo-graph-grammars": "0.1.1",
     "rightkit-research": "0.1.3",
-    "rightkit-review": "0.6.1",
+    "rightkit-review": "0.6.2",
     "rightkit-roots": "0.3.5",
     "rightkit-sandbox": "0.7.1",
     "rightkit-scheduler": "0.4.0",
@@ -1011,9 +1016,9 @@
     "rightkit-system-monitor": "0.3.6",
     "rightkit-tauri-shell": "0.8.23",
     "rightkit-terminal-ui": "0.3.0",
-    "rightkit-text-polish": "0.1.4",
+    "rightkit-text-polish": "0.1.5",
     "rightkit-theme": "0.1.2",
-    "rightkit-time": "0.1.5",
+    "rightkit-time": "0.1.6",
     "rightkit-timeline": "0.1.2",
     "rightkit-transcript": "0.4.2",
     "rightkit-transcript-library": "0.1.11",
@@ -1037,7 +1042,7 @@
     "rightkit-vault-sync": "0.1.7",
     "rightkit-vault-wasm": "0.2.0",
     "rightkit-vault-workload": "0.1.1",
-    "rightkit-video-project": "0.1.4",
+    "rightkit-video-project": "0.1.5",
     "rightkit-voice-commands": "0.1.3",
     "rightkit-wait": "0.1.0",
     "rightkit-web-extract": "0.1.3",
@@ -1442,7 +1447,8 @@
     ],
     "rightkit-agent-engine-history": [
       "0.1.4",
-      "0.1.5"
+      "0.1.5",
+      "0.1.6"
     ],
     "rightkit-agent-engine-mobile-runtime": [
       "0.1.2",
@@ -1581,7 +1587,8 @@
       "0.1.6"
     ],
     "rightkit-ai-keys": [
-      "0.1.0"
+      "0.1.0",
+      "0.1.1"
     ],
     "rightkit-android": [
       "0.2.0",
@@ -1700,7 +1707,9 @@
       "0.1.0",
       "0.1.1"
     ],
-    "rightkit-bench": ["0.2.1"],
+    "rightkit-bench": [
+      "0.2.1"
+    ],
     "rightkit-bot-messaging": [
       "0.3.1",
       "0.3.2",
@@ -1803,6 +1812,9 @@
       "0.2.0",
       "0.2.1",
       "0.2.2"
+    ],
+    "rightkit-context-core": [
+      "0.2.0"
     ],
     "rightkit-context-federation": [
       "0.2.1",
@@ -1920,7 +1932,8 @@
       "0.5.9",
       "0.5.10",
       "0.5.11",
-      "0.5.12"
+      "0.5.12",
+      "0.5.13"
     ],
     "rightkit-deep-link": [
       "0.1.1",
@@ -2205,7 +2218,8 @@
       "0.3.7",
       "0.3.8",
       "0.4.0",
-      "0.4.1"
+      "0.4.1",
+      "0.4.2"
     ],
     "rightkit-i18n": [
       "0.1.0"
@@ -2643,7 +2657,8 @@
       "0.4.1"
     ],
     "rightkit-reframe": [
-      "0.2.0"
+      "0.2.0",
+      "0.2.1"
     ],
     "rightkit-remote-compute": [
       "0.2.1",
@@ -2675,7 +2690,8 @@
     "rightkit-review": [
       "0.2.0",
       "0.4.0",
-      "0.6.0"
+      "0.6.0",
+      "0.6.1"
     ],
     "rightkit-roots": [
       "0.2.1",
@@ -2842,7 +2858,8 @@
     "rightkit-text-polish": [
       "0.1.1",
       "0.1.2",
-      "0.1.3"
+      "0.1.3",
+      "0.1.4"
     ],
     "rightkit-theme": [
       "0.1.0",
@@ -2850,7 +2867,8 @@
     ],
     "rightkit-time": [
       "0.1.0",
-      "0.1.4"
+      "0.1.4",
+      "0.1.5"
     ],
     "rightkit-timeline": [
       "0.1.1"
@@ -2953,7 +2971,8 @@
       "0.1.0"
     ],
     "rightkit-video-project": [
-      "0.1.3"
+      "0.1.3",
+      "0.1.4"
     ],
     "rightkit-voice-commands": [
       "0.1.1",

@@ -67,6 +67,28 @@ public struct UsageArchive: Sendable {
         return result
     }
 
+    /// A kept reading as it is shown before its source answers again.
+    static func stale(_ item: (snapshot: UsageSnapshot, fetchedAt: Date)) -> UsageSnapshot {
+        var snapshot = item.snapshot
+        snapshot.status = .stale(since: item.fetchedAt)
+        snapshot.readAt = item.fetchedAt
+        return snapshot
+    }
+
+    /// What `load` gave, as a launch shows it: by id, the disconnected left out, a source named as the person
+    /// named it.
+    public static func readings(
+        _ loaded: [String: (snapshot: UsageSnapshot, fetchedAt: Date)], without disconnected: Set<String>,
+        nicknames: [String: String]
+    ) -> [UsageSnapshot] {
+        loaded.keys.sorted().compactMap { id in
+            guard !disconnected.contains(id), let item = loaded[id] else { return nil }
+            var snapshot = stale(item)
+            if let name = nicknames[id] { snapshot.displayName = name }
+            return snapshot
+        }
+    }
+
     private static func isLiveCodexWindow(_ id: String) -> Bool {
         id == "primary" || id == "secondary"
             || id.hasPrefix("spark")

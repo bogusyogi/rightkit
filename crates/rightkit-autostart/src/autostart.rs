@@ -455,6 +455,33 @@ fn reg_write_binary(key: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
     }
 }
 
+/// Whether `name` has a `Run` value that Windows will start: Task Manager's flag turns it off.
+#[cfg(windows)]
+fn run_entry_starts(keys: &RegistryKeys, name: &str) -> bool {
+    reg(&["QUERY", &keys.run, "/v", name]).is_ok_and(|o| o.status.success())
+        && !disabled_in_task_manager(keys, name)
+}
+
+#[cfg(windows)]
+fn disabled_in_task_manager(keys: &RegistryKeys, name: &str) -> bool {
+    reg_read_binary(&keys.startup_approved, name)
+        .is_some_and(|bytes| startup_approved_is_disabled(&bytes))
+}
+
+/// The user turned login launch on: a flag left by Task Manager would keep the entry from starting.
+#[cfg(windows)]
+fn enable_in_task_manager(keys: &RegistryKeys, name: &str) -> Result<(), String> {
+    if !disabled_in_task_manager(keys, name) {
+        return Ok(());
+    }
+    let out = reg(&["DELETE", &keys.startup_approved, "/v", name, "/f"])?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+    }
+}
+
 /// True when this call goes through `SMAppService` (see [`MacosBackend::ServiceManagement`]).
 pub fn uses_service_management(spec: &AutostartSpec) -> bool {
     cfg!(target_os = "macos")
@@ -532,9 +559,7 @@ pub fn status(spec: &AutostartSpec) -> AutostartStatus {
     }
     #[cfg(windows)]
     {
-        let enabled = reg(&["QUERY", RUN_KEY, "/v", &spec.app_id])
-            .map(|o| o.status.success())
-            .unwrap_or(false);
+        let enabled = run_entry_starts(&RegistryKeys::default(), &spec.app_id);
         AutostartStatus {
             supported: true,
             enabled,
@@ -575,7 +600,10 @@ pub fn set_enabled(spec: &AutostartSpec, enabled: bool) -> Result<AutostartStatu
     if uses_service_management(spec) {
         set_enabled_service_management(spec, enabled)?;
     } else if enabled {
-        write_entry(&RegistryKeys::default(), spec)?;
+        let keys = RegistryKeys::default();
+        write_entry(&keys, spec)?;
+        #[cfg(windows)]
+        enable_in_task_manager(&keys, &spec.app_id)?;
     } else {
         remove_entry(spec)?;
     }
@@ -935,6 +963,33 @@ mod tests {
             "too short to be a Task Manager record"
         );
         assert!(!startup_approved_is_disabled(&[]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_task_manager_disable_reads_as_off_until_the_user_turns_it_on() {
+        let root = format!(
+            r"HKCU\Software\RightKitTest\autostart-{}",
+            std::process::id()
+        );
+        let keys = RegistryKeys {
+            run: format!(r"{root}\Run"),
+            startup_approved: format!(r"{root}\StartupApproved"),
+        };
+        write_entry(&keys, &spec("demo", AutostartOptions::default(), None)).unwrap();
+        assert!(run_entry_starts(&keys, "demo"));
+
+        reg_write_binary(
+            &keys.startup_approved,
+            "demo",
+            &[3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8],
+        )
+        .unwrap();
+        assert!(!run_entry_starts(&keys, "demo"));
+
+        enable_in_task_manager(&keys, "demo").unwrap();
+        assert!(run_entry_starts(&keys, "demo"));
+        let _ = reg(&["DELETE", &root, "/f"]);
     }
 
     // The entries below are written under a temporary home, never the real user's.

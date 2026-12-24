@@ -28,17 +28,30 @@ pub(crate) fn fill_entropy(buf: &mut [u8]) -> std::io::Result<()> {
     }
 }
 
-/// `bytes` random bytes from the OS entropy source, as lowercase hex. At most 256 bytes.
+/// `bytes` random bytes from the OS entropy source, as lowercase hex.
 #[cfg(any(feature = "viewer", feature = "update"))]
 pub(crate) fn random_hex(bytes: usize) -> Result<String, crate::error::ShellError> {
-    let mut buf = vec![0_u8; bytes.min(256)];
-    fill_entropy(&mut buf).map_err(|e| {
-        crate::error::ShellError::Other(format!("could not generate a random token: {e}"))
-    })?;
+    let mut buf = vec![0_u8; bytes];
+    // `getentropy` refuses more than 256 bytes in one call.
+    for chunk in buf.chunks_mut(256) {
+        fill_entropy(chunk).map_err(|e| {
+            crate::error::ShellError::Other(format!("could not generate a random token: {e}"))
+        })?;
+    }
     let mut out = String::with_capacity(buf.len() * 2);
     for byte in buf {
         use std::fmt::Write;
         let _ = write!(out, "{byte:02x}");
     }
     Ok(out)
+}
+
+#[cfg(all(test, any(feature = "viewer", feature = "update")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_request_is_not_cut_short() {
+        assert_eq!(random_hex(600).unwrap().len(), 1200);
+    }
 }

@@ -205,3 +205,44 @@ pub trait JournalHost: Send + Sync {
         "journal"
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::KindFacts;
+
+    #[test]
+    fn an_audited_run_is_clean_only_with_nothing_open_and_a_receipt_of_no_effect() {
+        let acting = KindFacts {
+            audited: true,
+            ..KindFacts::new("acting")
+        };
+        assert!(!acting.lost_run_is_clean(|| true, || true));
+        assert!(!acting.lost_run_is_clean(|| false, || false));
+        assert!(acting.lost_run_is_clean(|| false, || true));
+        assert!(!KindFacts::new("unknown").lost_run_is_clean(|| false, || true));
+        let asking = KindFacts {
+            effect_free: true,
+            ..KindFacts::new("asking")
+        };
+        assert!(asking.lost_run_is_clean(|| true, || false));
+        let reading = KindFacts {
+            read_only: true,
+            ..asking
+        };
+        assert!(!reading.lost_run_is_clean(|| false, || true));
+    }
+
+    #[test]
+    fn background_work_stops_yielding_once_it_has_waited() {
+        let background = KindFacts {
+            background_wait_secs: Some(600),
+            ..KindFacts::new("background")
+        };
+        let created = "2026-01-01T00:00:00Z";
+        let at = 1_767_225_600_000;
+        assert!(background.yields(created, at + 599_000));
+        assert!(!background.yields(created, at + 600_000));
+        assert!(!background.yields("not a time", at));
+        assert!(!KindFacts::new("asked").yields(created, at));
+    }
+}

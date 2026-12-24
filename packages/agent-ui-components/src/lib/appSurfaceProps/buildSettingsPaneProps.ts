@@ -30,7 +30,7 @@ export type BuildSettingsPanePropsParams = {
   settingsTab: SettingsTab;
   setSettingsTab: (tab: SettingsTab) => void;
   selected: SettingsPaneProps["selectedSession"];
-  permissionMode: PermissionMode;
+  permissionMode: PermissionMode | null;
   selectPermissionMode?: (mode: PermissionMode) => Promise<void>;
   permissionModeCycle?: () => Promise<void>;
   orchestration: Pick<

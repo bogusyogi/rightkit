@@ -3,14 +3,13 @@ import { useEffect, useRef, useState } from "react";
 import {
   attachmentRefusal,
   createExecutionProcess,
-  getTranscript,
   interruptRun,
   killExecutionProcess,
   orchestrate,
+  permissionModeSettled,
   rewindSession,
   runCommand,
   sendMessage,
-  setPermissionMode,
   writeExecutionProcessStdin,
   type Attachment,
   type PermissionMode,
@@ -61,7 +60,8 @@ interface UseAppInteractionActionsParams {
   workspaceRoot: string;
   providerKeyMissing: boolean;
   isWorking: boolean;
-  permissionMode: PermissionMode;
+  /** No longer read: only the mode picker writes a session's permission mode. */
+  permissionMode?: PermissionMode | null;
   messages: TranscriptMessage[];
   terminalInput: string;
   selectedTerminalProcessId: string | null;
@@ -103,7 +103,6 @@ export function useAppInteractionActions({
   workspaceRoot,
   providerKeyMissing,
   isWorking,
-  permissionMode,
   messages,
   terminalInput,
   selectedTerminalProcessId,
@@ -132,8 +131,6 @@ export function useAppInteractionActions({
   newSessionDriverKind,
   readySessionId,
 }: UseAppInteractionActionsParams) {
-  const selectedIdRef = useRef<string | null>(selected?.id ?? null);
-  selectedIdRef.current = selected?.id ?? null;
   const creatingSessionRef = useRef(false);
   const [firstPrompt, setFirstPrompt] = useState<(Prompt & { sessionId: string }) | null>(null);
 
@@ -175,7 +172,6 @@ export function useAppInteractionActions({
     setIsWorking(true);
     setStatus("Sending...");
     try {
-      await setPermissionMode(config, selected.id, permissionMode);
       await sendMessage(
         config,
         selected.id,
@@ -185,7 +181,6 @@ export function useAppInteractionActions({
         workspaceRoot,
         references.length ? references : undefined,
       );
-      void reconcileTranscriptAfterSend(config, selected.id, messageText);
     } catch (err) {
       setMessages((rows) => rows.filter((row) => row.id !== localMessageId));
       restorePrompt({ text: messageText, attachments, references });
@@ -210,43 +205,6 @@ export function useAppInteractionActions({
         };
       }),
     );
-  }
-
-  async function reconcileTranscriptAfterSend(
-    activeConfig: DaemonConfig,
-    sessionId: string,
-    submittedText: string,
-  ) {
-    const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline) {
-      await new Promise((resolve) => window.setTimeout(resolve, 1000));
-      let rows: TranscriptMessage[];
-      try {
-        rows = (await getTranscript(activeConfig, sessionId)).filter(
-          (row) => row.$kind !== "system",
-        );
-      } catch {
-        continue;
-      }
-      if (selectedIdRef.current !== sessionId) return;
-      setMessages(rows);
-      let submittedIndex = -1;
-      for (let index = rows.length - 1; index >= 0; index -= 1) {
-        const row = rows[index];
-        if (row.$kind === "user" && (!submittedText || row.content === submittedText)) {
-          submittedIndex = index;
-          break;
-        }
-      }
-      const completed = rows
-        .slice(Math.max(0, submittedIndex + 1))
-        .some((row) => row.$kind === "assistant");
-      if (submittedIndex >= 0 && completed) {
-        setIsWorking(false);
-        setStatus("Ready");
-        return;
-      }
-    }
   }
 
   function appendLocalAssistant(content: string, prefix: string) {
@@ -374,6 +332,7 @@ export function useAppInteractionActions({
       composerState.rememberPrompt(text);
       composerState.clear();
       try {
+        if (selected) await permissionModeSettled(selected.id);
         await driverSend(text, undefined, attachments.length ? attachments : undefined);
       } catch (err) {
         restorePrompt({ text, attachments, references }, attachments.length > 0);

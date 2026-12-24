@@ -468,7 +468,7 @@ impl fmt::Display for ExitReason {
     }
 }
 
-/// Broadcast on lifecycle transitions & boot-stage diagnostics. Carries enough to debug a terminal
+/// Broadcast on lifecycle transitions. Carries enough to debug a terminal
 /// `Down` without a debugger: generation, attempt, restarts in the rolling
 /// window, the last exit code and reason, the redacted stderr tail.
 #[derive(Debug, Clone, Serialize)]
@@ -934,19 +934,6 @@ impl Shared {
     }
     fn lock(&self) -> MutexGuard<'_, State> {
         self.st.lock().unwrap_or_else(|e| e.into_inner())
-    }
-    /// Fixed boot-stage diagnostics use the existing lifecycle stream, with no retained history.
-    /// Unix milliseconds align these events with the fixture's process-side trace.
-    fn mark(&self, generation: u64, stage: &str) {
-        let ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis());
-        let g = self.lock();
-        self.emit(
-            &g,
-            format!("boot_stage {ms} gen {generation} {stage}"),
-            None,
-        );
     }
     fn now(&self) -> Duration {
         self.epoch.elapsed()
@@ -1733,7 +1720,6 @@ fn boot(sh: &Arc<Shared>, initial: bool) -> JobResult<()> {
         }
         (g.generation, recovering)
     };
-    sh.mark(generation, "boot entered");
 
     let fail = |reason: ExitReason, code: &str, message: String, stderr: String| -> JobResult<()> {
         let err = JobError::supervisor(code, message);
@@ -1837,24 +1823,7 @@ fn boot(sh: &Arc<Shared>, initial: bool) -> JobResult<()> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // Diagnostics only: how long the process-wide spawn lock (taken by every spawn on Windows,
-    // held across CreateProcess) takes to get, separate from the spawn itself.
-    #[cfg(windows)]
-    {
-        sh.mark(generation, "spawn lock probe begin");
-        rightkit_child_process::with_windows_spawn_lock(|| ());
-        sh.mark(generation, "spawn lock probe end");
-    }
-    sh.mark(generation, "spawn begin");
     let spawned = command.spawn();
-    sh.mark(
-        generation,
-        if spawned.is_ok() {
-            "spawn returned ok"
-        } else {
-            "spawn returned error"
-        },
-    );
     let mut child = match spawned {
         Ok(c) => c,
         Err(e) => {
@@ -1917,15 +1886,10 @@ fn boot(sh: &Arc<Shared>, initial: bool) -> JobResult<()> {
     let stdin = match launch_frame {
         None => stdin,
         Some(frame) => {
-            sh.mark(generation, "launch frame write begin");
             let delivered = deliver_launch_frame(stdin, frame, sh.cfg.hello_timeout);
             match delivered {
-                Ok(stdin) => {
-                    sh.mark(generation, "launch frame write ended ok");
-                    stdin
-                }
+                Ok(stdin) => stdin,
                 Err(message) => {
-                    sh.mark(generation, "launch frame write ended error");
                     let slot = sh
                         .boot_slot
                         .lock()
@@ -1960,16 +1924,7 @@ fn boot(sh: &Arc<Shared>, initial: bool) -> JobResult<()> {
         fallback_error_code: sh.cfg.fallback_error_code.clone(),
         protocol_error_sink: sh.cfg.protocol_error_sink.clone(),
     };
-    sh.mark(generation, "hello wait begin");
     let connected = EngineClient::connect_opts(BufReader::new(stdout), stdin, opts);
-    sh.mark(
-        generation,
-        if connected.is_ok() {
-            "hello wait ended ok"
-        } else {
-            "hello wait ended error"
-        },
-    );
     let client = match connected {
         Ok(c) => Arc::new(c),
         Err(e) => {
@@ -2121,7 +2076,6 @@ fn boot(sh: &Arc<Shared>, initial: bool) -> JobResult<()> {
         .filter(|_| recovering);
     sh.emit(&g, "engine is ready", recovery_ms);
     drop(g);
-    sh.mark(generation, "ready");
     sh.cv.notify_all();
 
     let shared = Arc::clone(sh);
@@ -2414,7 +2368,6 @@ fn schedule_restart(sh: &Arc<Shared>, permit: RestartPermit) {
                 Some(deadline) => sleep_until(deadline, Instant::now, thread::sleep),
                 None => thread::sleep(delay),
             }
-            shared.mark(0, "restart thread woke");
             {
                 let g = shared.lock();
                 if g.shutting_down
@@ -4373,6 +4326,43 @@ mod restored_supervisor_e2e_tests {
         assert_eq!(e.code, "frame_too_large");
         assert_eq!(s.call("echo", json!("still alive")).unwrap(), "still alive");
         s.shutdown();
+    }
+
+    #[test]
+    fn a_crash_and_restart_broadcasts_only_the_transitions() {
+        let (_d, cfg) = rig("crash_on_call,ok");
+        let s = EngineSupervisor::new(
+            cfg.with_restart(
+                RestartPolicy::new(
+                    RestartMode::Automatic,
+                    2,
+                    Duration::from_secs(10),
+                    Duration::from_millis(10),
+                    Duration::from_millis(20),
+                )
+                .unwrap(),
+            ),
+        );
+        let lifecycle = s.subscribe_lifecycle();
+        s.start().unwrap();
+        assert!(s.call("work", json!({})).is_err());
+        wait_generation(&s, 2);
+        wait_until(&s, Lifecycle::Ready);
+        s.shutdown();
+        let seen: Vec<Lifecycle> = lifecycle
+            .try_iter()
+            .map(|event| event.state)
+            .take(4)
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                Lifecycle::Booting,
+                Lifecycle::Ready,
+                Lifecycle::Recovering,
+                Lifecycle::Ready
+            ]
+        );
     }
 
     #[test]

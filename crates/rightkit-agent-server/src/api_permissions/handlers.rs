@@ -24,9 +24,17 @@ async fn set_permission_mode_handler(
     };
     // Rule 62: `Bypass` is refused while the workspace is untrusted; the error names the state.
     if let Some(message) = permission_mode_refusal(&state, &live, mode) {
+        let trust = state.session_workspace_trust(&live.workspace_root);
+        let code = if rightkit_agent_policy::TrustPolicy::bypass_refusal(mode, trust).is_some() {
+            "bypass_refused_untrusted"
+        } else if state.linked_isolation_refusal(&live, mode, trust).is_some() {
+            "bypass_refused_linked_worktree"
+        } else {
+            "bypass_refused_not_isolated"
+        };
         return (
             StatusCode::FORBIDDEN,
-            Json(serde_json::json!({ "error": message, "code": "bypass_refused_untrusted" })),
+            Json(serde_json::json!({ "error": message, "code": code })),
         )
             .into_response();
     }
@@ -35,16 +43,18 @@ async fn set_permission_mode_handler(
 }
 
 /// Rule 62: why `mode` may not be applied to `live` now, or `None`. Trust is read live, so a
-/// workspace whose trust was lowered since the session began is refused too.
+/// workspace whose trust was lowered since the session began is refused too. So is `Bypass` where
+/// a link keeps the session out of its own worktree, or where it lacks the worktree a session
+/// starting in its folder would be given. The link is told first: a new session would not help.
 pub(crate) fn permission_mode_refusal(
     state: &DaemonState,
     live: &std::sync::Arc<LiveSession>,
     mode: rightkit_agent_policy::PermissionMode,
 ) -> Option<String> {
-    rightkit_agent_policy::TrustPolicy::bypass_refusal(
-        mode,
-        state.session_workspace_trust(&live.workspace_root),
-    )
+    let trust = state.session_workspace_trust(&live.workspace_root);
+    rightkit_agent_policy::TrustPolicy::bypass_refusal(mode, trust)
+        .or_else(|| state.linked_isolation_refusal(live, mode, trust))
+        .or_else(|| live.bypass_switch_refusal(mode, trust))
 }
 
 /// The accepted spellings of the `permission-mode` route: the wire names (strict parser) plus the
@@ -229,12 +239,13 @@ async fn set_workspace_trust_handler(
     };
     // Read-modify-write under the cross-process lock: a decision made by the CLI or TUI since the
     // daemon started is kept, and a corrupt file is refused instead of replaced (rules 10, 12).
-    let merged = upsert_workspace_trust_record(&state.workspace_trust_store_path, key, record)
-        .map_err(|error| {
+    upsert_workspace_trust_record(&state.workspace_trust_store_path, key, record).map_err(
+        |error| {
             tracing::error!(%error, "workspace trust update refused");
             StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-    *lock_recover(&state.workspace_trust_store, "state.workspace_trust_store") = merged;
+        },
+    )?;
+    // The answer reads the file again, which brings the held copy up to date.
     workspace_trust_json(&state, &body.workspace_root)
 }
 
@@ -246,13 +257,7 @@ fn workspace_trust_json(
     if key.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    // Rule 60: the nearest recorded ancestor decides.
-    let record = {
-        let store = lock_recover(&state.workspace_trust_store, "state.workspace_trust_store");
-        rightkit_agent_config::nearest_trust_record(workspace_root, |candidate| {
-            store.projects.get(candidate).cloned()
-        })
-    };
+    let record = state.workspace_trust_record(workspace_root);
     let trust = record
         .as_ref()
         .and_then(|record| parse_workspace_trust_label(&record.trust))

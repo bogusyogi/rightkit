@@ -9,6 +9,8 @@ import {
   STREAM_REVISION_2_ENABLED,
   parseNonLiveStreamBody,
 } from "../connection/streamRevision2.js";
+import { permissionModeSettled } from "./permissionModeWrites.js";
+import { isLiveOnlyEvent } from "./streamReconcile.js";
 
 export async function orchestrate(
   config: DaemonConfig,
@@ -17,6 +19,7 @@ export async function orchestrate(
   dryRun = false,
   requestLabel?: string,
 ): Promise<void> {
+  await permissionModeSettled(sessionId);
   await requestDaemonApi(config, "postSessionsByIdOrchestrate", {
     pathParams: { id: sessionId },
     body: { goal, dryRun, requestLabel },
@@ -32,6 +35,7 @@ export async function sendMessage(
   workspaceRoot?: string,
   references?: ReferenceMeta[],
 ): Promise<void> {
+  await permissionModeSettled(sessionId);
   await requestDaemonApi(config, "postSessionsByIdMessages", {
     pathParams: { id: sessionId },
     body: {
@@ -49,6 +53,7 @@ export async function steerMessage(
   sessionId: string,
   text: string,
 ): Promise<void> {
+  await permissionModeSettled(sessionId);
   await requestDaemonApi(config, "postSessionsByIdSteer", {
     pathParams: { id: sessionId },
     body: { text },
@@ -263,7 +268,7 @@ export function openEventStream(
               resync = true;
               return;
             }
-            lastSeq = Math.max(lastSeq, event.seq);
+            if (!isLiveOnlyEvent(event)) lastSeq = Math.max(lastSeq, event.seq);
             onEvent(event);
           } catch {
             reportFailure("stream_frame_dropped", "malformed");

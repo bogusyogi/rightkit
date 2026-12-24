@@ -33,6 +33,7 @@ pub mod background_update;
 pub mod boot;
 pub mod broker;
 pub mod caller_gate;
+pub mod carry_on;
 #[cfg(feature = "cli-accounts")]
 pub mod cli_accounts;
 pub mod clipboard;
@@ -66,6 +67,8 @@ pub mod entitlement_backend;
 mod entropy;
 pub mod error;
 pub mod external_link;
+#[cfg(feature = "resident-attach")]
+pub mod first_run;
 pub mod frameless;
 pub mod harden;
 #[cfg(feature = "host-services")]
@@ -161,6 +164,8 @@ pub(crate) mod winapi {
     pub use ::{webview2_com_039 as webview2_com, windows_062 as windows};
 }
 pub mod windows;
+#[cfg(all(feature = "companion", windows))]
+pub mod windows_notices;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -402,6 +407,7 @@ pub struct ShellBuilder {
     main_label: String,
     hardening: Hardening,
     hardening_script: HardeningScript,
+    policy_main_only: bool,
     devtools_policy: DevToolsPolicy,
     content_webviews: Vec<ContentWebview>,
     nav: NavPolicy,
@@ -478,6 +484,7 @@ impl Shell {
             main_label: "main".into(),
             hardening: Hardening::default(),
             hardening_script: HardeningScript::default(),
+            policy_main_only: false,
             devtools_policy: DevToolsPolicy::default(),
             content_webviews: Vec::new(),
             nav: NavPolicy::default(),
@@ -559,6 +566,14 @@ impl ShellBuilder {
     /// Native hardening & navigation policy still apply when the script is off.
     pub fn hardening_script(mut self, scope: HardeningScript) -> Self {
         self.hardening_script = scope;
+        self
+    }
+    /// Keep the webview policy (hardening script, native hardening, navigation policy) to the
+    /// [`ShellBuilder::main_label`] webview. Every other webview is left to its owner's own policy:
+    /// for an app that embeds third-party pages in child views and popups, whose sign-in needs
+    /// `window.open` and cross-origin navigation. The DevTools policy still applies to every webview.
+    pub fn webview_policy_main_only(mut self) -> Self {
+        self.policy_main_only = true;
         self
     }
     /// Who may use DevTools. The default, [`DevToolsPolicy::Denied`], makes no webview of the app
@@ -1010,6 +1025,8 @@ impl Shell {
     /// Install single-instance arbitration only. Add this plugin FIRST.
     /// Only the builder's app_id is used; arbitration is always enabled.
     /// The callback receives forwarded argv & cwd and owns all second-launch behavior.
+    /// Launches are not parked: the callback can run while the app is still starting, before its
+    /// windows exist.
     /// No script, navigation policy, window state, presence loop or ShellState is installed.
     /// Keep using the app's own invoke handler; `handler!` requires the full shell.
     pub fn single_instance_plugin(
@@ -1116,6 +1133,11 @@ fn startup_script(
     }
 }
 
+/// Whether the webview policy reaches `label`: every webview, or the one it is kept to.
+fn policy_covers(only: Option<&str>, label: &str) -> bool {
+    only.is_none_or(|only| only == label)
+}
+
 /// Build the plugin for `cfg`, honouring `cfg.modules`. Shared by [`Shell::plugin`] and
 /// [`ShellPluginBuilder::build`].
 pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
@@ -1151,6 +1173,8 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
         .unwrap_or_else(|_| DevToolsGate::denied(&cfg.main_label));
     let content_labels = gate_for_views.content_labels();
     let harden_webviews = modules.contains(Module::JsHardening);
+    let policy_label = cfg.policy_main_only.then(|| cfg.main_label.clone());
+    let (nav_scope, view_scope) = (policy_label.clone(), policy_label.clone());
     let show_on_ready_explicit = cfg.show_on_ready;
     // `lifecycle_only` turns ShowOnReady off; only the host's explicit `show_on_ready(true)` brings
     // it back. Every other module set is decided by `modules` alone.
@@ -1175,6 +1199,9 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
     // The browser process may write its port file after the webview is ready: look once more
     // when the first page has loaded.
     plugin = plugin.on_page_load(|webview, payload| {
+        if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+            lifecycle::renderer_gone(webview.app_handle(), webview.label());
+        }
         #[cfg(feature = "app-lock")]
         if matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
             && !host::app_lock::invalidate(
@@ -1194,13 +1221,14 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
     });
     if modules.contains(Module::NavigationPolicy) {
         plugin = plugin.on_navigation(move |webview, url| {
+            if !policy_covers(nav_scope.as_deref(), webview.label()) {
+                return true;
+            }
             // A remote-origin content window is governed by its own spec (origin allow-list).
             #[cfg(feature = "viewer")]
             if content_webview::is_content(webview.label()) {
                 return true;
             }
-            #[cfg(not(feature = "viewer"))]
-            let _ = webview;
             let decision = if broker_only {
                 match nav_hook.decide_broker(url) {
                     Some(decision) => decision,
@@ -1230,7 +1258,7 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
             if devtools::apply_native(&webview, decision).is_err() {
                 return;
             }
-            if harden_webviews {
+            if harden_webviews && policy_covers(view_scope.as_deref(), webview.label()) {
                 harden::apply_native(&webview, &hardening_for_views, decision);
             }
             if let Err(e) = devtools::verify_not_remote_debuggable(webview.app_handle()) {
@@ -1333,8 +1361,14 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
         });
     // Tauri keeps ONE script per plugin: `js_init_script` and `js_init_script_on_all_frames` replace
     // whatever was set before, so everything is joined here and set once.
-    let hardening_script = (harden_webviews && !matches!(script_scope, HardeningScript::Off))
-        .then(|| hardening.script_for(&content_labels));
+    let hardening_script =
+        (harden_webviews && !matches!(script_scope, HardeningScript::Off)).then(|| {
+            let script = hardening.script_for(&content_labels);
+            match &policy_label {
+                Some(label) => harden::only_in(label, &script),
+                None => script,
+            }
+        });
     // Every profile, `lifecycle_only` included: the first render already knows the OS.
     let mut top_only: Vec<String> = platform_init_script().into_iter().collect();
     // Before Tauri's own drag script sees the press (window capture phase).
@@ -1423,6 +1457,9 @@ fn setup(
     }
     // 1. Single-instance arbitration, before anything heavy.
     let mut single = String::from("disabled");
+    // A forwarded launch needs `ShellState`, the open-paths queue and the windows: it waits until the
+    // app is ready.
+    let parked = Arc::new(lifecycle::LaunchPark::new());
     let mode = lifecycle::instance_mode(
         cfg.single_instance,
         cfg.qa_instance_exempt,
@@ -1433,6 +1470,7 @@ fn setup(
     }
     if mode == lifecycle::InstanceMode::Arbitrate {
         let for_cb = app.clone();
+        let park = Arc::clone(&parked);
         let custom = cfg.on_second_instance.clone();
         let decider = cfg.on_second_instance_reveal.clone();
         let version = app.package_info().version.to_string();
@@ -1442,13 +1480,15 @@ fn setup(
             &version,
             Some(identifier.as_str()),
             Arc::new(move |s| {
-                lifecycle::on_second_launch(
-                    &for_cb,
-                    custom.as_ref(),
-                    &s.argv,
-                    &s.cwd,
-                    decider.as_ref(),
-                )
+                if let Some((argv, cwd)) = park.offer((s.argv.clone(), s.cwd.clone())) {
+                    lifecycle::on_second_launch(
+                        &for_cb,
+                        custom.as_ref(),
+                        &argv,
+                        &cwd,
+                        decider.as_ref(),
+                    )
+                }
             }),
         ) {
             instance::Arbitration::Primary(h) => {
@@ -1785,6 +1825,13 @@ fn setup(
         .push_all(argv.iter().map(String::as_str), &state.schemes);
     notify::set_default_app_id(&app.config().identifier);
     open_url::deliver(&argv);
+    // Answered at `RunEvent::Ready` (see `lifecycle::run_event`): Tauri creates the configured windows
+    // only after plugin setup.
+    app.manage(lifecycle::ParkedLaunches {
+        park: parked,
+        custom: cfg.on_second_instance.clone(),
+        decider: cfg.on_second_instance_reveal.clone(),
+    });
     Ok(())
 }
 
@@ -2206,6 +2253,39 @@ mod platform_init_tests {
 mod tests {
     use super::*;
     use tauri::plugin::Plugin;
+
+    #[test]
+    fn main_only_policy_guards_the_script_by_the_main_label() {
+        let guard = "if (rkLabel ? rkLabel !== \"shell\" : !rkLocal) return;";
+        let everywhere = Shell::builder("test-shell").main_label("shell").build();
+        let script = everywhere.plugin().initialization_script_2().unwrap();
+        assert!(!script.script.contains("rkLabel"));
+        for scope in [HardeningScript::AllFrames, HardeningScript::TopFrameOnly] {
+            let script = Shell::builder("test-shell")
+                .main_label("shell")
+                .hardening_script(scope)
+                .webview_policy_main_only()
+                .build()
+                .plugin()
+                .initialization_script_2()
+                .unwrap()
+                .script;
+            // The guard returns from the hardening's own function, before the hardening.
+            let (before, after) = script.split_once(guard).unwrap();
+            assert!(before.contains("(function () {"));
+            assert!(!before.contains("root.__rkShell"));
+            assert!(after.contains("root.__rkShell"));
+        }
+    }
+
+    #[test]
+    fn main_only_policy_covers_the_main_webview_alone() {
+        assert!(policy_covers(None, "svc-video"));
+        assert!(policy_covers(Some("main"), "main"));
+        for other in ["svc-video", "popup-0", "main-2", ""] {
+            assert!(!policy_covers(Some("main"), other));
+        }
+    }
 
     #[test]
     fn full_plugin_preserves_all_frame_default_and_supports_top_frame_or_off() {

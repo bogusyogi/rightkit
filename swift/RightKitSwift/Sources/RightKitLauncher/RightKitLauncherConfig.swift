@@ -176,4 +176,24 @@ public enum RightKitSnippetNesting {
         output += rest
         return output
     }
+
+    /// The body of a snippet with its references filled in. Nil for an empty body and for one that
+    /// still asks for an argument: neither can expand where it is typed.
+    static func inPlaceBody(_ snippet: RightKitLauncherSnippet, snippets: [RightKitLauncherSnippet]) -> String? {
+        guard !snippet.body.isEmpty else { return nil }
+        let nested = expand(
+            snippet.body, snippets: snippets,
+            visiting: [snippet.name.lowercased(), snippet.keyword.lowercased()].filter { !$0.isEmpty })
+        return nested.contains("{argument}") ? nil : nested
+    }
+
+    /// What typing `keyword` expands to, its other placeholders still in it.
+    public static func inPlaceBody(forKeyword keyword: String, in snippets: [RightKitLauncherSnippet]) -> String? {
+        snippets.first { $0.keyword == keyword && !$0.body.isEmpty }.flatMap { inPlaceBody($0, snippets: snippets) }
+    }
+
+    /// The keywords of the snippets that can expand where they are typed.
+    public static func inPlaceKeywords(in snippets: [RightKitLauncherSnippet]) -> [String] {
+        snippets.filter { inPlaceBody($0, snippets: snippets) != nil }.map(\.keyword)
+    }
 }

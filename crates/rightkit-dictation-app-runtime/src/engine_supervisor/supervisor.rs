@@ -414,8 +414,14 @@ pub struct EngineSupervisor {
     /// The generation whose background key delivery failed or was uncertain while it was
     /// recording. The engine of that generation keeps running (the recording is never touched);
     /// the next recording start, which runs with no session in flight, retires it so a fresh
-    /// generation gets its own delivery. See [`EngineSupervisor::deliver_claimed_provider_keys`].
+    /// generation gets its own delivery. A running file transcription defers that to a later
+    /// start. See [`EngineSupervisor::deliver_claimed_provider_keys`].
     keys_retry_generation: Mutex<Option<u64>>,
+    /// File transcriptions waiting on the engine. Raised under `retiring`.
+    file_calls: AtomicUsize,
+    /// The generation that did not take a key replacement (0: none). It may still hold a removed
+    /// key, so a running file no longer protects it from retirement.
+    stale_keys_generation: AtomicU64,
     /// Captures that hold this engine: one per reserved start (`hold_capture`). A generation is
     /// never retired while this is non-zero or while an active session exists (`capture_busy`).
     capture_holds: AtomicUsize,
@@ -439,6 +445,15 @@ pub struct CaptureHold {
 impl Drop for CaptureHold {
     fn drop(&mut self) {
         self.supervisor.capture_holds.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Marks one file transcription as running on the engine until dropped.
+struct FileCall<'a>(&'a AtomicUsize);
+
+impl Drop for FileCall<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -515,6 +530,8 @@ impl EngineSupervisor {
                 terminal_since: Mutex::new(None),
                 abandon_cooldown: SIDECAR_ABANDON_COOLDOWN,
                 keys_retry_generation: Mutex::new(None),
+                file_calls: AtomicUsize::new(0),
+                stale_keys_generation: AtomicU64::new(0),
                 capture_holds: AtomicUsize::new(0),
                 retiring: Mutex::new(false),
                 retirement_done: Condvar::new(),
@@ -575,16 +592,21 @@ impl EngineSupervisor {
     /// that generation is still the live one, so a caller that lost a race never stops the
     /// replacement.
     fn retire_generation(&self, generation: u64) {
+        self.retire_unless_in_use(generation, true);
+    }
+
+    /// `count_captures` is false only for a recording start, which holds a capture of its own.
+    fn retire_unless_in_use(&self, generation: u64, count_captures: bool) {
         // No key-delivery path (prewarm, an ordinary call, the background delivery) may end an
-        // engine that is capturing or about to: the generation stays up with its keys marked
-        // unavailable (the gate keeps the failure; provider processing falls back to local) and
-        // the retirement is deferred to the next recording start, which runs with no session in
-        // flight on the engine (`start_without_keys`).
+        // engine that is capturing or about to, or that is transcribing a file: the generation
+        // stays up with its keys marked unavailable (the gate keeps the failure; provider
+        // processing falls back to local) and the retirement is deferred to the next recording
+        // start (`start_without_keys`).
         //
         // The busy check and the retirement claim happen under `retiring`, the same lock
-        // `hold_capture` admits under, so a start cannot slip in between the check and the
-        // shutdown: either the start holds first (retirement deferred) or the claim is first and
-        // the start waits for the shutdown to finish, then starts a fresh generation.
+        // `hold_capture` and `hold_file_call` admit under, so neither can slip in between the
+        // check and the shutdown: either it holds first (retirement deferred) or the claim is
+        // first and it waits for the shutdown to finish, then starts a fresh generation.
         {
             let mut retiring = self
                 .retiring
@@ -593,15 +615,19 @@ impl EngineSupervisor {
             if *retiring {
                 return;
             }
-            if self.capture_busy() {
+            // A file never keeps an engine that may hold a removed key.
+            let file_running = self.file_calls.load(Ordering::SeqCst) > 0
+                && self.stale_keys_generation.load(Ordering::SeqCst) != generation;
+            if (count_captures && self.capture_busy()) || file_running {
                 telemetry::log_message(
                     "provider_keys_generation_retire_deferred",
                     &format!("generation={generation}"),
                 );
-                *self
+                let mut retry = self
                     .keys_retry_generation
                     .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(generation);
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                *retry = (*retry).max(Some(generation));
                 return;
             }
             *retiring = true;
@@ -686,6 +712,22 @@ impl EngineSupervisor {
         CaptureHold {
             supervisor: Arc::clone(self),
         }
+    }
+
+    /// Count one file transcription until the returned guard drops, after any claimed retirement.
+    fn hold_file_call(&self) -> FileCall<'_> {
+        let mut retiring = self
+            .retiring
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        while *retiring {
+            retiring = self
+                .retirement_done
+                .wait(retiring)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        self.file_calls.fetch_add(1, Ordering::SeqCst);
+        FileCall(&self.file_calls)
     }
 
     /// Give the supervisor the shell's active-session mirror so it can tell a recording engine
@@ -840,6 +882,16 @@ impl EngineSupervisor {
         check_ack(&ack, id).map_err(|_| delivery_error("ack_invalid"))
     }
 
+    /// `send_provider_keys` for a settings change: an engine that does not take the new set is
+    /// remembered as holding a stale one (`stale_keys_generation`).
+    fn replace_provider_keys(&self, keys: ProviderKeys) -> Result<(), String> {
+        let generation = self.generation();
+        let sent = self.send_provider_keys(keys);
+        let stale = if sent.is_ok() { 0 } else { generation };
+        self.stale_keys_generation.store(stale, Ordering::SeqCst);
+        sent
+    }
+
     /// Apply an L3 settings / BYOK-key change to the running sidecar without a
     /// restart (go-live M-19). `Ok(true)` = applied live (or no sidecar is
     /// running, so the next spawn reads the new config). `Ok(false)` = this
@@ -864,7 +916,7 @@ impl EngineSupervisor {
         // set wipes the sidecar's copy.
         let keys = take_provider_keys(&mut config).unwrap_or_else(ProviderKeys::none);
         drop(config);
-        self.send_provider_keys(keys)
+        self.replace_provider_keys(keys)
             .map_err(|reason| format!("live L3 key replace failed: {reason}"))?;
         let request_id = format!("reconfigure_l3:{}", self.next_request_id());
         let frame = build_request(
@@ -882,6 +934,26 @@ impl EngineSupervisor {
             Some(error) => Err(format!("live L3 reconfigure rejected: {}", error.message)),
             None => Ok(true),
         }
+    }
+
+    /// Put an AI-polish or key change in force while the engine restart it needs has to wait.
+    /// The new policy is recorded for the next config push, which the caller sends, and the
+    /// running engine's keys are replaced, so a removed key is gone from it. When the keys cannot
+    /// be replaced, the recorded policy withdraws cloud consent until the next spawn. Never
+    /// starts, restarts or retires an engine.
+    pub fn apply_l3_policy_now(&self) -> Result<(), String> {
+        let mut config = crate::supervisor_config();
+        record_l3_policy(&config);
+        if !self.is_running() {
+            return Ok(());
+        }
+        // A delivery in flight may have read the old keys: it must not land after this one.
+        self.gate.wait_if_inflight(self.generation());
+        let keys = take_provider_keys(&mut config).unwrap_or_else(ProviderKeys::none);
+        self.replace_provider_keys(keys).inspect_err(|_| {
+            config.product_provider_ready = false;
+            record_l3_policy(&config);
+        })
     }
 
     fn sidecar_supports_live_l3(&self, generation: u64) -> Result<bool, String> {
@@ -1014,9 +1086,8 @@ impl EngineSupervisor {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();
         if let Some(generation) = retry {
-            // No session of this engine is in flight at a start (the shell refuses a start while a
-            // dictation is still finishing), so this retirement, deferred from a capture, is safe.
-            self.retire_generation_now(generation);
+            // Deferred again while a file runs: this start then records on the engine as it is.
+            self.retire_unless_in_use(generation, false);
         }
         self.ensure_running()
     }
@@ -1153,6 +1224,14 @@ impl EngineSupervisor {
 
     pub fn call(&self, frame: &EngineFrame, timeout: Duration) -> Result<EngineFrame, String> {
         self.ensure_ready()?;
+        let _file = if frame.schema_name == EngineSchemaName::FileTranscriptionRequest {
+            let file = self.hold_file_call();
+            // A retirement the hold waited out left no engine to send to.
+            self.ensure_running()?;
+            Some(file)
+        } else {
+            None
+        };
         self.exchange(frame, timeout)
             .map_err(ExchangeError::into_message)
     }

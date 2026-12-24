@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { squarify } from "./chart.js";
+import { shortPath } from "./cleanupScreen.js";
 import { systemHost } from "./host.js";
 import { api, bytes, isStale, isWindows, ago, type CleanupFinding, type CleanupReport, type FileIdentity, type Folder, type Growth, type HealthReport, type Inspect, type ChangedRange, type InterruptedScan, type Row, type Volume } from "./api.js";
 import { readKept, writeKept } from "./kept.js";
 import { dateLocale, useSystemLabels } from "./labels.js";
+import { baseName, parentPath } from "./paths.js";
 import { upTo } from "./views/storageEstimate.js";
 import { clearVisibleInterval, visibleInterval } from "./visible.js";
 
-const shortPath = (path: string) => path.replace(/^\/Users\/[^/]+/, "~");
 export const VISIBLE_GROUPS = 6;
 export const VISIBLE_NOTES = 3;
 
@@ -29,6 +31,41 @@ const SNAPSHOT_SECS = 6 * 60 * 60;
 const isOld = (secs: number) => Date.now() / 1000 - secs > SNAPSHOT_SECS;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** What a note is about: a command to run, something in use, or plain information. */
+export function noteKind(f: Pick<CleanupFinding, "action" | "reason">): "command" | "active" | "info" {
+  const text = `${f.action} ${f.reason}`.toLowerCase();
+  if (text.includes("xcrun") || text.includes("terminal") || text.includes("command")) return "command";
+  return text.includes("in use") || text.includes("running") ? "active" : "info";
+}
+
+export const compressible = (path: string): boolean => /\.(jpe?g|png|mp4|m4v|mov)$/i.test(path);
+
+/** The largest rows that take space, each with its treemap tile. */
+export function treemapTiles(rows: readonly Row[], width: number, height: number, limit = 40) {
+  const items = rows.filter((r) => r.bytes > 0).slice(0, limit);
+  const tiles = squarify(items.map((r) => r.bytes), width, height);
+  return items.map((row, i) => ({ row, tile: tiles[i] }));
+}
+
+/**
+ * The name to draw on a tile: cut to the characters that fit, or null when the tile is not larger than
+ * `minWidth` by `minHeight` or holds three characters or fewer. `charWidth` and `padding` describe the host's font.
+ */
+export function tileLabel(name: string, tile: { w: number; h: number }, fit: { charWidth: number; padding: number; minWidth: number; minHeight: number }): string | null {
+  const chars = Math.floor((tile.w - fit.padding) / fit.charWidth);
+  if (!(tile.w > fit.minWidth && tile.h > fit.minHeight && chars > 3)) return null;
+  return name.length > chars ? `${name.slice(0, chars - 1)}…` : name;
+}
+
+/** Allocated minus logical size when it is at least a megabyte, and the row's percentage of its folder. */
+export function sizeFacts(row: Row, info: Inspect | null, parentBytes: number | null) {
+  const difference = info?.logical_bytes == null ? 0 : row.bytes - info.logical_bytes;
+  return {
+    difference: Math.abs(difference) >= 1_000_000 ? difference : null,
+    share: parentBytes ? (row.bytes / parentBytes) * 100 : null,
+  };
+}
 
 export const actionable = (r: Row) => !r.summary;
 
@@ -571,9 +608,12 @@ export function useStorageScreen({ autoScan = true, scanOn = true }: { autoScan?
     const parts: { name: string; path: string }[] = [];
     let path = folder.path;
     while (path && path.length >= folder.root.length) {
-      parts.unshift({ name: path === folder.root ? folder.root_label : path.split("/").pop() || path, path });
-      if (path === folder.root) break;
-      path = path.slice(0, path.lastIndexOf("/")) || "/";
+      parts.unshift({ name: path === folder.root ? folder.root_label : baseName(path) || path, path });
+      let parent = parentPath(path);
+      // A share's root is written with its closing backslash.
+      if (`${parent}\\` === folder.root) parent = folder.root;
+      if (path === folder.root || parent === path) break;
+      path = parent;
     }
     return parts;
   }, [folder]);
@@ -620,8 +660,9 @@ export function useStorageScreen({ autoScan = true, scanOn = true }: { autoScan?
   const undoMove = () =>
     run(async () => {
       if (!undo) return;
-      await api.cleanupRestore(undo.id);
+      const result = await api.cleanupRestore(undo.id);
       setUndo(null);
+      if (result.skipped.length) setError(result.skipped.map((s) => `${shortPath(s.path)}: ${s.reason}`).join("\n"));
       loadFindings(true);
     });
 

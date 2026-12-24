@@ -22,6 +22,28 @@ pub enum Phase {
     Restart,
 }
 
+impl Phase {
+    /// Whole percent downloaded, when the size is known.
+    pub fn download_percent(self) -> Option<u32> {
+        match self {
+            Phase::Downloading(Some(done)) => Some((done.clamp(0.0, 1.0) * 100.0).round() as u32),
+            _ => None,
+        }
+    }
+
+    /// The share of the whole install behind it, for one progress bar: the download is its first
+    /// 85%. `None` while nothing is being installed.
+    pub fn progress(self) -> Option<f32> {
+        match self {
+            Phase::Available | Phase::Restart => None,
+            Phase::Downloading(None) => Some(0.0),
+            Phase::Downloading(Some(done)) => Some(done.clamp(0.0, 1.0) * 0.85),
+            Phase::Preparing => Some(0.9),
+            Phase::Installing => Some(1.0),
+        }
+    }
+}
+
 /// Where the updater is, for a host's status page.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -97,6 +119,89 @@ pub struct Snapshot {
     pub last_checked: u64,
     pub status: Status,
     pub auto_check: bool,
+}
+
+impl Snapshot {
+    /// The status page's JSON object. `build` is the build stamp; the two messages are the host's
+    /// words for a feed with no release and for no source at all.
+    pub fn to_json(
+        &self,
+        current_version: &str,
+        build: Option<&str>,
+        no_release: &str,
+        not_configured: &str,
+    ) -> String {
+        let mut out = String::from("{\"current\":");
+        json_text(&mut out, current_version);
+        out.push_str(",\"build\":");
+        match build {
+            Some(build) => json_text(&mut out, build),
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"available\":");
+        match &self.available {
+            Some(version) => json_text(&mut out, version),
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"lastChecked\":");
+        if self.last_checked > 0 {
+            json_text(
+                &mut out,
+                &rightkit_time::DateTime::from_unix(self.last_checked as i64, 0)
+                    .map(|at| at.format_rfc3339())
+                    .unwrap_or_default(),
+            );
+        } else {
+            out.push_str("null");
+        }
+        let name = match &self.status {
+            Status::Idle | Status::NotConfigured => "idle",
+            Status::Checking => "checking",
+            Status::UpToDate | Status::NoRelease => "upToDate",
+            Status::Available => "available",
+            Status::Downloading(_) => "downloading",
+            Status::Installing => "installing",
+            Status::Failed(_) => "failed",
+        };
+        out.push_str(&format!(",\"status\":\"{name}\""));
+        match &self.status {
+            Status::Downloading(Some(share)) => {
+                out.push_str(&format!(
+                    ",\"progress\":{}",
+                    f64::from(share.clamp(0.0, 1.0))
+                ));
+            }
+            Status::Failed(message) => {
+                out.push_str(",\"message\":");
+                json_text(&mut out, message);
+            }
+            Status::NoRelease => {
+                out.push_str(",\"message\":");
+                json_text(&mut out, no_release);
+            }
+            Status::NotConfigured => {
+                out.push_str(",\"message\":");
+                json_text(&mut out, not_configured);
+            }
+            _ => {}
+        }
+        out.push_str(&format!(",\"autoCheck\":{}}}", self.auto_check));
+        out
+    }
+}
+
+/// A JSON string; control characters become spaces.
+fn json_text(out: &mut String, text: &str) {
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
 }
 
 struct State {

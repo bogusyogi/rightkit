@@ -688,7 +688,14 @@ fn with_progress(db: &store::Db, job: &store::Job, events: bool) -> GenResult<Va
 /// `{project, reserved_usd, actual_usd, run_reserved_usd, run_actual_usd}` when the job carries a
 /// caller budget (stored with it) or this process runs under one; `None` otherwise.
 fn spend_for(db: &store::Db, job: &store::Job) -> GenResult<Option<Value>> {
-    let budget = ledger::CallerBudget::from_request_json(&job.request_json)?;
+    // A report, not a reservation: a job whose stored request is unreadable stays visible, with no
+    // budget of its own to show. `ledger::SpendHook` is where it is refused.
+    let readable = serde_json::from_str::<Value>(&job.request_json).is_ok_and(|v| v.is_object());
+    let budget = if readable {
+        ledger::CallerBudget::from_request_json(&job.request_json)?
+    } else {
+        None
+    };
     ledger::spend_report(db, &job.job_id, budget.as_ref())
 }
 

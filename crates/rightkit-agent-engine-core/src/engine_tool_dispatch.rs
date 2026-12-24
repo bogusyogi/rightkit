@@ -553,6 +553,26 @@ impl SessionEngine {
             && assurance_ok
     }
 
+    /// Protect every background shell that exists now from a later turn stop: at the start of
+    /// a turn and at the end of an unstopped one, also when the turn calls no tool.
+    #[cfg(feature = "host")]
+    pub(super) fn protect_running_background_shells(&self) {
+        let ids = self
+            .background_shells
+            .lock()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        PROTECTED_SHELL_BASELINES.lock().unwrap().insert(
+            self.session_id.clone(),
+            (self.active_run_id().to_string(), ids),
+        );
+    }
+
+    #[cfg(not(feature = "host"))]
+    pub(super) fn protect_running_background_shells(&self) {}
+
     /// Wire cancellation through to background shell work spawned under this
     /// session (CR-15).
     ///
@@ -561,16 +581,13 @@ impl SessionEngine {
     /// own cancel receiver. Three mechanisms cooperate:
     ///
     /// 1. **Turn baseline.** Every background-shell id already in this
-    ///    session's store when a turn's first tool call dispatches is
-    ///    recorded as protected (`PROTECTED_SHELL_BASELINES`, keyed by
-    ///    session id and reset whenever `active_run_id` changes at a
-    ///    registration, i.e. at each new turn that dispatches tools).
+    ///    session's store when a turn starts is recorded as protected
+    ///    (`PROTECTED_SHELL_BASELINES`, keyed by session id; see
+    ///    `protect_running_background_shells`). A run opened by a tool call
+    ///    outside a turn records it at that registration.
     ///    Shells started by *earlier* turns — an intentional cross-turn dev
     ///    server, an operator terminal — are never cancelled by turn
     ///    teardown; only work started during the current turn is.
-    ///    Limitation: a turn that dispatches no tool calls never registers,
-    ///    so the baseline then still reflects the last tool-dispatching
-    ///    turn; the seam cannot see tool-less turns.
     /// 2. **Parked watcher.** Each registration spawns a one-shot task that
     ///    waits for either the call's own cancel token to flip `true` (a
     ///    targeted `/tool-invocations/:id/cancel`) or the session interrupt

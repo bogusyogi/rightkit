@@ -5,7 +5,7 @@
 //! starts its own services for the fallback and supplies every sentence in [`ResidentOptions`].
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -14,6 +14,7 @@ use rightkit_daemon::{
     ServiceError, ENGINE_SHUTTING_DOWN, ENGINE_STARTING, ERROR_CONNECTION_CLOSED,
     ERROR_HOST_IDENTITY, ERROR_TIMEOUT, ERROR_UNAVAILABLE,
 };
+use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Runtime};
 
@@ -92,6 +93,47 @@ pub enum Begin {
 pub enum Handover {
     InProcess,
     Engine(u64),
+}
+
+/// Runs `work` on the blocking pool.
+pub async fn blocking<T, F>(work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// A command's answer: this process's own value, or the engine's reply passed through.
+pub enum Reply<T> {
+    Local(T),
+    Remote(Value),
+}
+
+impl<T: Serialize> Serialize for Reply<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Reply::Local(value) => value.serialize(serializer),
+            Reply::Remote(value) => value.serialize(serializer),
+        }
+    }
+}
+
+/// What came of one try of [`ResidentAttach::hand_over`].
+pub enum HandoverNote<'a> {
+    Provided { to_engine: bool },
+    Failed(&'a str),
+}
+
+/// A number no earlier hand-over of this process used, seeded by the clock.
+fn handover_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    NEXT.fetch_add(1, Ordering::Relaxed).wrapping_add(seed)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -374,6 +416,54 @@ impl<H: ResidentHost> ResidentAttach<H> {
         })
     }
 
+    /// [`ResidentAttach::begin`] for a process that may also run the work itself: when `claim_taken`
+    /// says another process holds the instance claim, look for that engine, and without one be its
+    /// duplicate.
+    pub fn begin_unless_claimed(&self, claim_taken: impl FnOnce() -> bool) -> Begin {
+        match self.begin() {
+            Begin::Local if claim_taken() => match self.begin_after_claim_taken() {
+                Begin::Local => Begin::Duplicate,
+                found => found,
+            },
+            found => found,
+        }
+    }
+
+    /// Hands something over with `send(id, to_engine)`: to every new engine connection, or once to
+    /// this process's own work, after which it returns. A failed try is repeated after `retry`.
+    pub fn hand_over(
+        &self,
+        retry: Duration,
+        send: impl Fn(u64, bool) -> Result<(), String>,
+        note: impl Fn(HandoverNote<'_>),
+    ) {
+        let mut served: Option<u64> = None;
+        let attempt = |to_engine: bool| {
+            let sent = send(handover_id(), to_engine);
+            if let Err(reason) = &sent {
+                note(HandoverNote::Failed(reason));
+                rightkit_wait::named("the hand-over to retry").settle(retry);
+            }
+            sent.is_ok()
+        };
+        loop {
+            match self.wait_for_handover(served) {
+                Handover::InProcess => {
+                    // The mode is not read again: the retries of this process's own work stay here.
+                    while !attempt(false) {}
+                    note(HandoverNote::Provided { to_engine: false });
+                    return;
+                }
+                Handover::Engine(epoch) => {
+                    if attempt(true) && self.connected_epoch() == Some(epoch) {
+                        served = Some(epoch);
+                        note(HandoverNote::Provided { to_engine: true });
+                    }
+                }
+            }
+        }
+    }
+
     fn note_lost(&'static self, epoch: u64, reason: &str) {
         let mut gate = self.lock();
         if gate.connected && gate.epoch == epoch {
@@ -549,6 +639,68 @@ impl<H: ResidentHost> ResidentAttach<H> {
             Err(error) => Err(self.failed(epoch, error)),
         }
     }
+
+    /// Call the engine for a command, on the blocking pool.
+    pub async fn remote<T: Send + 'static>(
+        &'static self,
+        method: &'static str,
+        params: Value,
+    ) -> Result<Reply<T>, String> {
+        blocking(move || self.call(method, params).map(Reply::Remote)).await
+    }
+
+    /// Answer a command from the engine while there is one, else with `local`.
+    pub async fn route<T, F>(
+        &'static self,
+        method: &'static str,
+        params: Value,
+        local: F,
+    ) -> Result<Reply<T>, String>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T, String> + Send + 'static,
+    {
+        if self.resident() {
+            return self.remote(method, params).await;
+        }
+        blocking(local).await.map(Reply::Local)
+    }
+}
+
+/// A child this process runs itself while no engine does. Keep it in a `static`.
+pub struct LocalChild<T>(Mutex<Option<T>>);
+
+impl<T> Default for LocalChild<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> LocalChild<T> {
+    pub const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    fn slot(&self) -> MutexGuard<'_, Option<T>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Runs `start` and keeps what it returns, unless a child is already held.
+    pub fn start(&self, start: impl FnOnce() -> Option<T>) {
+        let mut slot = self.slot();
+        if slot.is_none() {
+            *slot = start();
+        }
+    }
+
+    /// Runs `work` while the child cannot be taken; `false` when there is none.
+    pub fn with_held(&self, work: impl FnOnce(&T)) -> bool {
+        self.slot().as_ref().map(work).is_some()
+    }
+
+    pub fn take(&self) -> Option<T> {
+        self.slot().take()
+    }
 }
 
 /// An engine topic as a webview event name: what Tauri refuses in a name becomes `:`.
@@ -589,9 +741,42 @@ pub fn wait_until_hidden<R: Runtime>(
     }
 }
 
+/// Ends the application once no window has been visible for `after`, looking every `every`.
+/// `before_exit` hears how long they were hidden.
+pub fn exit_when_hidden<R: Runtime>(
+    app: AppHandle<R>,
+    every: Duration,
+    after: Duration,
+    before_exit: impl FnOnce(Duration) + Send + 'static,
+) {
+    std::thread::spawn(move || {
+        before_exit(wait_until_hidden(&app, every, after));
+        app.exit(0);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_local_child_starts_once_until_it_is_taken() {
+        let child = LocalChild::new();
+        assert!(!child.with_held(|_: &u8| {}));
+        child.start(|| Some(1));
+        child.start(|| Some(2));
+        assert!(child.with_held(|held| assert_eq!(*held, 1)));
+        assert_eq!(child.take(), Some(1));
+        assert_eq!(child.take(), None);
+    }
+
+    #[test]
+    fn a_reply_is_the_bare_value_either_way() {
+        let local: Reply<u8> = Reply::Local(3);
+        let remote: Reply<u8> = Reply::Remote(json!({ "a": 1 }));
+        assert_eq!(serde_json::to_value(local).ok(), Some(json!(3)));
+        assert_eq!(serde_json::to_value(remote).ok(), Some(json!({ "a": 1 })));
+    }
 
     const OPTIONS: ResidentOptions = ResidentOptions {
         record_file: "resident.json",
