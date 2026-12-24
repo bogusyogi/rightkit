@@ -25,6 +25,8 @@ impl From<Refused> for Failed {
 fn an_approved_character_batch_hands_the_token_to_its_lock() {
     // The test must never read the real keychain; this is its own process.
     std::env::set_var("RIGHTKIT_NO_KEYCHAIN", "1");
+    // The upload reads the fal key before the token. A placeholder; the lock stops before any send.
+    std::env::set_var("FAL_KEY", "placeholder-not-a-key");
     register_approval_kinds();
     rightkit_media_gen_approvals::install_consent_check();
     let dir = std::env::temp_dir().join(format!("rk-batch-upload-{}", std::process::id()));
@@ -104,11 +106,8 @@ fn an_approved_character_batch_hands_the_token_to_its_lock() {
         })
         .unwrap_err();
     assert!(ran, "the challenge accepts the lock input of the refusal");
-    // This process holds no launch secret (and may hold no fal key), so the lock stops there. It got
-    // the token: without it the answer is `upload_confirmation_required` again.
-    assert!(
-        ["no_key", "approval_requires_app"].contains(&failed.0.as_str()),
-        "{failed:?}"
-    );
+    // This process holds no launch secret, so the lock stops there. It got the token: without it the
+    // answer is `upload_confirmation_required` again.
+    assert_eq!(failed.0, "approval_requires_app", "{failed:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
