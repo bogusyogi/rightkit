@@ -22,3 +22,17 @@ import Testing
     #expect(entry.input.isEmpty)
     #expect(!entry.showsRefusal(isLicensed: false))
 }
+
+@Test func theStoreIsGivenTheTokenBeforeItIsAskedForClaims() {
+    var entry = LicenseTokenEntry()
+    var stored: String?
+    entry.input = "unsigned"
+    entry.activate(set: { stored = $0 }, claims: { Optional<String>.none })
+    #expect(stored == "unsigned")
+    #expect(entry.input == "unsigned")
+    #expect(entry.showsRefusal(isLicensed: false))
+    stored = nil
+    entry.input = "signed"
+    entry.activate(set: { stored = $0 }, claims: { stored })
+    #expect(entry.input.isEmpty)
+}

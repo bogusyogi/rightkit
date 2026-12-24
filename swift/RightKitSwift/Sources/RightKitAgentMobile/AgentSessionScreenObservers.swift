@@ -14,18 +14,21 @@ extension AgentSessionScreenModel {
         activity: SessionActivitySlot, host: AgentSessionScreenHost,
         attach: (SessionActivityAdapter) -> AnyObject, publish: ActivityPublisher
     ) {
-        let id = model.currentSessionId
-        activity.rebind(to: id, responder: { [weak self] requestID, choice in
-            await self?.resolveActivityApproval(requestID: requestID, choice: choice)
-        }, attach: attach)
-        guard let id else { return }
-        loadDraft(sessionID: id, host: host)
-        publishActivity(activity, publish: publish)
+        AgentSessionScreenRules.conversationChanged(
+            to: model.currentSessionId,
+            rebind: {
+                activity.rebind(to: $0, responder: { [weak self] requestID, choice in
+                    await self?.resolveActivityApproval(requestID: requestID, choice: choice)
+                }, attach: attach)
+            },
+            loadDraft: { loadDraft(sessionID: $0, host: host) },
+            publish: { publishActivity(activity, publish: publish) }
+        )
     }
 
     public func publishActivity(_ activity: SessionActivitySlot, publish: ActivityPublisher) {
         guard let adapter = activity.adapter else { return }
-        publish(adapter, model.messages, model.state == .running)
+        publish(adapter, model.messages, AgentSessionScreenRules.isActivityBusy(model.state))
     }
 
     /// Puts back what the engine returned to the composer, if anything.

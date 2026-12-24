@@ -11,6 +11,14 @@ public struct LicenseTokenEntry: Equatable, Sendable {
         if apply(input) { input = "" }
     }
 
+    /// Hands the token to the licence store, then asks the store whether it now holds claims.
+    public mutating func activate<Claims>(set: (String) -> Void, claims: () -> Claims?) {
+        activate {
+            set($0)
+            return claims() != nil
+        }
+    }
+
     public mutating func clear() {
         input = ""
         didAttempt = false

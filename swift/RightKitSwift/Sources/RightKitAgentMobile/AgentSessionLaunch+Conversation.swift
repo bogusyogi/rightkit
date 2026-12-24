@@ -35,6 +35,59 @@ public struct AgentSessionEngineSettings: Sendable {
     }
 }
 
+extension AgentSessionLaunch {
+    /// The engine configuration of this launch, with the reasoning effort its record holds.
+    func engineConfiguration(bundledSkillsDir: String?, budgetCeilingKey: String) -> LocalRuntime.Configuration {
+        .session(
+            record: record,
+            workspace: workspace,
+            account: account,
+            model: model,
+            apiKey: apiKey,
+            reasoningEffort: record.reasoningEffort,
+            mcpServers: mcpServers,
+            tinyFishAPIKey: tinyFishAPIKey,
+            githubToken: githubToken,
+            cloudflare: cloudflare,
+            workspaceTrust: workspaceTrust,
+            bundledSkillsDir: bundledSkillsDir,
+            budgetCeilingKey: budgetCeilingKey
+        )
+    }
+
+    /// The conversation this launch opens: its saved draft, and a refusal when it names a removed account or
+    /// model. `launch` opens the engine.
+    @MainActor
+    func conversationStart(
+        removedAccountID: String,
+        removedModelID: String,
+        removedMessage: String,
+        sessions: AgentSessionStore<TranscriptMessage, UsageState>,
+        drafts: ComposerDraftStore,
+        draftScope: (String) -> ComposerDraftScope,
+        cloudflare store: CloudflareAccountStore?,
+        lockGate: AppLockGate?,
+        launch: @escaping @MainActor (LocalEngineHost) async throws -> LocalRuntime
+    ) -> AgentConversationStart {
+        AgentConversationStart(
+            record: record,
+            store: sessions,
+            providerLabel: account.label,
+            model: model,
+            draft: drafts.load(scope: draftScope(record.id)),
+            refusal: account.refusal(
+                model: model,
+                removedAccountID: removedAccountID,
+                removedModelID: removedModelID,
+                message: removedMessage),
+            cloudflareStore: store,
+            lockGate: lockGate,
+            cloudflareToken: cloudflare?.apiToken,
+            launch: launch
+        )
+    }
+}
+
 extension AgentConversationModel {
     /// Opens `launch` with its saved draft. The engine configuration is read when the engine starts.
     public func start(
@@ -46,37 +99,20 @@ extension AgentConversationModel {
         cloudflare: CloudflareAccountStore?,
         lockGate: AppLockGate?
     ) async {
-        await start(AgentConversationStart(
-            record: launch.record,
-            store: sessions,
-            providerLabel: launch.account.label,
-            model: launch.model,
-            draft: drafts.load(scope: draftScope(launch.record.id)),
-            refusal: launch.account.refusal(
-                model: launch.model,
-                removedAccountID: settings.removedAccountID,
-                removedModelID: settings.removedModelID,
-                message: settings.removedMessage),
-            cloudflareStore: cloudflare,
+        await start(launch.conversationStart(
+            removedAccountID: settings.removedAccountID,
+            removedModelID: settings.removedModelID,
+            removedMessage: settings.removedMessage,
+            sessions: sessions,
+            drafts: drafts,
+            draftScope: draftScope,
+            cloudflare: cloudflare,
             lockGate: lockGate,
-            cloudflareToken: launch.cloudflare?.apiToken,
             launch: { host in
                 try await host.launch(
-                    configuration: .session(
-                        record: launch.record,
-                        workspace: launch.workspace,
-                        account: launch.account,
-                        model: launch.model,
-                        apiKey: launch.apiKey,
-                        reasoningEffort: launch.record.reasoningEffort,
-                        mcpServers: launch.mcpServers,
-                        tinyFishAPIKey: launch.tinyFishAPIKey,
-                        githubToken: launch.githubToken,
-                        cloudflare: launch.cloudflare,
-                        workspaceTrust: launch.workspaceTrust,
+                    configuration: launch.engineConfiguration(
                         bundledSkillsDir: settings.bundledSkillsDir,
-                        budgetCeilingKey: settings.budgetCeilingKey
-                    ),
+                        budgetCeilingKey: settings.budgetCeilingKey),
                     engine: settings.engine
                 )
             }
@@ -84,13 +120,25 @@ extension AgentConversationModel {
     }
 }
 
+@MainActor
+enum AgentOrchestratorChoice {
+    /// The choice reaches the open chat only when the routing store accepts it.
+    static func choose(
+        _ modelID: String, accountID: String?, removedAccountID: String,
+        routing: any AgentModelRouting, apply: () async -> Void
+    ) async {
+        guard routing.chooseOrchestrator(accountID: accountID, modelID: modelID, excluding: removedAccountID)
+        else { return }
+        await apply()
+    }
+}
+
 extension AgentSessionScreenModel {
     /// Makes `modelID` of the selected account the orchestrator and applies it to the open chat.
     public func chooseOrchestrator(_ modelID: String, host: AgentSessionScreenHost) async {
-        guard host.routing.chooseOrchestrator(
-            accountID: selectedAccountId, modelID: modelID, excluding: labels.removedAccountID
-        ) else { return }
-        await applyCurrentConfiguration(host: host)
+        await AgentOrchestratorChoice.choose(
+            modelID, accountID: selectedAccountId, removedAccountID: labels.removedAccountID, routing: host.routing
+        ) { await applyCurrentConfiguration(host: host) }
     }
 }
 #endif
