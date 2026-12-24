@@ -12,8 +12,8 @@
 //!   hook for every frame, Windows for the main frame only.) `about:` is exempt, a `blob:` page is
 //!   judged by the origin that made it, and `data:` has no exemption.
 //! - **Popups** (`window.open`, used by sign-in and payment pages) open as separate windows that
-//!   inherit the opener's configuration and profile, are held to the same origin, popup and
-//!   download rules, are capped per view, and close with it.
+//!   inherit the opener's configuration and profile, are held to the same origin and download
+//!   rules, are capped per view, and close with it. A popup's own popups are refused.
 //! - **Downloads are denied.**
 //! - **DevTools are off.**
 //!
