@@ -67,7 +67,7 @@ export function elementRect(box: { left: number; top: number; width: number; hei
 }
 
 /**
- * Reports an element's rectangle whenever it moves or resizes, and only when it changes. A native view placed over the
+ * Reports an element's rectangle when it or the window is resized, and only when the rectangle changed. A native view placed over the
  * element follows these reports. `report` should be stable (`useCallback`); a change to it re-attaches the observers.
  */
 export function useRectReporter(ref: RefObject<HTMLElement | null>, report: (r: ElementRect) => void, active = true): void {

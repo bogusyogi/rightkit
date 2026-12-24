@@ -2,8 +2,7 @@
 
 ## Unreleased
 
-- `timecode(seconds)` (root and `./headless`): `m:ss`, or `h:mm:ss` from one hour, for a playback position. A negative or non-finite value reads as `0:00`. Additive.
-- `useRectReporter(ref, report, active?)` and `elementRect(box)` (`./react`): report an element's rectangle in window pixels on move or resize, only when it changes. Additive.
+- `useRectReporter(ref, report, active?)` and `elementRect(box)` (`./react`): report an element's rectangle in window pixels on element or window resize, only when it changes. Additive.
 
 ## 0.4.7
 

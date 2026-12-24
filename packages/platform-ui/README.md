@@ -192,8 +192,7 @@ useDismiss(() => void exit.close(), { enabled: exit.isOpen, escapeTarget: dialog
 - `blockNativeContextMenu(doc?)` (root, `./headless`): suppress the native context menu; returns the uninstall.
 - `relativeTimeFrom(ms, now?)` (root, `./headless`): short "N minutes ago" text.
 - `mmss(totalSeconds)` (root, `./headless`): `mm:ss` timer text, minutes unbounded.
-- `timecode(seconds)` (root, `./headless`): playback position, `m:ss` below an hour and `h:mm:ss` from one hour; a negative or non-finite value reads as `0:00`.
-- `useRectReporter(ref, report, active?)` (`./react`): reports an element's rectangle in window pixels when it moves or resizes, and only when it changes. `elementRect(box)` is its pure rounding step.
+- `useRectReporter(ref, report, active?)` (`./react`): reports an element's rectangle in window pixels when it or the window is resized, and only when the rectangle changed. `elementRect(box)` is its pure rounding step.
 - `isMacPttKeyEvent(code, configuredKey)`, `isWindowsPttKeyEvent(code, configuredKey)` (root, `./headless`): whether a `KeyboardEvent.code` is the configured push-to-talk key (`lalt`, `ralt`, `rctrl`); the platforms fall back differently for an unknown key.
 - `useFocusTrap(ref, active, { scope: "document", skipUnrendered: true })`: a trap that still holds while focus is on a backdrop, and ignores controls with no layout box.
 - `useDismiss(fn, { isInside, onFocusOut: true })`: `isInside` treats several elements as one panel; `onFocusOut` dismisses with reason `"focus"` when focus leaves the panel and never cancels the Tab.
