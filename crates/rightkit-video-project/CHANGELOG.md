@@ -4,6 +4,7 @@
 - `place`: append, narration, music bed, B-roll splice and silent windows for media under `media/`, with host-named tracks, `short_hash` and `bounded_source_end`. A still refuses a hash that is not 64 hex digits and an image outside `media/`. Not compiled.
 
 ## 0.1.5 (unpublished)
+- Additive, from a host: `doctor_rows` (feature `doctor-rows`), the `data_dir`, `resource_dir`, `editing_ffmpeg` and `hdr_to_sdr` rows of a video engine's doctor report. Written, not compiled.
 
 - New, additive (feature `bundle`, off by default): `bundle` owns `bundle.export` and `bundle.import`, portable project bundles moved from CutRight. The host supplies the manifest kind, engine version, staging prefix and `BundleLimits`. Requires `rightkit-fs` 0.5.6. Not compiled.
 - Security (`bundle`, against the code it replaces): import accepted members export never writes, including `exports/batches/*.json`, `renders/`, `qa/` and lock files; two members that land on one file; and source records naming files the bundle does not carry. All are refused.

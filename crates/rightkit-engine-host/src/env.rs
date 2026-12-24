@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use rightkit_roots::mode;
 pub use rightkit_roots::AppRoot;
 
 /// Inputs to path resolution.
@@ -33,6 +34,32 @@ impl Env {
             app_root,
             home,
         }
+    }
+
+    /// The running engine's environment for the app `id` whose data folder is `dir`: this system,
+    /// this executable, the app's data root and the account's home folder. It decides the process
+    /// mode, so a host calls it first in `main`. Exits with status 2, naming `engine`, when the
+    /// data root or the home folder cannot be resolved.
+    pub fn for_app_or_exit(engine: &str, id: &'static str, dir: &'static str) -> Self {
+        let app = mode::AppId::with_dir(id, dir);
+        let mode = mode::init_or_exit(&app);
+        let resolve = || -> Result<AppRoot, Box<dyn std::error::Error>> {
+            Ok(mode::roots(&app, mode)?.suite.app_root(dir)?)
+        };
+        let app_root = resolve().unwrap_or_else(|error| {
+            eprintln!("{engine}: {error}");
+            std::process::exit(2);
+        });
+        let home = rightkit_fs::account_home().unwrap_or_else(|error| {
+            eprintln!("{engine}: resolving user home: {error}");
+            std::process::exit(2);
+        });
+        Self::new(
+            std::env::consts::OS,
+            std::env::current_exe().ok(),
+            app_root,
+            Some(home),
+        )
     }
 
     /// The folder the engine's bundled resources resolve from: see [`resource_dir`].

@@ -17,6 +17,7 @@
 //! - `captions` (feature `engine-commands`): the cue track, caption commands, style library and placement.
 //! - `channel_recipe` (feature `channel-recipe`): the typed check of a channel recipe body.
 //! - [`finishing`]: which finishing settings are in force, and the filters they turn into.
+//! - `doctor_rows` (feature `doctor-rows`): the data folder, resource, ffmpeg and HDR rows of `doctor`.
 //! - `cmd` (feature `engine-commands`): `projects.create`, `slot.fill`, `storage.status` and
 //!   `storage.clear` handlers.
 
@@ -30,6 +31,8 @@ pub mod captions;
 pub mod channel_recipe;
 #[cfg(feature = "engine-commands")]
 pub mod cmd;
+#[cfg(feature = "doctor-rows")]
+pub mod doctor_rows;
 #[cfg(feature = "engine-commands")]
 pub mod engine;
 pub mod error;
