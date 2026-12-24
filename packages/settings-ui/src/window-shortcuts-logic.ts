@@ -2,6 +2,7 @@
 // that quit when their last window closes.
 import { useState } from "react";
 import { useNativeShortcutCapture, type NativeShortcutCaptureOptions } from "@rightkit/react-shell/react";
+import { subSettingsShown } from "./rows-logic.js";
 
 /** How the platform's modifiers and Backspace are recorded. */
 export type ShortcutModifiers = Pick<NativeShortcutCaptureOptions, "alt" | "meta" | "backspace">;
@@ -46,7 +47,7 @@ export function useChordRecorder<T>(modifiers: ShortcutModifiers, onRecord: (sho
  * without the accessibility permission. */
 export function windowManagementView(setting: unknown, accessibility: boolean, searching: boolean): { on: boolean; shown: boolean; needsAccessibility: boolean } {
   const on = Boolean(setting);
-  return { on, shown: on || searching, needsAccessibility: on && !accessibility };
+  return { on, shown: subSettingsShown(on, searching), needsAccessibility: on && !accessibility };
 }
 
 /** The actions under their groups, in the order the host lists them. */
@@ -59,6 +60,9 @@ export function groupWindowActions(actions: WindowShortcutState[]): [string, { t
   }
   return [...groups.entries()];
 }
+
+/** What a reset of the shortcuts writes: the Windows host keeps them as a list, the others as a map. */
+export const shortcutsReset = (windows: boolean): [] | Record<string, never> => (windows ? [] : {});
 
 /** What a shortcut's switch writes: off clears, on restores the default, and `null` means there is none, so record one. */
 export const switchedShortcut = (action: WindowShortcutState, on: boolean): string | null =>

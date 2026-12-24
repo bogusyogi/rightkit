@@ -3,6 +3,8 @@
 ## 0.6.17 (unpublished)
 - `legalReceiptPortThen` is built on `createLegalReceiptThen`, so the follow-up rule exists once; `createLegalReceiptThen` now resolves with what `create` resolved. Tests for the order. Not run.
 - `STANDARD_FEATURE_NEEDS` and `withStandardNeeds`: the permissions each standard feature needs. Moved from an app; additive. Written, not compiled.
+- `STANDARD_FEATURE_NEEDS` and `withStandardNeeds`: the permissions each standard feature needs. Moved from an app; additive. Written, not compiled.
+- `legalReceiptPortThen` is built on `createLegalReceiptThen`, so the follow-up rule exists once; `createLegalReceiptThen` now resolves with what `create` resolved. Tests for the order. Not run.
 - `platformPreviewChordKey(key, platform, format)`: the shortcut preview's chip name, with the Windows names on iOS. Moved from a host app; additive. Written, not compiled.
 - Moved from an app, additive, not compiled: `readStartupGate` takes `attempts`, `retryDelayMs` and `failedReadShows`, and `isSetupComplete` takes `requiredSteps`. Defaults behave as before.
 - Written, not compiled. `OnboardingStep.finishRefusal`: the framework refuses to finish with that message until the step has reported ready. Additive.

@@ -61,6 +61,25 @@ export const listSettingOr = (v: unknown, fallback: string[]): string[] => (Arra
 export const offeredItems = <T extends { id: string }>(items: readonly T[], offered: unknown): T[] =>
   items.filter((item) => !Array.isArray(offered) || offered.includes(item.id));
 
+/** An item named in `needs` is offered only once the host publishes the setting it names; the others always are. */
+export const offeredWhenPublished = <T extends { id: string }>(items: readonly T[], values: object, needs: Readonly<Record<string, string>>): T[] =>
+  items.filter((item) => {
+    const key = needs[item.id];
+    return key === undefined || key in values;
+  });
+
+/** The settings under a parent setting show while it is on, and a search finds them while it is off. */
+export const subSettingsShown = (parent: unknown, searching: boolean): boolean => Boolean(parent) || searching;
+
+/** True where the page or the host says it runs on Windows. */
+export const onWindowsHost = (page: boolean, reported: unknown): boolean => page || reported === "windows";
+
+/** A number row's limits: the row's own, then the setting's declared ones, else the safe integers. */
+export const numberBounds = (own: { min?: number; max?: number }, spec: { min?: number; max?: number } | undefined): { min: number; max: number } => ({
+  min: own.min ?? spec?.min ?? Number.MIN_SAFE_INTEGER,
+  max: own.max ?? spec?.max ?? Number.MAX_SAFE_INTEGER,
+});
+
 /** Whether the host on `platform` is expected to publish a setting. */
 export const publishedOn = (spec: { publishedBy: string } | undefined, platform: string): boolean =>
   spec !== undefined && (spec.publishedBy === "both" || spec.publishedBy === platform);
