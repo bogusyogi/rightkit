@@ -11245,7 +11245,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-captions"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "blake3",
  "rightkit-timeline",
@@ -14599,7 +14599,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-video-project"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "rightkit-app-settings",

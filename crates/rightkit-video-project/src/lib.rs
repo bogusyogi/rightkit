@@ -14,6 +14,7 @@
 //! - `batch` (feature `engine-commands`): durable delivery, resume, finishing pins, and covers.
 //! - `engine` (feature `engine-commands`): the support layer engine command modules share (JSON and
 //!   transcript files, analysis layout, clip ranges, flat settings files, project font, media tools).
+//! - `captions` (feature `engine-commands`): the cue track, caption commands, style library and placement.
 //! - `channel_recipe` (feature `channel-recipe`): the typed check of a channel recipe body.
 //! - `cmd` (feature `engine-commands`): `projects.create`, `slot.fill`, `storage.status` and
 //!   `storage.clear` handlers.
@@ -21,6 +22,8 @@
 pub mod audio_sync;
 #[cfg(feature = "engine-commands")]
 pub mod batch;
+#[cfg(feature = "engine-commands")]
+pub mod captions;
 #[cfg(feature = "channel-recipe")]
 pub mod channel_recipe;
 #[cfg(feature = "engine-commands")]

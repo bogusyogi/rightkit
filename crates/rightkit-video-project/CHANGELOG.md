@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5 (unpublished)
+
+- `captions` under `engine-commands`, moved from the CutRight engine: timeline cue track, `captions.*` and `caption_styles.*` commands, caption sets and automatic caption band. `captions.preview` no longer gives ffmpeg the host's stdin or stdout, which let it read an engine's request pipe.
+
 ## 0.1.4 (unpublished)
 
 - `batch` under `engine-commands` owns delivery state, resume, finishing pins, QA evidence matching, and covers. Hosts keep their existing schema string and supply settings, render, QA, and thumbnail integrations. Manifests written before finishing pins still load.

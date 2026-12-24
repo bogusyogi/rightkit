@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-video-project"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Video project layer for Right Suite apps: project files, sources and their integrity, revisions on the timeline, render jobs, and portable project bundles."
@@ -25,7 +25,7 @@ channel-recipe = ["dep:rightkit-color"]
 
 [dependencies]
 chrono = { version = "0.4", features = ["serde", "clock"] }
-rightkit-captions = { version = "0.1.0", path = "../rightkit-captions" }
+rightkit-captions = { version = "0.1.2", path = "../rightkit-captions" }
 rightkit-timeline = { version = "0.1.0", path = "../rightkit-timeline" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0" }
