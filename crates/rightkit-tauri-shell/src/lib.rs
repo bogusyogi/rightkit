@@ -1423,6 +1423,8 @@ fn setup(
     }
     // 1. Single-instance arbitration, before anything heavy.
     let mut single = String::from("disabled");
+    // A forwarded launch needs `ShellState` and the open-paths queue: it waits for the end of setup.
+    let parked = Arc::new(lifecycle::LaunchPark::new());
     let mode = lifecycle::instance_mode(
         cfg.single_instance,
         cfg.qa_instance_exempt,
@@ -1433,6 +1435,7 @@ fn setup(
     }
     if mode == lifecycle::InstanceMode::Arbitrate {
         let for_cb = app.clone();
+        let park = Arc::clone(&parked);
         let custom = cfg.on_second_instance.clone();
         let decider = cfg.on_second_instance_reveal.clone();
         let version = app.package_info().version.to_string();
@@ -1442,13 +1445,15 @@ fn setup(
             &version,
             Some(identifier.as_str()),
             Arc::new(move |s| {
-                lifecycle::on_second_launch(
-                    &for_cb,
-                    custom.as_ref(),
-                    &s.argv,
-                    &s.cwd,
-                    decider.as_ref(),
-                )
+                if let Some((argv, cwd)) = park.offer((s.argv.clone(), s.cwd.clone())) {
+                    lifecycle::on_second_launch(
+                        &for_cb,
+                        custom.as_ref(),
+                        &argv,
+                        &cwd,
+                        decider.as_ref(),
+                    )
+                }
             }),
         ) {
             instance::Arbitration::Primary(h) => {
@@ -1785,6 +1790,15 @@ fn setup(
         .push_all(argv.iter().map(String::as_str), &state.schemes);
     notify::set_default_app_id(&app.config().identifier);
     open_url::deliver(&argv);
+    for (argv, cwd) in parked.open() {
+        lifecycle::on_second_launch(
+            app,
+            cfg.on_second_instance.as_ref(),
+            &argv,
+            &cwd,
+            cfg.on_second_instance_reveal.as_ref(),
+        );
+    }
     Ok(())
 }
 

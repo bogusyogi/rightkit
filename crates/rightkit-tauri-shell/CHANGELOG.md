@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.8.23
+- Fix: a second launch or deep link arriving while the app was still starting crashed the handler and the link was lost. It now waits and is handled when setup is done. Not compiled.
 
 - Additive, moved from a host, not compiled: `DaemonHost::handle_run_event` with `DaemonRunHost` (save the window, hold the exit back, stop the daemon, then exit), `MainReveal::open_first`, `reveal_restored` and `setup_closing` with `FirstWindow`, `instance_claim::{claim_for_app, release, OpenedLinks}`, `SetupFlag::finish`, `CommandTable::gate` and `unsupported_pro_bridge_commands!`. `MainReveal::request` takes any closure. (bogusyogi/coderight#567)
 - Additive (feature `crash`), not compiled: `CrashSink::with_on_record` calls the host after each renderer error report, also one the rate limit refused. (bogusyogi/coderight#567)

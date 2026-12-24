@@ -21,7 +21,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, RunEvent, Runtime, WindowEvent, Wry};
@@ -522,6 +522,34 @@ pub(crate) fn second_instance_reveals<A>(
     decider.is_none_or(|f| f(app, argv, cwd))
 }
 
+/// Holds what arrives before setup is done; [`LaunchPark::open`] hands it back once, in order.
+pub(crate) struct LaunchPark<T>(Mutex<Option<Vec<T>>>);
+
+impl<T> LaunchPark<T> {
+    pub(crate) fn new() -> Self {
+        Self(Mutex::new(Some(Vec::new())))
+    }
+
+    /// `None` when the item was parked, the item itself once the park is open.
+    pub(crate) fn offer(&self, item: T) -> Option<T> {
+        match self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            Some(waiting) => {
+                waiting.push(item);
+                None
+            }
+            None => Some(item),
+        }
+    }
+
+    pub(crate) fn open(&self) -> Vec<T> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .unwrap_or_default()
+    }
+}
+
 /// A second launch reached the primary: its existing files go to the open-paths queue (granted by
 /// the broker once the renderer is ready), then the usual routing runs. The paths are delivered
 /// whether the host replaces the default behaviour with `on_second_instance` or not.
@@ -824,9 +852,19 @@ fn shutdown(app: &AppHandle<Wry>) {
 mod tests {
     use super::*;
     use std::cell::Cell;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     type Calls = Arc<Mutex<Vec<(Vec<String>, String)>>>;
+
+    #[test]
+    fn a_launch_during_setup_waits_and_later_ones_pass_through() {
+        let park = LaunchPark::new();
+        assert_eq!(park.offer(1), None);
+        assert_eq!(park.offer(2), None);
+        assert_eq!(park.open(), [1, 2]);
+        assert_eq!(park.offer(3), Some(3));
+        assert!(park.open().is_empty());
+    }
 
     #[test]
     fn a_reopen_note_counts_once_and_only_while_it_is_fresh() {
