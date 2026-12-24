@@ -484,7 +484,7 @@ async fn fetch_and_extract_inner(url: &str, stealth: bool) -> Result<FetchResult
     let body = response.body;
     validate_text_payload(&content_type, &body)?;
     let html_text = String::from_utf8_lossy(&body);
-    let (title, body_text) = extract_readable(&html_text);
+    let (title, body_text) = fetched_text(&content_type, &html_text);
 
     Ok(FetchResult {
         url: current.to_string(),
@@ -609,6 +609,28 @@ fn is_mp4(body: &[u8]) -> bool {
 
 fn is_webm(body: &[u8]) -> bool {
     body.starts_with(&[0x1a, 0x45, 0xdf, 0xa3])
+}
+
+/// Title and text of a fetched body. HTML (or a body with no type) goes through the reader; source
+/// code, JSON and plain text are returned as read, masked and bounded.
+fn fetched_text(content_type: &str, body: &str) -> (String, String) {
+    let media_type = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if media_type.is_empty() || matches!(media_type.as_str(), "text/html" | "application/xhtml+xml")
+    {
+        extract_readable(body)
+    } else {
+        // Same masking and bound as the reader path: the body is site-controlled.
+        let masked = crate::output_compaction::mask_secrets(body);
+        (
+            String::new(),
+            truncate_utf8_with_marker(masked, MAX_EXTRACTED_TEXT_BYTES),
+        )
+    }
 }
 
 fn extract_readable(html: &str) -> (String, String) {
@@ -849,6 +871,50 @@ mod tests {
         assert!(blocked_fetch_host("http://localhost:5173/").is_none());
         assert!(blocked_fetch_host("http://127.0.0.1:3000/api").is_none());
         assert!(blocked_fetch_host("http://192.168.1.10/").is_none());
+    }
+
+    #[test]
+    fn plain_text_and_source_keep_their_tags_and_indentation() {
+        let source = "fn f() -> Vec<String> {\n    <script>x</script>\n}\n";
+        let (title, text) = fetched_text("text/plain; charset=utf-8", source);
+        assert_eq!(title, "");
+        assert_eq!(text, source);
+        let (_, json) = fetched_text("application/json", "{\"a\":\n  1}");
+        assert_eq!(json, "{\"a\":\n  1}");
+    }
+
+    #[test]
+    fn raw_bodies_are_masked_and_bounded() {
+        let body = "https://user:hunter2value@example.invalid/x.git\n";
+        let (_, text) = fetched_text("text/plain", body);
+        assert!(!text.contains("hunter2value"), "{text}");
+        let long = "a".repeat(MAX_EXTRACTED_TEXT_BYTES * 2);
+        let (_, bounded) = fetched_text("application/json", &long);
+        assert!(
+            bounded.len() <= MAX_EXTRACTED_TEXT_BYTES + 200,
+            "{}",
+            bounded.len()
+        );
+    }
+
+    #[test]
+    fn a_body_with_no_content_type_goes_through_the_reader() {
+        let (title, text) = fetched_text(
+            "",
+            "<html><head><title>T</title></head><body><p>Hi</p></body></html>",
+        );
+        assert_eq!(title, "T");
+        assert!(text.contains("Hi"));
+    }
+
+    #[test]
+    fn html_still_goes_through_the_reader() {
+        let (title, text) = fetched_text(
+            "text/html",
+            "<html><head><title>T</title></head><body><p>Hello</p></body></html>",
+        );
+        assert_eq!(title, "T");
+        assert!(text.contains("Hello"));
     }
 
     #[test]

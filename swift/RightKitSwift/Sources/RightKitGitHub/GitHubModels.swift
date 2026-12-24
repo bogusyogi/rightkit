@@ -147,7 +147,8 @@ public struct GitHubRepositoryIdentity: Equatable, Sendable {
               url.host == "github.com" else { return nil }
         let parts = url.path.split(separator: "/").filter { !$0.isEmpty }
         guard parts.count == 2 else { return nil }
-        let repository = String(parts[1]).replacingOccurrences(of: ".git", with: "")
+        var repository = String(parts[1])
+        if repository.hasSuffix(".git") { repository.removeLast(4) }
         guard !repository.isEmpty else { return nil }
         return GitHubRepositoryIdentity(owner: String(parts[0]), repository: repository)
     }
