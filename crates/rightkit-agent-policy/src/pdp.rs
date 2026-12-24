@@ -53,7 +53,8 @@ impl PolicyRequest {
 
     /// Another way to write the request's `path` (absolute, or relative to the workspace). Only a
     /// Deny rule's `path` and `file` conditions look at it, and at an absolute one only a condition
-    /// with an absolute value other than `contains`.
+    /// with an absolute value; a `contains` value must also start with the workspace, the part before
+    /// a relative spelling of the same request.
     pub fn with_path_spelling(self, spelling: impl Into<String>) -> Self {
         self.with_attribute(PATH_SPELLING, spelling)
     }
@@ -272,6 +273,22 @@ impl PolicyRule {
                 }
                 _ => starts_at_the_top(&value),
             };
+            // A `contains` value that starts with the workspace names a place in it, written in full.
+            // The workspace is what stands before a relative spelling in the absolute one.
+            let names_the_workspace = |full: &str| {
+                let full = full.to_lowercase().replace('\\', "/");
+                contains
+                    && req.attributes.iter().any(|relative| {
+                        (is_path_attribute(&relative.key) || relative.key == PATH_SPELLING)
+                            && !starts_at_the_top(&relative.value)
+                            && full
+                                .strip_suffix(&relative.value.to_lowercase().replace('\\', "/"))
+                                .and_then(|head| head.strip_suffix('/'))
+                                .filter(|workspace| !workspace.is_empty())
+                                .and_then(|workspace| value.strip_prefix(workspace))
+                                .is_some_and(|below| below.is_empty() || below.starts_with('/'))
+                    })
+            };
             let spellings: Vec<Attribute> = req
                 .attributes
                 .iter()
@@ -280,7 +297,8 @@ impl PolicyRule {
                         && (attribute.key == condition.attribute
                             || (attribute.key == PATH_SPELLING
                                 && ((from_the_top && !contains)
-                                    || !starts_at_the_top(&attribute.value))))
+                                    || !starts_at_the_top(&attribute.value)
+                                    || names_the_workspace(&attribute.value))))
                 })
                 .flat_map(|attribute| {
                     [
@@ -878,6 +896,24 @@ mod gated_tests {
         }
         assert!(allow("path", CondOp::StartsWith, "./src/").matches(&read("./src/a.rs")));
         assert!(allow("path", CondOp::Eq, ".").matches(&read(".")));
+    }
+
+    #[test]
+    fn a_contains_deny_written_with_the_workspace_finds_the_relative_call() {
+        let deny = |value: &str| {
+            PolicyRule::new("r", PermissionDecision::Deny, "read_file")
+                .with_condition(Condition::new("path", CondOp::Contains, value))
+        };
+        let read = |path: &str| PolicyRequest::new("read_file").with_attribute("path", path);
+        let plain = read("secrets/key").with_path_spelling("/ws/secrets/key");
+        let crooked = read("src/../secrets/key")
+            .with_path_spelling("secrets/key")
+            .with_path_spelling("/ws/secrets/key");
+        for request in [&plain, &crooked] {
+            assert!(deny("/ws/secrets/").matches(request));
+            assert!(!deny("/other/secrets/").matches(request));
+            assert!(!deny("/ws-2/").matches(request));
+        }
     }
 
     #[cfg(not(windows))]

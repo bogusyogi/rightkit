@@ -676,3 +676,36 @@ fn a_command_in_a_task_or_a_schedule_needs_the_approval_a_shell_call_needs() {
         }
     }
 }
+
+#[test]
+fn an_ask_on_the_written_path_does_not_hide_a_deny_on_the_file_it_opens() {
+    use rightkit_agent_policy::{CondOp, Condition, PolicyDecisionPoint, PolicyRule};
+    let mut engine = engine("ask-hides-deny", Vec::new());
+    let root = engine.workspace_root.clone();
+    let rule = |id: &str, effect: PermissionDecision, value: &str| {
+        PolicyRule::new(id, effect, "read_file").with_condition(Condition::new(
+            "path",
+            CondOp::StartsWith,
+            value,
+        ))
+    };
+    let docs = format!("{}/docs/", root.display());
+    let mut pdp = PolicyDecisionPoint::new();
+    pdp.add_rule(rule("ask-src", PermissionDecision::Ask, "src/"));
+    pdp.add_rule(rule("ask-docs", PermissionDecision::Ask, &docs));
+    pdp.add_rule(rule("deny-kept", PermissionDecision::Deny, "kept/"));
+    let rest = PolicyRule::new("deny-rest", PermissionDecision::Deny, "read_file");
+    pdp.add_rule(rest);
+    engine.set_abac_pdp(Arc::new(pdp));
+    let decide = |path: &str| {
+        let call = ToolCall {
+            name: "read_file".into(),
+            ..call("r1", &serde_json::json!({ "path": path }).to_string())
+        };
+        engine.permission_verdict_for(&call).decision
+    };
+    assert_eq!(decide("src/../kept/key"), PermissionDecision::Deny);
+    assert_eq!(decide("src/a"), PermissionDecision::Ask);
+    // An ask written from the top of the disk keeps its place before the rule for the rest.
+    assert_eq!(decide(&format!("{docs}a")), PermissionDecision::Ask);
+}

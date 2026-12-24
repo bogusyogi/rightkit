@@ -364,6 +364,15 @@ impl RuleValues {
             .filter(move |(original, _)| original == path)
             .map(|(_, spelling)| spelling.as_str())
     }
+
+    /// The other spellings of `path` that start at the workspace.
+    pub(crate) fn relative_spellings_of<'a>(
+        &'a self,
+        path: &'a str,
+    ) -> impl Iterator<Item = &'a str> {
+        self.spellings_of(path)
+            .filter(|spelling| !is_absolute(spelling))
+    }
 }
 
 /// `path` as the disk separates it: only Windows reads `\` as `/`.
@@ -399,14 +408,34 @@ fn is_absolute(path: &str) -> bool {
     path.starts_with('/') || has_drive(path)
 }
 
-/// `path` as the disk takes it: its nearest existing part resolved, the rest as written. For a
-/// name `contain_lenient` refuses and Windows opens all the same (`private.` is `private`).
+/// `path` as the disk takes it: links followed, also one whose target does not exist yet, the
+/// nearest existing part resolved and the rest as written. For what `contain_lenient` refuses: a
+/// dangling link, and a name Windows opens all the same (`private.` is `private`).
 fn as_opened(path: &std::path::Path) -> Option<std::path::PathBuf> {
-    path.ancestors().find_map(|head| {
-        let mut real = std::fs::canonicalize(head).ok()?;
-        real.push(path.strip_prefix(head).ok()?);
-        Some(real)
-    })
+    let mut path = path.to_path_buf();
+    // As many links as a disk follows before it gives up, so a loop ends.
+    for _ in 0..40 {
+        let found = path.ancestors().find_map(|head| {
+            let rest = path.strip_prefix(head).ok()?;
+            // An empty rest would add a closing slash, under which a link cannot be read.
+            let with_rest = |mut full: std::path::PathBuf| {
+                if !rest.as_os_str().is_empty() {
+                    full.push(rest);
+                }
+                full
+            };
+            if let Ok(real) = std::fs::canonicalize(head) {
+                return Some(Ok(with_rest(real)));
+            }
+            let target = std::fs::read_link(head).ok()?;
+            Some(Err(with_rest(head.parent()?.join(target))))
+        })?;
+        match found {
+            Ok(real) => return Some(real),
+            Err(next) => path = next,
+        }
+    }
+    None
 }
 
 /// An absolute path without `.`, `..` and doubled slashes, by its text.
@@ -997,6 +1026,38 @@ mod command_argument_tests {
             let allowed = Some(PermissionDecision::Allow);
             assert_eq!(decide(pattern, path), allowed, "{pattern} {path}");
         }
+        std::fs::remove_dir_all(&root).expect("clean up");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_rule_follows_a_link_to_a_file_that_does_not_exist_yet() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("rk-dangling-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("secrets")).expect("workspace");
+        std::fs::create_dir_all(root.join("out")).expect("workspace");
+        symlink("../secrets/new", root.join("out/l")).expect("link");
+        symlink("l", root.join("out/two")).expect("link to the link");
+        symlink("loop", root.join("out/loop")).expect("loop");
+        let decide = |pattern: &str, effect: PermissionDecision, path: &str| {
+            let mut rules = RuleStore::new();
+            rules.add(rule(pattern, effect));
+            let call = call("ffmpeg_extract", json!({ "output_path": path }));
+            let mut arguments = RuleArguments::of(&call);
+            arguments.respell(&root);
+            effective_rule_match_for_call(&rules, &call, &arguments).map(|rule| rule.effect)
+        };
+        for path in ["out/l", "out/two"] {
+            let deny = PermissionDecision::Deny;
+            let found = decide("ffmpeg_extract(secrets/*)", deny, path);
+            assert_eq!(found, Some(deny), "{path}");
+            let allow = PermissionDecision::Allow;
+            assert_eq!(decide("ffmpeg_extract(out/*)", allow, path), None, "{path}");
+        }
+        // A loop opens nothing, and looking it up ends.
+        let allow = PermissionDecision::Allow;
+        let found = decide("ffmpeg_extract(out/*)", allow, "out/loop");
+        assert_eq!(found, Some(allow));
         std::fs::remove_dir_all(&root).expect("clean up");
     }
 

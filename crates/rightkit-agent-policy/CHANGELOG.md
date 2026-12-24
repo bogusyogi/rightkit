@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.6
+- **Security:** an ABAC Deny `contains` written with the workspace folder (`/ws/secrets/`) missed `secrets/key` written relative. It is now refused. Not compiled.
 - **Security:** an Allow on a file covered a path that opens another file: `read_file(x/*)` allowed `x\y/../secrets/key` on Mac and Linux, and an ABAC Allow `startswith "src/"` allowed `src/../secrets/key`. An Allow must now also match the file the disk opens; otherwise the call is not allowed by that rule. Not compiled.
 - **Security:** on Mac and Linux a Deny glob, file rule or ABAC path Deny was missed for a path such as `x\y/../secrets/key`, where `\` is part of a folder name. It is now also read that way. Not compiled.
 - An ABAC Deny `contains "/private/"` refused every file when a folder above the workspace had that name. `contains` now looks at the path as written and at the path from the workspace with `/` in front, not at a worked-out absolute path. Not compiled.

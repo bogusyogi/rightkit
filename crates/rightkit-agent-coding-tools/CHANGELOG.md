@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- **Security:** resolving a merge conflict at a path that is a link wrote to the file the link led to, also outside the workspace. The link is now replaced by the resolved file. Not compiled.
 - **Security:** `browser_act action=upload` gives a page no file that the agent may not read. The read deny list (`.env`, keys, configured globs) did not hold there, so a page could be handed such a file and send it on. A path relative to the workspace now works too. Not compiled.
 
 - **Security:** in auto-safe mode the `github` tool could merge or open a pull request and post comments with no approval card. Each action that changes GitHub now asks. Not compiled.

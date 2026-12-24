@@ -1,6 +1,8 @@
 # Changelog
 ## 0.3.0
 
+- **Security:** a call such as `src/../secrets/key` got an approval card from an ABAC Ask on `src/` although `secrets/` was denied. The ABAC rules now also judge the path from the workspace, so it is refused. Not compiled.
+- **Security:** a link to a file that did not exist yet hid where it leads from file rules (`ffmpeg_extract` output). Deny and Allow rules now see the file it would create in the workspace. Not compiled.
 - **Security:** an Allow on a folder also covered a file a link there leads to, such as `src/link/key` when `src/link` points at `secrets`. The rules must now allow that file too; otherwise the call is not allowed by them. Not compiled.
 - **Security:** on Mac and Linux a relative Deny rule was missed for `//workspace/secrets/key` and for `x\y/../secrets/key`, which open `secrets/key`. `//` and drive letters are now special on Windows only, and `\` in a name is also read as part of it. Not compiled.
 - The build could take a `rightkit-agent-policy` too old for this version; it now requires 0.2.6. Not compiled.
