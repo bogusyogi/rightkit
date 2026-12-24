@@ -1,10 +1,9 @@
 # Changelog
 
-## 0.1.4
+## 0.1.3
 
 - Additive, moved from a host, not compiled: `rule_admin::call_job` (feature `journal`).
 
-## 0.1.3
 - Additive, moved from a host, not compiled: `rule_admin::{call, MethodHost, Capability, capabilities, ExampleWords, examples}`, `rule_runner::{engine_prompt, PromptWords}`, the `rule.propose`, `rule.disable` and `rule.remove` names in `methods`, and feature `journal` with `rule_admin::JournalQueue`.
 - Moved from a host, not compiled: `owner_api::call` and `host_pass::{replay_signal, ReplayRun, ReplayRefusal, ReplayWords}`. The host supplies the refusal sentences.
 - Changed before its first release: `host_pass::reported_pass` takes `ready` and `duty` first and does nothing unless both allow. Not compiled.

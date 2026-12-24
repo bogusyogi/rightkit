@@ -6132,7 +6132,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-task-contract"
-version = "0.1.7"
+version = "0.1.6"
 dependencies = [
  "rightkit-approvals",
  "rightkit-crypto",
@@ -6524,7 +6524,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fsindex"
-version = "0.6.9"
+version = "0.6.8"
 dependencies = [
  "libc",
  "memchr",
