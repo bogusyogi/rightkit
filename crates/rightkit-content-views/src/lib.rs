@@ -275,6 +275,7 @@ impl<R: Runtime> ContentViews<R> {
         let guard = Arc::new(Guard {
             app: self.app.clone(),
             key: spec.key,
+            view_label: label.clone(),
             allow: spec.allow,
             policy: spec.policy,
             on_off_list: self.hooks.on_off_list.clone(),
