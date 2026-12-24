@@ -2,6 +2,7 @@
 
 ## 0.4.4
 
+- Fixed: a table cell's plain text that held Markdown syntax (`\[x\](url)`, `\*x\*`, `\<b>`) was saved unescaped, so after a row, column or alignment change in the table toolbar it read back as a link, emphasis or HTML. Plain cell text is now escaped on save; code spans are unchanged. Not compiled. (audit rightpass-041-2)
 - Uses `@rightkit/document-core` 0.4.0.
 - Fixed: the app's Print takes an MDX file's page only when you asked for it, without its script and without loading anything from the network. The preview frame can still call the browser's own print.
 - Text in an SVG `<foreignObject>` is left out of a printed MDX file.
