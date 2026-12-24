@@ -82,7 +82,7 @@ pub mod frameless;
 pub mod harden;
 #[cfg(feature = "host-services")]
 pub mod host;
-#[cfg(feature = "companion")]
+#[cfg(all(feature = "companion", any(windows, target_os = "macos")))]
 pub mod hub_notices;
 pub mod hub_window;
 pub mod idle;
