@@ -42,6 +42,11 @@ const OPTIONS: BackgroundOptions = {
   },
 };
 
+function gestureOptions(): BackgroundOptions {
+  const { badge: _badge, pollAlarm: _pollAlarm, ...options } = OPTIONS;
+  return { ...options, gesturePageScript: "content.js" };
+}
+
 function field(key: string, type: string, autocomplete: string) {
   const box = { x: 10, y: 10, width: 100, height: 20 };
   return { key, type, autocomplete, name: key, id: key, visible: true, enabled: true, box, inOpenShadowRoot: false };
@@ -323,7 +328,7 @@ test("background: a new worker announces an unconfirmed first answer to the tool
 
 test("gesture mode: only a popup choice injects one packaged script into the document shown by the popup", async () => {
   const alarms: number[] = [];
-  const f = fake({ ...OPTIONS, gesturePageScript: "content.js" }, alarms);
+  const f = fake(gestureOptions(), alarms);
   assert.deepEqual(alarms, []);
   const popup = await f.send({ type: "popup:state", tabId: TAB });
   assert.equal(popup.result?.documentId, "doc1");
@@ -334,15 +339,24 @@ test("gesture mode: only a popup choice injects one packaged script into the doc
   assert.equal((await f.send(CAPTURE, CONTENT)).code, "bad_message");
   assert.equal((await f.send({ type: "popup:save", tabId: TAB }, POPUP)).code, "nothing_to_save");
   assert.equal(f.asked("capture").length, 0);
+  const checked = f.asked("lockdown").length;
+  assert.equal((await f.send({ type: PAGE_MESSAGES.lockState }, CONTENT)).code, "bad_message");
+  assert.equal(f.asked("lockdown").length, checked);
   assert.deepEqual(f.injections, []);
   assert.ok((await f.send(fill)).ok);
   assert.deepEqual(f.injections, [{ target: { tabId: TAB, documentIds: ["doc1"] }, files: ["content.js"] }]);
   assert.equal(f.asked("fill").length, 1);
   assert.deepEqual(f.toPage.find((sent) => sent.message.type === PAGE_MESSAGES.fill)?.options, { documentId: "doc1" });
+  f.state.sessions = 1;
+  const locked = await f.send({ type: "popup:state", tabId: TAB });
+  assert.equal(locked.result?.lock, "locked");
+  assert.equal((await f.send(fill)).code, "locked");
+  assert.equal(f.asked("fill").length, 1);
+  assert.deepEqual(f.badges, []);
 });
 
 test("gesture mode: missing grant, different document and nonmatching injection receipt cannot reach host fill", async () => {
-  const f = fake({ ...OPTIONS, gesturePageScript: "content.js" });
+  const f = fake(gestureOptions());
   const fill = { type: "popup:fill", tabId: TAB, itemId: "i1" };
   assert.equal((await f.send(fill)).code, "navigated");
   assert.equal((await f.send({ ...fill, documentId: "old-doc" })).code, "navigated");

@@ -2,6 +2,7 @@
 
 ## 0.3.2
 - Add an opt-in gesture-only controller using one packaged script in the exact user-selected document, with no passive capture or tab-wide lock broadcast. Existing static consumer APIs retain their defaults.
+- Gesture consumers omit alarm and badge configuration. Current lock/admission status belongs to the native-host-backed popup, not to a toolbar badge that cannot be kept current without polling. Static consumer behavior is unchanged.
 - The build and shared policy now validate gesture-only manifests without a declarative content script. This is source, not published-package or browser proof.
 
 ## 0.3.1
