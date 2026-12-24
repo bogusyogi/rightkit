@@ -23,6 +23,7 @@
 - `transport::manifest_parts` is public, for a host that sends a manifest itself.
 - Added `manifest_store::ManifestStore<K>` and `Kept`: the bounded store of manifest chunks (entries per chunk and per batch, batches per peer, ten-minute life) that `transport::Receiver` held privately, public so a host with its own receive rules applies the same bounds. `Receiver` uses it; its verdicts are unchanged. Written, not compiled.
 - Added `quota`: `RollingQuota` (sends and bytes in a rolling window), `fits_with_reserve` (free space left after a take) and `real_folder` (a destination that is never a symlink), with the limits passed in by the host.
+- Additive, moved from a host, in `hub`: `surface::Surface` (the loop around `cards::Model`, the paste shortcut over the send place, the drag guard) with the `Desk` trait, `text` (`bytes_text`, `age`, `short_age`), `files::sized_label`, `state::Kind` with device and transfer readings, and `cards::Status`, `Model::{popup_prompt, incoming_news, status, failed_chat, lists_live}` and `PasteTarget::marked_default`. Not compiled or run.
 
 ## 0.5.0
 

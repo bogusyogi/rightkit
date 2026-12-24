@@ -117,6 +117,16 @@ pub fn folder_name(path: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
+/// A received path as a row names it: the name, and for a file the size `size_text` words.
+pub fn sized_label(path: &str, size_text: impl FnOnce(u64) -> String) -> String {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {
+            format!("{}  \u{b7}  {}", folder_name(path), size_text(meta.len()))
+        }
+        _ => folder_name(path),
+    }
+}
+
 pub fn is_image_path(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
         matches!(
