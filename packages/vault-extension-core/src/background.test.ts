@@ -328,7 +328,7 @@ test("gesture mode: only a popup choice injects one packaged script into the doc
   const popup = await f.send({ type: "popup:state", tabId: TAB });
   assert.equal(popup.result?.documentId, "doc1");
   assert.deepEqual(f.injections, []);
-  assert.deepEqual(f.toPage, []);
+  assert.equal(f.toPage.length, 0);
   const fill = { type: "popup:fill", tabId: TAB, itemId: "i1", documentId: "doc1" };
   assert.equal((await f.send(fill, CONTENT)).code, "bad_sender");
   assert.equal((await f.send(CAPTURE, CONTENT)).code, "bad_message");
