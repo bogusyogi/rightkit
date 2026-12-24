@@ -34,26 +34,26 @@ func TestOnlyAFinishedCleanStepPasses(t *testing.T) {
 		{bad: true, why: notRun("x"), want: "fail"},
 		{why: "a panic", want: "fail"},
 	} {
-		if got, _ := verdict(c.done, c.bad, c.why); got != c.want {
+		if got, _ := Verdict(c.done, c.bad, c.why); got != c.want {
 			t.Errorf("done %v bad %v why %v: %s, want %s", c.done, c.bad, c.why, got, c.want)
 		}
 	}
-	if got, _ := journeyVerdict(true, "not proved", 0, false); got != "blocked" {
+	if got, _ := JourneyVerdict(true, "not proved", 0, false); got != "blocked" {
 		t.Errorf("a journey without the proof is %s", got)
 	}
-	if got, _ := journeyVerdict(false, "", 1, false); got == "pass" {
+	if got, _ := JourneyVerdict(false, "", 1, false); got == "pass" {
 		t.Error("a journey with a blocked step passed")
 	}
 }
 
 func TestAPointOutsideTheAreaIsScrolledTo(t *testing.T) {
-	if d := scrollDelta(300, 100, 500); d != 0 {
+	if d := ScrollDelta(300, 100, 500); d != 0 {
 		t.Errorf("a visible point is scrolled by %v", d)
 	}
-	if d := scrollDelta(900, 100, 500); d != 600 {
+	if d := ScrollDelta(900, 100, 500); d != 600 {
 		t.Errorf("below: %v", d)
 	}
-	if d := scrollDelta(50, 100, 500); d != -250 {
+	if d := ScrollDelta(50, 100, 500); d != -250 {
 		t.Errorf("above: %v", d)
 	}
 }

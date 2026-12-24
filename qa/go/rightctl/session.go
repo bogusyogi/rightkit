@@ -181,8 +181,8 @@ func (s *Session) Log() string {
 // Restart quits the app and starts it again on the data the session has now.
 func (s *Session) Restart() {
 	s.t.Helper()
-	// Counted first: a restart that fails part way must not leave an old Proof good.
-	s.run++
+	// Revoked first: a restart that fails part way must not leave an old Proof good.
+	s.Revoke()
 	if _, err := qa(s.config, "restart", nil, nil); err != nil {
 		s.t.Fatal(err)
 	}

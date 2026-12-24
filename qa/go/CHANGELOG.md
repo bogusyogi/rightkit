@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `rightctl` exports `Verdict`, `JourneyVerdict` and `ScrollDelta`; `Reads` and `Session.Look` (reading orders only); `Session.Revoke`; `Actor.Of`.
 - Add to `rightctl`, from MailRight's journeys (written, not compiled): `Proof.Actor()` and `Actor`, the actions that work only while a proof holds; `ListTotal`, `ListSpan`, `FindTotal`, `InviteShows` and `Without`; `Report.Skip`.
 - Add to `rightctl`, from MailRight's journeys (written, not compiled): reading counts, texts and attributes and waiting for elements to come and go; `Retype`, `Drag`, `Key`, `Write`, `ClickNow`, `ClickShown`; the shell dialogs (`Confirm`, `ConfirmIfAsked`, `Answer`, `CloseDialog`), `Dismiss`, `SettingsSection`, `LoadedList`, `ScrollRows`, `FocusByTab`, `PickByKeyboard`; `Config.PrivateSelectors` for a caller whose selectors can hold the user's words.
 - Add to `rightctl`, from MailRight's journeys (written, not compiled): `Session.Dom` with `Box` and `Match`, `Value`, `Nth`, `Until`, `Steady`, `Within`, `Crashed` and `NoCrash`; scrolling to a match (`Reveal`, `ClickIn`, `Wheel`, `Height`); `Prove` and `Proof`, which a restart or a close ends; per-step results (`Report`, `Block`, `NotRun`); `NotAsked`, `Chord`, `PlainWords`, `WordFrom`, `AllContain`, `Addresses`, `SameSet`.

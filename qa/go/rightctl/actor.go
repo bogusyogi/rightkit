@@ -16,13 +16,8 @@ func (p Proof) Actor() *Actor { return &Actor{p} }
 // Live reports whether the proof still holds.
 func (a *Actor) Live() bool { return a != nil && a.proof.s != nil && a.proof.Holds(a.proof.s) }
 
-// Require ends the test unless the proof holds, for a caller's own action.
-func (a *Actor) Require() {
-	if a != nil && a.proof.s != nil {
-		a.proof.s.t.Helper()
-	}
-	a.ready()
-}
+// Of reports whether the proof holds and is of s, for a caller that also looks through a session.
+func (a *Actor) Of(s *Session) bool { return a.Live() && a.proof.s == s }
 
 func (a *Actor) ready() *Session {
 	const why = "there is no proof of the hold for this run of the app; nothing is done"
