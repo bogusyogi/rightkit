@@ -2,6 +2,7 @@
 
 ## 0.1.4
 
+- Fix (audit rightkit-031-1): the source pointer's workspace is the transcript's first `cwd`, not the last one in the header window. A session that ended in a subfolder is found by `bootstrap --workspace <root>` again, and `continuity --workspace` accepts the rows at the root. Not compiled or run.
 - rightkit#1495: end-to-end test `tests/open_items_ledger.rs`: an empty ledger with no reason is refused, and a removed ledger row or procedure step fails `validate-handoff`.
 
 ## 0.1.3
