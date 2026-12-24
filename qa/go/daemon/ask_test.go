@@ -85,7 +85,7 @@ func all(heard <-chan string) []map[string]any {
 }
 
 func TestAnOrderIsOneRequestThenAHangUp(t *testing.T) {
-	options, heard := madeUpHost(t, `{"type":"response","id":0,"ok":true,"result":{"done":1}}`)
+	options, heard := madeUpHost(t, `{"type":"response","id":1,"ok":true,"result":{"done":1}}`)
 	result, err := orderWith(options, "dom", map[string]any{"selector": "body"})
 	if err != nil || string(result) != `{"done":1}` {
 		t.Fatalf("result %s, %v", result, err)
@@ -100,7 +100,7 @@ func TestAnOrderIsOneRequestThenAHangUp(t *testing.T) {
 }
 
 func TestARefusedOrderKeepsItsCode(t *testing.T) {
-	options, heard := madeUpHost(t, `{"type":"response","id":0,"ok":false,"error":{"code":"tool_not_allowed","message":"no"}}`)
+	options, heard := madeUpHost(t, `{"type":"response","id":1,"ok":false,"error":{"code":"tool_not_allowed","message":"no"}}`)
 	_, err := orderWith(options, "dom", nil)
 	if !RefusedWith(err, "tool_not_allowed") || RefusedWith(err, "bad_request") {
 		t.Errorf("refusal %v", err)

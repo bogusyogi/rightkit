@@ -1940,7 +1940,10 @@ mod tests {
     #[tokio::test]
     async fn a_repeated_stop_writes_one_audit_entry() {
         let dir = tempfile::tempdir().unwrap();
-        let runtime = MobileRuntime::new(config(dir.path().to_path_buf())).unwrap();
+        let mut cfg = config(dir.path().to_path_buf());
+        // The provider breaker is process-wide and keyed by URL.
+        cfg.provider.base_url = "https://a-repeated-stop.invalid/v1".into();
+        let runtime = MobileRuntime::new(cfg).unwrap();
         // `join!` polls the turn first, so the stops land while it waits on the provider.
         let (_, ()) = tokio::join!(runtime.submit("hello"), async {
             runtime.interrupt();

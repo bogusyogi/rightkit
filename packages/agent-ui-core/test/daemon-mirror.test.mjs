@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readWithIncludes } from "../scripts/daemon-contract/index.mjs";
+import { readRouteSchemas, readWithIncludes } from "../scripts/daemon-contract/index.mjs";
 import { OPERATION_SCHEMAS } from "../scripts/daemon-contract/helper-routes.table.mjs";
 
 const from = (file) => fileURLToPath(new URL(`../${file}`, import.meta.url));
@@ -69,6 +69,12 @@ const coversSchemas = (contract, generatedRoutes) => {
   };
   const responses = covered("openapi_response_schema", "openapi_path");
   const requests = covered("openapi_request_schema", "openapi_response_schema");
+  // The CLI provider responses are reached by a prefix guard into their own file.
+  assert.match(contract, /cli_provider_response_schema\(method, path\)/);
+  const cli = read(`${server}/src/api_contract/cli_provider_schemas.rs`);
+  for (const { method, path: target } of readRouteSchemas(cli, "cli_provider_response_schema")) {
+    responses.add(`${method} ${colon(target)}`);
+  }
   assert.deepEqual(generatedRoutes.filter((route) => !responses.has(route) && !delegated(route)), []);
   assert.deepEqual(
     generatedRoutes.filter((route) => /^(POST|PUT|PATCH) /.test(route) && !requests.has(route) && !delegated(route)),

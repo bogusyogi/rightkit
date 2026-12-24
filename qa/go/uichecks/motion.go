@@ -81,13 +81,15 @@ func Motion(o MotionOptions) ([]Violation, error) {
 	if o.AppRoot == "" {
 		return nil, errors.New("uichecks: Motion needs AppRoot")
 	}
-	cssPath := under(o.AppRoot, orDefault(o.Stylesheet, defaultStylesheet))
-	css, err := readText(cssPath)
-	if err != nil {
-		return nil, err
-	}
 	found := &collector{root: o.AppRoot}
-	reducedMotionBlock(found, cssPath, css)
+	if !o.SourcesOnly {
+		cssPath := under(o.AppRoot, orDefault(o.Stylesheet, defaultStylesheet))
+		css, err := readText(cssPath)
+		if err != nil {
+			return nil, err
+		}
+		reducedMotionBlock(found, cssPath, css)
+	}
 
 	files, err := sourceFiles(o.AppRoot, orDefault(o.Sources, defaultSources))
 	if err != nil {

@@ -2193,9 +2193,7 @@ fn parent_tool_use_id(value: &Value) -> Option<String> {
 fn block_tool_name(block: &Value) -> Option<String> {
     let name = str_field(block, "name")?;
     match str_field(block, "server_name") {
-        Some(server) if !server.is_empty() && !name.is_empty() => {
-            Some(format!("mcp__{server}__{name}"))
-        }
+        Some(server) if !server.is_empty() && !name.is_empty() => Some(format!("{server}__{name}")),
         _ => Some(name),
     }
 }

@@ -29,6 +29,31 @@ fn sv_object(required: &[&str], properties: Value) -> Value {
     json!({"type": "object", "required": required, "properties": properties})
 }
 
+fn sv_start_upload_request() -> Value {
+    json!({"type": "object", "required": ["size", "sha256", "mimeType"],
+        "properties": {"size": sv_int(), "sha256": sv_str(), "mimeType": sv_str()},
+        "additionalProperties": false})
+}
+
+fn sv_upload_chunk_request() -> Value {
+    json!({"type": "string", "format": "binary"})
+}
+
+fn sv_upload_status_response() -> Value {
+    sv_object(
+        &["uploadId", "size", "offset", "committed", "chunkMaxBytes"],
+        json!({"uploadId": sv_str(), "size": sv_int(), "offset": sv_int(),
+            "committed": sv_bool(), "chunkMaxBytes": sv_int()}),
+    )
+}
+
+fn sv_upload_abort_response() -> Value {
+    sv_object(
+        &["uploadId", "aborted"],
+        json!({"uploadId": sv_str(), "aborted": sv_bool()}),
+    )
+}
+
 /// A body-less route: the handler reads no body and the route answers 204 No Content.
 fn sv_no_content_response() -> Value {
     json!({"type": "object", "description": "No body: the route answers 204 No Content."})

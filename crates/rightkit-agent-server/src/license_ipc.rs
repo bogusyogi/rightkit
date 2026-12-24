@@ -63,10 +63,6 @@ pub fn host_launch_license_service(
 /// owner identity (the daemon then accepts no delivery and stays Free). The returned [`Service`]
 /// keeps the endpoint `engine-license-<port>` published until it is dropped: hold it for the
 /// daemon's lifetime.
-#[expect(
-    clippy::result_large_err,
-    reason = "Registration::method fixes the handler's error type as rightkit_daemon::ServiceError, which is 128 bytes in this build; the closure cannot box it (bogusyogi/rightkit#1854)"
-)]
 pub fn host_license_service(
     gate: Arc<LicenseGate>,
     locators: &LicenseLocators,

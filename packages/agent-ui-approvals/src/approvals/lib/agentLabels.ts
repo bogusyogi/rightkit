@@ -16,7 +16,7 @@ export interface AgentLabels {
   noAccounts: string;
   noActivity: string;
   /** What a settings search matches for an agent's row. */
-  agentSearchText(agent: string, scopes: string[]): string;
+  agentSearchText(agent: string, scopes: readonly string[]): string;
   /** What a settings search matches for an account offered when pairing. */
   accountSearchText(account: string): string;
   confirmRevoke(agent: string): string;

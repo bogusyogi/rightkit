@@ -65,7 +65,7 @@ func stripOpeningTag(element string) string {
 // regions of the blocking prompts and of the announcer, and the stylesheet's focus-visible rule.
 // A named file that is missing is a finding; a source pattern that matches nothing is an error.
 func A11yContract(o A11yOptions) ([]Violation, error) {
-	if o.AppRoot == "" || o.Announcer == "" {
+	if o.AppRoot == "" || (o.Announcer == "" && !o.SourcesOnly) {
 		return nil, errors.New("uichecks: A11yContract needs AppRoot and Announcer")
 	}
 	stylesheet := orDefault(o.Stylesheet, defaultStylesheet)
@@ -80,6 +80,9 @@ func A11yContract(o A11yOptions) ([]Violation, error) {
 			return nil, err
 		}
 		a11yLines(found, file, strings.Split(src, "\n"))
+	}
+	if o.SourcesOnly {
+		return found.violations, nil
 	}
 
 	for _, rel := range o.BlockingPrompts {

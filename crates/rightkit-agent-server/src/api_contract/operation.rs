@@ -107,6 +107,8 @@ fn openapi_operation(endpoint: &ApiEndpoint, openapi_path: &str, method: &str) -
         let request_body_required = matches!(
             endpoint.path,
             "/triggers"
+                | "/attachment-uploads"
+                | "/attachment-uploads/{id}"
                 | "/triggers/{id}"
                 | "/triggers/{id}/deliver/github"
                 | "/triggers/{id}/deliver/generic"
@@ -121,12 +123,18 @@ fn openapi_operation(endpoint: &ApiEndpoint, openapi_path: &str, method: &str) -
                 | "/runtime/context/adapt/apply-taste"
                 | "/runtime/context/adapt/recall"
         );
+        // An upload's chunk is raw bytes.
+        let media_type = if method == "put" && endpoint.path == "/attachment-uploads/{id}" {
+            "application/octet-stream"
+        } else {
+            "application/json"
+        };
         operation.insert(
             "requestBody".to_string(),
             json!({
                 "required": request_body_required,
                 "content": {
-                    "application/json": {
+                    (media_type): {
                         "schema": request_schema
                     }
                 }

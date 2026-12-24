@@ -17,6 +17,8 @@ type A11yOptions struct {
 	BlockingPrompts []string
 	Stylesheet      string
 	Sources         string
+	// SourcesOnly skips the stylesheet, prompts and announcer, for a library whose host owns them.
+	SourcesOnly bool
 }
 
 // TargetSizeOptions names what TargetSize reads. FloorPx defaults to 24, Sources to src/**/*.tsx.
@@ -37,6 +39,8 @@ type MotionOptions struct {
 	Stylesheet string
 	Sources    string
 	Allowed    func(Violation)
+	// SourcesOnly skips the stylesheet, for a library whose host owns it.
+	SourcesOnly bool
 }
 
 // Pair is a foreground and a background custom property and the contrast ratio they must reach.

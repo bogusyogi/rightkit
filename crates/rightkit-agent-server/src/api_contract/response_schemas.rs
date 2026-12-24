@@ -479,6 +479,11 @@ fn openapi_response_schema(method: &str, path: &str) -> Option<Value> {
         | ("post", "/workflow-optimizations/{id}/rollback") => {
             Some(sv_wf_optimization_state_response())
         }
+        ("post", "/attachment-uploads")
+        | ("get", "/attachment-uploads/{id}")
+        | ("put", "/attachment-uploads/{id}")
+        | ("post", "/attachment-uploads/{id}/commit") => Some(sv_upload_status_response()),
+        ("delete", "/attachment-uploads/{id}") => Some(sv_upload_abort_response()),
         ("get", "/workflow-interop/mcp/tasks") => Some(sv_paged_items_response(
             sv_wf_mcp_task(),
             json!({"type": "null"}),

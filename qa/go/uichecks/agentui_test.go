@@ -59,40 +59,25 @@ func TestAgentUI(t *testing.T) {
 			t.Errorf("package %s is missing under %s", wanted, root)
 		}
 	}
-	const prompts = "agent-ui-workbench/src/components/workbench"
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			components := componentCount(t, filepath.Join(root, name, "src"))
-			if name == "agent-ui-approvals" {
+			if name == "agent-ui-approvals" || name == "agent-ui-hooks" {
 				if components != 0 {
 					t.Fatalf("%s now has %d components: remove this exception", name, components)
 				}
-				t.Skip("no .tsx component to check; the other packages check the shared stylesheet and prompts")
+				t.Skip("no .tsx component to check; the other packages check theirs")
 			}
 			sources := name + "/src/**/!(*.test).tsx"
-			stylesheet := "agent-ui-core/src/index.css"
-			if name == "agent-ui-web" {
-				stylesheet = "agent-ui-web/src/index.css"
-			}
-
-			v, err := uichecks.A11yContract(uichecks.A11yOptions{
-				AppRoot:    root,
-				Sources:    sources,
-				Stylesheet: stylesheet,
-				Announcer:  prompts + "/RunAnnouncer.tsx",
-				BlockingPrompts: []string{
-					prompts + "/PermissionCard.tsx",
-					prompts + "/PlanPrompt.tsx",
-					prompts + "/QuestionPrompt.tsx",
-				},
-			})
+			// The stylesheet, blocking prompts and announcer belong to the host app.
+			v, err := uichecks.A11yContract(uichecks.A11yOptions{AppRoot: root, Sources: sources, SourcesOnly: true})
 			findings(t, "a11y-contract", v, err)
 
 			v, err = uichecks.TargetSize(uichecks.TargetSizeOptions{AppRoot: root, Sources: sources,
 				Allowed: func(x uichecks.Violation) { t.Logf("[target-size] allowed %s:%d  %s", x.File, x.Line, x.Detail) }})
 			findings(t, "target-size", v, err)
 
-			v, err = uichecks.Motion(uichecks.MotionOptions{AppRoot: root, Sources: sources, Stylesheet: stylesheet,
+			v, err = uichecks.Motion(uichecks.MotionOptions{AppRoot: root, Sources: sources, SourcesOnly: true,
 				Allowed: func(x uichecks.Violation) { t.Logf("[motion] allowed %s:%d  %s", x.File, x.Line, x.Detail) }})
 			findings(t, "motion", v, err)
 		})

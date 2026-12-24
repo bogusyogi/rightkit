@@ -1364,7 +1364,7 @@ mod tests {
     fn a_reply_sharing_its_line_with_a_server_call_is_kept() {
         let line = r#"{"type":"assistant","uuid":"u1","message":{"content":[{"type":"text","text":"a"},{"type":"mcp_tool_use","id":"m1","name":"search","server_name":"docs","input":{}},{"type":"mcp_tool_result","tool_use_id":"m1","content":"found"},{"type":"text","text":"b"}]}}"#;
         for (line, name) in [
-            (line.to_string(), "mcp__docs__search"),
+            (line.to_string(), "docs__search"),
             (
                 line.replace("mcp_tool", "server_tool")
                     .replace(r#""server_name":"docs","#, ""),
@@ -1391,7 +1391,7 @@ mod tests {
         assert!(matches!(
             parse_claude_stream_line(start, 0).unwrap().unwrap().kind,
             NormalizedEventKind::ToolArgumentsDelta { tool_name: Some(name), .. }
-                if name == "mcp__docs__search"
+                if name == "docs__search"
         ));
     }
 
