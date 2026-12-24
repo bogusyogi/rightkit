@@ -763,3 +763,21 @@ pub fn along_for_left(monitor_left: i32, monitor_width: i32, notch_width: i32, l
     let centre = i64::from(left) + i64::from(notch_width) / 2 - i64::from(monitor_left);
     (centre * 1000 / i64::from(monitor_width)).clamp(0, 1000) as u16
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_second_ring_sits_where_the_choice_puts_it() {
+        assert_eq!(second_ring_radius(host::WeeklyRing::Off), None);
+        assert_eq!(
+            second_ring_radius(host::WeeklyRing::Inside),
+            Some(WEEKLY_RADIUS)
+        );
+        assert_eq!(
+            second_ring_radius(host::WeeklyRing::Outside),
+            Some(WEEKLY_OUTSIDE_RADIUS)
+        );
+    }
+}

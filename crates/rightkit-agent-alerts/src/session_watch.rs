@@ -331,3 +331,71 @@ impl SessionWatch {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NAMES: WatchNames = WatchNames {
+        finish_thread: "finish",
+        records_thread: "records",
+        finish_folder_threads: ["claude", "codex"],
+        records_folder_thread: "record-folders",
+        finish_wait: "finish-wait",
+        missing_retry: Duration::from_secs(1),
+        finished_shown_secs: 60,
+    };
+
+    struct Watching(bool);
+
+    impl SessionHost for Watching {
+        fn process_alive(&self, _: u32, _: Option<u64>) -> bool {
+            false
+        }
+        fn bytes_read(&self, _: u64) {}
+        fn claude_session_dirs(&self) -> Vec<PathBuf> {
+            Vec::new()
+        }
+    }
+
+    impl WatchHost for Watching {
+        fn watching(&self) -> bool {
+            self.0
+        }
+        fn leased(&self) -> bool {
+            false
+        }
+        fn notifications(&self) -> bool {
+            false
+        }
+        fn announces_end(&self) -> bool {
+            false
+        }
+        fn end_sound(&self, _: Ended<'_>) {}
+        fn announce(&self, _: Ended<'_>) {}
+        fn set_working(&self, _: usize, _: bool) {}
+        fn set_sessions(&self, _: usize, _: Vec<Session>) {}
+        fn wake(&self) {}
+        fn unproven(&self, _: &str) {}
+        fn thread_failed(&self, _: WatchThread, _: &std::io::Error) {}
+        fn watch_failed(&self, _: &str, _: &std::io::Error) {}
+    }
+
+    #[test]
+    fn a_ring_is_lit_only_by_a_recent_finish_that_is_watched() {
+        let watch = SessionWatch::new(NAMES);
+        assert!(!watch.lit(&Watching(true), 0));
+        watch.finished_at[0].store(now_secs(), Ordering::Relaxed);
+        assert!(watch.lit(&Watching(true), 0));
+        assert!(!watch.lit(&Watching(true), 1));
+        assert!(!watch.lit(&Watching(false), 0));
+        watch.finished_at[0].store(now_secs() - NAMES.finished_shown_secs, Ordering::Relaxed);
+        assert!(!watch.lit(&Watching(true), 0));
+    }
+
+    #[test]
+    fn an_ended_turn_becomes_its_own_card() {
+        assert_eq!(Ended::Finished { provider: 0 }.kind(), Kind::Finished);
+        assert_eq!(Ended::Blocked { name: "one" }.kind(), Kind::Blocked);
+    }
+}

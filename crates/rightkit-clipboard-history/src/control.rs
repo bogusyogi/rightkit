@@ -224,15 +224,6 @@ pub struct TabNames<'a> {
     pub pinned: &'a str,
 }
 
-impl Default for TabNames<'_> {
-    fn default() -> Self {
-        Self {
-            history: "History",
-            pinned: "Pinned",
-        }
-    }
-}
-
 /// One pill of the tab row.
 pub struct TabPill {
     pub label: String,
@@ -1509,7 +1500,10 @@ mod tests {
             rename: None,
             add: None,
         });
-        let pills = browse.tabs(TabNames::default());
+        let pills = browse.tabs(TabNames {
+            history: "History",
+            pinned: "Pinned",
+        });
         let labels: Vec<&str> = pills.iter().map(|pill| pill.label.as_str()).collect();
         assert_eq!(labels, ["History", "Pinned", "ab"]);
         let selected: Vec<bool> = pills.iter().map(|pill| pill.selected).collect();

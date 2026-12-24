@@ -23,18 +23,6 @@ pub struct Words<'a> {
     pub rows: &'a [RowName<'a>],
 }
 
-impl Default for Words<'_> {
-    fn default() -> Self {
-        Self {
-            tools: "Tools",
-            send: "Send",
-            accept: "Accept",
-            decline: "Decline",
-            rows: &[],
-        }
-    }
-}
-
 /// A row of a gauge's card whose id ends in `name` when its lower-cased label holds `contains`.
 #[derive(Clone, Copy, Debug)]
 pub struct RowName<'a> {
@@ -569,6 +557,47 @@ mod tests {
     use crate::card::{Button, CardContent, Panel};
     use rightkit_win_ui::glyphs::Symbol;
 
+    const WORDS: Words<'static> = Words {
+        tools: "Tools",
+        send: "Send",
+        accept: "Accept",
+        decline: "Decline",
+        rows: &[],
+    };
+
+    fn notch(transfer: TransferReading) -> Notch<'static> {
+        Notch {
+            origin: (0, 0),
+            edge: Edge::Top,
+            dpi: 96,
+            watch_milli: 700,
+            critical_milli: 900,
+            transfer,
+            transfer_label: "1 of 2",
+            words: WORDS,
+        }
+    }
+
+    fn view(main: Option<u8>, inner: Option<u8>) -> CellView {
+        CellView {
+            glyph: "mark",
+            main,
+            inner,
+            stale: false,
+            problem: false,
+            blocked: false,
+            band: None,
+            provider: false,
+            reading: None,
+            warn: false,
+            burst: Vec::new(),
+            badge: None,
+            working: false,
+            turn: 0,
+            pressed_in: false,
+        }
+    }
+
     fn shown(rows: Vec<Row>, popup: bool, notice: bool) -> Shown<()> {
         Shown {
             key: 1,
@@ -595,7 +624,7 @@ mod tests {
         };
         let mut tree = Tree::new();
         let card = shown(vec![offer], true, false);
-        add_card(&mut tree, &Words::default(), &card, [0; 4], || None);
+        add_card(&mut tree, &WORDS, &card, [0; 4], || None);
         assert_eq!(
             ids(&tree),
             [
@@ -611,7 +640,7 @@ mod tests {
     fn a_drive_notice_carries_its_alert() {
         let mut tree = Tree::new();
         let card = shown(vec![Row::Note("Low".into())], false, true);
-        add_card(&mut tree, &Words::default(), &card, [0; 4], || {
+        add_card(&mut tree, &WORDS, &card, [0; 4], || {
             Some(("drive_full", "90"))
         });
         assert_eq!(
@@ -629,7 +658,7 @@ mod tests {
         }];
         let words = Words {
             rows: &rows,
-            ..Words::default()
+            ..WORDS
         };
         assert_eq!(
             row_id(&words, "notch.card.system", "Free memory"),
@@ -652,17 +681,86 @@ mod tests {
             summary: String::new(),
             ramp: false,
         };
-        add_rows(
-            &mut tree,
-            &Words::default(),
-            0,
-            "notch.card.send",
-            &[row],
-            [0; 4],
-        );
+        add_rows(&mut tree, &WORDS, 0, "notch.card.send", &[row], [0; 4]);
         assert_eq!(ids(&tree), ["notch.send.queued"]);
         let help = tree.items()[0].help();
         assert!(help.contains("value=50"));
         assert!(help.contains("state=active"));
+    }
+
+    #[test]
+    fn a_usage_cell_has_a_ring_for_each_reading() {
+        let roles = (Some(RingRole::Session), Some(RingRole::Weekly));
+        let mut tree = Tree::new();
+        let both = view(Some(40), Some(70));
+        let notch = notch(TransferReading::default());
+        add_gauge(&mut tree, &notch, 0, Gauge::Claude, &both, roles, |_| {});
+        assert_eq!(
+            ids(&tree),
+            [
+                "notch.gauge",
+                "notch.ring.claude.five_hour",
+                "notch.ring.claude.weekly",
+                "notch.logo"
+            ]
+        );
+        let second = tree.items()[2].help();
+        assert!(second.contains("value=70"));
+        assert!(second.contains("second=true"));
+        assert!(second.contains("placement=inside"));
+        assert!(second.contains("dashed=false"));
+
+        let mut tree = Tree::new();
+        let one = view(Some(40), None);
+        add_gauge(&mut tree, &notch, 0, Gauge::Claude, &one, roles, |_| {});
+        assert_eq!(
+            ids(&tree),
+            ["notch.gauge", "notch.ring.claude.five_hour", "notch.logo"]
+        );
+    }
+
+    #[test]
+    fn the_transfer_cell_says_where_it_stands() {
+        let mut tree = Tree::new();
+        let running = notch(TransferReading {
+            active: true,
+            ..TransferReading::default()
+        });
+        let cell = view(Some(40), None);
+        add_gauge(
+            &mut tree,
+            &running,
+            2,
+            Gauge::Send,
+            &cell,
+            (None, None),
+            |_| {},
+        );
+        assert_eq!(ids(&tree), ["notch.ring.send", "notch.logo"]);
+        let help = tree.items()[0].help();
+        assert!(help.contains("index=2"));
+        assert!(help.contains("state=active"));
+        assert!(help.contains("band=none"));
+        assert!(help.contains("label=1 of 2"));
+        assert!(help.contains("value=40"));
+
+        let mut tree = Tree::new();
+        let broken = notch(TransferReading {
+            active: true,
+            problem: true,
+            ..TransferReading::default()
+        });
+        add_gauge(
+            &mut tree,
+            &broken,
+            2,
+            Gauge::Send,
+            &cell,
+            (None, None),
+            |_| {},
+        );
+        let help = tree.items()[0].help();
+        assert!(help.contains("state=problem"));
+        assert!(help.contains("band=orange"));
     }
 }
