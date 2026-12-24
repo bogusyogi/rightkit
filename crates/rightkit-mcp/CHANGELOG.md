@@ -2,6 +2,7 @@
 
 ## 0.11.0 (unpublished)
 
+- **Security:** the loopback check of the `Host` and `Origin` headers and of a client's endpoint reads the host with the `url` crate. Not compiled. (audit 022-1)
 - **Security:** a stored sign-in token is attached, probed and refreshed only at the host the HTTP client would call. `url_origin` read a URL such as `https://evil.example\@good.example/` as `good.example`, so a trusted workspace's `.mcp.json` could have the token for `good.example` sent elsewhere. A URL with a user name or password no longer has an origin and gets no token. Not compiled. (audit 022-1)
 - Additive, moved from a host, not compiled: `licence_or_host_daemon_secret_env_name`. (bogusyogi/coderight#567)
 - **Breaking:** requires `rightkit-agent-config` 0.2. The environment prefix, state folder and workspace trust rule are read from that copy; a host that sets them on 0.1 gets the defaults.

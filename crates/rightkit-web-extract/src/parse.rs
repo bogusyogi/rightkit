@@ -11,35 +11,13 @@ pub fn resolve_redirect(base: &str, location: &str) -> Result<String, String> {
     if loc.is_empty() {
         return Err("empty redirect Location".to_string());
     }
-    let lower = loc.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") {
-        return Ok(loc.to_string());
+    let next = url::Url::parse(base)
+        .and_then(|base| base.join(loc))
+        .map_err(|e| format!("redirect does not lead to a URL: {e}"))?;
+    if !matches!(next.scheme(), "http" | "https") {
+        return Err("redirect does not lead to an http(s) URL".to_string());
     }
-    let scheme = if base.starts_with("https://") {
-        "https"
-    } else {
-        "http"
-    };
-    if let Some(rest) = loc.strip_prefix("//") {
-        return Ok(format!("{scheme}://{rest}"));
-    }
-    let after = base
-        .strip_prefix("https://")
-        .or_else(|| base.strip_prefix("http://"))
-        .ok_or_else(|| "redirect base is not an http(s) URL".to_string())?;
-    let authority = after.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.is_empty() {
-        return Err("redirect base has no host".to_string());
-    }
-    if loc.starts_with('/') {
-        return Ok(format!("{scheme}://{authority}{loc}"));
-    }
-    let base_path = &after[authority.len()..];
-    let dir = match base_path.rfind('/') {
-        Some(i) => &base_path[..=i],
-        None => "/",
-    };
-    Ok(format!("{scheme}://{authority}{dir}{loc}"))
+    Ok(next.into())
 }
 
 /// Readable main text of `html`: the densest `article`, `main`, `[role='main']` or `body`
@@ -292,6 +270,11 @@ mod tests {
             "https://cdn.example.com/x"
         );
         assert!(resolve_redirect(base, "  ").is_err());
+        assert!(resolve_redirect(base, "file:///etc/passwd").is_err());
+        assert_eq!(
+            resolve_redirect(base, "https://evil.example\\@example.com/x").unwrap(),
+            "https://evil.example/@example.com/x"
+        );
     }
 
     #[test]

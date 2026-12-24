@@ -2149,33 +2149,8 @@ return {tag:el.tagName.toLowerCase(),role:__ROLE__,name:(el.getAttribute('aria-l
 /// query or fragment), or `None` for any other kind of address.
 #[cfg(feature = "secret-fill")]
 fn origin_of(url: &str) -> Option<String> {
-    let (scheme, rest) = url.trim().split_once("://")?;
-    let scheme = scheme.to_ascii_lowercase();
-    if scheme != "http" && scheme != "https" {
-        return None;
-    }
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let host_port = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host)
-        .to_ascii_lowercase();
-    if host_port.is_empty() || host_port.contains(char::is_whitespace) {
-        return None;
-    }
-    let (host, port) = match host_port.rsplit_once(':') {
-        Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
-            (host, Some(port))
-        }
-        _ => (host_port.as_str(), None),
-    };
-    if host.is_empty() {
-        return None;
-    }
-    let default = if scheme == "https" { "443" } else { "80" };
-    Some(match port {
-        Some(port) if port != default => format!("{scheme}://{host}:{port}"),
-        _ => format!("{scheme}://{host}"),
-    })
+    let url = url::Url::parse(url.trim()).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
 }
 
 /// True for an `<input>` that is a password or a card field: `type=password`, or an `autocomplete`
@@ -2368,5 +2343,28 @@ impl BrowserPage {
             ));
         }
         self.fill_secret_checked(target, secret, clear).await
+    }
+}
+
+#[cfg(all(test, feature = "secret-fill"))]
+mod origin_tests {
+    use super::origin_of;
+
+    #[test]
+    fn the_origin_is_the_one_the_page_has() {
+        for (url, origin) in [
+            (
+                "HTTPS://User:pw@Good.example:443/a",
+                Some("https://good.example"),
+            ),
+            ("http://good.example:8080", Some("http://good.example:8080")),
+            (
+                "https://evil.example\\@good.example/",
+                Some("https://evil.example"),
+            ),
+            ("file:///a", None),
+        ] {
+            assert_eq!(origin_of(url).as_deref(), origin, "{url}");
+        }
     }
 }

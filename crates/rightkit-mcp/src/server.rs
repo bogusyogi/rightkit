@@ -1940,26 +1940,22 @@ impl Drop for HttpServer {
     }
 }
 
-/// Origin/Host loopback check: exact host match (a substring check would accept `localhost.evil.com`).
-pub(crate) fn host_is_loopback(value: &str, has_scheme: bool) -> bool {
-    let rest = if has_scheme {
-        match value.split_once("://") {
-            Some((_, r)) => r,
-            None => return false,
-        }
+/// The loopback host (`localhost`, `127.0.0.1` or `::1`) that `value` names: a URL or `Origin` when
+/// `has_scheme`, else a `Host` header. The `url` crate reads it, as the HTTP client and a browser do.
+/// `None` for any other host, and when a user name or password stands before it.
+pub(crate) fn loopback_host(value: &str, has_scheme: bool) -> Option<String> {
+    let url = if has_scheme {
+        url::Url::parse(value).ok()?
+    } else if value.contains(['/', '\\', '?', '#']) {
+        return None;
     } else {
-        value
+        url::Url::parse(&format!("http://{value}")).ok()?
     };
-    let hp = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    if hp.contains('@') {
-        return false;
+    if !url.username().is_empty() || url.password().is_some() {
+        return None;
     }
-    let host = if let Some(r) = hp.strip_prefix('[') {
-        r.split(']').next().unwrap_or(r)
-    } else {
-        hp.rsplit_once(':').map(|(h, _)| h).unwrap_or(hp)
-    };
-    matches!(host, "127.0.0.1" | "localhost" | "::1")
+    let host = url.host_str()?.trim_matches(['[', ']']);
+    matches!(host, "127.0.0.1" | "localhost" | "::1").then(|| host.to_string())
 }
 
 fn ct_eq(a: &str, b: &str) -> bool {
@@ -2054,11 +2050,11 @@ fn handle_http(
     if path.split('?').next() != Some("/mcp") {
         return respond(&mut s, "404 Not Found", &[], "{}");
     }
-    if hdr("host").is_some_and(|h| !host_is_loopback(&h, false)) {
+    if hdr("host").is_some_and(|h| loopback_host(&h, false).is_none()) {
         deny("non-loopback Host header");
         return respond(&mut s, "403 Forbidden", &[], r#"{"error":"bad host"}"#);
     }
-    if hdr("origin").is_some_and(|o| !host_is_loopback(&o, true)) {
+    if hdr("origin").is_some_and(|o| loopback_host(&o, true).is_none()) {
         deny("non-loopback Origin header");
         return respond(&mut s, "403 Forbidden", &[], r#"{"error":"bad origin"}"#);
     }
@@ -2243,5 +2239,52 @@ mod token_tests {
             .unwrap();
         assert_hex_token(srv.token());
         srv.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod loopback_host_tests {
+    use super::loopback_host;
+
+    fn of_url(url: &str) -> Option<String> {
+        loopback_host(url, true)
+    }
+
+    #[test]
+    fn only_literal_loopback_hosts_qualify() {
+        assert_eq!(
+            of_url("http://localhost:3000/mcp").as_deref(),
+            Some("localhost")
+        );
+        assert_eq!(
+            of_url("http://127.0.0.1:8080").as_deref(),
+            Some("127.0.0.1")
+        );
+        assert_eq!(of_url("http://[::1]:9000/x").as_deref(), Some("::1"));
+        assert_eq!(of_url("http://localhost.evil.com/mcp"), None);
+        assert_eq!(of_url("http://user@localhost/mcp"), None);
+        assert_eq!(of_url("https://example.com/mcp"), None);
+        assert_eq!(of_url("http://10.0.0.5/mcp"), None);
+    }
+
+    #[test]
+    fn a_host_is_the_one_a_browser_would_call() {
+        for foreign in [
+            "http://evil.example\\@localhost/",
+            "http://evil.example\\.localhost/",
+            "null",
+        ] {
+            assert_eq!(of_url(foreign), None, "{foreign}");
+        }
+        for (header, host) in [("localhost:3000", "localhost"), ("[::1]:9000", "::1")] {
+            assert_eq!(loopback_host(header, false).as_deref(), Some(host));
+        }
+        for foreign in [
+            "localhost.evil.com",
+            "evil.example#localhost",
+            "a@localhost",
+        ] {
+            assert_eq!(loopback_host(foreign, false), None, "{foreign}");
+        }
     }
 }

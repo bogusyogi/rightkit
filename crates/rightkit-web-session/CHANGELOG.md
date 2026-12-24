@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- **Security:** an address is checked against the approved sites by the host the browser opens. `https://evil.example\@good.example/` passed as `good.example` and opened `evil.example`. The saved-login check reads the page address the same way. Not compiled. (audit 022-1)
 - **Breaking:** requires `rightkit-remote-gateway` 0.2; its `Settings` and `clean_site` are in the public API.
 Written, not compiled. Needs `rightkit-remote-gateway` 0.2.0.
 
