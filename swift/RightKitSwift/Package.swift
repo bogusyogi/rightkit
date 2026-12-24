@@ -115,7 +115,7 @@ let package = Package(
             resources: [.process("Contracts")],
         ),
         // StoreKit 2 purchases, entitlement ledger, and the bridge into RightKitLicense access.
-        .target(name: "RightKitPurchases", dependencies: ["RightKitLicense"]),
+        .target(name: "RightKitPurchases", dependencies: ["RightKitAppleCredentials", "RightKitLicense"]),
         .testTarget(
             name: "RightKitPurchasesTests",
             dependencies: ["RightKitPurchases", "RightKitLicense"],
@@ -281,7 +281,7 @@ let package = Package(
         .target(name: "RightKitGitHub", dependencies: ["RightKitCredentials", "RightKitOAuth"]),
         .testTarget(name: "RightKitGitHubTests", dependencies: ["RightKitGitHub"]),
         // On-device agent services over a host-supplied engine; the runtime client, session journal, deferred inbox, team fleet and git service.
-        .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitAppleCredentials", "RightKitCloudProviders", "RightKitCredentials", "RightKitDiagnostics", "RightKitFS", "RightKitGitHub", "RightKitIntents", "RightKitLLM", "RightKitStore", "RightKitTranscriptContent"]),
+        .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitAppleCredentials", "RightKitCloudProviders", "RightKitCredentials", "RightKitDiagnostics", "RightKitFS", "RightKitGitHub", "RightKitIntents", "RightKitLLM", "RightKitLiveActivity", "RightKitNotifications", "RightKitStore", "RightKitTranscriptContent", .target(name: "RightKitSpeech", condition: .when(platforms: [.iOS]))]),
         .testTarget(name: "RightKitAgentMobileTests", dependencies: ["RightKitAgentClient", "RightKitAgentMobile", "RightKitFS", "RightKitGitHub"]),
         // Client halves of rightkit-daemon: cross-process wake and Darwin notify observer (rightkit#404), SSE parser
         // and Last-Event-ID replay stream (rightkit#1120). Foundation/Darwin only.

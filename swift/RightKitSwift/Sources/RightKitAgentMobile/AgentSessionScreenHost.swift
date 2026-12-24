@@ -16,6 +16,7 @@ public protocol AgentModelRouting: AnyObject {
         accountID: String?, modelID: String?, accounts: [ProviderAccount], excludedAccountID: String
     ) -> (accountID: String?, modelID: String?)
     func preferredModel(for accountID: String) -> String?
+    func chooseOrchestrator(accountID: String?, modelID: String, excluding excluded: String) -> Bool
     func catalog(for accountID: String) -> [String]
     func setCatalog(_ modelIDs: [String], for accountID: String)
     func enabledModels(for accountID: String, constrainedTo modelIDs: [String]?) -> [String]
