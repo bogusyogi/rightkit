@@ -7,8 +7,8 @@
 //!
 //! * [`OwnedTemp::create`] reserves the temp path `.<leaf>.rkowned-<pid>-<n>` beside `target` with an
 //!   exclusive empty file, and writes the evidence next to it in `<temp>.rkowner`, created
-//!   exclusively: a magic line, the caller's `owner` label, the name of this computer, the pid of
-//!   the process that made the reservation, and the temp's own file name.
+//!   exclusively: a magic line, the caller's `owner` label, the name of this computer and a hash of
+//!   its machine id, the pid of the process that made the reservation, and the temp's own file name.
 //! * [`OwnedTemp::path`] is handed to the child process (it may rewrite or replace the file).
 //! * [`OwnedTemp::publish`] publishes it with [`crate::publish_file_with`] and removes the evidence.
 //! * [`OwnedTemp::discard`] removes an unpublished temp and then its evidence. Dropping an
@@ -16,17 +16,23 @@
 //! * [`sweep_owned_temps`] removes a temp only when all of this holds: there is a `.rkowner` record
 //!   in the directory that this module wrote (magic line) for the same `owner` label; the temp name
 //!   the record names is the record's own file name without the suffix and is a plain file name;
-//!   the recorded computer is this one (a record from another computer on a shared folder, or one
-//!   naming none, is left alone); the recorded pid is **confirmed dead** (a pid that is alive, ours, or whose liveness cannot be
+//!   the recorded computer is this one by both name and machine identity (a record from another
+//!   computer on a shared folder, or one lacking either, is left alone, as is every record where
+//!   this computer lacks either); the recorded pid is **confirmed dead** (a pid that is alive, ours, or whose liveness cannot be
 //!   established keeps the temp); and, immediately before the unlink, the temp is a regular file and
 //!   not a link (checked on an open handle on Unix). A name without a record is never touched.
 //!   A record whose temp is already gone is removed.
+//!
+//! The machine id is `/etc/machine-id` (Linux), the hardware UUID (macOS) or `MachineGuid`
+//! (Windows); other systems have none here. Cloned systems that kept both the id and the name still
+//! pass for one computer.
 //!
 //! A pid can be reused by an unrelated process after the owner dies. That only keeps a temp that
 //! could have been removed (the recorded pid then looks alive); it never removes one that is in use.
 
 use crate::atomic::{publish_file_with, AtomicWriteOptions, SweepReport};
 use crate::error::{FsError, Result};
+use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -69,6 +75,7 @@ impl OwnedTemp {
         };
         let short: String = leaf.chars().take(100).collect();
         let host = this_host().map_or_else(String::new, |h| format!("host={h}\n"));
+        let machine = this_machine().map_or_else(String::new, |m| format!("machine={m}\n"));
         for _ in 0..16 {
             let name = format!(
                 ".{short}{MARKER}{}-{}",
@@ -89,7 +96,7 @@ impl OwnedTemp {
                 Err(e) => return Err(FsError::io(&record, e)),
             };
             let body = format!(
-                "{MAGIC}\nowner={owner}\n{host}pid={}\ntemp={name}\n",
+                "{MAGIC}\nowner={owner}\n{host}{machine}pid={}\ntemp={name}\n",
                 std::process::id()
             );
             if let Err(e) = record_file
@@ -188,10 +195,95 @@ fn host_identity(raw: &str) -> Option<String> {
     (!shared).then_some(name)
 }
 
+/// This computer's identity as a record holds it; `None` when it has no readable machine id.
+fn this_machine() -> Option<String> {
+    machine_identity(&machine_id()?)
+}
+
+/// A SHA-256 of the machine id `raw`, so the id itself never reaches a shared folder. `None` for
+/// anything but 32 hex digits (dashes aside), and for all zeros: such a value identifies none.
+fn machine_identity(raw: &str) -> Option<String> {
+    let id = raw.trim().replace('-', "").to_ascii_lowercase();
+    let valid = id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit());
+    if !valid || id.bytes().all(|b| b == b'0') {
+        return None;
+    }
+    let digest = Sha256::digest(format!("rightkit-owned-temp machine {id}").as_bytes());
+    Some(digest.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[cfg(target_os = "linux")]
+fn machine_id() -> Option<String> {
+    fs::read_to_string("/etc/machine-id").ok()
+}
+
+#[cfg(target_os = "macos")]
+fn machine_id() -> Option<String> {
+    let mut uuid = [0u8; 16];
+    let wait = libc::timespec {
+        tv_sec: 5,
+        tv_nsec: 0,
+    };
+    // SAFETY: `uuid` holds the 16 bytes the call writes, and `wait` outlives the call.
+    if unsafe { libc::gethostuuid(uuid.as_mut_ptr(), &wait) } != 0 {
+        return None;
+    }
+    Some(uuid.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[cfg(windows)]
+fn machine_id() -> Option<String> {
+    use std::ffi::c_void;
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegGetValueW(
+            key: *mut c_void,
+            subkey: *const u16,
+            value: *const u16,
+            flags: u32,
+            kind: *mut u32,
+            data: *mut c_void,
+            len: *mut u32,
+        ) -> i32;
+    }
+    // The predefined handle is the 32-bit value sign-extended.
+    const HKEY_LOCAL_MACHINE: isize = 0x8000_0002_u32 as i32 as isize;
+    const RRF_RT_REG_SZ: u32 = 0x2;
+    const RRF_SUBKEY_WOW6464KEY: u32 = 0x0001_0000;
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let subkey = wide(r"SOFTWARE\Microsoft\Cryptography");
+    let value = wide("MachineGuid");
+    let mut data = [0u16; 64];
+    let mut len = std::mem::size_of_val(&data) as u32;
+    // SAFETY: the name buffers are NUL-terminated and `data` holds `len` writable bytes.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE as *mut c_void,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+            std::ptr::null_mut(),
+            data.as_mut_ptr().cast(),
+            &mut len,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    let text = String::from_utf16_lossy(&data);
+    Some(text.split('\0').next()?.to_string())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn machine_id() -> Option<String> {
+    None
+}
+
 /// What a record file said, if it was one of ours.
 struct Record {
     owner: String,
     host: Option<String>,
+    machine: Option<String>,
     pid: u32,
     temp: String,
 }
@@ -207,12 +299,14 @@ fn read_record(path: &Path) -> Option<Record> {
     if lines.next()? != MAGIC {
         return None;
     }
-    let (mut owner, mut host, mut pid, mut temp) = (None, None, None, None);
+    let (mut owner, mut host, mut machine, mut pid, mut temp) = (None, None, None, None, None);
     for line in lines {
         if let Some(v) = line.strip_prefix("owner=") {
             owner = Some(v.to_string());
         } else if let Some(v) = line.strip_prefix("host=") {
             host = Some(v.to_string());
+        } else if let Some(v) = line.strip_prefix("machine=") {
+            machine = Some(v.to_string());
         } else if let Some(v) = line.strip_prefix("pid=") {
             pid = v.parse::<u32>().ok();
         } else if let Some(v) = line.strip_prefix("temp=") {
@@ -222,6 +316,7 @@ fn read_record(path: &Path) -> Option<Record> {
     Some(Record {
         owner: owner?,
         host,
+        machine,
         pid: pid?,
         temp: temp?,
     })
@@ -231,7 +326,7 @@ fn read_record(path: &Path) -> Option<Record> {
 /// recorded process is confirmed dead. See the module docs for every condition. The report's
 /// `removed` counts temps removed; `retained_live` counts temps kept because the recorded process is
 /// this one or alive, `retained_unknown` those whose liveness could not be established, records
-/// from another or an unnamed computer included.
+/// from another, an unnamed or an unidentified computer included.
 /// `retained_other` counts temps kept for any other reason (a record that does not match its name, a
 /// temp that is not a regular file). A missing `dir` is an empty report.
 pub fn sweep_owned_temps(dir: &Path, owner: &str) -> Result<SweepReport> {
@@ -240,6 +335,7 @@ pub fn sweep_owned_temps(dir: &Path, owner: &str) -> Result<SweepReport> {
         ..SweepReport::default()
     };
     let host = this_host();
+    let machine = this_machine();
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(report),
@@ -263,8 +359,11 @@ pub fn sweep_owned_temps(dir: &Path, owner: &str) -> Result<SweepReport> {
             continue;
         }
         // A pid means something only on the computer that recorded it: in a shared folder another
-        // computer's running writer would look dead here. No name on record is the same doubt.
-        if record.host.is_none() || record.host != host {
+        // computer's running writer would look dead here. Computers can share a name, so the
+        // machine identity must match too; either one missing is the same doubt.
+        let same_host = record.host.is_some() && record.host == host;
+        let same_machine = record.machine.is_some() && record.machine == machine;
+        if !(same_host && same_machine) {
             report.retained_unknown += 1;
             continue;
         }
@@ -338,13 +437,31 @@ fn remove_regular_file(path: &Path) -> Result<Removal> {
 
 #[cfg(test)]
 mod tests {
-    use super::host_identity;
+    use super::{host_identity, machine_identity};
 
     #[test]
     fn a_localhost_name_identifies_no_computer() {
         for name in ["localhost", "Localhost", "localhost.localdomain", "unknown"] {
             assert_eq!(host_identity(name), None, "{name}");
         }
-        assert_eq!(host_identity("build-mac.local").as_deref(), Some("build-mac.local"));
+        assert_eq!(
+            host_identity("build-mac.local").as_deref(),
+            Some("build-mac.local")
+        );
+    }
+
+    #[test]
+    fn a_machine_identity_is_a_hash_of_a_real_id() {
+        let zeros = "0".repeat(32);
+        for id in ["", "uninitialized\n", "abc", zeros.as_str()] {
+            assert_eq!(machine_identity(id), None, "{id:?}");
+        }
+        let plain = machine_identity("0123456789abcdef0123456789abcdef\n").unwrap();
+        assert_eq!(
+            machine_identity("01234567-89AB-CDEF-0123-456789ABCDEF").as_ref(),
+            Some(&plain)
+        );
+        assert_eq!(plain.len(), 64);
+        assert!(!plain.contains("0123456789abcdef0123456789abcdef"));
     }
 }

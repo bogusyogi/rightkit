@@ -52,11 +52,26 @@ fn another_computers_temp_is_never_removed() {
         (!line.starts_with("host=")).then(|| die(line))
     });
 
+    // Same name, another computer.
+    let namesake = leftover(&dir.path().join("namesake.mp4"), |line| {
+        Some(if line.starts_with("machine=") {
+            format!("machine={}", "0".repeat(64))
+        } else {
+            die(line)
+        })
+    });
+    // No identity on record, as an older record has none.
+    let unidentified = leftover(&dir.path().join("unidentified.mp4"), |line| {
+        (!line.starts_with("machine=")).then(|| die(line))
+    });
+
     let report = sweep_owned_temps(dir.path(), OWNER).unwrap();
 
     assert_eq!(report.removed, 1);
-    assert_eq!(report.retained_unknown, 2);
+    assert_eq!(report.retained_unknown, 4);
     assert!(!local.exists());
     assert!(foreign.exists());
     assert!(unnamed.exists());
+    assert!(namesake.exists());
+    assert!(unidentified.exists());
 }
