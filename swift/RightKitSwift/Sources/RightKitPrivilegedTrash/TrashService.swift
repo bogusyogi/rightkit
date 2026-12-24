@@ -142,6 +142,11 @@ public enum RightKitTrashService {
 
 /// The app's side of ``RightKitTrashService``.
 public enum RightKitTrashClient {
+    /// The code signing requirement of a binary signed by team `teamID` under `identifier`.
+    public static func requirement(teamID: String, identifier: String) -> String {
+        "anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\" and identifier \"\(identifier)\""
+    }
+
     /// The paths the helper moved to this user's Trash; none when the helper does not satisfy
     /// `helperRequirement` or does not answer within `timeout`.
     public static func move(

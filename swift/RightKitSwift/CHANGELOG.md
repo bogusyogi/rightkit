@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## Unreleased
+- Added, not compiled: `RightKitTrashClient.requirement(teamID:identifier:)` (`RightKitPrivilegedTrash`): the code signing requirement string a helper client checks, so a host no longer writes it by hand.
 - Added, not compiled: `StorageHealthReport.driveLines(for:)` with `StorageDriveLines` and `StorageDriveLine` (`RightKitStorageClient`): the drive-health lines and present temperatures of a set of volumes, as typed values the host words.
 
 - Added, not compiled: rules HeardRight's iPhone and Watch apps held: `TranscriptSelection` (RightKitStore), `SpeechCatalogModel` (RightKitSpeech: Pro gate by free backend prefix, retired installs by backend, engine kind, stored or default choice), `OnboardingFlow.restart(completedKey:stepKey:in:)`, `WatchSessionMarker.registerReportingTermination(record:)`, and a new product `RightKitDebug` (`DebugLaunch`, `DebugSeeding`, `DebugRun`, `DebugActivityPreview`).
