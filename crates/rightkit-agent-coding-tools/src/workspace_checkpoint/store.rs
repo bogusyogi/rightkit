@@ -15,6 +15,9 @@ pub struct CheckpointRecord {
     pub parent_oid: Option<String>,
     pub label: Option<String>,
     pub created_at_unix: u64,
+    /// Bytes this checkpoint added to the repository; 0 in a record made before it was measured.
+    #[serde(default)]
+    pub added_bytes: u64,
 }
 
 pub struct CheckpointStore {
@@ -48,6 +51,16 @@ impl CheckpointStore {
             .map_err(|error| format!("Failed to serialize checkpoint record: {error}"))?;
         std::fs::write(&path, encoded)
             .map_err(|error| format!("Failed to write checkpoint record: {error}"))
+    }
+
+    /// Forget a checkpoint. One that is not there is already forgotten.
+    pub(super) fn remove(&self, id: &str) -> Result<(), String> {
+        match std::fs::remove_file(self.dir.join(format!("{}.json", sanitize(id)))) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(format!("Failed to remove checkpoint record: {error}"))
+            }
+            _ => Ok(()),
+        }
     }
 
     pub fn find(&self, id: &str) -> Result<Option<CheckpointRecord>, String> {
@@ -109,6 +122,7 @@ mod tests {
             parent_oid: None,
             label: Some("test".to_string()),
             created_at_unix: 42,
+            added_bytes: 0,
         };
         store.append(&record).unwrap();
         let found = store.find("abc123").unwrap().unwrap();
@@ -133,6 +147,7 @@ mod tests {
                 parent_oid: None,
                 label: None,
                 created_at_unix: 200,
+                added_bytes: 0,
             })
             .unwrap();
         store
@@ -142,6 +157,7 @@ mod tests {
                 parent_oid: None,
                 label: None,
                 created_at_unix: 100,
+                added_bytes: 0,
             })
             .unwrap();
         let listed = store.list().unwrap();

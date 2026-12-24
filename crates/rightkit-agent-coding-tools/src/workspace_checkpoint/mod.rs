@@ -44,6 +44,7 @@
 //! recovery is always "restore forward to another checkpoint," never "repair
 //! a half-restored tree by hand."
 
+mod limit;
 mod store;
 
 use crate::context::ToolContext;
@@ -81,7 +82,7 @@ impl Tool for WorkspaceCheckpointTool {
     }
 
     fn description(&self) -> &str {
-        "Whole-workspace snapshot/restore via a private git index: create(label?) snapshots every tracked file, ignored or not, and every untracked file that is not ignored into a write-tree/commit-tree object without moving HEAD; restore(checkpoint_id) transactionally re-applies a prior snapshot (validated fully in memory before any file is touched); list() enumerates snapshots. Fail: not a git repo, unknown checkpoint_id, corrupt tree."
+        "Whole-workspace snapshot/restore via a private git index: create(label?) snapshots every tracked file, ignored or not, and every untracked file that is not ignored into a write-tree/commit-tree object without moving HEAD; restore(checkpoint_id) transactionally re-applies a prior snapshot (validated fully in memory before any file is touched); list() enumerates snapshots. The oldest go beyond 200 snapshots or 2 GiB. Fail: not a git repo, unknown checkpoint_id, corrupt tree."
     }
 
     fn input_schema(&self) -> Value {
@@ -449,7 +450,7 @@ fn create_checkpoint(
 
     // Without a ref the commit is unreachable, and `git gc` deletes it.
     if let Err(error) = repo.reference(
-        &format!("refs/{slug}/checkpoints/{commit_oid}"),
+        &limit::ref_name(&slug, &commit_oid.to_string()),
         commit_oid,
         true,
         "checkpoint",
@@ -457,16 +458,37 @@ fn create_checkpoint(
         return ToolResult::error(format!("Failed to keep the checkpoint commit: {error}"));
     }
 
+    // What HEAD and the checkpoint before this one hold is there anyway.
+    let bases: Vec<git2::Tree> = parents
+        .iter()
+        .cloned()
+        .chain(
+            store
+                .list()
+                .ok()
+                .and_then(|records| records.last().map(|last| last.commit_oid.clone()))
+                .and_then(|oid| git2::Oid::from_str(&oid).ok())
+                .and_then(|oid| repo.find_commit(oid).ok()),
+        )
+        .filter_map(|commit| commit.tree().ok())
+        .collect();
+    let added_bytes = limit::added_bytes(repo, &tree, &bases).unwrap_or(0);
+
     let record = CheckpointRecord {
         id: commit_oid.to_string(),
         commit_oid: commit_oid.to_string(),
         parent_oid,
         label: label.map(str::to_string),
         created_at_unix: current_unix_time(),
+        added_bytes,
     };
 
     if let Err(error) = store.append(&record) {
         return ToolResult::error(format!("Failed to persist checkpoint record: {error}"));
+    }
+    // Not in the middle of a restore: it still needs the checkpoint it restores.
+    if overwritten.is_none() {
+        limit::enforce(repo, store, &slug, &record.id);
     }
 
     ToolResult::ok(format!(
@@ -528,7 +550,7 @@ fn restore_checkpoint(
     let safety = create_checkpoint(
         repo,
         store,
-        Some(&format!("before-restore:{}", record.id)),
+        Some(&format!("{}{}", limit::BEFORE_RESTORE, record.id)),
         Some(&tree),
     );
     if safety.is_error {
@@ -1200,6 +1222,23 @@ mod turn_checkpoint_tests {
     }
 
     #[test]
+    fn a_checkpoint_counts_only_what_it_adds() {
+        let temp = TempDir::new().unwrap();
+        let ws = temp.path();
+        init_repo_with_head(ws);
+        let store = CheckpointStore::new(ws);
+        let added = |turn: u64| {
+            let id = snapshot_turn(ws, "sess", turn).unwrap().expect("snapshot");
+            store.find(&id).unwrap().unwrap().added_bytes
+        };
+        assert_eq!(added(1), 0, "HEAD holds the only file");
+        std::fs::create_dir(ws.join("dir")).unwrap();
+        std::fs::write(ws.join("dir/b.txt"), "12345").unwrap();
+        assert_eq!(added(2), 5);
+        assert_eq!(added(3), 0, "the checkpoint before holds it");
+    }
+
+    #[test]
     fn a_checkpoint_has_a_ref_so_git_gc_keeps_it() {
         let temp = TempDir::new().unwrap();
         let ws = temp.path();
@@ -1332,6 +1371,7 @@ mod turn_checkpoint_tests {
                     parent_oid: None,
                     label: Some(label.to_string()),
                     created_at_unix: 1,
+                    added_bytes: 0,
                 })
                 .unwrap();
         }
@@ -1358,6 +1398,7 @@ mod turn_checkpoint_tests {
                     parent_oid: None,
                     label: label.map(str::to_string),
                     created_at_unix: at,
+                    added_bytes: 0,
                 })
                 .unwrap();
         }
