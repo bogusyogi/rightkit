@@ -322,7 +322,7 @@ let package = Package(
         .target(name: "RightKitActivityClient", dependencies: ["RightKitEngineClient", "RightKitSystem"]),
         .target(name: "RightKitAppsClient", dependencies: ["RightKitEngineClient", "RightKitPresentation"]),
         .target(name: "RightKitSettingsModel", dependencies: ["RightKitHub", "RightKitEngineClient", "RightKitLLM", "RightKitPresentation", "RightKitSystem"]),
-        .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals"]),
+        .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals", "RightKitPresentation"]),
         .testTarget(name: "RightKitMeshClientTests", dependencies: ["RightKitMeshClient"]),
         .target(name: "RightKitAssistantClient", dependencies: ["RightKitMeshClient", "RightKitNotifications", "RightKitPresentation"]),
         .target(name: "RightKitAgentLoop", dependencies: ["RightKitAssistantClient", "RightKitLLM", "RightKitMeshClient", "RightKitPresentation"]),

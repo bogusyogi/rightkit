@@ -303,7 +303,7 @@ let package = Package(
         .target(name: "RightKitActivityClient", dependencies: ["RightKitEngineClient", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitActivityClient"),
         .target(name: "RightKitAppsClient", dependencies: ["RightKitEngineClient", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitAppsClient"),
         .target(name: "RightKitSettingsModel", dependencies: ["RightKitHub", "RightKitEngineClient", "RightKitLLM", "RightKitPresentation", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitSettingsModel"),
-        .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals"], path: "swift/RightKitSwift/Sources/RightKitMeshClient"),
+        .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitMeshClient"),
         .testTarget(name: "RightKitMeshClientTests", dependencies: ["RightKitMeshClient"], path: "swift/RightKitSwift/Tests/RightKitMeshClientTests"),
         .target(name: "RightKitAssistantClient", dependencies: ["RightKitMeshClient", "RightKitNotifications"], path: "swift/RightKitSwift/Sources/RightKitAssistantClient"),
         .target(name: "RightKitAgentLoop", dependencies: ["RightKitAssistantClient", "RightKitLLM", "RightKitMeshClient", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitAgentLoop"),
