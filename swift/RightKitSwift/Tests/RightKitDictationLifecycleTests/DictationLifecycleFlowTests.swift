@@ -113,6 +113,21 @@ final class DictationLifecycleFlowTests: XCTestCase {
         XCTAssertEqual(Array(host.log.dropFirst(5)), ["model", "rehydrate", "sync", "shortcut"])
     }
 
+    func testAForcedHomeRunsAQueuedShortcutBeforeSetupIsDone() async {
+        let host = Host()
+        host.onboarded = false
+        host.launchShortcut = false
+        var steps = host.steps
+        steps.isHomeForced = { true }
+        let flow = DictationLifecycleFlow<String>()
+        await flow.foregroundTask(isActive: true, reducedResources: true, steps: steps)
+        XCTAssertEqual(host.log.filter { $0 == "shortcut" }.count, 1)
+        host.log = []
+        flow.sceneChanged(isActive: true, reducedResources: true, steps: steps)
+        while !host.log.contains("shortcut") { await Task.yield() }
+        XCTAssertEqual(host.log.filter { $0 == "shortcut" }.count, 1)
+    }
+
     func testOnlyNewTranscriptsCountTowardAReview() async {
         let host = Host()
         let flow = DictationLifecycleFlow<String>()

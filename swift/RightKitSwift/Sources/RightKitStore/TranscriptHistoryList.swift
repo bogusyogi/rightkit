@@ -52,6 +52,29 @@ public enum TranscriptHistoryList {
     }
 }
 
+/// Tells a new transcript apart from an edit, a deletion or older history being loaded, so that it is
+/// announced once.
+public struct NewTranscriptWatch: Equatable, Sendable {
+    private var newestDate: Date
+    private var newestID: UUID?
+
+    /// Rows made at or before `since` are history.
+    public init(since: Date = Date()) {
+        newestDate = since
+    }
+
+    /// `rows` is newest first. True when its first row is another transcript than the last one reported,
+    /// made after every one seen before.
+    public mutating func arrived(in rows: [TranscriptRow]) -> Bool {
+        guard let newest = rows.first, newest.createdAt > newestDate else { return false }
+        newestDate = newest.createdAt
+        // A reload can date the same transcript later than the row shown when it was saved.
+        guard newest.id != newestID else { return false }
+        newestID = newest.id
+        return true
+    }
+}
+
 /// A deletion the user has asked for and not yet confirmed. The host shows the confirmation.
 public enum TranscriptDeletionRequest: Identifiable, Equatable, Sendable {
     case all(ids: Set<UUID>)
@@ -94,6 +117,11 @@ public struct TranscriptSelection: Equatable, Sendable {
     public mutating func clear() {
         ids.removeAll()
         isSelecting = false
+    }
+
+    /// The filter over the rows moved, so nothing picked under the old one stays picked.
+    public mutating func filterChanged<Filter: Equatable>(from old: Filter, to new: Filter) {
+        if old != new { clear() }
     }
 
     /// A confirmed deletion. A request with no rows does nothing; otherwise `perform` gets the rows and

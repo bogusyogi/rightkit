@@ -23,5 +23,15 @@ extension LicenseController {
         }
         await retryPendingRemovals()
     }
+
+    /// The licence work of a launch: the removals still owed, including ones an earlier controller
+    /// kept, go out first; then the record is refreshed without touching `message`.
+    public func resumeAtLaunch(
+        adopting legacy: any LicenseDeviceStateStoring, activationTokenKey: String, leaseRemovalsKey: String
+    ) async {
+        await retryPendingRemovals(
+            adopting: legacy, activationTokenKey: activationTokenKey, leaseRemovalsKey: leaseRemovalsKey)
+        await refresh(silent: true)
+    }
 }
 #endif

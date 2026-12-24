@@ -8,6 +8,34 @@ private struct Row: TranscriptHistoryItem {
     var isReadOnly = false
 }
 
+@Test func onlyANewTranscriptIsAnnounced() {
+    let start = Date(timeIntervalSince1970: 1_000)
+    func row(_ id: UUID = UUID(), _ text: String, at seconds: TimeInterval) -> TranscriptRow {
+        TranscriptRow(id: id, text: text, createdAt: start.addingTimeInterval(seconds), source: .iPhone, engine: "test")
+    }
+    let old = row(text: "old", at: -60)
+    var watch = NewTranscriptWatch(since: start)
+    #expect(!watch.arrived(in: []))
+    #expect(!watch.arrived(in: [old]), "history loading is not a new transcript")
+    let id = UUID()
+    let new = row(id, "new", at: 5)
+    #expect(watch.arrived(in: [new, old]))
+    #expect(!watch.arrived(in: [row(id, "edited", at: 5), old]))
+    #expect(!watch.arrived(in: [row(id, "reloaded", at: 6), old]))
+    #expect(!watch.arrived(in: [old]), "a deletion is not a new transcript")
+    #expect(watch.arrived(in: [row(text: "next", at: 9), old]))
+}
+
+@Test func aChangedFilterDropsTheSelection() {
+    var selection = TranscriptSelection()
+    selection.toggleMode()
+    selection.toggleAll([UUID()])
+    selection.filterChanged(from: ["phone"], to: ["phone"])
+    #expect(selection.isSelecting && !selection.ids.isEmpty)
+    selection.filterChanged(from: ["phone"], to: [String]())
+    #expect(!selection.isSelecting && selection.ids.isEmpty)
+}
+
 @Test func historySearchSelectionAndDeletionRules() {
     let rows = [Row(text: "Café notes"), Row(text: "remote", isReadOnly: true), Row(text: "other")]
     #expect(TranscriptHistoryList.matching(rows, query: " cafe ").map(\.id) == [rows[0].id])
