@@ -28,6 +28,7 @@
 - Fixed, not compiled: the Files app offered Delete, Rename and Move for workspace files, which the extension does not implement. Those three are no longer offered. Not compiled.
 - Fixed, not compiled: an emptied file reopened with its older saved text, and the next save reported a conflict. Not compiled.
 - Fixed, not compiled: a CRLF file counted as one line in search, diff and jump-to-line. Lines now split on LF and keep their CR. Not compiled.
+- Added, not compiled: sharing rules a Mac app held. `RightKitSend`: `RightKitShareDevice.namedRoute`, `RightKitShareChatRow` and `RightKitShareChat.rows`, `RightKitShareIncoming.isUnverified` and `savedFolderName(saveFolder:unverified:)`, `RightKitShareBox.availability(clipboardReady:)` and `takesPaste(clipboardReady:)`, `RightKitShareLight` with `RightKitShareRing.light(_:showsChat:)`, `RightKitShareSession.pasteTarget(_:)`, `reachableBox(_:)` and `capturesPaste(hovered:)`, `RightKitShareShelfEntry.receivedAt`, `RightKitShareHistory.receivedFiles`, `RightKitSharePasteboard.existing(_:)` and `reveal(_:)`.
 
 ## 0.13.1 - 2026-12-23
 - **Breaking**, fixed, not compiled: RightKitToolHosts `WasmTrap(description:)` decides itself whether a trap is fuel exhaustion; `init(description:isOutOfFuel:)` is gone. `WasmComputeHost` now refuses a module whose section size or memory or table count it cannot read, or that does not fit 32 bits; it used to skip its declaration check and leave the module to the engine.
