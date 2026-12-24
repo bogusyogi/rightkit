@@ -108,6 +108,27 @@ pub struct SourceApp {
     pub name: String,
 }
 
+/// The one figure a card shows of an item; the host words it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Detail {
+    /// The characters of text, code or rich text.
+    Characters(usize),
+    /// The bytes of a file list or an image.
+    Bytes(u64),
+    None,
+}
+
+/// What a file item's card says of its files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileSummary {
+    /// The first file's name, or the preview when no name was kept.
+    pub name: String,
+    /// The files the item stands for.
+    pub count: usize,
+    /// One of them is gone ([`Item::any_missing`]).
+    pub missing: bool,
+}
+
 /// One clipboard copy (spec 2.1). Keys this build does not know are kept in `extra` and
 /// written back.
 #[derive(Clone, Debug)]
@@ -165,6 +186,40 @@ impl Item {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// The colour a colour item holds: `meta.hex`, else the preview.
+    pub fn colour_value(&self) -> &str {
+        self.meta_str("hex").unwrap_or(&self.preview)
+    }
+
+    /// The figure of this item's kind; text without a kept length is counted from its preview.
+    pub fn detail(&self) -> Detail {
+        match self.kind {
+            Kind::Text | Kind::Code | Kind::Rich => Detail::Characters(
+                self.meta_num("chars")
+                    .map_or_else(|| self.preview.chars().count(), |n| n as usize),
+            ),
+            Kind::File | Kind::Image => Detail::Bytes(self.size),
+            Kind::Link | Kind::Colour => Detail::None,
+        }
+    }
+
+    /// The summary of a file item whose files are `paths`. Without a kept count it is the names
+    /// kept, and at least one. Reads the file system.
+    pub fn file_summary(&self, paths: &[String]) -> FileSummary {
+        let names = self.meta_names();
+        let count = self
+            .meta_num("count")
+            .map_or(names.len().max(1), |n| n as usize);
+        FileSummary {
+            name: names
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| self.preview.clone()),
+            count,
+            missing: self.any_missing(paths),
+        }
     }
 
     /// The title and preview words something may name or read the item out by. `None` for a
@@ -1957,5 +2012,39 @@ mod tests {
         };
         assert_eq!(item(true).spoken(), None);
         assert_eq!(item(false).spoken(), Some((Some("pin"), "1234")));
+    }
+
+    fn row(json_row: &str) -> Item {
+        parse_item(&json::parse(json_row.as_bytes(), 1024).expect("json")).expect("an item")
+    }
+
+    #[test]
+    fn a_card_figure_and_colour_follow_the_kind() {
+        let text = row(r#"{"id":"0123abcd","kind":"text","preview":"ab","size":7}"#);
+        assert_eq!(text.detail(), Detail::Characters(2));
+        let long = row(r#"{"id":"0123abcd","kind":"code","preview":"ab","meta":{"chars":90}}"#);
+        assert_eq!(long.detail(), Detail::Characters(90));
+        let image = row(r#"{"id":"0123abcd","kind":"image","preview":"","size":7}"#);
+        assert_eq!(image.detail(), Detail::Bytes(7));
+        let link = row(r#"{"id":"0123abcd","kind":"link","preview":"a","size":7}"#);
+        assert_eq!(link.detail(), Detail::None);
+        let colour =
+            row(r##"{"id":"0123abcd","kind":"colour","preview":"red","meta":{"hex":"#F00"}}"##);
+        assert_eq!(colour.colour_value(), "#F00");
+        assert_eq!(link.colour_value(), "a");
+    }
+
+    #[test]
+    fn a_file_summary_falls_back_to_the_preview_and_the_names() {
+        let bare = row(r#"{"id":"0123abcd","kind":"file","preview":"a.txt"}"#);
+        let summary = bare.file_summary(&[]);
+        assert_eq!((summary.name.as_str(), summary.count), ("a.txt", 1));
+        assert!(!summary.missing);
+        let named = row(
+            r#"{"id":"0123abcd","kind":"file","preview":"p","meta":{"names":["b","c"],"anyMissing":true}}"#,
+        );
+        let summary = named.file_summary(&[]);
+        assert_eq!((summary.name.as_str(), summary.count), ("b", 2));
+        assert!(summary.missing);
     }
 }

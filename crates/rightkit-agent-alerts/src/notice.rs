@@ -2,7 +2,7 @@
 //! when it is heard, what a press on it does, and which asks go first. The words, the drawing and
 //! the effects are the host's.
 
-use crate::Event;
+use crate::{Event, Meter};
 
 /// Seconds a reset card stays.
 pub const RESET_SECONDS: u64 = 5;
@@ -197,6 +197,21 @@ impl Kind {
         }
     }
 
+    /// Whether the card is delivered while notifications are off and is never left out as a
+    /// repeated toast: one the person asked to `preview`, or one about the app itself (its
+    /// clipboard history, hub or engine).
+    pub fn always_delivered(self, preview: bool) -> bool {
+        preview
+            || matches!(
+                self,
+                Kind::Clipboard
+                    | Kind::ClipboardOff
+                    | Kind::HubLatched
+                    | Kind::EngineStalled
+                    | Kind::EnginePaused
+            )
+    }
+
     /// Whether a press on the card's body goes to the session that finished. Only a Claude
     /// session's process is known.
     pub fn focuses_session(self, claude: bool, preview: bool) -> bool {
@@ -221,6 +236,62 @@ pub enum Raised {
     },
     /// `window` indexes the reading's meters.
     Limit { kind: Kind, window: usize },
+}
+
+/// What a raised event's card says; the host words it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Says {
+    /// The kind's own words.
+    Kind,
+    /// A threshold was crossed; `full` when the limit is spent.
+    Crossed { full: bool, used: u32 },
+    /// The meter at `meter` in the reading is at its limit.
+    Spent { meter: usize },
+}
+
+/// The card a raised event becomes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RaisedCard {
+    pub kind: Kind,
+    /// The label of the window the event is about.
+    pub window: String,
+    pub resets_at: Option<u64>,
+    pub says: Says,
+}
+
+impl Raised {
+    /// The card this becomes; `meters` are those of the reading the event came from. A crossed
+    /// threshold is a [`Kind::Reset`] card with its own words.
+    pub fn card(self, meters: &[Meter<'_>]) -> RaisedCard {
+        match self {
+            Raised::Crossed {
+                full,
+                used,
+                label,
+                resets_at,
+            } => RaisedCard {
+                kind: Kind::Reset,
+                window: label,
+                resets_at,
+                says: Says::Crossed { full, used },
+            },
+            Raised::Reset { label, resets_at } => RaisedCard {
+                kind: Kind::Reset,
+                window: label,
+                resets_at,
+                says: Says::Kind,
+            },
+            Raised::Limit { kind, window } => {
+                let meter = meters.get(window);
+                RaisedCard {
+                    kind,
+                    window: meter.map_or_else(String::new, |meter| meter.label.to_string()),
+                    resets_at: meter.and_then(|meter| meter.resets_at),
+                    says: Says::Spent { meter: window },
+                }
+            }
+        }
+    }
 }
 
 /// The cards for a watcher's events. A reset the person did not ask to have announced has no card;
@@ -268,6 +339,58 @@ pub fn raised(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_apps_own_notices_and_previews_outlast_the_switch() {
+        for kind in [
+            Kind::Clipboard,
+            Kind::ClipboardOff,
+            Kind::HubLatched,
+            Kind::EngineStalled,
+            Kind::EnginePaused,
+        ] {
+            assert!(kind.always_delivered(false));
+        }
+        assert!(!Kind::Reset.always_delivered(false));
+        assert!(!Kind::Answer.always_delivered(false));
+        assert!(Kind::Reset.always_delivered(true));
+    }
+
+    #[test]
+    fn a_raised_event_names_its_window_and_what_to_say() {
+        let meters = [Meter {
+            key: "session",
+            label: "5h limit",
+            fraction: 1.0,
+            resets_at: Some(9),
+            weekly: false,
+            counted: true,
+        }];
+        let crossed = Raised::Crossed {
+            full: false,
+            used: 80,
+            label: "Week".to_string(),
+            resets_at: None,
+        }
+        .card(&meters);
+        assert_eq!(crossed.kind, Kind::Reset);
+        assert_eq!(crossed.window, "Week");
+        assert_eq!(
+            crossed.says,
+            Says::Crossed {
+                full: false,
+                used: 80
+            }
+        );
+        let limit = Raised::Limit {
+            kind: Kind::SessionLimitReached,
+            window: 0,
+        }
+        .card(&meters);
+        assert_eq!(limit.window, "5h limit");
+        assert_eq!(limit.resets_at, Some(9));
+        assert_eq!(limit.says, Says::Spent { meter: 0 });
+    }
 
     #[test]
     fn a_shown_card_is_named_by_kind_and_level() {

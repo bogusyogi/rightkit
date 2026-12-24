@@ -4,11 +4,13 @@
 //! The host gives its words ([`Wording`]), its switches, log, account book and Desktop cache
 //! ([`UsageHost`]) and its names ([`UsageConfig`]).
 
+mod cards;
 mod engine;
 mod model;
 mod saved;
 mod sources;
 
+pub use cards::{RingCard, source_name};
 pub use engine::{
     AccountRing, AgentSession, ClaudeIds, DesktopReading, Mismatch, Profile, SavedReading,
     SessionState, Toggle, UsageConfig, UsageEngine, UsageHost, backoff_seconds, now_secs,

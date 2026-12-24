@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.3
+- Additive, moved from a host, not compiled: `model::{Detail, FileSummary}`, `model::Item::{detail, file_summary, colour_value}` and (Windows) `control::NUMBERED_CARDS`.
 
 - Additive: `model::Item::spoken`, the words something may name an item by; a concealed item gives none. Not compiled or run.
 - Additive, moved from a host, not compiled: `strip::tab_row_scroll` and (Windows) `control::{TabNames, TabPill}` with `Browse::tabs`.

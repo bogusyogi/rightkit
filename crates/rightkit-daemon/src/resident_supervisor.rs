@@ -68,6 +68,35 @@ impl ResidentStatus {
             Self::Paused { .. } | Self::NotInstalled | Self::Exhausted | Self::Unreadable(_)
         )
     }
+
+    /// The status as a host publishes it to other processes, which read these words; empty while
+    /// nothing is decided. `executable` is the engine's file name, `name` what the host calls it
+    /// and `starts` the runs after which it is given up ([`ResidentConfig::max_runs`]).
+    pub fn published(&self, executable: &str, name: &str, starts: u32) -> String {
+        match self {
+            Self::Unset => String::new(),
+            Self::Running => "running".to_string(),
+            Self::Stalled => "stalled: the engine is not answering".to_string(),
+            Self::HubServices => "hub running services".to_string(),
+            Self::NotRegistered => "not-registered".to_string(),
+            Self::Paused { seconds } => {
+                format!("paused: engine paused after crashes, retrying in {seconds} s")
+            }
+            Self::NotInstalled => format!("failed: {executable} is not installed"),
+            Self::Exhausted => {
+                format!("failed: the {name} did not stay running after {starts} starts")
+            }
+            Self::Unreadable(error) => {
+                let what = "failed: the engine's state could not be read";
+                let line = reason_line(error, 120);
+                if line.is_empty() {
+                    what.to_string()
+                } else {
+                    format!("{what} ({line})")
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -239,6 +268,17 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
 
     pub fn status(&self) -> ResidentStatus {
         self.lock().status.clone()
+    }
+
+    /// Whether this host's engine is installed and running, so it is the one that runs the
+    /// helpers.
+    pub fn owns_engine(&self) -> bool {
+        self.host.engine_path().is_some() && self.running()
+    }
+
+    /// Nothing has been decided about the engine yet.
+    pub fn undecided(&self) -> bool {
+        self.status() == ResidentStatus::Unset
     }
 
     /// Whether an engine is held and its status is not a pause or a failure.
@@ -698,6 +738,33 @@ fn alive(engine: &AdoptedIdentity) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_status_is_published_in_the_words_other_processes_read() {
+        let say = |status: ResidentStatus| status.published("a.exe", "agent", 5);
+        assert_eq!(say(ResidentStatus::Unset), "");
+        assert_eq!(say(ResidentStatus::Running), "running");
+        assert_eq!(
+            say(ResidentStatus::Paused { seconds: 3 }),
+            "paused: engine paused after crashes, retrying in 3 s"
+        );
+        assert_eq!(
+            say(ResidentStatus::NotInstalled),
+            "failed: a.exe is not installed"
+        );
+        assert_eq!(
+            say(ResidentStatus::Exhausted),
+            "failed: the agent did not stay running after 5 starts"
+        );
+        assert_eq!(
+            say(ResidentStatus::Unreadable("  denied \nmore".to_string())),
+            "failed: the engine's state could not be read (denied)"
+        );
+        assert_eq!(
+            say(ResidentStatus::Unreadable(String::new())),
+            "failed: the engine's state could not be read"
+        );
+    }
 
     #[test]
     fn a_record_speaks_only_while_fresh_and_in_range() {
