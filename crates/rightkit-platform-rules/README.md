@@ -28,6 +28,8 @@ Fetching and citing sources, the hold-or-regenerate behaviour when a revision ch
 
 The seed rows come from PostRight's P0 and P1 research (fetch date 2026-10-08, official pages). Unit definitions (for example how a platform counts characters) are not stated by the sources; boundary tests should use ASCII text. `instagram.caption.length` and `instagram.reel.duration` are sourced from revision 2 (fetched 2026-10-17); their revision 1 records stay in the file as history. `youtube.duration` for `verified_google_account` is unsourced and blocks use, because the source states no maximum. `linkedin.api_version` (202510) sunsets 2026-10-15, after which the check treats it as stale.
 
+The records PostRight kept in its own overlay (52 records, fetched 2026-10-08 to 2026-10-17) are in the same file: 50 new rules at revision 1, and revision 2 of `instagram.carousel.item_count` and `linkedin.api_version`. Their `sourceDate` is `not_stated` where the source gives none; no date is inferred.
+
 ## Dependencies
 
 `serde` and `serde_json` only. The revision hash is a change detector, not a cryptographic digest.
