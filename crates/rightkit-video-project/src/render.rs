@@ -228,6 +228,41 @@ pub struct Prepared {
     encoder_args: Vec<String>,
     /// What was rendered (main or a named variant); recorded in the render record.
     pub origin: RenderOrigin,
+    /// The project folder the outputs lie under.
+    dir: PathBuf,
+}
+
+/// Refuses a link (symlink or junction) anywhere below the project folder `dir` on the way to
+/// what a render writes: `renders/.color`, `renders/.titles` (and so `renders`) and each of
+/// `files`. A project can come from somewhere else, and a link in it would have a render replace
+/// files outside it. `dir` itself may be a link: where a project is kept is the person's choice.
+pub(crate) fn refuse_linked_outputs(dir: &Path, files: &[&Path]) -> Result<(), ProjectError> {
+    let renders = dir.join(RENDERS_DIR);
+    let folders = [renders.join(".color"), renders.join(".titles")];
+    let folders = folders.iter().map(PathBuf::as_path);
+    for path in folders.chain(files.iter().copied()) {
+        let Ok(inside) = path.strip_prefix(dir) else {
+            continue;
+        };
+        let mut at = dir.to_path_buf();
+        for part in inside.components() {
+            at.push(part);
+            match fs::symlink_metadata(&at) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(ProjectError::BadInput(format!(
+                        "{} is a link: a render does not write through a link in a project",
+                        at.display()
+                    )))
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(e) => {
+                    return Err(ProjectError::io(format!("checking {}", at.display()), e));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Builds the render command (with the explicit `mp4` muxer for the partial name).
@@ -413,6 +448,7 @@ fn prepare_inner(
     let renders = target.dir.join(RENDERS_DIR);
     let final_path = renders.join(format!("{stem}.mp4"));
     let partial_path = crate::fsutil::ffmpeg_temp_path(&final_path)?;
+    refuse_linked_outputs(target.dir, &[&final_path, &record_path_for(&final_path)])?;
 
     // Reverify every source this plan reads against its registered BLAKE3.
     let mut inputs: BTreeMap<SourceId, PathBuf> = BTreeMap::new();
@@ -569,6 +605,7 @@ fn prepare_inner(
         inputs,
         font: opts.font.clone(),
         text_dir,
+        dir: target.dir.to_path_buf(),
     })
 }
 
@@ -607,6 +644,11 @@ pub fn execute(
     opts: &RenderOptions,
     on_event: &mut dyn FnMut(&ProgressEvent),
 ) -> Result<RenderReport, ProjectError> {
+    let record = record_path_for(&prepared.final_path);
+    let mut written = vec![prepared.final_path.as_path(), record.as_path()];
+    written.extend(prepared.text_files.iter().map(|f| f.path.as_path()));
+    // Before the sweep and the first write; the project may have changed since `prepare`.
+    refuse_linked_outputs(&prepared.dir, &written)?;
     if let Some(dir) = prepared.partial_path.parent() {
         fs::create_dir_all(dir)
             .map_err(|e| ProjectError::io(format!("creating {}", dir.display()), e))?;
@@ -674,6 +716,8 @@ pub fn execute(
             on_progress: on_event,
         },
     )?;
+    // Looked at again: the encode can run for a long time.
+    refuse_linked_outputs(&prepared.dir, &written)?;
     let bytes = finalize(temp.path(), &prepared.final_path)?;
     drop(temp);
     // Loudness pass 3: measure what was delivered, so the report states the real result.
@@ -973,6 +1017,7 @@ fn read_tone_window(cache: &Path) -> Option<(i64, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rightkit_timeline::{Action, Fps, SourceInfo, TimelineStore, VideoClip, VideoStreamInfo};
 
     #[test]
     fn only_the_output_of_a_command_is_retargeted() {
@@ -1030,5 +1075,111 @@ mod tests {
         let e = finalize(&partial, &d.path().join("a.mp4")).unwrap_err();
         assert_eq!(e.code(), "render_failed");
         assert!(!partial.exists());
+    }
+
+    /// A symlink, or on Windows a junction (needs no privilege).
+    fn link_dir(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap()
+            .status
+            .success());
+    }
+
+    #[test]
+    fn a_render_is_refused_through_a_linked_folder_of_the_project() {
+        let source = SourceId::new("a".repeat(64)).unwrap();
+        let mut store = TimelineStore::new(Fps::new(30, 1).unwrap());
+        store
+            .apply(Action::RegisterSource {
+                source: SourceInfo {
+                    id: source.clone(),
+                    duration: Ticks::from_millis(2000),
+                    video: Some(VideoStreamInfo {
+                        width: 1920,
+                        height: 1080,
+                        duration: None,
+                    }),
+                    has_audio: true,
+                },
+            })
+            .unwrap();
+        store
+            .apply(Action::InsertClip {
+                track_id: "V1".into(),
+                index: 0,
+                clip: VideoClip {
+                    id: "clip-1".into(),
+                    source,
+                    source_in: Ticks::from_millis(0),
+                    source_out: Ticks::from_millis(1000),
+                },
+            })
+            .unwrap();
+        // An ffmpeg that cannot run: a render that gets past the link check stops there.
+        let tools = MediaTools {
+            ffmpeg: PathBuf::from("/definitely/not/ffmpeg"),
+            ffprobe: PathBuf::from("/definitely/not/ffprobe"),
+        };
+        let opts = RenderOptions {
+            preset: Preset::YouTube,
+            encoder: EncoderChoice::Auto,
+            out_name: Some("holiday".into()),
+            job: "job".into(),
+            timeout: Duration::from_secs(1),
+            cancel: Arc::new(AtomicBool::new(false)),
+            font: None,
+            fit: None,
+            loudness: LoudnessSetting::default(),
+            captions: Vec::new(),
+            caption_style: None,
+            caption_words: Vec::new(),
+            video_pre: Default::default(),
+            video_post: Vec::new(),
+            audio_post: Vec::new(),
+            music_duck_windows: Vec::new(),
+            encoder_args: Vec::new(),
+            origin: RenderOrigin::Main,
+        };
+        let refusal = |dir: &Path| {
+            let target = RenderTarget {
+                dir,
+                timeline: store.timeline(),
+                head_hash: store.head_hash(),
+                cursor: store.cursor(),
+            };
+            let verify = |_: &SourceId| Ok::<_, ProjectError>(PathBuf::from("source.mp4"));
+            prepare_with(&target, &tools, &opts, "macos", &verify)
+                .err()
+                .unwrap()
+                .code()
+        };
+
+        let d = tempfile::tempdir().unwrap();
+        let outside = d.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("holiday.mp4"), b"keep").unwrap();
+
+        let normal = d.path().join("normal");
+        fs::create_dir(&normal).unwrap();
+        assert_eq!(refusal(&normal), "media_tool_missing");
+        fs::create_dir_all(normal.join("renders").join(".color")).unwrap();
+        assert_eq!(refusal(&normal), "media_tool_missing");
+
+        let linked_renders = d.path().join("linked-renders");
+        fs::create_dir(&linked_renders).unwrap();
+        link_dir(&outside, &linked_renders.join("renders"));
+        assert_eq!(refusal(&linked_renders), "bad_input");
+
+        let linked_color = d.path().join("linked-color");
+        fs::create_dir_all(linked_color.join("renders")).unwrap();
+        link_dir(&outside, &linked_color.join("renders").join(".color"));
+        assert_eq!(refusal(&linked_color), "bad_input");
     }
 }
