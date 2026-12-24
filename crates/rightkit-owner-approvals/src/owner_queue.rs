@@ -148,8 +148,8 @@ impl OwnerQueue {
                         return;
                     }
                     state.requests.dismiss_shown();
+                    host.close();
                 }
-                host.close();
                 if choice == Some(Choice::Accept) {
                     host.open_approvals();
                 }
@@ -207,12 +207,15 @@ impl OwnerQueue {
             if !state.admin.shows(listing) {
                 return;
             }
-            state.admin.dismiss_shown()
+            let ids = state.admin.dismiss_shown();
+            if ids.is_some() {
+                host.close();
+            }
+            ids
         };
         let Some(ids) = ids else {
             return;
         };
-        host.close();
         if choice != Some(Choice::Decline) {
             return;
         }

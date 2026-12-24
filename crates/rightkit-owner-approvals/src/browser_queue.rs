@@ -218,6 +218,8 @@ impl BrowserQueue {
                 (BrowserCard::Session(session), Some(Choice::Accept | Choice::Close)) => {
                     state.answered.insert(session.id.clone());
                     state.sessions.retain(|s| s.id != session.id);
+                    state.shown = None;
+                    host.close();
                 }
                 (BrowserCard::Request(_), Some(Choice::Accept | Choice::Decline)) => {}
                 _ => return,
@@ -226,8 +228,6 @@ impl BrowserQueue {
         };
         match card {
             BrowserCard::Session(_) => {
-                locked(&self.state).shown = None;
-                host.close();
                 if choice == Some(Choice::Accept) {
                     host.open_live_view();
                 }
@@ -253,8 +253,8 @@ impl BrowserQueue {
             state.busy.insert(request.id.clone());
             state.errors.remove(&request.id);
             state.shown = None;
+            host.close();
         }
-        host.close();
         let id = request.id.clone();
         let spawned = spawn(
             host,
