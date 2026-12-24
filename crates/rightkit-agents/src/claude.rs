@@ -1627,7 +1627,7 @@ impl StreamParser {
                 // Calls the API runs itself, and their answers, stay on the assistant message.
                 Some("server_tool_use" | "mcp_tool_use") => events.push(AgentEvent::ToolUse {
                     id: str_field(block, "id").unwrap_or_default(),
-                    name: str_field(block, "name").unwrap_or_default(),
+                    name: block_tool_name(block).unwrap_or_default(),
                     input: block.get("input").cloned().unwrap_or(Value::Null),
                     parent_tool_use_id: parent.clone(),
                 }),
@@ -1765,7 +1765,7 @@ fn stream_event(value: &Value, events: &mut Vec<AgentEvent>) {
                 index,
                 block_type: block.and_then(|b| str_field(b, "type")).unwrap_or_default(),
                 id: block.and_then(|b| str_field(b, "id")),
-                name: block.and_then(|b| str_field(b, "name")),
+                name: block.and_then(block_tool_name),
             });
         }
         Some("content_block_delta") => {
@@ -2186,6 +2186,18 @@ fn parent_tool_use_id(value: &Value) -> Option<String> {
         .get("parent_tool_use_id")
         .and_then(Value::as_str)
         .map(str::to_string)
+}
+
+/// A block's tool name. A connector call carries its server apart; it is put in the name, as
+/// for any MCP tool, so that two servers' same-named tools stay apart.
+fn block_tool_name(block: &Value) -> Option<String> {
+    let name = str_field(block, "name")?;
+    match str_field(block, "server_name") {
+        Some(server) if !server.is_empty() && !name.is_empty() => {
+            Some(format!("mcp__{server}__{name}"))
+        }
+        _ => Some(name),
+    }
 }
 
 fn str_field(value: &Value, key: &str) -> Option<String> {

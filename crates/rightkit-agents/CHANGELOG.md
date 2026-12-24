@@ -3,6 +3,8 @@
 ## 0.4.0
 
 - rk#2407: a Claude reply's `redacted_thinking` and server tool blocks were dropped, and a line holding only one reached the host as an empty reply. Redacted thinking is now a thinking event with no text, and server or MCP connector calls and their results are tool calls and tool results (the encrypted fields left out). Not compiled.
+- rk#2407: text on the same Claude line as a server or connector tool call was lost; it now also arrives as the completed reply (from `parse_claude_stream_events` and the Claude harness; the CLI adapter and stream transport, which take one event per line, give the reply where the only calls are server or connector calls). Not compiled.
+- rk#2407: a connector call showed only the bare tool name, so two servers' tools looked alike; it is now named `mcp__<server>__<tool>`. Not compiled.
 - Breaking: `AgentEvent::SessionInit`, `ResultDetail`, `RateLimit` and `ApprovalRequested::details` hold their payload in a `Box`, so an event stays small. The serialized form is unchanged.
 - rk#1292: `TaskBoard` reads Claude `TaskUpdate` `addBlockedBy` and `addBlocks`, and `status: deleted` removes the task and releases what it blocked (before, both were ignored and the task stayed ready). Test: `tests/idle_lanes.rs` (feature `claude`).
 - rk#2408: `SessionControl::SetEffort` and `SetThinking` change effort and the thinking budget mid-session; `ClaudeExtras::thinking_display` passes `--thinking-display`; `InitializeResponse::model_efforts` and `SessionInit::effort` report what the model supports and what the session runs at.

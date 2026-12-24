@@ -399,6 +399,27 @@ pub fn parse_claude_stream_line(
     normalize(&message_type, &value, &events, source_offset)
 }
 
+/// [`parse_claude_stream_line`] for a caller that takes no follow-up events: where the only
+/// calls on a line are ones the API runs itself, the reply on it is the event.
+pub(crate) fn parse_claude_single_event(
+    line: &str,
+    source_offset: u64,
+) -> Result<Option<NormalizedEvent>, DriverHostError> {
+    let (message_type, value, events) = parse_events(line)?;
+    let mut event = normalize(&message_type, &value, &events, source_offset)?;
+    let text = text_of(&events);
+    if message_type == "assistant"
+        && !text.is_empty()
+        && has_block(&value, &SERVER_CALLS)
+        && !has_block(&value, &["tool_use"])
+    {
+        if let Some(event) = event.as_mut() {
+            event.kind = NormalizedEventKind::AssistantCompleted { text };
+        }
+    }
+    Ok(event)
+}
+
 /// Map the events RightKit derived from one line onto the host app's single normalized event.
 fn normalize(
     message_type: &str,
@@ -463,14 +484,7 @@ fn normalize(
             None => match tool_results_of(events)?.into_iter().next() {
                 Some((_, result)) if !has_text(events) => result,
                 _ => NormalizedEventKind::AssistantCompleted {
-                    text: events
-                        .iter()
-                        .filter_map(|event| match event {
-                            AgentEvent::Text { text, .. } => Some(text.as_str()),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>()
-                        .join(""),
+                    text: text_of(events),
                 },
             },
         },
@@ -666,6 +680,34 @@ fn turn_failed(summary: &ResultSummary) -> NormalizedEventKind {
     }
 }
 
+fn text_of(events: &[AgentEvent]) -> String {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Calls the API runs itself: server tools and MCP connectors.
+const SERVER_CALLS: [&str; 2] = ["server_tool_use", "mcp_tool_use"];
+
+/// Whether the line's message holds a content block of one of these types.
+fn has_block(value: &Value, types: &[&str]) -> bool {
+    value
+        .pointer("/message/content")
+        .and_then(Value::as_array)
+        .is_some_and(|blocks| {
+            blocks.iter().any(|block| {
+                block
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|kind| types.contains(&kind))
+            })
+        })
+}
+
 fn thinking_of(events: &[AgentEvent]) -> String {
     events
         .iter()
@@ -817,7 +859,8 @@ pub(crate) fn claude_followup_events(
 }
 
 /// For an assistant line: the second and later tool calls, server tool results, thinking that
-/// shares the line with text or a tool call, and a main-thread reply error.
+/// shares the line with text or a tool call, text that shares it with a server call, and a
+/// main-thread reply error.
 fn followup_events(
     message_type: &str,
     value: &Value,
@@ -848,6 +891,10 @@ fn followup_events(
         "thinking",
         NormalizedEventKind::ThinkingCompleted { text: thinking },
     ));
+    // The call was the line's own event, so the reply that shares the line is given here.
+    let text = text_of(events);
+    let text = (!text.is_empty() && has_block(value, &SERVER_CALLS))
+        .then_some(("text", NormalizedEventKind::AssistantCompleted { text }));
     let error = events.iter().find_map(|event| match event {
         AgentEvent::AssistantError {
             error,
@@ -862,6 +909,7 @@ fn followup_events(
     out.extend(
         thinking
             .into_iter()
+            .chain(text)
             .chain(error)
             .map(|(suffix, kind)| NormalizedEvent {
                 event_key: format!("{key}:{suffix}"),
@@ -1309,6 +1357,41 @@ mod tests {
         assert!(matches!(
             kinds(failed).as_slice(),
             [NormalizedEventKind::ToolResult { is_error: true, .. }]
+        ));
+    }
+
+    #[test]
+    fn a_reply_sharing_its_line_with_a_server_call_is_kept() {
+        let line = r#"{"type":"assistant","uuid":"u1","message":{"content":[{"type":"text","text":"a"},{"type":"mcp_tool_use","id":"m1","name":"search","server_name":"docs","input":{}},{"type":"mcp_tool_result","tool_use_id":"m1","content":"found"},{"type":"text","text":"b"}]}}"#;
+        for (line, name) in [
+            (line.to_string(), "mcp__docs__search"),
+            (
+                line.replace("mcp_tool", "server_tool")
+                    .replace(r#""server_name":"docs","#, ""),
+                "search",
+            ),
+        ] {
+            let events = parse_claude_stream_events(&line, 1, None).unwrap();
+            assert_eq!(events.len(), 3);
+            assert!(matches!(
+                &events[0].kind,
+                NormalizedEventKind::ToolCallStarted { tool_name, .. } if tool_name == name
+            ));
+            assert!(matches!(
+                &events[1].kind,
+                NormalizedEventKind::ToolResult { call_id, .. } if call_id == "m1"
+            ));
+            assert_eq!(
+                events[2].kind,
+                NormalizedEventKind::AssistantCompleted { text: "ab".into() }
+            );
+            assert_eq!(events[2].event_key, "claude:uuid:u1:text");
+        }
+        let start = r#"{"type":"stream_event","uuid":"u2","event":{"type":"content_block_start","index":1,"content_block":{"type":"mcp_tool_use","id":"m1","name":"search","server_name":"docs"}}}"#;
+        assert!(matches!(
+            parse_claude_stream_line(start, 0).unwrap().unwrap().kind,
+            NormalizedEventKind::ToolArgumentsDelta { tool_name: Some(name), .. }
+                if name == "mcp__docs__search"
         ));
     }
 
