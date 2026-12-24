@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use rightkit_content_proof::numbers::styled_as;
 use rightkit_db::rusqlite::{params, Connection};
 use rightkit_review::{
     disposition, ApprovedProof, Attempt, ClaimAnnotation, Disposition, Finding, RuleSet,
@@ -99,19 +100,73 @@ pub fn check<H: GateHost + ?Sized>(
     }
 }
 
-/// Characters that can hide a banned phrase or split a number without showing: soft hyphen, zero-width and
-/// directional marks, word joiners, the byte-order mark, and control characters other than line breaks
-/// and tabs.
-fn hidden(c: char) -> bool {
+/// Characters that can hide a banned phrase or split a number without showing: the default-ignorable code
+/// points (soft hyphen, joiners, directional marks, variation selectors, fillers, tags), interlinear
+/// annotation marks and control characters other than line breaks and tabs. U+FE0F passes only directly
+/// after an emoji.
+fn hidden(previous: Option<char>, c: char) -> bool {
+    if c == '\u{FE0F}' {
+        return !previous.is_some_and(emoji);
+    }
     matches!(
         c,
         '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
             | '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{2069}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
             | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFFB}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E0FFF}'
     ) || (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+}
+
+/// A symbol that U+FE0F may follow to show it as an emoji. No letter or digit of a word is one.
+fn emoji(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00A9}'
+            | '\u{00AE}'
+            | '\u{203C}'
+            | '\u{2049}'
+            | '\u{2122}'
+            | '\u{2139}'
+            | '\u{2194}'..='\u{21AA}'
+            | '\u{231A}'..='\u{23FF}'
+            | '\u{24C2}'
+            | '\u{25AA}'..='\u{25FE}'
+            | '\u{2600}'..='\u{27BF}'
+            | '\u{2934}'..='\u{2935}'
+            | '\u{2B05}'..='\u{2B55}'
+            | '\u{3030}'
+            | '\u{303D}'
+            | '\u{3297}'
+            | '\u{3299}'
+            | '\u{1F000}'..='\u{1FAFF}'
+    )
+}
+
+/// The first styled letter or digit (bold, fullwidth and the rest), which the word rules would not read as
+/// the plain one. U+2139 shown as an emoji is not one.
+fn styled(text: &str) -> Option<(usize, char)> {
+    let mut chars = text.chars().enumerate().peekable();
+    while let Some((offset, c)) = chars.next() {
+        let information_emoji =
+            c == '\u{2139}' && chars.peek().is_some_and(|&(_, next)| next == '\u{FE0F}');
+        if styled_as(c).is_some() && !information_emoji {
+            return Some((offset, c));
+        }
+    }
+    None
 }
 
 fn check_text(request: &CheckRequest<'_>) -> Result<(), GateError> {
@@ -133,11 +188,26 @@ fn check_text(request: &CheckRequest<'_>) -> Result<(), GateError> {
             "a check takes at most {CLAIMS_MAX} claims"
         )));
     }
-    if let Some((offset, c)) = request.text.chars().enumerate().find(|(_, c)| hidden(*c)) {
+    let mut previous = None;
+    let unseen = request
+        .text
+        .chars()
+        .enumerate()
+        .find(|&(_, c)| hidden(previous.replace(c), c));
+    if let Some((offset, c)) = unseen {
         return Err(GateError::new(
             "text_invalid",
             format!(
                 "the text holds the hidden character U+{:04X} at offset {offset}; remove it before checking",
+                u32::from(c)
+            ),
+        ));
+    }
+    if let Some((offset, c)) = styled(request.text) {
+        return Err(GateError::new(
+            "text_invalid",
+            format!(
+                "the text holds the styled letter or digit U+{:04X} at offset {offset}; write it as a plain character",
                 u32::from(c)
             ),
         ));
@@ -358,4 +428,71 @@ fn store_record(
     )
     .map_err(GateError::db)?;
     Ok(seq)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refusal(text: &str) -> Option<&'static str> {
+        let scope = Scope {
+            venture: "v".to_string(),
+            channel: "c".to_string(),
+            account: "a".to_string(),
+        };
+        let request = CheckRequest {
+            scope: &scope,
+            subject_id: "s",
+            text,
+            claims: &[],
+            policy_revision: None,
+        };
+        check_text(&request).err().map(|e| e.code)
+    }
+
+    #[test]
+    fn hidden_characters_are_refused() {
+        for c in [
+            '\u{00AD}',
+            '\u{034F}',
+            '\u{061C}',
+            '\u{180E}',
+            '\u{200B}',
+            '\u{206A}',
+            '\u{206F}',
+            '\u{FE00}',
+            '\u{FE0F}',
+            '\u{E0001}',
+            '\u{E007F}',
+        ] {
+            let code = u32::from(c);
+            assert_eq!(
+                refusal(&format!("del{c}ve")),
+                Some("text_invalid"),
+                "{code:X}"
+            );
+            assert_eq!(refusal(&format!("5{c}M")), Some("text_invalid"), "{code:X}");
+        }
+    }
+
+    #[test]
+    fn an_emoji_may_carry_its_presentation_selector() {
+        assert_eq!(refusal("love it \u{2764}\u{FE0F}"), None);
+        assert_eq!(refusal("\u{2139}\u{FE0F} more"), None);
+        assert_eq!(refusal("\u{2764}\u{FE0F}\u{FE0F}"), Some("text_invalid"));
+    }
+
+    #[test]
+    fn styled_letters_and_digits_are_refused() {
+        for text in [
+            "\u{1D41D}elve",
+            "\u{FF44}elve",
+            "\u{24D3}elve",
+            "\u{FF15} wins",
+            "\u{1D7D3} wins",
+        ] {
+            assert_eq!(refusal(text), Some("text_invalid"), "{text}");
+        }
+        assert_eq!(refusal("plain text, 5 wins"), None);
+    }
 }

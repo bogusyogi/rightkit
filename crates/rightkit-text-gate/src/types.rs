@@ -20,6 +20,9 @@ pub struct GateNames {
     pub citation_rule: &'static str,
     /// Rule id of the unannotated number rule. Not in the `det.` namespace.
     pub number_rule: &'static str,
+    /// The claim units that mean a percentage, compared exactly. A percentage in a text is covered only by a
+    /// claim with one of these units, and such a claim covers only a percentage.
+    pub percent_units: &'static [&'static str],
     /// The host's command that stores a policy, named in the `policy_missing` message.
     pub put_policy_command: &'static str,
 }

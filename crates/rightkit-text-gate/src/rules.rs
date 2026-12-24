@@ -122,7 +122,7 @@ pub(crate) fn registry(names: &GateNames) -> Result<RuleRegistry, GateError> {
         .map_err(GateError::invalid)?;
     registry
         .register(names.number_rule, move |s: &Subject, p: &Value| {
-            unannotated_number(names.number_rule, s, p)
+            unannotated_number(&names, s, p)
         })
         .map_err(GateError::invalid)?;
     Ok(registry)
@@ -186,7 +186,8 @@ fn malformed(rule: &str) -> Verdict {
 
 /// Fails for every number `rightkit_content_proof::claims::number_problems` reports.
 /// `params.claims[i]` is `{ literal, start, end }` for the text's claim `i`.
-fn unannotated_number(rule: &str, subject: &Subject, params: &Value) -> Verdict {
+fn unannotated_number(names: &GateNames, subject: &Subject, params: &Value) -> Verdict {
+    let rule = names.number_rule;
     let Some(text) = subject.artifact.text.as_ref() else {
         return no_text();
     };
@@ -215,6 +216,7 @@ fn unannotated_number(rule: &str, subject: &Subject, params: &Value) -> Verdict 
                 value: &claim.value,
                 start: index("start"),
                 end: index("end"),
+                percent: names.percent_units.contains(&claim.unit.as_str()),
             }
         })
         .collect();
@@ -315,4 +317,33 @@ fn claim_citation(names: &GateNames, subject: &Subject, params: &Value) -> Verdi
         }
     }
     verdict_of(problems)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NAMES: GateNames = GateNames {
+        rule_set_prefix: "t",
+        citation_rule: "t.citation",
+        number_rule: "t.number",
+        percent_units: &["percent"],
+        put_policy_command: "put",
+    };
+
+    #[test]
+    fn a_percent_sign_is_compared_with_the_claim_unit() {
+        let params = serde_json::json!({ "claims": [{ "literal": "96%" }] });
+        for (unit, passes) in [("percent", true), ("users", false)] {
+            let claim = ClaimAnnotation {
+                value: "96".to_string(),
+                unit: unit.to_string(),
+                subject: "s".to_string(),
+                date: "2026-01-01".to_string(),
+            };
+            let subject = text_subject("a", "up 96%", vec![claim]);
+            let verdict = unannotated_number(&NAMES, &subject, &params);
+            assert_eq!(matches!(verdict, Verdict::Verified), passes, "{unit}");
+        }
+    }
 }
