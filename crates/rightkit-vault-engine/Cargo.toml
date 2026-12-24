@@ -38,7 +38,7 @@ rightkit-vault-connectors = { version = "0.2.0", path = "../rightkit-vault-conne
 rightkit-vault-native-host = { version = "0.1.6", path = "../rightkit-vault-native-host", features = ["commands"], optional = true }
 rightkit-vault-sync = { version = "0.1.7", path = "../rightkit-vault-sync", features = ["driver"], optional = true }
 rightkit-vault-workload = { version = "0.1.1", path = "../rightkit-vault-workload", features = ["owner"], optional = true }
-rightkit-password-vault = { version = "0.3.3", path = "../rightkit-password-vault", features = ["engine", "broker"] }
+rightkit-password-vault = { version = "0.3.5", path = "../rightkit-password-vault", features = ["engine", "broker"] }
 rightkit-vault-import = { version = "0.2.1", path = "../rightkit-vault-import" }
 rightkit-vault-health = { version = "0.2.0", path = "../rightkit-vault-health", features = ["pwned-http"] }
 rightkit-passkeys = { version = "0.2.1", path = "../rightkit-passkeys" }

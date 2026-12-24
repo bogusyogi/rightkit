@@ -301,11 +301,15 @@ impl SessionEngine {
         }
         turn_results.insert(call.id.clone(), result.clone());
         self.observe_tool_result_provenance(&call.name);
-        self.publish_hook(rightkit_hooks::agent_hooks::HookEvent::PostToolUse {
-            session_id: self.session_id.clone(),
-            tool: call.name.clone(),
-            is_error: result.is_error,
-        });
+        if super::publish_post_tool_use(
+            &self.hook_bus,
+            &self.interrupt_rx,
+            &self.session_id,
+            &call.name,
+            result.is_error,
+        ) {
+            self.stopped_hooks.insert("PostToolUse");
+        }
         self.record_tool_runtime_span(
             MiddlewarePhase::PostToolCall,
             if result.is_error {

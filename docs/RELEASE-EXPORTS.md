@@ -16,12 +16,14 @@ Plan item 2.10 (gaps C4-16, C4-17). `@rightkit/release` had no `exports` map, so
 |---|---|---|
 | `./bin/rightkit-gate.mjs` | bin | target of the `rightkit-gate` bin; hooks and docs name the installed path |
 | `./bin/rightkit-linux-setup.mjs` | bin | target of the `rightkit-linux-setup` bin; provisions a Linux host (Node, pnpm, Rust, pnpm store) for the gate |
+| `./build-stamp.mjs` | sdk | README (Build stamp): run as a program to write the `build-stamp.json` a payload ships |
 | `./cargo-contract.mjs` | app-import | imported by heardright |
 | `./cargo-target.mjs` | app-import | imported by coderight, cutright, heardright, postright, pulse, scraperight, viewright |
 | `./clear-staged-dir.mjs` | sdk | README (Clearing a staged folder): run as a program, as the first `command` sidecar of an app's list |
 | `./cli/right-release.mjs` | bin | target of the `right-release` bin; `@rightkit/legal` resolves it with `createRequire().resolve`, scripts in four apps and Legion spawn it by path |
 | `./command-resolve.mjs` | sdk | README (Entry points): `resolveCommand`, `resolvePnpmCli` |
 | `./config-inspect.mjs` | sdk | README (Release config inspection): strict read-only M24 config inspection |
+| `./development-signing.mjs` | app-import | imported by heardright |
 | `./direct-bootstrap.mjs` | app-import | imported by coderight, legion |
 | `./disk-policy.mjs` | app-import | imported by pulse |
 | `./dmg-build.mjs` | app-import | imported by cutright; README documents `buildDmg` as the SDK form of `right-release dmg build` |
@@ -30,6 +32,7 @@ Plan item 2.10 (gaps C4-16, C4-17). `@rightkit/release` had no `exports` map, so
 | `./engine-sandbox.mjs` | app-import | imported by scraperight |
 | `./forbidden-literals.mjs` | sdk | README (Forbidden literal scan): `runForbiddenLiteralScan` and `scanForbiddenLiterals` are the SDK; no app imports it |
 | `./github-release.mjs` | app-import | imported by legion |
+| `./install-facts.mjs` | sdk | README (Install facts): run as a program to take the `install-channels` facts from the built installers |
 | `./installer-art.mjs` | app-import | imported by heardright |
 | `./legal-contract.mjs` | app-import | imported by coderight, heardright, mailright, viewright |
 | `./linux-guest.mjs` | sdk | README (Linux guest scripts): run as a program to write a Linux archive's install and uninstall scripts |
@@ -101,6 +104,7 @@ GenRight and SellRight import nothing from the package by subpath (GenRight ment
 | `cargo-target.mjs` | scraperight | `right-release.config.mjs:4` | static import |
 | `cargo-target.mjs` | viewright | `scripts/lib/target-root.mjs:5` | static import |
 | `cli/right-release.mjs` | rightkit/packages/legal | `packages/legal/bin/rust-licenses.mjs:13` | string literal |
+| `development-signing.mjs` | heardright | `tauri-app-next/scripts/sign-cloudkit-dev-helper.mjs:1` | static import |
 | `direct-bootstrap.mjs` | coderight | `apps/coderight-tauri/scripts/finalize-headless-release.mjs:6` | static import |
 | `direct-bootstrap.mjs` | coderight | `apps/coderight-tauri/scripts/package-windows-headless.mjs:5` | static import |
 | `direct-bootstrap.mjs` | legion | `engine/xtask/src/package_windows_release/finalize.rs:254` | module name handed to node |
@@ -127,7 +131,6 @@ GenRight and SellRight import nothing from the package by subpath (GenRight ment
 | `macos-signing-identity.mjs` | cutright | `apps/cutright/scripts/sign-macos-bundle.mjs:11` | static import |
 | `macos-signing-session.mjs` | heardright | `tauri-app-next/scripts/assemble-macos-ax-qa.mjs:6` | static import |
 | `macos-signing-session.mjs` | heardright | `tauri-app-next/scripts/preflight-macos-release.mjs:7` | static import |
-| `macos-signing-session.mjs` | heardright | `tauri-app-next/scripts/sign-cloudkit-dev-helper.mjs:6` | static import |
 | `managed-cargo.mjs` | ember | `scripts/desktop/build-native.mjs:4` | static import |
 | `managed-cargo.mjs` | ember | `scripts/desktop/candidate-qualification.mjs:4` | static import |
 | `managed-cargo.mjs` | ember | `scripts/desktop/gate.mjs:4` | static import |

@@ -611,8 +611,23 @@ impl SessionEngine {
                     "denied by user"
                 };
                 let mut rx = rx;
+                let interrupt_rx = self.interrupt_rx.clone();
+                let stopped = async move {
+                    match interrupt_rx {
+                        Some(rx) => crate::engine::engine_loop::wait_for_interrupt_signal(rx).await,
+                        None => std::future::pending().await,
+                    }
+                };
+                tokio::pin!(stopped);
                 let approved = loop {
                     tokio::select! {
+                        // A stopped turn runs nothing, even when an approval arrives with the stop.
+                        biased;
+                        () = &mut stopped => {
+                            denial_cause = APPROVAL_CANCELLED_SUMMARY;
+                            self.pending_approvals.lock().unwrap().remove(&call.id);
+                            break false;
+                        }
                         answer = &mut rx => match answer {
                             Ok(answer) => break answer,
                             Err(_) => {

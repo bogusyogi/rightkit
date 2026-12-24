@@ -20,6 +20,7 @@ import type {
   ExecutionBackendRegistry,
   ExecutionWorkspaceRecord,
 } from "../lib/types.js";
+import { EXECUTION_LIST_KEY, SANDBOX_TIER_KEY, backendActionKey } from "../lib/executionPending.js";
 import { messageOf, type SetCoreSandboxSettings, type SetStatus } from "../lib/utils.js";
 
 /** Execution-backend settings: backend registry, workspaces, doctor reports.
@@ -118,7 +119,7 @@ export const useExecutionStore = create<ExecutionStoreState>((set) => ({
 
   async loadBackends(config, workspaceRoot, setCoreSandboxSettings) {
     if (!config) return;
-    set({ actionPending: "list", error: null });
+    set({ actionPending: EXECUTION_LIST_KEY, error: null });
     try {
       const [registry, sandboxSettings] = await Promise.all([
         listExecutionBackends(config, workspaceRoot || undefined),
@@ -142,7 +143,7 @@ export const useExecutionStore = create<ExecutionStoreState>((set) => ({
     onSaved,
   ) {
     if (!config) return;
-    set({ actionPending: "sandbox-tier", error: null });
+    set({ actionPending: SANDBOX_TIER_KEY, error: null });
     try {
       const settings = await saveCoreSandboxSettings(config, tier, workspaceRoot || undefined);
       setCoreSandboxSettings(settings);
@@ -191,7 +192,7 @@ export const useExecutionStore = create<ExecutionStoreState>((set) => ({
 
   async doctorBackend(config, workspaceRoot, backendId, setStatus) {
     if (!config) return;
-    set({ actionPending: `doctor:${backendId}`, error: null });
+    set({ actionPending: backendActionKey("doctor", backendId), error: null });
     try {
       const report = await doctorExecutionBackend(config, backendId, workspaceRoot || undefined);
       set((state) => ({ doctorReports: { ...state.doctorReports, [backendId]: report } }));
@@ -205,7 +206,7 @@ export const useExecutionStore = create<ExecutionStoreState>((set) => ({
 
   async setDefaultBackend(config, workspaceRoot, backendId, setStatus) {
     if (!config) return;
-    set({ actionPending: `default:${backendId}`, error: null });
+    set({ actionPending: backendActionKey("default", backendId), error: null });
     try {
       const registry = await setDefaultExecutionBackend(
         config,
@@ -223,7 +224,7 @@ export const useExecutionStore = create<ExecutionStoreState>((set) => ({
 
   async setBackendEnabled(config, workspaceRoot, backendId, enabled, setStatus) {
     if (!config) return;
-    set({ actionPending: `enabled:${backendId}`, error: null });
+    set({ actionPending: backendActionKey("enabled", backendId), error: null });
     try {
       const registry = await updateExecutionBackend(
         config,
@@ -242,7 +243,7 @@ export const useExecutionStore = create<ExecutionStoreState>((set) => ({
 
   async saveResourceLimits(config, workspaceRoot, backendId, limits, setStatus) {
     if (!config) return;
-    set({ actionPending: `limits:${backendId}`, error: null });
+    set({ actionPending: backendActionKey("limits", backendId), error: null });
     try {
       const registry = await updateExecutionBackend(
         config,
@@ -261,7 +262,7 @@ export const useExecutionStore = create<ExecutionStoreState>((set) => ({
 
   async saveNetworkProfile(config, workspaceRoot, backendId, networkProfile, setStatus) {
     if (!config) return;
-    set({ actionPending: `network:${backendId}`, error: null });
+    set({ actionPending: backendActionKey("network", backendId), error: null });
     try {
       const registry = await updateExecutionBackend(
         config,

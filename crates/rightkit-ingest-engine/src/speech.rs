@@ -17,9 +17,9 @@ use std::time::Duration;
 
 use rightkit_ingest_protocol::host::host;
 use rightkit_speech_client::{
-    batch_stall_timeout, default_suite_root, preflight_file, read_live_record,
-    transcribe_via_service_with, CancelToken, ClientError, FileTranscriptResult, HostRole,
-    Progress, QueueReason, StageInput, TimedWord, TranscribeOptions,
+    batch_stall_timeout, default_suite_root, preflight_file, transcribe_via_service_with,
+    CancelToken, ClientError, FileTranscriptResult, HostRole, Progress, QueueReason, StageInput,
+    TimedWord, TranscribeOptions,
 };
 use rightkit_transcript::{group_words, to_srt, to_timing_json, to_vtt, GroupRules, Newline};
 
@@ -58,13 +58,6 @@ pub(crate) fn set_host_role(role: HostRole) {
 
 fn host_role() -> HostRole {
     HOST_ROLE.get().copied().unwrap_or(HostRole::Neutral)
-}
-
-/// True when a speech service is live under the machine's suite root right now.
-pub fn service_running() -> bool {
-    default_suite_root()
-        .ok()
-        .is_some_and(|root| read_live_record(&root).is_some())
 }
 
 /// Transcribe a 16 kHz mono WAV through HeardRight under the machine's suite root.

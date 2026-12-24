@@ -44,6 +44,10 @@
       "types": "./dist/components/diffUtils.d.ts",
       "import": "./dist/components/diffUtils.js"
     },
+    "./components/transcriptRules": {
+      "types": "./dist/components/transcriptRules.d.ts",
+      "import": "./dist/components/transcriptRules.js"
+    },
     "./contexts/DaemonContext": {
       "types": "./dist/contexts/DaemonContext.d.ts",
       "import": "./dist/contexts/DaemonContext.js"

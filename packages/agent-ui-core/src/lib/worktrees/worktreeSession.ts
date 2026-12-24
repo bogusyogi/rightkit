@@ -26,3 +26,13 @@ export function worktreeEmptyState(status: string): "failed" | "empty" | "loadin
 export function worktreeName(worktree: { branch?: string | null; label: string }): string {
   return worktree.branch || worktree.label;
 }
+
+/** Opens the worktree's session, or starts one in its folder when it has none. */
+export function openWorktree(
+  session: { id: string } | undefined,
+  worktreePath: string,
+  host: { openSession: (id: string) => void; newSessionIn: (path: string) => void },
+): void {
+  if (session) host.openSession(session.id);
+  else host.newSessionIn(worktreePath);
+}

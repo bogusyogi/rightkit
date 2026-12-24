@@ -116,10 +116,10 @@ let package = Package(
             resources: [.process("Contracts")],
         ),
         // StoreKit 2 purchases, entitlement ledger, and the bridge into RightKitLicense access.
-        .target(name: "RightKitPurchases", dependencies: ["RightKitLicense"]),
+        .target(name: "RightKitPurchases", dependencies: ["RightKitAppleCredentials", "RightKitLicense"]),
         .testTarget(
             name: "RightKitPurchasesTests",
-            dependencies: ["RightKitPurchases", "RightKitLicense"],
+            dependencies: ["RightKitPurchases", "RightKitLicense", "RightKitAppleCredentials"],
             resources: [.copy("StoreKit/RightKitPurchasesTests.storekit")],
         ),
         // Generic CloudKit record sync plus the transcript history adapter; Foundation/CloudKit/Network only.
@@ -138,7 +138,7 @@ let package = Package(
         .testTarget(name: "RightKitImportQueueTests", dependencies: ["RightKitImportQueue", "RightKitStore"]),
         // Setup flow of an onboarding screen: step restore, microphone check, model actions.
         .target(name: "RightKitOnboarding", dependencies: ["RightKitAudio", "RightKitSpeech", "RightKitStore"]),
-        .testTarget(name: "RightKitOnboardingTests", dependencies: ["RightKitOnboarding", "RightKitSpeech"]),
+        .testTarget(name: "RightKitOnboardingTests", dependencies: ["RightKitOnboarding", "RightKitSpeech", "RightKitStore"]),
         .target(name: "RightKitLiveActivity"),
         .testTarget(name: "RightKitLiveActivityTests", dependencies: ["RightKitLiveActivity"]),
         .target(name: "RightKitWatchBridge"),
@@ -205,7 +205,7 @@ let package = Package(
         .testTarget(name: "RightKitHotkeysTests", dependencies: ["RightKitHotkeys"]),
         // Window placement commands, geometry and the zoom-button maximizer (macOS; the geometry is portable).
         .target(name: "RightKitWindowControl", dependencies: ["RightKitAccessibility", "RightKitEngineClient", "RightKitHotkeys", "RightKitOverlay", "RightKitSystem"], swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "RightKitWindowControlTests", dependencies: ["RightKitWindowControl"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitWindowControlTests", dependencies: ["RightKitWindowControl", "RightKitHotkeys"], swiftSettings: [.swiftLanguageMode(.v5)]),
         // Typed-keyword text expansion through an event tap (macOS only; empty elsewhere).
         .target(name: "RightKitTextExpansion", dependencies: ["RightKitAccessibility", "RightKitHotkeys"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitTextExpansionTests", dependencies: ["RightKitTextExpansion"], swiftSettings: [.swiftLanguageMode(.v5)]),
@@ -247,8 +247,8 @@ let package = Package(
         // Swift 5 mode: the monitors hand transcript readers and store caches to their own read queues.
         .target(name: "RightKitAgentSessions", dependencies: ["RightKitSystem", "RightKitWatch", "RightKitDB"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitAgentSessionsTests", dependencies: ["RightKitAgentSessions"], swiftSettings: [.swiftLanguageMode(.v5)]),
-        .target(name: "RightKitLauncher", dependencies: ["RightKitAccessibility", "RightKitHotkeys", "RightKitOverlay", "RightKitPresentation", "RightKitSystem"]),
-        .testTarget(name: "RightKitLauncherTests", dependencies: ["RightKitLauncher", "RightKitSystem"]),
+        .target(name: "RightKitLauncher", dependencies: ["RightKitAccessibility", "RightKitEngineClient", "RightKitHotkeys", "RightKitOverlay", "RightKitPresentation", "RightKitSystem"]),
+        .testTarget(name: "RightKitLauncherTests", dependencies: ["RightKitLauncher", "RightKitEngineClient", "RightKitSystem"]),
         .testTarget(name: "RightKitSettingsModelTests", dependencies: ["RightKitSettingsModel"]),
         // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
         .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials", "RightKitLauncher", "RightKitPresentation"], swiftSettings: [.swiftLanguageMode(.v5)]),
@@ -285,8 +285,8 @@ let package = Package(
         .target(name: "RightKitGitHub", dependencies: ["RightKitCredentials", "RightKitOAuth"]),
         .testTarget(name: "RightKitGitHubTests", dependencies: ["RightKitGitHub"]),
         // On-device agent services over a host-supplied engine; the runtime client, session journal, deferred inbox, team fleet and git service.
-        .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitAppleCredentials", "RightKitCloudProviders", "RightKitCredentials", "RightKitDiagnostics", "RightKitFS", "RightKitGitHub", "RightKitIntents", "RightKitLLM", "RightKitStore", "RightKitTranscriptContent"]),
-        .testTarget(name: "RightKitAgentMobileTests", dependencies: ["RightKitAgentClient", "RightKitAgentMobile", "RightKitFS", "RightKitGitHub"]),
+        .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitAppleCredentials", "RightKitCloudProviders", "RightKitCredentials", "RightKitDiagnostics", "RightKitFS", "RightKitGitHub", "RightKitIntents", "RightKitLLM", "RightKitLiveActivity", "RightKitNotifications", "RightKitStore", "RightKitTranscriptContent", .target(name: "RightKitSpeech", condition: .when(platforms: [.iOS]))]),
+        .testTarget(name: "RightKitAgentMobileTests", dependencies: ["RightKitAgentClient", "RightKitAgentMobile", "RightKitCloudProviders", "RightKitCredentials", "RightKitDiagnostics", "RightKitFS", "RightKitGitHub", "RightKitLLM", "RightKitNotifications", "RightKitStore", .target(name: "RightKitSpeech", condition: .when(platforms: [.iOS]))]),
         // Client halves of rightkit-daemon: cross-process wake and Darwin notify observer (rightkit#404), SSE parser
         // and Last-Event-ID replay stream (rightkit#1120). Foundation/Darwin only.
         .target(name: "CRightKitDarwinNotify"),

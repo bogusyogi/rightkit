@@ -732,6 +732,37 @@ async fn within_budget<F: std::future::Future>(budget: Duration, work: F) -> Opt
     tokio::time::timeout(budget, work).await.ok()
 }
 
+/// Define, in the calling module, the `start_daemon` and `restart_daemon` commands over the app's
+/// [`DaemonHost`] `host` (feature `logs`). Every start records a `daemon_start` event with its
+/// outcome, filtered to the app's `log_fields`.
+#[macro_export]
+macro_rules! daemon_commands {
+    (host: $host:expr, log_fields: $log_fields:expr $(,)?) => {
+        #[::tauri::command]
+        pub async fn start_daemon(
+            app: ::tauri::AppHandle,
+        ) -> ::std::result::Result<$crate::daemon_host::DaemonConnection, ::std::string::String> {
+            let result = $host.start(&app).await;
+            $crate::logs_commands::record_outcome(
+                &app,
+                "daemon_start",
+                result.is_ok(),
+                "ready",
+                "start_failed",
+                $log_fields,
+            );
+            result
+        }
+
+        #[::tauri::command]
+        pub async fn restart_daemon(
+            app: ::tauri::AppHandle,
+        ) -> ::std::result::Result<$crate::daemon_host::DaemonConnection, ::std::string::String> {
+            $host.restart(app, start_daemon).await
+        }
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -747,5 +778,20 @@ mod tests {
         });
         assert!(host.claim_exit_cleanup());
         assert!(!host.claim_exit_cleanup());
+    }
+    #[test]
+    fn a_connection_asked_for_before_the_daemon_is_up_is_refused_with_the_reason_given() {
+        let host = DaemonHost::new(DaemonHostSpec {
+            daemon: || AppDaemon::new(None, 1, "test"),
+            command: |_| Err("not started".to_string()),
+            connected: |_, _| {},
+            presence_kind: "app",
+            presence_label: "test",
+        });
+        assert_eq!(
+            host.require_connection("the daemon is not running")
+                .map(|info| info.url),
+            Err("the daemon is not running".to_string())
+        );
     }
 }

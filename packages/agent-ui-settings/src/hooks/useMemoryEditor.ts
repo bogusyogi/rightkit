@@ -96,5 +96,13 @@ export function useMemoryEditor(
 
   const canSave = memory.dirty && !memory.workspaceMismatch && !saving;
 
-  return { confirmLeave, setConfirmLeave, saveState, saving, canSave, save };
+  const askReRead = () => setConfirmLeave(true);
+  const keepDraft = () => setConfirmLeave(false);
+  /** Discards the local draft and reads the file again, once the person has said so. */
+  const confirmReRead = () => {
+    setConfirmLeave(false);
+    void memory.reRead();
+  };
+
+  return { confirmLeave, askReRead, keepDraft, confirmReRead, saveState, saving, canSave, save };
 }

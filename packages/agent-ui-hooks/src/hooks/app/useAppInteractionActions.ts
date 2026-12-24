@@ -94,7 +94,8 @@ interface UseAppInteractionActionsParams {
     activeSkillsOverride?: string[],
     driverKindOverride?: DriverKind,
   ) => Promise<string | null>;
-  newSessionDriverKind: DriverKind;
+  /** Unset until the person picks a driver; the engine's own loop is used then. */
+  newSessionDriverKind?: DriverKind | null;
   readySessionId: string | null;
 }
 
@@ -129,9 +130,10 @@ export function useAppInteractionActions({
   isEditableUserMessage,
   driverSend,
   newSession,
-  newSessionDriverKind,
+  newSessionDriverKind: chosenDriverKind,
   readySessionId,
 }: UseAppInteractionActionsParams) {
+  const newSessionDriverKind = chosenDriverKind ?? "native";
   const creatingSessionRef = useRef(false);
   const [firstPrompt, setFirstPrompt] = useState<(Prompt & { sessionId: string }) | null>(null);
 

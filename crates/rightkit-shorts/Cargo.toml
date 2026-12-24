@@ -16,7 +16,7 @@ path = "src/lib.rs"
 [features]
 default = []
 # Engine command handlers (`cmd`): `shorts.propose`, `shorts.accept`, `moments.ocr_index` and `moments.search`. Adds OCR, text search, ffmpeg, render QA and the engine host.
-engine-commands = ["dep:rightkit-engine-host", "dep:chrono", "dep:rightkit-ocr", "dep:rightkit-search", "rightkit-video-project/engine-commands", "dep:rightkit-ffmpeg", "dep:rightkit-fs", "dep:rightkit-review", "rightkit-review/render-qa", "rightkit-autoedit/engine-commands"]
+engine-commands = ["dep:rightkit-engine-host", "dep:chrono", "dep:rightkit-ocr", "dep:rightkit-search", "rightkit-video-project/engine-commands", "dep:rightkit-ffmpeg", "dep:rightkit-fs", "dep:rightkit-review", "rightkit-review/engine-commands", "rightkit-autoedit/engine-commands"]
 
 [dependencies]
 chrono = { version = "0.4", features = ["serde", "clock"], optional = true }
@@ -38,6 +38,7 @@ rightkit-llm = { version = "0.9.0", path = "../rightkit-llm" }
 rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials" }
 
 [dev-dependencies]
+rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
 tempfile = "3"
 
 # rightkit-typeset's citationberg 0.7.0 pins quick-xml 0.38.4 (RUSTSEC-2026-0194, RUSTSEC-2026-0195); a [patch] does not reach

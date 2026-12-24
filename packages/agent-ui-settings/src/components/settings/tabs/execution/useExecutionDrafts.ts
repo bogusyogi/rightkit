@@ -27,13 +27,19 @@ export function executionBackendActions(backend: {
   };
 }
 
-export function resourceLimitsFormState(backend: ExecutionBackendConfig, draft: ResourceLimitsDraft) {
+export function resourceLimitsFormState(
+  backend: ExecutionBackendConfig,
+  draft: ResourceLimitsDraft,
+  pending = false,
+) {
   const baseline = resourceLimitsDraft(backend);
   const dirty =
     draft.cpu !== baseline.cpu ||
     draft.memoryMb !== baseline.memoryMb ||
     draft.diskMb !== baseline.diskMb;
-  return { dirty, valid: resourceDraftValid(draft) };
+  const valid = resourceDraftValid(draft);
+  /** Only a changed, valid draft is saved, one save at a time. */
+  return { dirty, valid, canSave: dirty && valid && !pending };
 }
 
 export function useCoreSandboxTierDraft(settings: CoreSandboxSettings | null) {

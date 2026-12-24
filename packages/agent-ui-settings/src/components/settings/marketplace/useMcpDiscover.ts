@@ -3,7 +3,7 @@ import type {
   ConfiguredMcpServerProjection,
   McpRegistryServer,
 } from "@rightkit/agent-ui-core/lib/daemon/marketplaces";
-import { type McpInstallAgent, type McpInstallScope, type McpInstallSelection, isInstalled } from "./mcpDiscover.js";
+import { type McpInstallAgent, type McpInstallScope, type McpInstallSelection, mcpRowState } from "./mcpDiscover.js";
 
 export interface McpDiscoverInput {
   projectCwd: string;
@@ -14,6 +14,7 @@ export interface McpDiscoverInput {
   installedServers: ConfiguredMcpServerProjection[];
   installAgent: McpInstallAgent;
   installScope: McpInstallScope;
+  operationLoading?: string | null;
   onSelect: (server: McpRegistryServer) => void;
   onInstall: (server: McpRegistryServer, selection: McpInstallSelection) => void | Promise<void>;
 }
@@ -27,6 +28,7 @@ export function useMcpDiscover({
   installedServers,
   installAgent,
   installScope,
+  operationLoading = null,
   onSelect,
   onInstall,
 }: McpDiscoverInput) {
@@ -34,9 +36,9 @@ export function useMcpDiscover({
   const [headers, setHeaders] = useState<Record<string, string>>({});
   const searchActive = query.trim().length >= 2;
   const displayResults = searchActive ? results : popularResults;
-  const isServerInstalled = (server: McpRegistryServer) =>
-    isInstalled(server, installedServers, installAgent);
-  const selectedInstalled = selectedServer ? isServerInstalled(selectedServer) : false;
+  const rowState = (server: McpRegistryServer) =>
+    mcpRowState(server, installedServers, installAgent, operationLoading);
+  const selectedState = selectedServer ? rowState(selectedServer) : null;
   const canUseProjectScope = Boolean(projectCwd) && installAgent !== "codex";
   const isScopeDisabled = (scope: McpInstallScope) =>
     (scope !== "user" && !canUseProjectScope) || (scope === "local" && installAgent === "codex");
@@ -78,8 +80,8 @@ export function useMcpDiscover({
       setHeaders((current) => ({ ...current, [name]: value })),
     searchActive,
     displayResults,
-    isServerInstalled,
-    selectedInstalled,
+    rowState,
+    selectedState,
     isScopeDisabled,
     selectedPackage,
     selectedRemote,

@@ -11,6 +11,12 @@ public enum RightKitDiskGauge {
         windows.filter { $0.id.hasPrefix("disk:") && !isImage($0.id) }
     }
 
+    /// The drives that have a used share to show.
+    public static func measuredDrives(in windows: [UsageLimitWindow],
+                                      isImage: (String) -> Bool) -> [UsageLimitWindow] {
+        drives(in: windows, isImage: isImage).filter { $0.usedFraction != nil }
+    }
+
     /// The text of the row that says what could be freed on a drive.
     public static func reclaimable(for rowID: String, in windows: [UsageLimitWindow]) -> String? {
         let reclaim = reclaimRowID(for: rowID)
@@ -19,6 +25,24 @@ public enum RightKitDiskGauge {
 }
 
 #if os(macOS)
+extension RightKitDiskGauge {
+    /// The gauge's reading while it is current. A missing or stale one says nothing about the drives.
+    public static func current(_ gaugeID: String, in snapshots: [UsageSnapshot]) -> UsageSnapshot? {
+        snapshots.first { $0.id == gaugeID && !$0.status.isStale }
+    }
+}
+
+extension UsageStore {
+    /// Someone is looking at the drives: what was cached about their capacities is dropped, then the gauge
+    /// is read again. Looking away does nothing.
+    @discardableResult
+    public func lookAtDrives(_ looking: Bool, gaugeID: String, forget: () -> Void) -> Task<Void, Never>? {
+        guard looking else { return nil }
+        forget()
+        return refresh(providerID: gaugeID)
+    }
+}
+
 /// One alert each time a drive of the gauge climbs a capacity level. A stale reading is not looked at.
 @MainActor
 public final class RightKitDiskGaugeWatcher {
@@ -54,7 +78,7 @@ public final class RightKitDiskGaugeWatcher {
     }
 
     public func observe(_ snapshots: [UsageSnapshot]) {
-        guard let disks = snapshots.first(where: { $0.id == gaugeID }), !disks.status.isStale else { return }
+        guard let disks = RightKitDiskGauge.current(gaugeID, in: snapshots) else { return }
         let drives = RightKitDiskGauge.drives(in: disks.windows, isImage: isImage)
         for raised in watch.observe(drives.map { (id: $0.id, usedFraction: $0.usedFraction) }) {
             guard let drive = drives.first(where: { $0.id == raised.id }) else { continue }

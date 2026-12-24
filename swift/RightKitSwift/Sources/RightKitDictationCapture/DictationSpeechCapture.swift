@@ -19,6 +19,12 @@ where Capture == WarmAudioCapture, Predecoded == DictationTranscription, EngineT
     func startLongFormJournal(sessionID: String, capture: WarmAudioCapture)
 }
 
+extension DictationSpeechCaptureHost where CommandKind: DictationSpokenCommandClassifying {
+    public func spokenKind(of command: DetectedKeywordCommand<CommandKind>) -> DictationSpokenCommandKind {
+        command.kind.spokenKind
+    }
+}
+
 extension DictationSpeechCaptureHost where Self: DictationCaptureOwner<CommandKind> {
     public var pendingSpokenCommand: DictationSpokenCommandKind? {
         pendingKeywordCommand.map { spokenKind(of: $0) }

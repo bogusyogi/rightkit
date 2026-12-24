@@ -130,6 +130,9 @@ public final class ProSessionCoordinator<Store: ProStorefront>: ProLicenseSource
         self.onBridgePublishFailure = onBridgePublishFailure
     }
 
+    /// There is a signed-in account and an App Store purchase to link to it.
+    public var canLinkPurchase: Bool { account.status.signedIn && storeKit.hasPro }
+
     public func load() {
         guard let token = loadToken() else {
             claims = nil
@@ -179,12 +182,14 @@ public final class ProSessionCoordinator<Store: ProStorefront>: ProLicenseSource
         await purchase { await $0.restore() }
     }
 
-    public func signInWithApple(_ credential: AppleIdentityCredential) async {
+    /// `credential` is nil when the authorization holds no Apple ID credential: an unusable credential, not an
+    /// answer from the server.
+    public func signInWithApple(_ credential: AppleIdentityCredential?) async {
         guard !isAccountBusy else { return }
         isAccountBusy = true
         defer { isAccountBusy = false }
         accountMessage = ""
-        guard let identityToken = credential.tokenString else {
+        guard let identityToken = credential?.tokenString else {
             accountMessage = copy.appleCredentialUnusable
             return
         }
@@ -287,11 +292,11 @@ public final class ProSessionCoordinator<Store: ProStorefront>: ProLicenseSource
         }
     }
 
-    private func verify(token: String) -> LicenseClaims? {
-        guard !RightSuiteAPI.licensePublicKeyBase64url.isEmpty else { return nil }
+    func verify(token: String) -> LicenseClaims? {
+        let deviceId = deviceId
+        guard !publicKeyBase64url.isEmpty, !deviceId.isEmpty else { return nil }
         do {
-            let verifier = try LicenseVerifier(publicKeyBase64url: RightSuiteAPI.licensePublicKeyBase64url)
-            let deviceId = names.deviceID()
+            let verifier = try LicenseVerifier(publicKeyBase64url: publicKeyBase64url)
             let now = Int(Date().timeIntervalSince1970)
             return try verifier.verify(token: token, app: appID, deviceId: deviceId, now: now)
         } catch {

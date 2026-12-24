@@ -28,6 +28,34 @@ pub enum SetupFinish {
     WindowCloseFailed,
 }
 
+#[cfg(feature = "logs")]
+impl SetupFinish {
+    /// The log level, event name and fields of this outcome, `setup` being the setup window.
+    #[must_use]
+    pub fn log_entry(
+        self,
+        setup: &'static str,
+    ) -> (
+        rightkit_logs::Level,
+        &'static str,
+        [(&'static str, &'static str); 1],
+    ) {
+        use rightkit_logs::Level;
+        match self {
+            Self::Completed => (
+                Level::Info,
+                "onboarding_outcome",
+                [("outcome", "completed")],
+            ),
+            Self::WindowCloseFailed => (
+                Level::Warn,
+                "onboarding_window_close_failed",
+                [("window", setup)],
+            ),
+        }
+    }
+}
+
 /// The app's flag document.
 #[derive(Debug, Clone, Copy)]
 pub struct SetupFlag {
@@ -196,5 +224,26 @@ mod tests {
         let (result, steps) = finish(&file.join("setup.json"));
         assert!(result.is_err());
         assert!(steps.is_empty());
+    }
+    #[cfg(feature = "logs")]
+    #[test]
+    fn each_setup_outcome_is_logged_under_its_own_event() {
+        use rightkit_logs::Level;
+        assert_eq!(
+            SetupFinish::Completed.log_entry("setup"),
+            (
+                Level::Info,
+                "onboarding_outcome",
+                [("outcome", "completed")]
+            )
+        );
+        assert_eq!(
+            SetupFinish::WindowCloseFailed.log_entry("setup"),
+            (
+                Level::Warn,
+                "onboarding_window_close_failed",
+                [("window", "setup")]
+            )
+        );
     }
 }

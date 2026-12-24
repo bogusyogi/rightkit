@@ -58,6 +58,14 @@ export const ofKind = (c: ModelCatalog, kind: CatalogKind) => c.models.filter((m
 
 export const providersOf = (c: ModelCatalog, kind: CatalogKind) => [...new Set(ofKind(c, kind).map((m) => m.provider))];
 
+/** A picked provider or model the catalog does not list; the host still offers it, so the pick is not lost. */
+export function unlistedChoices(choices: { providers: string[]; models: Pick<ModelRow, "model">[] }, provider: string, model: string): { provider: string | null; model: string | null } {
+  return {
+    provider: choices.providers.includes(provider) ? null : provider,
+    model: choices.models.some((row) => row.model === model) ? null : model,
+  };
+}
+
 export const findModel = (c: ModelCatalog | null, provider: string, model: string) =>
   c?.models.find((m) => m.provider === provider && m.model === model);
 
@@ -86,6 +94,25 @@ export function pickModel(c: ModelCatalog, kind: CatalogKind, want?: { provider:
   if (exact) return exact;
   const priced = rows.filter((m) => m.estUsd !== null).sort((a, b) => (a.estUsd ?? 0) - (b.estUsd ?? 0));
   return priced[0] ?? rows[0];
+}
+
+/** A catalog row's picker value. */
+export const modelKey = (m: Pick<ModelRow, "provider" | "model">) => `${m.provider}/${m.model}`;
+
+/** The longest generation `rightkit-video-gen` accepts: it refuses durations outside (0, 600] seconds. */
+export const MAX_DURATION_S = 600;
+/** The longest free shot a prompt may ask for: its estimate is a flat price per job, so a long shot would
+ *  be shown at the price of a short one. */
+export const PROMPT_MAX_DURATION_S = 30;
+
+export type DurationField = Extract<DurationControl, { type: "set" }> | { type: "number"; min: number; max: number; step: number };
+
+/** The input a duration control needs: the model's closed set, or a number field with its limits. A model
+ *  without limits takes up to `freeMaxS`, which every caller states. */
+export function durationField(control: DurationControl, freeMaxS: number): DurationField {
+  if (control.type === "set") return control;
+  if (control.type === "range") return { type: "number", min: control.min, max: control.max, step: 1 };
+  return { type: "number", min: 1, max: freeMaxS, step: 0.5 };
 }
 
 export type SpendLine = { label: string; estUsd: number | null };

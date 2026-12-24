@@ -18,6 +18,8 @@ export function progressViewModel(progress: ProgressState, failedMessage: string
     idle: !running && !showRecovered && jobs.length === 0 && !progress.render && !error && !progress.done && !progress.cancelled,
     stages: progress.stages.map((label, index) => ({ label, running: index === progress.stages.length - 1 && running })),
     renderFraction: renderFraction(progress),
+    /** How far into the output the render has got (not time spent); undefined before the first frame report. */
+    renderOutTimeMs: progress.render?.out_time_ms,
   };
 }
 

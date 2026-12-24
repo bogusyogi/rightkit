@@ -1,5 +1,10 @@
 # Changelog
 
+
+## Unreleased (RightPass port)
+
+- `legalgate.AcceptOwner` and `journeys.RefuseTimeout`. Moved from RightPass. Not compiled.
+- `owner.LaunchHidden`, `owner.RequireHealth` and `owner.InstalledEngine`; `rightctl.(*Session).RequireHealth`, `rightctl.SessionFolder` and `rightctl.AppPid`; `vaultscreen.RequireNoVault`; `installed.CommandLine`, `installed.EndedClean` and `installed.StartSidecar`; new package `testrun` (run lock, owner-data guard, proved run folder). Moved from RightPass. Not compiled.
 ## Unreleased
 
 - Add, moved from an app (written, not compiled): in `appdriver` `Shell` (react-shell pages, palette, themes, pointer and pictures) with `Screen`, `NavSelector` and `NavEntry`, `Switch`, `Door` and `ReadDoor`, `ReadHealth`, `RequireHealth`, `RequireRefused`, `WithCompanion` and `PairRows`; in `daemon` `ConnectDefault`, `Order` and `RefusedWith`; in `dictation` `RecordToSeal` and `ReadSeal`, `Cancellations`, `Listing` and `Dictation.Steps`; `rightctl.KilledRestore` and `RunEvidence`; `owner.MachineLock.Handover` and `FocusReport.Reason`; `liveapp.IsRecording` and `RequireRecording`; `journeys.RequireFolders`; `capturejourney.OptIn` and `ReportOnExit`; `pageaudit.ThemeSweep` and `SizeSweep`; `canonicaleval.Main`. `RecordToSeal`, `ReadDoor` and `ConnectDefault`, which reach the real app, skip as BLOCKED unless their opt-in variable is 1. `KilledRestore` fails when its change changed nothing, `Switch.Read` on a value that is no boolean, and the sweeps with no page, a missing picture or (`SizeSweep`) a clipped control or a page with no visible control that is not declared in `SizeSweep.NoControls` with a reason; a declared page that has one fails too, and a failing page does not stop the walk. `TrackHistory` refuses a history page with no tab. `RecordToSeal` itself fails a discarded or unconfirmed recording and refuses an app without a history tracker; `ReadDoor` refuses process 0, `ReadHealth` and `RequireHealth` an answer whose ok is not true.

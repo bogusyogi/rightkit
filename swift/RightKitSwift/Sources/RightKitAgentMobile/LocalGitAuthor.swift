@@ -23,3 +23,14 @@ extension LocalGitHistoryModel {
             && (message.isEmpty || LocalGitAuthor.isReady(name: authorName, email: authorEmail))
     }
 }
+
+extension LocalGitHistoryModel {
+    /// A stash records who made it, so it needs an author.
+    public func canStash(authorName: String, authorEmail: String) -> Bool {
+        !isBusy && LocalGitAuthor.isReady(name: authorName, email: authorEmail)
+    }
+
+    public var showsNoCommits: Bool { commits.isEmpty && !isBusy && error == nil }
+    public var showsNoStashes: Bool { stashes.isEmpty && !isBusy }
+    public var showsNoTags: Bool { tags.isEmpty && !isBusy }
+}

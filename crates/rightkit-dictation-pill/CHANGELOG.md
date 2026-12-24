@@ -2,6 +2,8 @@
 
 ## 0.4.0 (unpublished)
 
+- Tests for the gate order of `clip_flow::request_card` and for no scheduled reveal before the host has an app handle. Not run.
+- Additive, moved from an app (bogusyogi/rightkit#2960): `bars::bar_height`, `bars::centered` and `fullscreen_win::Probe::DICTATION_PILL`. Not compiled.
 - `capsule_hwnd` (Windows): the capsule's own window handle. Moved from a host app. Additive. Not compiled.
 - Moved from a host, not compiled: `installed::InstalledPill` (Windows), `clip_flow::{request_card, dismiss_panel}`. A reveal after the splash is now dropped by `session_policy` while the host has no app handle (`Facts::app_ready`), and `reveal_after_splash_overlay` keeps its single-flight flag in `SessionFlags`: **breaking**, its `pending` argument is gone.
 - Additive, moved from a host, not compiled: `controls::CardRoutes` (the hint and clip cards' region ids and action tags to their controls) and `hide_all_surfaces` (Windows).

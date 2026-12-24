@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Additive, moved from an app (bogusyogi/prana#774): `@rightkit/config/native-catalog` writes the rows of a native program's string table from an Xcode string catalog and the program's own strings, with the merge checks and a `check` mode. Not run.
 - `settings-manifest`: `ownerKeys: "remote-gateway"` checks a manifest against the remote tools' owner-only list, shipped as a generated file, so a host need not keep its own copy. Additive. Not run.
 - `@rightkit/config/settings-manifest`: `hubSwift` writes the manifest as a Swift `SettingsSpec` (defaults, choices, number ranges) for a settings screen; `hubSwiftFile` is exported.
 

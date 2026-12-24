@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { engineCall, errorCode, errorMessage } from "../../lib/engine.js";
 import { projectShow, type ProjectShow } from "../../lib/project.js";
 import { assetUrl } from "../../lib/asset.js";
+import { FINISHING_DEFAULTS } from "../../lib/presets.js";
 import { captionsPreview, DEFAULT_CAPTION_STYLE, framingApproval, modelsStatus, recipeCancel, recipeRun, recipeStatus, recipesApply, recipesSave, settingsGet, settingsSet, sourceList, thumbnails, type CaptionPreview, type RecipeStageEvent, type RecipeStatus, type SourceRow } from "../../lib/media.js";
 import type { EngineEvent } from "../../lib/progress.js";
 import { interpretAssetLibrary, type GeneratedAsset } from "../lib/genright.js";
@@ -130,22 +131,22 @@ export function useVideoRecipe({ dir, words, onFinished, refreshChangedProject }
         (projectSettings[key] as T | undefined | null) ?? stored ?? (appSettings[key] as T | undefined | null) ?? fallback;
       const next: VideoRecipe = {
         ...saved,
-        style: saved.style ?? (projectSettings.cut_preset as VideoRecipe["style"]) ?? "natural",
+        style: saved.style ?? (projectSettings.cut_preset as VideoRecipe["style"]) ?? FINISHING_DEFAULTS.cutStyle,
         formats: saved.formats?.length ? saved.formats : ["16:9"],
         captions: {
           ...captionFields,
-          on: finishing("burn_captions", captionEnabled, true),
+          on: finishing("burn_captions", captionEnabled, FINISHING_DEFAULTS.burnCaptions),
           style: finishing("caption_style", captionFields.style || undefined, DEFAULT_CAPTION_STYLE) || DEFAULT_CAPTION_STYLE,
         },
         finish: {
           ...saved.finish,
-          color: finishing("color_preset", saved.finish?.color, "neutral"),
-          audio: finishing("audio_preset", saved.finish?.audio, "talking-head"),
+          color: finishing("color_preset", saved.finish?.color, FINISHING_DEFAULTS.color),
+          audio: finishing("audio_preset", saved.finish?.audio, FINISHING_DEFAULTS.audio),
           music: saved.finish?.music ?? saved.music ?? null,
-          music_level: saved.finish?.music_level ?? saved.music_level ?? -24,
+          music_level: saved.finish?.music_level ?? saved.music_level ?? FINISHING_DEFAULTS.musicLevelDb,
           lut_path: finishing("lut_path", saved.finish?.lut_path, null),
-          lut_intensity: finishing("lut_intensity", saved.finish?.lut_intensity, 100),
-          match_shots: finishing("match_shots", saved.finish?.match_shots, true),
+          lut_intensity: finishing("lut_intensity", saved.finish?.lut_intensity, FINISHING_DEFAULTS.lutIntensity),
+          match_shots: finishing("match_shots", saved.finish?.match_shots, FINISHING_DEFAULTS.matchShots),
         },
         sources: saved.sources ?? list.sources.map((s) => s.id),
       };

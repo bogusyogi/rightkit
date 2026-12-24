@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { localAppDataPath, releaseChannelProblems, releaseIdentityProblems, releaseVersionProblems, requireAppReleaseVersion } from "./release-truth.mjs";
+import { cargoVersionProblems, localAppDataPath, releaseChannelProblems, releaseIdentityProblems, releaseVersionProblems, requireAppReleaseVersion } from "./release-truth.mjs";
 
 test("a module release config's version must be the app's package.json and Tauri one", (t) => {
   const appRoot = mkdtempSync(path.join(os.tmpdir(), "rk-release-version-"));
@@ -116,4 +116,9 @@ test("a changed identity, provider, missing check or dropped forbidden name is e
   assert.deepEqual(releaseIdentityProblems({ ...facts, checkScript: "scripts/gone.mjs" }), ["The product check is missing from build inputs"]);
   assert.deepEqual(releaseIdentityProblems({ ...facts, releaseConfig: { ...releaseConfig, releaseSwitches: { forbid: ["PLAIN"] } } }),
     ["The Example binary scan must forbid MARKER"]);
+});
+
+test("a Cargo manifest must carry the package version", () => {
+  assert.deepEqual(cargoVersionProblems("1.2.3", { "Cargo.toml": '[package]\nname = "example"\nversion = "1.2.3"\n' }), []);
+  assert.deepEqual(cargoVersionProblems("1.2.3", { "Cargo.toml": '[package]\nversion = "1.2.2"\n' }), ["Cargo.toml must use the package version 1.2.3, not 1.2.2"]);
 });

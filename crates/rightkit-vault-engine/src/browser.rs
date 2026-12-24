@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 use crate::{lock, SiblingService};
 
 /// `{}` -> `{locked, agent_sessions, epoch}`
-pub const LOCKDOWN: &str = "vault.browser.lockdown";
+pub const LOCKDOWN: &str = rightkit_password_vault::names::BROWSER_LOCKDOWN;
 pub const METHODS: &[&str] = &[LOCKDOWN];
 
 /// How long one `vault.agent.browser_login` call keeps the lockdown on.

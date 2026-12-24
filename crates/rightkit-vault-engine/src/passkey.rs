@@ -46,8 +46,8 @@ pub const METHODS: &[&str] = &[STATUS, LIST, CREATE, GET];
 
 /// The secret field that holds the credential record.
 const RECORD_FIELD: &str = rightkit_password_vault::engine::PASSKEY_RECORD_FIELD;
-const FIELD_RP_ID: &str = "rp_id";
-const FIELD_CREDENTIAL_ID: &str = "credential_id";
+const FIELD_RP_ID: &str = rightkit_password_vault::names::PASSKEY_RP_ID_FIELD;
+const FIELD_CREDENTIAL_ID: &str = rightkit_password_vault::names::PASSKEY_CREDENTIAL_ID_FIELD;
 /// The proof the provider sends when Windows verified the person.
 const PROOF_VERIFICATION: &str = "verification";
 /// Most candidates one `list` answers with.

@@ -38,3 +38,12 @@ extension TranscriptApprovalKind {
         }
     }
 }
+
+extension TranscriptMessage {
+    public var versionCount: Int { priorVersions.count + 1 }
+
+    public func canStepVersionBack(viewing index: Int?) -> Bool { versionPosition(viewing: index) != 0 }
+
+    /// Nil is the current text, the newest there is.
+    public func canStepVersionForward(viewing index: Int?) -> Bool { index != nil }
+}

@@ -189,26 +189,45 @@ fn dedupe_findings(findings: Vec<VerifiedFinding>) -> Vec<VerifiedFinding> {
     kept
 }
 
-/// Run the post-edit verification fan-out for one turn's mutations.
-///
-/// Order of operations (all legs of the canon row):
-/// 1. Change detection over the turn's tool results, under the requested
-///    receipt-binding policy; a binding failure fences the run (fail closed,
-///    nothing verified, `FanoutReport::binding_errors` populated).
-/// 2. Mutation normalization through the shared post-edit seam.
-/// 3. Verifier units assembled by applicability and run concurrently under
-///    the budgets (bounded per unit + aggregate; tri-state outcomes).
-/// 4. Findings normalized into one schema, deduplicated, and bound to
-///    content hashes; findings whose hash no longer matches the file are
-///    discarded as stale.
-pub async fn run_verify_fanout(request: FanoutRequest<'_>) -> FanoutReport {
+/// What one run over a turn's edits would start. Assembling it reads the workspace and starts no process.
+struct Assembled {
+    workspace_root: PathBuf,
+    budgets: VerifyBudgets,
+    binding_errors: Vec<ReceiptBindingError>,
+    normalized: Vec<WorkspaceMutation>,
+    mutated_paths: Vec<PathBuf>,
+    verified_paths: Vec<PathBuf>,
+    profile: VerificationProfile,
+    units: Vec<verifiers::VerifierTask>,
+}
+
+/// The edited files a run over `request` would verify, found without starting anything. Empty when no
+/// verifier applies to them; every edited file when the run would be fenced.
+pub fn files_to_verify(request: FanoutRequest<'_>) -> Vec<PathBuf> {
+    let turn_results = request.turn_results;
+    let mut files: Vec<PathBuf> = match assemble(request) {
+        Ok(run) if run.profile.config_error.is_some() => run.verified_paths,
+        Ok(run) => run
+            .units
+            .iter()
+            .flat_map(|unit| unit.covered_paths.iter().cloned())
+            .collect(),
+        Err(_) => turn_results
+            .values()
+            .flat_map(|result| result.mutations.iter().map(|m| m.path.clone()))
+            .collect(),
+    };
+    files.sort();
+    files.dedup();
+    files
+}
+
+/// Change detection, profile and units; the binding errors when receipts do not bind.
+fn assemble(request: FanoutRequest<'_>) -> Result<Assembled, Vec<ReceiptBindingError>> {
     let collection = collect_mutations(request.turn_results, request.receipt_binding);
     let binding_errors = collection.binding_errors.clone();
     if collection.is_fenced() {
-        return FanoutReport {
-            binding_errors,
-            ..FanoutReport::default()
-        };
+        return Err(binding_errors);
     }
 
     let normalized = normalize_workspace_mutations(request.workspace_root, collection.mutations);
@@ -249,11 +268,54 @@ pub async fn run_verify_fanout(request: FanoutRequest<'_>) -> FanoutReport {
         &profile,
         &request.budgets,
     );
-    let mut outcomes = verifiers::fan_out_bounded(units, &request.budgets).await;
+    Ok(Assembled {
+        workspace_root: request.workspace_root.to_path_buf(),
+        budgets: request.budgets,
+        binding_errors,
+        normalized,
+        mutated_paths,
+        verified_paths,
+        profile,
+        units,
+    })
+}
+
+/// Run the post-edit verification fan-out for one turn's mutations.
+///
+/// Order of operations (all legs of the canon row):
+/// 1. Change detection over the turn's tool results, under the requested
+///    receipt-binding policy; a binding failure fences the run (fail closed,
+///    nothing verified, `FanoutReport::binding_errors` populated).
+/// 2. Mutation normalization through the shared post-edit seam.
+/// 3. Verifier units assembled by applicability and run concurrently under
+///    the budgets (bounded per unit + aggregate; tri-state outcomes).
+/// 4. Findings normalized into one schema, deduplicated, and bound to
+///    content hashes; findings whose hash no longer matches the file are
+///    discarded as stale.
+pub async fn run_verify_fanout(request: FanoutRequest<'_>) -> FanoutReport {
+    let Assembled {
+        workspace_root,
+        budgets,
+        binding_errors,
+        normalized,
+        mutated_paths,
+        verified_paths,
+        profile,
+        units,
+    } = match assemble(request) {
+        Ok(run) => run,
+        Err(binding_errors) => {
+            return FanoutReport {
+                binding_errors,
+                ..FanoutReport::default()
+            }
+        }
+    };
+    let mut outcomes = verifiers::fan_out_bounded(units, &budgets).await;
     if let Some(config_error) = &profile.config_error {
         outcomes.push(VerifierOutcome {
             verifier: VerifierId::profile(),
-            subject: Some(profile::verification_config_path(request.workspace_root)),
+            subject: Some(profile::verification_config_path(&workspace_root)),
             status: VerifierStatus::Failed {
                 reason: config_error.clone(),
             },

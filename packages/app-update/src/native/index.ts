@@ -604,6 +604,12 @@ export interface RelaunchForUpdateOptions {
    * the caller logs here). Without it the rejection is rethrown.
    */
   fallback?: (error: unknown) => Promise<void> | void;
+  /**
+   * The shell has no restart helper on Linux: when the command fails and `platform()` answers `linux`, `relaunch` (a
+   * plugin `relaunch()`) restarts the app instead. On every other platform the rejection is rethrown. `fallback`, when
+   * given, decides alone and this is not read.
+   */
+  linux?: { platform: () => string; relaunch: () => Promise<void> | void };
 }
 
 /**
@@ -616,8 +622,9 @@ export async function relaunchForUpdate(transport: Pick<NativeUpdateTransport, '
   try {
     await transport.invoke<void>(RELAUNCH_FOR_UPDATE_COMMAND);
   } catch (error) {
-    if (!options.fallback) throw error;
-    await options.fallback(error);
+    if (options.fallback) await options.fallback(error);
+    else if (options.linux?.platform() === 'linux') await options.linux.relaunch();
+    else throw error;
   }
 }
 

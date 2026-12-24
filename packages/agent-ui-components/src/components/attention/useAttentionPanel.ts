@@ -22,6 +22,11 @@ export const SETTABLE_ATTENTION_STATES: readonly AttentionState[] = [
   "complete",
 ];
 
+/** An action is blocked without an engine to ask and while that same action is in flight. */
+export function attentionActionBlocked(config: object | null, pending: string | null, action: string): boolean {
+  return !config || pending === action;
+}
+
 /** Attention panel state: loading, policy and quiet-hours drafts, density. */
 export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonConfig | null; workspaceRoot: string }) {
   const list = useAttentionStore((state) => state.list);
@@ -118,7 +123,16 @@ export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonCon
     },
   };
 
+  const blockedFor = (action: string) => attentionActionBlocked(config, pending, action);
+
   return {
+    blocked: {
+      density: blockedFor("set-density"),
+      banner: blockedFor("deeplink"),
+      savePolicy: blockedFor("save-policy"),
+      saveQuietHours: blockedFor("save-quiet-hours"),
+    },
+    isStateBlocked: (itemId: string) => blockedFor(`state:${itemId}`),
     list,
     banner,
     density,
@@ -126,6 +140,17 @@ export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonCon
     pending,
     /** Whether that action on that item is in flight. */
     isItemPending: (action: "state" | "snooze" | "unsnooze", itemId: string) => pending === `${action}:${itemId}`,
+    /** A snoozed item offers to wake it, any other to snooze it for an hour. */
+    snoozeControl: (item: { id: string; state: AttentionState }) => {
+      const snoozed = item.state === "snoozed";
+      const action = snoozed ? "unsnooze" : "snooze";
+      return {
+        snoozed,
+        pending: pending === `${action}:${item.id}`,
+        blocked: blockedFor(`${action}:${item.id}`),
+        run: () => (snoozed ? actions.unsnooze(item.id) : actions.snoozeForHour(item.id)),
+      };
+    },
     error: quietHoursError ?? error,
     setItemState,
     snoozeItem,

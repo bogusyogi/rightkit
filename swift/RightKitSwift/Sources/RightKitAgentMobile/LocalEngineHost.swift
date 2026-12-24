@@ -33,6 +33,18 @@ public final class LocalEngineHost {
         return true
     }
 
+    /// The workspace trust the open or idle-stopped engine was configured with; nil when there is none.
+    var workspaceTrust: String? { configuration?.workspaceTrust }
+
+    /// Lets the engine go so the next turn reopens it with `trust`, from `checkpoint`. The caller shuts
+    /// the old runtime down.
+    func reopenNextTurn(trust: String, checkpoint: String?) {
+        configuration?.workspaceTrust = trust
+        if let checkpoint { configuration?.checkpointJson = checkpoint }
+        runtime = nil
+        isRunning = false
+    }
+
     public func markRunning() {
         isRunning = true
     }

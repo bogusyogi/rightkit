@@ -116,10 +116,17 @@ public struct AgentActivityQuestion: Equatable, Sendable {
 }
 
 extension AgentActivityContent {
+    /// Nil for a kind this build does not know.
+    public var updateKind: AgentActivityUpdateKind? { AgentActivityUpdateKind(rawValue: kind) }
+
     /// Nil unless the activity waits for the person on a request that has choices.
     public var question: AgentActivityQuestion? {
         guard kind == AgentActivityUpdateKind.needsYou.rawValue, let requestId, !options.isEmpty else { return nil }
         return AgentActivityQuestion(
             requestId: requestId, options: options.map { .init(label: $0, refuses: $0 == refusal) })
     }
+}
+
+extension AgentActivityBot {
+    public static func face(busy: Bool) -> String { busy ? "focused" : "idle" }
 }

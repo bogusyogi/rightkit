@@ -363,3 +363,62 @@ mod splash_token_tests {
         assert!(tokens.dismiss(|token| token == shown));
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod splash_closed_tests {
+    use super::{LaunchHandoff, LaunchHost, SplashTokens};
+    use crate::window_motion::MotionTiming;
+    use std::sync::Mutex;
+    use std::time::Duration;
+    use tauri::test::MockRuntime;
+    use tauri::AppHandle;
+
+    static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    static HANDOFF: LaunchHandoff = LaunchHandoff::new();
+
+    fn record(event: &str, _: &str) {
+        LOG.lock().unwrap().push(event.to_string());
+    }
+    fn nothing(_: &AppHandle<MockRuntime>) {}
+    fn linear(t: f64) -> f64 {
+        t
+    }
+
+    fn host() -> LaunchHost<MockRuntime> {
+        LaunchHost {
+            splash_label: "splash",
+            splash_target: || None,
+            motion: MotionTiming {
+                steps: 1,
+                frame: Duration::ZERO,
+            },
+            ease: linear,
+            native_flight: nothing,
+            reveal: nothing,
+            reveal_with_intro: nothing,
+            settle_activation: nothing,
+            show_deferred_hub: nothing,
+            each_finish: nothing,
+            sink: record,
+        }
+    }
+
+    #[test]
+    fn a_close_of_an_older_show_is_logged_and_leaves_the_live_token() {
+        let tokens = SplashTokens::new();
+        let older = tokens.reserve();
+        assert!(tokens.settle(older, true));
+        let live = tokens.reserve();
+        assert!(tokens.settle(live, true));
+
+        HANDOFF.splash_closed(&tokens, older, None, host());
+        assert_eq!(*LOG.lock().unwrap(), vec!["splash_close_stale"]);
+        // The live show still closes; with no app handle recorded that is all that happens.
+        HANDOFF.splash_closed(&tokens, live, None, host());
+        assert_eq!(
+            *LOG.lock().unwrap(),
+            vec!["splash_close_stale", "splash_retire_no_app_handle"]
+        );
+        assert!(!HANDOFF.is_done());
+    }
+}

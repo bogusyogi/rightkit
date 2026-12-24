@@ -12,6 +12,28 @@ export interface UseBrowserPaneOptions extends UseBrowserWorkspaceOptions {
   profileShareFailed?: string;
 }
 
+/**
+ * What the pane's controls may do: the open button waits for loading and needs an address, a session is acted on only
+ * when one is selected and nothing is loading, and the automation control does the opposite of the current state.
+ */
+export function browserControls({
+  url,
+  selectedSession,
+  loading,
+  paused,
+}: {
+  url: string;
+  selectedSession: string | null;
+  loading: boolean;
+  paused: boolean | undefined;
+}) {
+  return {
+    canOpen: !loading && Boolean(url.trim()),
+    canActOnSession: Boolean(selectedSession) && !loading,
+    automationAction: paused ? ("resume" as const) : ("pause" as const),
+  };
+}
+
 /** Browser pane behaviour: lease-aware session selection, navigation, annotations, viewport and profile. */
 export function useBrowserPane(options: UseBrowserPaneOptions) {
   const { profileShareFailed = "Profile could not be shared", ...props } = options;
@@ -130,6 +152,13 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
     if (activeZoom != null) setZoom(String(activeZoom));
   }, [selectedSession, activeZoom]);
 
+  const { canOpen, canActOnSession, automationAction } = browserControls({
+    url,
+    selectedSession,
+    loading,
+    paused: summary?.paused,
+  });
+
   const onOpen = async () => {
     if (!url.trim()) return;
     // Sent, so no longer an unsent edit: the address the page ends up at replaces it.
@@ -225,6 +254,11 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
     }
   };
 
+  const cancelProfileShare = () => {
+    setProfileShareError(null);
+    setProfileShareConfirmOpen(false);
+  };
+
   // The host calls these with `void`. A refusal is kept here: the next poll clears the store's error.
   const reported = <A extends unknown[]>(run: (...args: A) => Promise<unknown>) =>
     async (...args: A): Promise<void> => {
@@ -239,9 +273,22 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
     };
 
   const setHostPolicy = reported(ws.setHostPolicy);
+  const pause = reported(() => ws.pause());
+  const resume = reported(() => ws.resume());
+  const close = reported(ws.close);
+  const refreshSignals = reported(ws.refreshSignals);
 
   return {
-    canOpen: !loading && Boolean(url.trim()),
+    canOpen,
+    canActOnSession,
+    automationAction,
+    toggleAutomation: () => (automationAction === "resume" ? resume() : pause()),
+    closeSelected: async () => {
+      if (selectedSession) await close(selectedSession);
+    },
+    refreshSelectedSignals: async () => {
+      if (selectedSession) await refreshSignals(selectedSession);
+    },
     canSaveProfile: !loading && !(profileKind === "named_shared" && !profileLabel.trim()),
     canSaveHostRule: Boolean(host.trim()) && !loading,
     saveHostRule: () => setHostPolicy(host.trim(), hostDecision),
@@ -259,14 +306,14 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
     lastError: actionError ?? lastError,
     ws: {
       ...ws,
-      close: reported(ws.close),
-      pause: reported(() => ws.pause()),
-      resume: reported(() => ws.resume()),
+      close,
+      pause,
+      resume,
       takeControl: reported(() => ws.takeControl()),
       releaseControl: reported(() => ws.releaseControl()),
       setHostPolicy,
       sendAnnotation: reported(ws.sendAnnotation),
-      refreshSignals: reported(ws.refreshSignals),
+      refreshSignals,
     },
     url,
     setUrl,
@@ -287,10 +334,9 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
     profileLabel,
     setProfileLabel,
     profileShareConfirmOpen,
-    setProfileShareConfirmOpen,
     profileSharePending,
     profileShareError,
-    setProfileShareError,
+    cancelProfileShare,
     host,
     setHost,
     hostDecision,

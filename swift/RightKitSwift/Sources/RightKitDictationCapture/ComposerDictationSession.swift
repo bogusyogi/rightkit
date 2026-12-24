@@ -242,4 +242,10 @@ public final class ComposerDictationSession {
         interruptionToken = nil
     }
 }
+
+extension ComposerDictationSession {
+    public var hasNotice: Bool { error != nil || modelProgress != nil }
+
+    public func canToggle(whileSubmitting isSubmitting: Bool) -> Bool { !isSubmitting && !isTranscribing }
+}
 #endif

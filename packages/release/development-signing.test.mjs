@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { executeSigningRequest } from "./rightkit-signing-agent.mjs";
 import { spawnSync } from "./background-process.mjs";
-import { MacosDevelopmentSigningError, resolveMacosDevelopmentSigning, signMacosDevelopmentBundle } from "./development-signing.mjs";
+import { MacosDevelopmentSigningError, resolveMacosDevelopmentSigning, signDevelopmentHelper, signMacosDevelopmentBundle } from "./development-signing.mjs";
 import { needsRealHost } from "./test-support/real-host.mjs";
 
 // Not run on Windows: development signing runs on macOS.
@@ -490,4 +490,54 @@ test("malformed per-binary signing settings are refused before any signing call"
   ];
   for (const extra of bad) assert.throws(() => signMacosDevelopmentBundle(withDescriptor(f, extra)), (error) => error.code === "DEV_MAC_SIGNING_CONFIG_INVALID", JSON.stringify(extra));
   assert.equal(f.calls.length, 0);
+});
+
+function helperSigning(overrides = {}, { missing = [], result = { status: 0 } } = {}) {
+  const appRoot = path.resolve("/app");
+  const bundle = path.resolve("/out/HelperDev.app");
+  const calls = { copies: [], commands: [], errors: [], stderr: [] };
+  const code = signDevelopmentHelper({
+    label: "sign-helper", appRoot, bundle, bundleName: "HelperDev.app", identity: "Apple Development: A (T)",
+    identityEnv: "APP_DEV_IDENTITY", profile: "p/dev.provisionprofile", entitlements: "p/dev.plist", identifier: "app.example.next",
+    ...overrides,
+  }, {
+    exists: (file) => !missing.includes(path.basename(file)),
+    copy: (from, to) => calls.copies.push([from, to]),
+    codesign: (commands) => { calls.commands.push(...commands); return [result]; },
+    error: (line) => calls.errors.push(line),
+    stderr: { write: (text) => calls.stderr.push(text) },
+  });
+  return { code, appRoot, bundle, ...calls };
+}
+
+test("a development helper gets its profile, then one Apple Development signature", () => {
+  const run = helperSigning({}, { result: { status: 0, stderr: "replacing existing signature" } });
+  assert.equal(run.code, 0);
+  assert.deepEqual(run.copies, [[path.join(run.appRoot, "p/dev.provisionprofile"), path.join(run.bundle, "Contents/embedded.provisionprofile")]]);
+  assert.deepEqual(run.commands, [["--force", "--sign", "Apple Development: A (T)", "--identifier", "app.example.next",
+    "--entitlements", path.join(run.appRoot, "p/dev.plist"), run.bundle]]);
+  assert.deepEqual(run.stderr, ["replacing existing signature"]);
+});
+
+test("a development helper is refused without its bundle, identity or profile, before anything is written", () => {
+  for (const [overrides, options, message] of [
+    [{ bundle: undefined }, {}, /pass the path to an existing HelperDev\.app/],
+    [{ bundle: "/out/Other.app" }, {}, /pass the path/],
+    [{}, { missing: ["HelperDev.app"] }, /pass the path/],
+    [{ identity: undefined }, {}, /set APP_DEV_IDENTITY to an Apple Development identity/],
+    [{ identity: "-" }, {}, /Apple Development identity/],
+    [{ identity: "Developer ID Application: A (T)" }, {}, /Apple Development identity/],
+    [{}, { missing: ["dev.provisionprofile"] }, /missing development profile/],
+  ]) {
+    const run = helperSigning(overrides, options);
+    assert.equal(run.code, 1);
+    assert.match(run.errors[0], message);
+    assert.deepEqual([run.copies, run.commands], [[], []]);
+  }
+});
+
+test("a development helper reports codesign's failure", () => {
+  assert.equal(helperSigning({}, { result: { status: 3 } }).code, 3);
+  assert.equal(helperSigning({}, { result: { error: new Error("spawn"), status: 0 } }).code, 1);
+  assert.equal(helperSigning({}, { result: { status: null } }).code, 1);
 });

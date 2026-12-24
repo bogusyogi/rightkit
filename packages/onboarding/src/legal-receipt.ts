@@ -86,11 +86,8 @@ export function legalReceiptPortThen(port: LegalReceiptPort, after: () => Promis
   if (!create) return port;
   return {
     ...port,
-    async create(request: LegalReceiptCreateRequest) {
-      const record = await create.call(port, request);
-      await after().catch(() => undefined);
-      return record;
-    },
+    create: (request: LegalReceiptCreateRequest) =>
+      createLegalReceiptThen({ create: (next) => create.call(port, next) }, request, [after]),
   };
 }
 
@@ -128,17 +125,18 @@ export async function resetLegalAcceptance({ settings, legalReceipt }: { setting
 
 /**
  * Records an acceptance, then runs the follow-up steps in order, ignoring their failures (`false` skips one).
- * A failed receipt rejects and no step runs.
+ * Resolves with what `create` resolved. A failed receipt rejects and no step runs.
  */
-export async function createLegalReceiptThen(
-  port: { create(request: LegalReceiptCreateRequest): unknown },
+export async function createLegalReceiptThen<Created>(
+  port: { create(request: LegalReceiptCreateRequest): Created },
   request: LegalReceiptCreateRequest,
   followUps: ReadonlyArray<false | (() => Promise<unknown>)> = [],
-): Promise<void> {
-  await port.create(request);
+): Promise<Awaited<Created>> {
+  const created = await port.create(request);
   for (const step of followUps) {
     if (step) await step().catch(() => undefined);
   }
+  return created;
 }
 
 /** Quits the app, swallowing a refused exit so the gate stays up. */

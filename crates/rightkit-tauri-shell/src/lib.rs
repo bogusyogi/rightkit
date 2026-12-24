@@ -66,6 +66,8 @@ pub mod daemon_stream;
 #[cfg(all(feature = "companion", target_os = "macos"))]
 pub mod darwin_notices;
 pub mod devtools;
+#[cfg(feature = "dictation")]
+pub mod dictation_commands;
 #[cfg(feature = "engine")]
 pub mod engine;
 #[cfg(feature = "logs")]

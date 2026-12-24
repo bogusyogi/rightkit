@@ -4,7 +4,7 @@ export * from "./types.js";
 export * from "./backends.js";
 export * from "./useSettings.js";
 export * from "./preferences.js";
-export { SettingsGroup, SettingRow, ProgressBar, formatBytes, formatDownloadSize, SelectControl, PathControl, IndexProgressLine } from "./primitives.js";
+export { SettingsGroup, SettingRow, ProgressBar, formatBytes, formatFileSize, formatDownloadSize, SelectControl, PathControl, IndexProgressLine } from "./primitives.js";
 export type { SettingRowProps, SettingsGroupProps, SelectControlProps, PathControlProps, IndexProgressLineProps } from "./primitives.js";
 export { SettingsPanel, SectionFrame, mergeSections, orderSections, searchSections, revealSetting } from "./SettingsPanel.js";
 export type { SettingsPanelProps, NavItemState, SearchMode, SettingsClassNames } from "./SettingsPanel.js";

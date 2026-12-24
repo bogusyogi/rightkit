@@ -1,4 +1,5 @@
 #if os(macOS)
+import RightKitEngineClient
 import XCTest
 @testable import RightKitLauncher
 
@@ -53,7 +54,7 @@ final class RightKitLauncherSessionTests: XCTestCase {
             files: RightKitFileSearch(engine: { _, _, _ in nil }), icons: RightKitIconCache(queueLabel: "test"),
             answers: RightKitLauncherAnswerSession(
                 store: RightKitLauncherChatStore(fileURL: folder.appendingPathComponent("chat")),
-                request: { _ in RightKitLauncherAnswer(answer: "", provider: nil) }, failureText: { "\($0)" }),
+                request: { _ in EngineAnswer(answer: "", provider: nil) }, failureText: { "\($0)" }),
             meter: RightKitLauncherMeter(now: { 1 }, began: { {} }, record: { _, _ in })))
         session.options = RightKitLauncherOptions(currency: false, dictionary: false, shortcuts: false, calculator: true,
                                                   ask: ask, webEngine: .bing)

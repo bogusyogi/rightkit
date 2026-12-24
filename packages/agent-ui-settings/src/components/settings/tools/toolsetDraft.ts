@@ -39,6 +39,15 @@ export function useToolsetDeletion(configured: ToolsetProfile[], onDelete: (id: 
   };
 }
 
+/** The key held while a toolset is deleted. */
+export function toolsetDeleteKey(id: string): string {
+  return `delete:${id}`;
+}
+
+export function isToolsetDeleting(pendingId: string | null, id: string): boolean {
+  return pendingId === toolsetDeleteKey(id);
+}
+
 export function canSaveToolset(draft: { id: string }, pendingId: string | null): boolean {
   return pendingId !== "save" && Boolean(draft.id.trim());
 }

@@ -26,6 +26,8 @@ public final class LocalGitHistoryModel {
         self.pageSize = pageSize
     }
 
+    public func canPushTag(isConnected: Bool) -> Bool { !isBusy && isConnected }
+
     public func reload(_ section: Section) async {
         isBusy = true
         error = nil

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { planMoveGesture, planSlipGesture, planTrimGesture, fitZoom } from "../dist/editor/gesture.js";
-import { duckDraftDb, nudgeGainDb, sourceTimeAt, underAudio } from "../dist/editor/inspector.js";
+import { duckDraftDb, gainKeyStep, nudgeGainDb, parseDuckDb, parseNumberField, sourceTimeAt, underAudio } from "../dist/editor/inspector.js";
 import { restoreIndex } from "../dist/editor/transcript.js";
 import { setWheelMaster } from "../dist/editor/colour.js";
 
@@ -51,4 +51,18 @@ test("a restored span goes back where it was cut", () => {
 test("the wheel master moves every channel and clamps", () => {
   const graded = setWheelMaster({}, "lift", 0.5);
   assert.deepEqual(graded.wheels.lift, [0.5, 0.5, 0.5]);
+});
+
+test("a typed number reads blank as zero and ignores what is not a number", () => {
+  assert.equal(parseNumberField(""), 0);
+  assert.equal(parseNumberField("-2.5"), -2.5);
+  assert.equal(parseNumberField("-"), null);
+  assert.equal(parseDuckDb("x"), 0);
+  assert.equal(parseDuckDb("9"), 9);
+});
+
+test("only the left and right arrows step a gain slider", () => {
+  assert.equal(gainKeyStep(0, "ArrowRight"), 0.5);
+  assert.equal(gainKeyStep(0, "ArrowLeft"), -0.5);
+  assert.equal(gainKeyStep(0, "Enter"), null);
 });

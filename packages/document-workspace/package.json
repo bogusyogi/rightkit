@@ -11,6 +11,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./legal": {
+      "types": "./dist/state/legal.d.ts",
+      "import": "./dist/state/legal.js"
+    },
     "./styles.css": "./dist/styles.css",
     "./package.json": "./package.json"
   },

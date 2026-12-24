@@ -152,3 +152,9 @@ extension FileBrowserListing {
         searchNextCursor = nil
     }
 }
+
+extension FileBrowserListing {
+    public var canGoToParentDirectory: Bool { currentPath != effectiveRootPath }
+    public var showsEmptyFolder: Bool { entries.isEmpty && !isLoadingTree }
+    public var showsNoMatches: Bool { searchResults.isEmpty && !isSearching }
+}

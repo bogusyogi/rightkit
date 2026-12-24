@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- New, additive (feature `engine-commands`): `cmd::batch`, the renders and QA of one durable batch output: the main timeline through the host's `render` and `qa.run`, a saved variant rendered from and judged against its own timeline. Moved from CutRight. The feature now pulls `rightkit-review`'s `engine-commands`. Not compiled.
 - Breaking: `cmd::shorts::ShortFinish` is `rightkit_video_project::render::RenderFinish` under its old name, and `ShortsHost::speech_windows` is removed: the render ducks music under `rightkit_video_project::captions::music_duck_windows`. Not compiled.
 - New, additive (feature `engine-commands`): `cmd::shorts::{render_variant, VariantRender, VariantFile}`, the render of any saved variant, which `shorts.accept` now uses. Not compiled.
 - Requires `rightkit-llm` 0.9.0 and `rightkit-video-project` 0.1.6.

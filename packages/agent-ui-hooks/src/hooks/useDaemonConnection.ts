@@ -16,7 +16,7 @@ import {
   projectConnectionError,
   type ConnectionErrorProjection,
 } from "@rightkit/agent-ui-core/lib/connection/connectionErrorProjection";
-import { checkKeyFormat, SETTINGS_PROVIDER_PRESETS } from "@rightkit/agent-ui-core/lib/providerPresets";
+import { checkKeyFormat, hasProviderDraft, SETTINGS_PROVIDER_PRESETS } from "@rightkit/agent-ui-core/lib/providerPresets";
 import type { KeyFormatCheck } from "@rightkit/agent-ui-core/lib/providerPresets";
 import { classifyStatusForToast } from "@rightkit/agent-ui-core/lib/statusToast";
 import { toast } from "@rightkit/react-shell";
@@ -312,6 +312,12 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
     connectTo({ url: urlDraft.trim(), token: tokenDraft.trim() });
   }
 
+  /** Retry after a failure: reconnect to the known engine, else start the local one. */
+  function retryConnection() {
+    if (config) connectTo(config);
+    else void launchDaemon();
+  }
+
   async function launchDaemon() {
     const attempt = beginConnectionAttempt();
     try {
@@ -406,6 +412,11 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
     }
   }
 
+  /** Lets a setup step move on, saving first any key that was typed and not saved. */
+  async function saveUnsavedProviderKeys(): Promise<boolean> {
+    return !hasProviderDraft(providerKeyDrafts) || (await saveProviderKeysAndContinue());
+  }
+
   async function saveProviderKeyDraft(provider: string) {
     if (!config) {
       setStatus("Local engine unavailable");
@@ -495,6 +506,8 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
     launchDaemon,
     maybeLaunchAfterRefreshFailure,
     saveProviderKeysAndContinue,
+    saveUnsavedProviderKeys,
+    retryConnection,
     saveProviderKeyDraft,
     removeProviderKeyDraft,
   };

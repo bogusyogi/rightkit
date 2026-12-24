@@ -9,3 +9,15 @@ public extension DaemonConfig {
         usesTLS ? .encrypted : .local
     }
 }
+
+/// How traffic to a paired runtime travels.
+public enum DaemonTrustMode: Equatable, Sendable {
+    case deviceLink, https, plainHTTP
+}
+
+public extension DaemonConfig {
+    var trustMode: DaemonTrustMode {
+        if linkPeerID != nil { return .deviceLink }
+        return usesTLS ? .https : .plainHTTP
+    }
+}

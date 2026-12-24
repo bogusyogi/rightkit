@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { reportFailure, writeStored } from "@rightkit/agent-ui-core/lib/failures";
-import type { ExecutionProcessRow } from "@rightkit/agent-ui-core/lib/types";
+import type { ExecutionProcessLogs, ExecutionProcessRow, SessionRow } from "@rightkit/agent-ui-core/lib/types";
 
 export const MIN_PANE_WIDTH = 260;
 const MAX_PANE_WIDTH = 560;
@@ -34,6 +34,25 @@ function readPersistedPaneWidth(storageKey: string) {
 
 function persistPaneWidth(storageKey: string, width: number) {
   writeStored(storageKey, String(Math.round(width)));
+}
+
+/** What a host hands the terminal pane it draws. */
+export interface TerminalPaneProps {
+  selectedSession: SessionRow | null;
+  workspaceRoot: string;
+  processes: ExecutionProcessRow[];
+  selectedProcessId: string | null;
+  logs: ExecutionProcessLogs | null;
+  input: string;
+  actionPending: string | null;
+  loading: boolean;
+  error: string | null;
+  onSelectProcess: (id: string) => void;
+  onInput: (value: string) => void;
+  onCreateTerminal: () => void;
+  onRefresh: () => void;
+  onSendInput: () => void;
+  onStopProcess: (id: string) => void;
 }
 
 /** The selected process, or the first one when the selection is unknown. */
@@ -93,6 +112,8 @@ export function useTerminalPaneLayout({
   input = "",
   actionPending = null,
   hasSession = false,
+  onSendInput,
+  onStopProcess,
 }: {
   storageKey: string;
   processes: ExecutionProcessRow[];
@@ -100,6 +121,8 @@ export function useTerminalPaneLayout({
   input?: string;
   actionPending?: string | null;
   hasSession?: boolean;
+  onSendInput?: () => void;
+  onStopProcess?: (id: string) => void;
 }) {
   const selectedProcess = selectTerminalProcess(processes, selectedProcessId);
   const outputRef = useRef<HTMLPreElement>(null);
@@ -184,6 +207,18 @@ export function useTerminalPaneLayout({
     if (atEnd.current && (other || before.text !== node.textContent)) node.scrollTop = node.scrollHeight;
     drawn.current = { node, processId, text: node.textContent };
   });
+  const handleInputKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    onSendInput?.();
+  };
+
+  const confirmStop = () => {
+    if (!stopCandidate) return;
+    onStopProcess?.(stopCandidate.id);
+    setStopCandidate(null);
+  };
+
   return {
     ...terminalControls({
       processId: selectedProcess?.id ?? null,
@@ -198,7 +233,15 @@ export function useTerminalPaneLayout({
     setStopCandidate,
     paneWidth,
     maxPaneWidth,
+    /** The separator's position and limits in whole pixels. */
+    separatorValues: {
+      now: Math.round(paneWidth),
+      min: MIN_PANE_WIDTH,
+      max: Math.round(maxPaneWidth),
+    },
     handleSeparatorPointerDown,
     handleSeparatorKeyDown,
+    handleInputKeyDown,
+    confirmStop,
   };
 }

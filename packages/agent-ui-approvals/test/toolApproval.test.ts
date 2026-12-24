@@ -6,6 +6,7 @@ import {
   approvalDisplayDetail,
   describeApprovalRequest,
   middlewareDecisionOutcome,
+  approvalPolicySource,
 } from "../src/approvals/lib/toolApproval";
 
 test("a file tool shows its path, never a command the model added", () => {
@@ -39,4 +40,10 @@ test("a refusal wins over a word of approval in the same decision", () => {
   assert.equal(middlewareDecisionOutcome("denied"), "deny");
   assert.equal(middlewareDecisionOutcome("ALLOWED"), "allow");
   assert.equal(middlewareDecisionOutcome("observed"), "neutral");
+});
+
+test("an approval names its policy source, else its risk label", () => {
+  assert.equal(approvalPolicySource({ policySource: "session", riskLabel: "high" }, "policy"), "session");
+  assert.equal(approvalPolicySource({ riskLabel: "high" }, "policy"), "high");
+  assert.equal(approvalPolicySource({ policySource: "" }, "policy"), "policy");
 });

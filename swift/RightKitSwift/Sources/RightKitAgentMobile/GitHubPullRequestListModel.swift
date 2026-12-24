@@ -59,3 +59,12 @@ public final class GitHubPullRequestListModel {
         ).first
     }
 }
+
+extension GitHubPullRequestListModel {
+    /// A new pull request needs a GitHub repository to open it in and a signed-in account.
+    public func canCompose(identity: GitHubRepositoryIdentity?, isConnected: Bool) -> Bool {
+        identity != nil && isConnected
+    }
+
+    public var showsEmptyState: Bool { pullRequests.isEmpty && !isLoading }
+}

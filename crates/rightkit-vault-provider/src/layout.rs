@@ -37,6 +37,21 @@ fn is_plain_component(name: &str) -> bool {
 }
 
 impl Layout {
+    /// The names an installed vault is written with (`rightkit_password_vault::names`), the same as the desktop engine's.
+    pub fn standard() -> Self {
+        use rightkit_password_vault::names;
+        use rightkit_password_vault::revealable::PASSKEY_RECORD_FIELD;
+        Self {
+            vault_dir: names::VAULT_DIR.to_string(),
+            vault_file: names::VAULT_FILE.to_string(),
+            passkey_record_field: PASSKEY_RECORD_FIELD.to_string(),
+            passkey_rp_id_field: names::PASSKEY_RP_ID_FIELD.to_string(),
+            passkey_credential_id_field: names::PASSKEY_CREDENTIAL_ID_FIELD.to_string(),
+            login_password_field: names::LOGIN_PASSWORD_FIELD.to_string(),
+            app_bindings_field: names::APP_BINDINGS_FIELD.to_string(),
+        }
+    }
+
     /// Refuses a configuration that cannot name a file or a field. Called before any file is read.
     pub fn validate(&self) -> Result<(), Failure> {
         let names = [

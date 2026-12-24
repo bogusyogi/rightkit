@@ -7,6 +7,10 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./components/settings/tabs/draftEdits": {
+      "types": "./dist/components/settings/tabs/draftEdits.d.ts",
+      "import": "./dist/components/settings/tabs/draftEdits.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
@@ -30,6 +34,10 @@
     "./components/settings/tabs/remote/channelRules": {
       "types": "./dist/components/settings/tabs/remote/channelRules.d.ts",
       "import": "./dist/components/settings/tabs/remote/channelRules.js"
+    },
+    "./components/settings/marketplace/registryHealth": {
+      "types": "./dist/components/settings/marketplace/registryHealth.d.ts",
+      "import": "./dist/components/settings/marketplace/registryHealth.js"
     },
     "./components/settings/marketplace/useMcpDiscover": {
       "types": "./dist/components/settings/marketplace/useMcpDiscover.d.ts",
@@ -70,6 +78,10 @@
     "./components/settings/tabs/shared": {
       "types": "./dist/components/settings/tabs/shared.d.ts",
       "import": "./dist/components/settings/tabs/shared.js"
+    },
+    "./components/settings/tabs/skills/useSkillsView": {
+      "types": "./dist/components/settings/tabs/skills/useSkillsView.d.ts",
+      "import": "./dist/components/settings/tabs/skills/useSkillsView.js"
     },
     "./components/settings/tabs/skills/skillViews": {
       "types": "./dist/components/settings/tabs/skills/skillViews.d.ts",
@@ -186,6 +198,10 @@
     "./hooks/useDriverControls": {
       "types": "./dist/hooks/useDriverControls.d.ts",
       "import": "./dist/hooks/useDriverControls.js"
+    },
+    "./components/settings/tabs/permissions/permissionRulePending": {
+      "types": "./dist/components/settings/tabs/permissions/permissionRulePending.d.ts",
+      "import": "./dist/components/settings/tabs/permissions/permissionRulePending.js"
     },
     "./package.json": "./package.json",
     "./components/settings/settingsConfigUnavailable": {

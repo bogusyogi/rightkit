@@ -86,3 +86,40 @@ export function roleSelectionFor(
 ): InferenceSelection {
   return draft.roleSelections?.[id] ?? draft.primarySelection;
 }
+
+type RoleDraft = {
+  roleSelections?: Record<string, InferenceSelection | null> | null;
+  primarySelection: InferenceSelection;
+};
+
+/** The role tab's changes to a draft; a picker key that matches no model changes nothing. */
+export function roleDraftEdits<Draft extends RoleDraft & { roleModelMode?: unknown }>(
+  draft: Draft,
+  models: ReadonlyMap<string, { selection: InferenceSelection }>,
+  onDraft: (draft: Draft) => void,
+) {
+  return {
+    setPrimary: (key: string) => {
+      const model = models.get(key);
+      if (model) onDraft({ ...draft, primarySelection: model.selection });
+    },
+    setRoleModel: (id: string, key: string) => {
+      const change = roleSelectionForKey(models, key);
+      if (change) onDraft(withRoleSelection(draft, id, change.selection));
+    },
+    setMode: (roleModelMode: Draft["roleModelMode"]) => onDraft({ ...draft, roleModelMode }),
+  };
+}
+
+/** A role's picker: a role that follows the primary has the blank value and no extra option for it. */
+export function rolePickerState<Option>(
+  draft: RoleDraft,
+  id: string,
+  primaryKey: string,
+  options: Option[],
+  withCurrent: (selection: InferenceSelection) => Option[],
+) {
+  const selection = roleSelectionFor(draft, id);
+  const follows = followsPrimary(selection, primaryKey);
+  return { value: follows ? "" : inferenceSelectionKey(selection), options: follows ? options : withCurrent(selection) };
+}
