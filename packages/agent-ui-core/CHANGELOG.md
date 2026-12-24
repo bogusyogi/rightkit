@@ -3,6 +3,7 @@
 ## 0.2.0 (unpublished)
 
 - Fixed: with 12 or more matching commands no skill was listed. Matching skills keep up to a third of the list.
+- Fixed: the composer counted its padding as text and never shrank, so a one-line message grew as it was typed and stayed tall after deleting.
 - Fixed: a command or skill whose long description starts with or holds the typed words was not listed.
 - Fixed: a goal action finishing after a switch of session no longer shows the other session's goal there, or blanks the goal shown.
 - Fixed: `describeDriverRecovery` called every failed driver read through the agent runtime an unsupported version. It now goes by the daemon's `failureReason`, which `DriverBindingStatus` now declares.
