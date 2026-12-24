@@ -75,6 +75,7 @@ export function useMailSearchBox({ searchRef }: { searchRef?: Ref<HTMLInputEleme
         commitTimerRef.current = null;
       }
       draftRef.current = nextQuery;
+      if (nextQuery === useAppStore.getState().query) return;
       setQuery(nextQuery);
       setOpenThread(null);
     },
@@ -153,6 +154,7 @@ export function useMailSearchBox({ searchRef }: { searchRef?: Ref<HTMLInputEleme
     if (inputRef.current) inputRef.current.value = s.text;
     setDraft(s.text);
     commitQuery(s.text);
+    setOpenThread(null); // a chosen search shows its results, even one already applied
     pushRecent(s.text);
     setSearchFocused(false);
     setActiveSuggest(-1);
@@ -206,6 +208,7 @@ export function useMailSearchBox({ searchRef }: { searchRef?: Ref<HTMLInputEleme
           const nextQuery = inputRef.current?.value ?? draftRef.current;
           pushRecent(nextQuery);
           commitQuery(nextQuery);
+          setOpenThread(null); // Enter goes back to the results
         }
       },
     },

@@ -494,6 +494,19 @@ pub fn recall(db: &LedgerDb, query: &str, k: usize) -> Result<Vec<DocRecallHitV1
     Ok(recall_with_graph(db, query, k, &LedgerRecallGraphPolicyV1::default())?.hits)
 }
 
+/// [`recall`] with the full-text search held to one registered repository root, so sections of
+/// other repositories never take the places of its own. A hit reached over a Ledger link may
+/// still belong to another root.
+pub fn recall_in_root(
+    db: &LedgerDb,
+    query: &str,
+    root: &str,
+    k: usize,
+) -> Result<Vec<DocRecallHitV1>, String> {
+    let policy = LedgerRecallGraphPolicyV1::default();
+    Ok(recall_graph_scoped(db, query, Some(root), k, &policy)?.hits)
+}
+
 #[derive(Clone, Debug, serde::Serialize, PartialEq)]
 pub struct LedgerRecallGraphPolicyV1 {
     pub min_query_terms: usize,
@@ -529,7 +542,17 @@ pub fn recall_with_graph(
     k: usize,
     policy: &LedgerRecallGraphPolicyV1,
 ) -> Result<LedgerRecallWithGraphV1, String> {
-    let mut hits = recall_fts(db, query, k)?;
+    recall_graph_scoped(db, query, None, k, policy)
+}
+
+fn recall_graph_scoped(
+    db: &LedgerDb,
+    query: &str,
+    root: Option<&str>,
+    k: usize,
+    policy: &LedgerRecallGraphPolicyV1,
+) -> Result<LedgerRecallWithGraphV1, String> {
+    let mut hits = recall_fts(db, query, root, k)?;
     let query_terms = super::index::normalize_query(query)
         .split_whitespace()
         .map(|term| term.trim_matches(|character: char| character.is_ascii_punctuation()))
@@ -658,8 +681,13 @@ fn graph_recall_hit(
     })
 }
 
-fn recall_fts(db: &LedgerDb, query: &str, k: usize) -> Result<Vec<DocRecallHitV1>, String> {
-    let (normalized_query, rows) = super::index::recall_fts(db, query, k)?;
+fn recall_fts(
+    db: &LedgerDb,
+    query: &str,
+    root: Option<&str>,
+    k: usize,
+) -> Result<Vec<DocRecallHitV1>, String> {
+    let (normalized_query, rows) = super::index::recall_fts(db, query, root, k)?;
     let mut hits = Vec::new();
     for row in rows {
         if Path::new(&row.path)

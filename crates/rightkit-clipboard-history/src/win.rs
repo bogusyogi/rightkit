@@ -508,6 +508,41 @@ pub fn replace_with_text(open: &Open, text: &str, on_empty_failed: impl FnOnce()
     set_text(open, text)
 }
 
+/// The clipboard as one host opens it for a single act: how long it waits between tries, the
+/// largest payload it takes and where a picture read from it is written.
+pub struct OpenRules {
+    /// The pauses between tries to open, in milliseconds; one try more than there are pauses.
+    pub waits: &'static [u64],
+    pub max: usize,
+    /// The folder under the temporary directory for [`read_clip`]'s picture.
+    pub folder: &'static str,
+    pub stem: &'static str,
+}
+
+impl OpenRules {
+    /// [`read_clip`], or [`Clip::Empty`] when the clipboard cannot be opened.
+    pub fn read(&self) -> Clip {
+        let folder = std::env::temp_dir().join(self.folder);
+        Open::acquire(self.waits).map_or(Clip::Empty, |open| {
+            read_clip(&open, self.max, &folder, self.stem)
+        })
+    }
+
+    pub fn write_files(
+        &self,
+        paths: &[std::path::PathBuf],
+        on_empty_failed: impl FnOnce(),
+    ) -> bool {
+        Open::acquire(self.waits)
+            .is_some_and(|open| replace_with_paths(&open, paths, self.max, on_empty_failed))
+    }
+
+    pub fn write_text(&self, text: &str, on_empty_failed: impl FnOnce()) -> bool {
+        Open::acquire(self.waits)
+            .is_some_and(|open| replace_with_text(&open, text, on_empty_failed))
+    }
+}
+
 #[cfg(test)]
 mod bmp_tests {
     use super::bmp_file;

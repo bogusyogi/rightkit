@@ -2,6 +2,7 @@
 
 ## 0.4.0 (unpublished)
 
+- `local_model_status::retired_release`: the desktop release of the retired model. Moved from a host app. Additive. Written, not compiled.
 - `local_model_status::{AsrRelease, AsrInstallSpec, current_release, install_spec}`: the backend-to-release mapping of an install. Moved from HeardRight. Additive. (bogusyogi/heardright#349)
 
 - BREAKING: `reclaim_retired_unified` is removed. A retired selection still runs until its replacement is on disk, is prompted for the download, and is switched only after the replacement verifies.

@@ -1,7 +1,26 @@
+import Foundation
 #if os(macOS)
 import AppKit
-import Foundation
+#endif
 
+/// Widths already measured. It is emptied when it holds more than 64.
+public struct RightKitWidthCache {
+    private let limit = 64
+    private var widths: [String: CGFloat] = [:]
+
+    public init() {}
+
+    public mutating func width(of text: String, size: CGFloat, measure: () -> CGFloat) -> CGFloat {
+        let key = "\(size)|\(text)"
+        if let known = widths[key] { return known }
+        let width = measure()
+        if widths.count > limit { widths.removeAll() }
+        widths[key] = width
+        return width
+    }
+}
+
+#if os(macOS)
 public enum RightKitTextMetrics {
     /// The rendered width of `text` in `font`, rounded up to a whole point: measures glyphs, not
     /// character count. The host adds its own padding and allowances.

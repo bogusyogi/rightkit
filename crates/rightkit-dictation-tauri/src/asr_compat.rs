@@ -26,6 +26,18 @@ pub struct Thresholds {
     pub compatible_gap_secs: f64,
 }
 
+impl Thresholds {
+    /// The numbers the dictation apps judge a sample by.
+    pub const STANDARD: Self = Self {
+        min_sample_secs: 15.0,
+        degraded_words_per_second: 0.65,
+        degraded_gap_secs: 8.0,
+        early_stop_percent: 65,
+        compatible_words_per_second: 1.2,
+        compatible_gap_secs: 5.0,
+    };
+}
+
 /// The verdict on one sample.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
@@ -212,14 +224,7 @@ pub fn evaluate(
 mod tests {
     use super::*;
 
-    const THRESHOLDS: Thresholds = Thresholds {
-        min_sample_secs: 15.0,
-        degraded_words_per_second: 0.65,
-        degraded_gap_secs: 8.0,
-        early_stop_percent: 65,
-        compatible_words_per_second: 1.2,
-        compatible_gap_secs: 5.0,
-    };
+    const THRESHOLDS: Thresholds = Thresholds::STANDARD;
 
     /// `words` evenly spaced word times ending at `last_end_ms`.
     fn timed(words: u64, last_end_ms: u64) -> Vec<(u64, u64)> {

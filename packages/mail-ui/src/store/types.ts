@@ -230,7 +230,8 @@ export interface AppFields {
   savedSearches: SavedSearch[];
   counts: UnreadCounts;
   draftCount: number;
-  showImages: boolean;
+  /** The reader's choice for the open conversation; null while the rule for each sender decides. */
+  showImages: boolean | null;
   reloadKey: number;
   selected: globalThis.Set<string>;
   destructiveOn: boolean;
@@ -376,7 +377,8 @@ export interface AppActions {
   minimizeCompose: () => void;
   restoreCompose: (nonce: number) => void;
   openCompose: () => void;
-  openComposeTo: (to: string, subject: string, body: string) => void;
+  /** `body` is plain text; `bodyHtml`, when given, is what the message holds instead. */
+  openComposeTo: (to: string, subject: string, body: string, bodyHtml?: string) => void;
   openReply: (m: ThreadMessage, all: boolean) => void;
   openForward: (m: ThreadMessage) => void;
   refresh: () => Promise<void>;

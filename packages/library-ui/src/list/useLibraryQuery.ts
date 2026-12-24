@@ -6,6 +6,12 @@ export const LIBRARY_PAGE_SIZE = 50;
 /** A query without its page window. */
 export type LibraryFilter = Omit<LibraryQuery, "offset" | "limit">;
 
+/** `rows` followed by those of `more` it does not hold: rows that arrived meanwhile shift the pages. */
+function mergeRows(rows: LibraryRow[], more: LibraryRow[]): LibraryRow[] {
+  const seen = new Set(rows.map((row) => row.id));
+  return [...rows, ...more.filter((row) => !seen.has(row.id))];
+}
+
 /** Every page matching `filter`, in order. */
 export async function collectAllRows(source: LibrarySource, filter: LibraryFilter): Promise<LibraryRow[]> {
   const collected: LibraryRow[] = [];
@@ -52,6 +58,9 @@ export function useLibraryQuery({
   const [loaded, setLoaded] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const queryGeneration = useRef(0);
+  // How many rows of the current query are on screen: a refresh reads that many again, so rows
+  // selected further down stay in the list.
+  const shown = useRef({ fetchPage: null as unknown, count: 0 });
 
   const fetchPage = useCallback(
     (offset: number) => source.query({ ...filter, offset, limit: LIBRARY_PAGE_SIZE }),
@@ -60,23 +69,22 @@ export function useLibraryQuery({
 
   const refresh = useCallback(async () => {
     const generation = ++queryGeneration.current;
+    const wanted = shown.current.fetchPage === fetchPage ? shown.current.count : 0;
     try {
       let page = await fetchPage(0);
       if (generation !== queryGeneration.current) return;
 
-      if (exhaustive) {
-        const all = [...page.rows];
-        let offset = page.rows.length;
-        while (page.hasMore && page.rows.length > 0) {
-          page = await fetchPage(offset);
-          if (generation !== queryGeneration.current) return;
-          all.push(...page.rows);
-          offset += page.rows.length;
-        }
-        page = { ...page, rows: all };
+      let all = [...page.rows];
+      let read = all.length;
+      while ((exhaustive || all.length < wanted) && page.hasMore && page.rows.length > 0) {
+        page = await fetchPage(read);
+        if (generation !== queryGeneration.current) return;
+        read += page.rows.length;
+        all = mergeRows(all, page.rows);
       }
 
-      setRows(page.rows);
+      shown.current = { fetchPage, count: all.length };
+      setRows(all);
       setTotal(page.total);
       setHasMore(!exhaustive && page.hasMore);
     } catch (e) {
@@ -94,13 +102,15 @@ export function useLibraryQuery({
     try {
       const page = await fetchPage(rows.length);
       if (generation !== queryGeneration.current) return;
-      setRows((current) => [...current, ...page.rows]);
+      shown.current = { fetchPage, count: rows.length + page.rows.length };
+      setRows((current) => mergeRows(current, page.rows));
       setTotal(page.total);
       setHasMore(page.hasMore);
     } catch (e) {
       if (generation === queryGeneration.current) setError(String(e));
     } finally {
-      if (generation === queryGeneration.current) setLoadingMore(false);
+      // Also after a refresh replaced the list: no other request owns the flag.
+      setLoadingMore(false);
     }
   }, [exhaustive, fetchPage, hasMore, rows.length, loadingMore, setError]);
 

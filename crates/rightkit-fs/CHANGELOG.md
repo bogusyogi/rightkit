@@ -2,6 +2,7 @@
 
 ## 0.5.6
 
+- Fixed, not compiled (Mac, Linux): `FileKey::of_path` no longer opens the file. Closing it released every lock this process held on that file, those of a live SQLite database included. A file this process may not read now has an identity too.
 - Additive, from a host: `named` and additions to `tree`. Written, not compiled.
 - Fixed, not compiled: `publish_dir_retaining` and `RetainedPublish::rollback` work on a volume without an exclusive rename (exFAT, some shares), with the same directory fallback as `publish_dir`. They were refused there.
 - Fixed, not compiled: `RetainedPublish::commit` also removes read-only files of the previous tree (Windows), as `publish_dir` does.

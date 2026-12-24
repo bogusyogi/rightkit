@@ -34,11 +34,13 @@ function isoDay(ms: string | null | undefined): string {
   return `${year}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function localDayMs(day: string): string {
+// The end day is the last day of the reply. Gmail answers only mail received before `endTime`, so
+// that is the start of the following day.
+function localDayMs(day: string, daysAfter = 0): string {
   const [y, m, d] = day.split("-").map(Number);
   // The Date(y, m, d) constructor maps years 0-99 to 1900-1999, so set the year explicitly.
   const date = new Date(0);
-  date.setFullYear(y, m - 1, d);
+  date.setFullYear(y, m - 1, d + daysAfter);
   date.setHours(0, 0, 0, 0);
   return String(date.getTime());
 }
@@ -67,7 +69,7 @@ export function useVacationSettings() {
       }
       const start = current.startTime ? Number(current.startTime) : null;
       const end = current.endTime ? Number(current.endTime) : null;
-      if (start != null && end != null && start > end) {
+      if (start != null && end != null && start >= end) {
         setErr(mailLabels().vacationDatesReversed);
         return;
       }
@@ -87,9 +89,9 @@ export function useVacationSettings() {
     set: (patch: Partial<typeof current>) => setVacation({ ...current, ...patch }),
     /** Values for date inputs, "" when unset. */
     startDay: isoDay(current.startTime),
-    endDay: isoDay(current.endTime),
+    endDay: isoDay(current.endTime && String(Number(current.endTime) - 1)),
     setStartDay: (day: string) => setVacation({ ...current, startTime: day ? localDayMs(day) : null }),
-    setEndDay: (day: string) => setVacation({ ...current, endTime: day ? localDayMs(day) : null }),
+    setEndDay: (day: string) => setVacation({ ...current, endTime: day ? localDayMs(day, 1) : null }),
     saving: vacationSaving,
     save,
   };

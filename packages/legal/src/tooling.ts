@@ -2,7 +2,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { assertLegalManifest, materialAcceptanceDigest } from "./index.js";
+import {
+  acceptanceDeclaration, assertLegalManifest, defaultPolicyDescriptors, materialAcceptanceDigest, renderDefaultPolicies,
+  RIGHT_SUITE_COMPANY_FACTS, RIGHT_SUITE_LEGAL_SCHEMA,
+} from "./index.js";
 import type { LegalAppendixDescriptor, LegalDocumentDescriptor, LegalManifest } from "./core.js";
 
 export type SnapshotDocument = Omit<LegalDocumentDescriptor, "sha256"> & { source?: string };
@@ -588,4 +591,82 @@ export function generateNpmLicenseAppendix(options: NpmLicenseAppendixOptions = 
   const output = inside(root, options.output ?? "legal/THIRD_PARTY_NPM_LICENSES.html");
   atomicWrite(root, output, html);
   return { output, packageCount: packages.length, fallbackCount };
+}
+
+export interface LegalPoliciesModuleConfig {
+  /** Name of the bundler plugin. */
+  name: string;
+  /** The import that serves the documents, e.g. `virtual:app-legal`. */
+  moduleId: string;
+  appKey: string;
+  productName: string;
+  effectiveDate: string;
+  acceptanceVersion: string;
+  /** HTTPS base ending in a slash. */
+  publicUrlBase: string;
+  /** The committed receipt the native side checks an agreement against. */
+  receiptFile: string;
+  /** Writes the receipt instead of comparing it. */
+  writeReceipt: boolean;
+  /** The build error when the committed receipt is not what the documents render to. */
+  receiptMismatch: string;
+}
+
+/** The part of a Vite or Rollup plugin the module needs. */
+export interface LegalPoliciesModule {
+  name: string;
+  resolveId(id: string): string | null;
+  load(this: { error(message: string): never }, id: string): string | null;
+}
+
+/**
+ * A bundler plugin whose module exports the default policies an open-source app shows, their version, the digest that is
+ * agreed to and the receipt's documents. The build stops when the committed receipt differs.
+ */
+export function legalPoliciesModule(config: LegalPoliciesModuleConfig): LegalPoliciesModule {
+  const { acceptanceVersion: version, publicUrlBase } = config;
+  const resolved = `\0${config.moduleId}`;
+  return {
+    name: config.name,
+    resolveId: (id) => (id === config.moduleId ? resolved : null),
+    load(id) {
+      if (id !== resolved) return null;
+      const input = { appName: config.productName };
+      const documents = renderDefaultPolicies(input);
+      const manifest: LegalManifest = {
+        schema: RIGHT_SUITE_LEGAL_SCHEMA,
+        suite: "right-suite-desktop",
+        appKey: config.appKey,
+        productName: config.productName,
+        licensor: RIGHT_SUITE_COMPANY_FACTS.legalName,
+        effectiveDate: config.effectiveDate,
+        acceptanceVersion: version,
+        profile: "oss",
+        documents: [
+          ...defaultPolicyDescriptors(input, { version, publicUrlBase }),
+          { id: "third_party_notices", role: "third_party_notices", title: "Third-party notices", version, sha256: hash("third_party_notices"), path: "third_party_notices.md", publicUrl: `${publicUrlBase}third_party_notices/`, treatment: "notice", material: false },
+        ],
+      };
+      const documentsHash = materialAcceptanceDigest(manifest);
+      const legacyHash = hash(documents.filter((d) => d.kind !== "privacy").map((d) => `${d.kind}:${d.sha256}`).join("\n"));
+      const declaration = acceptanceDeclaration(manifest);
+      const receipt = { version, documentsHash, legacyHash, documents: declaration.documents };
+      if (config.writeReceipt) writeFileSync(config.receiptFile, json(receipt));
+      else if (!holdsJson(config.receiptFile, receipt)) this.error(config.receiptMismatch);
+      return [
+        `export const LEGAL_DOCUMENTS = ${JSON.stringify(documents.map((d) => ({ title: d.title, content: d.content })))};`,
+        `export const LEGAL_VERSION = ${JSON.stringify(version)};`,
+        `export const LEGAL_DOCUMENTS_HASH = ${JSON.stringify(documentsHash)};`,
+        `export const LEGAL_RECEIPT_DOCUMENTS = ${JSON.stringify(declaration.documents)};`,
+      ].join("\n");
+    },
+  };
+}
+
+function holdsJson(file: string, expected: object): boolean {
+  try {
+    return JSON.stringify(JSON.parse(readFileSync(file, "utf8"))) === JSON.stringify(expected);
+  } catch {
+    return false;
+  }
 }

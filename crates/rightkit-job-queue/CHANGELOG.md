@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.6.5
+- Fix: boot-stage notes were sent as lifecycle events, so during a restart a host read the old crash as a failed start, and could then miss a real crash. They are no longer sent; only transitions are. Not compiled.
+- Additive, moved from a host: `Dispatcher::with_max_in_flight` (a request past the cap answers a retryable `busy`; `shutdown` and `ping` are never refused) and `Dispatcher::with_init_method` (it succeeds at most once, then `already_initialised`). Both off by default. Written, not compiled.
 - Moved from a host, written, not compiled: `worker_cli`, `Fit::halving`, `read_worker::{unsupported, invalid, internal}`.
 - Additive, moved from a host: `From<JobError> for ServiceError` (feature `service`). Written, not compiled.
 - Fix: a job whose settlement journal file cannot be read is no longer run again; it counts as unsettled until the file reads, is set aside or is gone (`UnsettledRecovery::Rerun` still runs it). Recovery reads the file again; no reopen is needed.

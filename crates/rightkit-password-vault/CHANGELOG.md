@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.4
+- Security, not compiled: `vault.owner.request` for `inject` takes `target` and `overwrite`. Such a request is shown as the action `inject-file` with both, so a window that cannot name the file cannot allow it. An `inject` with no `target` key is refused, so an older client cannot write after an approval that names no file; null means printed. (audit 021-1)
 - Fixed, not compiled: a new HOTP seed or new recovery codes saved over old ones start unused. They kept the old counter and the old used marks, so codes were refused or never handed out. A code that was spent stays spent when the list is reordered, extended or put back, and a key keeps its counter in any spelling.
 
 - Additive. `client::VaultClient::list_query` lists and searches in one call.

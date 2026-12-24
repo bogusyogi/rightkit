@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0
+- Security: the owner queue reads the action `inject-file` with `target` and `overwrite`: a window must show both before it offers to allow it. (audit 021-1)
 
 - Fixed: after a captured login was saved, `useCaptureConfirm` stayed busy, so the next captured login could be neither saved nor dismissed.
 - `EngineCommand`: every command of the package's clients as one union, plus `doctor`; `createDoctorClient`, `useDoctor`.

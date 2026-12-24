@@ -6,6 +6,14 @@ import XCTest
 /// Pure logic and process-table reads only. Nothing here touches Notification Center, a login item
 /// or a privacy grant, so it runs unattended.
 final class RightKitSystemTests: XCTestCase {
+    // MARK: Tools
+
+    func testAToolNameIsNeverRunByTheShell() {
+        let ran = FileManager.default.temporaryDirectory.appendingPathComponent("tool-name-\(UUID().uuidString)")
+        XCTAssertFalse(RightKitToolLocator.isInstalled(command: "$(:>\(ran.path))", home: "/nonexistent"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path))
+    }
+
     // MARK: Processes
 
     func testDockAppsFilterAndSort() {
@@ -202,6 +210,23 @@ final class RightKitSystemTests: XCTestCase {
         XCTAssertEqual(tracker.observe(id: "a", percent: 100), [])
         XCTAssertEqual(tracker.observe(id: "a", percent: 5), [])
         XCTAssertEqual(tracker.observe(id: "a", percent: 85), [80])
+    }
+
+    func testAPassReportsWhatIsHighAtLaunchAndHoldsALevelUntilItClears() {
+        var tracker = RightKitThresholdTracker(thresholds: [70, 90], holdsUntilClear: true)
+        func pass(_ readings: [(id: String, percent: Double)]) -> [String] {
+            tracker.observeAll(readings, launchLevel: 70).map { "\($0.id)\($0.threshold)" }
+        }
+        XCTAssertEqual(pass([("a", 75), ("b", 95)]), ["b90"])
+        XCTAssertEqual(pass([("a", 95), ("b", 80), ("c", 75)]), ["a90", "c70"])
+        XCTAssertEqual(pass([("b", 95)]), [])
+        XCTAssertEqual(pass([("a", 95), ("b", 10)]), ["a90"])
+        XCTAssertEqual(pass([("b", 75)]), ["b70"])
+    }
+
+    func testASavedOrderPutsItsIdsFirst() {
+        XCTAssertEqual(RightKitSavedOrder.arrange(["a", "b", "c"], by: ["c", "x", "a"], id: { $0 }), ["c", "a", "b"])
+        XCTAssertEqual(RightKitSavedOrder.remember(["b", "a"], keeping: ["a", "x"]), ["b", "a", "x"])
     }
 
     func testStaleReadingForgetsAndMutedStillUpdates() {
