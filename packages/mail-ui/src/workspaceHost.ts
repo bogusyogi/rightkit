@@ -40,6 +40,7 @@ import {
   setTaskStatus,
   truncateEventSeries,
   updateContact,
+  mergeContacts,
   updateEvent,
 } from "./lib/ipc.js";
 import { setPref } from "./lib/preferences.js";
@@ -78,6 +79,7 @@ export const mailWorkspaceClient: WorkspaceClient = {
   listAllContacts,
   createContact,
   updateContact,
+  mergeContacts,
   deleteContact,
   listContactGroups,
   createMeet,
