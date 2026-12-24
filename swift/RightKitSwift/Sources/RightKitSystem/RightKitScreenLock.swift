@@ -2,17 +2,25 @@
 import AppKit
 
 public enum RightKitScreenLock {
-    private static let sessionTool =
-        "/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession"
+    private static let loginFramework =
+        "/System/Library/PrivateFrameworks/login.framework/Versions/Current/login"
 
-    /// Locks the screen. False when this Mac has no lock helper.
+    typealias LockCall = @convention(c) () -> Int32
+
+    /// The system's own "lock now" call; nil when this macOS does not offer it.
+    static func lockCall() -> LockCall? {
+        guard let handle = dlopen(loginFramework, RTLD_LAZY),
+              let symbol = dlsym(handle, "SACLockScreenImmediate")
+        else { return nil }
+        return unsafeBitCast(symbol, to: LockCall.self)
+    }
+
+    /// Locks the screen. False when this Mac has no lock call.
     @discardableResult
     public static func lock() -> Bool {
-        guard FileManager.default.isExecutableFile(atPath: sessionTool) else { return false }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: sessionTool)
-        process.arguments = ["-suspend"]
-        try? process.run()
+        guard let call = lockCall() else { return false }
+        // The call's result is not documented, so it is not read.
+        _ = call()
         return true
     }
 }
