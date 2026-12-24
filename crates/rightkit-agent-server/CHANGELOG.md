@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0
+- Fixed: a conductor run's goal and summary were remembered in global scope, so another repository could recall them. They are now kept in the run's workspace scope. Not compiled.
 - Fixed: the terminal's live shell output stopped updating after 64 KiB. It now follows the command to its end. Not compiled.
 - Fixed: `--oss` and `--local-provider` without a subcommand were usage errors. They now start the session, also with `-p`. Not compiled.
 - Fixed: on Windows, `-p "text"` dropped piped input without saying so. A piped or redirected input is now appended to the prompt. Not compiled.
