@@ -572,11 +572,12 @@ impl<H: ResidentHost> ResidentAttach<H> {
     }
 
     /// [`ResidentAttach::hand_over`] of a secret frame, retried every [`HANDOVER_RETRY`]:
-    /// `frame(id)` goes to an engine as the secret body of `method`, else to `local`.
-    pub fn hand_over_secret(
+    /// `frame(id)` goes to an engine as the secret body of `method`, else to `local`. The frame is
+    /// kept in the host's own type, so one that wipes itself on drop still does.
+    pub fn hand_over_secret<F: std::ops::Deref<Target = String>>(
         &'static self,
         method: &str,
-        frame: impl Fn(u64) -> Result<String, String>,
+        frame: impl Fn(u64) -> Result<F, String>,
         local: impl Fn(&str) -> Result<(), String>,
         note: impl Fn(HandoverNote<'_>),
     ) {
