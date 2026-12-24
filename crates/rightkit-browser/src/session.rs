@@ -1789,8 +1789,15 @@ mod tests {
         // A real consented profile cannot be imported in a test; this is what launch sets for one.
         session.guard.consented.store(true, Ordering::SeqCst);
         let page = session.new_page("about:blank").await.unwrap();
+        // A closed shadow root and a frame hold fields too; `b` is a plain focusable container.
         page.eval(
-            "document.body.innerHTML='<input id=u><input id=pw type=password>';\
+            "document.body.innerHTML='<input id=u><input id=pw type=password>\
+             <div id=b role=button tabindex=0></div><div id=host></div><iframe id=f></iframe>';\
+             const root=document.getElementById('host').attachShadow({mode:'closed'});\
+             root.innerHTML='<input type=password><input>';\
+             window.hidden_fields=root.querySelectorAll('input');\
+             document.getElementById('f').contentDocument.body.innerHTML=\
+             '<input type=password>';\
              document.getElementById('u').focus()",
         )
         .await
@@ -1809,6 +1816,25 @@ mod tests {
         page.fill(&crate::Target::css("#u"), "name", true)
             .await
             .unwrap();
+        // Refused: a password field in a closed shadow root or a frame, and one the page hides
+        // behind its own `activeElement`.
+        for focus in [
+            "window.hidden_fields[0].focus()",
+            "document.getElementById('f').contentDocument.querySelector('input').focus()",
+            "document.getElementById('pw').focus();Object.defineProperty(document,\
+             'activeElement',{get:()=>document.getElementById('u'),configurable:true})",
+        ] {
+            page.eval(focus).await.unwrap();
+            assert!(page.type_text("s").await.is_err(), "{focus}");
+        }
+        // Allowed: the other field in the closed root, and a focused container.
+        for focus in [
+            "delete document.activeElement;window.hidden_fields[1].focus()",
+            "document.getElementById('b').focus()",
+        ] {
+            page.eval(focus).await.unwrap();
+            page.type_text("j").await.expect(focus);
+        }
         session.close().await.unwrap();
     }
 }

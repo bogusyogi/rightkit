@@ -10,7 +10,9 @@ use crate::error::{cdp, BrowserError, Result};
 use crate::keys::{self, KeyDef};
 use crate::policy::{ActionKind, AdmissionRequest, BlockedRequest, Guard, LifecycleKind};
 use chromiumoxide::cdp::browser_protocol::accessibility::GetFullAxTreeParams;
-use chromiumoxide::cdp::browser_protocol::dom::SetFileInputFilesParams;
+use chromiumoxide::cdp::browser_protocol::dom::{
+    BackendNodeId, DescribeNodeParams, ResolveNodeParams, SetFileInputFilesParams, ShadowRootType,
+};
 use chromiumoxide::cdp::browser_protocol::emulation::SetUserAgentOverrideParams;
 use chromiumoxide::cdp::browser_protocol::fetch::{
     EnableParams as FetchEnableParams, EventRequestPaused, FailRequestParams, RequestPattern,
@@ -25,13 +27,14 @@ use chromiumoxide::cdp::browser_protocol::inspector::{
 use chromiumoxide::cdp::browser_protocol::network::{
     ErrorReason, Headers, SetCookiesParams, SetExtraHttpHeadersParams,
 };
-use chromiumoxide::cdp::browser_protocol::page::CreateIsolatedWorldParams;
 use chromiumoxide::cdp::browser_protocol::page::{
     CaptureScreenshotFormat, CaptureScreenshotParams, Viewport,
 };
+use chromiumoxide::cdp::browser_protocol::page::{CreateIsolatedWorldParams, FrameId};
 use chromiumoxide::cdp::js_protocol::runtime::{
-    AddBindingParams, EvaluateParams, EventBindingCalled, EventConsoleApiCalled,
-    EventExceptionThrown, ExecutionContextId,
+    AddBindingParams, CallFunctionOnParams, EvaluateParams, EventBindingCalled,
+    EventConsoleApiCalled, EventExceptionThrown, ExecutionContextId, ReleaseObjectGroupParams,
+    RemoteObject, RemoteObjectId,
 };
 use chromiumoxide::page::{Page, ScreenshotParams};
 use futures::StreamExt;
@@ -1670,12 +1673,144 @@ impl BrowserPage {
         if !self.guard.consented.load(Ordering::SeqCst) || keeps_field(key) {
             return Ok(());
         }
-        if self.eval_internal(FOCUS_TAKES_INPUT_JS).await?.as_bool() == Some(true) {
+        if self.focus_takes_input().await? {
             return Ok(());
         }
         Err(BrowserError::Denied(
             "typing into a password field, or a field that cannot be checked, is refused".into(),
         ))
+    }
+
+    /// False when the element that has focus is a password field. DevTools follows the focus
+    /// through closed shadow roots and frames, and the questions are put in an isolated world,
+    /// where the page's scripts cannot answer them. A frame DevTools cannot show is not allowed.
+    async fn focus_takes_input(&self) -> Result<bool> {
+        let frame = self
+            .inner
+            .mainframe()
+            .await
+            .map_err(cdp)?
+            .ok_or_else(|| BrowserError::Invalid("the page has no main frame".into()))?;
+        let answer = self.walk_focus(frame).await;
+        let _ = self
+            .inner
+            .execute(ReleaseObjectGroupParams::new(FOCUS_WORLD))
+            .await;
+        answer
+    }
+
+    async fn walk_focus(&self, frame: FrameId) -> Result<bool> {
+        let mut context = self.focus_world(frame).await?;
+        let mut document = EvaluateParams::new("document");
+        document.context_id = Some(context);
+        document.object_group = Some(FOCUS_WORLD.into());
+        let document = self.inner.execute(document).await.map_err(cdp)?;
+        let document =
+            document.result.result.object_id.clone().ok_or_else(|| {
+                BrowserError::Invalid("the page's document cannot be read".into())
+            })?;
+        let Some(mut element) = self.active_element(document).await? else {
+            return Ok(true);
+        };
+        // Each turn goes one shadow root or frame deeper, so it ends with the document.
+        'deeper: loop {
+            let node = self
+                .inner
+                .execute(DescribeNodeParams {
+                    object_id: Some(element.clone()),
+                    depth: Some(1),
+                    pierce: Some(true),
+                    ..Default::default()
+                })
+                .await
+                .map_err(cdp)?
+                .result
+                .node
+                .clone();
+            if let Some(inside) = &node.content_document {
+                let frame = node
+                    .frame_id
+                    .clone()
+                    .ok_or_else(|| BrowserError::Invalid("the focused frame has no id".into()))?;
+                context = self.focus_world(frame).await?;
+                let inside = self.node_in(inside.backend_node_id, context).await?;
+                match self.active_element(inside).await? {
+                    Some(next) => {
+                        element = next;
+                        continue;
+                    }
+                    None => return Ok(true),
+                }
+            }
+            if matches!(node.local_name.as_str(), "iframe" | "frame") {
+                return Ok(false);
+            }
+            for root in node.shadow_roots.iter().flatten() {
+                if root.shadow_root_type == Some(ShadowRootType::UserAgent) {
+                    continue;
+                }
+                let root = self.node_in(root.backend_node_id, context).await?;
+                if let Some(next) = self.active_element(root).await? {
+                    element = next;
+                    continue 'deeper;
+                }
+            }
+            let password = self.call_on(element, IS_PASSWORD_FIELD_JS, true).await?;
+            return Ok(password.value.as_ref().and_then(Value::as_bool) == Some(false));
+        }
+    }
+
+    async fn focus_world(&self, frame: FrameId) -> Result<ExecutionContextId> {
+        let mut world = CreateIsolatedWorldParams::new(frame);
+        world.world_name = Some(FOCUS_WORLD.into());
+        world.grant_univeral_access = Some(false);
+        let made = self.inner.execute(world).await.map_err(cdp)?;
+        Ok(made.result.execution_context_id)
+    }
+
+    async fn node_in(
+        &self,
+        node: BackendNodeId,
+        context: ExecutionContextId,
+    ) -> Result<RemoteObjectId> {
+        let resolved = self
+            .inner
+            .execute(ResolveNodeParams {
+                backend_node_id: Some(node),
+                object_group: Some(FOCUS_WORLD.into()),
+                execution_context_id: Some(context),
+                ..Default::default()
+            })
+            .await
+            .map_err(cdp)?;
+        resolved
+            .result
+            .object
+            .object_id
+            .clone()
+            .ok_or_else(|| BrowserError::Invalid("a focused node cannot be read".into()))
+    }
+
+    async fn call_on(
+        &self,
+        object: RemoteObjectId,
+        function: &str,
+        by_value: bool,
+    ) -> Result<RemoteObject> {
+        let mut call = CallFunctionOnParams::new(function);
+        call.object_id = Some(object);
+        call.object_group = Some(FOCUS_WORLD.into());
+        call.return_by_value = Some(by_value);
+        let answered = self.inner.execute(call).await.map_err(cdp)?;
+        Ok(answered.result.result.clone())
+    }
+
+    /// `activeElement` of a document or shadow root.
+    async fn active_element(&self, scope: RemoteObjectId) -> Result<Option<RemoteObjectId>> {
+        let active = self
+            .call_on(scope, "function(){return this.activeElement}", false)
+            .await?;
+        Ok(active.object_id)
     }
 
     async fn press_locked(&self, spec: &str) -> Result<()> {
@@ -2116,17 +2251,11 @@ fn keeps_field(key: &str) -> bool {
     )
 }
 
-/// True when the element that has focus, through open shadow roots and readable frames, is known
-/// not to be a password field. A frame that cannot be read, and an element that may hide a closed
-/// shadow root, are not known.
-const FOCUS_TAKES_INPUT_JS: &str = r#"(()=>{let e=document.activeElement;while(e){
-if(e.shadowRoot&&e.shadowRoot.activeElement){e=e.shadowRoot.activeElement;continue}
-const t=e.localName;
-if(t==='iframe'||t==='frame'||t==='object'||t==='embed'){const d=e.contentDocument;if(!d)return false;e=d.activeElement;continue}
-if(t==='input')return e.type!=='password'&&!/password/i.test(e.getAttribute('autocomplete')||'');
-if(e.isContentEditable||e===e.ownerDocument.body)return true;
-return !(t.includes('-')||/^(article|aside|blockquote|div|footer|h[1-6]|header|main|nav|p|section|span)$/.test(t))}
-return true})()"#;
+/// Name of the isolated world, and of the object group, of the password field check.
+const FOCUS_WORLD: &str = "rightkit-focus-check";
+
+const IS_PASSWORD_FIELD_JS: &str = "function(){return this.localName==='input'&&\
+    (this.type==='password'||/password/i.test(this.getAttribute('autocomplete')||''))}";
 
 fn describe(t: &Target) -> String {
     match t {
