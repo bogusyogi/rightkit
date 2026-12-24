@@ -53,6 +53,24 @@ impl InstallerCard {
     }
 }
 
+/// What a person can answer the card with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageChoice {
+    Eject,
+    Dismiss,
+}
+
+impl InstallerCard {
+    /// The answers on offer: none while an eject runs.
+    pub fn choices(&self, busy: bool) -> &'static [ImageChoice] {
+        if busy {
+            &[]
+        } else {
+            &[ImageChoice::Eject, ImageChoice::Dismiss]
+        }
+    }
+}
+
 struct Model {
     card: Option<InstallerCard>,
     dismissed: BTreeSet<String>,
@@ -265,5 +283,27 @@ impl<H: ImageCardHost + 'static> ImageCardFlow<H> {
             self.model().busy = false;
             self.host.changed();
         }
+    }
+}
+
+#[cfg(test)]
+mod choice_tests {
+    use super::{ImageChoice, InstallerCard};
+    use crate::eject_windows::InstallerImage;
+
+    #[test]
+    fn a_running_eject_offers_no_answer() {
+        let card = InstallerCard {
+            image: InstallerImage {
+                mount: "E:\\".into(),
+                installer: "setup.exe".into(),
+            },
+            problem: None,
+        };
+        assert_eq!(card.choices(true), &[] as &[ImageChoice]);
+        assert_eq!(
+            card.choices(false),
+            &[ImageChoice::Eject, ImageChoice::Dismiss]
+        );
     }
 }

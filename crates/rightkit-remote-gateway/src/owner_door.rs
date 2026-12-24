@@ -34,10 +34,9 @@ pub const SECURE_LIST: &str = "remote.secure.list";
 pub const SECURE_REMOVE: &str = "remote.secure.remove";
 pub const SCREEN_PERMISSIONS_STATUS: &str = "screen.permissions.status";
 pub const SCREEN_PERMISSIONS_REQUEST: &str = "screen.permissions.request";
-pub const SCREEN_SPOT_CURRENT: &str = "screen.spot.current";
-pub const SCREEN_SPOT_END: &str = "screen.spot.end";
-pub const SCREEN_LEASE_CURRENT: &str = "screen.lease.current";
-pub const SCREEN_LEASE_END: &str = "screen.lease.end";
+pub use rightkit_automation::screen_methods::{
+    SCREEN_LEASE_CURRENT, SCREEN_LEASE_END, SCREEN_SPOT_CURRENT, SCREEN_SPOT_END,
+};
 
 /// The methods [`approval`] serves.
 pub const APPROVAL_QUERY_METHODS: &[&str] = &[

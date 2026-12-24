@@ -2,6 +2,7 @@
 
 ## 0.1.0
 
+- Changed, moved from a host, not compiled: `hub_alerts::HubAlerts::take` takes the notification and alert-kind settings, and `levels::drop_hub_owned_warnings` takes the hub check setting and whether the hub runs.
 - Moved from a host, not compiled: `notice::Kind::always_delivered` and `notice::Raised::card` with `RaisedCard` and `Says`.
 - `plugin_asks`: `run_answer` runs the allow or decline command and reads the state it answers with; `PluginAsks::watch` takes the delay before the first pass. Moved from a host, with tests of both and of the order of the questions. Not compiled or run.
 - Additive, moved from a host, not compiled: `hub_alerts::HubAlerts` (alerts a service raises by id, shown once), `notice::Kind::{about_provider, tree_mark}`, `session_watch::Ended::kind` and `SessionWatch::lit`.

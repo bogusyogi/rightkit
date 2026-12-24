@@ -130,9 +130,14 @@ pub enum DriveRise<'a> {
     Health { name: &'a str },
 }
 
-/// While the hub runs its own drive health check the notch raises no health warning.
-pub fn drop_hub_owned_warnings<T>(warnings: &mut Vec<T>, hub_checks: impl FnOnce() -> bool) {
-    if !warnings.is_empty() && hub_checks() {
+/// While the hub's drive health check is on and the hub runs, the hub owns the health warnings
+/// and the notch raises none.
+pub fn drop_hub_owned_warnings<T>(
+    warnings: &mut Vec<T>,
+    hub_check_on: bool,
+    hub_running: impl FnOnce() -> bool,
+) {
+    if !warnings.is_empty() && hub_check_on && hub_running() {
         warnings.clear();
     }
 }
@@ -229,5 +234,19 @@ impl Drop for LevelPass<'_> {
         let seen = std::mem::take(&mut self.seen);
         self.rise.levels.retain(|key, _| seen.contains(key));
         self.rise.seeded = true;
+    }
+}
+
+#[cfg(test)]
+mod hub_owned_tests {
+    use super::drop_hub_owned_warnings;
+
+    #[test]
+    fn the_hub_owns_warnings_only_when_its_check_is_on_and_it_runs() {
+        for (on, running, kept) in [(true, true, 0), (true, false, 1), (false, true, 1)] {
+            let mut warnings = vec!["disk"];
+            drop_hub_owned_warnings(&mut warnings, on, || running);
+            assert_eq!(warnings.len(), kept);
+        }
     }
 }

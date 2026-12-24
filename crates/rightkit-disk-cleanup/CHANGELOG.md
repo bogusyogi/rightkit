@@ -7,6 +7,7 @@
 - Changed before its first release, not compiled: `compress_run::compress_path` takes `enabled` first and answers `CompressPathError::Off` without it.
 - `storage_search::Changed::from_value`, a raw `changed` argument. Moved from a host app. Additive. Not compiled.
 - Additive, moved from an app, not compiled: `item_actions::reveal_item`.
+- Additive, moved from a host, not compiled: `installer_card::{ImageChoice, InstallerCard::choices}`, the answers the card offers.
 - Additive, moved from a host, not compiled: `cleanup_runs::background_scan_and_save`, `duplicates::scan_folder_when`, `folder_growth::{history_copy, BackgroundSaves::save_history}` and `storage_index::Host::home_scanned`, which `Host::scanned` now calls for a scan of the home folder. Adds `rightkit-sys` and, on macOS, `rightkit-sysmem`.
 - Additive, from a host, written, not compiled: `item_actions::{PREVIEW_REPLY_BYTES, fits_reply}`, the preview size one engine reply carries; the host words the refusal.
 - Additive, moved from an app, not compiled: `cli::volumes::has_no_drive` and `scan_summary::bounded_reclaim`.

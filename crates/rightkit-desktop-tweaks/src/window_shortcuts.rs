@@ -20,8 +20,9 @@ pub trait Host: Sync {
     fn enabled(&self) -> bool;
     /// The stored choices, one `id=shortcut` entry each.
     fn chosen(&self) -> Vec<String>;
-    /// Whether the extra shortcut may be registered.
-    fn allow_extra(&self) -> bool;
+    /// The stored answer to the extra shortcut's conflict: `Some(false)` leaves the other program
+    /// its keys.
+    fn extra_conflict_answer(&self) -> Option<bool>;
     /// The extra shortcut was refused; `display` names its keys.
     fn extra_refused(&self, display: &str);
     fn extra_pressed(&self);
@@ -200,7 +201,7 @@ impl WindowShortcuts {
         let report = self.slots.sync(
             kit,
             &wanted,
-            |slot| slot != ALL.len() || self.host.allow_extra(),
+            |slot| slot != ALL.len() || allow_extra(self.host.extra_conflict_answer()),
             |slot, chord| {
                 if slot == ALL.len() {
                     self.host.extra_refused(&texts(chord).1);
@@ -226,5 +227,22 @@ impl WindowShortcuts {
                 .log("window_keys", &[("held", &count), ("refused", &lost)]);
         }
         *last = refused;
+    }
+}
+
+/// The extra shortcut is registered unless the stored answer was to leave it.
+fn allow_extra(answer: Option<bool>) -> bool {
+    answer != Some(false)
+}
+
+#[cfg(test)]
+mod extra_tests {
+    use super::allow_extra;
+
+    #[test]
+    fn only_an_answer_to_leave_it_blocks_the_extra_shortcut() {
+        assert!(allow_extra(None));
+        assert!(allow_extra(Some(true)));
+        assert!(!allow_extra(Some(false)));
     }
 }

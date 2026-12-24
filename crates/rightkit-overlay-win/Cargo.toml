@@ -15,7 +15,7 @@ include = ["src/**", "tests/**", "examples/**", "README.md", "CHANGELOG.md", "NO
 
 [features]
 default = []
-# `takeover_runner`: the takeover's thread, which finds the window a request names through rightkit-automation.
+# `takeover_runner` and `lease_runner`: the takeover's and the lease's threads, over rightkit-automation.
 takeover-loop = ["dep:rightkit-automation"]
 # `uia`: the accessibility trees of the lease banner and the takeover, over rightkit-a11y-win.
 uia = ["dep:rightkit-a11y-win"]

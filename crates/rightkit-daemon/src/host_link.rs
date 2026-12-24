@@ -9,9 +9,12 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::{
-    Client, ClientConfig, ConnectError, HostExpectation, ServiceError, Suite,
-    ERROR_CONNECTION_CLOSED, ERROR_TIMEOUT,
+    Client, ClientConfig, ConnectError, HostExpectation, ServiceError, Suite, ENGINE_SHUTTING_DOWN,
+    ENGINE_STARTING, ERROR_CONNECTION_CLOSED, ERROR_TIMEOUT,
 };
+
+/// The time [`HostLink::poll`] gives one answer.
+const POLL_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Why a call to the host gave no result.
 #[derive(Debug)]
@@ -47,8 +50,6 @@ pub struct HostLink {
     app: &'static str,
     /// The host's executable, as path components below the folder of the running program.
     host: &'static [&'static str],
-    /// The host's own codes for "not up yet" and "going away".
-    unready: &'static [&'static str],
     poll: Mutex<Option<Client>>,
 }
 
@@ -57,13 +58,11 @@ impl HostLink {
         service: &'static str,
         app: &'static str,
         host: &'static [&'static str],
-        unready: &'static [&'static str],
     ) -> Self {
         Self {
             service,
             app,
             host,
-            unready,
             poll: Mutex::new(None),
         }
     }
@@ -103,6 +102,11 @@ impl HostLink {
             .call_large(method, params, on_event)
             .map(drop)
             .map_err(|error| self.classify(error))
+    }
+
+    /// [`poll_within`](Self::poll_within) with the standard poll deadline.
+    pub fn poll(&self, method: &str, params: Value) -> Result<Value, Failure> {
+        self.poll_within(method, params, POLL_DEADLINE)
     }
 
     /// A call on the kept connection, which is dropped after an unreachable or unknown outcome.
@@ -146,7 +150,7 @@ impl HostLink {
     }
 
     fn classify(&self, error: ServiceError) -> Failure {
-        if self.unready.contains(&error.code.as_str()) {
+        if matches!(error.code.as_str(), ENGINE_STARTING | ENGINE_SHUTTING_DOWN) {
             return unreachable(error);
         }
         if error.retryable || matches!(error.code.as_str(), ERROR_CONNECTION_CLOSED | ERROR_TIMEOUT)
@@ -166,7 +170,17 @@ fn unreachable(error: ServiceError) -> Failure {
 
 #[cfg(test)]
 mod failure_tests {
-    use super::Failure;
+    use super::{Failure, HostLink};
+    use crate::{ServiceError, ENGINE_SHUTTING_DOWN, ENGINE_STARTING};
+
+    #[test]
+    fn a_host_starting_or_stopping_is_unreachable() {
+        let link = HostLink::new("s", "a", &["host"]);
+        for code in [ENGINE_STARTING, ENGINE_SHUTTING_DOWN] {
+            let failure = link.classify(ServiceError::new(code, "wait"));
+            assert!(matches!(failure, Failure::Unreachable(_)));
+        }
+    }
 
     #[test]
     fn a_refusal_is_shown_without_its_code() {

@@ -2,6 +2,7 @@
 
 ## 0.9.12
 - Additive, moved from an app, not compiled: `resident_run::always_on_switch`.
+- Changed, moved from a host, not compiled: `host_link::HostLink::new` no longer takes the unready codes (starting and shutting down are built in), and `HostLink::poll` polls with a 10 s deadline.
 - Additive, moved from a host, not compiled: `resident_supervisor::ResidentStatus::published` and `ResidentSupervisor::{owns_engine, undecided}`.
 - Additive, moved from an app, not compiled: `engine_cli::Restart::here`.
 - Additive, moved from a host, not compiled: `supervision::{resident_args, USAGE_EXIT}` and, with `engine-cli`, `From<Result<T, rightkit_app_cli::engine::Failure>>` for `engine_cli::ShutdownReply`.
