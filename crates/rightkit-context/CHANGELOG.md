@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- `ledger search` searches only the current repository, so sections of other repositories no longer crowd its matches out of the result.
 - A session with a named memory caller runs only `memory push`, `search`, `get`, `list` and `scopes`; a malformed caller runs nothing; `hook`, `blueprint hook` and `receipts confirm` are refused with exit 0. The rule is `dispatch::caller_refusal`, for a host with its own dispatch. Before, such a session could delete, erase, put and export memories.
 - Every program that opens the graph folder moves to `rightkit-repo-graph` 0.5.0 in the same release; each stored graph is rebuilt once.
 - `blueprint` gains `check` and `hook` (module `blueprint_hook`); `status` carries the hook measures and sensors; a write refused because the resident holds the store is sent to the resident.
