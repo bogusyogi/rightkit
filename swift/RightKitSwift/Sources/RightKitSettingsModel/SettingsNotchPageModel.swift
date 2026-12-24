@@ -149,13 +149,7 @@ public final class SettingsNotchPageModel<Kind: Sendable, Context: Equatable & S
 
     /// The setting of a key the notch publishes with what its row needs; nil hides the row.
     public func setting(_ key: String, publishing need: SettingsRowNeed) -> HubSetting? {
-        let published =
-            switch need {
-            case .value: has(key)
-            case .options: !options(key).isEmpty
-            case .number: number(key) != nil
-            }
-        return published ? catalog[key] : nil
+        publishes(key, need) ? catalog[key] : nil
     }
 
     /// The ids of a list setting that are offered and chosen. A notch that publishes no choice gets
