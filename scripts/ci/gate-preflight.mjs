@@ -66,6 +66,19 @@ export function selectedRange(dir, selected) {
   return { commit: selected, parent: bases[0] };
 }
 
+/** CI starts on the last commit, not on the branch: its plan compares with HEAD's first parent, or with main's side when HEAD merges main. */
+export function planBase(dir) {
+  const git = (at, args) => spawnSync("git", args, { cwd: at, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  const at = (rev, where = dir) => git(where, ["rev-parse", "--verify", "-q", rev]).stdout.trim();
+  const first = at("HEAD^1^{commit}");
+  if (!first) throw new Error("preflight requires the first parent of HEAD to plan CI; fetch checkout history and retry");
+  const second = at("HEAD^2^{commit}");
+  const trunk = "refs/remotes/origin/main^{commit}";
+  const main = at(trunk) || at(trunk, sourceCheckout(dir));
+  const onMain = (rev) => git(dir, ["merge-base", "--is-ancestor", rev, main]).status === 0;
+  return second && !onMain(first) && onMain(second) ? second : first;
+}
+
 // Reuse the production selector, shard planner and secret scanner without
 // asserting a GitHub identity, dispatching a run or executing shard commands.
 export async function planCommitted(dir, parent, commit) {
@@ -185,7 +198,7 @@ async function managed() {
     return code;
   }
   console.log("preflight: planning Windows and macOS commands and scanning their selected inputs");
-  const { windows, macos, scanned } = await planCommitted(root, parent, commit);
+  const { windows, macos, scanned } = await planCommitted(root, planBase(root), commit);
   console.log(`preflight: ${windows} Windows and ${macos} macOS commands planned, ${scanned} directories scanned`);
   return code;
 }
