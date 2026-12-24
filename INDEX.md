@@ -8,7 +8,7 @@ Version columns: **Source** is the manifest version. **Published** is the latest
 
 Flags: `ok` means source, published and staged agree. `staged, not yet published` is in-flight work. `private` has no registry record by design. `MISMATCH` needs a release decision.
 
-Flagged mismatches: 1.
+Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
@@ -276,7 +276,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-vault-agent` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | vault-agent | Engine side of agent access to a rightkit-password-vault: pairing, grants, the approval queue, receipts, per-principal SSH signing and vault.agent.call, which runs the connector gateway inside the engine so no secret reaches an agent. |
 | `rightkit-vault-cli` | crates.io | 0.2.1 | 0.2.0 | 0.2.1 | staged, not yet published | vault-cli | Library for a vault command-line program: secret references, .env profiles, template rendering, owner-approved reads, runs and injection, and shell completions. Every secret use waits for the vault owner to approve it in the app. |
 | `rightkit-vault-connectors` | crates.io | 0.2.0 | 0.2.0 | 0.2.0 | ok | vault-connectors | Typed service connectors for the RightPass broker: GitHub pull requests, Stripe invoice reads and owner-defined custom actions, each one fixed host, method and path template, policy-gated, request-forgery guarded, with allow-listed redacted responses and a receipt per call. |
-| `rightkit-vault-engine` | crates.io | 0.2.2 | 0.2.0 | 0.2.1 | **MISMATCH staged 0.2.1 != source 0.2.2** | vault-engine | What an app's engine process adds around the vault command set: import and export, vault health, a passkey provider service, a browser lock signal and one SSH agent endpoint per paired agent. |
+| `rightkit-vault-engine` | crates.io | 0.2.2 | 0.2.0 | 0.2.2 | staged, not yet published | vault-engine | What an app's engine process adds around the vault command set: import and export, vault health, a passkey provider service, a browser lock signal and one SSH agent endpoint per paired agent. |
 | `rightkit-vault-health` | crates.io | 0.2.0 | 0.2.0 | 0.2.0 | ok | vault-health | Local vault health for RightPass: reused, duplicate, weak and old credential detection with ids and scores only, plus an opt-in Pwned Passwords k-anonymity breach check behind a trait the engine can disable. |
 | `rightkit-vault-import` | crates.io | 0.2.2 | 0.2.1 | 0.2.2 | staged, not yet published | vault-import-export | Import into and export from the RightPass vault: NordPass, 1Password (CSV and 1PUX), Bitwarden (CSV and unencrypted JSON), KeePass XML and FIDO Credential Exchange parsers to neutral items with a reconciliation report that never holds a secret and never drops a field silently, plus a passphrase-sealed export. |
 | `rightkit-vault-mcp` | crates.io | 0.2.0 | 0.1.0 | 0.2.0 | staged, not yet published | vault-agent-mcp | The RightPass agent surface: a typed-tools-only MCP server (stdio) and a thin Rust SDK for agents. An agent can use a credential and never read it: the engine runs the connector, so no credential ever reaches this crate; no vault search, no generic HTTP, no process tool, no approval tool, results are redacted connector output, receipts and status only. |

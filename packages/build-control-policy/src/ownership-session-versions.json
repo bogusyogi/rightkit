@@ -1031,7 +1031,7 @@
     "rightkit-vault-agent": "0.2.1",
     "rightkit-vault-cli": "0.2.1",
     "rightkit-vault-connectors": "0.2.0",
-    "rightkit-vault-engine": "0.2.1",
+    "rightkit-vault-engine": "0.2.2",
     "rightkit-vault-health": "0.2.0",
     "rightkit-vault-import": "0.2.2",
     "rightkit-vault-mcp": "0.2.0",
