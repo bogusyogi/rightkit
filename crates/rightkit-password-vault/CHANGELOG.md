@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.4
+- Fixed, not compiled: a new HOTP seed or new recovery codes saved over old ones start unused. They kept the old counter and the old used marks, so codes were refused or never handed out.
 
 - Additive. `client::VaultClient::list_query` lists and searches in one call.
 - Tests: a save through the command set that fails with `vault_io` leaves the file and the open vault readable.

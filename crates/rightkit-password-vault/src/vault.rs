@@ -54,7 +54,7 @@ mod history;
 mod meta;
 mod rotation;
 
-use history::{encode_body, remember, PastVersion};
+use history::{drop_marks_of_replaced_secrets, encode_body, remember, PastVersion};
 pub use history::{ItemPatch, TrashedItem, VersionInfo, MAX_VERSIONS, TRASH_RETENTION_SECS};
 pub use meta::{CustomField, FieldKind, ItemMeta, Section};
 pub use rotation::{RootRotation, MAX_LOCAL_RECORD_BYTES};
@@ -1541,6 +1541,9 @@ impl Vault {
                 .unwrap_or_default(),
         };
         crate::template::derive(body.kind, &mut body.fields, &body.secrets);
+        if let Some((_, old)) = &old {
+            drop_marks_of_replaced_secrets(&mut body, old);
+        }
         if let (Some((revision, old)), true) = (&old, draft.keep_history) {
             remember(&mut body, old, revision, now);
         }
