@@ -14,7 +14,6 @@ fn a_folder_swapped_for_another_of_the_same_name_is_listed_again() {
     cfg.home_dirs = Some(Vec::new());
     std::env::set_var("HOME", &base);
     let index = Index::open(cfg).unwrap();
-    index.wait_ready();
 
     // Kept beside the root, so the new folder cannot get its file id.
     std::fs::rename(root.join("app"), base.join("old-app")).unwrap();
