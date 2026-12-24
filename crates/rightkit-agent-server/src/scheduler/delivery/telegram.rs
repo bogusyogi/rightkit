@@ -96,17 +96,45 @@ fn telegram_schedule_message(
 }
 
 pub(super) fn truncate_telegram_text(text: &str) -> String {
-    const MAX_TELEGRAM_TEXT_CHARS: usize = 4096;
-    if text.chars().count() <= MAX_TELEGRAM_TEXT_CHARS {
+    // Telegram's 4096 limit counts UTF-16 code units, not chars.
+    const MAX_TELEGRAM_TEXT_UNITS: usize = 4096;
+    const MARKER_BUDGET_UNITS: usize = 32;
+    if text.encode_utf16().count() <= MAX_TELEGRAM_TEXT_UNITS {
         return text.to_string();
     }
-    let mut truncated = text
-        .chars()
-        .take(MAX_TELEGRAM_TEXT_CHARS.saturating_sub(32))
-        .collect::<String>();
+    let mut truncated = String::new();
+    let mut units = 0usize;
+    for ch in text.chars() {
+        units += ch.len_utf16();
+        if units > MAX_TELEGRAM_TEXT_UNITS - MARKER_BUDGET_UNITS {
+            break;
+        }
+        truncated.push(ch);
+    }
     truncated.push_str(&format!(
         "\n...[truncated by {}]",
         rightkit_agent_config::app_name()
     ));
     truncated
+}
+
+#[cfg(test)]
+mod tests {
+    use super::truncate_telegram_text;
+
+    /// 3000 emoji are 6000 UTF-16 units but only 3000 chars: the old char
+    /// count let this through and Telegram refused the message with HTTP 400.
+    #[test]
+    fn long_emoji_text_is_cut_within_telegram_utf16_limit() {
+        let text = "\u{1F600}".repeat(3000);
+        let out = truncate_telegram_text(&text);
+        assert!(out.contains("...[truncated by"));
+        assert!(out.encode_utf16().count() <= 4096);
+    }
+
+    #[test]
+    fn text_within_the_limit_is_returned_unchanged() {
+        let text = "\u{1F600}".repeat(2048);
+        assert_eq!(truncate_telegram_text(&text), text);
+    }
 }

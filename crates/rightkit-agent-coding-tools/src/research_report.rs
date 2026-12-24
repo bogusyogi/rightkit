@@ -113,16 +113,16 @@ fn render(report: &Report) -> String {
         out.push_str(&format!("\n## {}\n\n{}\n", s.heading.trim(), s.body.trim()));
     }
     if !report.sources.is_empty() {
-        // Deduplicate sources by URL while preserving first-seen order, so the
-        // numbering an agent used in [n] markers stays stable for unique URLs.
-        let mut seen = std::collections::HashSet::new();
+        // A body's [n] is the n-th source given, so every position keeps its line; a repeated URL
+        // points back to the first.
+        let mut first_at = std::collections::HashMap::new();
         out.push_str("\n## Sources\n\n");
-        let mut n = 0;
-        for src in &report.sources {
-            if !seen.insert(src.url.trim().to_string()) {
+        for (n, src) in (1..).zip(&report.sources) {
+            let first = *first_at.entry(src.url.trim()).or_insert(n);
+            if first != n {
+                out.push_str(&format!("{n}. Same source as [{first}]\n"));
                 continue;
             }
-            n += 1;
             let title = if src.title.trim().is_empty() {
                 src.url.trim()
             } else {
@@ -154,7 +154,7 @@ mod research_report_tests {
     }
 
     #[tokio::test]
-    async fn deduplicates_sources_by_url() {
+    async fn a_repeated_source_keeps_the_numbers_after_it() {
         let tool = ResearchReportTool;
         let r = tool
             .execute(
@@ -170,10 +170,9 @@ mod research_report_tests {
                 &ctx(),
             )
             .await;
-        // Only two unique URLs → numbered 1 and 2, no "3.".
         assert!(r.content.contains("1. [A](https://x.test)"));
-        assert!(r.content.contains("2. [B](https://y.test)"));
-        assert!(!r.content.contains("3."));
+        assert!(r.content.contains("2. Same source as [1]"));
+        assert!(r.content.contains("3. [B](https://y.test)"));
     }
 
     #[tokio::test]

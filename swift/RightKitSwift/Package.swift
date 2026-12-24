@@ -248,7 +248,7 @@ let package = Package(
         .testTarget(name: "RightKitSettingsModelTests", dependencies: ["RightKitSettingsModel"]),
         // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
         .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials", "RightKitLauncher"], swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "RightKitClipboardStoreTests", dependencies: ["RightKitClipboardStore"]),
+        .testTarget(name: "RightKitClipboardStoreTests", dependencies: ["RightKitClipboardStore", "RightKitAppleCredentials"]),
         // Zstandard's single-file decoder (BSD-3-Clause; provenance in its README), for Claude Desktop's cache.
         .target(name: "CRightKitZstd", exclude: ["LICENSE", "README.md"]),
         // AI subscription usage readings: the sources, their credentials, response parsing and the account book. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
@@ -278,6 +278,7 @@ let package = Package(
         .target(name: "RightKitCloudProviders", dependencies: ["RightKitCredentials", "RightKitOAuth"]),
         // GitHub account, device-code sign-in and pull request client.
         .target(name: "RightKitGitHub", dependencies: ["RightKitCredentials", "RightKitOAuth"]),
+        .testTarget(name: "RightKitGitHubTests", dependencies: ["RightKitGitHub"]),
         // On-device agent services over a host-supplied engine; the runtime client, session journal, deferred inbox, team fleet and git service.
         .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitAppleCredentials", "RightKitCloudProviders", "RightKitCredentials", "RightKitFS", "RightKitGitHub", "RightKitIntents", "RightKitLLM", "RightKitStore", "RightKitTranscriptContent"]),
         .testTarget(name: "RightKitAgentMobileTests", dependencies: ["RightKitAgentClient", "RightKitAgentMobile", "RightKitFS", "RightKitGitHub"]),

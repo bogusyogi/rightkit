@@ -163,8 +163,8 @@
 //!   inherited DACL, as [`AtomicWriter`] does for `Privacy::Inherit`. Unix keeps the prior file's
 //!   mode bits. `private` entries are owner-only on both.
 //! * Crash orphans of the staged copy itself (`.<staged name>.rktmp-<pid>-...`, left only by a
-//!   kill inside the copy) are ordinary [`AtomicWriter`] temps; [`crate::sweep_stale_temps`]
-//!   reclaims them.
+//!   kill inside the copy) are ordinary [`AtomicWriter`] temps; nothing removes them
+//!   automatically.
 //! * A candidate is read and copied, never moved or modified. A large candidate is read twice
 //!   (once by the caller to write it, once to stage it); a caller that can write the candidate
 //!   directly under the root should still stage here, because the copy is what the journal binds.

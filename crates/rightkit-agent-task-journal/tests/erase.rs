@@ -25,6 +25,7 @@ impl Host {
         needs_device: false,
         lane: Lane::General,
         route: None,
+        background_wait_secs: None,
     };
 }
 

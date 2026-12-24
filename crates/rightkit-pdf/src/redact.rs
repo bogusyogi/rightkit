@@ -22,23 +22,28 @@
 //! 2. **Images.** No image XObject whose placed unit square overlaps a mark is painted: the `Do`
 //!    operator is removed. A partly covered image is removed **whole** (the reference design clears
 //!    pixels; this crate does not re-encode images, so it removes more, never less). The image
-//!    object itself is dropped from the file by pruning unreferenced objects.
+//!    leaves every resource list that does not draw it, and with that the file, unless something
+//!    still uses it ([`RedactReport::objects_kept`] counts those). The same goes for a form XObject
+//!    removed whole and what it drew, and for any image, form or pattern that a marked page lists
+//!    and nothing draws or paints with.
 //! 3. **Vector paths.** A path-painting operator (`S s f F f* B B* b b*`) whose path bounds
 //!    (widened by half the line width for strokes) overlap a mark is removed together with its
 //!    path construction; a path that also sets a clip (`W`, `W*`) is kept as a clip and painted by
 //!    nothing (`n`). Bounds are of the control points, so they are never smaller than the path.
 //! 4. **Annotations** (links, notes, widgets, stamps) whose `/Rect` overlaps a mark are removed
-//!    from the page.
+//!    from the file, a note with its popup. A form field goes with its last widget on a page, value
+//!    included, and the form's `/XFA` copy goes with it; a field that still has a widget on a page
+//!    keeps its value. An annotation under a mark that no page lists is removed too.
 //! 5. **Hidden text on the page.** `/ActualText`, `/Alt` and `/E` entries are removed from inline
 //!    marked-content property lists (`BDC`) of every marked page, because extractors read them in
 //!    place of the glyphs.
 //! 6. **Full rewrite.** The result is written whole from the loaded objects. Earlier revisions of
 //!    an incrementally saved file are not carried, replaced content streams are not kept, and
 //!    unreferenced objects (removed images, old page content) are pruned.
-//! 7. With `sanitize` (default on): the document `/Info`, catalog and page `/Metadata`, `/PieceInfo`,
-//!    page `/Thumb` (a thumbnail shows the redacted pixels), the structure tree and `/AF`
-//!    (tagged text carries `/ActualText`), and the embedded-file and JavaScript name trees are
-//!    removed.
+//! 7. **Thumbnails.** The `/Thumb` of a marked page is removed: it shows the redacted pixels.
+//! 8. With `sanitize` (default on): the document `/Info`, catalog and page `/Metadata`, `/PieceInfo`,
+//!    the structure tree and `/AF` (tagged text carries `/ActualText`), and the embedded-file and
+//!    JavaScript name trees are removed.
 //!
 //! # What is refused (fail closed)
 //!
@@ -47,8 +52,10 @@
 //! a width), a glyph whose advance cannot be written as a `TJ` number, a content stream that does
 //! not parse strictly, a content stream shared by two pages, a form XObject or shading that
 //! overlaps a mark (unless [`RedactOptions::remove_unsupported`], which removes the `Do` or `sh`
-//! operator whole), an inline image that overlaps a mark, an encrypted document, and a result whose
-//! second walk still finds content under a mark.
+//! operator whole), an inline image that overlaps a mark, an encrypted document, a removed image that
+//! content which cannot be read may still use, and a result whose second walk still finds content
+//! under a mark, a thumbnail of a marked page, an annotation under a mark that no page lists, or an
+//! image, form or pattern that a marked page lists and nothing uses.
 //!
 //! # What is not covered
 //!
@@ -56,6 +63,12 @@
 //!   is refused or removed whole, never edited. A form that does not overlap is left alone.
 //! - Content the page reaches through `/Properties` resource names in `BDC`, optional-content
 //!   hidden layers, and text in other annotation appearance streams that do not overlap a mark.
+//! - A tiling pattern a removed path was painted with, when something else still paints with it.
+//! - The form's `/XFA` copy when only page text is marked, no widget.
+//! - The form field of a widget written directly in `/Annots`, not as an object of its own.
+//! - An entry that a marked page lists, no readable content uses, and content that cannot be read
+//!   may use: it stays, and [`verify_redacted`] does not refuse it.
+//! - What a Type 3 font uses when the font is written directly inside a resource dictionary.
 //! - Pixel content of an image that does not overlap a mark is untouched, as is a page's `/Rotate`.
 //! - Sub-glyph precision: a glyph is removed when its bounding quad overlaps, not when its ink does.
 //!   Marks are not placed for the user: the caller picks the rectangle (for example from island
@@ -72,7 +85,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::inspect::{
     deref_obj, load_pdf, object_number, page_content_stream_ids, resolve_inherited,
-    walk_page_graph, ContentBudget,
+    walk_page_graph, ContentBudget, MAX_INHERIT_DEPTH, MAX_PAGE_CONTENT_BYTES,
 };
 use crate::model::{Matrix, PdfEditError, PdfRect};
 
@@ -238,7 +251,10 @@ pub struct RedactReport {
     pub unsupported_removed: usize,
     pub annotations_removed: usize,
     pub hidden_text_entries_removed: usize,
-    /// Names of the hidden-information entries removed by `sanitize`.
+    /// Images and forms no longer drawn under a mark whose data is still in the file, because
+    /// something else uses them, or may: mostly a page or a form that draws them outside every mark.
+    pub objects_kept: usize,
+    /// Names of the hidden-information entries removed: `Page/Thumb` always, the rest by `sanitize`.
     pub sanitized: Vec<String>,
 }
 
@@ -279,6 +295,8 @@ struct PagePlan {
     unsupported: usize,
     hidden_text: usize,
     end_depth: usize,
+    /// The XObjects whose `Do` is removed.
+    xobjects: HashSet<ObjectId>,
 }
 
 impl PagePlan {
@@ -393,7 +411,7 @@ fn xobject_kinds(doc: &Document, page: &Dictionary) -> HashMap<Vec<u8>, XKind> {
             .dict
             .get(b"Subtype")
             .ok()
-            .and_then(|o| o.as_name().ok())
+            .and_then(|o| deref_obj(doc, o)?.as_name().ok())
         {
             Some(b"Image") => XKind::Image,
             Some(b"Form") => {
@@ -421,6 +439,23 @@ fn xobject_kinds(doc: &Document, page: &Dictionary) -> HashMap<Vec<u8>, XKind> {
         out.insert(name.clone(), kind);
     }
     out
+}
+
+/// The XObjects `resources` lists, by resource name.
+fn xobject_ids(doc: &Document, resources: Option<&Object>) -> HashMap<Vec<u8>, ObjectId> {
+    let listed = resources
+        .and_then(|o| deref_obj(doc, o))
+        .and_then(|o| o.as_dict().ok())
+        .and_then(|r| r.get(b"XObject").ok())
+        .and_then(|o| deref_obj(doc, o))
+        .and_then(|o| o.as_dict().ok());
+    let Some(listed) = listed else {
+        return HashMap::new();
+    };
+    listed
+        .iter()
+        .filter_map(|(name, value)| Some((name.clone(), value.as_reference().ok()?)))
+        .collect()
 }
 
 fn annotation_rect(doc: &Document, annot: &Object) -> Option<PdfRect> {
@@ -621,6 +656,7 @@ fn plan_page(
 
     // Everything else, in one pass over the streams as one logical content stream.
     let xobjects = xobject_kinds(doc, page_dict);
+    let xobject_ids = xobject_ids(doc, resolve_inherited(doc, page_dict, b"Resources"));
     let mut budget = ContentBudget::new();
     let mut ctm = Matrix::IDENTITY;
     let mut line_width = 1.0f64;
@@ -755,17 +791,16 @@ fn plan_page(
                     }
                 }
                 "Do" => {
-                    let kind = op
-                        .operands
-                        .first()
-                        .and_then(|o| o.as_name().ok())
-                        .and_then(|name| xobjects.get(name));
+                    let name = op.operands.first().and_then(|o| o.as_name().ok());
+                    let kind = name.and_then(|name| xobjects.get(name));
+                    let id = name.and_then(|name| xobject_ids.get(name));
                     match kind {
                         Some(XKind::Image) => {
                             let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
                                 .map(|p| ctm.transform(p));
                             if bounds_of(&corners).is_some_and(|b| hits_inclusive(rects, &b)) {
                                 plan.images += 1;
+                                plan.xobjects.extend(id);
                                 all_actions[stream_index].insert(op_index, Action::Delete);
                             }
                         }
@@ -789,6 +824,7 @@ fn plan_page(
                                     &mut all_actions[stream_index],
                                     op_index,
                                 )?;
+                                plan.xobjects.extend(id);
                             }
                         }
                         Some(XKind::Other) | None => {}
@@ -838,7 +874,13 @@ fn plan_page(
 // Applying
 // ---------------------------------------------------------------------------------------------
 
-fn apply_plan(doc: &mut Document, page_id: ObjectId, plan: PagePlan) -> Result<(), RedactError> {
+/// Applies `plan` to the page and returns the annotation objects it took off it.
+fn apply_plan(
+    doc: &mut Document,
+    page_id: ObjectId,
+    plan: PagePlan,
+) -> Result<Vec<ObjectId>, RedactError> {
+    let mut annotations = Vec::new();
     for stream_plan in plan.streams {
         if stream_plan.actions.is_empty() {
             continue;
@@ -872,12 +914,16 @@ fn apply_plan(doc: &mut Document, page_id: ObjectId, plan: PagePlan) -> Result<(
                 .and_then(|o| o.as_dict().ok())
                 .ok_or_else(|| RedactError::Write("page vanished".to_string()))?;
             match page.get(b"Annots").ok().and_then(|o| deref_obj(doc, o)) {
-                Some(Object::Array(items)) => items
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, _)| !plan.annots.contains(index))
-                    .map(|(_, item)| item.clone())
-                    .collect(),
+                Some(Object::Array(items)) => {
+                    let gone = plan.annots.iter().filter_map(|index| items.get(*index));
+                    annotations.extend(gone.filter_map(|item| item.as_reference().ok()));
+                    items
+                        .iter()
+                        .enumerate()
+                        .filter(|(index, _)| !plan.annots.contains(index))
+                        .map(|(_, item)| item.clone())
+                        .collect()
+                }
                 _ => Vec::new(),
             }
         };
@@ -889,7 +935,519 @@ fn apply_plan(doc: &mut Document, page_id: ObjectId, plan: PagePlan) -> Result<(
             }
         }
     }
-    Ok(())
+    Ok(annotations)
+}
+
+/// The resource lists whose entries hold data that content draws or paints with.
+const LISTS: [&[u8]; 2] = [b"XObject", b"Pattern"];
+/// How often unused entries are looked for: dropping one can leave another without a user.
+const MAX_PASSES: usize = 32;
+
+/// Where a resource list is stored: an object and the keys that lead to the list inside it.
+type Slot = (ObjectId, Vec<&'static [u8]>);
+/// An entry of a resource list: which of [`LISTS`], and the name.
+type ListName = (&'static [u8], Vec<u8>);
+/// Objects to take out of every list that does not use them: those removed from under a mark, with
+/// the page, and those a marked page only listed (`None`).
+type Unwanted = BTreeMap<ObjectId, Option<u32>>;
+
+/// Most content read to find what a document uses. Past it, content counts as unreadable.
+const MAX_DOCUMENT_BYTES: usize = 8 * MAX_PAGE_CONTENT_BYTES;
+
+/// What content streams, read as one, use; `None` when they cannot be read.
+#[derive(Default)]
+struct Parsed {
+    uses: HashMap<Vec<ObjectId>, Option<HashSet<ListName>>>,
+    bytes: usize,
+}
+
+/// Content and the object whose `/Resources` it uses.
+struct ContentUser {
+    /// `None` for content without resources of its own, which uses those of whatever shows it.
+    holder: Option<ObjectId>,
+    /// Read as one stream; `None` when they cannot be found.
+    streams: Option<Vec<ObjectId>>,
+}
+
+/// An entry of a resource list that no content with that list uses.
+struct Unused {
+    slot: Slot,
+    name: Vec<u8>,
+    target: ObjectId,
+    /// Some content with that list cannot be read, so it may use the entry after all.
+    unreadable: bool,
+}
+
+fn dict_of(object: &Object) -> Option<&Dictionary> {
+    match object {
+        Object::Dictionary(dict) => Some(dict),
+        Object::Stream(stream) => Some(&stream.dict),
+        _ => None,
+    }
+}
+
+fn dict_at<'a>(doc: &'a Document, slot: &Slot) -> Option<&'a Dictionary> {
+    let mut dict = dict_of(doc.get_object(slot.0).ok()?)?;
+    for key in &slot.1 {
+        dict = dict.get(key).ok()?.as_dict().ok()?;
+    }
+    Some(dict)
+}
+
+fn dict_at_mut<'a>(doc: &'a mut Document, slot: &Slot) -> Option<&'a mut Dictionary> {
+    let mut dict = match doc.get_object_mut(slot.0).ok()? {
+        Object::Dictionary(dict) => dict,
+        Object::Stream(stream) => &mut stream.dict,
+        _ => return None,
+    };
+    for key in &slot.1 {
+        dict = dict.get_mut(key).ok()?.as_dict_mut().ok()?;
+    }
+    Some(dict)
+}
+
+/// Where the list `kind` of the resources of `holder` is stored.
+fn list_slot(doc: &Document, holder: ObjectId, kind: &'static [u8]) -> Option<Slot> {
+    let mut slot: Slot = (holder, Vec::new());
+    for key in [&b"Resources"[..], kind] {
+        match dict_at(doc, &slot)?.get(key).ok()? {
+            Object::Reference(id) => slot = (*id, Vec::new()),
+            _ => slot.1.push(key),
+        }
+    }
+    dict_at(doc, &slot).map(|_| slot)
+}
+
+/// The page, or the node above it, that has the page's `/Resources`.
+fn resources_holder(doc: &Document, page_id: ObjectId) -> Option<ObjectId> {
+    let mut id = page_id;
+    for _ in 0..=MAX_INHERIT_DEPTH {
+        let dict = doc.get_object(id).ok()?.as_dict().ok()?;
+        if dict.has(b"Resources") {
+            return Some(id);
+        }
+        id = dict.get(b"Parent").ok()?.as_reference().ok()?;
+    }
+    None
+}
+
+/// Every content of the document: pages, forms and appearances, tiling patterns, Type 3 glyphs.
+fn content_users(doc: &Document) -> Vec<ContentUser> {
+    let mut users = Vec::new();
+    for page_id in doc.page_iter() {
+        let Some(holder) = resources_holder(doc, page_id) else {
+            continue;
+        };
+        let empty = doc
+            .get_object(page_id)
+            .is_ok_and(|page| page.as_dict().is_ok_and(|page| !page.has(b"Contents")));
+        users.push(ContentUser {
+            holder: Some(holder),
+            streams: if empty {
+                Some(Vec::new())
+            } else {
+                page_content_stream_ids(doc, page_id).ok()
+            },
+        });
+    }
+    for (id, object) in &doc.objects {
+        let Some(dict) = dict_of(object) else {
+            continue;
+        };
+        let holder = dict.has(b"Resources").then_some(*id);
+        let entry = |key: &[u8]| dict.get(key).ok().and_then(|o| deref_obj(doc, o));
+        if object.as_stream().is_ok() {
+            let form = entry(b"Subtype").is_some_and(|o| o.as_name().is_ok_and(|n| n == b"Form"));
+            if holder.is_some() || form || dict.has(b"PatternType") {
+                users.push(ContentUser {
+                    holder,
+                    streams: Some(vec![*id]),
+                });
+            }
+        } else if let Some(Object::Dictionary(glyphs)) = entry(b"CharProcs") {
+            users.extend(glyphs.iter().filter_map(|(_, glyph)| {
+                Some(ContentUser {
+                    holder,
+                    streams: Some(vec![glyph.as_reference().ok()?]),
+                })
+            }));
+        }
+    }
+    users
+}
+
+/// The entries of [`LISTS`] that `streams`, read as one, draw or paint with. A pattern counts only
+/// when something is painted while it is the colour. `None` when the content cannot be read.
+fn read_uses(doc: &Document, streams: &[ObjectId], total: &mut usize) -> Option<HashSet<ListName>> {
+    let mut budget = ContentBudget::new();
+    let mut bytes = Vec::new();
+    for id in streams {
+        if *total > MAX_DOCUMENT_BYTES {
+            return None;
+        }
+        let Ok(stream) = budget.decode_stream(doc, *id) else {
+            // A stream that inflates past the limit cost work too.
+            *total += MAX_PAGE_CONTENT_BYTES / 8;
+            return None;
+        };
+        *total += stream.len();
+        bytes.extend(stream);
+        bytes.push(b'\n');
+    }
+    let content = budget.parse(&bytes, true).ok()?;
+    // Operators by position, so a name is copied once however often it paints.
+    let mut used: HashSet<usize> = HashSet::new();
+    let mut colours: [Option<usize>; 2] = [None, None];
+    let mut stack = Vec::new();
+    for (index, op) in content.operations.iter().enumerate() {
+        match op.operator.as_str() {
+            "q" if stack.len() >= MAX_DEPTH => return None,
+            "q" => stack.push(colours),
+            "Q" => colours = stack.pop().unwrap_or(colours),
+            "scn" => colours[0] = Some(index),
+            "SCN" => colours[1] = Some(index),
+            "cs" | "sc" | "g" | "rg" | "k" => colours[0] = None,
+            "CS" | "SC" | "G" | "RG" | "K" => colours[1] = None,
+            // Text that was cut leaves a `TJ` of numbers, which paints nothing.
+            "Tj" | "TJ" | "'" | "\"" if !shows_text(op) => {}
+            "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" | "S" | "s" | "Tj" | "TJ" | "'" | "\""
+            | "BI" => used.extend(colours.iter().flatten()),
+            "Do" => {
+                used.extend(colours.iter().flatten());
+                used.insert(index);
+            }
+            _ => {}
+        }
+    }
+    let names = used.into_iter().filter_map(|index| {
+        let op = &content.operations[index];
+        let (kind, operand) = match op.operator.as_str() {
+            "Do" => (LISTS[0], op.operands.first()),
+            _ => (LISTS[1], op.operands.last()),
+        };
+        Some((kind, operand?.as_name().ok()?.to_vec()))
+    });
+    Some(names.collect())
+}
+
+fn shows_text(op: &Operation) -> bool {
+    let text = |o: &Object| matches!(o, Object::String(text, _) if !text.is_empty());
+    op.operands.iter().any(|operand| match operand {
+        Object::Array(items) => items.iter().any(text),
+        other => text(other),
+    })
+}
+
+fn uses<'a>(
+    doc: &Document,
+    streams: Option<&[ObjectId]>,
+    parsed: &'a mut Parsed,
+) -> Option<&'a HashSet<ListName>> {
+    let streams = streams?;
+    let Parsed { uses, bytes } = parsed;
+    uses.entry(streams.to_vec())
+        .or_insert_with(|| read_uses(doc, streams, bytes))
+        .as_ref()
+}
+
+/// The unused entries in the lists of the `marked` pages, and those for `unwanted` in any list.
+fn unused_entries(
+    doc: &Document,
+    marked: &[ObjectId],
+    unwanted: &Unwanted,
+    parsed: &mut Parsed,
+) -> Vec<Unused> {
+    let users = content_users(doc);
+    let mut lists: BTreeMap<(&'static [u8], Slot), Vec<&ContentUser>> = BTreeMap::new();
+    for user in &users {
+        for kind in LISTS {
+            if let Some(slot) = user.holder.and_then(|id| list_slot(doc, id, kind)) {
+                lists.entry((kind, slot)).or_default().push(user);
+            }
+        }
+    }
+    let marked: HashSet<Slot> = marked
+        .iter()
+        .filter_map(|page| resources_holder(doc, *page))
+        .flat_map(|holder| LISTS.map(|kind| list_slot(doc, holder, kind)))
+        .flatten()
+        .collect();
+    // Content without resources of its own may use a name of any list.
+    let mut anywhere: HashSet<ListName> = HashSet::new();
+    let mut anywhere_unreadable = false;
+    for user in users.iter().filter(|user| user.holder.is_none()) {
+        match uses(doc, user.streams.as_deref(), parsed) {
+            Some(names) => anywhere.extend(names.iter().cloned()),
+            None => anywhere_unreadable = true,
+        }
+    }
+    let mut unused = Vec::new();
+    for ((kind, slot), users) in lists {
+        let all = marked.contains(&slot);
+        let mut left: Vec<(ListName, ObjectId)> = dict_at(doc, &slot)
+            .into_iter()
+            .flat_map(|list| list.iter())
+            .filter_map(|(name, value)| Some(((kind, name.clone()), value.as_reference().ok()?)))
+            .filter(|(name, id)| (all || unwanted.contains_key(id)) && !anywhere.contains(name))
+            .collect();
+        let mut unreadable = anywhere_unreadable;
+        for user in users {
+            if left.is_empty() {
+                break;
+            }
+            match uses(doc, user.streams.as_deref(), parsed) {
+                Some(names) => left.retain(|(name, _)| !names.contains(name)),
+                None => unreadable = true,
+            }
+        }
+        unused.extend(left.into_iter().map(|((_, name), target)| Unused {
+            slot: slot.clone(),
+            name,
+            target,
+            unreadable,
+        }));
+    }
+    unused
+}
+
+/// Adds `found` to `unwanted`, with what those objects draw or paint with.
+fn add_unwanted(
+    doc: &Document,
+    mut found: Vec<(ObjectId, Option<u32>)>,
+    unwanted: &mut Unwanted,
+    parsed: &mut Parsed,
+) {
+    while let Some((id, page)) = found.pop() {
+        if unwanted.contains_key(&id) {
+            continue;
+        }
+        unwanted.insert(id, page);
+        for kind in LISTS {
+            let Some(slot) = list_slot(doc, id, kind) else {
+                continue;
+            };
+            let names = uses(doc, Some(&[id]), parsed);
+            for (name, value) in dict_at(doc, &slot).into_iter().flat_map(|list| list.iter()) {
+                let used = names.is_none_or(|names| names.contains(&(kind, name.clone())));
+                if let (true, Ok(target)) = (used, value.as_reference()) {
+                    found.push((target, page));
+                }
+            }
+        }
+    }
+}
+
+/// Takes the XObjects in `removed` (with the page each was removed from) and what they drew out of
+/// every resource list that does not use them, does the same with whatever the lists of the
+/// `marked` pages name and nothing there uses, and prunes. Returns how many of the removed objects
+/// something else still uses.
+fn drop_unused(
+    doc: &mut Document,
+    removed: BTreeMap<ObjectId, u32>,
+    marked: &[ObjectId],
+) -> Result<usize, RedactError> {
+    let mut parsed = Parsed::default();
+    let mut unwanted = Unwanted::new();
+    let removed = removed.into_iter().map(|(id, page)| (id, Some(page)));
+    add_unwanted(doc, removed.collect(), &mut unwanted, &mut parsed);
+    for _ in 0..MAX_PASSES {
+        doc.prune_objects();
+        let (unknown, unused): (Vec<Unused>, Vec<Unused>) =
+            unused_entries(doc, marked, &unwanted, &mut parsed)
+                .into_iter()
+                .partition(|entry| entry.unreadable);
+        if unused.is_empty() {
+            let mut pages = unknown
+                .iter()
+                .filter_map(|entry| unwanted.get(&entry.target));
+            if let Some(page) = pages.find_map(|page| *page) {
+                return Err(RedactError::MalformedContent { page });
+            }
+            let kept = unwanted
+                .iter()
+                .filter(|(id, page)| page.is_some() && doc.has_object(**id));
+            return Ok(kept.count());
+        }
+        let found = unused.iter().map(|entry| (entry.target, None)).collect();
+        add_unwanted(doc, found, &mut unwanted, &mut parsed);
+        for entry in unused {
+            if let Some(list) = dict_at_mut(doc, &entry.slot) {
+                list.remove(&entry.name);
+            }
+        }
+    }
+    Err(RedactError::Write(
+        "resource lists did not settle".to_string(),
+    ))
+}
+
+/// The annotations the pages list.
+fn listed_annotations(doc: &Document) -> HashSet<ObjectId> {
+    doc.page_iter()
+        .filter_map(|page_id| {
+            let page = doc.get_object(page_id).ok()?.as_dict().ok()?;
+            deref_obj(doc, page.get(b"Annots").ok()?)?.as_array().ok()
+        })
+        .flatten()
+        .filter_map(|annot| annot.as_reference().ok())
+        .collect()
+}
+
+/// Annotations under a mark that no page lists, with the page of the mark: a form or a popup can
+/// still name one that was only taken off its page.
+fn unlisted_annotations(
+    doc: &Document,
+    groups: &BTreeMap<u32, Vec<PdfRect>>,
+    pages: &BTreeMap<u32, ObjectId>,
+) -> Vec<(ObjectId, u32)> {
+    let listed = listed_annotations(doc);
+    doc.objects
+        .iter()
+        .filter(|(id, _)| !listed.contains(*id))
+        .filter_map(|(id, object)| {
+            let dict = object.as_dict().ok()?;
+            dict.get(b"Subtype").ok()?;
+            let rect = annotation_rect(doc, object)?;
+            let on = dict.get(b"P").and_then(Object::as_reference).ok();
+            let (page, _) = groups.iter().find(|(page, rects)| {
+                on.is_none_or(|on| pages.get(*page) == Some(&on)) && hits_inclusive(rects, &rect)
+            })?;
+            Some((*id, *page))
+        })
+        .collect()
+}
+
+/// Deletes `annotations` with their popups, the form fields no page shows any more, and every
+/// reference to them.
+fn drop_annotations(doc: &mut Document, annotations: Vec<ObjectId>) {
+    let is = |doc: &Document, id: ObjectId, subtype: &[u8]| {
+        let dict = doc.get_object(id).ok().and_then(dict_of);
+        let name = dict.and_then(|dict| deref_obj(doc, dict.get(b"Subtype").ok()?));
+        name.is_some_and(|name| name.as_name().is_ok_and(|name| name == subtype))
+    };
+    let popups: Vec<ObjectId> = annotations
+        .iter()
+        .filter_map(|id| {
+            let note = doc.get_object(*id).ok()?.as_dict().ok()?;
+            note.get(b"Popup").ok()?.as_reference().ok()
+        })
+        .filter(|id| is(doc, *id, b"Popup"))
+        .collect();
+    let widgets = annotations.iter().any(|id| is(doc, *id, b"Widget"));
+    let mut gone: HashSet<ObjectId> = annotations.into_iter().chain(popups).collect();
+    if gone.is_empty() {
+        return;
+    }
+    if widgets {
+        drop_fields(doc, &mut gone);
+    }
+    for id in &gone {
+        doc.objects.remove(id);
+    }
+    for object in doc.objects.values_mut() {
+        forget(object, &gone);
+    }
+}
+
+/// Adds to `gone` the form fields that lost a widget and have none left on a page, and drops the
+/// form's XFA copy, which repeats the values. Of a field that stays only for the fields below it,
+/// the value goes.
+fn drop_fields(doc: &mut Document, gone: &mut HashSet<ObjectId>) {
+    let root = doc.trailer.get(b"Root").and_then(Object::as_reference);
+    let Ok(root) = root else { return };
+    let mut form: Slot = (root, Vec::new());
+    match dict_at(doc, &form).and_then(|catalog| catalog.get(b"AcroForm").ok()) {
+        Some(Object::Reference(id)) => form = (*id, Vec::new()),
+        Some(_) => form.1.push(b"AcroForm"),
+        None => return,
+    }
+    let read: &Document = doc;
+    let children = |id: ObjectId, dict: Option<&Dictionary>, key: &[u8]| -> Vec<ObjectId> {
+        let kids = dict.and_then(|dict| deref_obj(read, dict.get(key).ok()?)?.as_array().ok());
+        let kids = kids.into_iter().flatten();
+        kids.filter_map(|kid| kid.as_reference().ok())
+            .filter(|kid| *kid != id)
+            .collect()
+    };
+    let dict = |id: ObjectId| read.get_object(id).ok()?.as_dict().ok();
+    let listed = listed_annotations(read);
+    // A widget can name a field that does not name it back.
+    let mut named: HashMap<ObjectId, Vec<ObjectId>> = HashMap::new();
+    for id in listed.iter().chain(gone.iter()) {
+        let field = dict(*id).and_then(|widget| widget.get(b"Parent").ok()?.as_reference().ok());
+        if let Some(field) = field {
+            named.entry(field).or_default().push(*id);
+        }
+    }
+    // Parents before the fields below them, each once.
+    let mut order: Vec<(ObjectId, Vec<ObjectId>)> = Vec::new();
+    let mut seen: HashSet<ObjectId> = HashSet::new();
+    let mut queue = children(form.0, dict_at(read, &form), b"Fields");
+    while let Some(id) = queue.pop() {
+        if seen.insert(id) {
+            let mut kids = children(id, dict(id), b"Kids");
+            kids.extend(named.remove(&id).into_iter().flatten());
+            queue.extend(&kids);
+            order.push((id, kids));
+        }
+    }
+    let mut lost: HashSet<ObjectId> = HashSet::new();
+    let mut shown: HashSet<ObjectId> = HashSet::new();
+    let mut cleared: Vec<ObjectId> = Vec::new();
+    for (id, kids) in order.iter().rev() {
+        if gone.contains(id) {
+            lost.insert(*id);
+            continue;
+        }
+        let on_page = |id: &ObjectId| listed.contains(id) && !gone.contains(id);
+        if on_page(id) || kids.iter().any(|kid| shown.contains(kid) || on_page(kid)) {
+            shown.insert(*id);
+        }
+        if !kids.iter().any(|kid| lost.contains(kid)) {
+            continue;
+        }
+        lost.insert(*id);
+        if shown.contains(id) {
+            continue;
+        }
+        let mut left = kids.iter().filter(|kid| !gone.contains(*kid));
+        if left.any(|kid| dict(*kid).is_some_and(|kid| kid.has(b"T"))) {
+            cleared.push(*id);
+        } else {
+            gone.insert(*id);
+        }
+    }
+    for id in cleared {
+        if let Some(field) = dict_at_mut(doc, &(id, Vec::new())) {
+            for key in [&b"V"[..], b"DV", b"RV"] {
+                field.remove(key);
+            }
+        }
+    }
+    if let Some(form) = dict_at_mut(doc, &form) {
+        form.remove(b"XFA");
+    }
+}
+
+/// Removes every reference to an object in `gone`.
+fn forget(object: &mut Object, gone: &HashSet<ObjectId>) {
+    let named = |o: &Object| matches!(o, Object::Reference(id) if gone.contains(id));
+    let dict = match object {
+        Object::Array(items) => {
+            items.retain(|item| !named(item));
+            items.iter_mut().for_each(|item| forget(item, gone));
+            return;
+        }
+        Object::Dictionary(dict) => dict,
+        Object::Stream(stream) => &mut stream.dict,
+        _ => return,
+    };
+    let names = dict.iter().filter(|(_, value)| named(value));
+    let names: Vec<Vec<u8>> = names.map(|(name, _)| name.clone()).collect();
+    for name in names {
+        dict.remove(&name);
+    }
+    dict.iter_mut().for_each(|(_, value)| forget(value, gone));
 }
 
 /// Wraps the page's content so the boxes are painted in default user space, and paints them.
@@ -992,7 +1550,7 @@ fn sanitize_document(doc: &mut Document, redacted_pages: &[ObjectId]) -> Vec<Str
     }
     for id in redacted_pages {
         if let Ok(Object::Dictionary(page)) = doc.get_object_mut(*id) {
-            for key in [&b"Thumb"[..], b"Metadata", b"PieceInfo"] {
+            for key in [&b"Metadata"[..], b"PieceInfo"] {
                 if page.remove(key).is_some() {
                     removed.push(format!("Page/{}", String::from_utf8_lossy(key)));
                 }
@@ -1068,6 +1626,10 @@ pub fn apply_marks(
     let shared = shared_streams(&doc);
     let mut report = RedactReport::default();
     let mut end_depths: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut xobjects: BTreeMap<ObjectId, u32> = BTreeMap::new();
+    let unlisted = unlisted_annotations(&doc, &groups, &pages);
+    report.annotations_removed = unlisted.len();
+    let mut annotations: Vec<ObjectId> = unlisted.into_iter().map(|(id, _)| id).collect();
 
     for (page, rects) in &groups {
         let plan = plan_page(&doc, *page, rects, options, false)?;
@@ -1081,9 +1643,26 @@ pub fn apply_marks(
         report.annotations_removed += plan.annots.len();
         report.hidden_text_entries_removed += plan.hidden_text;
         end_depths.insert(*page, plan.end_depth);
-        apply_plan(&mut doc, pages[page], plan)?;
+        xobjects.extend(plan.xobjects.iter().map(|id| (*id, *page)));
+        annotations.extend(apply_plan(&mut doc, pages[page], plan)?);
         report.pages.push(*page);
     }
+    // What is no longer shown must not stay in the file because something still names it.
+    let marked: Vec<ObjectId> = groups.keys().map(|page| pages[page]).collect();
+    drop_annotations(&mut doc, annotations);
+    for page_id in &marked {
+        if let Ok(Object::Dictionary(page)) = doc.get_object_mut(*page_id) {
+            if page.remove(b"Thumb").is_some() {
+                report.sanitized.push("Page/Thumb".to_string());
+            }
+        }
+    }
+    if options.sanitize {
+        report
+            .sanitized
+            .extend(sanitize_document(&mut doc, &marked));
+    }
+    report.objects_kept = drop_unused(&mut doc, xobjects, &marked)?;
 
     // Check the edited document before anything is painted over it.
     for (page, rects) in &groups {
@@ -1101,10 +1680,6 @@ pub fn apply_marks(
             add_overlay(&mut doc, pages[page], rects, fill, end_depths[page])?;
         }
     }
-    if options.sanitize {
-        let redacted: Vec<ObjectId> = groups.keys().map(|p| pages[p]).collect();
-        report.sanitized = sanitize_document(&mut doc, &redacted);
-    }
     doc.prune_objects();
     let mut bytes = Vec::new();
     doc.save_to(&mut bytes)
@@ -1116,25 +1691,50 @@ pub fn apply_marks(
 }
 
 /// Re-reads `bytes` and confirms no glyph, image, form, shading or (without a painted box) path
-/// remains under `marks`. [`apply_marks`] runs this on its own output; hosts can run it on a
-/// file they are about to publish. A page that cannot be read fails closed.
+/// remains under `marks`, and that nothing that was there is still in the file unseen: no image,
+/// form or pattern that a marked page lists and nothing uses, no annotation or form field under a
+/// mark that no page lists, no thumbnail of a marked page. A file that an earlier version redacted
+/// fails here when it still holds one. [`apply_marks`] runs this on its own output; hosts can run
+/// it on a file they are about to publish. A marked page that cannot be read fails closed.
 pub fn verify_redacted(
     bytes: &[u8],
     marks: &[RedactMark],
     options: &RedactOptions,
 ) -> Result<(), RedactError> {
-    let groups = group_by_page(marks)?;
-    let doc = load_pdf(bytes).map_err(|e| RedactError::Parse(e.to_string()))?;
+    let mut groups = group_by_page(marks)?;
+    for rects in groups.values_mut() {
+        *rects = shrunk(rects);
+    }
+    let mut doc = load_pdf(bytes).map_err(|e| RedactError::Parse(e.to_string()))?;
     if doc.is_encrypted() {
         return Err(RedactError::Encrypted);
     }
+    let failed = |page: u32, what: &'static str| RedactError::VerificationFailed { page, what };
     for (page, rects) in &groups {
-        let check = plan_page(&doc, *page, &shrunk(rects), options, options.fill.is_some())?;
+        let check = plan_page(&doc, *page, rects, options, options.fill.is_some())?;
         if !check.is_clean() {
-            return Err(RedactError::VerificationFailed {
-                page: *page,
-                what: check.what(),
-            });
+            return Err(failed(*page, check.what()));
+        }
+    }
+    let pages = doc.get_pages();
+    if let Some((_, page)) = unlisted_annotations(&doc, &groups, &pages).first() {
+        return Err(failed(*page, "annotation or form field no page lists"));
+    }
+    doc.prune_objects();
+    let mut parsed = Parsed::default();
+    let marked: Vec<ObjectId> = groups.keys().map(|page| pages[page]).collect();
+    let mut unused = unused_entries(&doc, &marked, &Unwanted::new(), &mut parsed);
+    unused.retain(|entry| !entry.unreadable);
+    for (page, id) in groups.keys().zip(marked) {
+        let thumb = doc.get_object(id).ok().and_then(dict_of);
+        if thumb.is_some_and(|dict| dict.has(b"Thumb")) {
+            return Err(failed(*page, "thumbnail"));
+        }
+        let holder = resources_holder(&doc, id);
+        let lists = LISTS.map(|kind| holder.and_then(|holder| list_slot(&doc, holder, kind)));
+        let mut lists = lists.iter().flatten();
+        if lists.any(|slot| unused.iter().any(|entry| entry.slot == *slot)) {
+            return Err(failed(*page, "image, form or pattern nothing uses"));
         }
     }
     Ok(())
@@ -1265,43 +1865,428 @@ mod tests {
         );
     }
 
+    /// Draws `/Im0` over 200..300 in both directions, which [`image_mark`] hits.
+    const DRAWN: &[u8] = b"q 100 0 0 100 200 200 cm /Im0 Do Q";
+
+    fn image_mark() -> [RedactMark; 1] {
+        [mark(1, 250.0, 250.0, 20.0, 20.0)]
+    }
+
+    /// An image whose pixels read `SECRETPX`, with a soft mask that reads `SOFTMASK`.
+    fn add_image(doc: &mut Document) -> ObjectId {
+        let gray = |pixels: &[u8]| {
+            Stream::new(
+                dictionary! {
+                    "Type" => "XObject", "Subtype" => "Image", "Width" => 8, "Height" => 1,
+                    "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+                },
+                pixels.to_vec(),
+            )
+        };
+        let mask = doc.add_object(gray(b"SOFTMASK"));
+        let mut image = gray(b"SECRETPX");
+        image.dict.set("SMask", mask);
+        doc.add_object(image)
+    }
+
+    fn set_xobjects(doc: &mut Document, xobjects: Dictionary) {
+        set_list(doc, "XObject", xobjects);
+    }
+
+    fn set_list(doc: &mut Document, kind: &str, list: Dictionary) {
+        let page_id = *doc.get_pages().get(&1).unwrap();
+        let page = doc.get_object(page_id).unwrap().as_dict().unwrap();
+        let resources_id = page.get(b"Resources").unwrap().as_reference().unwrap();
+        let resources = doc.get_object_mut(resources_id).unwrap();
+        resources.as_dict_mut().unwrap().set(kind, list);
+    }
+
+    /// A page that shares the first page's resources.
+    fn add_page(doc: &mut Document, content: &[u8]) {
+        let first = *doc.get_pages().get(&1).unwrap();
+        let mut page = doc.get_object(first).unwrap().as_dict().unwrap().clone();
+        let content = doc.add_object(Stream::new(dictionary! {}, content.to_vec()));
+        page.set("Contents", content);
+        let parent = page.get(b"Parent").unwrap().as_reference().unwrap();
+        let page = doc.add_object(page);
+        let pages = doc.get_object_mut(parent).unwrap().as_dict_mut().unwrap();
+        pages.set(
+            "Kids",
+            vec![Object::Reference(first), Object::Reference(page)],
+        );
+        pages.set("Count", 2);
+    }
+
+    /// A form that draws `image` from its own resources.
+    fn add_form(doc: &mut Document, image: ObjectId) -> ObjectId {
+        let bbox: Vec<Object> = [0, 0, 50, 50].map(Object::Integer).into();
+        doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Form", "BBox" => bbox,
+                "Resources" => dictionary! { "XObject" => dictionary! { "Im1" => image } },
+            },
+            b"/Im1 Do".to_vec(),
+        ))
+    }
+
+    /// Is `needle` in any string or decoded stream of the file, reachable or not?
+    fn holds(bytes: &[u8], needle: &[u8]) -> bool {
+        fn within(object: &Object, needle: &[u8]) -> bool {
+            let has = |bytes: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+            match object {
+                Object::String(text, _) => has(text),
+                Object::Name(name) => has(name),
+                Object::Array(items) => items.iter().any(|o| within(o, needle)),
+                Object::Dictionary(dict) => dict.iter().any(|(_, o)| within(o, needle)),
+                Object::Stream(stream) => {
+                    stream.dict.iter().any(|(_, o)| within(o, needle))
+                        || has(&stream.content)
+                        || stream.decompressed_content().is_ok_and(|b| has(&b))
+                }
+                _ => false,
+            }
+        }
+        let doc = load_pdf(bytes).unwrap();
+        let found = doc.objects.values().any(|o| within(o, needle));
+        found
+    }
+
+    fn redacted(doc: Document, marks: &[RedactMark]) -> RedactOutcome {
+        apply_marks(&save(doc), marks, &RedactOptions::default()).expect("redaction applies")
+    }
+
     #[test]
     fn an_image_under_a_mark_is_removed_and_the_object_pruned() {
-        let mut doc = build_one_page_pdf(b"q 100 0 0 100 200 200 cm /Im0 Do Q");
-        let image = doc.add_object(Stream::new(
-            dictionary! {
-                "Type" => "XObject", "Subtype" => "Image", "Width" => 1, "Height" => 1,
-                "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
-            },
-            vec![0x7f],
-        ));
-        let page_id = *doc.get_pages().get(&1).unwrap();
-        let resources_id = doc
-            .get_object(page_id)
-            .unwrap()
-            .as_dict()
-            .unwrap()
-            .get(b"Resources")
-            .unwrap()
-            .as_reference()
-            .unwrap();
-        if let Ok(Object::Dictionary(resources)) = doc.get_object_mut(resources_id) {
-            resources.set("XObject", dictionary! { "Im0" => image });
-        }
-        let source = save(doc);
-        let outcome = apply_marks(
-            &source,
-            &[mark(1, 250.0, 250.0, 20.0, 20.0)],
-            &RedactOptions::default(),
-        )
-        .unwrap();
+        let mut doc = build_one_page_pdf(DRAWN);
+        let image = add_image(&mut doc);
+        set_xobjects(&mut doc, dictionary! { "Im0" => image });
+        let outcome = redacted(doc, &image_mark());
         assert_eq!(outcome.report.images_removed, 1);
-        let out = load_pdf(&outcome.bytes).unwrap();
-        assert!(!out.objects.values().any(|o| o.as_stream().is_ok_and(|s| {
-            s.dict
-                .get(b"Subtype")
-                .is_ok_and(|v| v.as_name().is_ok_and(|n| n == b"Image"))
-        })));
+        assert_eq!(outcome.report.objects_kept, 0);
+        assert!(!holds(&outcome.bytes, b"SECRETPX"));
+        assert!(!holds(&outcome.bytes, b"SOFTMASK"));
+    }
+
+    #[test]
+    fn a_removed_image_leaves_every_list_that_no_longer_draws_it() {
+        // A second page and an undrawn form name the same image.
+        let mut doc = build_one_page_pdf(DRAWN);
+        let image = add_image(&mut doc);
+        let form = add_form(&mut doc, image);
+        set_xobjects(&mut doc, dictionary! { "Im0" => image, "Fm0" => form });
+        add_page(&mut doc, b"");
+        let outcome = redacted(doc, &image_mark());
+        assert_eq!(outcome.report.objects_kept, 0);
+        assert!(!holds(&outcome.bytes, b"SECRETPX"));
+    }
+
+    #[test]
+    fn an_image_still_drawn_outside_the_mark_stays_and_is_reported() {
+        let same_page = [DRAWN, b" q 50 0 0 50 400 600 cm /Im0 Do Q"].concat();
+        let in_a_form = [DRAWN, b" /Fm0 Do"].concat();
+        for (first, second) in [
+            (&same_page[..], &b""[..]),
+            (&in_a_form[..], &b""[..]),
+            (DRAWN, DRAWN),
+        ] {
+            let mut doc = build_one_page_pdf(first);
+            let image = add_image(&mut doc);
+            let form = add_form(&mut doc, image);
+            set_xobjects(&mut doc, dictionary! { "Im0" => image, "Fm0" => form });
+            add_page(&mut doc, second);
+            let outcome = redacted(doc, &image_mark());
+            assert_eq!(outcome.report.images_removed, 1);
+            assert_eq!(outcome.report.objects_kept, 1);
+            assert!(holds(&outcome.bytes, b"SECRETPX"));
+        }
+    }
+
+    #[test]
+    fn a_file_that_still_lists_an_undrawn_image_is_refused_and_can_be_redacted_again() {
+        // What an earlier version wrote: the operator is gone, the image is not. A second page
+        // lists it in resources of its own.
+        let mut doc = build_one_page_pdf(b"");
+        let image = add_image(&mut doc);
+        set_xobjects(&mut doc, dictionary! { "Im0" => image });
+        add_page(&mut doc, b"");
+        let second = *doc.get_pages().get(&2).unwrap();
+        let page = doc.get_object_mut(second).unwrap().as_dict_mut().unwrap();
+        let own = dictionary! { "XObject" => dictionary! { "Im9" => image } };
+        page.set("Resources", own);
+        let old = save(doc);
+        let options = RedactOptions::default();
+        assert!(matches!(
+            verify_redacted(&old, &image_mark(), &options),
+            Err(RedactError::VerificationFailed { page: 1, .. })
+        ));
+        let again = apply_marks(&old, &image_mark(), &options).unwrap();
+        assert!(!holds(&again.bytes, b"SECRETPX"));
+    }
+
+    /// Every way a visible object is used without a `Do` of its own name on the page.
+    #[test]
+    fn what_is_still_visible_stays_although_the_page_does_not_draw_it_by_name() {
+        let mut doc =
+            build_one_page_pdf(&[DRAWN, b" /Fm0 Do q 9 0 0 9 400 600 cm /Im1 Do Q"].concat());
+        let removed = add_image(&mut doc);
+        let other = |doc: &mut Document, pixels: &[u8]| {
+            let id = add_image(doc);
+            let image = doc.get_object_mut(id).unwrap().as_stream_mut().unwrap();
+            image.content = pixels.to_vec();
+            image.dict.remove(b"SMask");
+            id
+        };
+        let mask = other(&mut doc, b"SHOWMASK");
+        let masked = other(&mut doc, b"SHOWIMG1");
+        let image = doc.get_object_mut(masked).unwrap().as_stream_mut().unwrap();
+        image.dict.set("SMask", mask);
+        // The form has no resources of its own: it draws the page's `/Im2`.
+        let in_form = other(&mut doc, b"SHOWIMG2");
+        let form = add_form(&mut doc, in_form);
+        let stream = doc.get_object_mut(form).unwrap().as_stream_mut().unwrap();
+        stream.dict.remove(b"Resources");
+        stream.content = b"/Im2 Do".to_vec();
+        set_xobjects(
+            &mut doc,
+            dictionary! {
+                "Im0" => removed, "Im1" => masked, "Im2" => in_form, "Fm0" => form, "Mask" => mask,
+            },
+        );
+        let outcome = redacted(doc, &image_mark());
+        assert!(!holds(&outcome.bytes, b"SECRETPX"));
+        for pixels in [&b"SHOWMASK"[..], b"SHOWIMG1", b"SHOWIMG2"] {
+            assert!(holds(&outcome.bytes, pixels), "{pixels:?}");
+        }
+        assert_eq!(outcome.report.objects_kept, 0);
+    }
+
+    #[test]
+    fn an_image_behind_undrawn_forms_leaves_with_them() {
+        let mut doc = build_one_page_pdf(DRAWN);
+        let image = add_image(&mut doc);
+        let inner = add_form(&mut doc, image);
+        let outer = add_form(&mut doc, inner);
+        set_xobjects(&mut doc, dictionary! { "Im0" => image, "Fm0" => outer });
+        let outcome = redacted(doc, &image_mark());
+        assert!(!holds(&outcome.bytes, b"SECRETPX"));
+    }
+
+    #[test]
+    fn an_image_in_a_removed_form_leaves_the_other_pages_lists() {
+        let mut doc = build_one_page_pdf(b"/Fm0 Do");
+        let image = add_image(&mut doc);
+        let form = add_form(&mut doc, image);
+        set_xobjects(&mut doc, dictionary! { "Fm0" => form });
+        add_page(&mut doc, b"");
+        let second = *doc.get_pages().get(&2).unwrap();
+        let page = doc.get_object_mut(second).unwrap().as_dict_mut().unwrap();
+        let own = dictionary! { "XObject" => dictionary! { "Im0" => image } };
+        page.set("Resources", own);
+        let options = RedactOptions {
+            remove_unsupported: true,
+            ..RedactOptions::default()
+        };
+        let marks = [mark(1, 10.0, 10.0, 10.0, 10.0)];
+        let outcome = apply_marks(&save(doc), &marks, &options).unwrap();
+        assert!(!holds(&outcome.bytes, b"SECRETPX"));
+    }
+
+    #[test]
+    fn a_page_whose_operands_cross_its_streams_does_not_stop_the_redaction() {
+        let mut doc = build_one_page_pdf(DRAWN);
+        let image = add_image(&mut doc);
+        set_xobjects(&mut doc, dictionary! { "Im0" => image });
+        add_page(&mut doc, b"q 50 0 0 50 10");
+        let second = *doc.get_pages().get(&2).unwrap();
+        let rest = doc.add_object(Stream::new(dictionary! {}, b"10 cm /Im0 Do Q".to_vec()));
+        let page = doc.get_object_mut(second).unwrap().as_dict_mut().unwrap();
+        let first = page.get(b"Contents").unwrap().clone();
+        page.set("Contents", vec![first, Object::Reference(rest)]);
+        let outcome = redacted(doc, &image_mark());
+        assert_eq!(outcome.report.objects_kept, 1);
+        assert!(holds(&outcome.bytes, b"SECRETPX"));
+    }
+
+    #[test]
+    fn a_pattern_leaves_with_the_last_path_painted_with_it() {
+        const FILL: &str = "/Pattern cs /P0 scn 100 100 50 50 re f";
+        const TEXT: &str = "/Pattern cs /P0 scn BT /F1 12 Tf 100 100 Td (Secret) Tj";
+        for (content, stays) in [
+            (FILL.to_string(), false),
+            (format!("{FILL} 0 g 400 400 50 50 re f"), false),
+            (format!("{FILL} 400 400 50 50 re f"), true),
+            (format!("{TEXT} ET"), false),
+            (format!("{TEXT} 0 300 Td (Shown) Tj ET"), true),
+        ] {
+            let mut doc = build_one_page_pdf(content.as_bytes());
+            let image = add_image(&mut doc);
+            let pattern = add_form(&mut doc, image);
+            let tile = doc
+                .get_object_mut(pattern)
+                .unwrap()
+                .as_stream_mut()
+                .unwrap();
+            tile.dict.remove(b"Subtype");
+            tile.dict.set("Type", "Pattern");
+            tile.dict.set("PatternType", 1);
+            set_list(&mut doc, "Pattern", dictionary! { "P0" => pattern });
+            // A second page lists the pattern in resources of its own and does not use it.
+            add_page(&mut doc, b"");
+            let second = *doc.get_pages().get(&2).unwrap();
+            let page = doc.get_object_mut(second).unwrap().as_dict_mut().unwrap();
+            let own = dictionary! { "Pattern" => dictionary! { "P9" => pattern } };
+            page.set("Resources", own);
+            let outcome = redacted(doc, &[mark(1, 90.0, 90.0, 80.0, 80.0)]);
+            assert!(outcome.report.paths_removed + outcome.report.glyphs_removed > 0);
+            assert_eq!(holds(&outcome.bytes, b"SECRETPX"), stays, "{content}");
+        }
+    }
+
+    #[test]
+    fn a_thumbnail_of_a_marked_page_leaves_without_sanitize_too() {
+        let mut doc = build_one_page_pdf(b"");
+        let thumb = add_image(&mut doc);
+        let page_id = *doc.get_pages().get(&1).unwrap();
+        let page = doc.get_object_mut(page_id).unwrap().as_dict_mut().unwrap();
+        page.set("Thumb", thumb);
+        let source = save(doc);
+        let options = RedactOptions {
+            sanitize: false,
+            ..RedactOptions::default()
+        };
+        assert!(verify_redacted(&source, &image_mark(), &options).is_err());
+        let outcome = apply_marks(&source, &image_mark(), &options).unwrap();
+        assert!(!holds(&outcome.bytes, b"SECRETPX"));
+    }
+
+    #[test]
+    fn a_note_leaves_with_its_popup_and_a_popup_does_not_keep_one() {
+        let marks = [mark(1, 100.0, 100.0, 50.0, 20.0)];
+        let options = RedactOptions::default();
+        for listed in [true, false] {
+            let mut doc = build_one_page_pdf(b"");
+            let page_id = *doc.get_pages().get(&1).unwrap();
+            let popup = doc.new_object_id();
+            let rect = |rect: [i64; 4]| Vec::from(rect.map(Object::Integer));
+            let note = doc.add_object(dictionary! {
+                "Type" => "Annot", "Subtype" => "Text", "Rect" => rect([100, 100, 120, 120]),
+                "Contents" => Object::string_literal("Secret"), "Popup" => popup,
+            });
+            doc.set_object(
+                popup,
+                dictionary! {
+                    "Type" => "Annot", "Subtype" => "Popup", "Rect" => rect([400, 400, 500, 500]),
+                    "Parent" => note,
+                },
+            );
+            let mut annots = vec![Object::Reference(popup)];
+            if listed {
+                annots.push(Object::Reference(note));
+            }
+            let page = doc.get_object_mut(page_id).unwrap().as_dict_mut().unwrap();
+            page.set("Annots", annots);
+            let source = save(doc);
+            assert!(verify_redacted(&source, &marks, &options).is_err());
+            let outcome = apply_marks(&source, &marks, &options).unwrap();
+            assert_eq!(outcome.report.annotations_removed, 1);
+            assert!(!holds(&outcome.bytes, b"Secret"));
+            assert!(!holds(&outcome.bytes, b"Popup"));
+        }
+    }
+
+    /// A page with one text field, shown by a widget at each of `rects`. Its value, default value,
+    /// XFA copy and appearances read `Secret`. Without `on_page` the page does not list the widgets.
+    fn with_field(rects: &[[i64; 4]], on_page: bool) -> Vec<u8> {
+        let mut doc = build_one_page_pdf(b"");
+        let page_id = *doc.get_pages().get(&1).unwrap();
+        let field = doc.new_object_id();
+        let widgets: Vec<Object> = rects
+            .iter()
+            .map(|rect| {
+                let look = doc.add_object(Stream::new(
+                    dictionary! { "Type" => "XObject", "Subtype" => "Form" },
+                    b"BT (Secret) Tj ET".to_vec(),
+                ));
+                let rect: Vec<Object> = rect.map(Object::Integer).into();
+                Object::Reference(doc.add_object(dictionary! {
+                    "Type" => "Annot", "Subtype" => "Widget", "Rect" => rect, "P" => page_id,
+                    "Parent" => field, "AP" => dictionary! { "N" => look },
+                }))
+            })
+            .collect();
+        doc.set_object(
+            field,
+            dictionary! {
+                "FT" => "Tx", "T" => Object::string_literal("name"), "Kids" => widgets.clone(),
+                "V" => Object::string_literal("Secret"),
+                "DV" => Object::string_literal("Secret"),
+            },
+        );
+        let xfa = doc.add_object(Stream::new(dictionary! {}, b"<v>Secret</v>".to_vec()));
+        let form = dictionary! { "Fields" => vec![Object::Reference(field)], "XFA" => xfa };
+        doc.catalog_mut().unwrap().set("AcroForm", form);
+        if on_page {
+            let page = doc.get_object_mut(page_id).unwrap();
+            page.as_dict_mut().unwrap().set("Annots", widgets);
+        }
+        save(doc)
+    }
+
+    #[test]
+    fn a_form_field_leaves_with_its_last_widget_value_and_all() {
+        let marks = [mark(1, 100.0, 100.0, 50.0, 20.0)];
+        let options = RedactOptions::default();
+        let source = with_field(&[[100, 100, 150, 120]], true);
+        assert!(holds(&source, b"Secret"));
+        let outcome = apply_marks(&source, &marks, &options).unwrap();
+        assert_eq!(outcome.report.annotations_removed, 1);
+        assert!(!holds(&outcome.bytes, b"Secret"));
+
+        // The value is still shown by a second widget clear of the mark.
+        let source = with_field(&[[100, 100, 150, 120], [100, 400, 150, 420]], true);
+        let outcome = apply_marks(&source, &marks, &options).unwrap();
+        assert_eq!(outcome.report.annotations_removed, 1);
+        assert!(holds(&outcome.bytes, b"Secret"));
+    }
+
+    #[test]
+    fn a_field_leaves_although_a_widget_no_page_shows_or_a_broken_tree_holds_it() {
+        let marks = [mark(1, 100.0, 100.0, 50.0, 20.0)];
+        let source = with_field(&[[100, 100, 150, 120], [100, 400, 150, 420]], true);
+        let mut doc = load_pdf(&source).unwrap();
+        let page_id = *doc.get_pages().get(&1).unwrap();
+        let page = doc.get_object_mut(page_id).unwrap().as_dict_mut().unwrap();
+        let first = page.get(b"Annots").unwrap().as_array().unwrap()[0].clone();
+        page.set("Annots", vec![first.clone()]);
+        for object in doc.objects.values_mut() {
+            let Ok(dict) = object.as_dict_mut() else {
+                continue;
+            };
+            let widget = Object::Name(b"Widget".to_vec());
+            if dict.get(b"Subtype").is_ok_and(|kind| *kind == widget) {
+                dict.remove(b"Parent");
+            }
+            if let Ok(Object::Array(kids)) = dict.get_mut(b"Kids") {
+                if kids.contains(&first) {
+                    kids.push(first.clone());
+                }
+            }
+        }
+        let outcome = redacted(doc, &marks);
+        assert!(!holds(&outcome.bytes, b"Secret"));
+    }
+
+    #[test]
+    fn a_file_whose_form_still_names_a_removed_widget_is_refused_and_can_be_redacted_again() {
+        let marks = [mark(1, 100.0, 100.0, 50.0, 20.0)];
+        let options = RedactOptions::default();
+        let old = with_field(&[[100, 100, 150, 120]], false);
+        assert!(matches!(
+            verify_redacted(&old, &marks, &options),
+            Err(RedactError::VerificationFailed { page: 1, .. })
+        ));
+        let again = apply_marks(&old, &marks, &options).unwrap();
+        assert!(!holds(&again.bytes, b"Secret"));
     }
 
     #[test]
@@ -1371,6 +2356,7 @@ mod tests {
         };
         let outcome = apply_marks(&source, &marks, &allowed).unwrap();
         assert_eq!(outcome.report.unsupported_removed, 1);
+        assert!(!holds(&outcome.bytes, b"0 0 50 50 re"));
     }
 
     #[test]

@@ -275,7 +275,8 @@ impl GitHubForgeClient {
         })
     }
 
-    /// Check runs for a commit.
+    /// Check runs for a commit: GitHub's largest page, 100. `total_count` in the answer says whether
+    /// there are more.
     pub fn check_runs_request(
         &self,
         owner: &str,
@@ -285,7 +286,7 @@ impl GitHubForgeClient {
         Ok(HttpRequestSpec {
             method: HttpMethod::Get,
             url: format!(
-                "{}/repos/{owner}/{repo}/commits/{commit_sha}/check-runs",
+                "{}/repos/{owner}/{repo}/commits/{commit_sha}/check-runs?per_page=100",
                 self.base_url
             ),
             headers: self.read_headers()?,
@@ -778,7 +779,7 @@ mod branch_ci_tests {
             .unwrap();
         assert_eq!(
             spec.url,
-            "https://api.github.com/repos/o/r/commits/abc/check-runs"
+            "https://api.github.com/repos/o/r/commits/abc/check-runs?per_page=100"
         );
         assert!(spec.headers.iter().any(|(k, _)| k == "Authorization"));
     }

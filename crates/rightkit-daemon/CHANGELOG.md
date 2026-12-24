@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.9.11
+- The answer and tool output did not appear while they were being written, and a stored event could be lost after one. Live events now pass through without moving the resume position. Not compiled.
+- A quiet session showed "Event stream reconnecting" and then a failed stream, because keepalives did not count. Silence is now measured in bytes, and a working connection clears earlier failures. Not compiled.
+- Fix: on Windows a reload failed when a virus scanner or indexer held the staged engine for a moment. The swap and its rollback now wait out such a hold, for up to about two seconds. Not compiled.
+- Additive, moved from a host, not compiled: `ResidentSupervisor::supervise` (the tick thread), `resident_supervisor::installed_beside`, `spawn_engine` and `reason_line`.
 - Additive, moved from a host: `host_link::HostLink`, a program's calls to its own host (checked executable, kept poll connection, unreachable, unknown or refused), and `WindowsPublisherRefusal::reason_code`. Not compiled.
 - Additive, moved from a host: `instance_mutex::is_restricted_path`. Not compiled.
 - Additive, moved from a host, not compiled: `helper_status::HelperStatus`, one status line for a helper and a watch that reports its changes.

@@ -34,8 +34,15 @@ fn git_changed_paths(root: &str, base: &str, head: &str) -> (Vec<String>, Option
     if from.is_empty() {
         return (Vec::new(), Some(json!({"reason": "treeish_base_required"})));
     }
+    // Git would read such a name as an option.
+    if from.starts_with('-') || to.starts_with('-') {
+        return (
+            Vec::new(),
+            Some(json!({"reason": "treeish_refused", "base": from, "head": to})),
+        );
+    }
     let output = run_git(
-        Some(Path::new(root)),
+        Path::new(root),
         [
             "diff",
             "--name-only",

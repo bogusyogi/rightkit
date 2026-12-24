@@ -115,7 +115,13 @@ public final class PromptTemplateSyncHost {
         }
         guard let coordinator else { return }
         await coordinator.setEnabled(on)
-        if !on { statusText = labels.off }
+        if on {
+            // The coordinator starts a pass itself and offers no way to only wait for it, so this request,
+            // made for the result, runs one more pass.
+            apply(await coordinator.request(.enabled), .enabled)
+        } else {
+            statusText = labels.off
+        }
     }
 
     public func request(_ trigger: SyncTrigger) {

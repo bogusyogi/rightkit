@@ -1335,6 +1335,10 @@ pub fn is_blocked_accelerator(virtual_key: u32, held: KeyModifiers, rules: KeyRu
 #[cfg(any(windows, test))]
 const NATIVE_STEP_NEVER_RAN: &str = "the native step was dropped before it ran";
 
+/// The detail of [`DevToolsError::NativePolicyNotApplied`] while the step has not run yet.
+#[cfg(any(windows, test))]
+const NATIVE_STEP_PENDING: &str = "the native step has not run yet";
+
 /// Runs its action when dropped, unless [`UnlessRan::ran`] was called first. The native step
 /// carries one: Tauri drops a step it cannot deliver (the webview is not in its window's list)
 /// without running it and without telling the caller.
@@ -1359,8 +1363,8 @@ impl<F: FnOnce()> Drop for UnlessRan<F> {
 
 /// What the caller is told once the native step has been handed to Tauri, without waiting for it.
 /// `received` is `try_recv` on the step's report: its result when it already ran, `Empty` while
-/// it waits for the main thread (it refuses the webview itself then), `Disconnected` when it was
-/// dropped unrun. Only that last case of a denied webview is an error here; before, it was `Ok`.
+/// it waits for the main thread, `Disconnected` when it was dropped unrun. A denied webview is not
+/// reported as done in the last two cases. A waiting step closes the webview itself if it fails.
 #[cfg(any(windows, test))]
 fn native_step_result(
     received: Result<Result<(), DevToolsError>, std::sync::mpsc::TryRecvError>,
@@ -1370,6 +1374,12 @@ fn native_step_result(
     use std::sync::mpsc::TryRecvError;
     match received {
         Ok(outcome) => outcome,
+        Err(TryRecvError::Empty) if decision == WebviewDecision::Deny => {
+            Err(DevToolsError::NativePolicyNotApplied {
+                label: label.to_owned(),
+                detail: NATIVE_STEP_PENDING.to_owned(),
+            })
+        }
         Err(TryRecvError::Empty) => Ok(()),
         Err(TryRecvError::Disconnected) if decision == WebviewDecision::Deny => {
             Err(DevToolsError::NativePolicyNotApplied {
@@ -1384,9 +1394,10 @@ fn native_step_result(
 /// Apply the DevTools decision to one live webview. Runs for every webview, whatever other
 /// hardening modules the app opted out of.
 ///
-/// `Err` (Windows only) means DevTools could not be disabled in a denied webview; the webview has
-/// been closed and the caller must not go on setting it up. See `windows_impl::apply` for when
-/// the refusal happens after this function has returned. A native step that Tauri throws away
+/// `Err` (Windows only) means DevTools are not known to be disabled in a denied webview and the
+/// caller must not go on setting it up. The webview has been closed, except when a caller off the
+/// main thread gets the detail "the native step has not run yet": that step closes the webview
+/// itself if it fails. See `windows_impl::apply`. A native step that Tauri throws away
 /// unrun is a refusal too: it is reported, and a close of the denied webview is asked for.
 pub fn apply_native<R: Runtime>(
     webview: &Webview<R>,
@@ -1527,7 +1538,8 @@ mod windows_impl {
     ///
     /// `Err` means DevTools could not be disabled in a denied webview. The webview is then closed
     /// by this function. When Tauri runs the native closure later rather than at once, the result
-    /// here is `Ok` and the closure closes the webview itself on failure. A closure Tauri drops
+    /// here is `Err` for a denied webview (not applied yet) and the closure closes the webview
+    /// itself on failure. A closure Tauri drops
     /// unrun is reported and asks for a denied webview to be closed; it is `Err` here when it was
     /// dropped at once. That close takes the same lookup that dropped the closure, so it reaches
     /// the webview only once Tauri can find it again.
@@ -1552,7 +1564,9 @@ mod windows_impl {
             eprintln!("{error}");
             // Closed from another thread: the drop can happen inside Tauri's own handling.
             std::thread::spawn(move || {
-                let _ = unreached.close();
+                if let Err(e) = unreached.close() {
+                    eprintln!("could not close webview `{}`: {e}", unreached.label());
+                }
             });
         }));
         let dispatched = webview.with_webview(move |platform| {
@@ -1562,7 +1576,9 @@ mod windows_impl {
                 eprintln!("{error}");
                 // Closed from another thread: this closure still holds the platform webview.
                 std::thread::spawn(move || {
-                    let _ = refused.close();
+                    if let Err(e) = refused.close() {
+                        eprintln!("could not close webview `{}`: {e}", refused.label());
+                    }
                 });
             }
             let _ = report.send(outcome);
@@ -1576,7 +1592,9 @@ mod windows_impl {
                 detail: format!("the webview could not be reached: {error}"),
             };
             eprintln!("{error}");
-            let _ = webview.close();
+            if let Err(e) = webview.close() {
+                eprintln!("could not close webview `{}`: {e}", webview.label());
+            }
             return Err(error);
         }
         native_step_result(reported.try_recv(), &label, decision)
@@ -1713,10 +1731,16 @@ mod tests {
         }
         assert!(never_ran(WebviewDecision::AllowDev).is_ok());
 
-        // Still waiting for the main thread: not an error, the step refuses the webview itself.
+        // Still waiting for the main thread: a denied webview is not reported as done.
         let (_report, reported) = channel::<Result<(), DevToolsError>>();
         assert!(matches!(reported.try_recv(), Err(TryRecvError::Empty)));
-        assert!(native_step_result(reported.try_recv(), "main", WebviewDecision::Deny).is_ok());
+        match native_step_result(reported.try_recv(), "main", WebviewDecision::Deny) {
+            Err(DevToolsError::NativePolicyNotApplied { detail, .. }) => {
+                assert_eq!(detail, NATIVE_STEP_PENDING)
+            }
+            other => panic!("a waiting step of a denied webview is not done: {other:?}"),
+        }
+        assert!(native_step_result(reported.try_recv(), "main", WebviewDecision::AllowDev).is_ok());
 
         // Already ran: its own verdict is passed on, also after the step is gone.
         let (report, reported) = channel();

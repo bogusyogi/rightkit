@@ -268,21 +268,27 @@ pub(super) unsafe fn ax_parameterized_copy(
     (err == 0 && !out.is_null()).then_some(out)
 }
 
+/// Takes ownership of a `+1` value and returns it as an array; `None`, with the value released,
+/// when it is something else. The app being read chooses the attribute's type.
+pub(super) unsafe fn owned_array(
+    value: *const std::ffi::c_void,
+) -> Option<core_foundation::array::CFArray<CFType>> {
+    let value = CFType::wrap_under_create_rule(value);
+    (value.type_of() == core_foundation::array::CFArrayGetTypeID())
+        .then(|| core_foundation::array::CFArray::wrap_under_get_rule(value.as_CFTypeRef() as _))
+}
+
 pub(super) unsafe fn ax_children(element: AXUIElementRef) -> Vec<CFType> {
     ax_copy(element, "AXChildren")
-        .map(|children| {
-            let array: core_foundation::array::CFArray<CFType> =
-                core_foundation::array::CFArray::wrap_under_create_rule(children as _);
-            array.iter().map(|child| child.clone()).collect()
-        })
+        .and_then(|children| owned_array(children))
+        .map(|array| array.iter().map(|child| child.clone()).collect())
         .unwrap_or_default()
 }
 
 pub(super) unsafe fn ax_dom_classes(element: AXUIElementRef) -> Vec<String> {
     ax_copy(element, "AXDOMClassList")
-        .map(|classes| {
-            let array: core_foundation::array::CFArray<CFType> =
-                core_foundation::array::CFArray::wrap_under_create_rule(classes as _);
+        .and_then(|classes| owned_array(classes))
+        .map(|array| {
             array
                 .iter()
                 .filter_map(|class| class.clone().downcast_into::<CFString>())
@@ -318,4 +324,27 @@ pub(super) unsafe fn ax_frame(element: AXUIElementRef) -> Option<AxCGRect> {
         &mut frame as *mut AxCGRect as *mut std::ffi::c_void,
     ) != 0)
         .then_some(frame)
+}
+
+#[cfg(test)]
+mod owned_array_tests {
+    use super::*;
+
+    #[test]
+    fn only_an_array_is_read_as_one() {
+        let item = CFString::from_static_string("not an array").as_CFType();
+        let array = core_foundation::array::CFArray::from_CFTypes(std::slice::from_ref(&item));
+        // Each call consumes one retain, so hand it one of its own.
+        let as_owned = |value: &CFType| {
+            let extra = value.clone();
+            let raw = extra.as_CFTypeRef();
+            std::mem::forget(extra);
+            raw
+        };
+        unsafe {
+            assert!(owned_array(as_owned(&item)).is_none());
+            let read = owned_array(as_owned(&array.as_CFType())).map(|a| a.len());
+            assert_eq!(read, Some(1));
+        }
+    }
 }

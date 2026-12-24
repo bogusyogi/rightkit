@@ -5,6 +5,7 @@ import {
   getGoalSnapshot,
   orchestrate,
   pauseGoal as pauseGoalApi,
+  permissionModeSettled,
   resumeGoal as resumeGoalApi,
   setGoal,
 } from "../lib/daemon.js";
@@ -89,6 +90,8 @@ export function useGoalManagement({
       setGoalComposer("");
       setShowGoalComposer(false);
       try {
+        // Before the goal is stored: a failed pick must leave none behind.
+        await permissionModeSettled(sessionId);
         await setGoal(config, sessionId, text);
         await orchestrate(config, sessionId, text);
         await hydrateGoal();

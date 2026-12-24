@@ -64,6 +64,23 @@ pub(crate) struct StreamOptions {
 pub(crate) struct Chunk {
     pub(crate) choices: Option<Vec<ChunkChoice>>,
     pub(crate) usage: Option<UsageSummary>,
+    /// Set by a route that fails after it has answered 200.
+    pub(crate) error: Option<serde_json::Value>,
+}
+
+impl Chunk {
+    /// The provider's message when this frame says the reply failed.
+    pub(crate) fn failure(&self) -> Option<String> {
+        if let Some(error) = &self.error {
+            let message = error.get("message").and_then(serde_json::Value::as_str);
+            return Some(message.map_or_else(|| error.to_string(), str::to_owned));
+        }
+        self.choices
+            .as_ref()
+            .and_then(|choices| choices.first())
+            .filter(|choice| choice.finish_reason.as_deref() == Some("error"))
+            .map(|_| "the reply ended with an error".to_string())
+    }
 }
 
 #[derive(Deserialize)]
