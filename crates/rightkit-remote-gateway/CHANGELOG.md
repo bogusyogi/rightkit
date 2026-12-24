@@ -2,7 +2,8 @@
 
 ## 0.2.0 (unpublished)
 
-- Security: what counts as a text field is whether it can be written into, not its role (a web page is not one, a writable cell is); `set_value` is not asked before it writes; `browser.do` asks for a character, Delete or Backspace outside a text field. Not compiled. (audit 022-3)
+- Security: `browser.do` asks for a click on a control named for the Bin or Trash, emptying or discarding. Not compiled. (audit 022-3)
+- Security: what counts as a text field is whether it can be written into, not its role (a web page is not one; on Windows a writable cell is); `set_value` is not asked before it writes; `browser.do` asks for a character, Delete or Backspace outside a text field. Not compiled. (audit 022-3)
 - Security: outside a text field `screen.act` asks for a letter or digit (a button mnemonic) and for Delete and Backspace; `browser.do` asks for Alt chords. Not compiled. (audit 022-3)
 - Security: `screen.act` reads `keys` with the parser that sends them (`space+shift` is Space), asks for Command, Control, Alt and Windows-key shortcuts outside moving, selecting, copy, paste, find and undo, writes text for a named text field without asking, and reads the focus again just before keys are posted. Not compiled. (audit 022-3)
 - Breaking: `browser_tools::Intent::Press` has the field `in_text_field`; a Space anywhere else is asked. Not compiled. (audit 022-3)

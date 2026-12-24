@@ -6,7 +6,8 @@ use crate::model::*;
 use crate::proof::{FieldText, TextSource, MAX_PROOF_BYTES};
 use crate::uia_text::{
     classify_read, editable_decision, get_text_request_len, is_terminal_edit_name, truncate_utf16,
-    FocusedFieldText, RowPush, TerminalLimits, TerminalRowCollector, TerminalRows, TextRead,
+    unproven_document, FocusedFieldText, RowPush, TerminalLimits, TerminalRowCollector,
+    TerminalRows, TextRead,
 };
 use std::cell::Cell;
 use std::mem::ManuallyDrop;
@@ -957,7 +958,13 @@ pub fn read_node_passive(el: &El) -> Option<RawNode> {
         value_read_only,
         has_text_edit,
     ) {
-        caps.push("editable".into());
+        if !unproven_document(
+            ct == UIA_DocumentControlTypeId,
+            value_read_only,
+            has_text_edit,
+        ) {
+            caps.push("editable".into());
+        }
         caps.push("set_value".into());
         caps.push("insert_text".into());
     }
@@ -986,7 +993,14 @@ pub fn read_node(el: &El) -> Option<RawNode> {
         }
     }
     // Text can be written into it: what tells a composer or a cell from a page to be read.
-    if el.is_editable() == Some(true) {
+    let read_only = el
+        .pattern::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+        .and_then(|v| b(unsafe { v.CurrentIsReadOnly() }));
+    let text_edit = el
+        .pattern::<IUIAutomationTextEditPattern>(UIA_TextEditPatternId)
+        .is_some();
+    let document = ct == UIA_DocumentControlTypeId;
+    if el.is_editable() == Some(true) && !unproven_document(document, read_only, text_edit) {
         caps.push("editable".into());
     }
     Some(raw_node(el, native, secure, value, caps))

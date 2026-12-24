@@ -76,3 +76,16 @@ fn a_space_outside_a_text_field_asks() {
     }
     assert_eq!(press("ArrowDown", false), Decision::Go);
 }
+
+/// Audit 022-3: a click on "Empty Trash now" or "Move to Bin" was not asked.
+#[test]
+fn a_click_that_bins_or_empties_asks() {
+    for name in ["Empty Trash now", "Move to Bin"] {
+        let control = Control {
+            name,
+            sensitive: false,
+        };
+        let click = Intent::Click { control: &control };
+        assert_eq!(decide(&click, || true), Decision::Ask, "{name}");
+    }
+}

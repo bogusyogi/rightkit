@@ -104,19 +104,21 @@ pub fn id_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
 /// brought back.
 pub fn destructive(name: &str) -> bool {
     let lower = name.to_lowercase();
-    [
-        "delete",
-        "remove",
-        "erase",
-        "deactivate",
-        "close account",
-        "cancel booking",
-        "cancel reservation",
-        "cancel order",
-        "cancel subscription",
-    ]
-    .iter()
-    .any(|word| lower.contains(word))
+    // Also the words `screen.act` reads as deleting ("trash", "bin", "empty", "discard").
+    rightkit_automation::classify_risk(name) == Some(rightkit_automation::RiskClass::Delete)
+        || [
+            "delete",
+            "remove",
+            "erase",
+            "deactivate",
+            "close account",
+            "cancel booking",
+            "cancel reservation",
+            "cancel order",
+            "cancel subscription",
+        ]
+        .iter()
+        .any(|word| lower.contains(word))
 }
 
 /// Whether a control's name reads as the one that pays for an order.

@@ -182,6 +182,16 @@ pub fn editable_decision(
     (is_edit_or_document && keyboard_focusable) || value_read_only == Some(false) || has_text_edit
 }
 
+/// A Document that offers neither pattern saying it can be written, such as a viewer:
+/// [`editable_decision`] counts it when focusable, a caller that must not guess does not.
+pub fn unproven_document(
+    is_document: bool,
+    value_read_only: Option<bool>,
+    has_text_edit: bool,
+) -> bool {
+    is_document && value_read_only.is_none() && !has_text_edit
+}
+
 /// Keep at most `max_units` UTF-16 code units of `text`, cutting only at a character boundary so
 /// a surrogate pair is never split. Returns `text` unchanged when it already fits.
 pub fn truncate_utf16(text: &str, max_units: usize) -> String {
@@ -296,6 +306,11 @@ mod tests {
         assert!(!editable_decision(false, true, Some(true), true));
         assert!(!editable_decision(false, false, None, false));
         assert!(editable_decision(false, false, None, true));
+        // Audit 022-3: a focusable Document alone is no proof that it can be written.
+        assert!(unproven_document(true, None, false));
+        assert!(!unproven_document(true, Some(false), false));
+        assert!(!unproven_document(true, None, true));
+        assert!(!unproven_document(false, None, false));
     }
 
     #[test]
