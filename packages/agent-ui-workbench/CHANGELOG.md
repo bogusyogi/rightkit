@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Moved from the desktop app, not compiled: `toolResultKind`, `toolResultText`, `messageCopyText`, `sameGroupViewProps`, `useStepDisclosure`, `toolCallDisplay`, `editedFilesReviewHandler` and `textReferenceParts`.
 - Added `useCompetingTaskSelection`, moved from the desktop app. Not compiled.
 - `components/workbench/useCompetingResults` exports `hostCompetingResultsClient`, moved from the desktop app. Not compiled.
 - Breaking: `components/workbench/useCopyState` moved to `@rightkit/agent-ui-core/hooks/useCopyState`; `useWebhookTriggers` takes `onDelete` and returns `requestDelete`, `cancelDelete`, `confirmDelete`; `useReviewRoom` uses the shared shell's room commands unless a transport is passed (`hostReviewRoomTransport`). Not compiled.

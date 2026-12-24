@@ -97,3 +97,21 @@ export function coreSandboxStatus<Check extends { id: string; status: "pass" | "
   const check = report?.checks.find((item) => item.id === "core_sandbox");
   return { check, status: check?.status ?? "warn", fixStatus: check?.status ?? "pass" } as const;
 }
+
+/** The caps a backend has, worded by the host; `none` when nothing is capped. */
+export function formatResourceLimits(
+  limits: ExecutionBackendConfig["resourceLimits"],
+  words: {
+    cpu: (count: number) => string;
+    memory: (mb: number) => string;
+    disk: (mb: number) => string;
+    none: string;
+  },
+): string {
+  const parts = [
+    limits.cpu ? words.cpu(limits.cpu) : null,
+    limits.memoryMb ? words.memory(limits.memoryMb) : null,
+    limits.diskMb ? words.disk(limits.diskMb) : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : words.none;
+}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  cloudPlatformLabel,
   discoverClaudeFolders,
   fetchAccounts,
   linkClaudeFolder,
@@ -20,6 +21,11 @@ export const toClaudeAccountName = (text: string): string =>
 /** A name that reduces to nothing, or no folder, cannot be added. */
 export const canAddClaudeAccount = (name: string, folder: string): boolean =>
   Boolean(toClaudeAccountName(name)) && Boolean(folder.trim());
+
+/** What identifies a found folder: its cloud platform first, else its signed-in email, else nothing. */
+export function claudeFolderIdentity(folder: ClaudeFolder): string | null {
+  return cloudPlatformLabel(folder.platform) ?? folder.email ?? null;
+}
 
 export function useClaudeAccounts(
   config: DaemonConfig | null | undefined,

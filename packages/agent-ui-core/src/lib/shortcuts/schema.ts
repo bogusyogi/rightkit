@@ -32,6 +32,11 @@ export function getCustomizableShortcutActions(): ReadonlyArray<CustomizableShor
 }
 
 /** An action's name read from its id: `new_chat` is "New Chat". */
+/** The words of an action id, as written. */
+export function shortcutActionWords(id: string): string {
+  return id.split("_").join(" ");
+}
+
 export function shortcutActionLabel(id: string): string {
   return id.split("_").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
 }

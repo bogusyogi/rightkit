@@ -12,6 +12,8 @@ import {
   type BotProfileView,
 } from "@rightkit/agent-ui-core/lib/daemon";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types";
+import { atLeastOne } from "@rightkit/agent-ui-core/lib/utils";
+import { removeTrigger, toggleTriggerPaused } from "./botsTriggers.js";
 
 export type TriggerKind = "cron" | "once" | "interval" | "monitor";
 
@@ -175,6 +177,13 @@ export function useBotsPane({
     setTriggerValue("");
   };
 
+  const editDraft = (patch: Partial<BotProfileView>) => setDraft((current) => current && { ...current, ...patch });
+  const setDraftConcurrencyCap = (text: string) => editDraft({ concurrencyCap: atLeastOne(text) });
+  const toggleDraftTrigger = (triggerId: string) =>
+    setDraft((current) => current && { ...current, triggers: toggleTriggerPaused(current.triggers, triggerId) });
+  const removeDraftTrigger = (triggerId: string) =>
+    setDraft((current) => current && { ...current, triggers: removeTrigger(current.triggers, triggerId) });
+
   const runNow = (target: BotProfileView) =>
     void perform(labels.run, async () => {
       const result = await runBot(config, target.id, workspaceRoot);
@@ -221,6 +230,10 @@ export function useBotsPane({
     setImportText,
     draft,
     setDraft,
+    editDraft,
+    setDraftConcurrencyCap,
+    toggleDraftTrigger,
+    removeDraftTrigger,
     editingExisting,
     startCreate,
     startEdit,

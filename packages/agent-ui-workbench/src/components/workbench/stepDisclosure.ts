@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { visibleToolCallNames } from "@rightkit/agent-ui-core/lib/transcriptGroups";
 import type { TranscriptGroup } from "@rightkit/agent-ui-core/lib/transcriptGroups";
 import { bucketSteps, formatStepDuration, type StepBucketData, type StepKind, type StepsByCall } from "./stepBuckets.js";
@@ -52,4 +53,15 @@ export function stepCallLabel(
   hidden: string,
 ): string {
   return steps?.get(call.id)?.label ?? (visibleToolCallNames([call], density)[0] || hidden);
+}
+
+/** Which step kinds of a processing group are open, and the buckets that are. */
+export function useStepDisclosure<Bucket extends { kind: StepKind }>(buckets: readonly Bucket[]) {
+  const [open, setOpen] = useState<ReadonlySet<StepKind>>(new Set());
+  return {
+    open,
+    openBuckets: buckets.filter((bucket) => open.has(bucket.kind)),
+    toggle: (kind: StepKind) => setOpen((current) => toggleStepKind(current, kind)),
+    toggleAll: () => setOpen((current) => toggleAllStepKinds(current, buckets.map((bucket) => bucket.kind))),
+  };
 }

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Added `shortcutActionWords`, moved from the desktop app. Not compiled.
 - New `hooks/useCrashRecovery` (`usePaneRecovery`, `useRootRecovery`), `hooks/usePluginPanels` and `closeOnlyWindowControls`. Moved from the desktop app. Not compiled.
 - New `hooks/palette/usePaletteController`: what the command palette lists and runs. The host passes its own views and glyphs. Moved from the desktop app. Not compiled.
 - Added `formatScore`, moved from the desktop app. Not compiled.

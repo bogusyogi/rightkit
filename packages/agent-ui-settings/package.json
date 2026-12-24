@@ -7,6 +7,10 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./components/settings/tabs/draftEdits": {
+      "types": "./dist/components/settings/tabs/draftEdits.d.ts",
+      "import": "./dist/components/settings/tabs/draftEdits.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"

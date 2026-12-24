@@ -155,3 +155,17 @@ export function useFixedRowWindow(rowCount: number, rowHeight: number) {
     onScroll: (event: UIEvent<HTMLDivElement>) => setScrollTop(event.currentTarget.scrollTop),
   };
 }
+
+/** Whether a block of fixed-height rows is long enough to render only a window of it. */
+export function windowsFixedRows(rowCount: number): boolean {
+  return rowCount > FIXED_ROW_THRESHOLD;
+}
+
+/** `useFixedRowWindow`, with the rows to render and the index each one has in the whole block. */
+export function useFixedRows<Row>(rows: readonly Row[], rowHeight: number) {
+  const fixed = useFixedRowWindow(rows.length, rowHeight);
+  return {
+    ...fixed,
+    visible: rows.slice(fixed.first, fixed.last).map((row, position) => ({ index: fixed.first + position, row })),
+  };
+}

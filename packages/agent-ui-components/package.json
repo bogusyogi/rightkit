@@ -7,6 +7,14 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./components/useTranscriptRows": {
+      "types": "./dist/components/useTranscriptRows.d.ts",
+      "import": "./dist/components/useTranscriptRows.js"
+    },
+    "./components/codeLines": {
+      "types": "./dist/components/codeLines.d.ts",
+      "import": "./dist/components/codeLines.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"

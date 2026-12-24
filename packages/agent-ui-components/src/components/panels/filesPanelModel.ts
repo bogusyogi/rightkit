@@ -378,7 +378,11 @@ export function useLiveFilesTree(props: FilesPanelProps) {
     [props, workspaceRoot],
   );
 
-  const activeRowId = rows[activeIndex] ? rowElementId(rows[activeIndex].path) : undefined;
+  const activeRowId = rows[activeIndex] ? filesRowElementId(rows[activeIndex].path) : undefined;
+
+  /** A row's secondary action copies its path; with shift held it reveals the file instead. */
+  const handleContextAction = (row: FlatRow, shiftKey: boolean) =>
+    shiftKey ? handleReveal(row) : handleCopyPath(row);
 
   const reload = () => {
     setReloadToken((token) => token + 1);
@@ -388,6 +392,14 @@ export function useLiveFilesTree(props: FilesPanelProps) {
   const pickPath = (path: string) => {
     setSelection({ path, fingerprint: null });
     props.onActivate?.({ path, name: basenameOf(path) });
+  };
+  const pickFromQuickOpen = (path: string) => {
+    pickPath(path);
+    setQuickOpenOpen(false);
+  };
+  const pickFromRecent = (path: string) => {
+    pickPath(path);
+    setRecentOpen(false);
   };
 
   return {
@@ -413,6 +425,11 @@ export function useLiveFilesTree(props: FilesPanelProps) {
     setRecentOpen,
     reload,
     pickPath,
+    pickFromQuickOpen,
+    pickFromRecent,
+    handleContextAction,
+    /** A tree that has loaded, or is loading, shows its rows; any other state shows its status. */
+    showsTree: status === "ready" || status === "loading",
   };
 }
 
@@ -477,7 +494,21 @@ export function useStaticFilesFilter(props: FilesPanelProps) {
     return tree.filter((entry) => entry.name.toLowerCase().includes(normalized));
   }, [tree, filter]);
 
-  return { filter, setFilter, tree, filtered };
+  /** A loaded workspace with nothing in it is empty; an unloaded one shows its status. */
+  const view: "empty" | "status" | "tree" =
+    tree.length > 0 ? "tree" : props.status === "ready" ? "empty" : "status";
+  const panelStatus: FilesPanelStatus = props.status ?? "idle";
+
+  return {
+    filter,
+    setFilter,
+    tree,
+    filtered,
+    view,
+    status: panelStatus,
+    reason: props.statusMessage ?? null,
+    offersOpenWorkspace: props.status === "idle" && Boolean(props.onOpenWorkspace),
+  };
 }
 
 export function useStaticFileRow(entry: FileEntry, query: string) {
@@ -495,11 +526,21 @@ export function useStaticFileRow(entry: FileEntry, query: string) {
     return entry.name.toLowerCase().includes(normalized);
   }, [entry.name, query]);
 
-  return { open, setOpen, hasChildren, visibleChildren, matchSelf };
+  /** Only a row with children opens and closes. */
+  const toggle = () => {
+    if (hasChildren) setOpen((value) => !value);
+  };
+
+  return { open, setOpen, toggle, hasChildren, visibleChildren, matchSelf };
+}
+
+/** A row's own suffix, else the one its name ends in. */
+export function filesRowSuffix(row: FlatRow): string | undefined {
+  return row.suffix ?? deriveSuffixFromName(row.name);
 }
 
 /** The id the host gives a row's element. */
-function rowElementId(path: string): string {
+export function filesRowElementId(path: string): string {
   return `files-row-${encodeURIComponent(path)}`;
 }
 
