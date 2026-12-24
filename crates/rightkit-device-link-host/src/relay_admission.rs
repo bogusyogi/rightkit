@@ -25,11 +25,9 @@ use crate::consts::{
 use crate::error::HostError;
 use crate::log;
 use crate::ports::Ports;
+use crate::run::GUEST_PENDING_MS;
 use crate::shared::{Core, Inbound, Peer, Shared};
 use crate::util::{audit, lock, now_ms};
-
-/// How long a guest link that was used may wait for the owner's approval.
-pub(crate) const GUEST_PENDING_MS: u64 = 60 * 60 * 1000;
 
 /// The open guest links whose guest may still ask for the relay.
 pub(crate) static GUEST_ENROL: Mutex<Vec<EnrolSlot>> = Mutex::new(Vec::new());
