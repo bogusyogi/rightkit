@@ -168,6 +168,10 @@ public final class AudioFileRecorder: @unchecked Sendable {
     private var finish: FinishSignal?
     private var monitor: AudioSessionMonitor?
     private var sessionPump: Task<Void, Never>?
+    /// Time recorded before the last pause, and when recording last ran on. A recorder that ended by
+    /// itself reports 0, and its file may be unreadable.
+    private var recorded: Duration = .zero
+    private var runningSince: ContinuousClock.Instant?
     /// Bumped by every start and every end, so a late event or finish for an older recording is ignored.
     private var token = 0
 
@@ -274,6 +278,8 @@ public final class AudioFileRecorder: @unchecked Sendable {
                 finish = signal
                 monitor = sessionMonitor
                 sessionPump = pump
+                recorded = .zero
+                runningSince = ContinuousClock.now
                 _state = .recording
                 return true
             }
@@ -311,7 +317,7 @@ public final class AudioFileRecorder: @unchecked Sendable {
 
     /// Ends the current recording (if any) and returns its finalized file.
     private func end(discard: Bool) async -> AudioRecording? {
-        let taken = lock.withLock { () -> (any RecorderBackend, FinishSignal?, AudioSessionMonitor?, Task<Void, Never>?)? in
+        let taken = lock.withLock { () -> (any RecorderBackend, FinishSignal?, AudioSessionMonitor?, Task<Void, Never>?, Duration)? in
             guard let backend, _state == .recording || _state == .paused else { return nil }
             defer {
                 self.backend = nil
@@ -321,12 +327,13 @@ public final class AudioFileRecorder: @unchecked Sendable {
                 _state = .idle
                 token += 1
             }
-            return (backend, finish, monitor, sessionPump)
+            pauseClock()
+            return (backend, finish, monitor, sessionPump, recorded)
         }
-        guard let (recorder, signal, sessionMonitor, pump) = taken else { return nil }
+        guard let (recorder, signal, sessionMonitor, pump, clock) = taken else { return nil }
         pump?.cancel()
         sessionMonitor?.stop()
-        let duration = recorder.currentTime
+        let running = recorder.currentTime
         let url = recorder.url
         recorder.stop()
         if let signal { await signal.wait(timeout: configuration.finalizeTimeout) }
@@ -338,7 +345,19 @@ public final class AudioFileRecorder: @unchecked Sendable {
         }
         let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
         guard size > 0 else { return nil }
+        let duration = running > 0 ? running : Self.seconds(in: url) ?? clock / .seconds(1)
         return AudioRecording(url: url, duration: duration, byteCount: size)
+    }
+
+    /// Call with the lock held.
+    private func pauseClock() {
+        if let runningSince { recorded += ContinuousClock.now - runningSince }
+        runningSince = nil
+    }
+
+    private static func seconds(in url: URL) -> TimeInterval? {
+        guard let audio = try? AVAudioFile(forReading: url), audio.processingFormat.sampleRate > 0 else { return nil }
+        return Double(audio.length) / audio.processingFormat.sampleRate
     }
 
     private func recorderFinished(token finishedToken: Int, success: Bool) {
@@ -364,6 +383,7 @@ public final class AudioFileRecorder: @unchecked Sendable {
                 let paused = lock.withLock { () -> Bool in
                     guard _state == .recording else { return false }
                     backend?.pause()
+                    pauseClock()
                     _state = .paused
                     return true
                 }
@@ -385,6 +405,7 @@ public final class AudioFileRecorder: @unchecked Sendable {
             let resumed = lock.withLock { () -> Bool in
                 guard token == eventToken, _state == .paused, let backend else { return false }
                 guard backend.resume() else { return false }
+                runningSince = ContinuousClock.now
                 _state = .recording
                 return true
             }
