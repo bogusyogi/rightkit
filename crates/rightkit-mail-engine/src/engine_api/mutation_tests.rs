@@ -401,3 +401,76 @@ fn a_gmail_fetch_error_reaches_the_caller_unchanged() {
     assert_eq!(err, EngineError::Failed("boom".into()));
     assert_eq!(err.into_message(), "boom");
 }
+
+#[test]
+fn a_change_is_queued_behind_an_older_queued_one_instead_of_overtaking_it() {
+    let remote = FakeRemote::new(Some("rt"));
+    let e = ctx(remote.clone());
+    e.ctx()
+        .write(|c| crate::db::pending_ops_enqueue(c, "older", ACCT, "read", "t1", &[], &["UNREAD"]))
+        .unwrap();
+    e.call(mutations::MARK_THREAD_UNREAD, t1()).unwrap();
+    assert!(remote.calls().is_empty());
+    assert_eq!(count(&e, "pending_ops"), 2);
+
+    // A selection sends only the threads with nothing queued, and so does its undo.
+    let refs = json!([t1(), { "account_id": ACCT, "thread_id": "t2" }]);
+    let changes = e
+        .call(
+            bulk::BULK_ACTION,
+            json!({ "action": "archive", "refs": refs }),
+        )
+        .unwrap();
+    e.call(bulk::UNDO_LABELS, json!({ "changes": changes }))
+        .unwrap();
+    e.call(
+        bulk::RELABEL,
+        json!({ "refs": [t1()], "add_labels": ["STARRED"], "remove_labels": [] }),
+    )
+    .unwrap();
+    assert_eq!(
+        remote.calls(),
+        vec![
+            r#"modify ["m3"] +[] -["INBOX"] as cid/rt"#,
+            r#"modify ["m3"] +["INBOX"] -[] as cid/rt"#,
+        ]
+    );
+    // The older change, mark unread, the undo of the archive and the star.
+    assert_eq!(count(&e, "pending_ops"), 4);
+}
+
+#[test]
+fn a_queued_change_gmail_does_not_take_holds_the_later_ones_of_its_thread() {
+    for error in ["http 500: down", "http 400: no"] {
+        let e = ctx(FakeRemote::new(Some("rt")));
+        e.ctx()
+            .write(|c| {
+                crate::db::pending_ops_enqueue(c, "a", ACCT, "read", "t1", &[], &["UNREAD"])?;
+                crate::db::pending_ops_enqueue(c, "b", ACCT, "unread", "t1", &["UNREAD"], &[])?;
+                crate::db::pending_ops_enqueue(c, "c", ACCT, "archive", "t2", &[], &["INBOX"])
+            })
+            .unwrap();
+        let sent = Mutex::new(Vec::new());
+        block_on(async {
+            crate::sync::drain_pending_ops_with(
+                &e.ctx().state,
+                |_| Some("rt".into()),
+                |_, ids, _, _| {
+                    let mut sent = sent.lock().unwrap();
+                    sent.push(ids.len());
+                    std::future::ready(if sent.len() == 1 {
+                        Err(error.to_string())
+                    } else {
+                        Ok(())
+                    })
+                },
+            )
+            .await;
+            Ok(())
+        })
+        .unwrap();
+        // The first change of t1, then t2's only one; t1's second one waits.
+        assert_eq!(*sent.lock().unwrap(), vec![2, 1], "{error}");
+        assert_eq!(count(&e, "pending_ops"), 2, "{error}");
+    }
+}

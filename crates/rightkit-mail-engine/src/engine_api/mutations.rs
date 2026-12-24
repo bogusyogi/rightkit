@@ -8,6 +8,7 @@
 
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::HashSet;
 use std::time::Instant;
 
 use super::creds::read_creds_from_conn;
@@ -127,6 +128,44 @@ fn enqueue_retry(
     }
 }
 
+/// The threads of `account_id` with a Gmail label change still queued, leaving out the ops in
+/// `except`. A later change of such a thread is queued behind it: sent now, it would be undone
+/// when the older one is replayed.
+pub(super) fn queued_threads(
+    conn: &rightkit_db::rusqlite::Connection,
+    account_id: &str,
+    except: &HashSet<&str>,
+) -> Result<HashSet<String>, String> {
+    let max = crate::sync::MAX_PENDING_OP_ATTEMPTS;
+    Ok(db::pending_ops_due(conn, account_id, max, i64::MAX)?
+        .into_iter()
+        .filter(|op| !except.contains(op.id.as_str()))
+        .map(|op| op.thread_id)
+        .collect())
+}
+
+/// Send one thread's label change to Gmail, or queue it: when Gmail does not take it, or when an
+/// older change of the thread is still queued.
+fn send_or_queue(
+    ctx: &EngineCtx,
+    caller: &str,
+    action: &str,
+    p: &ThreadRef,
+    add: &[&str],
+    remove: &[&str],
+    (creds, ids): CredsAndIds,
+) -> Result<(), String> {
+    let (a, t) = (p.account_id.as_str(), p.thread_id.as_str());
+    let behind = !(add.is_empty() && remove.is_empty())
+        && ctx
+            .read("queued_threads", |c| queued_threads(c, a, &HashSet::new()))?
+            .contains(t);
+    if behind || modify_labels_if_configured(ctx, creds, a, &ids, add, remove).is_err() {
+        enqueue_retry(ctx, caller, a, action, t, add, remove);
+    }
+    Ok(())
+}
+
 // ─── get_thread ────────────────────────────────────────────────────────────
 
 fn get_thread(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
@@ -230,11 +269,8 @@ fn mark_read(ctx: &EngineCtx, p: &ThreadRef) -> Result<(), String> {
         "mark_read",
         Some(a),
     )?;
-    let (creds, ids) = creds_and_ids(ctx, "mark_thread_read", p)?;
-    let remote_ok = modify_labels_if_configured(ctx, creds, a, &ids, &[], &["UNREAD"]).is_ok();
-    if !remote_ok {
-        enqueue_retry(ctx, "mark_thread_read", a, "read", t, &[], &["UNREAD"]);
-    }
+    let found = creds_and_ids(ctx, "mark_thread_read", p)?;
+    send_or_queue(ctx, "mark_thread_read", "read", p, &[], &["UNREAD"], found)?;
     set_read(ctx, a, t)
 }
 
@@ -252,12 +288,9 @@ fn modify_thread(
 ) -> Result<(), String> {
     let (a, t) = (p.account_id.as_str(), p.thread_id.as_str());
     guard_on_writer(ctx.state(), class, action, Some(a))?;
-    let (creds, ids) = creds_and_ids(ctx, action, p)?;
-    let remote_ok = modify_labels_if_configured(ctx, creds, a, &ids, add, remove).is_ok();
-    if !remote_ok {
-        let caller = format!("modify_thread({action})");
-        enqueue_retry(ctx, &caller, a, action, t, add, remove);
-    }
+    let found = creds_and_ids(ctx, action, p)?;
+    let caller = format!("modify_thread({action})");
+    send_or_queue(ctx, &caller, action, p, add, remove, found)?;
     local(ctx, a, t)
 }
 

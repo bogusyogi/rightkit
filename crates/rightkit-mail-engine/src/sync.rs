@@ -30,7 +30,7 @@ pub(crate) fn take_due_snoozes(app: &crate::engine_api::StateRef) -> Vec<db::Due
         Vec::new()
     })
 }
-const MAX_PENDING_OP_ATTEMPTS: i64 = 5;
+pub(crate) const MAX_PENDING_OP_ATTEMPTS: i64 = 5;
 const PENDING_OP_BATCH: i64 = 50;
 /// Replay durable offline mutations that were queued when the network was down.
 /// Runs each poll pass after send retries. For each account, fetches due ops,
@@ -41,6 +41,27 @@ pub async fn drain_pending_ops(
     client_id: &str,
     client_secret: &str,
 ) {
+    drain_pending_ops_with(
+        app,
+        |account_id| {
+            crate::credential_store::read_named(&crate::credential_store::oauth_name(account_id))
+        },
+        move |refresh: String, ids: Vec<String>, add: Vec<String>, remove: Vec<String>| async move {
+            let add: Vec<&str> = add.iter().map(String::as_str).collect();
+            let remove: Vec<&str> = remove.iter().map(String::as_str).collect();
+            gmail::modify_labels(client_id, client_secret, &refresh, &ids, &add, &remove).await
+        },
+    )
+    .await
+}
+/// [`drain_pending_ops`] with the token lookup and the Gmail call passed in.
+pub(crate) async fn drain_pending_ops_with<F>(
+    app: &crate::engine_api::StateRef,
+    refresh_of: impl Fn(&str) -> Option<String>,
+    send: impl Fn(String, Vec<String>, Vec<String>, Vec<String>) -> F,
+) where
+    F: std::future::Future<Output = Result<(), String>>,
+{
     let repos = crate::runtime::repos::build_repos(app.clone());
     // Snapshot the account list via the read repo. The writer repo is not
     // touched in this section; everything below is per-op.
@@ -49,9 +70,7 @@ pub async fn drain_pending_ops(
         Err(_) => return,
     };
     for account_id in accounts {
-        let Some(refresh) =
-            crate::credential_store::read_named(&crate::credential_store::oauth_name(&account_id))
-        else {
+        let Some(refresh) = refresh_of(&account_id) else {
             continue;
         };
         // Snapshot due ops via the read repo. The writer side is only
@@ -83,7 +102,13 @@ pub async fn drain_pending_ops(
             }
             map
         };
+        // Threads with an older change Gmail did not take: their later ones wait behind it, or
+        // the older one, replayed afterwards, would undo them.
+        let mut held = std::collections::HashSet::new();
         for op in ops {
+            if held.contains(&op.thread_id) {
+                continue;
+            }
             // Dispatch by op_class — only label_modify is handled here; unknown
             // classes are logged and skipped (not drained) so future op types
             // can be added without accidentally executing them as label mutations.
@@ -131,16 +156,12 @@ pub async fn drain_pending_ops(
                 }
                 OpTarget::Apply(ids) => ids.clone(),
             };
-            let add_refs: Vec<&str> = op.add_labels.iter().map(|s| s.as_str()).collect();
-            let rem_refs: Vec<&str> = op.rem_labels.iter().map(|s| s.as_str()).collect();
             // Remote call — NO lock held.
-            let result = gmail::modify_labels(
-                client_id,
-                client_secret,
-                &refresh,
-                &msg_ids,
-                &add_refs,
-                &rem_refs,
+            let result = send(
+                refresh.clone(),
+                msg_ids,
+                op.add_labels.clone(),
+                op.rem_labels.clone(),
             )
             .await;
             match result {
@@ -164,10 +185,13 @@ pub async fn drain_pending_ops(
                     ));
                     // Only a refusal of this change uses up one of its attempts. Being offline,
                     // throttled or signed out says nothing about the change: it stays queued.
-                    match op_failure(&e) {
-                        OpFailure::Account => break,
-                        OpFailure::Server => continue,
-                        OpFailure::Refused => {}
+                    let failure = op_failure(&e);
+                    if failure == OpFailure::Account {
+                        break;
+                    }
+                    held.insert(op.thread_id.clone());
+                    if failure == OpFailure::Server {
+                        continue;
                     }
                     if let Err(e) = repos.write.pending_ops_bump_attempt(&op.id) {
                         crate::write_perf_diag(&format!(
@@ -187,7 +211,8 @@ pub async fn drain_pending_ops(
 enum OpFailure {
     /// Offline, throttled or signed out: every change of this account waits for a later pass.
     Account,
-    /// Google failed on its side (5xx): this change waits, the others go on.
+    /// Google failed on its side (5xx): this change and its thread's later ones wait, the
+    /// other threads go on.
     Server,
     /// Google refused this change.
     Refused,
