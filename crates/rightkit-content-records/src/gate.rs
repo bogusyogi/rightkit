@@ -5,9 +5,9 @@ use rightkit_social_publish::calendar_time as time;
 use rightkit_social_publish::protocol::Scope;
 use rightkit_social_publish::util::non_empty;
 
+use crate::Fail;
 use crate::commands::record_or_missing;
 use crate::store::ContentStore;
-use crate::Fail;
 
 /// `Ok` when the calendar entry may be published at `now` (`None` is the current time). An entry no
 /// content occurrence names is `Ok`. Planned and cancelled occurrences of the entry are checked; a
