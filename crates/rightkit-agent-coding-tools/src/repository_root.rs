@@ -85,16 +85,16 @@ pub fn settled_folder(target: &Path) -> Option<PathBuf> {
 }
 
 /// Why git cannot add a worktree of `workspace`'s repository at `destination` while the sandbox lets
-/// it write only inside `sandbox_root`; `None` when it can, or when git itself has to say what is
+/// it write only inside `granted`, the sandbox root first; `None` when it can, or when git itself has to say what is
 /// wrong. Git writes to the repository's own data as well as to the destination, and that data lies
 /// elsewhere when the workspace is a subfolder or a linked worktree.
 #[cfg(feature = "host")]
 pub fn worktree_add_refusal(
     workspace: &Path,
-    sandbox_root: &Path,
+    granted: &[&Path],
     destination: &Path,
 ) -> Option<String> {
-    worktree_refusal("make a worktree for", workspace, sandbox_root, destination)
+    worktree_refusal("make a worktree for", workspace, granted, destination)
 }
 
 /// Why git, confined to `workspace` and the one folder the person named for the worktree, cannot add
@@ -107,23 +107,27 @@ pub fn worktree_data_refusal(workspace: &Path, remove: bool) -> Option<String> {
     } else {
         "make a worktree for"
     };
-    worktree_refusal(action, workspace, workspace, workspace)
+    worktree_refusal(action, workspace, &[workspace], workspace)
 }
 
 #[cfg(feature = "host")]
 fn worktree_refusal(
     action: &str,
     workspace: &Path,
-    sandbox_root: &Path,
+    granted: &[&Path],
     destination: &Path,
 ) -> Option<String> {
+    let sandbox_root = granted.first()?;
     // The operator turned the sandbox off: nothing confines git.
     if crate::shell::honour_disabled_sandbox_tier()
         && crate::shell::native_launch_tier(sandbox_root, false).is_disabled()
     {
         return None;
     }
-    let mut writable = vec![sandbox_root.canonicalize().ok()?];
+    let mut writable = granted
+        .iter()
+        .map(|folder| folder.canonicalize().ok())
+        .collect::<Option<Vec<_>>>()?;
     if cfg!(target_os = "macos") {
         writable.extend(OPEN_TEMPORARY_FOLDERS.map(PathBuf::from));
     }
@@ -266,7 +270,7 @@ mod repository_root_tests {
     fn a_git_file_an_agent_wrote_never_names_a_folder_outside_the_workspace() {
         // Not the temporary folder: on macOS that one is open to every command.
         let temp = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = rightkit_fs::canonicalize_plain(temp.path()).unwrap();
         let workspace = root.join("ws");
         let marker = workspace.join(".git");
         let point_at = |data: &Path| {
