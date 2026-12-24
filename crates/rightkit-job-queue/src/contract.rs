@@ -561,7 +561,11 @@ impl Dispatcher {
             .map_err(|_| JobError::retryable("busy", "too many requests are running at once"))?;
         let _active = ActiveGuard(&self.active);
         self.active_peak.fetch_max(before + 1, SeqCst);
-        let init = self.init_method.as_deref() == Some(name);
+        // The configured name may be an alias; a dry run changes nothing, so it claims nothing.
+        let init = !self.effective_dry_run(dry_run, params)
+            && self.init_method.as_deref().is_some_and(|configured| {
+                self.canonical(configured).as_deref().unwrap_or(configured) == name
+            });
         // Claimed before the call, so two that arrive together cannot both run.
         if init && self.initialised.swap(true, SeqCst) {
             return Err(JobError::new(
@@ -1637,6 +1641,23 @@ mod dispatcher_tests {
             assert_eq!(init(method, json!({})), Err("already_initialised".into()));
         }
         assert_eq!(init("ping", json!({})), Ok(()));
+    }
+
+    #[test]
+    fn a_dry_run_init_does_not_claim_it_and_an_alias_names_it() {
+        let d = Dispatcher::new("engine", "1")
+            .with_alias("init", "engine.init")
+            .with_init_method("init")
+            .with(guarded());
+        let sink: Sink = Arc::new(|_| {});
+        let init = |dry_run: bool| {
+            d.call("engine.init", &json!({}), dry_run, &sink)
+                .map(|_| ())
+                .map_err(|e| e.code)
+        };
+        assert_eq!(init(true), Ok(()));
+        assert_eq!(init(false), Ok(()));
+        assert_eq!(init(false), Err("already_initialised".into()));
     }
 
     /// `boom` panics inline; `render` panics on a long-request thread.
