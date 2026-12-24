@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use super::leftovers::{self, Part, ScanRegistry};
 use super::{AppEntry, Installed, icons, now_secs};
 use crate::apps::jobs::{CachedApps, ICON_BATCH, IconEvent};
 
@@ -11,6 +12,23 @@ pub fn find_installed<'a>(installed: &'a [Installed], path: &str) -> Option<&'a 
     installed
         .iter()
         .find(|app| app.entry.path.eq_ignore_ascii_case(path))
+}
+
+/// The leftovers of the app at `path`, part by part: its own registration or install folder, then
+/// what [`leftovers::scan`] finds. `gone` is the refusal when no installed app has that path.
+pub fn leftover_parts(
+    installed: &[Installed],
+    path: &str,
+    registry: &ScanRegistry<'_>,
+    gone: &str,
+    emit: &(dyn Fn(Part) + Sync),
+) -> Result<(), String> {
+    let Some(app) = find_installed(installed, path) else {
+        return Err(gone.to_string());
+    };
+    emit(leftovers::bundle_part(app));
+    leftovers::scan(app, installed, registry, &|part| emit(part));
+    Ok(())
 }
 
 /// [`find_installed`], taking the app out of the list.

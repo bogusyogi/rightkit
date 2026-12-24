@@ -49,11 +49,30 @@ impl SettingsView {
             .unwrap_or_else(|| !self.default_off.contains(&key))
     }
 
+    /// A switch that is off until it is set to true, whatever `default_off` names.
+    pub fn opted_in(&self, key: &str) -> bool {
+        self.value(key)
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false)
+    }
+
     /// A finite number above zero, else `default`.
     pub fn number(&self, key: &str, default: f64) -> f64 {
         self.value(key)
             .and_then(|value| value.as_f64())
             .filter(|n| n.is_finite() && *n > 0.0)
             .unwrap_or(default)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unread_setting_is_on_as_a_flag_but_not_opted_in() {
+        let view = SettingsView::new("test-view", || PathBuf::from("no-such-settings.json"), &[]);
+        assert!(view.flag("a"));
+        assert!(!view.opted_in("a"));
     }
 }

@@ -384,6 +384,24 @@ pub fn scan_and_save<E: std::fmt::Display>(
     Ok(report)
 }
 
+/// [`scan_and_save`] as background work: the calling thread drops to low priority, what
+/// `exclusive` returns (the host's guard against other disk scans) is held until the scan is saved,
+/// and on macOS the memory the scan freed is handed back to the system.
+pub fn background_scan_and_save<G, E: std::fmt::Display>(
+    home: &std::path::Path,
+    exclusive: impl FnOnce() -> G,
+    merge: impl FnOnce(&mut cs::Report),
+    save: impl FnOnce(&cs::Report) -> Result<(), E>,
+    log: &dyn Fn(&str),
+) -> Result<cs::Report, String> {
+    rightkit_sys::thread::low_priority();
+    let _exclusive = exclusive();
+    let report = scan_and_save(home, merge, save, log)?;
+    #[cfg(target_os = "macos")]
+    rightkit_sysmem::release_free_memory();
+    Ok(report)
+}
+
 #[cfg(windows)]
 fn trashed(_home: &std::path::Path, item: &cs::ActivityItem) -> cs::BinLookup {
     bin_lookup(item)

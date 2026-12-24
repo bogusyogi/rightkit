@@ -77,7 +77,13 @@ pub trait Host: Send + Sync + 'static {
     /// Runs first on the scan and watch threads.
     fn index_thread(&self) {}
     /// A scan of `root` finished and was not cancelled.
-    fn scanned(&self, _root: &Path, _report: &ScanReport) {}
+    fn scanned(&self, root: &Path, report: &ScanReport) {
+        if root == self.home().as_path() {
+            self.home_scanned(report);
+        }
+    }
+    /// A scan of [`Host::home`] finished, as [`Host::scanned`] reports by default.
+    fn home_scanned(&self, _report: &ScanReport) {}
     /// An earlier scan of `root` the host still holds, and when it ran.
     fn saved_scan(&self, root: &Path) -> Option<(ScanReport, u64)>;
 }

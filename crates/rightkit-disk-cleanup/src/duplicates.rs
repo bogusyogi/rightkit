@@ -1021,6 +1021,18 @@ pub struct TrashResult {
     pub moved_bytes: u64,
 }
 
+/// [`scan_folder`] behind the host's switch; `off_words` is the refusal while it is off.
+pub fn scan_folder_when(
+    enabled: bool,
+    off_words: &str,
+    path: &str,
+) -> Result<DuplicateReport, String> {
+    if !enabled {
+        return Err(off_words.to_string());
+    }
+    scan_folder(path)
+}
+
 /// Exact-content duplicates under one folder the person picked, with the default bounds. The folder
 /// must be an absolute path to a real folder (not a file or a link) on this computer.
 pub fn scan_folder(path: &str) -> Result<DuplicateReport, String> {
@@ -1169,6 +1181,18 @@ mod tests {
     use std::path::Path;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::SystemTime;
+
+    #[test]
+    fn a_switched_off_scan_refuses_with_the_hosts_words() {
+        assert_eq!(
+            scan_folder_when(false, "off here", "relative").map(|_| ()),
+            Err("off here".to_string())
+        );
+        assert_eq!(
+            scan_folder_when(true, "off here", "relative").map(|_| ()),
+            Err("Choose a folder by its full path.".to_string())
+        );
+    }
 
     static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
 
