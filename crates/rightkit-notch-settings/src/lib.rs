@@ -3,6 +3,7 @@
 #![cfg(windows)]
 
 mod apply;
+mod change;
 mod dock;
 mod groups;
 mod keep;
@@ -16,6 +17,7 @@ mod testhost;
 mod words;
 
 pub use apply::SetHost;
+pub use change::gauge_roster;
 pub use groups::{
     CLIPBOARD_CARD_SIZES, CLIPBOARD_PASTE_MODES, CLIPBOARD_PLACEMENTS, ClipboardDefaults,
     ClipboardSettings, HubDefaults, HubSettings, RemoteDefaults, RemoteSettings,
@@ -24,7 +26,7 @@ pub use keep::{Keeping, Pending};
 pub use live::Live;
 pub use model::{Defaults, Host, PillSettings, TOOLS, clamp_cadence, custom_scale_milli};
 pub use options::write_options;
-pub use published::PermissionWords;
+pub use published::{PermissionWords, PublishedContext};
 pub use rightkit_app_settings::fields::{FileStoreError as StoreError, ParseError};
 pub use rightkit_app_settings::{CommandArg as Arg, HubCommand as Command};
 pub use rightkit_notch_ui::host::WeeklyRing;

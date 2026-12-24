@@ -426,6 +426,16 @@ impl ClipboardSettings {
         }
     }
 
+    /// The history strip sits at the bottom of the screen, not under the notch.
+    pub fn at_bottom(&self) -> bool {
+        self.placement() == "bottom"
+    }
+
+    /// Choosing an item only copies it; nothing is pasted.
+    pub fn copies_only(&self) -> bool {
+        self.paste_mode() == "copy"
+    }
+
     pub fn excluded(&self) -> Vec<String> {
         listed_or_default(&self.excluded_apps, &EXCLUDED_APPS)
     }
@@ -497,3 +507,19 @@ pub(crate) const CLIPBOARD: &[Entry<ClipboardSettings>] = &[
         },
     ),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Host;
+    use crate::testhost::Test;
+
+    #[test]
+    fn the_strip_and_a_paste_follow_the_stored_words() {
+        let mut clip = ClipboardSettings::new(&Test::DEFAULTS.clipboard);
+        assert!(!clip.at_bottom() && !clip.copies_only());
+        clip.apply("clipboardStripPlacement", &Arg::Text("bottom".to_string()));
+        clip.apply("clipboardPasteMode", &Arg::Text("copy".to_string()));
+        assert!(clip.at_bottom() && clip.copies_only());
+    }
+}
