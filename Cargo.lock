@@ -11500,6 +11500,14 @@ name = "rightkit-content-proof"
 version = "0.1.1"
 
 [[package]]
+name = "rightkit-content-views"
+version = "0.1.0"
+dependencies = [
+ "tauri",
+ "url",
+]
+
+[[package]]
 name = "rightkit-context"
 version = "0.3.0"
 dependencies = [
@@ -13160,6 +13168,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-media-library"
+version = "0.1.0"
+dependencies = [
+ "rightkit-credentials",
+ "rightkit-db",
+ "rightkit-http",
+ "serde_json",
+ "tempfile",
+ "url",
+]
+
+[[package]]
 name = "rightkit-media-pipeline"
 version = "0.3.0"
 dependencies = [
@@ -13181,6 +13201,15 @@ dependencies = [
  "serde_json",
  "time",
  "tokio",
+]
+
+[[package]]
+name = "rightkit-media-services"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -13314,6 +13343,21 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "rightkit-mpv"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "rightkit-child-process",
+ "rightkit-fs",
+ "rightkit-sidecar",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
