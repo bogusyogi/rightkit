@@ -40,6 +40,18 @@ public enum DictationShortcutFlow {
         await run(host, action, noActiveRecordingStatus: noActiveRecordingStatus)
     }
 
+    /// `action` reads the app's routes; a URL that is none of them is ignored.
+    public static func handleDeepLink<H: DictationShortcutHost>(
+        _ host: H, _ url: URL, action: (URL) -> H.ShortcutAction?, noActiveRecordingStatus: String
+    ) async {
+        guard let action = action(url) else { return }
+        host.traceShortcut("deep_link_received", [
+            "action": host.name(of: action),
+            "route": url.host ?? url.path,
+        ])
+        await handle(host, action, noActiveRecordingStatus: noActiveRecordingStatus)
+    }
+
     public static func consumePending<H: DictationShortcutHost>(
         _ host: H, noActiveRecordingStatus: String
     ) async {

@@ -1,14 +1,5 @@
 import Foundation
-
-/// The app's recorder as intents, controls and Live Activities drive it.
-@MainActor
-public protocol SystemSurfaceRecorder: AnyObject {
-    var isRecording: Bool { get }
-    func startFromSystemSurface(source: String) async throws
-    func stopAndCopyFromSystemSurface(source: String) async throws -> String
-    func cancelFromSystemSurface(source: String) async throws
-    func toggle(source: String) async throws
-}
+import RightKitStore
 
 /// The in-process recording driver over the app's recorder. A start that came back to the
 /// foreground waits for the app to be active first.
