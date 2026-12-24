@@ -11101,6 +11101,7 @@ dependencies = [
  "rightkit-app-cli",
  "rightkit-fs",
  "rightkit-google-apis",
+ "rightkit-job-queue",
  "rightkit-sync",
  "rightkit-time",
  "rightkit-wait",
