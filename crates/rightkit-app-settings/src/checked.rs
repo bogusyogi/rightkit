@@ -178,7 +178,6 @@ impl<T> CheckedFile<T> {
                 return Err(ParseError::UnknownVersion.as_str().into());
             }
             Some(Refusal::Oversized { .. }) => return Err(ParseError::Oversized.as_str().into()),
-            Some(_) => return Err(ParseError::Malformed.as_str().into()),
         }
         (self.decode)(&store.get()).map_err(|error| error.as_str().into())
     }

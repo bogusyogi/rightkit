@@ -8,9 +8,11 @@
 
 use std::ffi::OsStr;
 use std::io::{self, Read, Write};
+#[cfg(windows)]
 use std::sync::Mutex;
 
 /// The one request for a picture.
+#[cfg(windows)]
 const PICTURE: u8 = b'P';
 
 /// Admits the caller when this program got exactly `argument`, `parent_proven` holds and stdin
@@ -70,6 +72,7 @@ pub fn quit_message_loop(thread: u32) -> bool {
     unsafe { PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0)) }.is_ok()
 }
 
+#[cfg(windows)]
 struct Frame {
     window: isize,
     width: usize,
@@ -79,12 +82,14 @@ struct Frame {
 }
 
 /// The last frame the host drew, with the limits of a picture of it.
+#[cfg(windows)]
 pub struct Frames {
     last: Mutex<Option<Frame>>,
     max_pixels: usize,
     max_png_bytes: usize,
 }
 
+#[cfg(windows)]
 impl Frames {
     pub const fn new(max_pixels: usize, max_png_bytes: usize) -> Self {
         Self {
@@ -118,7 +123,6 @@ impl Frames {
     }
 
     /// The window's last frame as a PNG with straight alpha, within the limits.
-    #[cfg(windows)]
     fn png(&self, window: isize) -> Option<Vec<u8>> {
         let last = self.last.lock().ok()?;
         let frame = last.as_ref()?;
@@ -151,7 +155,6 @@ impl Frames {
 
     /// Answers picture requests for `window` until stdin closes, another request arrives, the
     /// window is no longer off screen or a reply cannot be written.
-    #[cfg(windows)]
     pub fn serve(&self, number: u32, window: isize) {
         let mut request = [0u8];
         while io::stdin().read_exact(&mut request).is_ok() && request == [PICTURE] {
