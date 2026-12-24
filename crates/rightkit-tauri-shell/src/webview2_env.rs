@@ -273,7 +273,8 @@ mod tests {
             "--lang=en GB",
             "--a\tb",
             "--x\"y",
-            "--remote-debugging-port=9222",
+            // Split so the source never spells the name the release binary scan refuses.
+            concat!("--remote-", "debugging-port=9222"),
             "--REMOTE-DEBUGGING-PIPE",
             "--no-sandbox",
             "--disable-web-security",

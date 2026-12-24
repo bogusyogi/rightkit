@@ -139,7 +139,7 @@ test("execWithUpdaterCredential runs the enrolled provider on a managed host and
 test("the Windows store command runs the enrolled provider when one is given", () => {
   const command = protectedSecretStoreCommand("updater-signing-key", "win32", { provider: "D:\\data\\it's\\rightkit-credentials.exe" });
   assert.match(command, /\| & 'D:\\data\\it''s\\rightkit-credentials\.exe' set --namespace 'rightsuite-updater-key'/);
-  assert.match(protectedSecretStoreCommand("updater-signing-key", "win32", { env: {} }), /\| & rightkit-credentials\.exe set /, "no enrolment: the bare name");
+  assert.match(protectedSecretStoreCommand("updater-signing-key", "win32", { env: { RUSTRIGHT_DATA_ROOT: tempRoot("cred-none-") } }), /\| & rightkit-credentials\.exe set /, "no enrolment: the bare name");
 });
 
 test("the CLI enrols and shows (on a Mac host: the platform is the host's own)", { skip: process.platform !== "darwin" }, () => {

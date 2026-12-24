@@ -36,7 +36,9 @@ const documentHooks = {
     ...["PRESERVING", "PRESERVE_FAILED", "CLOSE_APP", "FILE_IN_USE"].map((name) => `!define RK_TEXT_${name} "${name}"`),
     `!include "${fileURLToPath(new URL("./templates/nsis-preserve-documents.nsh", import.meta.url))}"`,
   ],
-  start: ["${If} ${FileExists} \"$INSTDIR\\..\\closed-for-setup\"", "StrCpy $RkSetupResume 1", "${EndIf}", "${If} ${FileExists} \"$INSTDIR\\..\\is-an-update\"", "StrCpy $UpdateMode 1", "${EndIf}"],
+  start: ["${If} ${FileExists} \"$INSTDIR\\..\\closed-for-setup\"", "StrCpy $RkSetupResume 1", "${EndIf}", "${If} ${FileExists} \"$INSTDIR\\..\\is-an-update\"", "StrCpy $UpdateMode 1", "${EndIf}",
+    // The template's section calls the running-app gate, which these hooks replace, before it installs any file.
+    "!insertmacro CheckIfAppIsRunning \"$INSTDIR\\${MAINBINARYNAME}.exe\" \"${PRODUCTNAME}\""],
   end: ["!insertmacro NSIS_HOOK_POSTINSTALL"],
   uninstall: ["!insertmacro CheckIfAppIsRunning \"\" \"\""],
 };
