@@ -2,6 +2,7 @@
 
 ## 0.1.5 (unpublished)
 
+- `batch`: a cover chosen by another process during a long QA was overwritten, image and record. The cover is read again after QA and checked under the state lock before anything is written. Not compiled.
 - Security, `batch`: a `lut_path` in a project's settings naming a network share made `batch.status` contact that server with the person's sign-in. It is refused before the disk is asked, unless it lies in the project folder. Needs rightkit-fs 0.5.6. Not compiled.
 - `batch`: on a network-share project spelled with `..`, a render was saved by its `\\server` path and the batch then refused to load. It is saved relative to the project, and a state file that would not load is not written. Not compiled.
 - `batch`: two engine processes writing one batch state file could drop each other's change (a chosen cover, an output's state). Writes now take a lock file beside the state files. Not compiled.

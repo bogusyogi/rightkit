@@ -37,7 +37,7 @@ use rightkit_fs::FileLock;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::batch_rules::{lut_may_be_read, project_relative};
+use crate::batch_rules::{lut_may_be_read, project_relative, put_cover, Cover, Frame};
 use crate::render::parse_preset;
 use crate::{Access, Project, ProjectError};
 
@@ -195,15 +195,6 @@ struct QaRef {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Cover {
-    at_ms: i64,
-    /// Project-relative path of the cover image.
-    path: String,
-    blake3: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Output {
     /// `<variant or main>__<preset>`: stable, and the file stem of the render and cover.
     key: String,
@@ -245,6 +236,14 @@ impl Batch {
             .iter()
             .find(|o| o.key == key)
             .ok_or_else(|| BatchError::bad(format!("batch {} has no output {key:?}", self.id)))
+    }
+
+    fn output_mut(&mut self, key: &str) -> Result<&mut Output, BatchError> {
+        let id = &self.id;
+        self.outputs
+            .iter_mut()
+            .find(|o| o.key == key)
+            .ok_or_else(|| internal(format!("batch {id} lost output {key}")))
     }
 }
 
@@ -408,12 +407,7 @@ fn mutate(
 ) -> Result<(), BatchError> {
     let _guard = lock(dir)?;
     let mut batch = load(schema, dir, id)?;
-    let output = batch
-        .outputs
-        .iter_mut()
-        .find(|o| o.key == key)
-        .ok_or_else(|| internal(format!("batch {id} lost output {key}")))?;
-    change(output);
+    change(batch.output_mut(key)?);
     save(dir, &batch)
 }
 
@@ -1074,20 +1068,30 @@ fn process(
         return Err(ProjectError::RenderCancelled.into());
     }
     emit(progress, id, key, "cover", "running", fraction, None);
-    let cover = match &current.cover {
-        Some(c) if file_matches(&dir.join(&c.path), &c.blake3)? => c.clone(),
-        // A cover that was chosen keeps its frame time when its image has to be remade.
-        Some(c) => make_cover(ctx, &current, &output, c.at_ms, progress)?,
-        None => {
-            let at_ms = render_duration_ms(&output)? / 5;
-            make_cover(ctx, &current, &output, at_ms, progress)?
+    // QA and the frame grab take long enough for a cover to be chosen meanwhile: read it now,
+    // and go again if it has changed by the time the state lock is held.
+    loop {
+        let seen = load(schema, dir, id)?.output(key)?.cover.clone();
+        let frame = match &seen {
+            Some(c) if file_matches(&dir.join(&c.path), &c.blake3)? => None,
+            // A cover that was chosen keeps its frame time when its image has to be remade.
+            Some(c) => Some(grab_frame(ctx, &output, c.at_ms, progress)?),
+            None => {
+                let at_ms = render_duration_ms(&output)? / 5;
+                Some(grab_frame(ctx, &output, at_ms, progress)?)
+            }
+        };
+        let _guard = lock(dir)?;
+        let mut batch = load(schema, dir, id)?;
+        let x = batch.output_mut(key)?;
+        let covers = covers_dir(dir, id);
+        if put_cover(dir, &covers, key, &mut x.cover, &seen, frame)?.is_some() {
+            x.state = State::Qualified;
+            x.error = None;
+            save(dir, &batch)?;
+            break;
         }
-    };
-    mutate(schema, dir, id, key, |x| {
-        x.cover = Some(cover);
-        x.state = State::Qualified;
-        x.error = None;
-    })?;
+    }
     emit(progress, id, key, "cover", "done", fraction, None);
     emit(progress, id, key, "output", "qualified", fraction, None);
     Ok(rendered)
@@ -1122,15 +1126,14 @@ fn qualify(
     Ok(report)
 }
 
-/// `media.thumbnail` of the render at `at_ms`, copied to this output's cover file so the
-/// thumbnail cache may evict the original.
-fn make_cover(
+/// `media.thumbnail` of the render at `at_ms`, read at once so the thumbnail cache may evict
+/// the original.
+fn grab_frame(
     ctx: &Ctx<'_, impl BatchHost>,
-    o: &Output,
     output: &Path,
     at_ms: i64,
     progress: &mut dyn FnMut(&Value),
-) -> Result<Cover, BatchError> {
+) -> Result<Frame, BatchError> {
     let file_name = output
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -1146,21 +1149,7 @@ fn make_cover(
             cached.display()
         ))
     })?;
-    let path = covers_dir(ctx.dir, ctx.id).join(format!("{}.{ext}", o.key));
-    rightkit_fs::atomic_write_with(
-        &path,
-        rightkit_fs::AtomicOptions {
-            create_parents: true,
-            ..Default::default()
-        },
-        |file| file.write_all(&bytes),
-    )
-    .map_err(|e| ProjectError::io(format!("writing {}", path.display()), e.into()))?;
-    Ok(Cover {
-        at_ms,
-        path: project_relative(ctx.dir, &path),
-        blake3: rightkit_fs::digest::blake3_bytes(&bytes),
-    })
+    Ok(Frame { at_ms, ext, bytes })
 }
 
 // ------------------------------------------------------------------ cover, status, list
@@ -1213,11 +1202,18 @@ fn cover(
         stage_job: String::new(),
         cancel: Arc::new(AtomicBool::new(false)),
     };
-    let chosen = make_cover(&ctx, &o, &output, at_ms, progress)?;
-    let record = chosen.clone();
-    mutate(schema, dir, id, key, |x| x.cover = Some(record))?;
+    let frame = grab_frame(&ctx, &output, at_ms, progress)?;
+    // The image and its record change together, so a run never sees one without the other.
+    let _guard = lock(dir)?;
+    let mut batch = load(schema, dir, id)?;
+    let x = batch.output_mut(key)?;
+    let old = x.cover.clone();
+    let covers = covers_dir(dir, id);
+    let chosen = put_cover(dir, &covers, key, &mut x.cover, &old, Some(frame))?
+        .ok_or_else(|| internal(format!("batch {id} lost the cover of {key}")))?;
+    save(dir, &batch)?;
     // The old image is only a leftover when the new one has a different extension.
-    if let Some(old) = o.cover.as_ref().filter(|c| c.path != chosen.path) {
+    if let Some(old) = old.filter(|c| c.path != chosen.path) {
         let _ = std::fs::remove_file(dir.join(&old.path));
     }
     Ok(json!({"status": "saved", "id": id, "key": key, "cover": chosen}))
