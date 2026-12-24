@@ -35,7 +35,7 @@
     "@rightkit/issues-tracker": "0.1.0",
     "@rightkit/legal": "0.6.5",
     "@rightkit/legal-ui": "0.4.2",
-    "@rightkit/library-ui": "0.3.0",
+    "@rightkit/library-ui": "0.4.0",
     "@rightkit/license": "0.3.7",
     "@rightkit/lint": "0.2.4",
     "@rightkit/logs": "0.1.10",
