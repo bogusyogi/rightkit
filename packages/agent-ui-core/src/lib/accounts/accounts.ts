@@ -474,3 +474,13 @@ export function formatCapUntil(resetsAt: number | null, now = Date.now()): strin
   const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return sameDay ? time : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
 }
+
+/** The account a conflicting chat could be restarted on, by its label or else its id. */
+export function accountSwitchTarget(
+  conflict: AccountHomeConflict | null,
+  accounts: readonly Account[],
+): { accountId: string; name: string } | null {
+  if (!conflict?.requestedAccountId) return null;
+  const accountId = conflict.requestedAccountId;
+  return { accountId, name: accounts.find((account) => account.id === accountId)?.label ?? accountId };
+}

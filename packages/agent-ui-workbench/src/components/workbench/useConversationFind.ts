@@ -190,3 +190,8 @@ export function useConversationFind({
     stepFind,
   };
 }
+
+/** "2/5" while something is searched for, "0/0" otherwise. */
+export function findCountLabel(query: string, active: number, count: number): string {
+  return query.trim() ? `${active}/${count}` : "0/0";
+}

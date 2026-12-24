@@ -112,6 +112,11 @@ export function useSearchPanel({ config, workspaceRoot }: { config: DaemonConfig
     toggleCollapse,
     retry,
     resultLimit: SEARCH_LIMIT,
+    notices: {
+      cancelled: hasQuery && search.status === "cancelled",
+      capped: hasQuery && search.status === "ready" && Boolean(search.truncated),
+      empty: hasQuery && !isSearching && search.status === "ready" && groups.length === 0,
+    },
   };
 }
 

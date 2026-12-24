@@ -255,3 +255,15 @@ export function workspaceStartupTaskPhase(
       return "waiting";
   }
 }
+
+export type WorkspaceStartupPhase = "approvalRequired" | "failed" | "running" | "other";
+
+export function workspaceStartupPhase(state: string): WorkspaceStartupPhase {
+  if (state === "approval_required") return "approvalRequired";
+  return state === "failed" || state === "running" ? state : "other";
+}
+
+/** Only an approval or a failure waits on the user. */
+export function workspaceStartupNeedsUser(phase: WorkspaceStartupPhase): boolean {
+  return phase === "approvalRequired" || phase === "failed";
+}

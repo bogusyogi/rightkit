@@ -24,6 +24,16 @@ export function isAgentStale(agent: SubAgentState, now: number): boolean {
   );
 }
 
+/** A running agent with no recent roster update is stale; any other is either live or over. */
+export function agentLiveness(agent: SubAgentState, now: number): "stale" | "live" | "terminal" {
+  if (isAgentStale(agent, now)) return "stale";
+  return agent.status === "running" ? "live" : "terminal";
+}
+
+export function agentTotalTokens(agent: Pick<SubAgentState, "tokensIn" | "tokensOut">): number {
+  return (agent.tokensIn ?? 0) + (agent.tokensOut ?? 0);
+}
+
 export function agentElapsedSeconds(agent: SubAgentState, now: number): number {
   const reported = agent.elapsedMs ?? 0;
   const locallyElapsed = agent.status === "running" ? now - agent.startedAt : 0;
@@ -65,5 +75,7 @@ export function useBackgroundTasks(agents: SubAgentState[]) {
       return next;
     });
   };
-  return { running, finished, showFinished, setShowFinished, expandedAgents, toggleAgent, now };
+  /** Stopping them all is offered only when there is more than one to stop. */
+  const canStopAll = running.length > 1;
+  return { running, finished, showFinished, setShowFinished, expandedAgents, toggleAgent, now, canStopAll };
 }

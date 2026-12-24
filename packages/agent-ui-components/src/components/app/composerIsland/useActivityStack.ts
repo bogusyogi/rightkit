@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SubAgentState } from "@rightkit/agent-ui-core/hooks/useSubAgents";
 import type { GoalSnapshotV1 } from "@rightkit/agent-ui-core/lib/types";
+import { agentTotalTokens } from "../../../hooks/useBackgroundTasks.js";
+
+const VISIBLE_AGENT_LIMIT = 5;
 
 export type AgentOutcome = "running" | "cancelled" | "failed" | "succeeded";
 
@@ -34,7 +37,7 @@ export function useActivityStack({
   const goalInputRef = useRef<HTMLInputElement>(null);
   const running = useMemo(() => agents.filter((agent) => agent.status === "running"), [agents]);
   const totalTokens = useMemo(
-    () => agents.reduce((total, agent) => total + (agent.tokensIn ?? 0) + (agent.tokensOut ?? 0), 0),
+    () => agents.reduce((total, agent) => total + agentTotalTokens(agent), 0),
     [agents],
   );
 
@@ -72,5 +75,9 @@ export function useActivityStack({
     running,
     totalTokens,
     saveGoal,
+    /** A blank goal is not saved. */
+    canSaveGoal: Boolean(goalDraft.trim()),
+    /** The summary lists the first few agents only. */
+    visibleAgents: agents.slice(0, VISIBLE_AGENT_LIMIT),
   };
 }

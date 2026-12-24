@@ -94,3 +94,43 @@ export function describeApprovalRequest(request: {
     reason: rawReason && /\s/.test(rawReason) ? rawReason : undefined,
   };
 }
+
+/** The vendor's own title, description and reason, trimmed; null when it sent none of them. */
+export function vendorApprovalWords(
+  details: { title?: unknown; description?: unknown; reason?: unknown } | null | undefined,
+): { title: string; description: string; reason: string } | null {
+  const words = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  const title = words(details?.title);
+  const description = words(details?.description);
+  const reason = words(details?.reason);
+  return title || description || reason ? { title, description, reason } : null;
+}
+
+/** A request's own summary heads its card, else the host's title for the tool, else the host's fallback. */
+export function approvalCardTitle(
+  summary: string | null | undefined,
+  name: string,
+  words: { forTool: (name: string) => string; fallback: string },
+): string {
+  return summary?.trim() || (name ? words.forTool(name) : words.fallback);
+}
+
+export type ApprovalChangesFact =
+  | { kind: "path"; path: string }
+  | { kind: "files"; count: number }
+  | { kind: "summary"; summary: string }
+  | { kind: "none" };
+
+/** What a request changes: the paths it names come before the engine's summary. */
+export function approvalChangesFact(
+  paths: readonly string[],
+  summary: string | null | undefined,
+): ApprovalChangesFact {
+  if (paths.length === 1) return { kind: "path", path: paths[0] as string };
+  if (paths.length > 1) return { kind: "files", count: paths.length };
+  return summary ? { kind: "summary", summary } : { kind: "none" };
+}
+
+export function approvalHunkText(hunk: { patch?: string | null; filePath?: string | null; header: string }): string {
+  return hunk.patch || hunk.filePath || hunk.header;
+}

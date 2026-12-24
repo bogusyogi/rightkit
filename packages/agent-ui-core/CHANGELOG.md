@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Added rules moved from the desktop app: `harnessIsolationKind`, `visibleStatusBarItems`, `sessionActionBadgeValue`, `blockingReadinessRows`, `readinessRowFix`, `capitalizeFirst`, `accountSwitchTarget`, `worktreeEmptyState`, `worktreeName`, `hasCacheUsage`, `turnContextPercent`, `formatCostEstimate`, `transcriptGroupKey` and `usePaletteOpenState`. Not compiled.
 - Added `keptDraft` (text added after an unsent composer draft) and `cacheShareTier`, moved from the desktop app. Not compiled.
 - New `runSessionCommand`: `runCommand` with compaction and goals sent to the one session. Not compiled.
 - `providerDraftSaveState` says when the onboarding key step can save. Not compiled.

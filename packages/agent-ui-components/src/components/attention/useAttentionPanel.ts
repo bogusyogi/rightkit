@@ -124,6 +124,8 @@ export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonCon
     density,
     policy,
     pending,
+    /** Whether that action on that item is in flight. */
+    isItemPending: (action: "state" | "snooze" | "unsnooze", itemId: string) => pending === `${action}:${itemId}`,
     error: quietHoursError ?? error,
     setItemState,
     snoozeItem,
