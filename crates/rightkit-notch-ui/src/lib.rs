@@ -1,6 +1,6 @@
 //! The notch drawing core: geometry ([`layout`]), motion ([`motion`]), the hover card model
 //! (`card`), the software renderer (`render`), the card swell (`swell`), the card glide (`glide`),
-//! the card sequencing (`card_flow`), the card window (`card_window`), the pointer's state (`interaction`), the docked windows (`dock`), the liquid form (`liquid`) and the bound on how much of a string is ever shaped
+//! the card sequencing (`card_flow`), the card window (`card_window`), the pointer on the docked windows (`interaction`), the docked windows (`dock`), the liquid form (`liquid`) and the bound on how much of a string is ever shaped
 //! ([`text`]). The renderer and the card model are Windows-only; the application supplies switches, thumbnails and
 //! translation through [`host`].
 

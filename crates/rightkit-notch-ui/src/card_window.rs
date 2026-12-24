@@ -128,14 +128,14 @@ pub struct Shown<A> {
 pub struct Cards<A> {
     pub window: Option<OwnedWindow>,
     pub shown: Option<Shown<A>>,
-    pub flow: CardFlow<Panel<A>>,
-    pub hover: bool,
-    pub tracking: bool,
-    pub hit: Option<Hit>,
-    pub popup_hover_sent: bool,
+    pub(crate) flow: CardFlow<Panel<A>>,
+    pub(crate) hover: bool,
+    pub(crate) tracking: bool,
+    pub(crate) hit: Option<Hit>,
+    pub(crate) popup_hover_sent: bool,
     /// The panel the menu is open for, and the menu's rectangle.
-    pub menu: Option<(isize, RECT)>,
-    pub menu_hot: bool,
+    pub(crate) menu: Option<(isize, RECT)>,
+    pub(crate) menu_hot: bool,
     press: Option<CardPress>,
     notice_timer: bool,
     anim_ms: u32,
@@ -180,7 +180,7 @@ pub(crate) fn lparam_point(lparam: LPARAM) -> (i32, i32) {
     )
 }
 
-fn is_anchor(cell: usize) -> bool {
+pub(crate) fn is_anchor(cell: usize) -> bool {
     layout::anchor_cell() == Some(cell)
 }
 
