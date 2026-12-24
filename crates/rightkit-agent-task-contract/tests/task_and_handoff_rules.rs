@@ -5,8 +5,8 @@ use rightkit_agent_task_contract::claim::OwnerBasis;
 use rightkit_agent_task_contract::device::{DevicePlatform, DeviceRef, PlacementError, ToolTarget};
 use rightkit_agent_task_contract::principal::PersonScope;
 use rightkit_agent_task_contract::task::{
-    is_legal_transition, transition, HandoffEnvelope, HandoffError, HandoffKind, HandoffState,
-    IllegalTransition, TaskStatus,
+    HandoffEnvelope, HandoffError, HandoffKind, HandoffState, IllegalTransition, TaskStatus,
+    is_legal_transition, transition,
 };
 
 const ALL: [TaskStatus; 10] = [
