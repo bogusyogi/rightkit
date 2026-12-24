@@ -291,19 +291,22 @@ test('a local job is run again on this computer with its model, prompt and size'
 // The engine's rule for `generate`: a known request id answers with that job, whatever the request says.
 const engine = (prefix) => {
   const states = {};
+  const requests = {};
   const ids = new Map();
   let made = 0;
   return {
     states,
     made: () => made,
-    fetchStatus: async (id) => storedJob({ job_id: id, status: states[id] ?? 'failed' }),
-    submit: async (requestId) => {
+    fetchStatus: async (id) => storedJob({ job_id: id, status: states[id] ?? 'failed', ...(requests[id] ? { request: requests[id] } : {}) }),
+    // The answer carries what was asked for, as the app's submit does.
+    submit: async (requestId, request = storedJob().request) => {
       const known = ids.get(requestId);
-      if (known) return { jobId: known, status: states[known], deduplicated: true };
+      if (known) return { ...request, jobId: known, status: states[known], deduplicated: true };
       const jobId = `${prefix}-${(made += 1)}`;
       ids.set(requestId, jobId);
+      requests[jobId] = request;
       states[jobId] = 'submitted';
-      return { jobId, status: 'submitted' };
+      return { ...request, jobId, status: 'submitted' };
     }
   };
 };
@@ -312,7 +315,7 @@ const retryOn = (e, jobId, lose = false) =>
     { jobId, label: 'Fox' },
     {
       ...retryDeps('failed', async (request) => {
-        const answer = await e.submit(request.request_id);
+        const answer = await e.submit(request.request_id, request);
         if (lose) throw new Error('answer lost');
         return answer;
       }),
@@ -372,4 +375,26 @@ test('a request is sent under the same id until the engine answers', async () =>
   await sendOnce(request, newId, send(false));
   await sendOnce(request, newId, send(false));
   assert.deepEqual(ids, ['id-1', 'id-1', 'id-2']);
+});
+
+test('after a restart, a retry handed the fallback job is refused, not counted as sent', async () => {
+  const e = engine('voice');
+  await e.submit('resend-voice-j1', { kind: 'voice', provider: 'wavespeed', model: 'turbo', prompt: 'a red fox' });
+  e.states['voice-1'] = 'complete';
+  await assert.rejects(retryOn(e, 'voice-j1'), { message: JOB_NOT_RETRYABLE });
+  assert.equal(e.made(), 1);
+});
+
+test('a run handed another run of the same line is refused; the next click sends it', async () => {
+  const e = engine('avatar');
+  const done = (status) => ['complete', 'failed', 'cancelled'].includes(status);
+  const run = (prompt) => {
+    const request = { kind: 'avatar', provider: 'heygen', model: 'a', prompt, params: {} };
+    return resendJob(['avatar-a', 'avatar-b'], e.fetchStatus, (requestId) => e.submit(requestId, request), done);
+  };
+  await e.submit('resend-avatar-b', { kind: 'avatar', provider: 'heygen', model: 'a', prompt: 'hello', params: {} });
+  e.states['avatar-1'] = 'complete';
+  await assert.rejects(run('bye'), { message: JOB_NOT_RETRYABLE });
+  assert.equal(e.made(), 1);
+  assert.equal((await run('bye')).jobId, 'avatar-2');
 });

@@ -132,6 +132,11 @@ export interface SentJob {
   jobId: string;
   status?: string;
   deduplicated?: boolean;
+  /** What was asked for, to check a `deduplicated` answer against the job's stored request. */
+  kind?: string;
+  provider?: string;
+  model?: string;
+  prompt?: string;
 }
 
 export interface RetryDeps extends ConsentDeps {
@@ -146,7 +151,8 @@ export interface RetryDeps extends ConsentDeps {
  *
  * `send` gets a request id made from that newest job. The engine answers a known id with the job it
  * already has, whatever the request says, so a lost answer or a restart does not send twice; when
- * that job has since failed or been cancelled, the next id is made from it.
+ * that job has since failed or been cancelled, the next id is made from it. A live or finished job
+ * handed back for another kind, provider, model or prompt is refused (`JOB_NOT_RETRYABLE`).
  * Resolves null when `send` sent nothing (null) or a resubmission of the line is already being sent.
  */
 export async function resendJob<T extends SentJob>(
@@ -172,7 +178,12 @@ export async function resendJob<T extends SentJob>(
       newest = sent.jobId;
       for (const line of lines) newestOf.set(line, newest);
       lineOf.set(newest, lines[lines.length - 1]);
-      if (!sent.deduplicated || !isDead(sent.status ?? '') || followed.has(newest)) return sent;
+      if (!sent.deduplicated || followed.has(newest)) return sent;
+      if (!isDead(sent.status ?? '')) {
+        const held = storedRequest(await fetchStatus(newest));
+        if (!held || (['kind', 'provider', 'model', 'prompt'] as const).some((k) => held[k] !== sent[k])) throw new Error(JOB_NOT_RETRYABLE);
+        return sent;
+      }
       followed.add(newest);
     }
   } finally {

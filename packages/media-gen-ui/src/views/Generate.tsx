@@ -101,7 +101,7 @@ const URL_RE = /^https?:\/\/\S+$/i;
 /** The view's own wording for a job whose stored request the engine cannot read. */
 const UNREADABLE_COPY = 'The stored request for this job is not readable; regenerate it from the Create view.';
 const NOT_RETRYABLE_COPY = 'The engine does not record this job, or the one already sent for it, as failed or cancelled, so nothing was sent again. Check it in Jobs.';
-const RUN_PENDING_COPY = 'This run is already in progress with the same input. Change the input, or wait for it to finish.';
+const RUN_PENDING_COPY = 'A job was already sent for this input, so nothing was sent. Check it in Jobs, or change the input.';
 const LOCAL_MODEL_GONE_COPY = 'This local model is no longer listed, so the job was not run again.';
 
 export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNavigate: (view: ViewId, section?: SettingsSectionId) => void }) {

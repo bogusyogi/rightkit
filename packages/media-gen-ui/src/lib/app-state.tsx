@@ -121,6 +121,12 @@ export const cancelPatch = (record: JobStatus): Partial<SessionJob> => {
   return status.toLowerCase().startsWith('cancel') ? { status: 'cancelled' } : {};
 };
 
+/**
+ * The job list after a submit. A job the engine already had is not added from this request, which may
+ * differ from the one it was sent with: history lists it from the engine's record.
+ */
+export const withSubmitted = (list: SessionJob[], job: SessionJob): SessionJob[] => (job.deduplicated ? list : [job, ...list]);
+
 export function AppStateProvider({ children }: { children: ReactNode }) {
   const [doctor, setDoctor] = useState<DoctorReport | null>(null);
   const [doctorError, setDoctorError] = useState<string | null>(null);
@@ -334,13 +340,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         createdAt: Date.now(),
         deduplicated: Boolean(response.deduplicated)
       };
-      // A job the engine already had keeps its row. One not listed yet is read by the poller, which
-      // loads its result or error.
-      setJobs((list) => (list.some((j) => j.key === job.key) ? list : [job.deduplicated ? { ...job, status: 'submitted' } : job, ...list]));
+      setJobs((list) => withSubmitted(list, job));
+      if (job.deduplicated) void refreshHistory();
       void refreshSpend();
       return job;
     },
-    [refreshSpend]
+    [refreshSpend, refreshHistory]
   );
 
   const submitLocal = useCallback(async (profile: LocalImageProfile, prompt: string, width: number, height: number) => {
