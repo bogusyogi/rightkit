@@ -19,6 +19,13 @@ public final class SavedAudioStore: @unchecked Sendable {
         try? fileManager.createDirectory(at: root, withIntermediateDirectories: true)
     }
 
+    /// ``save(samples:sessionID:)`` off the caller's actor.
+    public func saveDetached(samples: [Float], sessionID: String) async -> URL? {
+        await Task.detached(priority: .utility) {
+            self.save(samples: samples, sessionID: sessionID)
+        }.value
+    }
+
     @discardableResult
     public func save(samples: [Float], sessionID: String) -> URL? {
         guard !samples.isEmpty else { return nil }
