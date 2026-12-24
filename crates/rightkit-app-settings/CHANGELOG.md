@@ -1,4 +1,6 @@
 # Changelog
+## Unreleased
+- Additive, moved from rightkit-tauri-shell, behind feature `bridge`: `bridge::SettingsBridge` with its schema trait, `StaticSchema`, `SettingsError` (`details()`), snapshots, changes, subscriptions, `import_legacy_settings` and `DefaultOnSetting`; the key allowlist, size caps and revision check are unchanged and apply to every caller. Written, not compiled.
 ## 0.4.7
 
 - Additive, moved from a host: `table`, a settings document and its command setters described as tables (`Table`, `Field`, `Shape`, `Entry`, `Rule`, `enum_shape!`). Not compiled or run.

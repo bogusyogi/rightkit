@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Settings bridge moved to `rightkit-app-settings` (feature `bridge`); `host::settings` re-exports the same names and keeps `SettingsHostService`, the `rightkit_settings_*` commands and `EVENT_SETTINGS_CHANGED`, with unchanged behaviour. Written, not compiled.
+
 ## 0.8.23
 
 - Additive, moved from an app, written, not compiled: `carry_on::CarryOn`, `first_run::FirstRun`, `windows_notices` (feature `companion`), `host::license_stored_setup`, `LegalReceiptService::from_declaration`, `b64::field`, `companion_tie::{application_of, open_application}`, `single_instance_host::{LaunchRoute, OnceArgument}`, and in `resident_attach` `blocking`, `Reply`, `LocalChild`, `exit_when_hidden` and `ResidentAttach::{begin_unless_claimed, hand_over, remote, route}`. Written, not compiled.

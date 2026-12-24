@@ -23,6 +23,10 @@ mod store;
 mod view;
 pub use view::SettingsView;
 pub mod table;
+// The settings bridge (feature `bridge`): the key allowlist, size caps and revision check that the
+// desktop shell and an engine both use. Plain Rust, no UI-framework types.
+#[cfg(feature = "bridge")]
+pub mod bridge;
 
 #[cfg(feature = "sql")]
 pub use sql::{SqlError, SqlSettings};
