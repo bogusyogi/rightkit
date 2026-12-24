@@ -98,12 +98,17 @@ fn claim_store(
     if !unfinished && !(on && plain) {
         return Ok(None);
     }
-    // The files of an unfinished seal may be those of a process that is sealing now: wait for it.
-    let wait = Duration::from_secs(if unfinished { 30 } else { 0 });
-    match owner_lock(state_root.to_path_buf(), wait) {
+    // The lock may be that of a process that is sealing now: one that is at it is waited for, and
+    // one that has just started shows itself within a second.
+    let claim = |seconds| owner_lock(state_root.to_path_buf(), Duration::from_secs(seconds));
+    let mut claimed = claim(if unfinished { 30 } else { 1 });
+    if !unfinished && claimed.is_err() && db::seal_unfinished(main_store) {
+        claimed = claim(30);
+    }
+    match claimed {
         Ok(owner) => Ok(Some(owner)),
         Err(error) if error != SERVING_REFUSAL => Err(error),
-        Err(_) if on && plain => Err(STAYS_PLAIN.to_owned()),
+        Err(_) if on && !db::store_is_sealed(main_store) => Err(STAYS_PLAIN.to_owned()),
         Err(_) => Ok(None),
     }
 }

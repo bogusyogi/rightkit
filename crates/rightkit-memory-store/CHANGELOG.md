@@ -2,7 +2,7 @@
 
 ## 0.3.0 (unpublished)
 
-- **Data loss:** `seal_plaintext_store` refuses a store that another connection has open, and one that was written to while it was copied; it no longer deletes the write-ahead log of another program. The caller must own the store. `settle_interrupted_seal` takes the key as an `Option`; new `seal_unfinished`. Not compiled.
+- **Data loss:** `seal_plaintext_store` refuses a store that another connection has open, keeps everyone else out until the store is replaced, and no longer deletes the write-ahead log of another program. `store_is_sealed` no longer drops the locks this process has on the store: with encryption on, a store reopened in the resident could lose its write-ahead log to the next command that closed it. The caller must own the store. `settle_interrupted_seal` takes the key as an `Option`; new `seal_unfinished`. Not compiled.
 - **Breaking:** opening a store upgrades it in place from schema 1 to 2, also for a read-only open. A program still on 0.2.5 sets an upgraded store aside and starts with an empty one, so ship every program that opens the store together.
 - Changed: an older store (schema 1) is upgraded in place to schema 2 (row-scope columns; purge lineage, profile grant, agent namespace and sensitive partition tables) after a checked backup: `quick_check` on the backup, every memory compared after the upgrade, three backups kept. Read-only opens upgrade first. A newer store is left untouched and the open fails with `StoreNewerError` (`STORE_NEWER`, `store_newer_error`). The store is no longer set aside on a schema mismatch.
 - A build that runs 0.2.5 or earlier sets a schema 2 store aside as mismatched. Every host that opens one store needs 0.3.0 before the first upgrade.
