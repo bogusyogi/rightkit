@@ -38,6 +38,17 @@ fn invalid(why: impl Into<String>) -> Refusal {
     Refusal::new("invalid_request", why)
 }
 
+/// A network or device location. Looking at `\\server\share` sends that server the user's login, so
+/// this is asked before the disk is.
+fn on_share(spec: &str) -> bool {
+    let folded = rightkit_fs::fold_path_text(spec);
+    rightkit_fs::is_network_text(&folded) || imp::on_share_drive(&folded)
+}
+
+fn share_refusal() -> Refusal {
+    Refusal::new("app_blocked", "nothing is opened from a network share")
+}
+
 /// `apps.launch`. `args`: `app` (an app id). For the gateway the first call for an app answers
 /// `approval_required` and the call is repeated after the user approved it in the host app; the local
 /// door opens the app at once.
@@ -55,6 +66,9 @@ pub fn launch(settings: &Settings, origin: Origin, args: &Value) -> Result<Value
     if app.len() > APP_MAX || app.chars().any(char::is_control) {
         return Err(invalid("app is an app id of at most 140 characters"));
     }
+    if on_share(app) {
+        return Err(share_refusal());
+    }
     let blocked = || {
         Refusal::new(
             "app_blocked",
@@ -70,6 +84,9 @@ pub fn launch(settings: &Settings, origin: Origin, args: &Value) -> Result<Value
     // A bare exe name becomes the path the host app found for it, which is checked again: the name a
     // caller gives is not what runs.
     let target = imp::resolve(app)?;
+    if on_share(&target) {
+        return Err(share_refusal());
+    }
     if hard_floor(&target) || settings.app_blocked(&target) {
         return Err(blocked());
     }
@@ -88,10 +105,13 @@ pub fn launch(settings: &Settings, origin: Origin, args: &Value) -> Result<Value
     }
     // A Windows shortcut runs something else: its target is checked against the same floor and
     // blocklist, and a shortcut that carries arguments (or whose target cannot be read) is refused.
-    if let Some(inner) = imp::shortcut_target(&target)?
-        && (hard_floor(&inner) || settings.app_blocked(&inner))
-    {
-        return Err(blocked());
+    if let Some(inner) = imp::shortcut_target(&target)? {
+        if on_share(&inner) {
+            return Err(share_refusal());
+        }
+        if hard_floor(&inner) || settings.app_blocked(&inner) {
+            return Err(blocked());
+        }
     }
     imp::open(&target)?;
     Ok(json!({"launched": true, "app": app}))
@@ -103,6 +123,10 @@ mod imp {
 
     pub fn resolve(id: &str) -> Result<String> {
         Ok(id.to_string())
+    }
+
+    pub fn on_share_drive(_: &str) -> bool {
+        false
     }
 
     pub fn shortcut_target(_: &str) -> Result<Option<String>> {
@@ -136,6 +160,11 @@ mod imp {
         Ok(id.to_string())
     }
 
+    /// A Mac opens bundle ids only, never a path.
+    pub fn on_share_drive(_: &str) -> bool {
+        false
+    }
+
     /// No shortcuts on a Mac.
     pub fn shortcut_target(_: &str) -> Result<Option<String>> {
         Ok(None)
@@ -164,6 +193,8 @@ mod imp {
     use std::path::Path;
     use std::process::Stdio;
     use std::time::Duration;
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    use windows::core::PCWSTR;
 
     /// An AppUserModelID: letters, digits and `. _ ! - { } \` and spaces, nothing a shell or the
     /// Shell's `shell:` syntax reads as something else.
@@ -186,6 +217,21 @@ mod imp {
             && id
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ' ' | '+'))
+    }
+
+    /// A drive letter mapped to a share, or a path that reaches the network through a link.
+    pub fn on_share_drive(folded: &str) -> bool {
+        const DRIVE_REMOTE: u32 = 4;
+        let [drive, b':', ..] = folded.as_bytes() else {
+            return false;
+        };
+        if !drive.is_ascii_alphabetic() {
+            return false;
+        }
+        let root: Vec<u16> = format!("{}:\\\0", *drive as char).encode_utf16().collect();
+        // SAFETY: `root` is NUL-terminated and outlives the call.
+        unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) == DRIVE_REMOTE }
+        || !rightkit_fs::links_allowed(Path::new(folded), &|_| false)
     }
 
     /// The text of `%NAME%` references replaced from the environment; an unknown name is left.
@@ -257,6 +303,7 @@ mod imp {
                 let candidate = Path::new(&path);
                 if path.to_ascii_lowercase().ends_with(".exe")
                     && candidate.is_absolute()
+                    && !super::on_share(&path)
                     && candidate.is_file()
                 {
                     return Some(path);
@@ -554,5 +601,25 @@ mod imp {
             .spawn_uncontained_detached()
             .map(|_| ())
             .map_err(|_| Refusal::new("spawn_failed", "the app could not be started"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::on_share;
+
+    #[test]
+    fn a_program_on_a_share_is_seen_from_its_path() {
+        for spec in [
+            r"\\host\share\x.exe",
+            "//host/share/x.lnk",
+            r"\/host\share\x.exe",
+            r"\\?\UNC\host\share\x.exe",
+        ] {
+            assert!(on_share(spec), "{spec}");
+        }
+        for spec in ["com.spotify.client", "spotify.exe", r"Vendor.App_1!App"] {
+            assert!(!on_share(spec), "{spec}");
+        }
     }
 }

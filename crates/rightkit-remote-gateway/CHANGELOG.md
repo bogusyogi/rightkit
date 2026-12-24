@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- Security: `apps.launch` read and ran programs and shortcuts on network shares. A network path, a mapped drive or a link that leads to one is now refused. Not compiled.
 - `files.read` by line: past the first 64 MiB of a file it answered as if the file ended there. It now answers `too_large`. Not compiled.
 - Security: an approval could show text in another order than it is typed or run, through direction overrides or invisible characters. Approval summaries blank them, and `chat_term_write` and `chat_start` refuse text that holds them. Not compiled.
 - `chat_term_write`: tmux took a final `;` as a command separator, so it was not typed. The text is typed as approved. Not compiled.
