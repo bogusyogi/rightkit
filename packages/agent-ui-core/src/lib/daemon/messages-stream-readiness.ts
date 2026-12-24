@@ -10,6 +10,7 @@ import {
   parseNonLiveStreamBody,
 } from "../connection/streamRevision2.js";
 import { permissionModeSettled } from "./permissionModeWrites.js";
+import { isLiveOnlyEvent } from "./streamReconcile.js";
 
 export async function orchestrate(
   config: DaemonConfig,
@@ -267,7 +268,7 @@ export function openEventStream(
               resync = true;
               return;
             }
-            lastSeq = Math.max(lastSeq, event.seq);
+            if (!isLiveOnlyEvent(event)) lastSeq = Math.max(lastSeq, event.seq);
             onEvent(event);
           } catch {
             reportFailure("stream_frame_dropped", "malformed");

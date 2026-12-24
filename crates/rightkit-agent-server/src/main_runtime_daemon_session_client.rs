@@ -353,6 +353,18 @@ impl DaemonSessionClient {
         session_id: &str,
         after: i64,
     ) -> Result<Vec<Value>, String> {
+        self.replay_after(session_id, after)
+            .await
+            .map(|(events, _)| events)
+    }
+
+    /// [`Self::events_after`] with the seq the replay reached, which is past the last event
+    /// returned when the daemon skipped rows it cannot decode.
+    pub(crate) async fn replay_after(
+        &self,
+        session_id: &str,
+        after: i64,
+    ) -> Result<(Vec<Value>, i64), String> {
         let mut cursor = after;
         let mut out: Vec<Value> = Vec::new();
         loop {
@@ -369,7 +381,13 @@ impl DaemonSessionClient {
             let status = response.status;
             if !rightkit_agent_daemon::http_client::is_success(status) {
                 if out.is_empty() && (status == 404 || status == 405) {
-                    return self.events_history_after(session_id, after).await;
+                    let events = self.events_history_after(session_id, after).await?;
+                    let next = events
+                        .last()
+                        .and_then(|event| event.get("seq"))
+                        .and_then(Value::as_i64)
+                        .unwrap_or(after);
+                    return Ok((events, next));
                 }
                 return Err(format!("read daemon event replay: HTTP {status}"));
             }
@@ -383,10 +401,10 @@ impl DaemonSessionClient {
                 .get("complete")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            if complete {
-                return Ok(out);
-            }
             let next = page.get("next").and_then(Value::as_i64).unwrap_or(cursor);
+            if complete {
+                return Ok((out, next.max(cursor)));
+            }
             if next <= cursor {
                 return Err(format!(
                     "daemon event replay made no progress at after={cursor}"
