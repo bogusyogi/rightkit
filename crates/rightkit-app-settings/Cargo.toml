@@ -13,6 +13,9 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 
 [features]
 default = []
+# `bridge::SettingsBridge`: the settings bridge (key allowlist, size caps, revision check, change
+# subscriptions) that a desktop shell and an engine both call. Adds no dependency.
+bridge = []
 # `SqlSettings`: settings in a SQL table through a borrowed `rusqlite::Connection` or
 # `Transaction` (SQLCipher works when the app enables a rightkit-db `sqlcipher*` feature).
 sql = ["dep:rightkit-db"]
