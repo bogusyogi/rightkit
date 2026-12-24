@@ -12,7 +12,7 @@ struct SettingsViewRulesTests {
         let left = SettingsTimeLeft(until: 4_600, now: now)!
         #expect(SettingsWindowReading(window(resetsAt: 4_600), now: now) == .live(left: left, used: 1))
         #expect(SettingsWindowReading(window(resetsAt: 900), now: now) == .reset)
-        #expect(SettingsWindowReading(nil, now: now) == .none)
+        #expect(SettingsWindowReading(nil, now: now) == .unread)
     }
 
     @Test func aRowMovesOnlyWithinItsList() {

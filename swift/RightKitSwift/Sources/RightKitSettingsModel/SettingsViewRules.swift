@@ -10,11 +10,11 @@ public enum SettingsWindowReading: Equatable, Sendable {
     /// The reset time has passed, so the figure read before it no longer counts.
     case reset
     /// Nothing was read for this window.
-    case none
+    case unread
 
     public init(_ window: SettingsClaudeWindow?, now: Date) {
         guard let window else {
-            self = .none
+            self = .unread
             return
         }
         guard let left = SettingsTimeLeft(until: window.resetsAt, now: now) else {
