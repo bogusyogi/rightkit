@@ -486,10 +486,8 @@ pub fn record_matches(record: &DeliveryRecord, filter: &HistoryFilter) -> bool {
     if search.is_empty() {
         return true;
     }
-    let haystack = serde_json::to_string(record)
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    haystack.contains(&search)
+    let has_words = |text: &str| text.to_ascii_lowercase().contains(&search);
+    has_words(&record.transcript) || record.raw_transcript.as_deref().is_some_and(has_words)
 }
 
 pub fn history_target_label(record: &DeliveryRecord) -> String {

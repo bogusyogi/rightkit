@@ -10,12 +10,16 @@ use rightkit_db::rusqlite;
 // `push()`, backfilled once by `migrate_search_columns`) — filtering on them
 // here is an index lookup instead of a `json_extract`/CASE evaluation against
 // every row on every query, including the default (no-filter) load. Only the
-// free-text `search` term still scans `record_json`; that term is empty on
+// free-text `search` term still reads `record_json`; that term is empty on
 // the default load and on the common outcome-only tab switches, so those hit
 // the `idx_outcome_delivered` index for both the filter and the `ORDER BY
 // delivered_at_ms DESC` and never touch `record_json` at all.
+// The search reads the words only, like `record_matches`: the whole record also holds its field
+// names, and "Delete all" on a search for "name" would then take every row.
 pub(super) const HISTORY_FILTER_SQL: &str = r#"
-WHERE (?1 = '' OR lower(record_json) LIKE ?2 ESCAPE '\')
+WHERE (?1 = ''
+    OR lower(json_extract(record_json, '$.transcript')) LIKE ?2 ESCAPE '\'
+    OR lower(json_extract(record_json, '$.raw_transcript')) LIKE ?2 ESCAPE '\')
   AND (?3 IS NULL OR delivered_at_ms >= ?3)
   AND (?4 IS NULL OR delivered_at_ms < ?4)
   AND (?5 = '' OR app_name = lower(?5))
