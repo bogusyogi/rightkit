@@ -54,3 +54,10 @@ test("a speech check nobody asked for is not an issue", () => {
   checks[0].status = "fail";
   assert.equal(qaVerdict({ render_hash: "h", status: "fail", issues: 1, checks }).failed.length, 1);
 });
+
+test("a render without captions still passes", () => {
+  const checks = [{ id: "captions.sanity", status: "not_applicable" }, { id: "av.sync", status: "pass" }];
+  const verdict = qaVerdict({ render_hash: "h", status: "pass", issues: 0, checks });
+  assert.equal(verdict.passed, true);
+  assert.deepEqual(verdict.failed, []);
+});

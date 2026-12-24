@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.2 (unreleased)
+- Fix (feature `render-qa`): `qa.list` no longer counts any `not_applicable` check as an issue, so a render without captions is not held short of passed. Not compiled.
 - Additive (feature `engine-commands`): `render_qa::clip_gate::gate_clip`, the quality gate of `clip.export` over a `QaHost`, moved from CutRight. Not compiled.
 - Additive (feature `engine-commands`): `render_qa::batch` (`batch_qa`, `cached_batch_qa`, `gate_timeline`), the QA evidence of a `rightkit_video_project::batch` output, moved from CutRight. Requires `rightkit-video-project` 0.1.6. Not compiled.
 - Additive (feature `engine-commands`, new dependency `rightkit-transcribe`): `render_qa::cmd::ServiceRetranscriber`, the speech-service `Retranscriber` and the engine evidence it records, moved from CutRight; the application passes its run settings and words. Not compiled.

@@ -356,7 +356,8 @@ impl Finishing {
 
     /// The finished look of `request.timeline` at `request.preset`, from the project's settings in
     /// force: its captions, its filters and the room-tone choice, with the encoder left automatic.
-    /// `face_tracks` is the host's framing and runs first, so a refused one writes nothing.
+    /// `face_tracks` is the host's framing; it runs after captions and before the filters, so a refused one
+    /// writes nothing.
     pub fn render_finish(
         &self,
         env: &Env,
@@ -371,7 +372,6 @@ impl Finishing {
             write,
             place_captions,
         } = request;
-        let face_tracks = face_tracks()?;
         let settings = self.settings(env, &p.dir)?;
         let track = captions::burn_track(&p.dir, tl, preset, captions_burn(&settings))?;
         let mut caption_style = caption_style_in_force(&settings);
@@ -379,6 +379,7 @@ impl Finishing {
         if place_captions && !track.cues.is_empty() && caption_style.is_none() {
             (caption_style, caption_placement) = captions::placement::choose(p, tools, preset)?;
         }
+        let face_tracks = face_tracks()?;
         let color_dir = p.dir.join(RENDERS_DIR).join(".color");
         let out = BuildEnv {
             work_dir: &color_dir,
