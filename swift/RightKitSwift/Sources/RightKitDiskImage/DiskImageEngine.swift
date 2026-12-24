@@ -71,6 +71,8 @@ public struct DiskImageApp: Sendable {
     public let version: DiskImageVersion
     public let signatureValid: Bool
     public let notarized: Bool
+    /// An installed copy is signed by a developer team that did not sign this app.
+    public let differentPublisher: Bool
     public let copies: [DiskImageInstalledCopy]
     public let nameTaken: Bool
     public let destinationURL: URL
@@ -285,6 +287,7 @@ public struct DiskImageEngine: Sendable {
             imageID: DiskImageFileID(of: imageURL),
             name: name, bundleID: bundleID, version: version(from: info),
             signatureValid: signature, notarized: notarized,
+            differentPublisher: isFromDifferentPublisher(appURL, than: copies.map(\.url)),
             copies: copies, nameTaken: occupied && !isCopy, destinationURL: destination)
     }
 
@@ -316,6 +319,37 @@ public struct DiskImageEngine: Sendable {
               let code else { return false }
         let flags = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckNestedCode | kSecCSCheckAllArchitectures)
         return SecStaticCodeCheckValidity(code, flags, nil) == errSecSuccess
+    }
+
+    func teamIdentifier(of appURL: URL) -> String? {
+        var code: SecStaticCode?
+        var information: CFDictionary?
+        guard SecStaticCodeCreateWithPath(appURL as CFURL, SecCSFlags(), &code) == errSecSuccess, let code,
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation),
+                                            &information) == errSecSuccess
+        else { return nil }
+        return (information as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
+    }
+
+    /// A copy with no team names no publisher and is not compared.
+    private func isFromDifferentPublisher(_ appURL: URL, than installed: [URL]) -> Bool {
+        installed.contains { url in
+            guard let team = teamIdentifier(of: url) else { return false }
+            return !isSigned(appURL, byTeam: team)
+        }
+    }
+
+    /// Checked against Apple's certificate chain: the team an app merely claims can be made up.
+    private func isSigned(_ appURL: URL, byTeam team: String) -> Bool {
+        guard team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return false }
+        let text = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+        var code: SecStaticCode?
+        var requirement: SecRequirement?
+        guard SecStaticCodeCreateWithPath(appURL as CFURL, SecCSFlags(), &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(text as CFString, SecCSFlags(), &requirement) == errSecSuccess,
+              let requirement else { return false }
+        let flags = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures)
+        return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
     }
 
     public func gatekeeperNotarizes(_ appURL: URL, control: DiskImageInstallControl?) -> Bool {
@@ -353,6 +387,8 @@ public struct DiskImageEngine: Sendable {
         var passes = sameApp
         if passes && app.signatureValid { passes = signatureIsValid(staged) }
         if passes && app.trusted { passes = gatekeeperNotarizes(staged, control: control) }
+        // A different publisher already reported was put to the user, who chose to replace anyway.
+        if passes && !app.differentPublisher { passes = !isFromDifferentPublisher(staged, than: copies.map(\.url)) }
         if control.isCancelled { discard(staging); return .init(outcome: .cancelled) }
         guard passes else { discard(staging); return .init(outcome: .failed(.verification)) }
 
@@ -420,6 +456,8 @@ public struct DiskImageEngine: Sendable {
         var passes = infoDictionary(of: staged)["CFBundleIdentifier"] as? String == app.bundleID
         if passes && app.signatureValid { passes = signatureIsValid(staged) }
         if passes && app.trusted { passes = gatekeeperNotarizes(staged, control: control) }
+        // The running app is never swapped for another publisher's, asked or not.
+        if passes { passes = !isFromDifferentPublisher(staged, than: [app.destinationURL]) }
         if control.isCancelled { return abandon(.cancelled) }
         guard passes else { return abandon(.failed(.verification)) }
         guard control.commit() else { return abandon(.cancelled) }

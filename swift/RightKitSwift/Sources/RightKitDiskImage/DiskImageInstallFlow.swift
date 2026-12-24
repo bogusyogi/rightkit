@@ -29,6 +29,8 @@ public enum DiskImageInstallCard {
     public enum Warning: Sendable, Equatable {
         case signatureInvalid
         case notNotarized
+        /// The installed app was signed by another developer team.
+        case differentPublisher
         case running
     }
 
@@ -270,7 +272,7 @@ public final class DiskImageInstallFlow {
         }
     }
 
-    private func handle(_ app: DiskImageApp) {
+    func handle(_ app: DiskImageApp) {
         if app.nameTaken {
             ask(.nameTaken(app))
             return
@@ -294,7 +296,8 @@ public final class DiskImageInstallFlow {
             let installedNewest = app.copies.map(\.version).reduce(app.copies[0].version) {
                 $1.isNewer(than: $0) ? $1 : $0
             }
-            if settings.updateWithoutAsking, app.trusted, app.version.isNewer(than: installedNewest) {
+            if settings.updateWithoutAsking, app.trusted, !app.differentPublisher,
+               app.version.isNewer(than: installedNewest) {
                 runInstall(app, replacing: true)
             } else {
                 ask(question(app, running: !running.isEmpty))
@@ -320,6 +323,8 @@ public final class DiskImageInstallFlow {
         var warning: DiskImageInstallCard.Warning?
         if !app.signatureValid {
             warning = .signatureInvalid
+        } else if app.differentPublisher {
+            warning = .differentPublisher
         } else if !app.notarized {
             warning = .notNotarized
         } else if running {

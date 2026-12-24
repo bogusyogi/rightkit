@@ -1,6 +1,9 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Fixed: the dictation pill could stay hovered when the pointer left just as its state or hint changed, so the capsule stayed expanded and an error stayed on screen. The hover is now read from the pointer. Not compiled.
+- Security fix: a disk image from another developer team with the same bundle id as an installed app was offered as Replace with no warning, or replaced it silently with update-without-asking on. It is now asked about with the `DiskImageInstallCard.Warning.differentPublisher` warning (source-breaking for an exhaustive switch), and an app never replaces itself with one. Not compiled.
+- Fixed: transcripts already in history could count as new successes toward the review prompt when they loaded during `DictationLifecycleFlow` launch. Nothing counts until launch has noted the history. Not compiled.
 - Written, not compiled. RightKitAIUsage: `UsageArchive.readings(_:without:nicknames:)`, the readings a launch shows before its first fetch.
 - Fixed, not compiled: `RightKitToolLocator.isInstalled` put the tool name into the login-shell script, so a name from a folder such as `$(…)` ran as a command. It is passed as an argument now.
 - Added, not compiled: `MessageRenderPipeline` in `RightKitTranscriptContent` normalizes a chat message's links, hands it to the host's Markdown parser and keeps the result by the message text (300 messages by default). CodeRight iPhone's own copy is replaced by it.
