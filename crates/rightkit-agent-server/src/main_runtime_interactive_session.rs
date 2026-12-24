@@ -1404,15 +1404,33 @@ mod interactive_session {
     fn resolve_catalog_route<'a>(
         catalog: &'a [CatalogRoute],
         selection: &str,
-    ) -> Result<&'a CatalogRoute, String> {
+    ) -> Result<std::borrow::Cow<'a, CatalogRoute>, String> {
+        use std::borrow::Cow;
         let trimmed = selection.trim();
         if let Some((kind, model)) = super::parse_vendor_route(trimmed) {
             return resolve_catalog_route(catalog, &format!("{}::{model}", kind.provider_id()));
         }
         if let Some((provider, model)) = trimmed.split_once(ROUTE_SELECTION_SEP) {
-            return catalog
+            if let Some(route) = catalog
                 .iter()
                 .find(|route| route.provider == provider && route.model == model)
+            {
+                return Ok(Cow::Borrowed(route));
+            }
+            // A declared route takes model ids it does not list, as `resolve_model_selection`
+            // and `run --model` do.
+            return catalog
+                .iter()
+                .find(|route| route.provider == provider)
+                .map(|route| {
+                    Cow::Owned(CatalogRoute {
+                        model: model.to_string(),
+                        display_name: model.to_string(),
+                        is_default: false,
+                        capability: None,
+                        ..route.clone()
+                    })
+                })
                 .ok_or_else(|| format!("unknown route '{trimmed}'"));
         }
         let selectable: Vec<&CatalogRoute> = catalog
@@ -1420,7 +1438,7 @@ mod interactive_session {
             .filter(|route| route.model == trimmed && route.selectable)
             .collect();
         match selectable.len() {
-            1 => Ok(selectable[0]),
+            1 => Ok(Cow::Borrowed(selectable[0])),
             n if n > 1 => Err(format!(
                 "model '{trimmed}' is served by multiple providers; qualify it as '<provider>::{trimmed}'"
             )),
@@ -1446,7 +1464,7 @@ mod interactive_session {
         catalog: &'a [CatalogRoute],
         selection: &str,
         committed: Option<(&str, &str)>,
-    ) -> Result<&'a CatalogRoute, String> {
+    ) -> Result<std::borrow::Cow<'a, CatalogRoute>, String> {
         match resolve_catalog_route(catalog, selection) {
             Err(reason) => {
                 let trimmed = selection.trim();
@@ -1456,7 +1474,7 @@ mod interactive_session {
                             .iter()
                             .find(|route| route.model == model && route.provider == provider)
                         {
-                            return Ok(route);
+                            return Ok(std::borrow::Cow::Borrowed(route));
                         }
                     }
                 }
@@ -8357,5 +8375,26 @@ fn hook_error_notice(event: &serde_json::Value) -> String {
     /// offset); `None` when it does not parse.
     fn rfc3339_utc_secs(ts: &str) -> Option<i64> {
         rightkit_time::DateTime::parse_rfc3339(ts).map(|parsed| parsed.unix_seconds())
+    }
+
+    #[cfg(test)]
+    mod route_selection_tests {
+        use super::*;
+
+        #[test]
+        fn a_declared_route_takes_a_model_it_does_not_list() {
+            let catalog = vec![CatalogRoute {
+                provider: "gw".into(),
+                model: "a".into(),
+                display_name: "A".into(),
+                selectable: true,
+                availability_note: None,
+                is_default: true,
+                capability: None,
+            }];
+            let route = resolve_picker_route(&catalog, "gw::b", None).unwrap();
+            assert_eq!((route.provider.as_str(), route.model.as_str()), ("gw", "b"));
+            assert!(resolve_picker_route(&catalog, "other::b", None).is_err());
+        }
     }
 }

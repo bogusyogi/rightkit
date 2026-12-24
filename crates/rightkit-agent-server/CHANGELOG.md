@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0
+- Fixed: `/model <route>::<model>` and `/preset` accepted a model that a declared route does not list, then failed with "unknown route". The model is now selected, as with `--model`. Not compiled.
 - **Data loss, breaking:** the folder of the skills a host bundles is the product's. A new build wrote its texts over the user's edits there. Saving, activating or retiring a bundled skill now writes the user's own copy into the first skill folder, and an edit already standing in the bundled folder is moved there before the new text is written (beside it, as `<slug>.kept-<hash>.txt`, when the user has another skill of that name). Deleting a bundled skill hides it, also from later builds.
 - **Data loss, breaking:** `PUT /skills/{slug}` needs `expectedFingerprint`, the `fingerprint` that reading or saving a skill now returns, as for a workspace file. When the skill on disk has another one it answers 409 with the skill as it is now and writes nothing.
 - Data loss fixed: pausing, resuming, editing, creating or deleting one schedule erased the bot profile, trigger and lifecycle of every other schedule. Each change goes through `rightkit_scheduler::store` now and touches only its own record. A new expression or time zone also changes the stored trigger, and resume also opens the lifecycle's switch. A schedules file that does not parse is no longer replaced when a bot is saved. `StoredScheduleEntry` and `StoredDeliveryTarget` are gone: use `rightkit_scheduler`'s `ScheduleEntry` and `DeliveryTarget`. Not compiled.
