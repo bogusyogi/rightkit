@@ -9,7 +9,7 @@ Owners come from `packages/release/rightkit-ownership.json`, which the ownership
 - Published availability: `published` means a registry version is recorded. `staged` means a version is prepared and unverified on the registry.
 - Hosted sync: the `rightkit-sync` `http` feature and `@rightkit/sync-worker` are live and supported (rightkit#967).
 
-Capabilities: 334 (57 with fingerprints, 277 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 335 (57 with fingerprints, 278 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -121,6 +121,7 @@ Capabilities: 334 (57 with fingerprints, 277 declaration-only). Internal owners 
 | desktop-shell | `@rightkit/tauri-shell`, `rightkit-tauri-shell` | advise | declaration-only, fingerprinted | 6 (0 block, 6 advise) | @rightkit/tauri-shell: published 0.1.4 (npm); rightkit-tauri-shell: published 0.8.20 (crates.io) |
 | desktop-tweaks | `rightkit-desktop-tweaks` | none | declaration-only | 0 | rightkit-desktop-tweaks: published 0.3.1 (crates.io) |
 | device-link-core | `rightkit-device-link-core` | none | declaration-only | 0 | rightkit-device-link-core: published 0.1.4 (crates.io) |
+| device-link-host | `rightkit-device-link-host` | none | declaration-only | 0 | rightkit-device-link-host: staged 0.1.0, not published |
 | device-link-reliable | `rightkit-device-link` | none | declaration-only | 0 | rightkit-device-link: published 0.1.0 (crates.io) |
 | device-link-types | `rightkit-device-link-types` | none | declaration-only | 0 | rightkit-device-link-types: published 0.1.4 (crates.io) |
 | device-mesh | `rightkit-mesh` | none | declaration-only | 0 | rightkit-mesh: published 0.2.5 (crates.io) |

@@ -3199,7 +3199,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-time"
-version = "0.1.5"
+version = "0.1.6"
 
 [[package]]
 name = "rightkit-wait"

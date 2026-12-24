@@ -19,6 +19,9 @@ pub mod decision_checks;
 pub mod digest;
 pub mod facts;
 pub mod file_store;
+#[cfg(feature = "google")]
+pub mod google;
+pub mod host_pass;
 pub mod instruction;
 pub mod markup;
 pub mod noticing;

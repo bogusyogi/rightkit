@@ -1,6 +1,8 @@
 //! What a settings change starts in the running application: the native surfaces that read a
 //! setting, and the engine restarts.
 
+use std::collections::BTreeMap;
+
 use rightkit_dictation_core::settings::SettingsBlob;
 use serde_json::Value;
 
@@ -188,6 +190,27 @@ impl DictationSurfaces {
             }
         }
         Ok(())
+    }
+
+    /// The effects after stored values were put back without a patch: the input surfaces read their
+    /// settings again, and a restored backend or compute profile restarts the engine.
+    pub fn after_restore(&self, restored: &BTreeMap<String, Value>, context: &str) {
+        let settings = (self.settings)();
+        if let Some(set) = self.push_to_talk {
+            set(settings.push_to_talk_or_default());
+        }
+        if let Some(set) = self.push_to_talk_key {
+            set(&push_to_talk_key(&settings));
+        }
+        if let Some(set) = self.middle_mouse_recording {
+            set(settings.middle_mouse_recording_or_default());
+        }
+        if restored.contains_key("asr_backend") {
+            restart_sidecar_for_asr_compute("asr_backend");
+        } else if restored.contains_key("asr_compute_profile") {
+            restart_sidecar_for_asr_compute("asr_compute_profile");
+        }
+        sync_sidecar_runtime_snapshot_best_effort(context);
     }
 
     /// [`SettingsEffects::apply`] over these surfaces.

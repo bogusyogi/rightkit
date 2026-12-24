@@ -113,3 +113,47 @@ public enum OvLogic {
         return worst
     }
 }
+
+/// What an overview leads with: the worst issue, or that all is well, and at most two next steps.
+/// The host words each subject and action.
+public struct OvLead: Equatable, Sendable {
+    public enum Subject: Equatable, Sendable {
+        /// No live reading yet.
+        case reading
+        case memory, cpu, disk, swap
+        case fine
+    }
+
+    public enum Action: Equatable, Sendable {
+        case openMonitor, openStorage, clear, scan, review, updateApps
+    }
+
+    public let subject: Subject
+    public let level: MonLevel
+    public let actions: [Action]
+
+    public static func choose(
+        hasStatus: Bool, memory: MonLevel, cpu: MonLevel, disk: MonLevel, swapBusy: Bool,
+        canClear: Bool, cleanupScanned: Bool, hasUpdates: Bool
+    ) -> OvLead {
+        if !hasStatus { return OvLead(subject: .reading, level: .ok, actions: []) }
+        let issues: [(subject: Subject, level: MonLevel, first: Action)] = [
+            (.memory, memory, .openMonitor),
+            (.cpu, cpu, .openMonitor),
+            (.disk, disk, .openStorage),
+            (.swap, swapBusy ? .warn : .ok, .openMonitor),
+        ]
+        if let worst = OvLogic.worstIssueIndex(issues.map { $0.level }) {
+            let issue = issues[worst]
+            return OvLead(subject: issue.subject, level: issue.level, actions: [issue.first] + (canClear ? [.clear] : []))
+        }
+        var actions: [Action] = []
+        if !cleanupScanned {
+            actions.append(.scan)
+        } else if canClear {
+            actions.append(.review)
+        }
+        if hasUpdates { actions.append(.updateApps) }
+        return OvLead(subject: .fine, level: .ok, actions: actions)
+    }
+}

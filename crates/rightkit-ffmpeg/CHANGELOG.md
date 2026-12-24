@@ -3,6 +3,7 @@
 ## 0.3.6
 
 - **Security:** `media_fetch` let yt-dlp read `yt-dlp.conf` from the workspace, so a cloned repository could add options such as `--exec`. yt-dlp now starts with `--ignore-config`. Not compiled.
+- Fix: `reencode_args` gives a video even sides also when the source has an odd one (641x480 with `MaxDimension(1280)`, or `Keep`). The software and Media Foundation H.264 encoders refused it. Stills keep their size. Not compiled. (audit 040-1)
 - **Security:** `ocr`, `web_extract`, `media_fetch` and `ffmpeg_extract` always refuse a path, URL, format or language that starts with `-`, not only with the hardened argument rules. A `url` such as `--config-locations=…` started a program under a rule that allowed only the output folder. Options belong in `extra_args`. `ocr_onnx` no longer hands `binary` and `extra_args` to `ocr` when that stands in for it. Not compiled.
 - FFmpeg started by `run_with_progress`, `run_with_stdin`, `run_capture`, `run_checked`, `run_ffmpeg` and the version probes ends with the process that started it, also when that process is killed or quits without cleaning up (macOS and Linux; Windows already did). `spawn_streaming*` is unchanged: its caller owns the child.
 - Additive: the Windows x64 `ffmpeg-7.1.5-export-ass-zimg-windows-x64` catalog row carries an `archive` (`ffmpeg.exe`), so an app can stage it through the sidecar `sources` route.

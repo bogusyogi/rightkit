@@ -223,3 +223,34 @@ mod tests {
         assert!(answer("2+2", None, false, units).is_none());
     }
 }
+
+/// Seconds since the Unix epoch, the clock of the use counts.
+pub fn now_seconds() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+/// How long ago something was, in its largest whole unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Age {
+    JustNow,
+    Minutes(u64),
+    Hours(u64),
+    Days(u64),
+}
+
+/// The age at `now` of something dated `at`; a date in the future is just now.
+pub fn age(at: f64, now: f64) -> Age {
+    let seconds = (now - at).max(0.0);
+    if seconds < 60.0 {
+        Age::JustNow
+    } else if seconds < 3_600.0 {
+        Age::Minutes((seconds / 60.0) as u64)
+    } else if seconds < 86_400.0 {
+        Age::Hours((seconds / 3_600.0) as u64)
+    } else {
+        Age::Days((seconds / 86_400.0) as u64)
+    }
+}

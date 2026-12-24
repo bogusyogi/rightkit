@@ -4,7 +4,7 @@ import Foundation
 /// and can expire once shown.
 @MainActor
 public final class RightKitCardSlot<Card: Equatable> {
-    private let retryAfter: TimeInterval
+    private let retryAfter: TimeInterval?
     private let retriesWhenBlocked: Bool
     /// Draws the card, or removes it for nil; answers whether it is on screen.
     private let present: @MainActor (Card?) -> Bool
@@ -14,8 +14,9 @@ public final class RightKitCardSlot<Card: Equatable> {
     private var onScreen = false
     private var expiryToken = UUID()
 
+    /// With `retryAfter` nil the slot never tries again by itself: a host that polls calls `redraw`.
     public init(
-        retryAfter: TimeInterval = 5, retriesWhenBlocked: Bool,
+        retryAfter: TimeInterval? = 5, retriesWhenBlocked: Bool,
         blocked: @escaping @MainActor () -> Bool, present: @escaping @MainActor (Card?) -> Bool
     ) {
         self.retryAfter = retryAfter
@@ -43,6 +44,7 @@ public final class RightKitCardSlot<Card: Equatable> {
     }
 
     private func scheduleRetry() {
+        guard let retryAfter else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + retryAfter) { [weak self] in
             MainActor.assumeIsolated { self?.redraw() }
         }

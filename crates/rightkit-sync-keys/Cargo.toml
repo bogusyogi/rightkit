@@ -28,7 +28,7 @@ runtime = [
 [dependencies]
 rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials" }
 rightkit-identity = { version = "0.1.1", path = "../rightkit-identity" }
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"] }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs"] }
 rightkit-sync = { version = "0.4.7", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
 rightkit-http = { version = "0.4.0", path = "../rightkit-http", default-features = false, optional = true }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto", optional = true }

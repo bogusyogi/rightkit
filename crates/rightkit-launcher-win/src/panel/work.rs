@@ -13,7 +13,7 @@ use rightkit_launcher::{
     commands::{self, Outcome},
     dictionary,
     files::Found,
-    notes as launcher_notes, rates,
+    notes as launcher_notes, picks, rates,
 };
 use rightkit_win_ui::fileicon;
 use std::collections::{HashMap, HashSet};
@@ -95,13 +95,6 @@ pub(super) fn now_secs() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
-}
-
-fn now_seconds() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
 }
 
 pub(super) fn clipboard_text() -> Option<String> {
@@ -731,7 +724,7 @@ pub(super) fn apply<H: ListHost>(usage: Option<String>, activation: Activation<H
         } => {
             with_panel::<H, _>(|panel| {
                 if let Some(key) = &usage {
-                    panel.usage.record(key, now_seconds(), USAGE_KEPT);
+                    panel.usage.record(key, picks::now_seconds(), USAGE_KEPT);
                     panel.write_kept("usage.json", &panel.usage.to_json());
                 }
                 panel.hide(give_back);

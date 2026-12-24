@@ -252,24 +252,15 @@ pub fn default_registry_path() -> Option<PathBuf> {
     if let Some(path) = crate::qa_env::project_registry() {
         return Some(PathBuf::from(path));
     }
-    let base = rightkit_fs::profile_home::profile_aware_env_var("APPDATA", PROFILES_DIR)
-        .or_else(|| rightkit_fs::profile_home::profile_aware_env_var("HOME", PROFILES_DIR))?;
-    Some(
-        PathBuf::from(base)
-            .join("Cortex")
-            .join("project-registry.json"),
-    )
+    rightkit_memory_client::enrolment::registry_file(&|key| {
+        rightkit_fs::profile_home::profile_aware_env_var(key, PROFILES_DIR)
+    })
 }
 
 /// The registry path read from the raw `APPDATA`/`HOME`, as before pulse#364:
 /// inside a `ClaudeProfiles/<name>` shell it is the profile's own copy.
 fn profile_registry_path() -> Option<PathBuf> {
-    let base = std::env::var_os("APPDATA").or_else(|| std::env::var_os("HOME"))?;
-    Some(
-        PathBuf::from(base)
-            .join("Cortex")
-            .join("project-registry.json"),
-    )
+    rightkit_memory_client::enrolment::registry_file(&|key| std::env::var_os(key))
 }
 
 /// Live filesystem re-derivation, never a trusted stored snapshot: the registry

@@ -72,6 +72,29 @@ public enum RightKitSharePasteboard {
         return true
     }
 
+    /// Puts the last received thing back on the pasteboard.
+    public static func write(_ last: RightKitShareLast) {
+        if last.kind == "text", let text = last.text {
+            write(text: text)
+        } else if let files = last.files {
+            write(existing: files)
+        }
+    }
+
+    public static func isImage(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.conforms(to: .image) == true
+    }
+
+    /// What dragging a file out carries.
+    public static func dragItem(_ url: URL) -> NSItemProvider {
+        NSItemProvider(contentsOf: url) ?? NSItemProvider(object: url as NSURL)
+    }
+
+    public static func dragItem(_ tile: RightKitShareTile) -> NSItemProvider {
+        if let path = tile.path { return dragItem(URL(fileURLWithPath: path)) }
+        return NSItemProvider(object: (tile.text ?? "") as NSString)
+    }
+
     /// Puts a shelf tile back on the pasteboard.
     public static func copy(_ tile: RightKitShareTile) -> Bool {
         let board = NSPasteboard.general
@@ -82,8 +105,7 @@ public enum RightKitSharePasteboard {
         guard let path = tile.path, FileManager.default.fileExists(atPath: path) else { return false }
         let url = URL(fileURLWithPath: path)
         board.clearContents()
-        if let image = NSImage(contentsOf: url), (try? url.resourceValues(forKeys: [.contentTypeKey]))?
-            .contentType?.conforms(to: .image) == true {
+        if let image = NSImage(contentsOf: url), isImage(url) {
             return board.writeObjects([image, url as NSURL])
         }
         return board.writeObjects([url as NSURL])
@@ -120,6 +142,7 @@ public final class RightKitPasteboardOffer {
     private var offered = false
     private var timer: Timer?
     private var watched = 0
+    private var hovering = Set<ObjectIdentifier>()
     public var onChange: (() -> Void)?
 
     public init() {}
@@ -135,6 +158,15 @@ public final class RightKitPasteboardOffer {
         count = now
         offered = found
         return found
+    }
+
+    /// Whether the pointer is over a place that would send the pasteboard.
+    public var isHovered: Bool { !hovering.isEmpty }
+
+    /// Notes one such place, and watches for changes while any is hovered.
+    public func hover(_ place: ObjectIdentifier, over: Bool, every interval: TimeInterval) {
+        if over { hovering.insert(place) } else { hovering.remove(place) }
+        setWatching(isHovered, every: interval)
     }
 
     public func setWatching(_ wanted: Bool, every interval: TimeInterval) {

@@ -1,10 +1,15 @@
 # Changelog
 
-## 0.5.1
+## 0.6.0
 - Fixed, not compiled: a file that takes longer than two minutes is no longer stopped when another device asks to send. A failed transfer no longer blocks the next one for two minutes, and one whose sender went away ends by itself within about two and a half minutes. A sender whose upload fails tells the receiver that it stops. A text over `Policy::max_message_chars` is refused with 413; before, it was cut and the sender was told that it had arrived.
 - Additive: `trust_request`, the device trust command words read into params; written, not compiled.
+- **Breaking:** `wake::Wake` is gone; use `rightkit_wait::Wake`. `hub_client::Hub::command` writes with `write_plain` itself and takes no writer. Not compiled.
+- Changed: `Transfer` takes its error type (`Transfer<E = Error>`), and `is_open` also counts "queued", a state only rows of the host's own link have. Added `mesh_host`: `HostBase`, what the router, the trust store and the transfer table ask of their host, and `LanSide`, which `Supervisor` implements. Not compiled.
+- Added, moved from a host (feature `mesh`): `supervisor`, the sharing service's host side (identity hand-over, start and restart, command files, state file and loop, routing between paired devices and the local network, trust). `job_queue::QueueHooks` takes boxed closures. Written, not compiled.
+- Added (feature `mesh`; written, not compiled): `mesh::Mesh`, the router for sharing with paired devices (route choice, LAN-first fallback, retry, device-link batches, phone outbox sends, accept cards, file sinks, screenless inbox, files for an agent chat). The host supplies `MeshHost`, `MeshRules` and the wording.
+- Added, moved from a host: `identity_store`, `handoff`, `mesh_trust`, `mesh_table`, `mesh_state`, and in `hub_client` the client send command and `write_plain`. Written, not compiled.
 - Added `Service::start_loopback`: a service that listens on 127.0.0.1 only and neither announces itself nor looks for devices, for tests and tools. Not compiled.
-- Compatible number kept on purpose: `send`, `commands`, `transport` and `trust` now need the feature `transport`, which is on by default. prana is the only app that uses the crate and pins 0.5.1 exactly.
+- **Breaking** without default features: `send`, `commands`, `transport` and `trust` need the feature `transport`, which is on by default.
 - New module `hub` (moved from a host): the reader of a sharing service that runs in another process. `state` parses its state file, `files` writes its commands and opens received files, and `cards::Model` decides which card is up, for how long and what each answer does; the host supplies wording, settings, clipboard and shelf through `cards::Host`. Written, not compiled.
 - New feature `transport`, on by default, holding everything else. With `default-features = false` the crate is only `hub`, without TLS or sockets. `multicast` and `bonjour` turn `transport` on.
 
@@ -24,6 +29,7 @@
 - `transport::manifest_parts` is public, for a host that sends a manifest itself.
 - Added `manifest_store::ManifestStore<K>` and `Kept`: the bounded store of manifest chunks (entries per chunk and per batch, batches per peer, ten-minute life) that `transport::Receiver` held privately, public so a host with its own receive rules applies the same bounds. `Receiver` uses it; its verdicts are unchanged. Written, not compiled.
 - Added `quota`: `RollingQuota` (sends and bytes in a rolling window), `fits_with_reserve` (free space left after a take) and `real_folder` (a destination that is never a symlink), with the limits passed in by the host.
+- Additive, moved from a host, in `hub`: `surface::Surface` (the loop around `cards::Model`, the paste shortcut over the send place, the drag guard) with the `Desk` trait, `text` (`bytes_text`, `age`, `short_age`), `files::sized_label`, `state::Kind` with device and transfer readings, and `cards::Status`, `Model::{popup_prompt, incoming_news, status, failed_chat, lists_live}` and `PasteTarget::marked_default`. Not compiled or run.
 
 ## 0.5.0
 

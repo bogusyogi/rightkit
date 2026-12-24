@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.3
+- Additive, moved from a host: `control::Browse::footer` and `empty` with `Footer`, `Empty` and `Message`. Not compiled or run.
 - Additive, moved from a host. `browse::ring_items` and `browse::first_line`: the entries of a quick-paste ring and their one-line hint. Not compiled or run.
 - Additive, moved from a host. `card_cache` (Windows): `CardCache` (thumbnails and file paths of the cards shown) and `preview_content`. Not compiled or run.
 - Additive, moved from a host. `control` (Windows): what keys, mouse, drag and menu commands do to an open clipboard browser (`Browse`, `BrowserControl`); the host keeps drawing, layout and wording. `app_colours::AppColours`: the source-app colour cache in `appcolours.json`, format unchanged. Not compiled or run.
@@ -10,6 +11,7 @@
 - `win::read_path_bufs`, `win::read_image`, `win::bmp_file`, `win::Offered`/`win::offered`, `drag::drag_paths` and `drag::drag_text`. Moved from Pulse's `windows/src/send_sys.rs` and `send_drag.rs`. Not compiled.
 - Additive, moved from a host. `strip`: `StripScroll` (scroll position of a strip of equal cards: clamp, reveal the selected card, wheel) and `StripGeometry` (run, limit, step, selection move). Not compiled or run.
 - `win::set_paths` and `win::hdrop_bytes` take any `AsRef<OsStr>` paths (`String` as before, or `PathBuf`), so a path that is not valid Unicode is written unchanged.
+- Additive, moved from a host. `win::OpenRules` (one-act clipboard opens with the host's retries, size limit and picture folder) and `shelf::file_rows`. Not compiled or run.
 
 ## 0.4.2
 

@@ -105,3 +105,40 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("remove");
     }
 }
+
+/// What [`ensure_installed_host`] found.
+#[derive(Debug)]
+pub enum InstalledHost {
+    /// The suite folder could not be resolved.
+    NoSuite(String),
+    /// The running program's own path could not be read.
+    NoInstall(String),
+    /// The running program is not inside an install folder.
+    NotInstalled,
+    Stance(Stance),
+}
+
+/// [`ensure_host`] for the engine installed one folder above the running program's, named
+/// `engine_name`, on the per-user suite.
+pub fn ensure_installed_host(
+    role: HostRole,
+    engine_name: &str,
+    args: Vec<String>,
+) -> InstalledHost {
+    let suite = match rightkit_daemon::Suite::per_user_default() {
+        Ok(suite) => suite,
+        Err(error) => return InstalledHost::NoSuite(error.to_string()),
+    };
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(error) => return InstalledHost::NoInstall(error.to_string()),
+    };
+    let Some(install) = exe.parent().and_then(Path::parent) else {
+        return InstalledHost::NotInstalled;
+    };
+    let launch = HostLaunch {
+        engine_path: install.join(engine_name),
+        args,
+    };
+    InstalledHost::Stance(ensure_host(suite.root(), role, &launch))
+}

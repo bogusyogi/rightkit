@@ -153,13 +153,18 @@ pub fn search_ast_structure(
         })
         .collect();
     edges.sort_by(|left, right| left.id.cmp(&right.id));
+    let edges_total = edges.len();
     edges.truncate(limit * 4);
-    let truncated = total > nodes.len();
-    let omissions = if truncated {
-        json!([{"reason": "structural_search_limit", "limit": limit}])
-    } else {
-        json!([])
-    };
+    let node_cut = total - nodes.len();
+    let edge_cut = edges_total - edges.len();
+    let truncated = node_cut > 0 || edge_cut > 0;
+    let mut omissions = Vec::new();
+    if node_cut > 0 {
+        omissions.push(json!({"reason": "structural_search_limit", "scope": "nodes", "limit": limit, "omitted": node_cut}));
+    }
+    if edge_cut > 0 {
+        omissions.push(json!({"reason": "structural_search_limit", "scope": "edges", "limit": limit * 4, "omitted": edge_cut}));
+    }
     json!({
         "schemaVersion": 1,
         "kind": "ast-structural-search",
@@ -170,4 +175,46 @@ pub fn search_ast_structure(
         "truncated": truncated,
         "omissions": omissions,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn generation_with_fan_out(targets: usize) -> GraphGeneration {
+        let nodes = vec![json!({"id": "n1", "kind": "symbol", "name": "f", "generationId": "g"})];
+        let edges: Vec<Value> = (0..targets)
+            .map(|i| {
+                json!({"id": format!("e{i:02}"), "kind": "calls", "source": "n1",
+                       "target": format!("t{i:02}"), "generationId": "g"})
+            })
+            .collect();
+        serde_json::from_value(json!({
+            "schema_version": 1, "provider": "test", "provider_version": "1", "generation_id": "g",
+            "source_hash": "h", "repo_root": "/", "complete": true, "nodes": nodes, "edges": edges,
+            "files": [], "truncation_reasons": [],
+        }))
+        .expect("generation fixture")
+    }
+
+    #[test]
+    fn edges_cut_at_the_bound_are_reported_with_their_count() {
+        let generation = generation_with_fan_out(10);
+        let answer = search_ast_structure(&generation, &json!({"limit": 1}), None);
+        assert_eq!(answer["edges"].as_array().map(Vec::len), Some(4));
+        assert_eq!(answer["truncated"], json!(true));
+        assert_eq!(
+            answer["omissions"],
+            json!([{"reason": "structural_search_limit", "scope": "edges", "limit": 4, "omitted": 6}])
+        );
+    }
+
+    #[test]
+    fn an_answer_within_the_bound_reports_no_omission() {
+        let generation = generation_with_fan_out(3);
+        let answer = search_ast_structure(&generation, &json!({"limit": 1}), None);
+        assert_eq!(answer["edges"].as_array().map(Vec::len), Some(3));
+        assert_eq!(answer["truncated"], json!(false));
+        assert_eq!(answer["omissions"], json!([]));
+    }
 }

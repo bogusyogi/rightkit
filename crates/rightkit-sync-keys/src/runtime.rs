@@ -134,24 +134,12 @@ impl LocalCopy for DirCopy {
 
     fn erase(&self) -> std::io::Result<()> {
         match std::fs::metadata(&self.path) {
-            Ok(meta) if meta.is_dir() => remove_whole_tree(&self.path),
+            Ok(meta) if meta.is_dir() => rightkit_fs::remove_tree_fully(&self.path),
             Ok(_) => std::fs::remove_file(&self.path),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e),
         }
     }
-}
-
-fn remove_whole_tree(path: &std::path::Path) -> std::io::Result<()> {
-    let report = rightkit_fs::remove_tree(path, &rightkit_fs::RemoveOptions::new())
-        .map_err(std::io::Error::from)?;
-    if report.retained > 0 {
-        return Err(std::io::Error::other(format!(
-            "{} entries could not be removed",
-            report.retained
-        )));
-    }
-    Ok(())
 }
 
 /// A store's rows, which a wipe removes one by one. `open` builds the store when the wipe runs.

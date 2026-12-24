@@ -189,6 +189,13 @@ mod win {
     }
 }
 
+/// [`run`] on this process's arguments when the first one is `--pid`: for a program that serves as
+/// its own dump helper ([`crate::set_dump_helper`]). `None` for an ordinary start.
+pub fn run_if_requested() -> Option<ExitCode> {
+    let first = std::env::args_os().nth(1)?;
+    (first == "--pid").then(|| run(std::env::args_os().skip(1)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

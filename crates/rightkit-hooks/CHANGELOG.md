@@ -2,6 +2,7 @@
 
 ## 0.4.1
 
+- Added to `forward`, moved from a host: `Route`, `dispatch` and `started_as`. Not compiled or run.
 - Added feature `forward`: `forward::Program` locates an installed program's binary, and `forward::run` hands a hook to it with the Windows user folders restored, optionally failing open.
 
 ## 0.4.0

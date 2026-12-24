@@ -187,6 +187,8 @@ export interface ThreadMessage {
   auth: AuthStatus | null;
   /** The account's own unsent draft. */
   draft?: boolean;
+  /** The account sent it (Gmail's SENT label). */
+  sent?: boolean;
 }
 
 /** SPF/DKIM/DMARC verdicts: "pass" | "fail" | "softfail" | "neutral" | "none" | "unknown". */

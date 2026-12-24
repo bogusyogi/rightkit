@@ -85,6 +85,19 @@ pub(crate) fn parse_seed(seed: &str) -> Result<Seed> {
     })
 }
 
+/// The highest counter among `states`, each a seed with its counter, that have the key of `seed`. The
+/// same key in another spelling, or in a URI, is the same key.
+pub(crate) fn highest_counter<'a>(
+    seed: &str,
+    states: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Option<u64> {
+    let key = parse_seed(seed).ok()?.key;
+    states
+        .filter(|(seed, _)| parse_seed(seed).is_ok_and(|other| other.key == key))
+        .filter_map(|(_, counter)| parse_counter(counter).ok())
+        .max()
+}
+
 /// Makes the code for the item's next counter and saves the counter after it before the code is returned. A caller
 /// whose `expected_revision` is stale gets `Conflict` and no code. A counter at `u64::MAX` is refused.
 pub fn next(vault: &mut Vault, id: &str, expected_revision: u64, now: u64) -> Result<HotpCode> {

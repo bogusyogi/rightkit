@@ -91,6 +91,34 @@ impl Thumbnails {
     }
 }
 
+/// The picture a tile shows for a file. A picture asked for above `shell_up_to` pixels is decoded
+/// by `decode` (a `side` x `side` square) with corners of `side * corner.0 / corner.1`; anything else,
+/// and a picture that does not decode, is the shell's own thumbnail.
+pub fn tile(
+    path: &str,
+    side: i32,
+    is_picture: bool,
+    shell_up_to: i32,
+    corner: (f32, f32),
+    decode: fn(&std::path::Path, u32) -> Option<Vec<u32>>,
+) -> Option<Icon> {
+    if is_picture && side > shell_up_to {
+        decode(std::path::Path::new(path), side as u32)
+            .map(|mut pixels| {
+                let n = side as usize;
+                round_corners(&mut pixels, n, side as f32 * corner.0 / corner.1);
+                Icon {
+                    width: n,
+                    height: n,
+                    pixels,
+                }
+            })
+            .or_else(|| crate::fileicon::thumbnail(path, side))
+    } else {
+        crate::fileicon::thumbnail(path, side)
+    }
+}
+
 /// Rounds the corners of a square premultiplied `side` by `side` image, anti-aliased.
 pub fn round_corners(pixels: &mut [u32], side: usize, radius: f32) {
     let n = side;

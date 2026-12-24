@@ -125,6 +125,35 @@ public enum SettingsFormat {
     }
 }
 
+/// A published list of strings and the value each edit writes back, in the form it was published in.
+public struct SettingsListValue: Sendable, Equatable {
+    public let items: [String]
+    private let asText: Bool
+
+    public init(_ published: SettingsJSON?) {
+        items = published?.stringList ?? []
+        asText = published?.stringValue != nil
+    }
+
+    public func value(_ items: [String]) -> SettingsJSON { SettingsRules.encodeList(items, asText: asText) }
+
+    public func removing(at index: Int) -> SettingsJSON {
+        var next = items
+        next.remove(at: index)
+        return value(next)
+    }
+
+    public func adding(_ item: String) -> SettingsJSON { value(items + [item]) }
+
+    /// Nil when the item is already listed.
+    public func addingNew(_ item: String, caseInsensitive: Bool = false) -> SettingsJSON? {
+        let listed = items.contains {
+            caseInsensitive ? $0.caseInsensitiveCompare(item) == .orderedSame : $0 == item
+        }
+        return listed ? nil : adding(item)
+    }
+}
+
 /// Pure rules the settings screens share: shortcut text, number stepping, list storage, names.
 public enum SettingsRules {
     public static func nudged(_ value: Double, by direction: Double, step: Double, min: Double, max: Double) -> Double {
@@ -135,6 +164,40 @@ public enum SettingsRules {
 
     public static func clampedWhole(_ parsed: Double, min: Double, max: Double) -> Double {
         Swift.min(max, Swift.max(min, parsed.rounded()))
+    }
+
+    /// Whether a stepper has room left in a direction.
+    public static func canStep(_ value: Double, by direction: Double, min: Double, max: Double) -> Bool {
+        direction < 0 ? value > min + 0.0001 : value < max - 0.0001
+    }
+
+    /// The value a slider writes when it is let go, to two decimals; nil when it did not move.
+    public static func slid(_ value: Double, from published: Double) -> Double? {
+        let rounded = (value * 100).rounded() / 100
+        return abs(rounded - published) > 0.0001 ? rounded : nil
+    }
+
+    /// The whole number typed in a field, held to its limits; nil when the text is not a number.
+    public static func typedWhole(_ text: String, min: Int, max: Int) -> Double? {
+        guard let parsed = Double(text.trimmingCharacters(in: .whitespaces)), parsed.isFinite else { return nil }
+        return clampedWhole(parsed, min: Double(min), max: Double(max))
+    }
+
+    /// The trimmed text of a field; nil when it is blank.
+    public static func typedEntry(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// The trimmed text of a field; nil when it is still the stored text.
+    public static func changed(_ draft: String, from stored: String) -> String? {
+        let trimmed = draft.trimmingCharacters(in: .whitespaces)
+        return trimmed == stored ? nil : trimmed
+    }
+
+    /// Every setting of the groups by its key.
+    public static func settingsByKey(_ groups: [HubSettingsGroup]) -> [String: HubSetting] {
+        Dictionary(groups.flatMap(\.settings).map { ($0.key, $0) }, uniquingKeysWith: { $1 })
     }
 
     /// The entries of a one-per-line text: trimmed, with empty lines dropped.

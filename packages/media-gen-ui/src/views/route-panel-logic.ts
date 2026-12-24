@@ -88,7 +88,7 @@ export const routeId = (route: { provider: string; model: string }): string => `
 
 /** A route that spends money: a cloud route, or any route with a non-zero estimate. */
 export function isPaidAlternative(a: RouteAlternative): boolean {
-  return a.cloud || a.est_usd > 0;
+  return a.cloud || (a.est_usd ?? 0) > 0;
 }
 
 /** Whether the user may pick this route from a `route_choice_required` answer. Picking never submits. */
@@ -96,7 +96,8 @@ export function isChoosable(view: RouteView, a: RouteAlternative): boolean {
   return view.status === 'choice' && a.eligible && a.states.usable && isPaidAlternative(a);
 }
 
-export function estimateLabel(a: { est_usd: number; est_source: string }): string {
+export function estimateLabel(a: { est_usd: number | null; est_source: string }): string {
+  if (a.est_usd === null) return 'price unknown';
   if (a.est_usd === 0) return 'free';
   const amount = `$${a.est_usd.toFixed(4)}`;
   return a.est_source === 'request' ? `${amount} for this request` : `${amount} at default size`;
@@ -129,7 +130,7 @@ export interface PaidChoice {
   id: string;
   provider: string;
   model: string;
-  est_usd: number;
+  est_usd: number | null;
   estimate: string;
   /** False when the picker has no option with this id, so picking it would change nothing. */
   pickable: boolean;

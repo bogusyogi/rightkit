@@ -51,6 +51,15 @@ pub enum ConsentChoice {
     StartFresh,
 }
 
+/// Keeps an error that stops only the writes; any other one ends the pass.
+fn hold_write_error(held: &mut Option<SyncError>, error: SyncError) -> SyncResult<()> {
+    if !error.stops_only_writes() {
+        return Err(error);
+    }
+    *held = Some(error);
+    Ok(())
+}
+
 impl Default for SyncConfig {
     fn default() -> Self {
         Self {
@@ -876,15 +885,23 @@ where
         self.backend.prepare()?;
         self.check_current(generation)?;
 
+        // A write the zone refuses for now (a full drive) ends the writing, not the receiving: the
+        // error is kept, nothing more is sent, and the pass ends with it.
+        let mut write_error: Option<SyncError> = None;
+
         // Domain announce-style records go first; failure fails the pass.
         let mut extras = self.store.ledger().extras.clone();
         let outbound = self.hooks.outbound(&mut extras);
         if !outbound.is_empty() {
             self.check_current(generation)?;
-            self.write_required(&outbound)?;
+            if let Err(e) = self.write_required(&outbound) {
+                hold_write_error(&mut write_error, e)?;
+            }
         }
         self.check_current(generation)?;
-        self.store.mutate(|l| l.extras = extras)?;
+        if write_error.is_none() {
+            self.store.mutate(|l| l.extras = extras)?;
+        }
 
         // One-shot full replays (repair migrations) reset only the cursor.
         if !self.replay_flags.is_empty() {
@@ -989,23 +1006,29 @@ where
         }
 
         // Domain-owned record types (queue requests etc.).
+        let mut unanswered = false;
         if !foreign.is_empty() {
             let mut extras = self.store.ledger().extras.clone();
             let responses = self.hooks.on_foreign_records(&foreign, &mut extras);
             // Responses are durable on the zone BEFORE the extras that record
-            // them are persisted, and a failed write aborts the pass before
-            // the change token can pass the request: the delta replays and
-            // the idempotent hook answers again. Never acknowledge a request
-            // whose response never landed.
+            // them are persisted, and after a failed write the change token
+            // never passes the request: the delta replays and the idempotent
+            // hook answers again. Never acknowledge a request whose response
+            // never landed.
             if !responses.is_empty() {
                 self.check_current(generation)?;
-                if let Err(e) = self.write_required(&responses) {
-                    self.observer.event("foreign_write_failed", &e.to_string());
-                    return Err(e);
+                if write_error.is_none() {
+                    if let Err(e) = self.write_required(&responses) {
+                        self.observer.event("foreign_write_failed", &e.to_string());
+                        hold_write_error(&mut write_error, e)?;
+                    }
                 }
+                unanswered = write_error.is_some();
             }
             self.check_current(generation)?;
-            self.store.mutate(|l| l.extras = extras)?;
+            if !unanswered {
+                self.store.mutate(|l| l.extras = extras)?;
+            }
         }
 
         // Remote tombstones are authoritative: delete locally, block id.
@@ -1029,17 +1052,19 @@ where
         let mut pending: Vec<String> = Vec::new();
 
         // Our own queued deletions.
-        match self.flush_tombstones(&canonical, generation, rep) {
-            Ok(true) => {}
-            Ok(false) => pending.push("tombstones pending".into()),
-            Err(e) => return Err(e),
+        if write_error.is_none() {
+            match self.flush_tombstones(&canonical, generation, rep) {
+                Ok(true) => {}
+                Ok(false) => pending.push("tombstones pending".into()),
+                Err(e) => hold_write_error(&mut write_error, e)?,
+            }
         }
 
         // ---- Local scan ----
         // One paged pass over the local store feeds the inferred deletions, the stale-queue
         // check, the upload plan and the download comparison, so at most one page of local
         // items is resident; only items that must upload are kept, and only the headers of
-        // items that also have a live remote entry.
+        // items that also have a live remote entry or a deferred download.
         struct Upload<I> {
             header: ItemHeader,
             item: I,
@@ -1109,11 +1134,14 @@ where
             let header = self.mapper.header(&item);
             queued_unseen.remove(&header.id);
             let canon = canonical.get(&header.id);
-            if let Some(RemoteEntry {
-                state: RemoteState::Live(_),
-                ..
-            }) = canon
-            {
+            let live = matches!(
+                canon,
+                Some(RemoteEntry {
+                    state: RemoteState::Live(_),
+                    ..
+                })
+            );
+            if live || self.store.ledger().pending_apply.contains_key(&header.id) {
                 matched
                     .entry(header.id.clone())
                     .or_insert_with(|| header.clone());
@@ -1135,6 +1163,10 @@ where
                     record,
                     ..
                 }) => {
+                    if self.policy.accept_remote_over_local(&header, rh) {
+                        // The zone holds a newer version: a queued upload of this one is over.
+                        queued_unseen.insert(header.id.clone());
+                    }
                     if let Ok(remote_item) = self.mapper.decode(record) {
                         if self
                             .policy
@@ -1224,13 +1256,17 @@ where
                     l.listed = seen;
                 })?;
             }
-            if !gone.is_empty() && !self.flush_tombstones(&canonical, generation, rep)? {
-                pending.push("tombstones pending".into());
+            if !gone.is_empty() && write_error.is_none() {
+                match self.flush_tombstones(&canonical, generation, rep) {
+                    Ok(true) => {}
+                    Ok(false) => pending.push("tombstones pending".into()),
+                    Err(e) => hold_write_error(&mut write_error, e)?,
+                }
             }
         }
 
         // ---- Uploads ----
-        // Drop queued ids whose item no longer exists locally.
+        // Drop queued ids whose item no longer exists locally or has a newer version in the zone.
         let stale: Vec<String> = queued_unseen
             .into_iter()
             .filter(|id| self.store.ledger().pending_uploads.contains(id))
@@ -1270,7 +1306,18 @@ where
         }
 
         let mut blocked_new = false;
+        // Changed items that were not sent. The change token moves on without them, so they are
+        // queued; an item that is new to the zone is found again without that.
+        let mut unsent: Vec<String> = Vec::new();
+        let changed_ids = |chunk: &[Upload<M::Item>]| -> Vec<String> {
+            let changed = chunk.iter().filter(|u| !u.is_new);
+            changed.map(|u| u.header.id.clone()).collect()
+        };
         for (ordered_new, chunk) in chunks {
+            if write_error.is_some() {
+                unsent.extend(changed_ids(&chunk));
+                continue;
+            }
             if ordered_new && blocked_new {
                 continue;
             }
@@ -1296,9 +1343,17 @@ where
             }
             // Conditional: an edit based on a stale change tag (or an insert of
             // a name that now exists) is refused, never overwritten.
-            let outcomes = self
+            let outcomes = match self
                 .backend
-                .save_records(&records, SavePolicy::IfServerUnchanged)?;
+                .save_records(&records, SavePolicy::IfServerUnchanged)
+            {
+                Ok(outcomes) => outcomes,
+                Err(e) => {
+                    hold_write_error(&mut write_error, e)?;
+                    unsent.extend(changed_ids(&chunk));
+                    continue;
+                }
+            };
             let mut saved: Vec<(String, String, i64)> = Vec::new();
             let mut chunk_failed = false;
             for o in outcomes {
@@ -1307,6 +1362,7 @@ where
                 };
                 match o.result {
                     Ok(()) => saved.push((id.clone(), o.record_name.clone(), *version)),
+                    Err(SyncError::Conflict) if write_error.is_some() => unsent.push(id.clone()),
                     Err(SyncError::Conflict) => {
                         let upload = chunk
                             .iter()
@@ -1320,12 +1376,16 @@ where
                             o.server_record,
                             generation,
                             rep,
-                        )? {
-                            Resolved::Saved => {
+                        ) {
+                            Ok(Resolved::Saved) => {
                                 saved.push((id.clone(), o.record_name.clone(), *version))
                             }
-                            Resolved::RemoteWon => {}
-                            Resolved::Failed(why) => {
+                            Ok(Resolved::RemoteWon) => {}
+                            Err(e) => {
+                                hold_write_error(&mut write_error, e)?;
+                                unsent.push(id.clone());
+                            }
+                            Ok(Resolved::Failed(why)) => {
                                 chunk_failed = true;
                                 failed_uploads += 1;
                                 self.observer.event(
@@ -1364,6 +1424,10 @@ where
                     );
                 }
             })?;
+        }
+        unsent.retain(|id| !self.store.ledger().pending_uploads.contains(id));
+        if !unsent.is_empty() {
+            self.store.mutate(|l| l.pending_uploads.extend(unsent))?;
         }
         if failed_uploads > 0 {
             pending.push(format!("{failed_uploads} upload(s) pending"));
@@ -1411,8 +1475,9 @@ where
                 });
             }
         }
-        drop(matched);
-        // Retry records whose local apply was deferred earlier.
+        // Retry records whose local apply was deferred earlier, unless the local item has overtaken
+        // them meanwhile: its edit may not have reached the zone.
+        let mut overtaken: Vec<String> = Vec::new();
         let stashed: Vec<(String, RawRecord)> = self
             .store
             .ledger()
@@ -1426,12 +1491,24 @@ where
             }
             if let Ok(item) = self.mapper.decode(&record) {
                 let h = self.mapper.header(&item);
+                if matched
+                    .get(&id)
+                    .is_some_and(|lh| !self.policy.accept_remote_over_local(lh, &h))
+                {
+                    overtaken.push(id);
+                    continue;
+                }
                 plan.push(Planned {
                     created: h.created_at_ms,
                     id: h.id,
                     source: Source::Stash(record),
                 });
             }
+        }
+        drop(matched);
+        if !overtaken.is_empty() {
+            self.store
+                .mutate(|l| l.pending_apply.retain(|id, _| !overtaken.contains(id)))?;
         }
         plan.sort_by(|a, b| (a.created, a.id.as_str()).cmp(&(b.created, b.id.as_str())));
         let mut deferred = 0usize;
@@ -1541,7 +1618,7 @@ where
                     );
                 }
             }
-            if token.is_some() {
+            if token.is_some() && !unanswered {
                 l.change_token = token;
             }
             l.has_synced = true;
@@ -1562,6 +1639,9 @@ where
         if rep.blocked_reuploads > 0 {
             self.observer
                 .event("blocked_reupload", &rep.blocked_reuploads.to_string());
+        }
+        if let Some(e) = write_error {
+            return Err(e);
         }
         Ok(if pending.is_empty() {
             None

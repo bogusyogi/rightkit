@@ -1,12 +1,14 @@
 use super::model::{
     DAILY_PACE_KEY, Extras, LimitWindow, Provider, Status, Usage, Wording, block_of,
-    claude_windows, codex_credits_text, codex_windows, daily_pace, unknown_past_reset, worded,
+    claude_windows, codex_credits_text, codex_windows, daily_pace, english_length,
+    unknown_past_reset, worded,
 };
 use super::sources::{
-    self, CLAUDE_CONFIG_MAX_BYTES, CREDENTIAL_MAX_BYTES, CodexLogin, CodexTokens, REQUEST_TIMEOUT,
+    self, CLAUDE_CONFIG_MAX_BYTES, CREDENTIAL_MAX_BYTES, CodexLogin, REQUEST_TIMEOUT,
     RESPONSE_MAX_BYTES, claude_reset_credits, home, https_get,
 };
 use crate::account_match::{Weekly, plans_differ, weekly_differs};
+use crate::desktop_app;
 use crate::desktop_usage_cache::is_account_id;
 use crate::usage_windows::{ResetCredits, capitalize, codex_resets, parse_cli_usage};
 use rightkit_launcher::json::{self, Value};
@@ -74,17 +76,8 @@ pub trait UsageHost: Wording {
     fn changed(&self);
     fn activity_changed(&self);
     fn mismatch_notice(&self, mismatch: Mismatch<'_>) -> String;
-    /// The account signed in to Claude Desktop.
-    fn desktop_account(&self) -> Option<String>;
-    fn desktop_reading(
-        &self,
-        account: &str,
-        now: u64,
-        not_before: u64,
-    ) -> Result<DesktopReading, &'static str>;
-    fn read_bounded(&self, path: &Path, max: u64) -> Option<Vec<u8>>;
-    fn object_member<'a>(&self, text: &'a [u8], key: &str) -> Option<&'a [u8]>;
-    fn codex_tokens(&self) -> Result<CodexTokens, Status>;
+    /// Claude Desktop's config file was read, `bytes` long.
+    fn desktop_bytes_read(&self, bytes: u64);
     fn other_account_ids(&self, live: Option<&str>) -> Vec<String>;
     fn account_name_and_tag(&self, id: &str) -> Option<(String, String)>;
     fn account_label(&self, id: &str) -> String;
@@ -460,9 +453,27 @@ impl UsageEngine {
         }
     }
 
+    fn desktop_account(&self) -> Option<String> {
+        desktop_app::signed_in_account(&|bytes| self.host.desktop_bytes_read(bytes))
+    }
+
+    fn desktop_reading(
+        &self,
+        account: &str,
+        now: u64,
+        not_before: u64,
+    ) -> Result<DesktopReading, &'static str> {
+        desktop_app::cached_usage(
+            self.host,
+            &desktop_app::organizations(account),
+            now,
+            not_before,
+        )
+    }
+
     fn oauth_account(&self, path: &Path) -> Option<Value> {
-        let bytes = self.host.read_bounded(path, CLAUDE_CONFIG_MAX_BYTES)?;
-        let account = self.host.object_member(&bytes, "oauthAccount")?;
+        let bytes = desktop_app::read_bounded(path, CLAUDE_CONFIG_MAX_BYTES)?;
+        let account = desktop_app::object_member(&bytes, "oauthAccount")?;
         json::parse(account, CREDENTIAL_MAX_BYTES)
     }
 
@@ -680,7 +691,7 @@ impl UsageEngine {
 
     fn pause(&self) -> Pause {
         let started = now_secs();
-        let mut seen = self.host.desktop_account();
+        let mut seen = self.desktop_account();
         loop {
             if !self.wait(WATCH_SECONDS) {
                 return Pause::Stopped;
@@ -688,7 +699,7 @@ impl UsageEngine {
             if self.refresh_all.swap(false, Ordering::Relaxed) {
                 return Pause::Refresh;
             }
-            let account = self.host.desktop_account();
+            let account = self.desktop_account();
             if account != seen {
                 return Pause::Claude;
             }
@@ -937,7 +948,7 @@ impl UsageEngine {
 
     fn load_last_codex(&self, now: u64) -> Option<Usage> {
         let path = self.data_path(self.config.last_codex_file)?;
-        let bytes = self.host.read_bounded(&path, SAVED_MAX_BYTES as u64)?;
+        let bytes = desktop_app::read_bounded(&path, SAVED_MAX_BYTES as u64)?;
         let root = json::parse(&bytes, SAVED_MAX_BYTES)?;
         let updated = root.get("updated").and_then(Value::as_f64)? as u64;
         let windows: Vec<LimitWindow> = root
@@ -955,7 +966,7 @@ impl UsageEngine {
                 let label = w.get("label")?.as_str()?.to_string();
                 let length = match w.get("lengthSeconds").and_then(Value::as_f64) {
                     Some(seconds) => Some(seconds as u64),
-                    None => self.host.label_length(&label),
+                    None => english_length(&label),
                 };
                 Some(LimitWindow {
                     unknown: false,
@@ -982,7 +993,7 @@ impl UsageEngine {
 
     fn saved_readings(&self, now: u64) -> (Option<(String, Usage)>, Option<Usage>) {
         let cli = self.claude_cli_account();
-        let desktop_account = self.host.desktop_account();
+        let desktop_account = self.desktop_account();
         let tracked = desktop_account.or_else(|| cli.id.clone());
         let claude = tracked
             .as_deref()
@@ -1254,7 +1265,7 @@ impl UsageEngine {
     ) -> Option<Outcome> {
         self.set_claude_source("none");
         self.set_claude_notice(None);
-        let desktop_account = self.host.desktop_account();
+        let desktop_account = self.desktop_account();
         let tracked = desktop_account
             .clone()
             .or_else(|| cli.id.clone())
@@ -1341,7 +1352,7 @@ impl UsageEngine {
         }
         if let Outcome::Fresh { windows, plan, .. } = &outcome
             && let Some(id) = desktop_account.as_deref().or(cli.named.as_deref())
-            && let Ok(reading) = self.host.desktop_reading(id, now, tracker.account_since)
+            && let Ok(reading) = self.desktop_reading(id, now, tracker.account_since)
             && weekly_differs(weeklies(windows), weeklies(&reading.windows), now) == Some(true)
         {
             let login = plan
@@ -1402,7 +1413,7 @@ impl UsageEngine {
 
     fn desktop_only(&self, id: &str, now: u64, tracker: &mut Tracker) -> Outcome {
         let account = self.host.account_label(id);
-        match self.host.desktop_reading(id, now, tracker.account_since) {
+        match self.desktop_reading(id, now, tracker.account_since) {
             Ok(reading) if reading.aged => {
                 tracker.note = "";
                 Outcome::Aged {
@@ -1513,17 +1524,14 @@ impl UsageEngine {
     }
 
     fn poll_codex(&self, now: u64) -> Outcome {
-        let login = match self
-            .host
-            .codex_tokens()
-            .and_then(|tokens| sources::codex_login(tokens, now))
-        {
-            Ok(login) => login,
-            Err(status) => {
-                *lock(&self.codex_email) = None;
-                return Outcome::Failed(status);
-            }
-        };
+        let login =
+            match sources::codex_tokens().and_then(|tokens| sources::codex_login(tokens, now)) {
+                Ok(login) => login,
+                Err(status) => {
+                    *lock(&self.codex_email) = None;
+                    return Outcome::Failed(status);
+                }
+            };
         *lock(&self.codex_email) = login.email.clone();
         let bearer = format!("Bearer {}", login.token);
         let response = https_get(
