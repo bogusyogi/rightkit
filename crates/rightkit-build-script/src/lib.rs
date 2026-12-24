@@ -111,6 +111,19 @@ pub fn windows_bin_link_lines() -> Vec<String> {
     ]
 }
 
+/// Windows, DLL planting: the loader resolves `bin`'s own imports from System32 only, never from
+/// the folder the binary sits in.
+pub fn windows_system32_imports_line(bin: &str) -> String {
+    format!("cargo:rustc-link-arg-bin={bin}=/DEPENDENTLOADFLAG:0x800")
+}
+
+/// Print [`windows_system32_imports_line`] for `bin` when the build host is Windows with MSVC.
+pub fn link_system32_imports(bin: &str) {
+    if cfg!(all(windows, target_env = "msvc")) {
+        println!("{}", windows_system32_imports_line(bin));
+    }
+}
+
 /// Print the link arguments of the app binary for the target: Common Controls on Windows.
 pub fn link_app() {
     if env::target_os().as_deref() == Some("windows") {
@@ -162,6 +175,14 @@ mod tests {
             [macos_swift_rpath_line()]
         );
         assert!(secondary_bin_lines(Some("linux")).is_empty());
+    }
+
+    #[test]
+    fn the_named_binary_loads_its_imports_from_system32() {
+        assert_eq!(
+            windows_system32_imports_line("app"),
+            "cargo:rustc-link-arg-bin=app=/DEPENDENTLOADFLAG:0x800"
+        );
     }
 
     #[test]
