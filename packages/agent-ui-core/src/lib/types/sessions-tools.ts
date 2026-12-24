@@ -88,6 +88,8 @@ export interface SessionRow {
   parentSessionId?: string;
   forkedFromSessionId?: string | null;
   safeMode?: boolean;
+  /** The live mode, or the one a stored session resumes in. */
+  permissionMode?: "plan" | "ask" | "accept-edits" | "auto-safe" | "bypass" | null;
   tags?: string[];
   allowedTools?: string[];
   disallowedTools?: string[];

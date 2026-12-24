@@ -129,6 +129,25 @@ final class DictationLifecycleFlowTests: XCTestCase {
         XCTAssertEqual(host.log, ["insights", "success", "review"])
     }
 
+    func testHistoryLoadedBeforeTheBaselineDoesNotCountTowardAReview() async {
+        let host = Host()
+        host.holdModelSetup = true
+        let flow = DictationLifecycleFlow<String>()
+        let task = Task { @MainActor in
+            await flow.foregroundTask(isActive: true, reducedResources: true, steps: host.steps)
+        }
+        while host.heldModelSetup == nil { await Task.yield() }
+        host.ids = ["a", "b"]
+        flow.transcriptsChanged(host.ids, reducedResources: true, steps: host.steps)
+        XCTAssertFalse(host.log.contains("success"))
+
+        host.heldModelSetup?.resume()
+        await task.value
+        flow.transcriptsChanged(["a", "b", "c"], reducedResources: true, steps: host.steps)
+
+        XCTAssertEqual(host.log.filter { $0 == "success" }.count, 1)
+    }
+
     func testOnboardingAndModelRequirement() async {
         let host = Host()
         let flow = DictationLifecycleFlow<String>()

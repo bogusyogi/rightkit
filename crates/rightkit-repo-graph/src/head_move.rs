@@ -108,7 +108,7 @@ pub fn changed_paths_after_head_move(
     }
     let plain = plain_path(root);
     let output = run_git(
-        Some(&plain),
+        &plain,
         [
             "diff",
             "--name-status",

@@ -370,10 +370,13 @@ pub fn write_only_profile_with(
     }
     p.push_str("    (regex #\"^/dev/tty\")\n");
     for path in write_paths {
-        p.push_str(&format!(
-            "    (subpath {})\n",
-            quote(&resolve_for_profile(path))
-        ));
+        // A held name is taken as it is: a link put there since it was checked is not followed.
+        let resolved = if crate::git_write::is_held(path) {
+            path.clone()
+        } else {
+            resolve_for_profile(path)
+        };
+        p.push_str(&format!("    (subpath {})\n", quote(&resolved)));
     }
     p.push_str(")\n");
     if network == NetworkPolicy::Deny {

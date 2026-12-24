@@ -1,0 +1,8 @@
+# rightkit-mpv
+
+mpv as a supervised helper process, driven over a private per-launch JSON IPC channel with a typed command set.
+The host supplies the verified mpv binary (`find_mpv`), the window title and any extra flags, and receives one
+`PlayerState` per visible change. Sources are limited to `https`, `http://127.0.0.1:<port>` and existing local files.
+
+On Windows, `surface::{create_child, place, destroy}` makes and manages the child window passed to mpv as `--wid`.
+They act only on windows `create_child` made, on the thread that owns them.

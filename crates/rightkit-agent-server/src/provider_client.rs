@@ -4413,27 +4413,19 @@ impl LlmClient for ProviderLlmClient {
         if !crate::host_options::message_origin_on_replies() {
             return None;
         }
-        let host = |url: &str| {
-            url.split("://")
-                .nth(1)
-                .unwrap_or(url)
-                .split('/')
-                .next()
-                .unwrap_or_default()
-                .to_string()
-        };
+        use rightkit_llm::agent_providers::history_transform::origin_provider;
         match &self.inner {
             ProviderClientInner::Dynamic { route, .. } => {
                 let route = lock_recover(route, "route");
                 Some(rightkit_agent_engine_protocol::MessageOrigin {
-                    provider: host(&route.base_url),
+                    provider: origin_provider(&route.base_url),
                     model: route.model_id.clone(),
                 })
             }
             ProviderClientInner::Direct { route, .. } => {
                 let route = lock_recover(route, "session.inference_route");
                 Some(rightkit_agent_engine_protocol::MessageOrigin {
-                    provider: host(&route.endpoint),
+                    provider: origin_provider(&route.endpoint),
                     model: route.selection.model_id.clone(),
                 })
             }

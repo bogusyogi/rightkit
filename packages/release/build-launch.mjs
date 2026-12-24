@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveExecutor } from "./gate-executor.mjs";
@@ -195,6 +195,14 @@ export function buildLaunch(command, args = [], host = {}) {
   return refuse(`${program} ${args.join(" ")}: no broker adapter runs this command yet, and on a broker-managed host a build or test command never runs around the broker (rightkit#1241)`);
 }
 
+// A host without a broker: the runner names where xcodebuild writes, inside its own state folder, so the result can say where.
+const DIRECT_XCODE_FLAGS = Object.freeze({ "derived-data": "-derivedDataPath", archive: "-archivePath", export: "-exportPath", "result-bundle": "-resultBundlePath" });
+function directXcodeOutputs(args, state) {
+  // xcodebuild refuses -derivedDataPath without a scheme, so other calls run as sent. A path the caller named stays the caller's.
+  if (!args.includes("-scheme") && !args.includes("-exportArchive")) return [];
+  return nativeManagedOutputs("xcodebuild", args, { state, jobId: "direct" }).outputs.filter(({ role }) => !args.includes(DIRECT_XCODE_FLAGS[role]));
+}
+
 export function createNativeRunner({ cwd = process.cwd(), env = process.env, platform = process.platform, exists = existsSync, which, readFile, signerRoot } = {}) {
   const hostOf = (options) => ({
     env: options.env ?? env, platform, exists, cwd: options.cwd ?? cwd,
@@ -213,6 +221,18 @@ export function createNativeRunner({ cwd = process.cwd(), env = process.env, pla
     const tool = nativeToolOf(command);
     let launch;
     try { launch = plan(command, args, options); } catch (error) { if (error?.code === BUILD_LAUNCH_REFUSED) return refused(error, tool); throw error; }
+    let directOutputs = null;
+    if (!launch.native) {
+      // One folder for every step of this runner: an export reads the archive the step before it wrote.
+      const state = nativeStateDir(path.resolve(cwd, ".right-release", "native"), tool, "");
+      const owned = tool === "xcodebuild" ? directXcodeOutputs(launch.args, state) : [];
+      // What an earlier run left must not pass for this one's. An export's archive is its input and stays.
+      const fresh = launch.args.includes("-exportArchive") ? ["export"] : ["archive", "result-bundle"];
+      for (const { role, path: file } of owned) if (fresh.includes(role)) rmSync(file, { recursive: true, force: true });
+      const directArgs = [...launch.args, ...owned.flatMap(({ role, path: file }) => [DIRECT_XCODE_FLAGS[role], file])];
+      launch = { ...launch, args: directArgs, native: { tool, adapter: null, args: directArgs, relativeCwd: null, carried: false } };
+      if (owned.length) directOutputs = { ok: true, source: "direct", state, outputs: owned, byRole: Object.fromEntries(owned.map(({ role, path: file }) => [role, file])) };
+    }
     const { native } = launch;
     const runEnv = { ...(options.env ?? env), ...(launch.env ?? {}) };
     const stepCwd = options.cwd ?? cwd;
@@ -226,7 +246,7 @@ export function createNativeRunner({ cwd = process.cwd(), env = process.env, pla
     }
     const outputDir = typeof result.outputDir === "string" ? result.outputDir : null;
     const requestId = typeof result.requestId === "string" ? result.requestId : null;
-    let outputs = null;
+    let outputs = result.status === 0 ? directOutputs : null;
     if (outputDir !== null && result.status === 0) {
       const mapped = { tool: native.tool, args: native.args, outputDir, relativeCwd: native.relativeCwd ?? "", jobId: requestId ?? undefined };
       const managed = result.executable?.managedOutputs;

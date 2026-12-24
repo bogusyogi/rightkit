@@ -85,7 +85,10 @@ type OwnerLaunch struct {
 	RemoveEnv []string
 	// OwnSessionVariable, when set, starts a Linux app under SharedXSession(OwnSessionVariable).
 	OwnSessionVariable string
-	// DieWithRunner kills a Linux app when the runner dies.
+	// DieWithRunner kills the app when the runner dies, on Linux and Windows. On Windows the app
+	// and everything it starts share one job, which also ends when the app is stopped. macOS
+	// ignores it: `open` starts the app, so it is not the runner's child and outlives a crashed
+	// runner.
 	DieWithRunner bool
 	// QuitGrace is how long a macOS app started through `open` may take to quit on SIGTERM
 	// before its tree is ended (0 = none).
@@ -520,18 +523,25 @@ type child struct {
 	done chan struct{}
 	// quitGrace is OwnerLaunch.QuitGrace.
 	quitGrace time.Duration
+	// release closes the Windows job of a DieWithRunner app; nil otherwise.
+	release func()
 }
 
 func startChild(cmd *exec.Cmd) (*child, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
+	return watchChild(cmd), nil
+}
+
+// watchChild reaps a started command.
+func watchChild(cmd *exec.Cmd) *child {
 	c := &child{cmd: cmd, pid: uint32(cmd.Process.Pid), done: make(chan struct{})}
 	go func() {
 		_ = cmd.Wait()
 		close(c.done)
 	}()
-	return c, nil
+	return c
 }
 
 // App is a running app driven through its owner door (RunningApp). The door's methods (Click,

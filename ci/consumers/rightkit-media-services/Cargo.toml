@@ -1,0 +1,10 @@
+[package]
+name = "rightkit-media-services-registry-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+rightkit-media-services = { version = "=0.1.0" }

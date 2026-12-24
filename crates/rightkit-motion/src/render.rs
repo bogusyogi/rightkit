@@ -314,8 +314,9 @@ fn capture_frame(
 /// file is removed.
 ///
 /// Error precedence matches GenRight: an encoder that refused to start
-/// ([`RenderError::EncoderInit`], from ffmpeg's own output) wins over the capture error its broken
-/// pipe causes; then a capture error; then other ffmpeg failures. Use [`render_with_fallback`] to
+/// ([`RenderError::EncoderInit`], from ffmpeg's own output) wins over the pipe error it causes.
+/// A frame that could not be captured or decoded wins over that: ffmpeg given no frames also says
+/// it could not open the encoder. Then other ffmpeg failures. Use [`render_with_fallback`] to
 /// apply the MPEG-4 rule.
 pub fn render(
     ffmpeg: &dyn FfmpegBinary,
@@ -410,10 +411,16 @@ pub fn render_with_overrides(
         },
     );
 
+    let frame_failed = matches!(
+        failure,
+        Some(RenderError::Capture(_) | RenderError::CaptureSize { .. } | RenderError::Decode(_))
+    );
     let result = match run {
         Err(RunError::Cancelled) => Err(RenderError::Cancelled),
         Err(RunError::Failed { stderr_tail, .. })
-            if job.encoder.kind != EncoderKind::Mpeg4 && is_init_failure(&stderr_tail) =>
+            if !frame_failed
+                && job.encoder.kind != EncoderKind::Mpeg4
+                && is_init_failure(&stderr_tail) =>
         {
             Err(RenderError::EncoderInit {
                 encoder: job.encoder.clone(),
@@ -936,6 +943,37 @@ mod tests {
             )
             .unwrap_err();
             assert_eq!(e.code(), "encoder_init_failed", "{e}");
+        }
+
+        #[test]
+        fn a_first_frame_that_fails_is_not_reported_as_a_missing_encoder() {
+            let dir = tempfile::tempdir().unwrap();
+            // What ffmpeg prints when its input ends before any frame.
+            let ffmpeg = fake(
+                dir.path(),
+                r#"cat > /dev/null; echo "Could not open encoder before EOF" >&2; exit 1"#,
+            );
+            let mut j = job(dir.path(), Encoder::mpeg4_fallback());
+            j.encoder = crate::encoder::pick_encoder(
+                &rightkit_ffmpeg::EncoderInventory::parse(" V....D h264_videotoolbox x\n"),
+                "macos",
+                false,
+                &mut |_| true,
+            )
+            .unwrap();
+            let mut source = Solid::new(16, 16);
+            source.fail_capture_at = Some(1);
+            let e = render_with_fallback(
+                &ffmpeg,
+                &mut source,
+                &j,
+                true,
+                &CancellationToken::new(),
+                &mut noop(),
+            )
+            .unwrap_err();
+            assert_eq!(e.code(), "capture_failed", "{e}");
+            assert_eq!(source.seeks.len(), 1, "no MPEG-4 retry");
         }
 
         #[test]
