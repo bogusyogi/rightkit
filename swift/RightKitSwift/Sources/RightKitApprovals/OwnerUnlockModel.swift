@@ -92,12 +92,28 @@ public final class OwnerUnlockModel: ObservableObject {
     public var offersSystem: Bool { keyAvailable && !pinOnly }
     public var offersPin: Bool { pinSet == true && !helloOnly }
     /// The PIN field is up: asked for, and either allowed or wanted once to enrol the key.
-    public var showsPinField: Bool { showPin && (!helloOnly || enrollNeeded) }
+    public var showsPinField: Bool {
+        Self.showsPinField(showPin: showPin, helloOnly: helloOnly, enrollNeeded: enrollNeeded)
+    }
     /// Whether to offer opening the PIN field.
-    public var offersPinEntry: Bool { offersPin && !showPin }
-    public var offersPinReset: Bool { osAvailable && !resetting && !helloOnly }
+    public var offersPinEntry: Bool { Self.offersPinEntry(offersPin: offersPin, showPin: showPin) }
+    public var offersPinReset: Bool {
+        Self.offersPinReset(osAvailable: osAvailable, resetting: resetting, helloOnly: helloOnly)
+    }
     public var hint: OwnerUnlockHint? {
         OwnerUnlockHint.of(helloOnly: helloOnly, keyAvailable: keyAvailable, pinSet: pinSet, policy: ownerCheck)
+    }
+
+    nonisolated static func showsPinField(showPin: Bool, helloOnly: Bool, enrollNeeded: Bool) -> Bool {
+        showPin && (!helloOnly || enrollNeeded)
+    }
+
+    nonisolated static func offersPinEntry(offersPin: Bool, showPin: Bool) -> Bool {
+        offersPin && !showPin
+    }
+
+    nonisolated static func offersPinReset(osAvailable: Bool, resetting: Bool, helloOnly: Bool) -> Bool {
+        osAvailable && !resetting && !helloOnly
     }
 
     private let host: Host

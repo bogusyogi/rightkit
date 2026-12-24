@@ -5,9 +5,13 @@ import RightKitLauncher
 extension ClipHistoryEngine {
     /// Pastes `text` into `app` as the host's own write, so it is not captured as a new item.
     public func paste(text: String, into app: NSRunningApplication?) {
+        paste(text: text) { RightKitLauncherActions.sendPaste(into: app) }
+    }
+
+    func paste(text: String, send: () -> Void) {
         RightKitLauncherActions.copy(text)
         noteOwnWrite()
-        RightKitLauncherActions.sendPaste(into: app)
+        send()
     }
 }
 
