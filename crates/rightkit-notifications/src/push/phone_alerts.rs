@@ -109,6 +109,17 @@ impl PhoneAlerts {
         })
     }
 
+    /// Registers the token a phone reported and returns the reply ([`super::registration_reply`]).
+    pub fn register_reply(
+        &self,
+        device_id: &str,
+        params: &Value,
+    ) -> Result<Value, super::RegisterRefusal> {
+        super::registration_reply(params, self.host.bundle_id, |token, environment| {
+            self.register(device_id, token, environment)
+        })
+    }
+
     pub fn register(
         &self,
         device_id: &str,

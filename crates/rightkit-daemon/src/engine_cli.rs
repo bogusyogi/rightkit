@@ -7,6 +7,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use rightkit_app_cli::engine::Failure;
 use serde_json::{json, Value};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System, UpdateKind};
 
@@ -41,6 +42,18 @@ pub enum ShutdownReply {
     NoAnswer,
     Refused(String),
     Unreachable,
+}
+
+/// What a call of the engine's `shutdown` method says.
+impl<T> From<Result<T, Failure>> for ShutdownReply {
+    fn from(answer: Result<T, Failure>) -> Self {
+        match answer {
+            Ok(_) => ShutdownReply::Accepted,
+            Err(Failure::Unknown(_)) => ShutdownReply::NoAnswer,
+            Err(Failure::Refused { code, .. }) => ShutdownReply::Refused(code),
+            Err(Failure::Unreachable(_)) => ShutdownReply::Unreachable,
+        }
+    }
 }
 
 /// The supervisor's JSON-lines log, read for its own stop and ready times.
@@ -965,5 +978,34 @@ mod tests {
             parents: Vec::new(),
         };
         assert_eq!(pick_engine(&lone, Some(7)).unwrap().pid, 3);
+    }
+}
+
+#[cfg(test)]
+mod shutdown_reply_tests {
+    use super::*;
+
+    fn said(answer: Result<(), Failure>) -> String {
+        match ShutdownReply::from(answer) {
+            ShutdownReply::Accepted => "accepted".to_string(),
+            ShutdownReply::NoAnswer => "no answer".to_string(),
+            ShutdownReply::Refused(code) => format!("refused {code}"),
+            ShutdownReply::Unreachable => "unreachable".to_string(),
+        }
+    }
+
+    #[test]
+    fn each_call_outcome_is_its_shutdown_reply() {
+        assert_eq!(said(Ok(())), "accepted");
+        assert_eq!(said(Err(Failure::Unknown(String::new()))), "no answer");
+        assert_eq!(
+            said(Err(Failure::Unreachable(String::new()))),
+            "unreachable"
+        );
+        let refused = Failure::Refused {
+            code: "busy".to_string(),
+            message: String::new(),
+        };
+        assert_eq!(said(Err(refused)), "refused busy");
     }
 }

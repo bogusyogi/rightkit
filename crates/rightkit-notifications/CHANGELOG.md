@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.4
+- Additive, moved from a host, not compiled: `push::{registration_reply, RegisterRefusal}` and `PhoneAlerts::register_reply`.
 
 - Additive, moved from a host: `background::send` (Windows), a notification raised from its own thread with COM initialised. Not compiled or run.
 - Additive, from a host, written, not compiled: `push::PhoneAlerts` with `PhoneAlertsHost`, `AlertTitles`, `OwedPhoneAlert`, `ReplyMark`, `ChatWatch`, `PASS_EVERY`. Requires `rightkit-wait`.

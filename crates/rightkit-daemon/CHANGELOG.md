@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.12
+- Additive, moved from a host, not compiled: `supervision::{resident_args, USAGE_EXIT}` and, with `engine-cli`, `From<Result<T, rightkit_app_cli::engine::Failure>>` for `engine_cli::ShutdownReply`.
 - Additive, moved from a host, not compiled: `resident_run::ResidentSignals::health`, the doctor's ready and reason while a request stalls; the host words the reason.
 - Additive, moved from a host: `host_link::Failure::message`, a refusal's words without its code. Not compiled.
 - Additive, moved from an app, not compiled: `CallWaits`, `CallDeadline` and `EngineHost::call_by`, the standard, longer, bounded and quick deadlines of an engine call.
