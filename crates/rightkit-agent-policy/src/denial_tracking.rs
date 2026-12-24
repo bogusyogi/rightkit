@@ -227,13 +227,23 @@ impl Rule {
         {
             return false;
         }
-        // The text itself is compared whole, as it stands.
-        let written = [value.to_string(), value.replace('\\', "/")];
-        let pattern = self.folded_pattern(arg_pattern);
-        written
-            .iter()
-            .any(|text| self.wildcard_names(&pattern, &self.folded(text)))
-            || self.matches_file(arg_pattern, &names.named)
+        // The text itself is compared whole, as it stands and without `.` and `..`, also with the
+        // rule as it was written: a `./` in it names that text.
+        let written = [
+            value.to_string(),
+            value.replace('\\', "/"),
+            crate::deny_globs::collapse_dots(value),
+        ];
+        let patterns = [
+            self.folded_pattern(arg_pattern),
+            self.folded(&arg_pattern.replace('\\', "/")),
+        ];
+        written.iter().any(|text| {
+            let text = self.folded(text);
+            patterns
+                .iter()
+                .any(|pattern| self.wildcard_names(pattern, &text))
+        }) || self.matches_file(arg_pattern, &names.named)
     }
 
     /// Whether the rule's argument names one of the spellings of a file. An allow is taken as it

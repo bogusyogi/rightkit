@@ -139,7 +139,16 @@ impl SessionEngine {
                     );
                 }
             }
+            // No request above carried the `path` of a tool nothing is stated about, so the
+            // test-file protection for it is asked here.
+            let own_test = !arguments.stated
+                && *path == own_path
+                && self
+                    .test_file_verdict(call, path.as_deref(), verdict.clone())
+                    .policy_source
+                    == "test-file:protected";
             let stricter = is_hard_denial(&verdict)
+                || own_test
                 || verdict.policy_source == NOT_STATED
                 || (by_abac && verdict.decision != PermissionDecision::Allow);
             if stricter && base.as_ref().is_none_or(|base| outranks(&verdict, base)) {

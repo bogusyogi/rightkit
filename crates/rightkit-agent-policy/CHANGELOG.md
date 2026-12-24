@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.2.6
+- **Security:** a Deny or Ask such as `**/app/private/**` or `./private/*` passed when the path held `.`, `//` or `..`; the collapsed path and the rule as written are compared too. Not compiled.
+- **Security:** on Windows a catch-all Deny was skipped for `src\a` because an earlier Allow for `src/` shielded it; only a rule that names the raw text shields now. Not compiled.
+- **Security:** `evaluate_with_evidence` let an Allow that matched only another spelling of a path beat an Ask for the text as written; it asks now. Not compiled.
 - **Security:** through a linked folder, an earlier Allow for the file that opens hid a later Deny or Ask for what the call wrote, so it ran without a question. That Deny or Ask now holds, also an ABAC Deny of everything; an ABAC Allow written another way than the call (`./`, absolute) does not lift it. Not compiled.
 - **Security:** an ABAC Deny with a "not equal" exception was missed for a call through a link, such as `src/l` under a Deny on `src/`. It now holds. Not compiled.
 - An ABAC Deny or Ask on `src/` caught a link inside an earlier rule's `src/public/`. The earlier rule now comes first, as for other files. Not compiled.

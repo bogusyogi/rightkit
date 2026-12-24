@@ -513,8 +513,9 @@ fn link_place(path: &std::path::Path) -> Option<String> {
 /// workspace is not looked up.
 ///
 /// Also the other files the call may act on, each judged like a path of its own, so a Deny on any
-/// holds and an Allow must cover all: a link itself, which a write replaces, and, off Windows, the
-/// file a `..` after a link leads to when the tool hands the text to the disk.
+/// holds and an Allow must cover all: the path through a link, a link itself, which a write
+/// replaces, and, off Windows, the file a `..` after a link leads to when the tool hands the text
+/// to the disk.
 fn path_names(root: &std::path::Path, path: &str) -> (PathNames, Vec<PathNames>) {
     let configured = collapsed(&disk_text(&root.to_string_lossy()));
     let mut roots = vec![configured.clone()];
@@ -566,8 +567,15 @@ fn path_names(root: &std::path::Path, path: &str) -> (PathNames, Vec<PathNames>)
         Some(target) => spellings(target, None),
         None => spellings(&full, Some(&text)),
     };
+    // Off Windows the disk takes `..` after a link from where the link leads, so text that starts
+    // inside can end inside although it reads as leaving.
+    let starts_inside = !cfg!(windows) && {
+        let parts = text.split('/').filter(|part| !matches!(*part, "" | "."));
+        let tidy = format!("/{}", parts.collect::<Vec<_>>().join("/"));
+        is_absolute(&text) && inside(&tidy, &roots).is_some()
+    };
     let mut others = Vec::new();
-    if !is_absolute(&text) || inside(&full, &roots).is_some() {
+    if !is_absolute(&text) || inside(&full, &roots).is_some() || starts_inside {
         let mut written = vec![std::path::PathBuf::from(&full)];
         // Windows takes `..` from the text, as `full` does.
         if !cfg!(windows) && text.split('/').any(|part| part == "..") {
@@ -589,6 +597,10 @@ fn path_names(root: &std::path::Path, path: &str) -> (PathNames, Vec<PathNames>)
                 .filter_map(|path| link_place(path))
                 .filter(|place| inside(place, &roots).is_some()),
         );
+        // Where a link leads elsewhere, rules also name the path through it.
+        if link_target.is_some() && !others.contains(&full) {
+            others.push(full.clone());
+        }
         others.dedup();
     }
     let others = others

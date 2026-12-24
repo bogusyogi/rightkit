@@ -293,7 +293,8 @@ impl PolicyRule {
     fn holds_as_written(&self, req: &PolicyRequest, written: &str, names: &PathNames) -> bool {
         self.effect != PermissionDecision::Allow
             && !names.named.is_empty()
-            && (self.holds_as_typed(req, written)
+            && (self.holds_as_text(req)
+                || self.holds_as_typed(req, written)
                 || (!self.holds(req, written, &names.opened)
                     && self.holds(req, written, &names.named)))
     }
@@ -402,6 +403,8 @@ impl PolicyDecisionPoint {
     fn shielded(&self, at: usize, req: &PolicyRequest, written: &str, names: &PathNames) -> bool {
         let rule = &self.rules[at];
         let typed = rule.holds_as_typed(req, written);
+        // On Windows a `\` in the raw text is not the `/` of an earlier rule.
+        let raw = rule.holds_as_text(req);
         rule.holds(req, written, &names.named)
             && self.rules[..at].iter().any(|earlier| {
                 let first = earlier.effect == PermissionDecision::Allow
@@ -410,6 +413,7 @@ impl PolicyDecisionPoint {
                 first
                     && earlier.holds(req, written, &names.named)
                     && (!typed || earlier.holds_as_typed(req, written))
+                    && (!raw || earlier.holds_as_text(req))
             })
     }
 
@@ -463,12 +467,25 @@ impl PolicyDecisionPoint {
             .iter()
             .map(|rule| rule.id.clone())
             .collect::<Vec<_>>();
+        // An allow that only another spelling of the file matches does not cover an ask for the
+        // text.
+        let allow_covers = allowed.iter().any(|rule| rule.holds_as_text(req))
+            || !matched
+                .iter()
+                .any(|rule| rule.effect == PermissionDecision::Ask && rule.holds_as_text(req));
         let selected = if !terminal_denied.is_empty() {
             terminal_denied.first().copied()
-        } else if let Some(rule) = allowed.first().copied() {
-            Some(rule)
         } else {
-            eligible.first().copied()
+            allowed
+                .first()
+                .copied()
+                .filter(|_| allow_covers)
+                .or_else(|| {
+                    eligible
+                        .iter()
+                        .copied()
+                        .find(|rule| rule.effect != PermissionDecision::Allow)
+                })
         };
         let decision = match selected {
             Some(rule) if rule.effect == PermissionDecision::Deny => PermissionDecision::Deny,
@@ -909,6 +926,27 @@ mod gated_tests {
         }
         assert!(allow("path", CondOp::StartsWith, "./src/").matches(&read("./src/a.rs")));
         assert!(allow("path", CondOp::Eq, ".").matches(&read(".")));
+    }
+
+    #[test]
+    fn evidence_keeps_an_ask_for_the_text_that_no_allow_names() {
+        let mut pdp = PolicyDecisionPoint::new();
+        for (id, effect, op, value) in [
+            ("a", PermissionDecision::Allow, CondOp::StartsWith, "src/"),
+            ("q", PermissionDecision::Ask, CondOp::Contains, "./"),
+        ] {
+            pdp.add_rule(
+                PolicyRule::new(id, effect, "read_file")
+                    .with_condition(Condition::new("path", op, value)),
+            );
+        }
+        let decide = |path: &str| {
+            let request = PolicyRequest::new("read_file").with_attribute("path", path);
+            pdp.evaluate_with_evidence(&request).decision
+        };
+        assert_eq!(decide("./src/a"), PermissionDecision::Ask);
+        // An allow that names the text still comes before the ask.
+        assert_eq!(decide("src/./a"), PermissionDecision::Allow);
     }
 
     #[cfg(not(windows))]

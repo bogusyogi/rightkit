@@ -810,7 +810,41 @@ fn path_rules_are_judged_on_the_file_the_disk_opens() {
         // Folders above the workspace are no part of a relative rule, unless the call wrote them.
         Case(&[(D, "has", "/private/")], "src/a", Q, D),
         Case(&[(D, "user", "write_file(**/private/**)")], "src/a", Q, D),
+        // The path without `.`, `..` and doubled slashes is also compared from the top.
+        Case(
+            &[(D, "user", "write_file(**/ws/kept/**)")],
+            "{ws}/./kept/key",
+            D,
+            D,
+        ),
+        Case(
+            &[(D, "user", "write_file(**/ws/kept/**)")],
+            "{ws}//kept/key",
+            D,
+            D,
+        ),
+        Case(
+            &[(D, "user", "write_file(**/ws/kept/**)")],
+            "{ws}/src/../kept/key",
+            D,
+            D,
+        ),
+        // A `./` in a deny names the text that starts with it.
+        Case(
+            &[(D, "user", "write_file(./kept/*)")],
+            "./kept/../lib/x",
+            D,
+            Q,
+        ),
     ];
+    #[cfg(windows)]
+    let cases = {
+        let mut cases = cases;
+        // `src\a` is not the text an earlier rule for `src/` names.
+        let rules: Rules = &[(A, "starts", "src/"), (D, "all", "")];
+        cases.push(Case(rules, "src\\a", D, D));
+        cases
+    };
     #[cfg(unix)]
     let cases = {
         use std::os::unix::fs::symlink;
@@ -823,7 +857,32 @@ fn path_rules_are_judged_on_the_file_the_disk_opens() {
         symlink("../lib", root.join("src/d")).expect("link to another folder");
         symlink("../kept/sub", root.join("src/up")).expect("link to a folder below");
         symlink("../../lib/x", root.join("src/public/l")).expect("link out of the exception");
+        symlink("kept/sub", root.join("up")).expect("link to a folder at the top");
         cases.extend([
+            // Through a link inside the workspace, the path as written is judged too.
+            Case(
+                &[(A, "starts", "lib/"), (Q, "user", "write_file(src/*)")],
+                "src/d/x",
+                Q,
+                Q,
+            ),
+            Case(&[(A, "user", "write_file(lib/*)")], "src/d/x", Q, Q),
+            Case(
+                &[
+                    (A, "user", "write_file(lib/*)"),
+                    (A, "user", "write_file(src/*)"),
+                ],
+                "src/d/x",
+                A,
+                A,
+            ),
+            // The text reads as leaving the workspace; the disk stays inside.
+            Case(
+                &[(D, "user", "write_file(kept/*)")],
+                "up/../../kept/key",
+                D,
+                D,
+            ),
             // A later rule for what the call wrote holds, though an earlier allow names the file.
             Case(&[(A, "starts", "lib/"), (D, "has", "x")], "src/d/x", D, D),
             Case(&[(A, "starts", "lib/"), (D, "all", "")], "src/d/x", D, D),
@@ -1019,6 +1078,58 @@ fn path_rules_are_judged_on_the_file_the_disk_opens() {
         }
     }
     std::fs::remove_dir_all(&base).expect("clean up");
+}
+
+/// A host's own write tool, which has no statement of its arguments.
+struct HostWrite;
+
+#[async_trait::async_trait]
+impl rightkit_agent_coding_tools::Tool for HostWrite {
+    fn name(&self) -> &str {
+        "host_write"
+    }
+    fn description(&self) -> &str {
+        "writes a file"
+    }
+    fn input_schema(&self) -> serde_json::Value {
+        serde_json::json!({ "type": "object" })
+    }
+    async fn execute(
+        &self,
+        _args: serde_json::Value,
+        _ctx: &rightkit_agent_coding_tools::ToolContext,
+    ) -> rightkit_agent_coding_tools::ToolResult {
+        rightkit_agent_coding_tools::ToolResult::ok("")
+    }
+    fn capability_class(&self) -> Option<rightkit_agent_policy::CapabilityClass> {
+        Some(rightkit_agent_policy::CapabilityClass::WriteFile)
+    }
+}
+
+#[test]
+fn a_tool_without_a_statement_keeps_the_test_file_protection() {
+    let mut engine = engine("host-write", Vec::new());
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(HostWrite));
+    engine.tools = Arc::new(tools);
+    engine.permission_mode = PermissionMode::AcceptEdits;
+    engine.workspace_trust = WorkspaceTrust::Trusted;
+    let root = engine.workspace_root.clone();
+    std::fs::create_dir_all(root.join("tests")).expect("workspace");
+    std::fs::write(root.join("tests/old.rs"), "x").expect("test file");
+    for (path, expected) in [
+        ("tests/old.rs", PermissionDecision::Ask),
+        ("tests/new.rs", PermissionDecision::Allow),
+        ("src.rs", PermissionDecision::Allow),
+    ] {
+        let call = ToolCall {
+            name: "host_write".into(),
+            ..call("w1", &serde_json::json!({ "path": path }).to_string())
+        };
+        let verdict = engine.permission_verdict_for(&call);
+        assert_eq!(verdict.decision, expected, "{path}");
+    }
+    std::fs::remove_dir_all(&root).expect("clean up");
 }
 
 #[test]
