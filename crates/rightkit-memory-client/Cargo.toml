@@ -16,6 +16,8 @@ path = "src/lib.rs"
 [features]
 # A desktop host's resident and CLI views (`host_client`) and automatic enrolment (`auto_enrol`).
 host = ["dep:rightkit-context-client", "dep:rightkit-context-protocol", "dep:rightkit-daemon", "dep:rightkit-logs"]
+# `transcript_host`: a desktop host's transcript folders and pairing rule for `transcript_sources`.
+transcript-host = ["dep:rightkit-agent-transcript", "dep:rightkit-chat-bridge"]
 agent_host = ["dep:axum", "dep:rightkit-agent-engine-runtime-resources", "dep:rightkit-agent-policy", "dep:rightkit-agent-coding-tools", "dep:tracing"]
 
 [dependencies]
@@ -24,6 +26,8 @@ rightkit-agent-engine-runtime-resources = { version = "0.1.0", path = "../rightk
 rightkit-agent-policy = { version = "0.2.4", path = "../rightkit-agent-policy", optional = true }
 rightkit-agent-coding-tools = { version = "0.3.0", path = "../rightkit-agent-coding-tools", features = ["os-keyring"], optional = true }
 tracing = { version = "0.1", optional = true }
+rightkit-agent-transcript = { version = "0.1.5", path = "../rightkit-agent-transcript", optional = true }
+rightkit-chat-bridge = { version = "0.3.0", path = "../rightkit-chat-bridge", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 thiserror = { version = "2" }

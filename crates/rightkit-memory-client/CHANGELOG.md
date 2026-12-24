@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- Feature `transcript-host`: `transcript_host`, with `TranscriptSources::sync_local`: this computer's Codex and Claude transcript folders and the rule for an ended pairing, from the app. Written, not compiled.
 - Fixed: a turn got no memory context when the message started with `-` (a bullet list) or was too long for a Windows command line (a pasted log). Prompts and search queries are passed so a leading `-` is read as text, and one over 12,000 characters is sent as its first and last 6,000. Not compiled.
 
 - **Breaking** (`transcript_sources`): the free functions `sync` and `manifest` are no longer public; call `TranscriptSources::sync`, which takes a `SyncInput`. `ManifestChange::Removed` is gone (switching off writes a disabled manifest, `SwitchedOff`), `Written` carries `left_out`, and the enum derives `Debug`, `PartialEq` and `Eq`. Written, not compiled.
