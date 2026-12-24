@@ -908,6 +908,13 @@ pub fn dismiss_hint() {
     send(Cmd::DismissHint);
 }
 
+/// Onboarding owns the screen: the clip card, the hint card and the pill all go.
+pub fn hide_all_surfaces() {
+    crate::clip_flow::dismiss_overlay(|_| {}, dismiss_clipboard);
+    dismiss_hint();
+    set_visibility(Visibility::Hide);
+}
+
 /// Show the clip card. `generation` is the one the host's write of the override slot took
 /// (`clip_override::set_while_showing`, `commit`): the owner thread applies clip commands in
 /// generation order and drops a show or close older than the last one it applied, whichever order
