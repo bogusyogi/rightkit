@@ -50,6 +50,25 @@ impl EmissionHost {
     }
 }
 
+/// What a committed state arms beside its renderer event and tray icon: the cancel hook on
+/// Windows; on macOS the presentation flag, the fn-key tap, focus coverage and the menu bar.
+pub fn arm_for_state(state: &AppState) {
+    #[cfg(target_os = "windows")]
+    crate::host::host().set_recording_active_hook(matches!(state, AppState::Recording { .. }));
+    #[cfg(target_os = "macos")]
+    {
+        let recording = matches!(state, AppState::Recording { .. });
+        crate::lifecycle::note_presentation_state(recording);
+        crate::host::host().fn_hotkey_set_dictation_active(recording);
+        crate::focus_coverage::reconcile(Some(state));
+        crate::host::host().publish_menubar_state(crate::state_decisions::tray_state_name(
+            crate::state_decisions::tray_look(state),
+        ));
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let _ = state;
+}
+
 /// Mirror emission for a committed runtime state (renderer, menu bar, tray). Guarded: the state
 /// emits only while it is still authoritative; a superseded state is dropped with telemetry.
 pub fn emit_mirrors(host: &EmissionHost, state: &AppState, mirrors: impl FnOnce(&AppState)) {
