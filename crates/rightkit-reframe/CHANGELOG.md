@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2 (unreleased)
+- Requires `rightkit-fs` 0.5.6: the sweep of 0.5.3 to 0.5.5 does not check the computer, so it could remove a temp another computer on a shared folder was still writing.
+- Fixed: a render killed midway left its temp file beside the output for good, although 0.2.1 said the next render removes it: `rightkit_fs::sweep_stale_temps` removes nothing. A render now reserves its temp with `rightkit_fs::OwnedTemp`, and the next render into that folder removes this crate's temps whose process is confirmed gone. Temps left by earlier versions stay. Not compiled.
+
 ## 0.2.1
 
 - A render killed midway left its temp file beside the output for good. The next render into that folder now removes it. Temps left by earlier versions stay. Not compiled.

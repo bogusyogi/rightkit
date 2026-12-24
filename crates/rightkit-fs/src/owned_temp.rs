@@ -174,13 +174,18 @@ fn remove_file_if_present(path: &Path) -> Result<()> {
     }
 }
 
-/// This computer's name as a record holds it; `None` when it cannot be read.
+/// This computer's name as a record holds it; `None` when it cannot be read or tells no computer
+/// apart.
 fn this_host() -> Option<String> {
-    let name: String = crate::host_name()
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect();
-    (name != "unknown").then_some(name)
+    host_identity(&crate::host_name())
+}
+
+/// `raw` as a record holds it. Any computer may be called `localhost...`, so two of them on a shared
+/// folder would pass for one: such a name identifies none.
+fn host_identity(raw: &str) -> Option<String> {
+    let name: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let shared = name == "unknown" || name.to_ascii_lowercase().starts_with("localhost");
+    (!shared).then_some(name)
 }
 
 /// What a record file said, if it was one of ours.
@@ -329,4 +334,17 @@ fn remove_regular_file(path: &Path) -> Result<Removal> {
     crate::transient::retry_transient(|| fs::remove_file(path))
         .map_err(|e| FsError::io(path, e))?;
     Ok(Removal::Removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::host_identity;
+
+    #[test]
+    fn a_localhost_name_identifies_no_computer() {
+        for name in ["localhost", "Localhost", "localhost.localdomain", "unknown"] {
+            assert_eq!(host_identity(name), None, "{name}");
+        }
+        assert_eq!(host_identity("build-mac.local").as_deref(), Some("build-mac.local"));
+    }
 }
