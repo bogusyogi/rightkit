@@ -11,7 +11,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rightkit_daemon::{
     pid_alive, Client, ClientConfig, ClientPool, ConnectError, HostExpectation, RetryPolicy,
-    ServiceError, ERROR_CONNECTION_CLOSED, ERROR_HOST_IDENTITY, ERROR_TIMEOUT, ERROR_UNAVAILABLE,
+    ServiceError, ENGINE_SHUTTING_DOWN, ENGINE_STARTING, ERROR_CONNECTION_CLOSED,
+    ERROR_HOST_IDENTITY, ERROR_TIMEOUT, ERROR_UNAVAILABLE,
 };
 use serde_json::{json, Value};
 use tauri::{AppHandle, Runtime};
@@ -135,8 +136,8 @@ fn millis(duration: Duration) -> u64 {
 
 /// The caller's error for a failed call, and whether the connection is to be treated as lost.
 fn classify(options: &ResidentOptions, error: ServiceError) -> (String, bool) {
-    let starting = error.code == "engine_starting"
-        || error.code == "engine_shutting_down"
+    let starting = error.code == ENGINE_STARTING
+        || error.code == ENGINE_SHUTTING_DOWN
         || error.code == ERROR_UNAVAILABLE
         || error.code == ERROR_HOST_IDENTITY
         || error.code == "host_unknown";

@@ -13,11 +13,16 @@
 //! * [`status_for_code`] maps an error code to an HTTP-style status for transports that need one.
 
 mod caller;
+mod gate;
 mod handler;
 mod method;
 mod status;
 
 pub use caller::{role_of, role_scope, Caller, Scope, ROLE_SCOPE_PREFIX};
+pub use gate::{
+    gated_method_table, scrub_field, stamp_caller_pid, CallerGates, InstalledPeers, NOT_INSTALLED,
+    NO_SIGNATURES,
+};
 pub use handler::{CallContext, Emit, Handler};
 pub use method::{validate_method_id, MethodPolicy, MethodTable, TableError, Transport};
 pub use status::{status_for_code, status_for_error};

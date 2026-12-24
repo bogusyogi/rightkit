@@ -16,9 +16,13 @@
 //! ```
 
 use std::backtrace::Backtrace;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+use serde_json::json;
+
+use crate::resident_events::ResidentLog;
 
 struct Entry {
     id: u64,
@@ -111,6 +115,76 @@ impl Drop for InflightGuard {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|entry| entry.id != self.id);
+    }
+}
+
+/// Reports, once per episode, that the oldest request has run for `after` or longer.
+pub struct StallWatch {
+    after: Duration,
+    logged: AtomicBool,
+}
+
+impl StallWatch {
+    pub const fn new(after: Duration) -> Self {
+        Self {
+            after,
+            logged: AtomicBool::new(false),
+        }
+    }
+
+    /// Whole seconds of the oldest request, when it is at least the stall limit.
+    pub fn stalled_seconds(&self, inflight: &Inflight) -> Option<u64> {
+        inflight
+            .oldest()
+            .map(|(age_ms, _)| age_ms / 1000)
+            .filter(|secs| *secs >= self.after.as_secs())
+    }
+
+    /// The stalled request (age in ms, method), logging `resident.stalled` with its backtrace
+    /// from a thread named `thread_name`, and `resident.stall_cleared` when it ends.
+    pub fn check(
+        &self,
+        inflight: &Inflight,
+        thread_name: &str,
+        log: &'static dyn ResidentLog,
+    ) -> Option<(u64, String)> {
+        let stalled = inflight
+            .oldest()
+            .filter(|(age_ms, _)| u128::from(*age_ms) >= self.after.as_millis());
+        match &stalled {
+            Some((age_ms, method)) => {
+                if !self.logged.swap(true, Ordering::Relaxed) {
+                    let (method, age_ms) = (method.clone(), *age_ms);
+                    let detail = inflight.oldest_detail();
+                    let spawned = std::thread::Builder::new()
+                        .name(thread_name.into())
+                        .spawn({
+                            let (method, detail) = (method.clone(), detail.clone());
+                            move || {
+                                let (thread, stack) = detail
+                                    .map(|(thread, stack)| (thread, stack.to_string()))
+                                    .unwrap_or_default();
+                                log.error(
+                                    "resident.stalled",
+                                    json!({ "method": method, "age_ms": age_ms, "thread": thread, "backtrace": stack }),
+                                );
+                            }
+                        });
+                    if spawned.is_err() {
+                        log.error(
+                            "resident.stalled",
+                            json!({ "method": method, "age_ms": age_ms }),
+                        );
+                    }
+                }
+            }
+            None => {
+                if self.logged.swap(false, Ordering::Relaxed) {
+                    log.warn("resident.stall_cleared", json!({}));
+                }
+            }
+        }
+        stalled
     }
 }
 

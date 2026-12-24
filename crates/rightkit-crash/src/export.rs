@@ -48,6 +48,7 @@
 //! Errors carry no path and no file content.
 
 use crate::create_zip;
+use crate::hook::is_report_name;
 use rightkit_fs::digest::Sha256Hasher;
 use rightkit_fs::handle::{final_path as handle_final_path, open_read_nofollow, ReadOptions};
 use rightkit_fs::{is_within, remove_tree, RemoveOptions};
@@ -566,10 +567,6 @@ fn content_fingerprint(staging: &Path) -> Result<(String, u64), String> {
 
 fn is_native_artifact_name(name: &str) -> bool {
     NativeKind::detect(name).is_some()
-}
-
-fn is_report_name(name: &str) -> bool {
-    name.starts_with("crash_") && name.ends_with(".json")
 }
 
 /// The kind of a native file, detected from the prefix of its on-disk name against this closed

@@ -3034,11 +3034,13 @@ version = "0.9.11"
 dependencies = [
  "core-foundation",
  "getrandom 0.4.3",
+ "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-fs",
  "rightkit-roots",
  "rightkit-sidecar",
+ "rightkit-sys",
  "rightkit-wait",
  "security-framework",
  "serde",
@@ -3136,6 +3138,14 @@ dependencies = [
 [[package]]
 name = "rightkit-signal"
 version = "0.1.0"
+
+[[package]]
+name = "rightkit-sys"
+version = "0.1.0"
+dependencies = [
+ "libc 0.2.191",
+ "windows 0.62.2",
+]
 
 [[package]]
 name = "rightkit-tauri-shell"
