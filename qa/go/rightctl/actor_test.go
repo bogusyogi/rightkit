@@ -11,7 +11,10 @@ func TestOnlyALiveProofActs(t *testing.T) {
 	if !a.Live() {
 		t.Error("a fresh proof is refused")
 	}
-	s.run++
+	if !a.Of(s) || a.Of(new(Session)) || (*Actor)(nil).Of(s) {
+		t.Error("a proof is of its own session only")
+	}
+	s.Revoke()
 	if a.Live() {
 		t.Error("the proof outlived the run of the app")
 	}

@@ -42,7 +42,7 @@ type Report struct {
 func (r *Report) Journey(t testing.TB) {
 	r.blocked, r.proving, r.Hazard, r.unasked = 0, "", "", ""
 	t.Cleanup(func() {
-		state, note := journeyVerdict(t.Failed(), r.proving, r.blocked, t.Skipped())
+		state, note := JourneyVerdict(t.Failed(), r.proving, r.blocked, t.Skipped())
 		if state == "not run" && note == "" {
 			note = r.unasked
 		}
@@ -90,7 +90,7 @@ func (r *Report) Step(t testing.TB, name string, run func()) {
 	r.bad = false
 	defer func() {
 		why := recover()
-		state, note := verdict(done, r.bad, why)
+		state, note := Verdict(done, r.bad, why)
 		if r.proving != "" && !done {
 			state, note = "blocked", r.proving
 		}
@@ -127,8 +127,8 @@ func (r *Report) record(name, state, note string) {
 	r.rows = append(r.rows, fmt.Sprintf("| %s | %s | %s |", clean.Replace(name), state, clean.Replace(note)))
 }
 
-// verdict is a step's line. why is what the step panicked with, done whether it reached its end.
-func verdict(done, bad bool, why any) (state, note string) {
+// Verdict is a step's line: why is what the step panicked with, done whether it reached its end.
+func Verdict(done, bad bool, why any) (state, note string) {
 	// A reported problem stays a failure, however the step ended.
 	if bad {
 		return "fail", "see the test output and the last screenshot"
@@ -148,7 +148,8 @@ func verdict(done, bad bool, why any) (state, note string) {
 	}
 }
 
-func journeyVerdict(failed bool, unproved string, blockedSteps int, skipped bool) (state, note string) {
+// JourneyVerdict is a journey's line: unproved is why its proof failed, blockedSteps how many steps ended blocked.
+func JourneyVerdict(failed bool, unproved string, blockedSteps int, skipped bool) (state, note string) {
 	switch {
 	// First: a proof that fails ends the test with Fatal, and the journey is still only blocked.
 	case unproved != "":

@@ -69,7 +69,7 @@ func TestARestartEndsAProof(t *testing.T) {
 }
 
 func TestScrollDeltaIsZeroInView(t *testing.T) {
-	if scrollDelta(50, 0, 100) != 0 || scrollDelta(150, 0, 100) != 100 || scrollDelta(2, 0, 100) != -48 {
+	if ScrollDelta(50, 0, 100) != 0 || ScrollDelta(150, 0, 100) != 100 || ScrollDelta(2, 0, 100) != -48 {
 		t.Error("wrong wheel distance")
 	}
 }
@@ -110,7 +110,7 @@ func TestABlockedStepNeverPasses(t *testing.T) {
 			t.Errorf("no row %q in:\n%s", row, written)
 		}
 	}
-	if state, _ := journeyVerdict(true, "not proved", 0, false); state != "blocked" {
+	if state, _ := JourneyVerdict(true, "not proved", 0, false); state != "blocked" {
 		t.Error("a failed proof is a failure, not blocked")
 	}
 }
