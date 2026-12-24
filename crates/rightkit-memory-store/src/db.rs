@@ -74,6 +74,30 @@ fn plaintext_backup_path(store: &Path) -> PathBuf {
     store.with_file_name(name)
 }
 
+/// The unfinished plaintext backups of killed seals, with their sidecars: a backup is written under
+/// a temporary name and gets its own when it is complete.
+fn staged_backups(store: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let backup = plaintext_backup_path(store);
+    let name = backup.file_name().unwrap_or_default().to_string_lossy();
+    let prefix = format!(".{name}{}", rightkit_fs::atomic::TEMP_MARKER);
+    let folder = match store.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
+    let entries = match std::fs::read_dir(folder) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let mut staged = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            staged.push(entry.path());
+        }
+    }
+    Ok(staged)
+}
+
 fn table_digest(conn: &Connection) -> rusqlite::Result<(usize, u64, String)> {
     let mut names: Vec<String> = conn
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?
@@ -115,7 +139,9 @@ fn table_digest(conn: &Connection) -> rusqlite::Result<(usize, u64, String)> {
 
 /// Whether a seal was started and not finished, by a process that was killed or is still at it.
 pub fn seal_unfinished(store: &Path) -> bool {
-    sealing_path(store).exists() || plaintext_backup_path(store).exists()
+    sealing_path(store).exists()
+        || plaintext_backup_path(store).exists()
+        || staged_backups(store).map_or(true, |staged| !staged.is_empty())
 }
 
 /// Settle what an interrupted seal left. The key is needed only when the store is sealed. The caller
@@ -144,6 +170,13 @@ pub fn settle_interrupted_seal(store: &Path, key: Option<&[u8; 32]>) -> Result<(
             std::fs::remove_file(&backup)
                 .map_err(|error| format!("remove {}: {error}", backup.display()))?;
         }
+    }
+    // These were never complete, and the store was still there when they were written.
+    let staged = staged_backups(store)
+        .map_err(|error| format!("look for backups beside {}: {error}", store.display()))?;
+    for path in staged {
+        std::fs::remove_file(&path)
+            .map_err(|error| format!("remove {}: {error}", path.display()))?;
     }
     Ok(())
 }
@@ -197,7 +230,15 @@ pub fn seal_plaintext_store(store: &Path, key: &[u8; 32]) -> Result<SealReport, 
     // finding the log of the new store by its name, damage that one. The lock is kept until every
     // such wait has run out.
     #[cfg(windows)]
-    drop(plain);
+    {
+        // Written out first, so that only the rename is left when the store is let go.
+        std::fs::File::options()
+            .write(true)
+            .open(&sealing)
+            .and_then(|file| file.sync_all())
+            .map_err(|error| format!("write out {}: {error}", sealing.display()))?;
+        drop(plain);
+    }
     let swapped = rightkit_fs::publish_file(&sealing, store);
     #[cfg(not(windows))]
     {
@@ -662,6 +703,35 @@ mod tests {
         assert!(read().is_err());
         drop(alone);
         assert!(read().is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_plaintext_backup_a_killed_seal_was_still_writing_is_removed() {
+        let dir = std::env::temp_dir().join(format!(
+            "rightkit-memory-store-db-test-{}-staged",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("memory.db");
+        std::fs::write(&path, "the store").unwrap();
+        let of_another = dir.join(".other.db.plaintext-backup.rktmp-1-0");
+        std::fs::write(&of_another, "not ours").unwrap();
+        assert!(!seal_unfinished(&path));
+        let staged = [
+            ".memory.db.plaintext-backup.rktmp-1-0",
+            ".memory.db.plaintext-backup.rktmp-1-0-journal",
+        ]
+        .map(|name| dir.join(name));
+        for file in &staged {
+            std::fs::write(file, "plaintext").unwrap();
+        }
+        assert!(seal_unfinished(&path));
+        settle_interrupted_seal(&path, None).unwrap();
+        assert!(!seal_unfinished(&path));
+        assert!(staged.iter().all(|file| !file.exists()));
+        assert!(path.exists() && of_another.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
