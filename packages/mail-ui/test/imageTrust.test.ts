@@ -40,7 +40,7 @@ test("sender image rules override domain rules and normalize sender keys", () =>
 test("remote image src keeps QA data URLs inline and hashes on the app protocol", () => {
   const dataUrl = "data:image/png;base64,AAAA";
   assert.equal(remoteImageSrc(dataUrl), dataUrl);
-  assert.match(remoteImageSrc("qa-remote-image-hash"), /mailright-img/i);
+  assert.match(remoteImageSrc("qa-remote-image-hash"), /mail-img/i);
 });
 
 test("tracker-blocked note renders only when images are on and a message has a positive count", () => {

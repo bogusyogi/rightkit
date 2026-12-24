@@ -321,8 +321,15 @@ export const defaultMailLabels: Readonly<MailLabels> = {
   forwardFields: (fromName, fromAddr, date, subject, to) =>
     `From: ${fromName} <${fromAddr}>\nDate: ${date}\nSubject: ${subject}\nTo: ${to}`,
 
-  heldSummary: (messages, changes) =>
-    `${messages} message${messages === 1 ? "" : "s"} and ${changes} change${changes === 1 ? "" : "s"} from the older app ${messages + changes === 1 ? "was" : "were"} not sent.`,
+  heldSummary: (messages, changes) => {
+    const held = [
+      messages ? `${messages} message${messages === 1 ? "" : "s"}` : "",
+      changes ? `${changes} change${changes === 1 ? "" : "s"}` : "",
+    ]
+      .filter(Boolean)
+      .join(" and ");
+    return `${held} from the older app ${messages + changes === 1 ? "was" : "were"} not sent.`;
+  },
   heldReview: "Review",
   heldTitle: "Not sent",
   heldWarning: "Check Sent first. The older app may already have sent this.",

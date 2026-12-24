@@ -1,6 +1,6 @@
 // Remote-image consent flow: when the user allows images for an open thread,
 // each <img src=http…> is fetched through Rust (cached, served via the
-// mailright-img:// protocol) instead of letting the iframe hit the network.
+// host's image protocol) instead of letting the iframe hit the network.
 // Extracted from App. Owns the in-flight de-dupe set.
 import { useEffect, useRef } from "react";
 import { useAppStore } from "../store/index.js";

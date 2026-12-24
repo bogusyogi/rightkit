@@ -255,8 +255,11 @@ export function inboxEmptyState(i: InboxEmptyStateInput) {
   };
 }
 
+/** How long Gmail keeps a message in Trash or Spam before it deletes it. */
+const TRASH_AND_SPAM_DAYS = 30;
+
 /** The notice over Trash and Spam. */
 export function inboxFolderBanner({ folder }: { folder: string }) {
   if (folder !== "trash" && folder !== "spam") return null;
-  return { folder: folder as "trash" | "spam" };
+  return { folder: folder as "trash" | "spam", retentionDays: TRASH_AND_SPAM_DAYS };
 }
