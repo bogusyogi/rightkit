@@ -47,6 +47,16 @@ pub fn decode(s: &str) -> Option<Vec<u8>> {
     (acc == 0).then_some(out)
 }
 
+/// The bytes behind the base64 text in `reply[key]`, or the caller's sentence for what is wrong.
+pub fn field(
+    reply: &serde_json::Value,
+    key: &str,
+    missing: &str,
+    invalid: &str,
+) -> Result<Vec<u8>, String> {
+    decode(reply[key].as_str().ok_or(missing)?).ok_or_else(|| invalid.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

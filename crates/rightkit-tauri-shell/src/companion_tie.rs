@@ -2,6 +2,8 @@
 //! companion, opens the companion when none runs, and exits once the companion is gone. The host
 //! says what the companion is and how to verify it.
 
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]
@@ -185,4 +187,34 @@ fn watch_companion<H: CompanionHost>(
         }
     };
     spawn_on(host, options.thread, watch);
+}
+
+/// What [`open_application`] opens for `program`: on macOS the bundle it runs from
+/// (`<X>.app/Contents/MacOS/<program>`), elsewhere the program itself.
+pub fn application_of(program: PathBuf) -> Option<PathBuf> {
+    if cfg!(not(target_os = "macos")) {
+        return Some(program);
+    }
+    let bundle = program.ancestors().nth(3)?;
+    bundle
+        .extension()
+        .is_some_and(|extension| extension == "app")
+        .then(|| bundle.to_path_buf())
+}
+
+/// Starts an application with no standard streams and does not wait for it.
+pub fn open_application(path: &Path) -> bool {
+    let mut command = if cfg!(target_os = "macos") {
+        let mut open = rightkit_child_process::command_std("/usr/bin/open");
+        open.arg(path);
+        open
+    } else {
+        rightkit_child_process::command_std(path)
+    };
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .is_ok()
 }

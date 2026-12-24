@@ -572,6 +572,54 @@ impl LegalReceiptService {
         Ok(Self::new(manifest, DocumentReceiptStore::new(document)))
     }
 
+    /// The service over `store` for a bundled receipt declaration that states the acceptance hash
+    /// itself: `{ version, documentsHash, legacyHash, documents }`. `legacy` reads what an older
+    /// build stored (`version`, `documentsHash`, `acceptedAt`, `eligibilityBasis`); it is imported
+    /// once, and its `legacyHash` counts as the current one. The stored receipt is read once here.
+    ///
+    /// # Errors
+    ///
+    /// The declaration or the store is unusable.
+    pub fn from_declaration(
+        json: &str,
+        store: impl LegalReceiptStore + 'static,
+        legacy: impl Fn() -> Option<Value> + Send + Sync + 'static,
+    ) -> Result<Self, String> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields, rename_all = "camelCase")]
+        struct Declaration {
+            version: String,
+            documents_hash: String,
+            legacy_hash: String,
+            documents: Vec<DeclaredDocument>,
+        }
+
+        const STORED: LegacyReceiptKeys = LegacyReceiptKeys {
+            version: "version",
+            documents_hash: "documentsHash",
+            accepted_at: "acceptedAt",
+            eligibility_basis: "eligibilityBasis",
+        };
+
+        let declared: Declaration = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let (current, old) = (declared.documents_hash.clone(), declared.legacy_hash);
+        let manifest = LegalManifest::new(
+            declared.version,
+            declared.documents_hash,
+            declared.documents,
+        )
+        .map_err(|e| e.to_string())?;
+        let service = Self::new(manifest, store).with_legacy_import(move || {
+            let mut record = STORED.record_in(legacy()?.as_object()?)?;
+            if record.documents_hash == old {
+                record.documents_hash.clone_from(&current);
+            }
+            Some(record)
+        });
+        service.read().map_err(|e| e.to_string())?;
+        Ok(service)
+    }
+
     /// A service over `store` that stamps system time.
     pub fn new(manifest: LegalManifest, store: impl LegalReceiptStore + 'static) -> Self {
         Self {

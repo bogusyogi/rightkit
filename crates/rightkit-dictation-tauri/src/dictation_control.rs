@@ -289,6 +289,16 @@ pub fn cancel_dictation_inner(
     Ok(state)
 }
 
+/// [`repaste_last_delivery_inner`] for a host that has just put its own window away: the previous
+/// application gets `settle` to take the focus back first.
+pub fn repaste_after_focus_returns(
+    shell: &dyn DictationShell,
+    settle: std::time::Duration,
+) -> Result<DeliveryRecord, String> {
+    rightkit_wait::named("the previous app to take focus").settle(settle);
+    repaste_last_delivery_inner(shell)
+}
+
 /// Paste the last delivery again. Takes the runtime lock and performs the real OS paste
 /// synchronously, so it must not run on a UI thread.
 pub fn repaste_last_delivery_inner(shell: &dyn DictationShell) -> Result<DeliveryRecord, String> {
