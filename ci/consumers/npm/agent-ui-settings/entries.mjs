@@ -35,7 +35,7 @@ export const entries = {
   "./hooks/useAppleSync": {"values":["appleSyncFullyOn","summarizeAppleSync","useAppleSync"],"types":["AppleSyncLabels","AppleSyncTone"]},
   "./hooks/useBrowserConsent": {"values":["canGrantBrowserConsent","useBrowserConsent"],"types":["BrowserConsentList","BrowserConsentReceipt","BrowserConsentSources"]},
   "./hooks/useClaudeAccounts": {"values":["canAddClaudeAccount","toClaudeAccountName","useClaudeAccounts"]},
-  "./hooks/useDevicesPanel": {"values":["DEVICE_NAME_MAX_LENGTH","canSaveDeviceName","formatDeviceTime","useDevicesPanel"],"types":["DeviceRecord","DeviceScopeGrant","DevicesPanelClient","PairingDecision","PairingInvitation"]},
+  "./hooks/useDevicesPanel": {"values":["DEVICE_NAME_MAX_LENGTH","canSaveDeviceName","formatDeviceTime","hostDevicesPanelClient","useDevicesPanel"],"types":["DeviceRecord","DeviceScopeGrant","DevicesPanelClient","PairingDecision","PairingInvitation"]},
   "./hooks/useDirectConnections": {"values":["useDirectConnections"]},
   "./hooks/useDriverControls": {"values":["EXTERNAL_DRIVER_KINDS","driverRepairCommand","externalDriverKind","useDriverDiscovery","useSessionDriver"]},
   "./hooks/useLaunchAtLogin": {"values":["launchAtLoginState","useLaunchAtLogin"]},

@@ -4,6 +4,8 @@ import type { CliAccountProfileView } from "../lib/daemon/config-host.js";
 import type { WorkspaceMention } from "../lib/daemon/workspace-health.js";
 import type { DictationAvailability } from "../lib/voice/dictation.js";
 import type { LicenseView } from "../state/license.js";
+import type { CompetingResults } from "../lib/types/execution.js";
+import type { DeviceRecord, PairingDecision, PairingInvitation } from "../lib/types/remote-core.js";
 
 export interface DaemonLaunchInfo {
   url: string;
@@ -62,6 +64,12 @@ export interface AppCommands {
   voice_dictation_stop(): Promise<string>;
   voice_dictation_cancel(): Promise<void>;
   voice_open_mic_settings(): Promise<void>;
+  devices_list(): Promise<DeviceRecord[]>;
+  devices_rename(args: { deviceId: string; name: string }): Promise<DeviceRecord>;
+  devices_revoke(args: { deviceId: string }): Promise<void>;
+  devices_pairing_begin(): Promise<PairingInvitation>;
+  devices_pairing_decide(args: { pairingId: string; approve: boolean }): Promise<PairingDecision>;
+  orchestration_competing_results(args: { taskId: string }): Promise<CompetingResults>;
 }
 
 export const commands = defineTauriCommands<AppCommands>({
@@ -87,5 +95,11 @@ export const commands = defineTauriCommands<AppCommands>({
     voice_dictation_stop: true,
     voice_dictation_cancel: true,
     voice_open_mic_settings: true,
+    devices_list: true,
+    devices_rename: true,
+    devices_revoke: true,
+    devices_pairing_begin: true,
+    devices_pairing_decide: true,
+    orchestration_competing_results: true,
   },
 });

@@ -44,7 +44,7 @@ export const entries = {
   "./components/workbench/transcriptParsing": {"values":["countDiffStats","createEditedFileCollector","editedFileTotals","extractCommandExit","extractExitCode","extractStdout","isImageBlock","looksLikeDiff","parseEditedFilePath","parseImageBlock","parseToolArguments","sameBubbleProps","splitFencedCodeBlocks"],"types":["ContentSegment","EditedFileChange"]},
   "./components/workbench/turnDerivations": {"values":["promptCacheUsage","transcriptGroupMetadata"],"types":["PromptCacheBreak"]},
   "./components/workbench/useApprovalCardFocus": {"values":["useApprovalCardFocus"]},
-  "./components/workbench/useCompetingResults": {"values":["useCompetingResults"],"types":["CompetingResults","CompetingResultsClient","CompetingSolution"]},
+  "./components/workbench/useCompetingResults": {"values":["hostCompetingResultsClient","useCompetingResults"],"types":["CompetingResults","CompetingResultsClient","CompetingSolution"]},
   "./components/workbench/useConversationFind": {"values":["findCountLabel","useConversationFind"]},
   "./components/workbench/useDriverLifecycle": {"values":["useDriverLifecycle"]},
   "./components/workbench/useDriverLifecycleStrip": {"values":["useDriverLifecycleStrip"],"types":["Tone"]},

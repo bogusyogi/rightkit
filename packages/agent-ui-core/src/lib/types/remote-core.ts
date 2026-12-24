@@ -259,3 +259,29 @@ export interface NotificationDismissResponse {
   dismissed: boolean;
   notification: NotificationRow;
 }
+
+/** A workspace a paired device may act in, and what it may do there. */
+export interface DeviceScopeGrant {
+  workspaceId: string;
+  scopes: string[];
+}
+
+export interface DeviceRecord {
+  id: string;
+  name: string;
+  pairedAtMs: number;
+  lastSeenAtMs: number | null;
+  scopes: DeviceScopeGrant[];
+}
+
+export interface PairingInvitation {
+  pairingId: string;
+  invitation: string;
+  shortCode: string;
+  expiresAtMs: number;
+}
+
+export interface PairingDecision {
+  pairingId: string;
+  state: "pending" | "approved" | "declined" | "expired";
+}

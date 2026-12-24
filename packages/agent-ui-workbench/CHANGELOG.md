@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- `components/workbench/useCompetingResults` exports `hostCompetingResultsClient`, moved from the desktop app. Not compiled.
 - Breaking: `components/workbench/useCopyState` moved to `@rightkit/agent-ui-core/hooks/useCopyState`; `useWebhookTriggers` takes `onDelete` and returns `requestDelete`, `cancelDelete`, `confirmDelete`; `useReviewRoom` uses the shared shell's room commands unless a transport is passed (`hostReviewRoomTransport`). Not compiled.
 - Added `driverSurfaces`, `sessionBadgeValue`, `awaySummaryState`, `extractCommandExit` and `useSessionToolApproval`, moved from the desktop app; `useBlindCompare` returns `isWinner`, `useReferenceChip` returns `isTag` and `tagOpens`. Not compiled.
 - Added `SpecsRuntimePanelProps`, `canBindSessionSpec`, `messageTargetText` and `canOpenRunArtifact`; `runtimeLabel` takes a host's own names. Moved from the desktop app. Not compiled.
