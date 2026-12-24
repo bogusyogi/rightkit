@@ -103,6 +103,43 @@ export function useNearbyShareState(source: NearbyShareSource): { state: ShareSt
   return { state, load };
 }
 
+/** One command of a row at a time: `busy` is the id of the row it runs for, `message` why the last one failed. */
+export function useRowCommand() {
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const run = (work: () => Promise<unknown>, id: string | null = null) => {
+    setMessage(null);
+    setBusy(id);
+    work()
+      .catch((e: unknown) => setMessage(String(e)))
+      .finally(() => setBusy(null));
+  };
+  return { message, busy, run };
+}
+
+/** The agent-chat rows: `send` reports a switch the host refused, `install` installs the skill and keeps its report. */
+export function useChatSettings(installSkill: () => Promise<ChatSkillReport>) {
+  const [message, setMessage] = useState<string | null>(null);
+  const [report, setReport] = useState<ChatSkillReport | null>(null);
+  const [busy, setBusy] = useState(false);
+  const send = (work: Promise<unknown>) => void work.catch((e: unknown) => setMessage(String(e)));
+  const install = () => {
+    setBusy(true);
+    setMessage(null);
+    installSkill()
+      .then(setReport)
+      .catch((e: unknown) => {
+        setReport(null);
+        setMessage(String(e));
+      })
+      .finally(() => setBusy(false));
+  };
+  return { message, report, busy, send, install };
+}
+
+/** The sends that failed and can be tried again. */
+export const failedSends = (share: ShareState): NonNullable<ShareState["transfers"]> => (share.transfers ?? []).filter((x) => x.retryable);
+
 /** The whole seconds, minutes, hours or days since `ms`, short: `12s`, `3min`, `2h`, `4d`. */
 export function ageText(ms: number): string {
   const secs = Math.max(0, Math.floor((Date.now() - ms) / 1000));

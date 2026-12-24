@@ -19,6 +19,59 @@ export interface ReviewQueueList<I extends ReviewQueueItem> {
   items: I[];
 }
 
+export interface MemoryReviewDecision {
+  decision: ReviewWord;
+  reason: string | null;
+  correctedContent: string | null;
+  decidedAtMs: number | null;
+}
+
+export interface MemoryReviewItem {
+  id: string;
+  scope: unknown;
+  tier: unknown;
+  name: unknown;
+  content: string;
+  additionalSourceBodies?: string[];
+  reviewedLineSha256?: string;
+  contentBytes: unknown;
+  created: unknown;
+  producer: unknown;
+  score: unknown;
+  accessCount: unknown;
+  problem: string | null;
+  decision: MemoryReviewDecision | null;
+}
+
+export interface MemoryReviewList {
+  available: boolean;
+  reason: string | null;
+  input: string;
+  sidecar: string;
+  total: number;
+  keep?: number;
+  correct?: number;
+  drop?: number;
+  undecided?: number;
+  tombstones?: number;
+  importAllowed: boolean;
+  importNote: string;
+  items: MemoryReviewItem[];
+}
+
+export interface MemoryReviewPrepared {
+  output: string;
+  written: number;
+  tombstones?: number;
+  keep: number;
+  correct: number;
+  drop: number;
+  undecided: number;
+  skipped: { id: string; reason: string }[];
+  importAllowed: boolean;
+  next: string;
+}
+
 export interface ReviewQueueClient<I extends ReviewQueueItem, L extends ReviewQueueList<I>, P> {
   read(): Promise<L>;
   decide(item: I, decision: ReviewWord, corrected: string | null): Promise<unknown>;
@@ -31,6 +84,19 @@ export function reviewPage<I extends ReviewQueueItem>(list: ReviewQueueList<I> |
   const visible = pool.slice(0, shown);
   return { visible, hidden: pool.length - visible.length };
 }
+
+/** A reported value as text; `none` for one that is neither a number nor a text. */
+export const reviewValue = (value: unknown, none: string): string =>
+  typeof value === "string" && value !== "" ? value : typeof value === "number" ? String(value) : none;
+
+/** An item's name, or its id when it has none. */
+export function reviewName(item: { id: string; name: unknown }, none: string): string {
+  const name = reviewValue(item.name, none);
+  return name === none ? item.id : name;
+}
+
+/** A correction can be saved when it says something and differs from the item. */
+export const canSaveCorrection = (text: string, content: string): boolean => text.trim() !== "" && text !== content;
 
 /** True when the host has something to prepare: an item kept or corrected, or a deletion marker. */
 export function canPrepare<I extends ReviewQueueItem>(list: ReviewQueueList<I>): boolean {

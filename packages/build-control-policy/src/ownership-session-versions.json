@@ -858,7 +858,7 @@
     "rightkit-content-proof": "0.1.1",
     "rightkit-context": "0.3.0",
     "rightkit-context-client": "0.2.1",
-    "rightkit-context-core": "0.2.0",
+    "rightkit-context-core": "0.2.1",
     "rightkit-context-federation": "0.3.0",
     "rightkit-context-protocol": "0.2.2",
     "rightkit-context-provider-sdk": "0.2.0",
@@ -1804,6 +1804,7 @@
       "0.2.1",
       "0.2.2"
     ],
+    "rightkit-context-core": ["0.2.0"],
     "rightkit-context-federation": [
       "0.2.1",
       "0.2.2",
