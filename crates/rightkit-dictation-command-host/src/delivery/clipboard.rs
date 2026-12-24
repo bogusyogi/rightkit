@@ -27,29 +27,40 @@ pub(crate) fn write_clipboard_text(_text: &str) -> Result<(), CopyFallbackReason
     Err(CopyFallbackReason::UnsupportedPlatform)
 }
 
-/// Read the current clipboard as a UTF-16 text string. Returns `None` if the
-/// clipboard is empty, holds non-text data, or cannot be opened.
+/// Read the current clipboard as a UTF-16 text string (`None` if the clipboard
+/// is empty, holds non-text data, or cannot be opened), and give the generation
+/// to restore over after the caller saw `seen`. Reading a copy that is rendered
+/// on demand raises the generation. It is re-read while the clipboard is still
+/// open, when no other program can write, so it takes in that render only. If a
+/// program wrote between `seen` and the open, no text is read and `seen` is
+/// given back, so the caller polls again.
 #[cfg(target_os = "windows")]
-fn read_clipboard_text() -> Option<String> {
+fn read_clipboard_text(seen: u32) -> (Option<String>, u32) {
     use std::ptr::null_mut;
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::System::DataExchange::{
-        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+        CloseClipboard, GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
+        OpenClipboard,
     };
     use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
     use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 
     unsafe {
         if IsClipboardFormatAvailable(CF_UNICODETEXT as u32) == 0 {
-            return None;
+            return (None, seen);
         }
         if OpenClipboard(null_mut::<std::ffi::c_void>() as HWND) == 0 {
-            return None;
+            return (None, seen);
+        }
+        if GetClipboardSequenceNumber() != seen {
+            CloseClipboard();
+            return (None, seen);
         }
         let handle = GetClipboardData(CF_UNICODETEXT as u32);
+        let sequence = GetClipboardSequenceNumber();
         if handle.is_null() {
             CloseClipboard();
-            return None;
+            return (None, sequence);
         }
         let ptr = GlobalLock(handle) as *const u16;
         let text = if ptr.is_null() {
@@ -66,7 +77,7 @@ fn read_clipboard_text() -> Option<String> {
         GlobalUnlock(handle);
         // NOTE: do NOT GlobalFree — the clipboard still owns this handle.
         CloseClipboard();
-        text
+        (text, sequence)
     }
 }
 
@@ -96,10 +107,18 @@ fn clear_clipboard() -> Result<(), ()> {
 /// with a synthetic Ctrl+C. The user's clipboard is saved first and restored
 /// after — the fetch is invisible to them. Returns None when nothing was
 /// selected (the Ctrl+C produced no new clipboard text within the poll
-/// window), letting the caller fall through to ordinary dictation.
+/// window), letting the caller fall through to ordinary dictation. Also None,
+/// with the clipboard untouched, when not everything on it could be saved.
 #[cfg(target_os = "windows")]
 pub fn fetch_selected_text_via_copy() -> Option<String> {
     let saved = rightkit_automation::desktop::windows::snapshot_general_clipboard()?;
+    if !saved.is_lossless() {
+        tracing::warn!(
+            formats_dropped = saved.dropped_formats(),
+            "selection_copy_skipped_clipboard_cannot_be_saved"
+        );
+        return None;
+    }
     let _ = clear_clipboard();
     let mut copied_sequence = rightkit_automation::desktop::windows::clipboard_sequence_number();
     if !rightkit_automation::desktop::windows::send_copy_keystroke() {
@@ -111,16 +130,20 @@ pub fn fetch_selected_text_via_copy() -> Option<String> {
     }
     // The target app processes Ctrl+C asynchronously — poll briefly (mirrors
     // the paste-settle reasoning: SendInput only QUEUES the keystroke).
+    let cleared = copied_sequence;
     let mut got = None;
     for _ in 0..10 {
         std::thread::sleep(std::time::Duration::from_millis(30));
-        if let Some(text) = read_clipboard_text() {
-            if !text.trim().is_empty() {
-                copied_sequence =
-                    rightkit_automation::desktop::windows::clipboard_sequence_number();
-                got = Some(text);
-                break;
-            }
+        let sequence = rightkit_automation::desktop::windows::clipboard_sequence_number();
+        if sequence == cleared {
+            continue;
+        }
+        // A copy without text (an image, files) is still ours to undo.
+        let (text, restore_over) = read_clipboard_text(sequence);
+        copied_sequence = restore_over;
+        got = text.filter(|text| !text.trim().is_empty());
+        if got.is_some() {
+            break;
         }
     }
     // Restore every prior clipboard format unless a newer writer won.
@@ -175,4 +198,30 @@ pub fn fetch_selected_text_via_copy() -> Option<String> {
         );
     }
     selected
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::read_clipboard_text;
+    use rightkit_automation::desktop::windows::{
+        clipboard_sequence_number, restore_general_clipboard_if_unchanged,
+        snapshot_general_clipboard, stage_promised_clipboard_text,
+    };
+
+    /// Uses the real clipboard, and puts back what it held.
+    #[test]
+    fn a_copy_rendered_on_demand_can_still_be_restored_over() {
+        let saved = snapshot_general_clipboard().expect("the clipboard opens");
+        let Ok(promised) = stage_promised_clipboard_text("on demand", clipboard_sequence_number())
+        else {
+            panic!("the promised copy was not published");
+        };
+        let seen = clipboard_sequence_number();
+        let (text, restore_over) = read_clipboard_text(seen);
+        assert_eq!(text.as_deref(), Some("on demand"));
+        assert_ne!(restore_over, seen, "the read did not render the copy");
+        assert_eq!(restore_over, clipboard_sequence_number());
+        let _ = restore_general_clipboard_if_unchanged(saved, restore_over);
+        drop(promised);
+    }
 }

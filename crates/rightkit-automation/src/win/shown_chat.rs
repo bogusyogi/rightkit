@@ -2,6 +2,7 @@
 //! wait until they are idle, open the link that shows the conversation, wait for the app's own
 //! record to confirm it is shown, run the caller's send step, and give the foreground back.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::chat_send::{self, ChatApp, SendOutcome};
@@ -94,6 +95,84 @@ impl TypingOutcome {
             TypingOutcome::Unknown(why) => ("unknown", why),
         }
     }
+}
+
+/// Where typing requests come from and where their outcomes go.
+pub trait TypingQueue: Send + 'static {
+    /// Typing is switched on and the service that holds the requests runs.
+    fn allowed(&self) -> bool;
+    /// The service's answer to "what is next": `{"request": {..}}`; `None` when it could not be
+    /// asked.
+    fn next(&self) -> Option<serde_json::Value>;
+    /// Reports `{requestId, state, reason}`; `false` when it was not taken.
+    fn done(&self, body: &serde_json::Value) -> bool;
+    /// Opens a conversation link.
+    fn open(&self, url: &str) -> bool;
+}
+
+/// Which requests [`serve_typing`] takes and how fast.
+#[derive(Clone, Copy, Debug)]
+pub struct TypingPlan {
+    pub app: ChatApp<'static>,
+    /// The `app` field a request must carry.
+    pub family: &'static str,
+    /// How the request's link must start.
+    pub link_prefix: &'static str,
+    pub poll: Duration,
+    pub quiet: Duration,
+    /// The reason reported for a request that cannot be read.
+    pub not_understood: &'static str,
+}
+
+fn serve(plan: TypingPlan, queue: impl TypingQueue) {
+    loop {
+        rightkit_wait::named("the next phone typing request").settle(plan.poll);
+        if !queue.allowed() {
+            continue;
+        }
+        let Some(answer) = queue.next() else {
+            continue;
+        };
+        let request = &answer["request"];
+        let Some(id) = request["requestId"].as_str().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let field = |key: &str| request[key].as_str();
+        let outcome = match TypingRequest::read(field, plan.family, plan.link_prefix) {
+            Some(job) => type_request(plan.app, &job, plan.quiet, |url| queue.open(url)),
+            None => TypingOutcome::Fallback(plan.not_understood.to_string()),
+        };
+        let (state, reason) = outcome.parts();
+        let body = serde_json::json!({ "requestId": id, "state": state, "reason": reason });
+        // One more try after half a second, so an outcome is not lost to a busy service.
+        for attempt in 0..2 {
+            if queue.done(&body) {
+                break;
+            }
+            if attempt == 0 {
+                rightkit_wait::named("the engine to take the typing answer again")
+                    .settle(Duration::from_millis(500));
+            }
+        }
+    }
+}
+
+static SERVING: AtomicBool = AtomicBool::new(false);
+
+/// Starts the thread that takes typing requests, types them and reports how each went, once per
+/// process.
+pub fn serve_typing(
+    thread_name: &str,
+    plan: TypingPlan,
+    queue: impl TypingQueue,
+) -> std::io::Result<()> {
+    if SERVING.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    std::thread::Builder::new()
+        .name(thread_name.into())
+        .spawn(move || serve(plan, queue))?;
+    Ok(())
 }
 
 /// Shows the request's conversation in `app` and sends its text there while the owner stays idle.

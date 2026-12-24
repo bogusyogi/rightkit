@@ -121,6 +121,28 @@ public struct RightKitClaudeSessionOwnership {
         self.index = index
     }
 
+    /// The ownership of each of several profiles, in order. `isShown` answers for a profile's id.
+    public static func each(
+        of profiles: [(id: String, sessions: URL, projects: URL, account: String?)],
+        index: RightKitClaudeDesktopSessionIndex, isShown: @escaping (String) -> Bool
+    ) -> [RightKitClaudeSessionOwnership] {
+        var ids: [String: String] = [:]
+        var accounts: [String: String] = [:]
+        var transcripts: [String: RightKitClaudeTranscriptReader] = [:]
+        for profile in profiles {
+            ids[profile.sessions.path] = profile.id
+            if let account = profile.account { accounts[profile.sessions.path] = account }
+            transcripts[profile.sessions.path] = RightKitClaudeTranscriptReader(projects: profile.projects)
+        }
+        return profiles.map { [ids] profile in
+            var ownership = RightKitClaudeSessionOwnership(
+                own: profile.sessions, directories: profiles.map(\.sessions), accounts: accounts,
+                transcripts: transcripts, index: index)
+            ownership.isShown = { directory in ids[directory.path].map(isShown) ?? true }
+            return ownership
+        }
+    }
+
     public func claims(_ record: RightKitClaudeSessionRecord, foundIn directory: URL) -> Bool {
         let owner = owner(of: record, foundIn: directory)
         guard !isShown(owner), let account = accounts[owner.path],

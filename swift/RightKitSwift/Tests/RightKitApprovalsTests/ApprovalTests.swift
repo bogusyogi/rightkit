@@ -26,6 +26,21 @@ final class ApprovalTests: XCTestCase {
         }
     }
 
+    func testSettingsChangeIsTakenOnlyWhenItsActionIsTheHashOfTheShownValue() {
+        let words = OwnerSettingsWords(
+            on: "on", off: "off", emptyList: "none", items: { "\($0) items" }, reason: { "\($0): \($1)" })
+        var command: [String: Any] = [
+            "kind": "settings", "challenge": String(repeating: "0a", count: 16), "client": "engine:a.b", "key": "quiet",
+            "label": " Quiet ", "value": ["a\"b", true, 3] as [Any],
+            "action": "776de34af417717f27cf0b87e8f64cc16c9a05a574c47dc776deb9b0c8f950ed",
+        ]
+        let change = OwnerSettingsChange.parse(command, domain: "example.settings.v1", words: words)
+        XCTAssertEqual(change?.reason, "Quiet: 3 items")
+        XCTAssertNil(OwnerSettingsChange.parse(command, domain: "other", words: words))
+        command["value"] = ["a\"b", false, 3] as [Any]
+        XCTAssertNil(OwnerSettingsChange.parse(command, domain: "example.settings.v1", words: words))
+    }
+
     func testOnlyOrdinaryOperationsOfferScopeWideGrants() {
         XCTAssertEqual(ApprovalClass.ordinary.grants, [.once, .conversation, .alwaysHere])
         for risky in [ApprovalClass.publication, .destruction, .spend, .running] {
