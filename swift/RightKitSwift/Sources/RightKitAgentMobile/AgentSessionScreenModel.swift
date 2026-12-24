@@ -32,6 +32,9 @@ public final class AgentSessionScreenModel {
     public var isLoadingDiffWalkthrough = false
     public var diffWalkthroughError: String?
     var modelCatalogRequestID = UUID()
+    /// What the open engine was launched with, and the count that makes an older start or resume stand down.
+    @ObservationIgnored var launched: AgentLaunchedTrust?
+    @ObservationIgnored var launchRevision = 0
     private var speakRepliesRevision = 0
 
     public init(model: AgentConversationModel, labels: AgentSessionScreenLabels) {
@@ -184,6 +187,7 @@ extension AgentSessionScreenModel {
         host: AgentSessionScreenHost, returnHome: () -> Void
     ) async -> AgentSessionRecord<TranscriptMessage, UsageState> {
         if model.currentSessionId == record.id {
+            supersedeLaunch()
             await model.shutDown()
             returnHome()
         }
@@ -235,7 +239,12 @@ extension AgentSessionScreenModel {
         _ initialMessage: String, host: AgentSessionScreenHost,
         attachments files: () -> [(filename: String, data: Data)], accepted: () -> Void
     ) async {
-        await start(host: host)
+        let created = await startSession(host: host)
+        guard let created, model.currentSessionId == created else {
+            // Another chat was opened while this one was starting: the words wait on the launcher.
+            if model.currentSessionId != nil { homeDraft = initialMessage }
+            return
+        }
         guard model.state == .ready || model.state == .running else { return }
         do {
             let attachments = try materialize(files(), host: host)

@@ -57,4 +57,21 @@ private func asked(
     #expect(question.workspace == nil)
     #expect(!decisions.isTrusted(chat.id))
 }
+
+@MainActor
+@Test func anOpenTrustQuestionIsNeverReplaced() async throws {
+    let decisions = try emptyDecisions()
+    let question = WorkspaceTrustQuestion()
+    let first = LocalWorkspace(id: "first", name: "first", relativePath: "first")
+    let second = LocalWorkspace(id: "second", name: "second", relativePath: "second")
+    let start = await asked(question, first, decisions)
+
+    let other = await question.settle(second, generalChatSource: general, decisions: decisions)
+    #expect(!other)
+    #expect(question.workspace?.id == first.id)
+
+    decisions.record(LocalWorkspaceTrustStore.untrusted, for: first.id)
+    question.close()
+    #expect(await start.value)
+}
 #endif

@@ -89,6 +89,8 @@ public final class AgentConversationModel {
     private var runtime: LocalRuntime? { engine.runtime }
     public var currentRuntime: LocalRuntime? { engine.runtime }
     private var generation = 0
+    /// Run once when the turn in flight has ended, before a queued message starts another.
+    @ObservationIgnored var beforeNextTurn: (@MainActor (_ queueContinues: Bool) async -> Void)?
     private var isSending = false
     private var holdSteers = false
     private var stopCount = 0
@@ -142,10 +144,15 @@ extension AgentConversationModel {
             return
         }
         resetForStart(request)
+        generation += 1
+        let startedGeneration = generation
 
         do {
             let runtime = try await request.launch(engine)
+            // Closed or replaced while it opened: this engine must not serve a turn.
+            guard generation == startedGeneration else { return await runtime.shutDown() }
             try await goal.load(from: runtime)
+            guard generation == startedGeneration else { return await runtime.shutDown() }
             state = .ready
             engine.markRunning()
             syncForegroundLease()
@@ -153,6 +160,7 @@ extension AgentConversationModel {
             host.signal(.sessionStarted)
             await checkpointNow()
         } catch {
+            guard generation == startedGeneration else { return }
             state = .failed(Self.describe(error))
         }
     }
@@ -192,6 +200,7 @@ extension AgentConversationModel {
     ) async -> (LocalRuntime, Int)? {
         isSending = true
         defer { isSending = false }
+        let startedGeneration = generation
         if state == .ready, runtime == nil {
             guard await restartEngine() else { return nil }
         }
@@ -202,10 +211,10 @@ extension AgentConversationModel {
 
         await cloudflare.refreshIfNeeded(runtime)
 
-        let startedGeneration = generation
         feed.clearTurnFlags()
         feed.append(role: .user, text: text, id: messages.contains(where: { $0.id == messageID }) ? nil : messageID)
         await checkpointNow()
+        guard generation == startedGeneration else { return nil }
         holdSteers = false
         ledger = LocalSteerLedger()
         state = .running
@@ -293,6 +302,11 @@ extension AgentConversationModel {
         let shouldAdvance = queue.concludeTurn(succeeded: turnSucceeded)
         if holdSteers { returnToComposer(queue.takeSteers()) }
         state = .ready
+        if let change = beforeNextTurn {
+            beforeNextTurn = nil
+            self.continuedProcessing?.complete(success: turnSucceeded)
+            await change(queue.hasSteers || (shouldAdvance && !queue.isPaused && !queue.isEmpty))
+        }
         if turnSucceeded, !feed.interruptionRequested {
             await persistence.notifyTurnCompleted(onScreen: isSessionOnScreen)
         }
@@ -314,14 +328,17 @@ extension AgentConversationModel {
 extension AgentConversationModel {
     public func shutDown() async {
         generation += 1
+        beforeNextTurn = nil
         engine.stopPolling()
+        // Stopped before the checkpoint, which waits for the turn: its tools must not run on.
+        if state == .running { await runtime?.halt() }
+        state = .idle
         await checkpointNow()
         await engine.shutDown()
         queue.clear()
         goal.clearInFlight()
         currentSessionId = nil
         interactions.clear()
-        state = .idle
         continuedProcessing?.complete(success: false)
     }
 
