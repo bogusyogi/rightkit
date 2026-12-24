@@ -20,6 +20,8 @@ path = "src/lib.rs"
 sync = ["dep:rightkit-sync"]
 # `google`: Google mail and calendar records as the assistant's inputs.
 google = ["dep:rightkit-google-apis"]
+# `host_errors`: refusals as the job errors of a resident engine.
+host = ["dep:rightkit-job-queue"]
 
 [dependencies]
 rightkit-sync = { version = "0.4.7", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
@@ -30,5 +32,6 @@ rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-google-apis = { version = "0.3.0", path = "../rightkit-google-apis", optional = true }
 rightkit-time = { version = "0.1.4", path = "../rightkit-time" }
+rightkit-job-queue = { version = "0.6.3", path = "../rightkit-job-queue", default-features = false, optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1" }
