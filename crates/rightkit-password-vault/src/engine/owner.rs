@@ -56,6 +56,8 @@ struct Request {
     args: Vec<String>,
     /// The page a card or address is for. The command line has none.
     origin: Option<String>,
+    /// The file an inject writes, and whether what is there is overwritten.
+    target: Option<(String, bool)>,
     wanted: Vec<Wanted>,
     at: u64,
     state: State,
@@ -150,7 +152,10 @@ fn shown(request: &Request, now: u64) -> Value {
                 "field": w.field })
         })
         .collect();
+    let target = request.target.as_ref();
     json!({
+        "target": target.map(|(path, _)| path),
+        "overwrite": target.map(|(_, overwrite)| overwrite),
         "request": request.id,
         "action": request.action,
         "program": request.program,
@@ -222,6 +227,7 @@ pub(super) fn consent(
         program: None,
         args: Vec::new(),
         origin: Some(origin.to_string()),
+        target: None,
         wanted: wanted.to_vec(),
         at: now,
         state: State::Waiting,
@@ -248,7 +254,23 @@ fn request(
             "`args` belong to `run`, up to 256 of them",
         ));
     }
-    let said: usize = program.iter().chain(&args).map(String::len).sum();
+    let target = records::optional_text(params, "target")?;
+    if target
+        .as_deref()
+        .is_some_and(|path| action != "inject" || !std::path::Path::new(path).is_absolute())
+    {
+        return Err(refuse(
+            "invalid",
+            "`target` is the absolute path an `inject` writes",
+        ));
+    }
+    let overwrite = params.get("overwrite").and_then(Value::as_bool) == Some(true);
+    let said: usize = program
+        .iter()
+        .chain(&args)
+        .chain(&target)
+        .map(String::len)
+        .sum();
     if said > MAX_TEXT_BYTES {
         return Err(refuse("invalid", "the command is too long to show"));
     }
@@ -308,15 +330,21 @@ fn request(
     requests.0.push(Request {
         id: id.clone(),
         conn,
-        action: action.to_string(),
+        // A write to a file is its own action, so a window that cannot name the file cannot allow it.
+        action: if target.is_some() {
+            "inject-file".to_string()
+        } else {
+            action.to_string()
+        },
         program: program.as_deref().map(visible),
         args: args.iter().map(|arg| visible(arg)).collect(),
         origin: None,
+        target: target.as_deref().map(|path| (visible(path), overwrite)),
         wanted,
         at: now,
         state: State::Waiting,
     });
-    Ok(json!({ "request": id, "expires_in": REQUEST_SECONDS }))
+    Ok(json!({ "request": id, "expires_in": REQUEST_SECONDS, "names_target": target.is_some() }))
 }
 
 const TOTP: &str = "totp";
@@ -444,6 +472,22 @@ mod tests {
         );
         assert!(!waiting.to_string().contains("made up"));
         cmds.dispatch("vault.owner.decide", &approve)?;
+
+        // Audit 021-1: an inject that writes a file shows the file and that it is overwritten.
+        let file = std::env::temp_dir().join("out.env");
+        let inject = json!({ "action": "inject", "target": file.to_str(), "overwrite": true,
+            "refs": [{ "item": "Database", "field": "password" }] });
+        ask(3, "vault.owner.request", inject)?;
+        let named = cmds.dispatch("vault.owner.pending", &json!({}))?;
+        assert_eq!(
+            named.pointer("/requests/0/action"),
+            Some(&json!("inject-file"))
+        );
+        assert_eq!(
+            named.pointer("/requests/0/target"),
+            Some(&json!(file.to_str()))
+        );
+        assert_eq!(named.pointer("/requests/0/overwrite"), Some(&json!(true)));
 
         // Another connection gets nothing and does not use it up; the right one gets it once.
         let expired = json!({ "state": "expired" });

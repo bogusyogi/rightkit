@@ -92,6 +92,29 @@ pub fn ask(
     cancel: &AtomicBool,
     wait: &dyn Fn(Duration),
 ) -> Result<Vec<Zeroizing<String>>, OwnerError> {
+    ask_naming(engine, request, None, cancel, wait)
+}
+
+/// [`ask`] for an inject that writes a file: the approval names `target`, the absolute path, and says whether what is
+/// there is overwritten. An engine that does not answer that it shows them is refused, and its request cancelled.
+pub fn ask_to_write(
+    engine: &dyn Engine,
+    request: Request,
+    target: &str,
+    overwrite: bool,
+    cancel: &AtomicBool,
+    wait: &dyn Fn(Duration),
+) -> Result<Vec<Zeroizing<String>>, OwnerError> {
+    ask_naming(engine, request, Some((target, overwrite)), cancel, wait)
+}
+
+fn ask_naming(
+    engine: &dyn Engine,
+    request: Request,
+    target: Option<(&str, bool)>,
+    cancel: &AtomicBool,
+    wait: &dyn Fn(Duration),
+) -> Result<Vec<Zeroizing<String>>, OwnerError> {
     let expected = request.refs.len();
     let refs: Vec<Value> = request
         .refs
@@ -104,12 +127,16 @@ pub fn ask(
             })
         })
         .collect();
-    let params = json!({
+    let mut params = json!({
         "action": request.action.as_str(),
         "refs": refs,
         "program": request.program,
         "args": request.args,
     });
+    if let (Some((path, overwrite)), Some(map)) = (target, params.as_object_mut()) {
+        map.insert("target".to_owned(), json!(path));
+        map.insert("overwrite".to_owned(), json!(overwrite));
+    }
     let response = engine
         .call("vault.owner.request", params)
         .map_err(OwnerError::Engine)?;
@@ -118,6 +145,10 @@ pub fn ask(
         .and_then(Value::as_str)
         .ok_or(OwnerError::Malformed)?
         .to_owned();
+    if target.is_some() && response.get("names_target").and_then(Value::as_bool) != Some(true) {
+        cancel_request(engine, &id);
+        return Err(OwnerError::Malformed);
+    }
     let expires_secs = response
         .get("expires_in")
         .and_then(Value::as_u64)

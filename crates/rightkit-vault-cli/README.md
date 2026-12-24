@@ -35,7 +35,8 @@ the engine. The owner approves it in the app window, and the crate polls the ans
 
 ## Engine calls
 
-- `vault.owner.request` with `{action, refs, program, args}` returns `{request, expires_in}`.
+- `vault.owner.request` with `{action, refs, program, args}` returns `{request, expires_in}`. An inject to a file also
+  sends `target` (absolute) and `overwrite`, and needs `names_target: true` in the answer.
 - `vault.owner.result` with `{request}` returns `pending`, `denied`, `expired`, or
   `approved` with `values` in the order of the references. Values are given once.
 - `vault.owner.cancel` with `{request}` is sent on cancel or expiry. It is best effort.
