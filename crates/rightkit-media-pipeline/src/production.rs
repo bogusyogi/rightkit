@@ -800,9 +800,10 @@ fn handoff(campaign: &Value, director: &Value) -> Value {
     });
 
     // Video: needs a start frame, and the video models read it from a web address only.
-    let start_frame = product_ref
-        .as_deref()
-        .filter(|r| r.starts_with("https://") || r.starts_with("http://"));
+    let start_frame = product_ref.as_deref().filter(|r| {
+        let scheme = r.split_once("://").map_or("", |(scheme, _)| scheme);
+        scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+    });
     let vh = &h["video"];
     let video_aspect = nearest_aspect(&primary_aspect, &strings(vh, "aspects"));
     let lo = vh["min_duration_s"].as_f64().unwrap_or(4.0);

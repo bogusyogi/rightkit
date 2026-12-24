@@ -2106,6 +2106,7 @@ fn export(ctx: &Context, input: &Value) -> GenResult<Value> {
     }
 
     let mut zip_path = Value::Null;
+    let mut manifest_copy = Value::Null;
     if zip {
         // The zip carries its own manifest: one row per exported file.
         let zmanifest = json!({
@@ -2134,11 +2135,14 @@ fn export(ctx: &Context, input: &Value) -> GenResult<Value> {
         // Folder export keeps a manifest copy next to the audio.
         let mut m = m.clone();
         m["export"] = json!({ "format": format, "normalized": normalize, "dir": out_dir.display().to_string(), "exported_at": store::now() });
-        if chosen {
-            write_new(&out_dir, "manifest.json", |dest| write_json(dest, &m))?;
+        let written = if chosen {
+            write_new(&out_dir, "manifest.json", |dest| write_json(dest, &m))?.0
         } else {
-            write_json(&out_dir.join("manifest.json"), &m)?;
-        }
+            let plain = out_dir.join("manifest.json");
+            write_json(&plain, &m)?;
+            plain
+        };
+        manifest_copy = json!(written.display().to_string());
     }
     if let Some(m) = &batch_manifest {
         if let Some(id) = m["batch_id"].as_str() {
@@ -2157,7 +2161,7 @@ fn export(ctx: &Context, input: &Value) -> GenResult<Value> {
 
     Ok(json!({
         "format": format, "normalized": normalize, "count": files.len(),
-        "dir": out_dir.display().to_string(), "files": files, "zip": zip_path,
+        "dir": out_dir.display().to_string(), "files": files, "zip": zip_path, "manifest": manifest_copy,
         "note": if normalize { "EBU R128 loudness normalised (I=-16, TP=-1.5, LRA=11)" } else { "as-synthesised loudness" },
     }))
 }
