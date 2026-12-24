@@ -1,14 +1,20 @@
 //! The opaque attachment authority. Only a host-authenticated active device may use it.
-//! No untrusted upload is read while holding a SQLite transaction.
+//! No untrusted upload is read while holding a SQLite transaction. New ciphertext is published
+//! durably before its short metadata commit; legacy inline chunks remain readable.
 
+use rightkit_fs::atomic::AtomicWriter;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
-    fs::File,
+    fs::{self, File},
     io::{ErrorKind, Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
 };
 
-use crate::{codec::hex_decode, StoredFile};
+use crate::{
+    codec::{hex_decode, hex_encode, random_array},
+    StoredFile,
+};
 
 use super::{
     from_sql_u64, params, read_roster, refused, sql_i64, AuthorityError, Connection, DeviceId,
@@ -18,6 +24,7 @@ use super::{
 const CHUNK: usize = 64 * 1024;
 const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024 + 800 * 16;
 const MAX_FILES: usize = 1_000;
+const BLOB_PREFIX: &str = "blob-";
 
 /// Obtain the device ID from a verified device session, never an account token or body/query field.
 /// The authority separately checks that the device is still active at the point of each effect.
@@ -44,7 +51,9 @@ pub struct StagedUpload {
     id: String,
     size: u64,
     digest: Hash,
-    file: File,
+    store: PathBuf,
+    blob_name: String,
+    file: AtomicWriter,
 }
 
 /// A verified file snapshot, after releasing the DB read transaction. The serving host can
@@ -90,7 +99,13 @@ impl NativeAuthority {
             active(&tx, who)?;
             tx.commit()?;
         }
-        let mut file = tempfile::tempfile_in(&self.stage_dir)?;
+        let blob_name = format!(
+            "{BLOB_PREFIX}{}",
+            hex_encode(
+                &random_array::<16>().map_err(|_| std::io::Error::other("blob ID unavailable"))?
+            )
+        );
+        let mut file = AtomicWriter::create_new_private(&self.blob_dir.join(&blob_name))?;
         let mut remaining = declared_len;
         let mut hash = Sha256::new();
         let mut chunk = vec![0; CHUNK];
@@ -110,7 +125,6 @@ impl NativeAuthority {
         if sealed.take(1).read(&mut chunk[..1])? != 0 || <Hash>::from(hash.finalize()) != digest {
             return Err(refused(400, "bad_file"));
         }
-        file.seek(SeekFrom::Start(0))?;
         Ok(StagedUpload {
             app: who.scope.app.clone(),
             account: who.scope.account.clone(),
@@ -118,6 +132,8 @@ impl NativeAuthority {
             id: id.to_owned(),
             size: declared_len,
             digest,
+            store: self.blob_dir.clone(),
+            blob_name,
             file,
         })
     }
@@ -127,18 +143,19 @@ impl NativeAuthority {
     pub fn commit_file(
         &mut self,
         who: &DeviceScope,
-        mut staged: StagedUpload,
+        staged: StagedUpload,
         now_ms: u64,
     ) -> Result<()> {
         if now_ms > MAX_SEQUENCE {
             return Err(refused(400, "bad_request"));
         }
-        if (staged.app.as_str(), staged.account.as_str(), &staged.device)
-            != (
-                who.scope.app.as_str(),
-                who.scope.account.as_str(),
-                &who.device,
-            )
+        if staged.store != self.blob_dir
+            || (staged.app.as_str(), staged.account.as_str(), &staged.device)
+                != (
+                    who.scope.app.as_str(),
+                    who.scope.account.as_str(),
+                    &who.device,
+                )
         {
             return Err(refused(403, "staging_scope_mismatch"));
         }
@@ -150,14 +167,17 @@ impl NativeAuthority {
         active(&tx, who)?;
         let existing = tx
             .query_row(
-                "SELECT size,digest FROM sealed_file WHERE app=?1 AND account=?2 AND id=?3",
+                "SELECT size,digest,blob_name FROM sealed_file WHERE app=?1 AND account=?2 AND id=?3",
                 params![scope.app, scope.account, staged.id],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?)),
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?, row.get::<_, Option<String>>(2)?)),
             )
             .optional()?;
-        if let Some((size, digest)) = existing {
+        if let Some((size, digest, leaf)) = existing {
             if from_sql_u64(size)? != staged.size || digest.as_slice() != staged.digest.as_slice() {
                 return Err(refused(409, "file_exists"));
+            }
+            if let Some(leaf) = leaf {
+                checked_blob_path(&self.blob_dir, &leaf, staged.size)?;
             }
             tx.commit()?;
             return Ok(());
@@ -174,36 +194,23 @@ impl NativeAuthority {
         {
             return Err(refused(413, "quota_exceeded"));
         }
+        // The stage was streamed/hashed without the SQLite lock. Only durable, exclusive
+        // publication and one small row are left. A crash before commit can leave an orphan,
+        // but a metadata row can never be committed ahead of the blob.
+        staged.file.commit()?;
         tx.execute(
-            "INSERT INTO sealed_file VALUES (?1,?2,?3,?4,?5,?6)",
+            "INSERT INTO sealed_file (app,account,id,size,uploaded,digest,blob_name)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)",
             params![
                 scope.app,
                 scope.account,
                 staged.id,
                 sql_i64(staged.size)?,
                 sql_i64(now_ms)?,
-                &staged.digest[..]
+                &staged.digest[..],
+                staged.blob_name
             ],
         )?;
-        let mut written = 0u64;
-        let mut ordinal = 0u64;
-        let mut chunk = vec![0; CHUNK];
-        {
-            let mut insert = tx.prepare("INSERT INTO sealed_chunk VALUES (?1,?2,?3,?4,?5)")?;
-            while written < staged.size {
-                let len = (staged.size - written).min(CHUNK as u64) as usize;
-                staged.file.read_exact(&mut chunk[..len])?;
-                insert.execute(params![
-                    scope.app,
-                    scope.account,
-                    staged.id,
-                    sql_i64(ordinal)?,
-                    &chunk[..len]
-                ])?;
-                written += len as u64;
-                ordinal += 1;
-            }
-        }
         tx.commit()?;
         Ok(())
     }
@@ -239,11 +246,16 @@ impl NativeAuthority {
     ) -> Result<StagedDownload> {
         check_id(id)?;
         let scope = &who.scope;
-        let tx = self.conn.transaction()?;
+        // Serialize with logical delete until the file handle has been acquired. A published leaf
+        // is never reused, so the verified bytes may be copied after releasing this lock.
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         active(&tx, who)?;
-        let (size, uploaded, digest): (i64, i64, Vec<u8>) = tx.query_row(
-            "SELECT size,uploaded,digest FROM sealed_file WHERE app=?1 AND account=?2 AND id=?3",
-            params![scope.app, scope.account, id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        let (size, uploaded, digest, blob_name): (i64, i64, Vec<u8>, Option<String>) = tx.query_row(
+            "SELECT size,uploaded,digest,blob_name FROM sealed_file WHERE app=?1 AND account=?2 AND id=?3",
+            params![scope.app, scope.account, id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         ).optional()?.ok_or_else(|| refused(404, "file_missing"))?;
         let size = from_sql_u64(size)?;
         let uploaded = from_sql_u64(uploaded)?;
@@ -253,7 +265,19 @@ impl NativeAuthority {
         if size > max_bytes {
             return Err(refused(413, "body_too_large"));
         }
-        let mut file = tempfile::tempfile_in(&self.stage_dir)?;
+        let info = StoredFile {
+            id: id.to_owned(),
+            size,
+            uploaded,
+        };
+        if let Some(name) = blob_name {
+            let path = checked_blob_path(&self.blob_dir, &name, size)?;
+            let source = File::open(path).map_err(blob_read_error)?;
+            tx.commit()?;
+            return snapshot_blob(source, &self.blob_dir, info, &digest);
+        }
+        // Legacy v2 rows have a NULL blob name and a transactional inline snapshot.
+        let mut file = tempfile::tempfile_in(&self.blob_dir)?;
         let mut hash = Sha256::new();
         let mut copied = 0u64;
         let mut expected = 0u64;
@@ -281,18 +305,11 @@ impl NativeAuthority {
         }
         file.seek(SeekFrom::Start(0))?;
         tx.commit()?;
-        Ok(StagedDownload {
-            info: StoredFile {
-                id: id.to_owned(),
-                size,
-                uploaded,
-            },
-            file,
-        })
+        Ok(StagedDownload { info, file })
     }
 
-    /// Refuse malformed batches before mutation, then atomically remove the named files and their
-    /// child chunks. Missing IDs are already absent. Return the requested count, as v2 does.
+    /// Atomically hide the named files and drop any legacy inline chunks. Retire external leaves
+    /// only after the commit; names never get reused. Return the requested count, as v2 does.
     pub fn delete_files(&mut self, who: &DeviceScope, ids: &[String]) -> Result<usize> {
         if ids.is_empty() || ids.len() > MAX_FILES {
             return Err(refused(400, "bad_request"));
@@ -306,16 +323,129 @@ impl NativeAuthority {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         active(&tx, who)?;
+        let mut leaves = Vec::new();
         {
-            let mut stmt =
-                tx.prepare("DELETE FROM sealed_file WHERE app=?1 AND account=?2 AND id=?3")?;
+            let mut stmt = tx.prepare(
+                "DELETE FROM sealed_file WHERE app=?1 AND account=?2 AND id=?3 RETURNING blob_name",
+            )?;
             for id in unique {
-                stmt.execute(params![scope.app, scope.account, id])?;
+                let leaf: Option<Option<String>> = stmt
+                    .query_row(params![scope.app, scope.account, id], |row| row.get(0))
+                    .optional()?;
+                if let Some(Some(name)) = leaf {
+                    check_blob_name(&name)?;
+                    leaves.push(name);
+                }
             }
         }
         tx.commit()?;
+        for name in leaves {
+            // The row is already deleted. An open reader or an interrupted unlink can leave an
+            // orphan, never a visible attachment or a reason to imply that the delete rolled back.
+            let _ = fs::remove_file(self.blob_dir.join(name));
+        }
         Ok(ids.len())
     }
+
+    /// Host-only maintenance: reclaim at most `max_removed` unreferenced published blobs.
+    /// Not a protocol route. No stage names, unrelated files, directories, or links are touched.
+    /// Call periodically outside request serving; pause uploads before separately pruning
+    /// abandoned stages. The iterator does not retain a directory-sized list.
+    pub fn sweep_orphaned_file_blobs(&mut self, max_removed: usize) -> Result<usize> {
+        let mut removed = 0;
+        for entry in fs::read_dir(&self.blob_dir)? {
+            if removed == max_removed {
+                break;
+            }
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(err) if err.kind() == ErrorKind::NotFound => continue,
+                Err(err) => return Err(err.into()),
+            };
+            let name = entry.file_name();
+            let Some(name) = name.to_str().filter(|name| check_blob_name(name).is_ok()) else {
+                continue;
+            };
+            match entry.file_type() {
+                Ok(kind) if kind.is_file() => {}
+                Ok(_) => continue,
+                Err(err) if err.kind() == ErrorKind::NotFound => continue,
+                Err(err) => return Err(err.into()),
+            }
+            let tx = self
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let referenced: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sealed_file WHERE blob_name=?1)",
+                [name],
+                |row| row.get(0),
+            )?;
+            if !referenced {
+                match fs::remove_file(entry.path()) {
+                    Ok(()) => removed += 1,
+                    Err(err) if err.kind() == ErrorKind::NotFound => {}
+                    Err(err) => return Err(err.into()),
+                }
+            }
+            tx.commit()?;
+        }
+        Ok(removed)
+    }
+}
+
+fn check_blob_name(name: &str) -> Result<&str> {
+    let id = name
+        .strip_prefix(BLOB_PREFIX)
+        .ok_or(AuthorityError::Corrupt)?;
+    check_id(id).map_err(|_| AuthorityError::Corrupt)?;
+    Ok(name)
+}
+
+fn checked_blob_path(root: &Path, name: &str, size: u64) -> Result<PathBuf> {
+    let path = root.join(check_blob_name(name)?);
+    let metadata = fs::symlink_metadata(&path).map_err(blob_read_error)?;
+    if !metadata.is_file() || metadata.len() != size {
+        return Err(AuthorityError::Corrupt);
+    }
+    Ok(path)
+}
+
+fn blob_read_error(err: std::io::Error) -> AuthorityError {
+    if err.kind() == ErrorKind::NotFound {
+        AuthorityError::Corrupt
+    } else {
+        err.into()
+    }
+}
+
+fn snapshot_blob(
+    mut source: File,
+    root: &Path,
+    info: StoredFile,
+    digest: &[u8],
+) -> Result<StagedDownload> {
+    let mut file = tempfile::tempfile_in(root)?;
+    let mut hash = Sha256::new();
+    let mut left = info.size;
+    let mut bytes = vec![0; CHUNK];
+    while left > 0 {
+        let len = left.min(CHUNK as u64) as usize;
+        if let Err(err) = source.read_exact(&mut bytes[..len]) {
+            return if err.kind() == ErrorKind::UnexpectedEof {
+                Err(AuthorityError::Corrupt)
+            } else {
+                Err(err.into())
+            };
+        }
+        hash.update(&bytes[..len]);
+        file.write_all(&bytes[..len])?;
+        left -= len as u64;
+    }
+    if source.read(&mut bytes[..1])? != 0 || digest != <Hash>::from(hash.finalize()).as_slice() {
+        return Err(AuthorityError::Corrupt);
+    }
+    file.seek(SeekFrom::Start(0))?;
+    Ok(StagedDownload { info, file })
 }
 
 fn active(db: &Connection, who: &DeviceScope) -> Result<()> {
@@ -782,6 +912,133 @@ mod tests {
                 .status,
             404
         );
+    }
+
+    fn stored_leaf(store: &NativeAuthority, id: &str) -> PathBuf {
+        let leaf: String = store.conn.query_row(
+            "SELECT blob_name FROM sealed_file WHERE app='rightpass' AND account='synthetic-vault' AND id=?1",
+            [id], |r| r.get(0),
+        ).unwrap();
+        store.blob_dir.join(leaf)
+    }
+
+    #[test]
+    fn v3_stores_only_metadata_in_sqlite_and_rejects_damaged_blob_bytes() {
+        let scratch = Scratch::new();
+        let keys = device();
+        let client = host(scratch.db(), "rightpass", "synthetic-vault", &keys);
+        let bytes = vec![27; CHUNK + 13];
+        let files = client.files().unwrap();
+        files.put(ID, &sha_hex(&bytes), bytes.clone()).unwrap();
+        let path = {
+            let store = client.carrier.store.borrow();
+            let inline: i64 = store
+                .conn
+                .query_row("SELECT COUNT(*) FROM sealed_chunk", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(inline, 0);
+            stored_leaf(&store, ID)
+        };
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        fs::write(path, vec![17; bytes.len()]).unwrap();
+        assert!(matches!(
+            client
+                .carrier
+                .store
+                .borrow_mut()
+                .get_file(&client.carrier.who, ID, bytes.len() as u64),
+            Err(AuthorityError::Corrupt)
+        ));
+    }
+
+    #[test]
+    fn failed_metadata_commit_can_leave_only_an_unserved_reclaimable_blob() {
+        let scratch = Scratch::new();
+        let keys = device();
+        let client = host(scratch.db(), "rightpass", "synthetic-vault", &keys);
+        let files = client.files().unwrap();
+        let bytes = vec![13; CHUNK + 23];
+        files.put(ID, &sha_hex(&bytes), bytes.clone()).unwrap();
+        client
+            .carrier
+            .store
+            .borrow()
+            .conn
+            .execute_batch(
+                "CREATE TEMP TRIGGER fail_commit BEFORE INSERT ON sealed_file
+             BEGIN SELECT RAISE(ABORT,'synthetic file metadata failure'); END;",
+            )
+            .unwrap();
+        assert!(files.put(ID2, &sha_hex(&bytes), bytes.clone()).is_err());
+        assert_eq!(files.list().unwrap().len(), 1);
+        assert!(files.get(ID2, bytes.len() as u64).is_err());
+        let separate = client.carrier.store.borrow().blob_dir.join("operator-note");
+        fs::write(&separate, b"not an authority blob").unwrap();
+        drop(client);
+
+        let client = host(scratch.db(), "rightpass", "synthetic-vault", &keys);
+        let files = client.files().unwrap();
+        assert_eq!(
+            client
+                .carrier
+                .store
+                .borrow_mut()
+                .sweep_orphaned_file_blobs(1)
+                .unwrap(),
+            1
+        );
+        assert_eq!(fs::read(separate).unwrap(), b"not an authority blob");
+        assert_eq!(files.get(ID, bytes.len() as u64).unwrap(), bytes);
+        assert_eq!(
+            client
+                .carrier
+                .store
+                .borrow_mut()
+                .sweep_orphaned_file_blobs(1)
+                .unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn v2_inline_file_survives_additive_migration_and_can_be_deleted() {
+        let scratch = Scratch::new();
+        let keys = device();
+        let client = host(scratch.db(), "rightpass", "synthetic-vault", &keys);
+        let bytes = [193, 0, 7, 64];
+        {
+            let store = client.carrier.store.borrow();
+            store
+                .conn
+                .execute_batch(
+                    "DROP INDEX sealed_file_blob; ALTER TABLE sealed_file DROP COLUMN blob_name;
+                 PRAGMA user_version=2;",
+                )
+                .unwrap();
+            store
+                .conn
+                .execute(
+                    "INSERT INTO sealed_file VALUES ('rightpass','synthetic-vault',?1,4,42,?2)",
+                    params![ID, &crate::codec::sha256(&bytes)[..]],
+                )
+                .unwrap();
+            store
+                .conn
+                .execute(
+                    "INSERT INTO sealed_chunk VALUES ('rightpass','synthetic-vault',?1,0,?2)",
+                    params![ID, &bytes[..]],
+                )
+                .unwrap();
+        }
+        drop(client);
+        let client = host(scratch.db(), "rightpass", "synthetic-vault", &keys);
+        let files = client.files().unwrap();
+        assert_eq!(files.get(ID, 4).unwrap(), bytes);
+        files.delete(&[ID.into()]).unwrap();
+        assert!(files.get(ID, 4).is_err());
+        files.put(ID, &sha_hex(&bytes), bytes.to_vec()).unwrap();
+        assert_eq!(files.get(ID, 4).unwrap(), bytes);
+        assert!(stored_leaf(&client.carrier.store.borrow(), ID).is_file());
     }
 
     #[test]

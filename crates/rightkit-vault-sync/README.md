@@ -25,13 +25,23 @@ stored duplicate or independently valid position in the same batch. Before cutov
 the real reference server. No transport or cryptographic
 format changes are made.
 
-The v2 attachment component accepts only a verified device principal and checks that the device is active on every
-operation and again inside the upload commit. It checks exact length and SHA-256 on a size-bounded private stage before
-opening a writer transaction. Metadata and ciphertext chunks commit or delete together. Reads verify a private snapshot
-before serving, and an identical retry keeps the original upload receipt. The host must supply streaming size and
-request-duration limits, bounded concurrent staging and authentication; the account-only v2 JSON adapter does not
-route attachments. The separate device-scoped adapter handles the existing v2 binary/JSON file paths, and still needs a listener
-with the production auth policy and qualification against the reference server. Schema v2 upgrades only the native v1 authority database, leaving its log and roster intact.
+The v2 attachment component accepts only a verified device principal, rechecks active membership at the upload commit,
+and verifies declared length and ciphertext digest on a bounded private stage before acquiring a writer lock. In native
+schema v3, new attachments live in the authority's private sibling `<database>.sealed-blobs` directory. SQLite contains
+file identity, size, digest, quota and an opaque storage name only. A durable exclusive publish precedes the metadata
+commit. A crash can leave an unreferenced blob, not publish incomplete bytes. Logical delete commits before physical
+unlink; the host's `sweep_orphaned_file_blobs` maintenance may reclaim only unreferenced published names under the same
+writer admission. Stages are never swept by that API; handle abandoned stages when the host is stopped. Use a private
+local filesystem, restrict the service account, never copy just SQLite for a backup, and quiesce the entire authority for
+backup/restore of the database **and** blob directory. Legacy native v2 inline attachments stay readable and deletable
+without a payload rewrite. There is no Worker database migration.
+
+A download opens the immutable generation under active-device admission, then creates a bounded, verified ciphertext
+snapshot without holding the SQLite lock during the external payload read or network response. Identical valid retries
+retain the original upload receipt. The host must supply request-size/duration limits and bounded upload/download
+concurrency, staging/disk pressure control, authentication and origin policy. The account-only JSON adapter never routes
+attachments; a separate device-scoped adapter already defines the v2 file wire paths. Native listener, production auth and
+real cross-platform restart/backup qualification remain separate; this does not replace the reference Worker/Node host.
 
 ## What it builds on
 

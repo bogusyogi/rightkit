@@ -42,6 +42,8 @@ pub enum AuthorityError {
     Refused { status: u16, code: &'static str },
     #[error("native authority path is unavailable")]
     Io(#[from] std::io::Error),
+    #[error("native authority blob storage is unavailable")]
+    Blob(#[from] rightkit_fs::FsError),
     #[error("native authority storage is unavailable")]
     Database(#[from] rightkit_db::DbError),
     #[error("native authority transaction failed")]
@@ -131,19 +133,13 @@ pub struct NativeAuthority {
     conn: Connection,
     log_quota_bytes: u64,
     file_quota_bytes: u64,
-    stage_dir: PathBuf,
+    blob_dir: PathBuf,
 }
 impl NativeAuthority {
     pub fn open(path: impl Into<PathBuf>) -> Result<Self> {
         let mut options = DbOptions::new(path);
         options.durability = DurabilityProfile::Full;
         options.foreign_keys = true;
-        let stage_dir = options
-            .path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| std::path::Path::new("."))
-            .to_path_buf();
         // Do not apply writer pragmas to an existing unrelated database.
         if options.path.try_exists()? {
             let read = options.open_read_only()?;
@@ -152,6 +148,16 @@ impl NativeAuthority {
         let mut conn = options.open_writer()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version = check_layout(&tx)?;
+        let database = std::fs::canonicalize(&options.path)?;
+        let mut leaf = database
+            .file_name()
+            .ok_or(AuthorityError::Corrupt)?
+            .to_os_string();
+        leaf.push(".sealed-blobs");
+        let blob_dir = database.with_file_name(leaf);
+        rightkit_fs::atomic::create_dir_all_durable(&blob_dir, true)?;
+        // Retry an interrupted directory creation's parent sync even when the leaf already exists.
+        rightkit_fs::atomic::try_sync_dir(database.parent().ok_or(AuthorityError::Corrupt)?)?;
         if version == 0 {
             tx.execute_batch(
                 "CREATE TABLE roster (
@@ -185,14 +191,22 @@ impl NativeAuthority {
                     FOREIGN KEY (app,account,id) REFERENCES sealed_file(app,account,id) ON DELETE CASCADE
                  ) WITHOUT ROWID;",
             )?;
-            tx.pragma_update(None, "user_version", 2)?;
+        }
+        if version < 3 {
+            // A NULL blob name keeps v2 inline files readable without rewriting an existing authority.
+            tx.execute_batch(
+                "ALTER TABLE sealed_file ADD COLUMN blob_name TEXT;
+                 CREATE UNIQUE INDEX sealed_file_blob ON sealed_file(blob_name)
+                     WHERE blob_name IS NOT NULL;",
+            )?;
+            tx.pragma_update(None, "user_version", 3)?;
         }
         tx.commit()?;
         Ok(Self {
             conn,
             log_quota_bytes: DEFAULT_LOG_QUOTA_BYTES,
             file_quota_bytes: 1024 * 1024 * 1024,
-            stage_dir,
+            blob_dir,
         })
     }
 
@@ -529,7 +543,7 @@ fn check_layout(db: &Connection) -> Result<u32> {
     let application: u32 = db.pragma_query_value(None, "application_id", |row| row.get(0))?;
     let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
     match (application, version) {
-        (APPLICATION_ID, 1 | 2) => Ok(version),
+        (APPLICATION_ID, 1..=3) => Ok(version),
         (0, 0) => {
             let existing: bool = db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%')",

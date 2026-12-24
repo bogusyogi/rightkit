@@ -23,8 +23,8 @@ http = ["dep:rightkit-http"]
 driver = ["http", "mirror", "rightkit-password-vault/engine", "dep:rightkit-credentials", "dep:rightkit-fs"]
 # `mirror::Mirror`: keeps an unlocked vault and a `SyncClient` in line, with no thread, file or HTTP of its own.
 mirror = ["dep:rightkit-password-vault"]
-# Portable SQLite authority for the existing v2 opaque envelopes; no listener or credentials.
-native-authority = ["dep:rightkit-db", "dep:tempfile"]
+# Portable SQLite authority and sealed-file directory; no listener or credentials.
+native-authority = ["dep:rightkit-db", "dep:rightkit-fs", "dep:tempfile"]
 
 [dependencies]
 rightkit-db = { version = "0.5.14", path = "../rightkit-db", optional = true, default-features = false }
