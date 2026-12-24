@@ -711,7 +711,8 @@ impl SessionEngine {
         // The language server's view of each code file the edit touched rides in the same result
         // (bounded, dropped when no server answers), so the model fixes a broken edit next step.
         #[cfg(feature = "host")]
-        if !result.is_error && !result.mutations.is_empty() {
+        // Not after a stop, which starts no language server.
+        if !result.is_error && !result.mutations.is_empty() && !self.interrupt_is_pending() {
             if let Some(block) = self.inline_file_diagnostics(&result).await {
                 result.content = format!("{}\n\n{block}", result.content);
             }

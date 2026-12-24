@@ -24,6 +24,102 @@ impl SessionEngine {
             .unwrap_or_default()
     }
 
+    /// The fan-out over one set of tool results, as dispatch and the completion re-check run it.
+    pub(in crate::engine) fn fan_out_request<'a>(
+        &'a self,
+        turn_results: &'a std::collections::HashMap<
+            String,
+            rightkit_agent_coding_tools::ToolResult,
+        >,
+        receipts: &'a std::collections::HashMap<String, crate::assurance_broker::ToolReceipt>,
+    ) -> crate::verify_fanout::FanoutRequest<'a> {
+        crate::verify_fanout::FanoutRequest {
+            session_id: &self.session_id,
+            workspace_root: &self.workspace_root,
+            permission_mode: self.permission_mode,
+            workspace_trust: self.workspace_trust,
+            turn_results,
+            receipt_binding: crate::verify_fanout::ReceiptBinding::Enforced { receipts },
+            command_verifiers: crate::verify_fanout::default_command_verifiers(
+                &self.workspace_root,
+            ),
+            budgets: crate::verify_fanout::VerifyBudgets::default(),
+        }
+    }
+
+    /// Says which edited files a stop left unverified: in an observation for the host, and in the note the
+    /// model reads next. Says nothing when no verifier applied to the edits.
+    pub(in crate::engine) fn record_edits_not_verified(
+        &mut self,
+        turn_results: &std::collections::HashMap<String, rightkit_agent_coding_tools::ToolResult>,
+        receipts: &std::collections::HashMap<String, crate::assurance_broker::ToolReceipt>,
+        iteration: usize,
+        sid: &str,
+    ) {
+        const NOT_VERIFIED: &str = "not verified, the turn was stopped";
+        let files =
+            crate::verify_fanout::files_to_verify(self.fan_out_request(turn_results, receipts));
+        if files.is_empty() {
+            return;
+        }
+        let list = files
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let fields = std::collections::HashMap::from([
+            ("aggregate".to_string(), "unavailable".to_string()),
+            ("notVerified".to_string(), list.clone()),
+            ("iteration".to_string(), iteration.to_string()),
+        ]);
+        self.emit(|seq| ProtocolEvent::OrchestrationObservationRecorded {
+            session_id: sid.to_string(),
+            seq,
+            created_at: now_iso(),
+            observation: rightkit_agent_engine_protocol::OrchestrationObservation {
+                id: format!("pvf-stopped-{iteration}"),
+                kind: "post_edit_verification".into(),
+                subject: sid.to_string(),
+                summary: format!("{} edited file(s) {NOT_VERIFIED}", files.len()),
+                fields,
+                created_at: now_iso(),
+            },
+        });
+        let note = crate::tool_result_store::bound_gate_text(
+            &mut self.tool_results,
+            &format!("[post-edit verification] {NOT_VERIFIED}: {list}"),
+        );
+        self.transcript.push_nudge(note.clone());
+        self.emit(|seq| ProtocolEvent::HumanSteeringInjected {
+            session_id: sid.to_string(),
+            seq,
+            created_at: now_iso(),
+            injected_by: crate::verify_fanout::injection::FOLLOWUP_SOURCE.into(),
+            content_preview: note.chars().take(80).collect(),
+            text: Some(crate::engine::engine_loop::bound_interjection_text(&note)),
+        });
+    }
+
+    /// What a stopped streamed reply still does with the calls it finished, none of which starts a process:
+    /// the stall guardrail sees their results, and their unverified edits are said.
+    pub(in crate::engine) fn settle_stopped_reply_edits(
+        &mut self,
+        calls: &[ToolCall],
+        turn_results: &std::collections::HashMap<String, rightkit_agent_coding_tools::ToolResult>,
+        iteration: usize,
+        sid: &str,
+    ) {
+        for call in calls {
+            if let Some(result) = turn_results.get(&call.id) {
+                self.stall_guardrail.observe_result(call, &result.content);
+            }
+        }
+        if self.auto_post_edit_diagnostics {
+            let receipts = self.assurance_mutation_receipts();
+            self.record_edits_not_verified(turn_results, &receipts, iteration, sid);
+        }
+    }
+
     /// The shared post-edit verification fan-out gate (Block 2). Runs the
     /// bounded fan-out, emits the typed orchestration observation (verifier
     /// status, requirement, covered paths, reasons — zero findings never
@@ -43,24 +139,16 @@ impl SessionEngine {
             return None;
         }
         let receipts = self.assurance_mutation_receipts();
-        let report = crate::verify_fanout::run_verify_fanout(crate::verify_fanout::FanoutRequest {
-            session_id: &self.session_id,
-            workspace_root: &self.workspace_root,
-            permission_mode: self.permission_mode,
-            workspace_trust: self.workspace_trust,
-            turn_results,
-            receipt_binding: crate::verify_fanout::ReceiptBinding::Enforced {
-                receipts: &receipts,
-            },
-            // A stopped turn starts no process of its own.
-            command_verifiers: if self.interrupt_is_pending() {
-                Vec::new()
-            } else {
-                crate::verify_fanout::default_command_verifiers(&self.workspace_root)
-            },
-            budgets: crate::verify_fanout::VerifyBudgets::default(),
-        })
-        .await;
+        // A stop, for one a revoke, starts no process: the fan-out is not begun, and one under way is
+        // dropped, which aborts its units and kills their processes.
+        let run =
+            crate::verify_fanout::run_verify_fanout(self.fan_out_request(turn_results, &receipts));
+        let Some(report) =
+            crate::engine::session_controls::unless_stopped(self.interrupt_rx.clone(), run).await
+        else {
+            self.record_edits_not_verified(turn_results, &receipts, iteration, sid);
+            return None;
+        };
         if report.mutated_paths.is_empty() && !report.is_fenced() {
             return None;
         }
@@ -328,7 +416,8 @@ impl SessionEngine {
                     // gated as side-effect-free and idempotent by
                     // `can_dispatch_readonly_fast`.
                     for call in &calls {
-                        if self.stop_before_next_call(sid, &response.tool_calls, &mut turn_results) {
+                        if self.stop_before_next_call(sid, &response.tool_calls, &mut turn_results)
+                        {
                             break 'runs;
                         }
                         if started_calls > 0 && self.steer_is_pending() {
@@ -359,15 +448,18 @@ impl SessionEngine {
             }
         }
         // One model reply's tool calls have all finished: tell `PostToolBatch` hooks.
-        self.run_lifecycle_hooks(
-            "PostToolBatch",
-            &[(
-                "RIGHTKIT_HOOK_TOOL_COUNT",
-                response.tool_calls.len().to_string(),
-            )],
-        )
-        .await;
-        self.run_file_changed_hooks(&turn_results).await;
+        // Hooks are processes, so a stopped turn starts none of them.
+        if !self.interrupt_is_pending() {
+            self.run_lifecycle_hooks(
+                "PostToolBatch",
+                &[(
+                    "RIGHTKIT_HOOK_TOOL_COUNT",
+                    response.tool_calls.len().to_string(),
+                )],
+            )
+            .await;
+            self.run_file_changed_hooks(&turn_results).await;
+        }
 
         // ─── Block 1: typed unbacked-mutation guard ────────────────────────
         // A WriteFile-class success with an empty `mutations` list is a
@@ -460,15 +552,18 @@ impl SessionEngine {
             }
         }
         // One model reply's tool calls have all finished: tell `PostToolBatch` hooks.
-        self.run_lifecycle_hooks(
-            "PostToolBatch",
-            &[(
-                "RIGHTKIT_HOOK_TOOL_COUNT",
-                response.tool_calls.len().to_string(),
-            )],
-        )
-        .await;
-        self.run_file_changed_hooks(turn_results).await;
+        // Hooks are processes, so a stopped turn starts none of them.
+        if !self.interrupt_is_pending() {
+            self.run_lifecycle_hooks(
+                "PostToolBatch",
+                &[(
+                    "RIGHTKIT_HOOK_TOOL_COUNT",
+                    response.tool_calls.len().to_string(),
+                )],
+            )
+            .await;
+            self.run_file_changed_hooks(turn_results).await;
+        }
         let unbacked =
             crate::post_turn_gate::detect_unbacked_mutations(&response.tool_calls, turn_results);
         if !unbacked.is_empty() {

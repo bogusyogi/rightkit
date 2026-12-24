@@ -40,9 +40,11 @@ async fn run_post_tool_hooks(
             None => std::future::pending().await,
         }
     };
+    // Read the stop first: a hook is a process, and a stopped turn starts none.
     let mut report = tokio::select! {
-        report = hooks => report,
+        biased;
         () = stopped => return Default::default(),
+        report = hooks => report,
     };
     if let Some(text) = report.content.take() {
         result.content = text;
