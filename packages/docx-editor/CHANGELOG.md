@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.3
+- Fixed: Print and Save as PDF hold every page of a document of 8 pages or more. Pages away from the view came out blank or were left off.
 - Fixed: a crafted Word file could pass the size check before opening, through shifted or miscounted ZIP records or a part larger than it declares. All are refused.
 
 - Fixed: Print and Save as PDF no longer load anything from the network that a Word file names.
