@@ -69,6 +69,8 @@ enum State {
 struct Inner {
     state: State,
     retained: Vec<Retained>,
+    /// Recordings the host could not take, newest last, each with its length. [`Dictation::retry`] sends them again.
+    failed: Vec<(PathBuf, u64)>,
 }
 
 pub struct Dictation {
@@ -99,6 +101,7 @@ impl Dictation {
             inner: Mutex::new(Inner {
                 state: State::Idle,
                 retained: Vec::new(),
+                failed: Vec::new(),
             }),
         }
     }
@@ -152,11 +155,10 @@ impl Dictation {
     }
 
     fn owned_paths(&self) -> HashSet<PathBuf> {
-        self.lock()
-            .retained
-            .iter()
-            .map(|r| r.path.clone())
-            .collect()
+        let inner = self.lock();
+        let retained = inner.retained.iter().map(|r| r.path.clone());
+        let failed = inner.failed.iter().map(|(path, _)| path.clone());
+        retained.chain(failed).collect()
     }
 
     pub fn start(&self) -> Result<(), VoiceFailure> {
@@ -231,17 +233,56 @@ impl Dictation {
             Ok(path) => path,
             Err(_) => return Err(self.fail(VoiceCode::MicFailed)),
         };
-        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        self.events.emit(&VoiceEvent::TranscriptionRequested {
-            request_id: request_id.clone(),
-            size,
-            duration_ms: captured.duration_ms(),
-        });
-
         let token = CancelToken::new();
         self.lock().state = State::Transcribing {
             token: token.clone(),
         };
+        let duration_ms = captured.duration_ms();
+        self.submit(&root, request_id, path, duration_ms, token, progress)
+    }
+
+    /// Sends the newest recording the host could not take again. `Cancelled` when there is none.
+    pub fn retry(
+        &self,
+        progress: impl FnMut(Phase) + Send + 'static,
+    ) -> Result<String, VoiceFailure> {
+        let Some(root) = self.root.clone() else {
+            return Err(VoiceCode::NoHost.into());
+        };
+        let request_id = new_request_id(&self.request_prefix).map_err(|_| VoiceCode::MicFailed)?;
+        let token = CancelToken::new();
+        let (path, duration_ms) = {
+            let mut inner = self.lock();
+            if !matches!(inner.state, State::Idle) {
+                return Err(VoiceCode::MicBusy.into());
+            }
+            let Some(recording) = inner.failed.pop() else {
+                return Err(VoiceCode::Cancelled.into());
+            };
+            inner.state = State::Transcribing {
+                token: token.clone(),
+            };
+            recording
+        };
+        self.submit(&root, request_id, path, duration_ms, token, progress)
+    }
+
+    /// Hands a written recording to the host; the state is already `Transcribing` under `token`.
+    fn submit(
+        &self,
+        root: &Path,
+        request_id: String,
+        path: PathBuf,
+        duration_ms: u64,
+        token: CancelToken,
+        progress: impl FnMut(Phase) + Send + 'static,
+    ) -> Result<String, VoiceFailure> {
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        self.events.emit(&VoiceEvent::TranscriptionRequested {
+            request_id: request_id.clone(),
+            size,
+            duration_ms,
+        });
 
         let started = Instant::now();
         let events = self.events.clone();
@@ -268,7 +309,7 @@ impl Dictation {
             });
 
         let result = transcribe_via_service_policy(
-            &root,
+            root,
             CLIENT_ROLE,
             &path,
             &mut opts,
@@ -289,7 +330,9 @@ impl Dictation {
             Err(error) => {
                 let code = VoiceCode::from_client(&error);
                 if code == VoiceCode::Cancelled {
-                    self.after_cancel(&root, &token, request_id, path);
+                    self.after_cancel(root, &token, request_id, path);
+                } else if can_retry(code) {
+                    self.lock().failed.push((path, duration_ms));
                 } else {
                     self.folder.remove(&path);
                 }
@@ -353,9 +396,57 @@ impl Dictation {
     }
 }
 
+/// The host could not take the recording; nothing says the recording is at fault.
+fn can_retry(code: VoiceCode) -> bool {
+    matches!(
+        code,
+        VoiceCode::NoHost
+            | VoiceCode::HostLost
+            | VoiceCode::HostUnavailable
+            | VoiceCode::LeaseUnavailable
+            | VoiceCode::QueueFull
+            | VoiceCode::Timeout
+    )
+}
+
 pub fn new_request_id(prefix: &str) -> Result<String, getrandom::Error> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes)?;
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     Ok(format!("{prefix}{hex}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Silent;
+
+    impl VoiceEvents for Silent {
+        fn emit(&self, _: &VoiceEvent) {}
+    }
+
+    #[test]
+    fn a_recording_no_host_took_is_kept_and_can_be_sent_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = RecordingFolder::under(temp.path(), "recordings").unwrap();
+        let recordings = folder.dir().to_path_buf();
+        let dictation = Dictation::new(
+            true,
+            Some(temp.path().join("no-host")),
+            folder,
+            Arc::new(Silent),
+            Box::new(|| unreachable!("nothing is recorded")),
+        );
+        let kept = || std::fs::read_dir(&recordings).unwrap().count();
+        let captured = Captured {
+            samples: vec![0.0; 16_000],
+            sample_rate: 16_000,
+        };
+        let failed = dictation.transcribe(captured, |_| {}).unwrap_err();
+        assert_eq!(failed.code, VoiceCode::NoHost);
+        assert_eq!(kept(), 1);
+        assert_eq!(dictation.retry(|_| {}).unwrap_err().code, VoiceCode::NoHost);
+        assert_eq!(kept(), 1);
+    }
 }
