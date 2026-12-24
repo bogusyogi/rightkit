@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.7
+- Additive, moved from a host, written, not compiled: `published_usage::account_email`, `ProviderRow`, `ErrorWords` and `push_provider_row`, the publisher side of the account rows. Adds `rightkit-app-settings`.
 
 - Additive: `cli`, the account command; written, not compiled.
 - Additive, moved from a host. `switcher_card::Switcher`: the list refresh and press sequence behind a Claude Desktop account card; the host implements `SwitcherHost`. Not compiled or run.
