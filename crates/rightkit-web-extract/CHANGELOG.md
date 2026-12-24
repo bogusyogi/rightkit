@@ -6,6 +6,7 @@
 
 ## 0.1.2
 
+- A redirect is resolved with the `url` crate and has to lead to an http(s) address. Not compiled. (audit 022-1)
 - Unit tests and debug-assertion switches removed (Adrian, 2026-11-03: end-to-end tests only; no debug assertions). Release behaviour unchanged.
 
 ## 0.1.1

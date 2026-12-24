@@ -46,17 +46,13 @@ pub fn run(host: &Host, settings: &Settings, call: &Call, args: &Value) -> Optio
     Some(policy::agent_gate(settings, call).and_then(|()| tool(host, call, args)))
 }
 
+/// Host and non-default port of an https address, as the browser reads it. One with a user name or
+/// password is refused.
 fn origin_of(url: &str) -> Option<(String, Option<u16>)> {
-    let rest = url.strip_prefix("https://")?;
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..end];
-    if authority.is_empty() || authority.contains('@') {
-        return None;
-    }
-    match authority.rsplit_once(':') {
-        Some((host, port)) => Some((host.to_ascii_lowercase(), Some(port.parse().ok()?))),
-        None => Some((authority.to_ascii_lowercase(), None)),
-    }
+    let url = url::Url::parse(url).ok()?;
+    let plain = url.scheme() == "https" && url.username().is_empty() && url.password().is_none();
+    let host = url.host_str().filter(|_| plain)?;
+    Some((host.to_string(), url.port()))
 }
 
 pub fn verify_fill_target(

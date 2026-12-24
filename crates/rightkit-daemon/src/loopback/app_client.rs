@@ -43,16 +43,9 @@ pub(super) fn daemon_client_with_idle(
     total: Option<Duration>,
     idle: Option<Duration>,
 ) -> Result<AsyncClient, HttpError> {
-    let host = base_url
-        .split("://")
-        .nth(1)
-        .and_then(|rest| rest.split(['/', '?', '#']).next())
-        .map(|authority| authority.rsplit('@').next().unwrap_or(authority))
-        .map(|authority| match authority.strip_prefix('[') {
-            Some(v6) => v6.split(']').next().unwrap_or(v6).to_owned(),
-            None => authority.split(':').next().unwrap_or(authority).to_owned(),
-        })
-        .filter(|host| !host.is_empty());
+    let host = url::Url::parse(base_url)
+        .ok()
+        .and_then(|url| Some(url.host_str()?.trim_matches(['[', ']']).to_owned()));
     let mut policy = AddressPolicy::public_web();
     if let Some(host) = host {
         policy = policy.allow_if(vec![host], |_| true);
