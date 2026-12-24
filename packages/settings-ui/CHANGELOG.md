@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Rules moved from an app, additive, not compiled: `./remote-approvals-logic` `decisionPin`, and `canDecide`, `canApprove`, `approve`, `lacksPin` from `useRemoteApprovals`; `notSavedText`; `useOwnerPinEntry` `ready` and `submit`; `useCapDraft` `shownText` and `canSave` (its words now take `noAmount` too).
 - `useModelUpdateTriggers` takes `onNavigateRequest`, run when a navigation request names the prompt's model, so a host no longer matches that request a second time. Additive. Written, not compiled.
 - Fix: `licenseSection`: `onActivated` fired after "Verify purchase" on an active licence. It now follows an activation only; `useLicenseSection` takes `onActivated`.
 - `useDeviceKeySync`: `keyElsewhere` after `createKey` is refused with `sync_key_elsewhere`, and `replaceKey`, from the optional `DeviceKeySyncClient.replaceKey`, for a key that is lost; the next status read drops the offer. Moved from an app (bogusyogi/prana#774). Additive, not compiled.

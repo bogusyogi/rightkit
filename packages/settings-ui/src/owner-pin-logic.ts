@@ -30,7 +30,12 @@ export function useOwnerPinEntry(pinOffered: () => Promise<boolean>) {
     setPin("");
     return typed;
   };
-  return { pin, setPin, settingPin, setSettingPin, offered, take };
+  /** Sends what was typed and clears the field; an empty field sends nothing. */
+  const submit = (send: (typed: string) => void) => {
+    const typed = take();
+    if (typed !== "") send(typed);
+  };
+  return { pin, setPin, settingPin, setSettingPin, offered, take, ready: pin !== "", submit };
 }
 
 /** The codes a host puts before the message when the owner check stands in the way. */

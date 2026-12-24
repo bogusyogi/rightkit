@@ -159,6 +159,10 @@ export interface SettingAnswer {
   reason?: string;
 }
 
+/** Why a setting was not saved: no answer yet, or the host's own reason. */
+export const notSavedText = (answer: SettingAnswer | null | undefined, words: { noAnswer: string; notSaved: (why: string | undefined) => string }): string =>
+  !answer || answer.status === "pending" ? words.noAnswer : words.notSaved(answer.reason ?? answer.status);
+
 export interface ProtectedSettingsHost {
   isProtected(key: string): boolean;
   /** The setting's name as the platform's check shows it. */
