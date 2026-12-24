@@ -1,7 +1,17 @@
 # Changelog
 
 ## 0.2.6
-- Security: AutoSafe ran a command unasked when quoting, backslashes, braces, wildcards, heredoc backticks or unusual blank characters hid a deletion or a command (`find . \-delete`); it now asks. A quoted value glued to an option (`--include="*.rs"`, `-d' '`) and a backslash inside double quotes now ask too. Not compiled.
+- Security: AutoSafe ran a command unasked when quoting, backslashes, braces, wildcards, heredoc backticks or unusual blank characters hid a deletion or a command (`find . \-delete`); it now asks. Not compiled.
+- Security: a command after or inside a here-document ran unasked when the shell and AutoSafe ended it at different places (an odd delimiter, a line that only starts with it, two on one line) or it held `$[`; only a delimiter of letters, digits and `_` with its own closing line is accepted now, and the rest asks. Not compiled.
+- Security: `bash --rcfile -c ls` ran a file named `ls` unasked; before `-c` only short options that take no value are accepted now. Not compiled.
+- Security: `bash \  -c ls` ran a file named by the escaped space unasked; a backslash before a space or tab now asks. Not compiled.
+- Security: `nice -n * ls` or `timeout * ls` could run a file name as a program; a leading wildcard after `nice`, `timeout`, `stdbuf`, `ionice`, `chrt` or `env` now asks. Not compiled.
+- Security: `printf '%n' PATH` changed a variable unasked; `%n` now asks. Not compiled.
+- Security: `sed` wrote a file unasked through a delimiter inside `[...]`, an unknown `s` flag or a wildcard that brings in a second script; each now asks. Not compiled.
+- Security: `tree -Lo 1 out` wrote `out` unasked; `I`, `L` or `P` inside a cluster now asks unless it is last or `L` has its number attached. Not compiled.
+- Security: `cd sub && git status` could run a program named by a bare repository in `sub`; `git` after `cd` or `pushd` now asks outside the sandbox. Not compiled.
+- Security: `diff -ul` ran `pr` unasked; it now asks. Not compiled.
+- Quoted words such as `grep "a\|b"` and `--include="*.rs"` are judged as the shell reads them, so they run unasked when nothing in them can expand. Not compiled.
 - Security: listed programs ran options that write files, change settings or run programs (`sed -e'w out'`, `git grep -lOsh`, `sort --co=`, `printf -v`); each program now has a list of allowed options, and any other option, or one before the subcommand, asks. Not compiled.
 - Security: `./env ls` or `./bash -c ls` was judged as `ls` although the project's own file ran; only bare names and `/bin`, `/usr/bin` paths are unwrapped now. Not compiled.
 - Security: the injection scanner stayed silent after a negation in an earlier sentence, checked only the first phrase of a kind, misplaced matches after non-ASCII text and could panic on it; all four are fixed. Not compiled.

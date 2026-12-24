@@ -193,6 +193,14 @@ fn classify_posix(command: &str, depth: usize, sandboxed: bool) -> ShellCommandC
         );
     }
 
+    // In the sandbox a program that git starts is confined like any interpreter.
+    if !sandboxed && git_follows_directory_change(&commands) {
+        return approval_with_destructive(
+            "git runs after a directory change, and the configuration there can run a program",
+            destructive,
+        );
+    }
+
     if let Some(path) = withheld_read_path(tree.root_node(), command) {
         return approval(format!(
             "shell command names a credential or key path the file tools refuse to read: {path}"
@@ -234,17 +242,38 @@ fn segment_refusal(words: &[String], depth: usize, sandboxed: bool) -> Option<(S
     ))
 }
 
+/// Git reads the configuration of the directory it starts in, and a bare repository in a
+/// subdirectory can name a program to run there (`core.fsmonitor`).
+fn git_follows_directory_change(commands: &[PlainCommand]) -> bool {
+    let mut moved = false;
+    commands.iter().any(|command| {
+        let words = unwrap_wrappers(&command.unquoted, true);
+        let Some(head) = words
+            .first()
+            .and_then(|word| word.rsplit(['/', '\\']).next())
+        else {
+            return false;
+        };
+        let follows = moved && (head == "git" || shell_dash_c_script(words).is_some());
+        moved |= matches!(head, "cd" | "pushd");
+        follows
+    })
+}
+
 /// The shell splits words only at spaces, tabs and newlines; the parser also splits at
-/// other blank characters, which can turn a command into a comment.
+/// other blank characters, which can turn a command into a comment. It skips a backslash
+/// before a space or tab too, which the shell reads as a word.
 fn has_hidden_separator(command: &str) -> bool {
-    command
-        .chars()
-        .any(|c| (c.is_control() && c != '\n' && c != '\t') || (!c.is_ascii() && c.is_whitespace()))
+    command.contains("\\ ")
+        || command.contains("\\\t")
+        || command.chars().any(|c| {
+            (c.is_control() && c != '\n' && c != '\t') || (!c.is_ascii() && c.is_whitespace())
+        })
 }
 
 /// Whether the shell may run or pass on text that the parser does not show as words:
-/// arguments after a redirect, backticks in an unquoted heredoc, and a `#` it takes for a
-/// comment although the shell reads it as part of a word.
+/// arguments after a redirect, a here-document the two read differently, and a `#` it takes
+/// for a comment although the shell reads it as part of a word.
 fn parser_misses_text(root: Node<'_>, src: &str) -> bool {
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
@@ -275,19 +304,8 @@ fn parser_misses_text(root: Node<'_>, src: &str) -> bool {
                     .children_by_field_name("argument", &mut cursor)
                     .next()
                     .is_some()
+                    || heredoc_is_misread(node, src)
                 {
-                    return true;
-                }
-                let quoted = node.children(&mut cursor).any(|child| {
-                    child.kind() == "heredoc_start"
-                        && child
-                            .utf8_text(src.as_bytes())
-                            .is_ok_and(|start| start.contains(['\'', '"', '\\']))
-                });
-                let has_backtick = node
-                    .utf8_text(src.as_bytes())
-                    .map_or(true, |text| text.contains('`'));
-                if !quoted && has_backtick {
                     return true;
                 }
             }
@@ -296,6 +314,42 @@ fn parser_misses_text(root: Node<'_>, src: &str) -> bool {
         stack.extend(node.children(&mut cursor));
     }
     false
+}
+
+/// Whether the shell may end a here-document elsewhere than the parser, or run text in its body.
+/// Both read a delimiter of letters, digits and `_`, bare or wholly quoted, the same. The shell
+/// ends the body at a line that is exactly the delimiter; the parser also takes a line that only
+/// starts with it, and reads two bodies that follow one line in the other order.
+fn heredoc_is_misread(node: Node<'_>, src: &str) -> bool {
+    let mut cursor = node.walk();
+    let (mut start, mut end) = (None, None);
+    for child in node.children(&mut cursor) {
+        match child.kind() {
+            "heredoc_start" => start = Some(child),
+            "heredoc_end" => end = Some(child),
+            _ => {}
+        }
+    }
+    let (Some(start), Some(end)) = (start, end) else {
+        return true;
+    };
+    let written = &src[start.byte_range()];
+    let inside = ['\'', '"']
+        .iter()
+        .find_map(|&quote| written.strip_prefix(quote)?.strip_suffix(quote));
+    let delimiter = inside.unwrap_or(written);
+    // The rest of the command line and the body.
+    let rest = &src[start.end_byte()..end.start_byte()];
+    let after = &src[end.end_byte()..];
+    delimiter.is_empty()
+        || !delimiter
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        || !rest.starts_with([' ', '\t', '\n', ';', '&', '|', '<', '>', '(', ')'])
+        || !rest.ends_with('\n')
+        || !(after.is_empty() || after.starts_with('\n'))
+        || rest.lines().skip(1).any(|line| line == delimiter)
+        || (inside.is_none() && (rest.contains('`') || rest.contains("$[")))
 }
 
 /// The name of a program written bare or as a system path. `./env` is the project's own file.
@@ -317,11 +371,36 @@ fn read_unquoted(raw: &str) -> (String, bool) {
     (raw.to_owned(), braces)
 }
 
-/// Programs with an option that writes or runs something: a wildcard at the start of an
-/// argument could expand to a file named like that option.
+/// The word the shell makes of `raw` when quoting alone decides it: quoted text stands as
+/// written and nothing else in it is expanded. `None` when that is not certain.
+fn dequote(raw: &str) -> Option<String> {
+    let mut word = String::new();
+    let mut quote = None;
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (None, '\'' | '"') => quote = Some(c),
+            (Some(open), _) if c == open => quote = None,
+            (None, '\\' | '$' | '`' | '{' | '}' | '*' | '?' | '[') => return None,
+            (None, ' ' | '\t' | '\n' | ';' | '&' | '|' | '<' | '>' | '(' | ')') => return None,
+            (Some('"'), '$' | '`') => return None,
+            // In double quotes a backslash before any other character than these stays.
+            (Some('"'), '\\') => {
+                let next = chars.next().filter(|next| !"$`\"\\\n".contains(*next))?;
+                word.extend([c, next]);
+            }
+            _ => word.push(c),
+        }
+    }
+    quote.is_none().then_some(word)
+}
+
+/// Programs with an option that writes or runs something, and wrappers that run their operand: a
+/// wildcard at the start of an argument could expand to a file named like that option or program.
 const GLOB_SENSITIVE: &[&str] = &[
-    "cargo", "date", "diff", "file", "find", "git", "go", "hostname", "kubectl", "npm", "pnpm",
-    "printf", "rg", "sed", "sort", "test", "tree", "yarn",
+    "cargo", "chrt", "date", "diff", "env", "file", "find", "git", "go", "hostname", "ionice",
+    "kubectl", "nice", "npm", "pnpm", "printf", "rg", "sed", "sort", "stdbuf", "test", "timeout",
+    "tree", "yarn",
 ];
 
 fn approval(reason: impl Into<String>) -> ShellCommandClassification {
@@ -492,12 +571,23 @@ fn parse_plain_command_from_node(
                 if child.kind() == "command_name" && child.named_child(0)?.kind() != "word" {
                     return None;
                 }
+                // A word with quotes is judged as the word the shell makes of it, when quoting
+                // alone decides that.
+                let quoted = text.contains(['\'', '"']);
+                if let Some(word) = quoted.then(|| dequote(text)).flatten() {
+                    words.push(word.clone());
+                    unquoted.push(word);
+                    continue;
+                }
                 let (plain, hidden) = read_unquoted(text);
-                let wildcard = !words.is_empty()
-                    && text.starts_with(['*', '?', '['])
-                    && words
+                let runs = |names: &[&str]| {
+                    words
                         .iter()
-                        .any(|word| GLOB_SENSITIVE.contains(&word.as_str()));
+                        .any(|word| program_name(word).is_some_and(|name| names.contains(&name)))
+                };
+                // Any wildcard in a `sed` word can bring in a file name that is read as a script.
+                let wildcard = (text.starts_with(['*', '?', '[']) && runs(GLOB_SENSITIVE))
+                    || (text.contains(['*', '?', '[']) && runs(&["sed"]));
                 obscured |= hidden || wildcard;
                 words.push(text.to_owned());
                 unquoted.push(plain);
@@ -526,7 +616,7 @@ fn parse_plain_command_from_node(
                 let inside = text
                     .strip_prefix('"')
                     .and_then(|text| text.strip_suffix('"'))?;
-                obscured |= inside.contains(['\\', '`']);
+                obscured |= dequote(text).is_none();
                 words.push(inside.to_owned());
                 unquoted.push(inside.to_owned());
             }
@@ -685,14 +775,15 @@ fn shell_dash_c_script(words: &[String]) -> Option<&str> {
     if !matches!(program, "bash" | "sh" | "dash" | "zsh" | "ksh") {
         return None;
     }
-    // Only options that precede the first operand belong to the shell. In
-    // `bash setup.sh -c ls` the `-c` is an argument of the script, and the
-    // script itself is what runs, so that form is not a `-c` invocation.
+    // Only clusters of options that take no value may precede the script: `--rcfile`, `-O`
+    // and the like take the next word, so a `-c` there is not the option. In
+    // `bash setup.sh -c ls` the `-c` belongs to the script, and the script is what runs.
     for (index, word) in words.iter().enumerate().skip(1) {
-        if !word.starts_with('-') || word == "-" || word == "--" {
+        let cluster = word.strip_prefix('-')?;
+        if cluster.is_empty() || !cluster.chars().all(|letter| "cefilnuvx".contains(letter)) {
             return None;
         }
-        if !word.starts_with("--") && word.contains('c') {
+        if cluster.contains('c') {
             return words.get(index + 1).map(String::as_str);
         }
     }
@@ -948,9 +1039,12 @@ fn command_is_routine(words: &[String]) -> bool {
         // These builtins write nothing whatever their arguments.
         "echo" | "true" | "false" => true,
         // `-v name` assigns a variable, and bash runs a `$(...)` in its subscript.
-        "printf" => args
-            .first()
-            .is_none_or(|word| !word.starts_with('-') || word == "--" || word == "-"),
+        "printf" => {
+            !printf_stores_a_count(args)
+                && args
+                    .first()
+                    .is_none_or(|word| !word.starts_with('-') || word == "--" || word == "-")
+        }
         "test" | "[" => !args.iter().any(|word| word == "-v" || word == "-R"),
         // A plain operand sets the clock; `-f`, `-s` and `--set` are not listed.
         "date" => {
@@ -976,9 +1070,36 @@ fn command_is_routine(words: &[String]) -> bool {
                     "all-ip-addresses domain fqdn ip-address long short",
                 )
         }
+        // `tree` reads on through a cluster after a letter that takes a value: `-Lo 1 out`
+        // writes `out`.
+        "tree" if !args.iter().all(|word| tree_value_ends_cluster(word)) => false,
         _ => read_only_options(&head)
             .is_some_and(|(flags, values, long)| options_allowed(args, flags, values, long)),
     }
+}
+
+/// Whether `I`, `L` or `P` in a cluster is its last letter, or `L` has only digits after it.
+fn tree_value_ends_cluster(word: &str) -> bool {
+    let Some(cluster) = word.strip_prefix('-').filter(|rest| !rest.starts_with('-')) else {
+        return true;
+    };
+    let Some(position) = cluster.find(['I', 'L', 'P']) else {
+        return true;
+    };
+    let rest = &cluster[position + 1..];
+    rest.is_empty()
+        || (cluster[position..].starts_with('L') && rest.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// `%n` stores a count in the variable the next argument names, `PATH` included.
+fn printf_stores_a_count(args: &[String]) -> bool {
+    args.iter().any(|word| {
+        word.replace("%%", "").split('%').skip(1).any(|conversion| {
+            conversion
+                .trim_start_matches(|c: char| "-+ #'*.0123456789hjlLtz".contains(c))
+                .starts_with('n')
+        })
+    })
 }
 
 /// The options of the other listed programs as (flags, options taking a value, long names).
@@ -1064,8 +1185,8 @@ fn read_only_options(head: &str) -> Option<(&'static str, &'static str, &'static
         ),
         // Not `-l`/`--paginate`: it runs `pr`.
         "diff" => (
-            "0123456789abBdeEfinNpqrstTuwyZ",
-            "cCFILSuUWxX",
+            "0123456789abBcdeEfinNpqrstTuwyZ",
+            "CFILSUWxX",
             "brief color context exclude exclude-from expand-tabs ignore-all-space \
              ignore-blank-lines ignore-case ignore-space-change ignore-tab-expansion label \
              minimal new-file no-index recursive report-identical-files show-c-function \
@@ -1204,9 +1325,11 @@ fn command_is_routine_when_sandboxed(words: &[String]) -> bool {
         // not here: deletion still asks.
         "mkdir" | "cp" | "mv" | "touch" | "mktemp" | "sed" | "awk" | "uniq" | "od" | "xxd"
         | "hexdump" | "tr" | "cut" | "sort" | "tee" | "diff" | "cmp" | "comm" | "paste"
-        | "column" | "nl" | "seq" | "sqlite3" | "type" | "which" | "test" | "printf" | "export"
-        | "set" | "read" | "sleep" | "date" | "basename" | "dirname" | "realpath" | "readlink"
-        | "stat" | "file" | "du" | "jq" => true,
+        | "column" | "nl" | "seq" | "sqlite3" | "type" | "which" | "test" | "export" | "set"
+        | "read" | "sleep" | "date" | "basename" | "dirname" | "realpath" | "readlink" | "stat"
+        | "file" | "du" | "jq" => true,
+        // `%n` sets a variable without the assignment that would be checked.
+        "printf" => !printf_stores_a_count(&words[1..]),
         // `command -v NAME` only looks a program up; `command NAME` would run it unclassified.
         "command" => sub(&["-v", "-V"]),
         "cargo" => sub(&[
@@ -1480,10 +1603,10 @@ fn sed_script_scan(script: &str) -> Option<bool> {
             | 'I'
             | 'M'
             | '0'..='9' => {}
-            '/' => i = sed_skip_delimited(&chars, i, '/')?,
+            '/' => i = sed_skip_regex(&chars, i, '/')?,
             '\\' => {
                 let delimiter = *chars.get(i)?;
-                i = sed_skip_delimited(&chars, i + 1, delimiter)?;
+                i = sed_skip_regex(&chars, i + 1, delimiter)?;
             }
             'y' => {
                 let delimiter = *chars.get(i)?;
@@ -1492,10 +1615,11 @@ fn sed_script_scan(script: &str) -> Option<bool> {
             }
             's' => {
                 let delimiter = *chars.get(i)?;
-                i = sed_skip_delimited(&chars, i + 1, delimiter)?;
+                i = sed_skip_regex(&chars, i + 1, delimiter)?;
                 i = sed_skip_delimited(&chars, i, delimiter)?;
+                // Only flags that neither write a file (`w`, `W`) nor run a command (`e`).
                 while i < chars.len() && !matches!(chars[i], ';' | '\n' | '}') {
-                    if matches!(chars[i], 'w' | 'W' | 'e') {
+                    if !"gpiImM0123456789 \t".contains(chars[i]) {
                         return Some(false);
                     }
                     i += 1;
@@ -1528,6 +1652,46 @@ fn sed_skip_delimited(chars: &[char], mut i: usize, delimiter: char) -> Option<u
             i += 1;
         }
     }
+}
+
+/// [`sed_skip_delimited`] for a regular expression. Seds differ on whether a delimiter inside
+/// `[...]` ends it, so that gives `None`.
+fn sed_skip_regex(chars: &[char], mut i: usize, delimiter: char) -> Option<usize> {
+    loop {
+        let ch = *chars.get(i)?;
+        if ch == delimiter {
+            return Some(i + 1);
+        }
+        i += match ch {
+            '\\' => 2,
+            '[' => sed_bracket_len(&chars[i..], delimiter)?,
+            _ => 1,
+        };
+    }
+}
+
+/// The length of the bracket expression that starts `chars`; `None` when it holds the
+/// delimiter, has `\]`, or does not end.
+fn sed_bracket_len(chars: &[char], delimiter: char) -> Option<usize> {
+    let mut i = if chars.get(1) == Some(&'^') { 2 } else { 1 };
+    // A `]` written first is an ordinary character.
+    if chars.get(i) == Some(&']') {
+        i += 1;
+    }
+    loop {
+        match (*chars.get(i)?, chars.get(i + 1).copied()) {
+            (']', _) => break,
+            ('\\', Some(']')) => return None,
+            // `[:alpha:]` and the like have a `]` of their own.
+            ('[', Some(mark @ (':' | '.' | '='))) => {
+                let inner = chars.get(i + 2..)?;
+                i += 4 + inner.windows(2).position(|pair| pair == [mark, ']'])?;
+            }
+            _ => i += 1,
+        }
+    }
+    let end = i + 1;
+    (!chars[1..end].contains(&delimiter)).then_some(end)
 }
 
 fn short_flag_contains(word: &str, flag: char) -> bool {
@@ -1879,6 +2043,9 @@ mod tests {
         for command in [
             "git status",
             "git status -sb",
+            "git diff",
+            "wc -l Cargo.toml",
+            "find . -name '*.rs'",
             "git log --oneline -5",
             "git --no-pager diff --stat HEAD~1 -- src",
             "git log -p -S needle --since=yesterday",
@@ -1905,6 +2072,181 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    fn assert_decisions(commands: &[&str], expected: PermissionDecision) {
+        for command in commands {
+            assert_eq!(
+                autosafe(command, ShellDialect::Posix).decision,
+                expected,
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn heredocs_the_shell_reads_differently_require_approval() {
+        let misread = [
+            "cat <<EOF;reboot\nEOF;reboot",
+            "cat <<E'O'F\nEOF\nreboot\nE'O'F",
+            "cat <<EOF\ntotal $[1+1]\nEOF",
+            // A line that only starts with the delimiter does not end the body.
+            "cat <<'x'\nx;ls '\nx\nreboot\n#'",
+            "cat <<'x'\n x;ls '\nx\nreboot\n#'",
+            // The shell reads the body of `a` first, the parser that of `b`.
+            "cat <<'a' && cat <<'b'\na\nb\nreboot\na",
+        ];
+        assert_decisions(&misread, PermissionDecision::Ask);
+        assert_decisions(
+            &[
+                "cat <<EOF\nhello\nEOF",
+                "cat <<\"EOF\"\ntotal $[1+1]\nEOF\n",
+                "cat <<'END_1' | grep hello\nhello\nEND_1",
+            ],
+            PermissionDecision::Allow,
+        );
+    }
+
+    #[test]
+    fn shell_options_that_take_the_next_word_hide_no_script() {
+        assert_decisions(
+            &[
+                "bash --rcfile -c ls",
+                "bash --init-file -c ls",
+                "bash -O -c ls",
+                "bash - -c ls",
+                "zsh -b -c ls",
+            ],
+            PermissionDecision::Ask,
+        );
+        assert_decisions(
+            &["bash -c ls", "bash -lc 'git status'"],
+            PermissionDecision::Allow,
+        );
+    }
+
+    #[test]
+    fn backslash_before_a_blank_requires_approval() {
+        assert_decisions(
+            &["bash \\  -c ls", "bash \\\t -c ls"],
+            PermissionDecision::Ask,
+        );
+    }
+
+    #[test]
+    fn a_wildcard_after_a_wrapper_requires_approval() {
+        assert_decisions(
+            &[
+                "nice -n * ls",
+                "timeout * ls",
+                "/usr/bin/timeout * ls",
+                "stdbuf -o * ls",
+                "ionice -c * ls",
+                "chrt * ls",
+                "env ls *",
+            ],
+            PermissionDecision::Ask,
+        );
+        assert_decisions(&["nice -n 5 ls", "timeout 5 ls"], PermissionDecision::Allow);
+    }
+
+    #[test]
+    fn a_printf_that_stores_a_count_requires_approval() {
+        let command = "printf 'abc%n' PATH && ls";
+        assert_decisions(&[command, "printf '%5ln' PATH"], PermissionDecision::Ask);
+        assert_ne!(
+            classify_shell_command_in(command, ShellDialect::Posix, true),
+            ShellCommandClassification::Routine
+        );
+        assert_decisions(
+            &["printf '%s\\n' name", "printf '100%%n'"],
+            PermissionDecision::Allow,
+        );
+    }
+
+    #[test]
+    fn sed_scripts_read_differently_between_seds_require_approval() {
+        assert_decisions(
+            &[
+                "sed 's/[/]/;a/w out' f",
+                "sed -n '/[/]/;a/w out' f",
+                "sed s/a/b/* f",
+                "sed -n p src/x*",
+            ],
+            PermissionDecision::Ask,
+        );
+        assert_decisions(
+            &[
+                "sed 's/[[:space:]]*$//' f",
+                "sed -n 's/a[0-9]/b/gp' f",
+                "sed 's|[^/]*$||' f",
+                "sed 's/\\[x\\]//g' f",
+            ],
+            PermissionDecision::Allow,
+        );
+    }
+
+    #[test]
+    fn tree_value_letters_inside_a_cluster_require_approval() {
+        assert_decisions(
+            &["tree -Lo 1 out", "tree -Io pat out", "tree -L\"o\" 1 out"],
+            PermissionDecision::Ask,
+        );
+        assert_decisions(
+            &["tree -L 2", "tree -aL2", "tree -aI target"],
+            PermissionDecision::Allow,
+        );
+    }
+
+    #[test]
+    fn git_after_a_directory_change_requires_approval() {
+        assert_decisions(
+            &[
+                "cd sub && git status",
+                "pushd sub; git log",
+                "cd sub && timeout 5 git diff",
+                "cd sub && bash -c 'git status'",
+                "bash -c 'cd sub && git status'",
+            ],
+            PermissionDecision::Ask,
+        );
+        assert_decisions(
+            &["git status && cd sub", "cd src && ls"],
+            PermissionDecision::Allow,
+        );
+    }
+
+    #[test]
+    fn diff_paginate_in_a_cluster_requires_approval() {
+        assert_decisions(&["diff -ul a b", "diff -cl a b"], PermissionDecision::Ask);
+        assert_decisions(
+            &["diff -u a b", "diff -c a b", "diff -U 5 a b"],
+            PermissionDecision::Allow,
+        );
+    }
+
+    #[test]
+    fn quoted_text_is_judged_as_the_shell_reads_it() {
+        assert_decisions(
+            &[
+                r#"grep -rn "a\|b" src"#,
+                r#"grep -rn --include="*.rs" needle ."#,
+                "cut -d' ' -f1 file",
+                "rg -n --glob='*.rs' needle",
+            ],
+            PermissionDecision::Allow,
+        );
+        assert_decisions(
+            &[
+                r#"find . "-"delete"#,
+                r#"find . -"exec" rm x {} +"#,
+                r#"diff -u"l" a b"#,
+                r#"git diff --out"put"=x"#,
+                r#"ls "a\\b""#,
+                r#"ls --color=*"x""#,
+            ],
+            PermissionDecision::Ask,
+        );
     }
 
     #[test]
