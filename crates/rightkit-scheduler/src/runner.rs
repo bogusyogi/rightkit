@@ -23,8 +23,8 @@
 //! * A claim that never got an outcome is interrupted, not replayed ([`interrupt_unfinished`]); outcomes are
 //!   recorded with [`record_outcome`].
 //!
-//! Zone offsets come from `rightkit_time::zones::offset_at`, whose tables are limited (see the
-//! README). A zone or year outside them is an error for that schedule, never a guess.
+//! Zone offsets come from [`time_zone_offset_minutes_at`], so every zone a schedule can be added
+//! with runs here. A zone it does not know is an error for that schedule, never a guess.
 
 use std::fmt;
 
@@ -214,8 +214,8 @@ pub fn claim_due(conn: &mut Connection, schedules: &[RunnerSchedule], now_ms: i6
 /// refuses a minute that is already claimed), move the cursor and commit. An error rolls the whole
 /// thing back, cursor included.
 ///
-/// The first tick of a confirmed schedule only sets the cursor to the current minute: nothing
-/// before the confirmation is replayed.
+/// A schedule with no cursor (one [`crate::service::confirm`] did not start) only gets one, at the
+/// current minute, on its first tick: nothing before is replayed.
 pub fn claim_schedule(
     conn: &mut Connection,
     schedule: &RunnerSchedule,
@@ -313,6 +313,20 @@ pub fn claim_schedule(
             },
         })
         .collect())
+}
+
+/// Sets where a newly confirmed schedule starts: the minutes after `through_minute` can come due.
+pub(crate) fn start_cursor(
+    conn: &Connection,
+    schedule_id: &str,
+    through_minute: i64,
+) -> Result<(), RunnerError> {
+    conn.execute(
+        "INSERT INTO schedule_cursor (schedule_id, through_minute) VALUES (?1, ?2)
+         ON CONFLICT(schedule_id) DO UPDATE SET through_minute = excluded.through_minute",
+        params![schedule_id, through_minute],
+    )?;
+    Ok(())
 }
 
 /// Holds a paused schedule: moves its cursor to the minute of `now_ms` and claims nothing, so that resuming
@@ -444,44 +458,32 @@ fn due_minutes(spec: &ScheduleSpec, after: i64, through: i64) -> Result<Vec<i64>
     }
 }
 
-/// UTC offset in minutes of `zone` (already normalised) at a UTC epoch minute. Fixed `UTC` and
-/// `UTC+HH:MM` zones need no table; named zones go through `rightkit_time::zones::offset_at`.
-fn offset_minutes(zone: &str, utc_minute: i64) -> Result<i32, String> {
-    if zone == "UTC" || zone.starts_with("UTC+") || zone.starts_with("UTC-") {
-        return time_zone_offset_minutes_at(zone, utc_minute);
-    }
-    let seconds = rightkit_time::zones::offset_at(zone, utc_minute.saturating_mul(60))
-        .map_err(|(code, message)| format!("{code}: {message}"))?;
-    if seconds % 60 != 0 {
-        return Err(format!("{zone} has an offset that is not whole minutes"));
-    }
-    Ok(seconds / 60)
-}
-
 /// Whether the wall minute at UTC minute `u` (offset `cur`) already happened once at an earlier
 /// UTC minute: the second pass through a fall-back overlap.
 fn is_second_occurrence(zone: &str, u: i64, cur: i32) -> Result<bool, String> {
-    if offset_minutes(zone, u - FOLD_LOOKBACK_MINUTES)? <= cur {
+    if time_zone_offset_minutes_at(zone, u - FOLD_LOOKBACK_MINUTES)? <= cur {
         return Ok(false);
     }
     let local = u + i64::from(cur);
     for back in 1..=FOLD_LOOKBACK_MINUTES {
         let earlier = u - back;
-        if earlier + i64::from(offset_minutes(zone, earlier)?) == local {
+        if earlier + i64::from(time_zone_offset_minutes_at(zone, earlier)?) == local {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-fn cron_due(expr: &str, zone: &str, after: i64, through: i64) -> Result<Vec<i64>, String> {
+/// The UTC minutes in `(after, through]` at which the cron `expr` is due in `zone`, ascending, with
+/// the clock-change rule of this module.
+pub fn cron_due(expr: &str, zone: &str, after: i64, through: i64) -> Result<Vec<i64>, String> {
     let zone = normalize_time_zone(zone)?;
     // A malformed expression fails even when no minute is in range.
     cron_matches_local_minute(expr, 0)?;
     let mut out = Vec::new();
-    let mut prev = offset_minutes(&zone, after)?;
+    let mut prev = time_zone_offset_minutes_at(&zone, after)?;
     for u in (after + 1)..=through {
-        let cur = offset_minutes(&zone, u)?;
+        let cur = time_zone_offset_minutes_at(&zone, u)?;
         if cur > prev {
             // Clock gap: the wall minutes u+prev .. u+cur-1 do not exist. A cron time in them runs
             // once, now, at the first minute after the gap (together with the wall minute u+cur).
@@ -502,4 +504,37 @@ fn cron_due(expr: &str, zone: &str, after: i64, through: i64) -> Result<Vec<i64>
         prev = cur;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_zone_the_service_accepts_is_one_the_runner_runs() {
+        // 09:00 in Tokyo and, past 2027, 09:00 in London in winter.
+        for (zone, minute) in [
+            ("Asia/Tokyo", 1_800_057_600 / 60),
+            ("Europe/London", 1_831_107_600 / 60),
+        ] {
+            let mut conn = Connection::open_in_memory().expect("database");
+            init_claim_tables(&conn).expect("tables");
+            let schedule = RunnerSchedule {
+                id: "s".to_string(),
+                spec: ScheduleSpec::Cron {
+                    expression: "0 9 * * *".to_string(),
+                    time_zone: zone.to_string(),
+                },
+                misfire: MisfirePolicy::Skip,
+                confirmed: true,
+            };
+            claim_schedule(&mut conn, &schedule, (minute - 2) * 60_000).expect(zone);
+            let claims = claim_schedule(&mut conn, &schedule, minute * 60_000).expect(zone);
+            assert_eq!(
+                claims.iter().map(|c| c.minute).collect::<Vec<_>>(),
+                [minute],
+                "{zone}"
+            );
+        }
+    }
 }

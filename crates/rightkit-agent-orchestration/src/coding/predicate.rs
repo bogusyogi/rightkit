@@ -4,7 +4,19 @@
 //! "done" when the satisfied weight fraction crosses a threshold. Predicates are
 //! evaluated against the worker's output + a small evaluation context.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use rightkit_agent_engine_protocol::{CompletionPredicateResult, DoneWhenPredicate};
+
+/// A count of no failures, as test and build summaries print it. What may stand before the `0`
+/// is listed so that `10 failed`, `1.0 failed` and `shard 0 failed` stay failures.
+static ZERO_FAILURES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?m)(^|[;,:(|]|\.[ \t]|\b(?:found|with|passed(?: and)?|errors and))[ \t]*0 (?:failed\b|errors\b|error\(s\))",
+    )
+    .expect("static regex")
+});
 
 /// Context available to predicate evaluation.
 pub struct PredicateContext<'a> {
@@ -34,15 +46,18 @@ impl PredicateEvaluator {
         if let Some(needle) = p.strip_prefix("contains:") {
             return out.contains(needle.trim());
         }
+        let failures = ZERO_FAILURES.replace_all(&out, "${1}");
         match p.as_str() {
             "tests pass" | "tests_pass" | "tests passing" => {
-                ctx.success && !out.contains("failed") && !out.contains("error[")
+                ctx.success && !failures.contains("failed") && !failures.contains("error[")
             }
             "exit 0" | "exit_zero" | "exit code 0" => {
                 ctx.exit_code.map(|c| c == 0).unwrap_or(ctx.success)
             }
             "no_errors" | "no errors" => {
-                !out.contains("error") && !out.contains("panic") && !out.contains("failed")
+                !failures.contains("error")
+                    && !failures.contains("panic")
+                    && !failures.contains("failed")
             }
             "compiles" | "builds" => {
                 (out.contains("finished") || out.contains("compiled")) && !out.contains("error[")
@@ -201,6 +216,41 @@ mod tests {
         assert!(!PredicateEvaluator::evaluate_one(
             "no_errors",
             &ctx("panic!", true)
+        ));
+    }
+
+    #[test]
+    fn a_count_of_no_failures_is_a_pass() {
+        for output in [
+            "test result: ok. 12 passed; 0 failed; 0 ignored",
+            "12 passed, 0 failed in 1.2s",
+            "Found 0 errors.",
+            "0 errors, 2 warnings",
+            "    0 Error(s)",
+        ] {
+            for predicate in ["tests pass", "no_errors"] {
+                assert!(
+                    PredicateEvaluator::evaluate_one(predicate, &ctx(output, true)),
+                    "{predicate}: {output}"
+                );
+            }
+        }
+        for output in [
+            "2 passed; 10 failed",
+            "shard 0 failed",
+            "release 1.0 failed",
+            "0 failed; 1 failed",
+        ] {
+            for predicate in ["tests pass", "no_errors"] {
+                assert!(
+                    !PredicateEvaluator::evaluate_one(predicate, &ctx(output, true)),
+                    "{predicate}: {output}"
+                );
+            }
+        }
+        assert!(!PredicateEvaluator::evaluate_one(
+            "no_errors",
+            &ctx("10 errors", true)
         ));
     }
 
