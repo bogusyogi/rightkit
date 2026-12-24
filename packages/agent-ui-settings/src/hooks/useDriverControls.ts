@@ -19,7 +19,7 @@ import {
   stopDriver,
 } from "@rightkit/agent-ui-core/lib/daemon";
 
-/** The driver kinds CodeRight can start as an external program. */
+/** The driver kinds a session can run as an external program. */
 export const EXTERNAL_DRIVER_KINDS: readonly ExternalDriverKind[] = ["claude"];
 
 /** The command that signs a driver's own program in again: the provider's own login command. */
