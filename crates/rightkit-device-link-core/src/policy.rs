@@ -1,7 +1,7 @@
 //! Who a paired device may be, for the chat link: the receiving computer decides per call from the
 //! caller's registry record.
 
-use rightkit_device_link_types::{DevicePlatform, EffectClass, MemberRole, PairedDevice, Registry};
+use rightkit_device_link_types::{EffectClass, MemberRole, PairedDevice, Registry};
 
 use super::circle::CheckKeyExt;
 
@@ -164,6 +164,28 @@ pub fn verify_owner_paired_origin(
     }
 }
 
+/// Whether a platform word names a paired phone.
+pub fn is_phone_platform(platform: &str) -> bool {
+    matches!(platform, "ios" | "android")
+}
+
+/// Whether `record` is a paired phone.
+pub fn is_phone(record: &PairedDevice) -> bool {
+    is_phone_platform(&super::guest_duty::platform_word(&record.device.platform))
+}
+
+/// Whether `record` is a computer of the owner's kind: neither a guest nor a phone. It says nothing
+/// about what the computer may do; [`authorize`] does.
+pub fn is_own_computer(record: &PairedDevice) -> bool {
+    !record.is_guest() && !is_phone(record)
+}
+
+/// Whether `rule`, as [`authorize`] answered it for `record`, is the owner's and the record holds
+/// `role` in the circle.
+pub fn is_owner_role(record: &PairedDevice, rule: &str, role: MemberRole) -> bool {
+    rule == "owner" && record.member_role() == role
+}
+
 /// Whether the paired computer `record` may use chat here, and by which rule. Ok("owner"): the
 /// owner's own computer, one the owner check admitted (`admit`, a trusted owner-check key, an
 /// endorsement) or joined through an owner-check token (`grant_pair`), and the owner has not taken `admit` from it. Ok("grant"): an unexpired `reversible`
@@ -191,13 +213,6 @@ pub fn authorize(record: &PairedDevice, now_ms: u64) -> Result<&'static str, Str
 }
 
 // ---- the owner's phone --------------------------------------------------------------------------------------
-
-fn is_phone(record: &PairedDevice) -> bool {
-    matches!(
-        record.device.platform,
-        DevicePlatform::Ios | DevicePlatform::Android
-    )
-}
 
 /// A phone the owner paired (its approval key is enrolled here).
 pub fn owner_phone(record: &PairedDevice, admin_root: &std::path::Path) -> bool {

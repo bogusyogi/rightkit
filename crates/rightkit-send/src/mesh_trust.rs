@@ -1,0 +1,396 @@
+//! Trust for paired devices reached over the host's own link, and the proven binding between such a
+//! device and its local-network twin: the same canonical IP, one to one. A decision made on one side
+//! is mirrored to the other with one retry; a side that could not be written is kept in the diverged
+//! list. The host names the folder and files and carries out the local-network side.
+
+use std::collections::{HashMap, HashSet};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::json;
+
+use crate::hub_client::write_plain;
+use crate::mesh_host::HostBase;
+use crate::{TrustState, lock, now_ms};
+
+/// The file names under the state folder, and how long a seen twin counts as present.
+#[derive(Clone, Copy, Debug)]
+pub struct TrustNames {
+    pub trust: &'static str,
+    pub diverged: &'static str,
+    pub twins: &'static str,
+    pub fresh_ms: u64,
+}
+
+/// What the trust store needs from its host.
+pub trait TrustHost: HostBase {
+    fn wrote(&self, step: &str, result: io::Result<()>);
+}
+
+/// Why a decision was not saved.
+#[derive(Debug)]
+pub enum SaveFailure {
+    Encode(serde_json::Error),
+    Write(io::Error),
+}
+
+impl From<SaveFailure> for io::Error {
+    fn from(failure: SaveFailure) -> Self {
+        match failure {
+            SaveFailure::Encode(error) => io::Error::other(error),
+            SaveFailure::Write(error) => error,
+        }
+    }
+}
+
+/// The value in the JSON file at `path`; the default when it is missing or damaged.
+fn read<T: DeserializeOwned + Default>(path: &Path) -> T {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// The decision `trust` holds for a device.
+pub(crate) fn record_in(trust: &HashMap<String, String>, device_id: &str) -> Option<TrustState> {
+    trust.get(device_id).and_then(|s| TrustState::parse(s))
+}
+
+/// What the last state build saw of a device's local-network twin.
+#[derive(Clone, Debug, Default)]
+pub struct TwinState {
+    pub fp: Option<String>,
+    pub bound: bool,
+    pub seen_ms: Option<u64>,
+}
+
+pub struct MeshTrust<H> {
+    pub(crate) host: H,
+    names: TrustNames,
+    write: Mutex<()>,
+    pair: Mutex<()>,
+    diverged: Mutex<Option<HashSet<String>>>,
+    pub(crate) bindings: Mutex<()>,
+    refused: Mutex<Option<HashSet<String>>>,
+    pub(crate) twins: Mutex<Option<HashMap<String, TwinState>>>,
+}
+
+impl<H: TrustHost> MeshTrust<H> {
+    pub const fn new(host: H, names: TrustNames) -> Self {
+        Self {
+            host,
+            names,
+            write: Mutex::new(()),
+            pair: Mutex::new(()),
+            diverged: Mutex::new(None),
+            bindings: Mutex::new(()),
+            refused: Mutex::new(None),
+            twins: Mutex::new(None),
+        }
+    }
+
+    pub fn twin(&self, device_id: &str) -> TwinState {
+        lock(&self.twins)
+            .as_ref()
+            .and_then(|m| m.get(device_id).cloned())
+            .unwrap_or_default()
+    }
+
+    /// The twin's fingerprint, when it was seen lately.
+    pub fn fresh_fp<'a>(&self, twin: &'a TwinState) -> Option<&'a str> {
+        let seen = twin.seen_ms?;
+        (now_ms().saturating_sub(seen) <= self.names.fresh_ms)
+            .then_some(twin.fp.as_deref())
+            .flatten()
+    }
+
+    pub fn twins_held(&self) -> usize {
+        lock(&self.twins).as_ref().map_or(0, HashMap::len)
+    }
+
+    /// Held by a host while it writes both sides of one decision itself.
+    pub fn pair(&self) -> MutexGuard<'_, ()> {
+        lock(&self.pair)
+    }
+
+    fn save<T: Serialize>(&self, file: &Path, value: &T) -> Result<(), SaveFailure> {
+        let bytes = serde_json::to_vec_pretty(value).map_err(SaveFailure::Encode)?;
+        if let Some(dir) = file.parent() {
+            self.host
+                .removed("create_dir_all", std::fs::create_dir_all(dir));
+        }
+        write_plain(file, &bytes).map_err(SaveFailure::Write)
+    }
+
+    fn trust_file(&self) -> PathBuf {
+        self.host.state_dir().join(self.names.trust)
+    }
+
+    pub(crate) fn load_trust(&self) -> HashMap<String, String> {
+        read(&self.trust_file())
+    }
+
+    pub fn trust_of(&self, device_id: &str) -> TrustState {
+        self.trust_of_record(device_id).unwrap_or(TrustState::Ask)
+    }
+
+    fn write_trust(&self, device_id: &str, state: TrustState) -> Result<(), SaveFailure> {
+        let _guard = lock(&self.write);
+        let mut map = self.load_trust();
+        map.insert(device_id.to_string(), state.as_str().to_string());
+        self.save(&self.trust_file(), &map)
+    }
+
+    fn diverged_file(&self) -> PathBuf {
+        self.trust_file().with_file_name(self.names.diverged)
+    }
+
+    fn load_diverged(&self) -> HashSet<String> {
+        read(&self.diverged_file())
+    }
+
+    fn set_diverged(&self, device_id: &str, diverged: bool) {
+        let mut guard = lock(&self.diverged);
+        let set = guard.get_or_insert_with(|| self.load_diverged());
+        let changed = if diverged {
+            set.insert(device_id.to_string())
+        } else {
+            set.remove(device_id)
+        };
+        if !changed {
+            return;
+        }
+        let file = self.diverged_file();
+        if set.is_empty() {
+            self.host
+                .removed("remove_file", std::fs::remove_file(&file));
+            return;
+        }
+        let mut ids: Vec<&String> = set.iter().collect();
+        ids.sort();
+        if self.save(&file, &ids).is_err() {
+            self.host.log(
+                true,
+                "share.trust.diverged_unsaved",
+                json!({ "peer": device_id }),
+            );
+        }
+    }
+
+    pub(crate) fn is_diverged(&self, device_id: &str) -> bool {
+        lock(&self.diverged)
+            .get_or_insert_with(|| self.load_diverged())
+            .contains(device_id)
+    }
+
+    fn pair_side(&self, device_id: &str, side: &str, mut write: impl FnMut() -> bool) -> bool {
+        if write() {
+            return true;
+        }
+        self.host.log(
+            true,
+            "share.trust.pair_failed",
+            json!({ "peer": device_id, "side": side, "retry": true }),
+        );
+        if write() {
+            return true;
+        }
+        self.host.log(
+            true,
+            "share.trust.pair_failed",
+            json!({ "peer": device_id, "side": side, "retry": false }),
+        );
+        false
+    }
+
+    pub fn pair_failed(&self, peer: &str, side: &str) {
+        self.host.log(
+            true,
+            "share.trust.pair_failed",
+            json!({ "peer": peer, "side": side, "retry": false }),
+        );
+    }
+
+    pub fn set_trust(&self, device_id: &str, state: TrustState) -> Result<(), SaveFailure> {
+        let _pair = lock(&self.pair);
+        self.write_trust(device_id, state)?;
+        match self.bound_fp_of(device_id) {
+            Some(fp) => {
+                let ok = self.pair_side(device_id, "lan", || {
+                    self.host.lan().lan_set_trust(&fp, state)
+                });
+                self.set_diverged(device_id, !ok);
+            }
+            None => self.set_diverged(device_id, false),
+        }
+        Ok(())
+    }
+
+    pub fn lan_trust_written(&self, fingerprint: &str, state: TrustState) {
+        if let Some(device_id) = self.bound_device_of(fingerprint) {
+            let ok = self.pair_side(&device_id, "mesh", || {
+                self.write_trust(&device_id, state).is_ok()
+            });
+            self.set_diverged(&device_id, !ok);
+            if ok {
+                self.host.log(
+                    false,
+                    "share.trust.shared",
+                    json!({ "peer": device_id, "state": state.as_str(), "from": "lan" }),
+                );
+            }
+        }
+    }
+
+    pub fn forget_trust(&self, device_id: &str) {
+        let _pair = lock(&self.pair);
+        {
+            let _guard = lock(&self.write);
+            let mut map = self.load_trust();
+            if map.remove(device_id).is_some() {
+                let saved = self.save(&self.trust_file(), &map);
+                self.host.wrote("write_trust", saved.map_err(Into::into));
+            }
+        }
+        if let Some(fp) = self.bound_fp_of(device_id) {
+            let ok = self.pair_side(device_id, "lan", || self.host.lan().lan_forget_trust(&fp));
+            self.set_diverged(device_id, !ok);
+        } else {
+            self.set_diverged(device_id, false);
+        }
+    }
+
+    pub fn lan_trust_forgotten(&self, fingerprint: &str) -> std::io::Result<()> {
+        let Some(device_id) = self.bound_device_of(fingerprint) else {
+            return Ok(());
+        };
+        let _guard = lock(&self.write);
+        let mut map = self.load_trust();
+        let saved = if map.remove(&device_id).is_some() {
+            self.save(&self.trust_file(), &map).map_err(Into::into)
+        } else {
+            Ok(())
+        };
+        self.set_diverged(&device_id, false);
+        saved
+    }
+
+    pub(crate) fn mirror_trust(
+        &self,
+        device_id: &str,
+        fingerprint: &str,
+        mesh: Option<TrustState>,
+    ) {
+        let _pair = lock(&self.pair);
+        let current = self.trust_of_record(device_id);
+        if current != mesh {
+            return;
+        }
+        let lan_record = self.host.lan().lan_trust_record(fingerprint);
+        match (mesh, lan_record) {
+            (Some(state), None) => {
+                if self.host.lan().lan_set_trust(fingerprint, state) {
+                    self.host.log(
+                        false,
+                        "share.trust.mirror",
+                        json!({ "peer": device_id, "state": state.as_str(), "to": "lan" }),
+                    );
+                }
+            }
+            (None, Some(lan)) => {
+                if let Some(state) = Some(lan).filter(|s| *s != TrustState::Ask) {
+                    if self.write_trust(device_id, state).is_ok() {
+                        self.host.log(
+                            false,
+                            "share.trust.mirror",
+                            json!({ "peer": device_id, "state": state.as_str(), "to": "mesh" }),
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn trust_of_record(&self, device_id: &str) -> Option<TrustState> {
+        record_in(&self.load_trust(), device_id)
+    }
+
+    fn bound_device_of(&self, fingerprint: &str) -> Option<String> {
+        let _guard = lock(&self.bindings);
+        self.load_lan_bindings()
+            .into_iter()
+            .find(|(_, fp)| fp.eq_ignore_ascii_case(fingerprint))
+            .map(|(device, _)| device)
+    }
+
+    fn bound_fp_of(&self, device_id: &str) -> Option<String> {
+        let _guard = lock(&self.bindings);
+        self.load_lan_bindings().get(device_id).cloned()
+    }
+
+    fn lan_bindings_file(&self) -> PathBuf {
+        self.trust_file().with_file_name(self.names.twins)
+    }
+
+    pub(crate) fn load_lan_bindings(&self) -> HashMap<String, String> {
+        read(&self.lan_bindings_file())
+    }
+
+    fn save_lan_bindings(&self, map: &HashMap<String, String>) {
+        if let Err(failure) = self.save(&self.lan_bindings_file(), map) {
+            self.host.failed(
+                "share.lan_bindings_write_failed",
+                io::Error::from(failure).to_string(),
+            );
+        }
+    }
+
+    pub(crate) fn bind_lan_twin(
+        &self,
+        peer_ip: impl FnOnce() -> Option<std::net::IpAddr>,
+        device_id: &str,
+        fingerprint: &str,
+        lan_ip: std::net::IpAddr,
+    ) -> bool {
+        let _guard = lock(&self.bindings);
+        let proven = peer_ip().is_some_and(|mesh| mesh.to_canonical() == lan_ip.to_canonical());
+        if !proven {
+            self.lan_twin_refused(device_id, "ip_unverified");
+            return false;
+        }
+        let mut map = self.load_lan_bindings();
+        if map.contains_key(device_id) || map.values().any(|f| f == fingerprint) {
+            return false;
+        }
+        map.insert(device_id.to_string(), fingerprint.to_string());
+        self.save_lan_bindings(&map);
+        self.host
+            .log(false, "share.lan_twin.bound", json!({ "peer": device_id }));
+        true
+    }
+
+    pub fn unbind_lan_twin(&self, device_id: &str) {
+        let _guard = lock(&self.bindings);
+        let mut map = self.load_lan_bindings();
+        if map.remove(device_id).is_some() {
+            self.save_lan_bindings(&map);
+        }
+    }
+
+    pub(crate) fn lan_twin_refused(&self, device_id: &str, reason: &'static str) {
+        let fresh = lock(&self.refused)
+            .get_or_insert_with(HashSet::new)
+            .insert(format!("{device_id}|{reason}"));
+        if fresh {
+            self.host.log(
+                true,
+                "share.lan_twin.refused",
+                json!({ "peer": device_id, "reason": reason }),
+            );
+        }
+    }
+}
