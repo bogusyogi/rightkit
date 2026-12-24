@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.2
+- Added `clip_strip`, moved from a host: the strip window over clipboard history (`start`, `StripSpec`, `StripHost`, `StripState`). Not compiled or run.
 - Added, moved from a host: `results`, which rows a query gets and what choosing one does (`Action`, `ResultHost`, `rows`, `background_rows`, `file_rows`, `conflict_rows`, `activate`, `enter`, `snippet_text`). Not compiled or run.
 - Added, moved from a host: `apps::{program_name, running_named, today}`. Not compiled or run.
 - Added `apps::quit_all`.
