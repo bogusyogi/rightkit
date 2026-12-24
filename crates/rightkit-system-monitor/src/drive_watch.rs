@@ -166,7 +166,7 @@ fn take_pass(known: &mut Known, reads: Vec<Pass>) {
             .entry(smartctl::model_key(&pass.read.name))
             .or_default() += 1;
     }
-    known.retain(|key, _| !matches!(key, Key::Device(..)));
+    let mut seen = Vec::new();
     for Pass {
         device,
         read,
@@ -182,13 +182,15 @@ fn take_pass(known: &mut Known, reads: Vec<Pass>) {
             }
             None => Key::Device(model.clone(), device),
         };
-        // A row that knew only the model becomes this drive's, unless a twin could own its reading.
+        // A row that knew only the model becomes this drive's. With a twin, whose reading it holds is
+        // unknown: it goes once there is a new one.
         let plain = Key::Model(model);
-        let earlier = (key != plain)
+        let earlier = (key != plain && (alone || read.reading.is_some()))
             .then(|| known.remove(&plain))
             .flatten()
             .filter(|_| alone)
             .and_then(|drive| drive.last);
+        seen.push(key.clone());
         let entry = known.entry(key).or_insert(Drive {
             name: read.name,
             last: None,
@@ -205,6 +207,13 @@ fn take_pass(known: &mut Known, reads: Vec<Pass>) {
             entry.reachable = true;
         }
     }
+    // A drive that is gone while another of its model is listed was replaced: its row would stay for
+    // good, and keep the engine's readings from the new one.
+    known.retain(|key, _| match key {
+        Key::Model(_) => true,
+        Key::Serial(model, _) => seen.contains(key) || !listed.contains_key(model),
+        Key::Device(..) => seen.contains(key),
+    });
 }
 
 /// The key of the drive of `model` when `known` holds exactly one.
@@ -523,5 +532,33 @@ mod tests {
         // A pass in which the drive gives no serial is still about that drive.
         take_pass(&mut known, vec![pass("/dev/sda", None, None)]);
         assert_eq!(known, row);
+        // Replaced by another of its model: one row, the new drive's.
+        take_pass(&mut known, vec![pass("/dev/sda", Some("B"), None)]);
+        let keys: Vec<_> = known.keys().cloned().collect();
+        assert_eq!(keys, [Key::Serial("ssd 1".into(), "B".into())]);
+    }
+
+    #[test]
+    fn a_warning_stays_until_a_new_reading_replaces_it() {
+        let warned = Drive {
+            name: "SSD 1".into(),
+            last: Some(reading(1, false)),
+            reachable: false,
+        };
+        let mut known = Known::from([(Key::Model("ssd 1".into()), warned)]);
+        let silent = || vec![pass("/dev/sda", None, None), pass("/dev/sdb", None, None)];
+        take_pass(&mut known, silent());
+        assert!(warnings(&known).contains(&true));
+
+        let mut known = Known::new();
+        take_pass(
+            &mut known,
+            vec![
+                pass("/dev/sda", None, Some(reading(1, false))),
+                pass("/dev/sdb", None, Some(reading(1, true))),
+            ],
+        );
+        take_pass(&mut known, silent());
+        assert_eq!(warnings(&known), [true, false]);
     }
 }
