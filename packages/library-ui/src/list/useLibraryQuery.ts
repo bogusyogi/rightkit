@@ -100,7 +100,8 @@ export function useLibraryQuery({
     } catch (e) {
       if (generation === queryGeneration.current) setError(String(e));
     } finally {
-      if (generation === queryGeneration.current) setLoadingMore(false);
+      // Also after a refresh replaced the list: no other request owns the flag.
+      setLoadingMore(false);
     }
   }, [exhaustive, fetchPage, hasMore, rows.length, loadingMore, setError]);
 
