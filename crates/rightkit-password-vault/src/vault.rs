@@ -918,14 +918,35 @@ impl Vault {
         #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
         if record_store::is_record_store(path)? {
             let (file, stamp) = record_store::read(path, None)?;
-            return Ok(Vault {
-                path: Some(path.to_path_buf()),
-                record_stamp: Some(stamp),
-                file,
-                unlocked: None,
-                write_held: false,
-            });
+            return Ok(Self::record_snapshot(path, file, stamp));
         }
+        Self::open_portable(path)
+    }
+
+    /// The trusted owner engine may perform SQLite crash recovery on its existing store.
+    /// This path does not create a database or provide write authority to a provider.
+    #[cfg(feature = "engine")]
+    pub(crate) fn open_owner(path: &Path) -> Result<Vault> {
+        #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+        if record_store::is_record_store(path)? {
+            let (file, stamp) = record_store::read_owner(path)?;
+            return Ok(Self::record_snapshot(path, file, stamp));
+        }
+        Self::open_portable(path)
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    fn record_snapshot(path: &Path, file: VaultFile, stamp: record_store::Stamp) -> Vault {
+        Vault {
+            path: Some(path.to_path_buf()),
+            record_stamp: Some(stamp),
+            file,
+            unlocked: None,
+            write_held: false,
+        }
+    }
+
+    fn open_portable(path: &Path) -> Result<Vault> {
         let bytes = match read_bounded(path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Error::NotFound),

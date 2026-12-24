@@ -179,7 +179,19 @@ fn parse_item(id: &str, envelope: Option<Vec<u8>>) -> Result<StoredItem> {
 }
 
 pub(super) fn read(path: &Path, id: Option<&str>) -> Result<(VaultFile, Stamp)> {
-    let mut conn = DbOptions::new(path).open_read_only().map_err(disk_error)?;
+    let conn = DbOptions::new(path).open_read_only().map_err(disk_error)?;
+    read_connected(conn, id)
+}
+
+/// The owner engine can let SQLite recover a hot rollback journal before loading its
+/// authorized local store. Native provider and desktop read-only callers never use this path.
+#[cfg(feature = "engine")]
+pub(super) fn read_owner(path: &Path) -> Result<(VaultFile, Stamp)> {
+    let conn = connect(path, false)?;
+    read_connected(conn, None)
+}
+
+fn read_connected(mut conn: Connection, id: Option<&str>) -> Result<(VaultFile, Stamp)> {
     if rightkit_db::journal_mode(&conn).map_err(disk_error)? != "delete" {
         return Err(Error::Format("record store rollback journal required"));
     }

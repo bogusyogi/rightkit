@@ -375,7 +375,7 @@ impl VaultAccess<'_> {
             .lock()
             .map_err(|_| refuse("engine", "vault state is poisoned"))?;
         if slot.is_none() && self.path.exists() {
-            *slot = Some(Vault::open(self.path).map_err(vault_error)?);
+            *slot = Some(Vault::open_owner(self.path).map_err(vault_error)?);
         }
         let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
         f(vault)
@@ -1020,7 +1020,7 @@ impl VaultCommands {
             .lock()
             .map_err(|_| refuse("engine", "vault state is poisoned"))?;
         if slot.is_none() && self.path.exists() {
-            *slot = Some(Vault::open(&self.path).map_err(vault_error)?);
+            *slot = Some(Vault::open_owner(&self.path).map_err(vault_error)?);
         }
         match method {
             "vault.status" => self.status(&slot),
@@ -1435,7 +1435,7 @@ impl VaultCommands {
             .lock()
             .map_err(|_| refuse("engine", "vault state is poisoned"))?;
         if slot.is_none() && self.path.exists() {
-            *slot = Some(Vault::open(&self.path).map_err(vault_error)?);
+            *slot = Some(Vault::open_owner(&self.path).map_err(vault_error)?);
         }
         f(&mut slot)
     }
@@ -1621,14 +1621,16 @@ mod adversarial_tests {
     #[test]
     fn native_create_command_installs_the_record_container_and_reopens_it(
     ) -> core::result::Result<(), Box<dyn std::error::Error>> {
-        let path = temp_vault_path("records-vault");
+        let dir = temp_vault_path("records-vault-dir");
+        std::fs::create_dir(&dir)?;
         struct Cleanup(PathBuf);
         impl Drop for Cleanup {
             fn drop(&mut self) {
-                let _ = std::fs::remove_file(&self.0);
+                let _ = std::fs::remove_dir_all(&self.0);
             }
         }
-        let _cleanup = Cleanup(path.clone());
+        let path = dir.join("vault.rkpv");
+        let _cleanup = Cleanup(dir);
         let keys = Arc::new(MemKeyStore(Mutex::new(None)));
         let commands = || {
             VaultCommands::new(
