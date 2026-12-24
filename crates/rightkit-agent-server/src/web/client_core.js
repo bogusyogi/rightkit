@@ -1,6 +1,6 @@
-// Headless half of a browser client for the daemon: sign-in token, requests, the session event
-// stream, event dispatch, the transcript rules, guest sign-in, card actions, slash command parsing
-// and file browser rules. No markup and no wording; the host page renders.
+// Headless half of a browser client for the daemon: sign-in token and its renewal, requests, the
+// session event stream, event dispatch, the transcript rules, guest sign-in and limits, card
+// actions, slash commands and file browser rules. No markup and no wording; the host page renders.
 "use strict";
 
 globalThis.createAgentWebClient = function createAgentWebClient(config) {
@@ -55,6 +55,23 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
       return error.status === 401 || error.status === 404;
     }
     return false;
+  }
+
+  const RENEW_EVERY_MS = 15 * 60 * 1000;
+
+  // Renews the browser credential every quarter hour and when the page comes back into view. A
+  // refused renewal ends the session: the stream that stream() answers is stopped, then ended() runs.
+  function keepRenewed({ stream, ended }) {
+    async function renew() {
+      if (!await renewalRefused()) return;
+      const current = stream();
+      if (current) current.abort();
+      ended();
+    }
+    setInterval(renew, RENEW_EVERY_MS);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) renew();
+    });
   }
 
   async function replayGap(sessionId, controller, sink) {
@@ -163,6 +180,17 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
 
   const canApprove = (guest) => !guest || Boolean(guest.canApprove);
   const decisionOutcome = (approved) => (approved ? "approved" : "denied");
+  // A guest watches the shared session: it writes nothing, stops nothing and lists no sessions.
+  const canWrite = (guest) => !guest;
+  const canStop = (guest, busy) => Boolean(busy) && canWrite(guest);
+
+  const settledCards = new WeakSet();
+  // True the first time for a card: its first outcome stands, however many events report it.
+  function settleFirst(card) {
+    if (!card || settledCards.has(card)) return false;
+    settledCards.add(card);
+    return true;
+  }
 
   // What one stream event changes, in the order the host applies it. view is the host's page
   // state: { lastSeq, live, liveReasoning, plan, hasApproval(id), hasQuestion(id),
@@ -268,6 +296,38 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     return list
       .filter((s) => !s.parentSessionId && s.status !== "archived")
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  }
+
+  // null for a guest, whose one session came from signIn.
+  async function listSessions(guest) {
+    if (!canWrite(guest)) return null;
+    return visibleSessions(await api("GET", "/sessions"));
+  }
+
+  // What the new session's folder field holds: what is there, or else the first listed folder.
+  function defaultWorkspace(typed, sessions) {
+    if (typed) return typed;
+    const recent = sessions.find((s) => s.workspaceRoot);
+    return recent ? recent.workspaceRoot : "";
+  }
+
+  // The row being opened; one that is not listed is known by its id alone.
+  const sessionRow = (sessions, sessionId) => sessions.find((s) => s.id === sessionId) || { id: sessionId };
+
+  // Names the open session in the page address, where signIn reads it back after a reload.
+  function keepSessionAddress(sessionId) {
+    const url = new URL(location.href);
+    url.searchParams.set("session", sessionId);
+    history.replaceState(null, "", url.pathname + url.search);
+  }
+
+  // Cost to four places and context use to one; what the daemon did not report is left out.
+  // contextText(percent) is the host's wording.
+  function usageParts({ costUsd, contextPercent }, contextText) {
+    const parts = [];
+    if (costUsd !== null) parts.push("$" + costUsd.toFixed(4));
+    if (contextPercent !== null) parts.push(contextText(contextPercent.toFixed(1)));
+    return parts;
   }
 
   function briefArgs(argumentsJson) {
@@ -448,6 +508,66 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     return Object.keys(commands).filter((name) => name.startsWith(match[1]));
   }
 
+  // Runs one of the client's own slash commands and resolves to whether the text was one.
+  // commands is as for parseSlash. host is the page: { session(), modes(), help(), newSession(),
+  // files(), usage(name), setMode(mode), undo(), redo(), stop(), forkTitle(session), open(sessionId),
+  // done(name), failed(name, error) }. fork and compact do nothing without an open session.
+  async function runSlash(text, commands, host) {
+    const command = parseSlash(text, commands);
+    if (!command) return false;
+    const { name, arg } = command;
+    const session = host.session();
+    const id = session && session.id;
+    switch (name) {
+      case "help":
+        host.help();
+        break;
+      case "new":
+        host.newSession();
+        break;
+      case "files":
+        host.files();
+        break;
+      case "mode": {
+        const mode = arg && arg.trim();
+        if (!mode || !host.modes().includes(mode)) host.usage(name);
+        else await host.setMode(mode);
+        break;
+      }
+      case "undo":
+        await host.undo();
+        break;
+      case "redo":
+        await host.redo();
+        break;
+      case "fork":
+        if (!id) break;
+        try {
+          const forked = await fork(id, { title: host.forkTitle(session) });
+          await host.open(forked.id);
+          host.done(name);
+        } catch (error) {
+          host.failed(name, error);
+        }
+        break;
+      case "compact":
+        if (!id) break;
+        try {
+          await compact(id);
+          host.done(name);
+        } catch (error) {
+          host.failed(name, error);
+        }
+        break;
+      case "stop":
+        await host.stop();
+        break;
+      default:
+        return false;
+    }
+    return true;
+  }
+
   const folderName = (path) => (path ? path.split(/[\\/]/).filter(Boolean).pop() : "");
   const parentPath = (path) => path.split("/").slice(0, -1).join("/");
 
@@ -478,5 +598,6 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     decideApproval, answerQuestion, resolvePlan, questionAnswers, prettyArgs, fork, rewindPoints, lastRewindPoint, findRewindPoint, rewind,
     parseSlash, slashMatches, folderName, parentPath, sortEntries, workspaceTree, workspaceFile, appendMention,
     openTurn, signIn, canApprove, decisionOutcome, streamChanges,
+    keepRenewed, canWrite, canStop, settleFirst, listSessions, defaultWorkspace, sessionRow, keepSessionAddress, usageParts, runSlash,
   };
 };
