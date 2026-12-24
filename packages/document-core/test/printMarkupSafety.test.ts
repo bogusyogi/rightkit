@@ -18,4 +18,28 @@ describe("localOnlyPrintMarkup", () => {
     expect(out).toContain('src="data:image/png;base64,AAAA"');
     expect(out).toContain("read me</a>");
   });
+
+  it("refuses CSS with an escape, including one ended by a CRLF", () => {
+    const out = localOnlyPrintMarkup(
+      `<div style="background:u\\72&#13;&#10;l(https://evil.example/i)">x</div>`,
+    );
+    expect(out).not.toContain("evil.example");
+  });
+
+  it("removes a style element whose element children split a rule", () => {
+    const out = localOnlyPrintMarkup(
+      `<svg><style>@im<g>x</g>port "https://evil.example/j";</style></svg>`,
+    );
+    expect(out).not.toContain("evil.example");
+    expect(out).not.toContain("<style");
+  });
+
+  it("keeps <use> only for a reference inside the same file", () => {
+    const out = localOnlyPrintMarkup(
+      `<svg><path id="p"></path><use href="#p"></use><use href="https://evil.example/k#p"></use>
+       <use href="data:image/svg+xml,evil"></use></svg>`,
+    );
+    expect(out).toContain('<use href="#p">');
+    expect(out).not.toContain("evil");
+  });
 });

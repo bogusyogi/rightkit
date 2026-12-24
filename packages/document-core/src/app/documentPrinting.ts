@@ -110,14 +110,10 @@ const CSS_ATTRIBUTES = new Set([
 ]);
 
 function cssLoadsOnlyLocal(css: string): boolean {
-  // Decode CSS escapes first: `u\72l(` is url( to the engine.
-  const decoded = css.replace(/\\(?:([0-9a-f]{1,6})\s?|([\s\S]))/gi, (_, hex, char) =>
-    hex ? String.fromCodePoint(Math.min(Number.parseInt(hex, 16), 0x10ffff)) : char,
-  );
-  return [css, decoded].every(
-    (text) =>
-      !/@import|(?:image|image-set|src)\s*\(/i.test(text) &&
-      !/url\((?!\s*["']?\s*(?:data:|blob:|#))/i.test(text),
+  // Any backslash is refused: an escape can spell url( or @import in ways a pattern does not see.
+  return !(
+    /\\|@import|(?:image|image-set|src)\s*\(/i.test(css) ||
+    /url\((?!\s*["']?\s*(?:data:|blob:|#))/i.test(css)
   );
 }
 
@@ -128,14 +124,22 @@ export function localOnlyPrintMarkup(markup: string): string {
   const root = DOMPurify.sanitize(markup, {
     WHOLE_DOCUMENT: true,
     RETURN_DOM: true,
+    // <use> draws a shape defined elsewhere in the same file; only a `#` reference survives below.
+    ADD_TAGS: ["use"],
     FORBID_TAGS: ["link", "template", "animatecolor", "animatemotion", "animatetransform"],
   }) as HTMLElement;
   for (const element of [root, ...root.querySelectorAll("*")]) {
-    if (element.localName === "style" && !cssLoadsOnlyLocal(element.textContent ?? "")) {
+    // A style with element children (possible inside <svg>) is refused: textContent includes their
+    // text, but the style sheet does not, so the check would read other CSS than the engine.
+    if (
+      element.localName === "style" &&
+      (element.childElementCount > 0 || !cssLoadsOnlyLocal(element.textContent ?? ""))
+    ) {
       element.remove();
       continue;
     }
     const link = element.localName === "a" || element.localName === "area";
+    const use = element.localName === "use";
     for (const attribute of Array.from(element.attributes)) {
       const name = attribute.localName;
       const loads =
@@ -143,6 +147,7 @@ export function localOnlyPrintMarkup(markup: string): string {
         name === "ping" ||
         ((["src", "poster", "background"].includes(name) || (name === "href" && !link)) &&
           !LOCAL_ADDRESS.test(attribute.value)) ||
+        (use && name === "href" && !attribute.value.startsWith("#")) ||
         (CSS_ATTRIBUTES.has(name) && !cssLoadsOnlyLocal(attribute.value));
       if (loads) element.removeAttributeNode(attribute);
     }
