@@ -766,7 +766,9 @@ impl Shared {
             params.get("sig"),
         )
         .map_err(|refusal| HostError::new(refusal.code, refusal.message))?;
-        self.p.owner.push_key_set(key_id, team_id, p8)?;
+        announced(self.p.owner.push_key_set(key_id, team_id, p8), || {
+            self.p.owner.push_key_changed()
+        })?;
         log::info("push.key_set", json!({}));
         Ok(json!({ "configured": true, "keyId": key_id, "teamId": team_id }))
     }
@@ -779,7 +781,9 @@ impl Shared {
             params.get("sig"),
         )
         .map_err(|refusal| HostError::new(refusal.code, refusal.message))?;
-        let removed = self.p.owner.push_key_clear()?;
+        let removed = announced(self.p.owner.push_key_clear(), || {
+            self.p.owner.push_key_changed()
+        })?;
         log::info("push.key_cleared", json!({}));
         Ok(json!({ "configured": false, "removed": removed }))
     }
@@ -820,5 +824,30 @@ impl Shared {
             "unknown_pairing",
             "no pairing session on this computer has that id",
         ))
+    }
+}
+
+/// `changed` runs once the stored key did change, never after a refusal.
+fn announced<T, E>(stored: Result<T, E>, changed: impl FnOnce()) -> Result<T, E> {
+    if stored.is_ok() {
+        changed();
+    }
+    stored
+}
+
+#[cfg(test)]
+mod key_change_tests {
+    use super::announced;
+
+    #[test]
+    fn the_alert_sender_hears_of_a_key_only_once_it_was_stored() {
+        let mut told = 0;
+        assert_eq!(announced::<_, ()>(Ok(false), || told += 1), Ok(false));
+        assert_eq!(told, 1);
+        assert_eq!(
+            announced::<(), _>(Err("refused"), || told += 1),
+            Err("refused")
+        );
+        assert_eq!(told, 1);
     }
 }

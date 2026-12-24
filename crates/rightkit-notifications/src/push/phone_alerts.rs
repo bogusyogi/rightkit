@@ -298,14 +298,28 @@ impl PhoneAlerts {
         });
     }
 
-    /// A phone's chat send is about to happen: the watch to add once it has, when the phone asked
-    /// to hear the reply.
-    pub fn chat_send_starts(
+    /// Runs one chat send for a phone. The watch for the reply is prepared before `send`, when the
+    /// chat is on a `computer` and the phone asked for it, and added only when the send succeeds.
+    ///
+    /// # Errors
+    ///
+    /// What `send` answers.
+    pub fn around_chat_send<E>(
         &self,
-        computer: &str,
+        computer: Option<&str>,
         phone: &str,
         params: &Value,
-    ) -> Option<ChatWatch> {
+        send: impl FnOnce() -> Result<Value, E>,
+    ) -> Result<Value, E> {
+        watched(
+            || computer.and_then(|computer| self.chat_send_starts(computer, phone, params)),
+            send,
+            |watch, sent| self.chat_sent(watch, sent),
+        )
+    }
+
+    /// The watch to add once the send has happened, when the phone asked to hear the reply.
+    fn chat_send_starts(&self, computer: &str, phone: &str, params: &Value) -> Option<ChatWatch> {
         if params["notifyReply"].as_bool() != Some(true) {
             return None;
         }
@@ -323,7 +337,7 @@ impl PhoneAlerts {
     }
 
     /// The send answered `sent`.
-    pub fn chat_sent(&self, mut watch: ChatWatch, sent: &Value) {
+    fn chat_sent(&self, mut watch: ChatWatch, sent: &Value) {
         if sent["deduplicated"].as_bool() == Some(true)
             || matches!(sent["state"].as_str(), Some("refused" | "unsupported"))
         {
@@ -388,5 +402,51 @@ impl PhoneAlerts {
                 self.step("chats_pass", || self.chats_pass(&phones));
             }
         }
+    }
+}
+
+/// `prepare`, then `send`, then `arm` what was prepared only if the send succeeded.
+fn watched<W, E>(
+    prepare: impl FnOnce() -> Option<W>,
+    send: impl FnOnce() -> Result<Value, E>,
+    arm: impl FnOnce(W, &Value),
+) -> Result<Value, E> {
+    let watch = prepare();
+    let sent = send()?;
+    if let Some(watch) = watch {
+        arm(watch, &sent);
+    }
+    Ok(sent)
+}
+
+#[cfg(test)]
+mod send_order_tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    fn run(answer: Result<Value, ()>) -> (Result<Value, ()>, Vec<&'static str>) {
+        let steps = RefCell::new(Vec::new());
+        let sent = watched(
+            || {
+                steps.borrow_mut().push("prepare");
+                Some(())
+            },
+            || {
+                steps.borrow_mut().push("send");
+                answer
+            },
+            |(), _| steps.borrow_mut().push("arm"),
+        );
+        (sent, steps.into_inner())
+    }
+
+    #[test]
+    fn a_reply_watch_is_prepared_before_the_send_and_added_after_it_succeeds() {
+        let (sent, steps) = run(Ok(Value::Null));
+        assert!(sent.is_ok());
+        assert_eq!(steps, ["prepare", "send", "arm"]);
+        let (sent, steps) = run(Err(()));
+        assert!(sent.is_err());
+        assert_eq!(steps, ["prepare", "send"]);
     }
 }
