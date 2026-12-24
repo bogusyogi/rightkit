@@ -105,3 +105,29 @@ test("a refusal before the first load leaves the settings unread", async () => {
   await settings.patch("a", 2);
   assert.deepEqual(settings.store.get(), { values: null, error: "no" });
 });
+
+test("a refusal goes back to what a load read while the edit was waiting", async () => {
+  const host = slowHost({ a: 1, b: 1 });
+  void host.settings.load();
+  void host.settings.patch("a", 2);
+  await host.settle(0);
+  await host.settle(0, "refuse");
+  assert.deepEqual(host.settings.store.get(), { values: { a: 1, b: 1 }, error: "no" });
+});
+
+test("a key a load could not replace is read again, and the refusal of another key stays on screen", async () => {
+  const host = slowHost({ list: [], b: 0 });
+  await host.open();
+  void host.settings.patch("list", ["a"]);
+  void host.settings.patch("b", 1);
+  host.stored.list = ["a", "m"];
+  void host.settings.reload();
+  await host.settle(2);
+  assert.deepEqual(host.shown().list, ["a"]);
+  await host.settle(1, "refuse");
+  await host.settle(0);
+  await host.settle(0);
+  await host.settle(0);
+  assert.deepEqual(host.shown().list, ["a", "m"]);
+  assert.equal(host.settings.store.get().error, "no");
+});

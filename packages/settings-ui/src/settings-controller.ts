@@ -76,6 +76,9 @@ export function createRevisionedSettings<S extends object>(io: RevisionedSetting
       try {
         const revision = await io.save(updated, base.revision);
         committed = { settings: updated, revision };
+        // The read after a conflict can have replaced an edit made while it ran, so show what was saved.
+        const saved = Object.fromEntries(keys.filter((key) => newest.get(key) === edit).map((key) => [key, patch[key]]));
+        io.show((current) => (current ? { ...current, ...saved } : current));
       } catch (e) {
         const message = String(e);
         if (message.includes(io.conflictCode)) {

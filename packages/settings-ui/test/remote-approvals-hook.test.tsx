@@ -33,3 +33,27 @@ it("keeps \"wrong PIN\" after the list was read again, until the next decision",
   await act(async () => undefined);
   expect(result.current.error).toBeNull();
 });
+
+it("shows a failed read over \"wrong PIN\", and drops \"wrong PIN\" with its request", async () => {
+  let list = (): Promise<unknown> => Promise.resolve({ items: [unlock] });
+  const client: RemoteApprovalsClient = {
+    pending: () => list(),
+    decide: async () => undefined,
+    decideUnlock: () => Promise.reject("pin_wrong: Wrong PIN"),
+    pinStatus: async () => ({ set: true }),
+    poll: () => () => undefined,
+  };
+  const { result } = renderHook(() => useRemoteApprovals(client, words));
+  await waitFor(() => expect(result.current.items).toHaveLength(1));
+  act(() => result.current.decide(unlock, true, "0000"));
+  await waitFor(() => expect(result.current.error).toBe("Wrong PIN"));
+
+  list = () => Promise.reject("host gone");
+  act(() => result.current.load());
+  await waitFor(() => expect(result.current.error).toBe("host gone"));
+
+  list = () => Promise.resolve({ items: [] });
+  act(() => result.current.load());
+  await waitFor(() => expect(result.current.items).toHaveLength(0));
+  await waitFor(() => expect(result.current.error).toBeNull());
+});

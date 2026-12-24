@@ -64,15 +64,17 @@ export function useRemoteApprovals(client: RemoteApprovalsClient, words: { shape
   const [items, setItems] = useState<RemoteApproval[]>([]);
   // Kept apart: the list is read again after every decision, and a good read must not remove "wrong PIN".
   const [readError, setReadError] = useState<string | null>(null);
-  const [decisionError, setDecisionError] = useState<string | null>(null);
+  const [decisionError, setDecisionError] = useState<{ id: string; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(() => {
     client
       .pending()
       .then((answer) => {
-        setItems(pendingApprovals(answer, wordsRef.current.shapeError));
+        const next = pendingApprovals(answer, wordsRef.current.shapeError);
+        setItems(next);
         setReadError(null);
+        setDecisionError((error) => (error && next.some((a) => a.id === error.id) ? error : null));
       })
       .catch((e: unknown) => {
         setItems([]);
@@ -102,12 +104,12 @@ export function useRemoteApprovals(client: RemoteApprovalsClient, words: { shape
     setDecisionError(null);
     setPin(a.id, "");
     (isUnlock(a) ? client.decideUnlock(a, approve, pin) : client.decide(a, approve, pin))
-      .catch((e: unknown) => { setDecisionError(unlockErrorText(e, wordsRef.current.noPinSetError)); })
+      .catch((e: unknown) => { setDecisionError({ id: a.id, text: unlockErrorText(e, wordsRef.current.noPinSetError) }); })
       .finally(() => {
         setBusy(null);
         load();
       });
   };
 
-  return { items, error: decisionError ?? readError, busy, pins, setPin, pinSet, load, decide };
+  return { items, error: readError ?? decisionError?.text ?? null, busy, pins, setPin, pinSet, load, decide };
 }
