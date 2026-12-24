@@ -15,6 +15,7 @@ let package = Package(
         .library(name: "RightKitCloudSync", targets: ["RightKitCloudSync"]),
         .library(name: "RightKitIngestSync", targets: ["RightKitIngestSync"]),
         .library(name: "RightKitStore", targets: ["RightKitStore"]),
+        .library(name: "RightKitDebug", targets: ["RightKitDebug"]),
         .library(name: "RightKitImportQueue", targets: ["RightKitImportQueue"]),
         .library(name: "RightKitOnboarding", targets: ["RightKitOnboarding"]),
         .library(name: "RightKitLiveActivity", targets: ["RightKitLiveActivity"]),
@@ -131,6 +132,8 @@ let package = Package(
         // delivery ledger. Foundation-only (ActivityKit/WatchConnectivity guarded by canImport).
         .target(name: "RightKitStore", dependencies: ["RightKitFS", "RightKitJobQueue"]),
         .testTarget(name: "RightKitStoreTests", dependencies: ["RightKitStore"]),
+        // Launch switches, seeding and run state of developer harnesses and design previews; all but the release-safe flag check is DEBUG only.
+        .target(name: "RightKitDebug", dependencies: ["RightKitStore"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitImportQueue", dependencies: ["RightKitStore"]),
         .testTarget(name: "RightKitImportQueueTests", dependencies: ["RightKitImportQueue", "RightKitStore"]),
         // Setup flow of an onboarding screen: step restore, microphone check, model actions.
