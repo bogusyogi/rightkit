@@ -26,6 +26,23 @@ type Dictation struct {
 	Level      float64
 	Target     desktopinput.PasteTargetOptions
 	Note       func(string)
+	// Steps lets a journey watch the app between the steps of the dictation. With it set, Note gets the delivery only.
+	Steps *Steps
+}
+
+// Steps is what a journey does between the steps of one dictation; each is optional.
+type Steps struct {
+	// Press runs press, the hotkey that does what ("start" or "stop"), so the journey can record around it.
+	Press func(what string, press func() error)
+	// Started runs after the start and Stopped after the stop. Delivered runs once the delivery is recorded, before it is
+	// judged, and Pasted once the pasted text passed.
+	Started, Stopped, Delivered, Pasted func()
+}
+
+func step(run func()) {
+	if run != nil {
+		run()
+	}
 }
 
 // Dictated is what one dictation delivered and pasted.
@@ -78,30 +95,52 @@ func Dictate(t testing.TB, open func() App, d Dictation) Dictated {
 	}
 	app := open()
 	var result Dictated
+	var steps Steps
+	if d.Steps != nil {
+		steps = *d.Steps
+	}
 	WithPasteTarget(t, app, d.Target, func(field Field) {
 		press := func(what string) {
 			t.Helper()
-			if err := desktopinput.PressChord(field.Target, keys, d.Hold); err != nil {
-				t.Fatalf("%s: press the dictation hotkey to %s: %v", d.Clip, what, err)
+			send := func() error {
+				t.Helper()
+				if err := desktopinput.PressChord(field.Target, keys, d.Hold); err != nil {
+					t.Fatalf("%s: press the dictation hotkey to %s: %v", d.Clip, what, err)
+				}
+				return nil
 			}
-			d.Note(d.Clip + ": " + what)
+			if steps.Press != nil {
+				steps.Press(what, send)
+				return
+			}
+			_ = send() // It fails the test itself.
+			if d.Steps == nil {
+				d.Note(d.Clip + ": " + what)
+			}
 		}
 		press("start")
+		step(steps.Started)
 		field.Pause(t, d.Lead)
 		field.Speak(t, d.WAV, d.Level)
 		field.Pause(t, d.Tail)
 		press("stop")
-		result = RequireDelivered(t, d.Clip, d.WordFloor, field.WaitDelivery(t), d.Note)
+		step(steps.Stopped)
+		delivery := field.WaitDelivery(t)
+		step(steps.Delivered)
+		result = RequireDelivered(t, d.Clip, d.WordFloor, delivery, d.Note)
 
 		result.Text = field.PastedText(t, d.Clip, d.WordFloor, d.Word)
 		result.Words = len(strings.Fields(result.Text))
 		if app.History != nil {
 			app.History.Expect(result.Text)
 		}
-		d.Note(fmt.Sprintf("%s: pasted %d words", d.Clip, result.Words))
+		if d.Steps == nil {
+			d.Note(fmt.Sprintf("%s: pasted %d words", d.Clip, result.Words))
+		}
 		if result.Words < d.WordFloor {
 			t.Fatalf("%s: the pasted text holds %d words; the floor is %d", d.Clip, result.Words, d.WordFloor)
 		}
+		step(steps.Pasted)
 	})
 	return result
 }

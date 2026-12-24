@@ -154,7 +154,8 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     if (installedQa?.kind === "nsis" && !installedQa.installedApp) throw new Error("the sealed NSIS install did not identify its main executable, refusing to launch another installation");
     installedBefore = typeof installedQa?.hashExecutables === "function" ? installedQa.hashExecutables() : (installedQa?.installed ?? installedQa?.sealed ?? null);
     const expand = (value) => String(value).replaceAll("{sealedDir}", sealed?.sealedDir ?? "").replaceAll("{releaseId}", releaseId)
-      .replaceAll("{installedApp}", installedQa?.installedApp ?? "").replaceAll("{installedDir}", installedQa?.installedDir ?? "").replaceAll("{qaRoot}", installedQa?.qaRoot ?? "");
+      .replaceAll("{installedApp}", installedQa?.installedApp ?? "").replaceAll("{installedDir}", installedQa?.installedDir ?? "").replaceAll("{qaRoot}", installedQa?.qaRoot ?? "")
+      .replaceAll("{installedBinary}", installedQa?.binary ?? "");
     const installedDirs = installedDirNames(config, deps.env ?? process.env);
     const sourceListing = split && journeysConfig && !journeysConfig.receipt
       ? (deps.writeSourceListing ?? writeQaSourceListing)({ source: release, dir: path.join(repoRoot, ".right-release", "qa-source"), git: gitRunner })

@@ -270,6 +270,32 @@ export function manifestSnapshotChanges(plan: ManifestSnapshotPlan): string[] {
   return [...plan.copies.map((copy) => `copy ${copy.id}`), ...plan.manifestDrift.map((id) => `rehash ${id}`)];
 }
 
+/**
+ * An app's legal snapshot command. With `check` it writes nothing and returns 1 on drift; else it applies the plan and,
+ * when a material document changed, prints `materialNote`. Returns the exit code.
+ */
+export function runManifestSnapshot(
+  config: ManifestSnapshotConfig,
+  appRoot: string,
+  { check, materialNote }: { check: boolean; materialNote: string },
+): number {
+  const plan = planManifestSnapshot(config, appRoot);
+  const changed = manifestSnapshotChanges(plan);
+  if (check) {
+    if (changed.length) {
+      console.error(`legal snapshot drift:\n  ${changed.join("\n  ")}`);
+      return 1;
+    }
+    console.log("legal snapshot matches canonical masters and manifest hashes");
+    return 0;
+  }
+  applyManifestSnapshot(plan);
+  console.log(changed.length ? `legal snapshot updated:\n  ${changed.join("\n  ")}` : "legal snapshot already current");
+  const copied = new Set(plan.copies.map((copy) => copy.id));
+  if (plan.manifest.documents.some((document) => document.material && copied.has(document.id))) console.log(materialNote);
+  return 0;
+}
+
 export interface LegalGateContractConfig {
   /** Default `legal`. */
   legalDir?: string;
@@ -294,6 +320,13 @@ export interface LegalGateContract {
  * (`syncLegalSnapshot` writes a narrower `{ acceptanceVersion, materialSha256, draft }` contract to the same default path.)
  */
 export function syncLegalGateContract(config: LegalGateContractConfig, appRoot = process.cwd()): LegalGateContract {
+  const { root, target, contract } = planLegalGateContract(config, appRoot);
+  atomicWrite(root, target, json(contract));
+  return contract;
+}
+
+/** The gate contract the committed manifest requires. Reads only. */
+export function planLegalGateContract(config: LegalGateContractConfig, appRoot = process.cwd()) {
   const root = path.resolve(appRoot);
   const legal = contained(root, config.legalDir ?? "legal", "legal directory");
   const target = contained(root, config.contractPath ?? "src/generated/legal-contract.json", "contract path");
@@ -314,7 +347,13 @@ export function syncLegalGateContract(config: LegalGateContractConfig, appRoot =
     agreementStatement: config.agreementStatement,
     documents,
   };
-  atomicWrite(root, target, json(contract));
+  return { root, target, contract };
+}
+
+/** Throw unless the committed gate contract holds what the manifest and the config require. */
+export function assertLegalGateContract(config: LegalGateContractConfig, appRoot = process.cwd()): LegalGateContract {
+  const { target, contract } = planLegalGateContract(config, appRoot);
+  if (!holdsJson(target, contract)) throw new Error("the legal gate contract is out of date; sync it from the manifest");
   return contract;
 }
 
@@ -402,6 +441,84 @@ export interface NoticeProvenanceConfig {
   rewrites: readonly NoticeProvenanceRewrite[];
   /** Text `assertNoticeProvenance` requires, checked in order. */
   requirements: readonly NoticeProvenanceRequirement[];
+}
+
+/** What differs between suite apps in the third-party notice's provenance lines. */
+export interface SuiteNoticeProduct {
+  productName: string;
+  /** The platforms as the notice's Product line names them, such as `Windows and macOS`. */
+  platforms: string;
+  /** The Cargo targets the notice names. */
+  targets: readonly string[];
+  /** The cargo-about release that renders the Rust appendix. */
+  cargoAbout: string;
+}
+
+/** The provenance rules of a suite app's `THIRD_PARTY_NOTICES.md` with its Rust and npm HTML appendices. */
+export function suiteNoticeProvenance({ productName, platforms, targets, cargoAbout }: SuiteNoticeProduct): NoticeProvenanceConfig {
+  const locks = ["pnpm-lock.yaml", "Cargo.lock"];
+  const rust = "rust-licenses";
+  const npm = "npm-licenses";
+  const notices = "THIRD_PARTY_NOTICES.md";
+  const rustLine = (sha: string | undefined) =>
+    `THIRD_PARTY_RUST_LICENSES.html\` — target-filtered Rust dependency names, versions, license selections, and full license texts; sha256=\`${sha}\``;
+  const npmLine = (sha: string | undefined) =>
+    `THIRD_PARTY_NPM_LICENSES.html\` — production npm package names, versions, declared licenses, and packaged license/notice files; sha256=\`${sha}\``;
+  const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const quoted = targets.map((target) => `\`${target}\``);
+  const named = quoted.length < 3 ? quoted.join(" and ") : `${quoted.slice(0, -1).join(", ")}, and ${quoted[quoted.length - 1]}`;
+  return {
+    locks,
+    notices: { path: notices, label: "third-party notice" },
+    appendices: [
+      { id: rust, path: "THIRD_PARTY_RUST_LICENSES.html", label: "Rust appendix" },
+      { id: npm, path: "THIRD_PARTY_NPM_LICENSES.html", label: "npm appendix" },
+    ],
+    rewrites: [
+      {
+        label: "product version",
+        pattern: new RegExp(`^\\*\\*Product:\\*\\* ${literal(productName)} .* for ${literal(platforms)}(?:<br>)?[ \\t]*$`, "m"),
+        text: ({ version }) => `**Product:** ${productName} ${version} for ${platforms}<br>`,
+      },
+      {
+        label: "build provenance",
+        pattern: new RegExp(`^Build provenance: ${literal(productName)} .*$`, "m"),
+        text: ({ version }) => `Build provenance: ${productName} ${version}; supported targets ${named}.<br>`,
+      },
+      {
+        label: "input provenance",
+        pattern: /^inputs: .*$/m,
+        text: ({ hashes }) => `inputs: ${locks.map((lock) => `\`${lock}\` sha256=\`${hashes[lock]}\``).join("; ")}.<br>`,
+      },
+      {
+        label: "generator provenance",
+        pattern: /^generated-by=.*$/m,
+        text: () =>
+          `generated-by=\`@rightkit/legal\` notice contract 1 plus \`cargo-about ${cargoAbout}\` for the production Cargo workspace and \`pnpm licenses list --prod\`.`,
+      },
+      {
+        label: "Rust appendix hash",
+        pattern: /^- `THIRD_PARTY_RUST_LICENSES\.html` .*$/m,
+        text: ({ appendices }) => `- \`${rustLine(appendices[rust])}.`,
+      },
+      {
+        label: "npm appendix hash",
+        pattern: /^- `THIRD_PARTY_NPM_LICENSES\.html` .*$/m,
+        text: ({ appendices }) => `- \`${npmLine(appendices[npm])}.`,
+      },
+    ],
+    requirements: [
+      { file: notices, label: "package version", text: ({ version }) => `**Product:** ${productName} ${version} for ${platforms}` },
+      { file: notices, label: "notice version", text: ({ version }) => `Build provenance: ${productName} ${version};` },
+      ...locks.map((lock) => ({
+        file: notices,
+        label: lock,
+        text: ({ hashes }: NoticeProvenanceContext) => `\`${lock}\` sha256=\`${hashes[lock]}\``,
+      })),
+      { file: notices, label: "Rust appendix hash", text: ({ appendices }) => rustLine(appendices[rust]) },
+      { file: notices, label: "npm appendix hash", text: ({ appendices }) => npmLine(appendices[npm]) },
+    ],
+  };
 }
 
 function noticeProvenance(config: NoticeProvenanceConfig, root: string, legal: string): NoticeProvenanceContext {

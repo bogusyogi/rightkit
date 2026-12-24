@@ -1,5 +1,6 @@
 # Changelog
 ## 0.6.120-rc.38
+- Additive, moved from an app (bogusyogi/rightkit#2960): `targets.<mac|win>.requiredPins` (checked by recipe-build beside `requiredFiles`, `requiredPinsProblem` in `required-files.mjs`); `runSidecarIdentityGuard` in `macos-sidecar-identity.mjs`; `requireAppReleaseVersion` and `localAppDataPath` in `release-truth.mjs`; the `{installedBinary}` placeholder of `qa.args.installed`. Not run.
 - Additive, moved from an app: `clear-staged-dir.mjs` empties a folder a build stages into and writes the marker a `command` sidecar produces. Not run.
 - Additive, moved from an app: `release-truth.mjs` `releaseIdentityProblems`, a product's bundle identity, update provider, own check among the build inputs and forbidden binary-scan names.
 - Additive, moved from an app, not built: `templates/nsis-file-type-icons.nsh`, per-format Explorer icons (`RK_FILE_TYPE_ICON`, `RK_REFRESH_SHELL_ICONS`). The shipped template already creates, identifies and removes the Start Menu shortcut, so a hooks file should not.

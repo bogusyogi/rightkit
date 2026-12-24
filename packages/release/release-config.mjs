@@ -226,7 +226,7 @@ const COMMON_TARGET_KEYS = [
 ];
 const DESKTOP_TARGET_KEYS = [
   "prePackage", "package", "postSign", "preSeal", "sign", "packageKind", "hardening", "hardeningAllowances",
-  "publish", "upload", "installer", "updater", "externalBin", "mediaSidecar", "mirror", "requiredFiles",
+  "publish", "upload", "installer", "updater", "externalBin", "mediaSidecar", "mirror", "requiredFiles", "requiredPins",
   "qaControlScan", "webBundleScan", "plugin", "bundleMarker", "provenance",
 ];
 const PLATFORM_KEYS = {
