@@ -198,13 +198,14 @@ pub fn seal_plaintext_store(store: &Path, key: &[u8; 32]) -> Result<SealReport, 
     // such wait has run out.
     #[cfg(windows)]
     drop(plain);
-    rightkit_fs::publish_file(&sealing, store)
-        .map_err(|error| format!("swap in the encrypted store: {error}"))?;
+    let swapped = rightkit_fs::publish_file(&sealing, store);
     #[cfg(not(windows))]
     {
-        std::thread::sleep(DbOptions::new(store).busy_timeout + Duration::from_secs(1));
+        std::thread::sleep(DbOptions::new(store).busy_timeout + Duration::from_secs(5));
         drop(plain);
     }
+    // Looked at only now: a swap that reports an error may have replaced the file all the same.
+    swapped.map_err(|error| format!("swap in the encrypted store: {error}"))?;
     settle_interrupted_seal(store, Some(key))?;
     Ok(SealReport { tables, rows })
 }
