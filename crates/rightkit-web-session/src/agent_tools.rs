@@ -30,21 +30,20 @@ fn fail(error: PhoneError) -> Refusal {
     policy::fail(&error.code, error.message)
 }
 
-/// One `browser.*` call: the gate first, then the tool.
-pub fn run(host: &Host, settings: &Settings, call: &Call, args: &Value) -> Result<Value> {
-    policy::agent_gate(settings, call)?;
-    match call.tool.as_str() {
-        "browser.start" => start(host, args),
-        "browser.go" => go(args),
-        "browser.look" => look(args),
-        "browser.do" => act(host, call, args),
-        "browser.handoff" => handoff(args),
-        "browser.stop" => stop(args),
-        other => Err(Refusal::new(
-            "not_built",
-            format!("{other} is not built into this {}", host.app_name),
-        )),
-    }
+type Tool = fn(&Host, &Call, &Value) -> Result<Value>;
+
+/// Runs `call` when it names a `browser.*` tool, the gate first; `None` for any other.
+pub fn run(host: &Host, settings: &Settings, call: &Call, args: &Value) -> Option<Result<Value>> {
+    let tool: Tool = match call.tool.as_str() {
+        "browser.start" => |host, _, args| start(host, args),
+        "browser.go" => |_, _, args| go(args),
+        "browser.look" => |_, _, args| look(args),
+        "browser.do" => act,
+        "browser.handoff" => |_, _, args| handoff(args),
+        "browser.stop" => |_, _, args| stop(args),
+        _ => return None,
+    };
+    Some(policy::agent_gate(settings, call).and_then(|()| tool(host, call, args)))
 }
 
 fn origin_of(url: &str) -> Option<(String, Option<u16>)> {

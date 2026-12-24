@@ -16,46 +16,8 @@
 //! `code` on stdout. Exit 3 means unknown: `unreachable` (no engine answered; nothing ran) or
 //! `unknown` (sent, but no answer came back; for submit, resend once with the same idempotency key).
 
-/// A command-line failure: an optional JSON body for stderr and the process exit code.
-#[derive(Debug)]
-pub struct CliError {
-    /// Written to stderr when present.
-    pub body: Option<Value>,
-    /// The process exit code.
-    pub exit: u8,
-}
-
-impl From<String> for CliError {
-    fn from(message: String) -> Self {
-        Self {
-            body: Some(serde_json::json!({"error": message})),
-            exit: 2,
-        }
-    }
-}
-
-impl From<&str> for CliError {
-    fn from(message: &str) -> Self {
-        message.to_string().into()
-    }
-}
-
-/// Why an engine call failed.
-#[derive(Debug)]
-pub enum Failure {
-    /// Nothing ran: no engine was found or it was not ready or was closing. Safe to retry later.
-    Unreachable(String),
-    /// The request was sent but no answer arrived (lost link, timeout). The engine may have acted;
-    /// retry only with the same idempotency key.
-    Unknown(String),
-    /// The engine answered with a refusal, with its stable code.
-    Refused {
-        /// The engine's stable refusal code.
-        code: String,
-        /// The engine's message.
-        message: String,
-    },
-}
+pub use rightkit_app_cli::args::CliFailure as CliError;
+pub use rightkit_app_cli::engine::Failure;
 
 /// Wording the application can set so its shipped command line text reads as it always has. Every
 /// field's default is this crate's own neutral wording.
@@ -712,17 +674,16 @@ fn refuse(method: &str, reason: &str, detail: Value) -> Result<(), CliError> {
 
 /// Prints the receipt for an engine failure and returns the exit: 2 for a refusal, 3 for unknown.
 fn failed(method: &str, failure: Failure, detail: Value) -> CliError {
-    let (status, exit, reason, code) = match failure {
-        Failure::Unreachable(message) => ("unreachable", 3, message, None),
-        Failure::Unknown(message) => ("unknown", 3, message, None),
-        Failure::Refused { code, message } => ("refused", 2, message, Some(code)),
-    };
+    let parts = failure.parts();
     let mut detail = detail;
-    if let (Some(code), Value::Object(map)) = (code, &mut detail) {
+    if let (Some(code), Value::Object(map)) = (parts.code, &mut detail) {
         map.insert("code".to_string(), json!(code));
     }
-    println!("{}", receipt(method, status, &reason, detail));
-    CliError { body: None, exit }
+    println!("{}", receipt(method, parts.status, &parts.reason, detail));
+    CliError {
+        body: None,
+        exit: parts.exit,
+    }
 }
 
 /// Reads a voice hand-off (recognised by its `mode` field) or a task envelope, and checks it.

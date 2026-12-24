@@ -295,14 +295,25 @@ pub fn local_identity(store: &Store) -> Result<Identity, ChatError> {
     Ok(Identity { alias })
 }
 
+/// The saved id of this install; `None` when the file holds something else.
+fn read_device_id(store: &Store) -> std::io::Result<Option<String>> {
+    let text = std::fs::read_to_string(store.root().join("device-id"))?;
+    let id = text.trim();
+    Ok((id.len() == 36).then(|| id.to_string()))
+}
+
+/// The id [`local_device_id`] saved, read only: `None` while there is none.
+pub fn saved_device_id(store: &Store) -> Option<String> {
+    read_device_id(store).ok().flatten()
+}
+
 /// A stable id for this install: `<chat>/device-id`, created on first use. It names this
 /// computer to its peers (in chat listings and in every envelope it sends). Empty while the file
 /// cannot be read.
 pub fn local_device_id(store: &Store) -> String {
-    let path = store.root().join("device-id");
-    match std::fs::read_to_string(&path) {
-        Ok(text) if text.trim().len() == 36 => return text.trim().to_string(),
-        Ok(_) => {}
+    match read_device_id(store) {
+        Ok(Some(id)) => return id,
+        Ok(None) => {}
         // Missing, or not UTF-8 (invalid content): a new one is made below.
         Err(e)
             if matches!(
@@ -315,7 +326,10 @@ pub fn local_device_id(store: &Store) -> String {
     let id = rightkit_logs::identity::random_uuid();
     let _ = rightkit_fs::private_cached::ensure_dir(store.root());
     // The id names this computer to its peers, so a torn or lost file would change it.
-    let _ = rightkit_fs::atomic_write(&path, format!("{id}\n").as_bytes());
+    let _ = rightkit_fs::atomic_write(
+        &store.root().join("device-id"),
+        format!("{id}\n").as_bytes(),
+    );
     id
 }
 

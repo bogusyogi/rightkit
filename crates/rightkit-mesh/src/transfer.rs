@@ -194,6 +194,11 @@ fn not_trusted_now() -> MeshError {
 }
 
 impl BulkHandler {
+    /// An unreadable registry trusts nobody.
+    fn trusts(&self, remote: &[u8; 32]) -> bool {
+        matches!(self.trust.peer(remote), Ok(Some(_)))
+    }
+
     async fn serve(
         &self,
         peer: &PeerInfo,
@@ -205,7 +210,7 @@ impl BulkHandler {
         let (offer, _): (Offer, _) = read_frame(recv, 0).await?;
         // Trust is read again for every stream (R09): `accept` resolved the peer once, and a
         // device revoked since must not start, or be answered for, another transfer.
-        if self.trust.peer(&remote).is_none() {
+        if !self.trusts(&remote) {
             write_frame(send, &Answer::refused(&not_trusted_now_refusal()), &[]).await?;
             return Err(not_trusted_now());
         }
@@ -285,8 +290,7 @@ impl BulkHandler {
         while remaining > 0 {
             let want = remaining.min(CHUNK as u64) as usize;
             chunks = chunks.wrapping_add(1);
-            let revoked = chunks.is_multiple_of(REVALIDATE_EVERY_CHUNKS)
-                && self.trust.peer(&remote).is_none();
+            let revoked = chunks.is_multiple_of(REVALIDATE_EVERY_CHUNKS) && !self.trusts(&remote);
             let step: Result<(), MeshError> = async {
                 if revoked {
                     return Err(not_trusted_now());
@@ -310,7 +314,7 @@ impl BulkHandler {
             remaining -= want as u64;
         }
         // The last check before the bytes are committed (R09).
-        if self.trust.peer(&remote).is_none() {
+        if !self.trusts(&remote) {
             sink.abort();
             refund(self);
             write_frame(send, &Answer::refused(&not_trusted_now_refusal()), &[]).await?;
@@ -340,14 +344,14 @@ impl BulkHandler {
 impl ProtocolHandler for BulkHandler {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let remote = *connection.remote_id().as_bytes();
-        if self.trust.peer(&remote).is_none() {
+        if !self.trusts(&remote) {
             connection.close(1u32.into(), b"not a paired device");
             return Ok(());
         }
         while let Ok((mut send, mut recv)) = connection.accept_bi().await {
             // Resolve again for every stream: a revoke closes the connection from the engine, and
             // this is the backstop if that close races an accepted stream (R09).
-            let Some(peer) = self.trust.peer(&remote) else {
+            let Ok(Some(peer)) = self.trust.peer(&remote) else {
                 connection.close(1u32.into(), b"not a paired device");
                 break;
             };

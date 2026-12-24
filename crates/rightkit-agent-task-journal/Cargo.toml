@@ -62,3 +62,7 @@ rightkit-llm = { version = "0.9.0", path = "../rightkit-llm", default-features =
 rightkit-device-link-core = { version = "0.2.0", path = "../rightkit-device-link-core", optional = true }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.154"
+
+[dev-dependencies]
+# A real device registry file under the carrier's tests (`carrier.rs`).
+rightkit-mesh = { version = "0.3.0", path = "../rightkit-mesh", default-features = false, features = ["devicelink"] }

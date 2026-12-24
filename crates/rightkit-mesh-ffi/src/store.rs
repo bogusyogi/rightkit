@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use rightkit_device_link_types::pairing::device_id_for_key;
 use rightkit_mesh::{IntroOutcome, Introduction, MeshError, PeerInfo, PeerTrust};
 use serde::{Deserialize, Serialize};
 
@@ -166,23 +167,29 @@ fn info(host: &Host) -> Option<PeerInfo> {
 }
 
 impl PeerTrust for Trust {
-    fn peer(&self, endpoint: &[u8; 32]) -> Option<PeerInfo> {
+    fn peer(&self, endpoint: &[u8; 32]) -> Result<Option<PeerInfo>, MeshError> {
         let id = hex(endpoint);
-        self.lock()
+        Ok(self
+            .lock()
             .iter()
             .find(|h| h.endpoint_id == id)
-            .and_then(info)
+            .and_then(info))
     }
 
-    fn peer_by_device(&self, device_id: &str) -> Option<PeerInfo> {
-        self.lock()
+    fn peer_by_device(&self, device_id: &str) -> Result<Option<PeerInfo>, MeshError> {
+        Ok(self
+            .lock()
             .iter()
             .find(|h| h.device_id == device_id)
-            .and_then(info)
+            .and_then(info))
     }
 
-    fn members(&self) -> Vec<PeerInfo> {
-        self.lock().iter().filter_map(info).collect()
+    fn members(&self) -> Result<Vec<PeerInfo>, MeshError> {
+        Ok(self.lock().iter().filter_map(info).collect())
+    }
+
+    fn is_revoked(&self, endpoint: &[u8; 32]) -> Result<bool, MeshError> {
+        Ok(self.revoked_lock().contains(&device_id_for_key(endpoint)))
     }
 
     /// A phone takes no introductions: it pairs with each computer itself.

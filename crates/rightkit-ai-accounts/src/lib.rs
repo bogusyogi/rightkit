@@ -24,6 +24,7 @@
 
 pub mod account_match;
 pub mod book;
+pub mod cli;
 pub mod cli_accounts;
 pub mod desktop;
 pub mod desktop_roots;

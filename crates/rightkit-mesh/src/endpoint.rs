@@ -469,8 +469,8 @@ impl TrustGate {
             return true;
         }
         match self.trust.peer(endpoint) {
-            Some(peer) => !peer.guest || self.guest.contains(&alpn),
-            None => false,
+            Ok(Some(peer)) => !peer.guest || self.guest.contains(&alpn),
+            Ok(None) | Err(_) => false,
         }
     }
 }
@@ -890,16 +890,17 @@ impl Mesh {
     /// on the relay waits briefly for iroh to move it to the direct path ([`Mesh::settle`]); iroh
     /// keeps migrating it for as long as it lives.
     /// An active paired device, and for a guest only on `guest_alpns` (Pulse #492).
-    fn dialable(&self, peer: &[u8; 32], alpn: &[u8]) -> bool {
-        self.trust
-            .peer(peer)
-            .is_some_and(|info| !info.guest || self.guest_alpns.contains(&alpn))
+    fn dialable(&self, peer: &[u8; 32], alpn: &[u8]) -> Result<bool, MeshError> {
+        Ok(self
+            .trust
+            .peer(peer)?
+            .is_some_and(|info| !info.guest || self.guest_alpns.contains(&alpn)))
     }
 
     pub async fn connect(&self, peer: &[u8; 32], alpn: &[u8]) -> Result<Connection, MeshError> {
         // A protocol a not-yet-paired device may open (pairing) can be dialled before the pairing.
         let open = self.open_alpns.contains(&alpn);
-        if !open && !self.dialable(peer, alpn) {
+        if !open && !self.dialable(peer, alpn)? {
             return Err(MeshError::NotPaired);
         }
         self.dial(peer, alpn).await
@@ -925,7 +926,7 @@ impl Mesh {
             return self.connect(peer, alpn).await;
         }
         let key: SharedKey = (*peer, alpn.to_vec());
-        if !self.dialable(peer, alpn) {
+        if !self.dialable(peer, alpn)? {
             // Revoked or never paired: nothing cached for it may be handed out.
             if let Ok(mut map) = self.shared.lock()
                 && let Some(slot) = map.remove(&key)
@@ -994,12 +995,12 @@ impl Mesh {
             }
             *guard = None;
             // Trust again: it may have been revoked while this caller waited on the lock.
-            if !self.dialable(peer, alpn) {
+            if !self.dialable(peer, alpn)? {
                 return Err(MeshError::NotPaired);
             }
             let connection = self.dial(peer, alpn).await?;
             // Revoked while dialling: refused (dropping the connection closes it).
-            if !self.dialable(peer, alpn) {
+            if !self.dialable(peer, alpn)? {
                 return Err(MeshError::NotPaired);
             }
             // The slot must still be the map's, with the generation it was read at, and the
@@ -1044,7 +1045,7 @@ impl Mesh {
     /// Start the background hello for `peer` (see `hello.rs`); a guest is never asked (the hello
     /// is not one of its protocols), so a guest's `peer_hello` stays `Unknown`.
     fn kick_hello(&self, peer: &[u8; 32]) {
-        if !self.dialable(peer, ALPN_HELLO) || !self.hello.needs_refresh(peer) {
+        if !self.dialable(peer, ALPN_HELLO).unwrap_or(false) || !self.hello.needs_refresh(peer) {
             return;
         }
         if let Ok(addr) = self.peer_addr(peer) {
@@ -1304,7 +1305,7 @@ impl Mesh {
         collections: &[(String, u64)],
     ) -> Result<Vec<(String, PullResult)>, MeshError> {
         let records = self.records.as_ref().ok_or(MeshError::Disabled)?;
-        let info = self.trust.peer(peer).ok_or(MeshError::NotPaired)?;
+        let info = self.trust.peer(peer)?.ok_or(MeshError::NotPaired)?;
         let connection = self
             .connect_shared(peer, crate::sync::ALPN_SYNC, false)
             .await?;
