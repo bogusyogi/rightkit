@@ -266,8 +266,25 @@ pub fn clear_cache() -> Result<usize, String> {
 
 /// Decode then re-encode an image to PNG. Decoding from memory and
 /// re-serializing drops any trailing/embedded data and normalizes the pixel buffer.
+/// The EXIF orientation is applied to the pixels first, because the tag is dropped too.
 fn normalize_image(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let img = image::load_from_memory(bytes).map_err(|_| "image decode failed".to_string())?;
+    use image::ImageDecoder as _;
+    let failed = |_: image::ImageError| "image decode failed".to_string();
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|_| "image decode failed".to_string())?
+        .into_decoder()
+        .map_err(failed)?;
+    // The allocation cap that `ImageReader::decode` applies and `into_decoder` does not.
+    let mut limits = image::Limits::default();
+    limits.reserve(decoder.total_bytes()).map_err(failed)?;
+    decoder.set_limits(limits).map_err(failed)?;
+    // Unreadable metadata does not refuse an image that decodes.
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(decoder).map_err(failed)?;
+    img.apply_orientation(orientation);
     let mut out = std::io::Cursor::new(Vec::new());
     img.write_to(&mut out, image::ImageFormat::Png)
         .map_err(|_| "image re-encode failed".to_string())?;
@@ -305,4 +322,25 @@ fn read_limited_body(resp: StreamResponse) -> Result<Vec<u8>, String> {
 fn fetch_semaphore() -> &'static Semaphore {
     static FETCH_SEMAPHORE: OnceLock<Semaphore> = OnceLock::new();
     FETCH_SEMAPHORE.get_or_init(|| Semaphore::new(MAX_CONCURRENT_FETCHES))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_exif_orientation_of_a_photo_is_applied_before_it_is_re_encoded() {
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(16, 8)
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        let jpeg = jpeg.into_inner();
+        // An APP1 Exif segment holding one tag: Orientation (0x0112) = 6, "rotate 90".
+        let exif: &[u8] = b"\xff\xe1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0\
+            \x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        let photo = [&jpeg[..2], exif, &jpeg[2..]].concat();
+
+        let stored = image::load_from_memory(&normalize_image(&photo).unwrap()).unwrap();
+        assert_eq!((stored.width(), stored.height()), (8, 16));
+    }
 }
