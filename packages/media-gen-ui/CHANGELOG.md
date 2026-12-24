@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added `lib/job-actions.ts` and `lib/generate-form.ts`: retry resubmits the failed job's stored model and params, a retry of local images asks for upload consent (no dead end), resume and liveness rules move out of the views, and the image and video gates drop an approval once any setting it covered changes (`views/panels/approval-settings.ts`). Written, not compiled.
+
 ## 0.3.0
 
 - Fixed: a mask that was changed after "Use mask" still sent the earlier one. Any later stroke, clear or Invert now takes the saved mask back.

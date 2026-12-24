@@ -1,0 +1,121 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { STALE_SETTINGS_MESSAGE, isSettingsCurrent } from '../views/panels/approval-settings.ts';
+import { guardReason as imageGuard, settingsKey as imageKey } from '../views/panels/image-quality.ts';
+import { guardReason as videoGuard, settingsKey as videoKey } from '../views/panels/video-quality.ts';
+
+const imageForm = (over = {}) => ({
+  brand: 'NA',
+  intent: 'mid',
+  contract: '',
+  aspect: '1:1',
+  projectSlug: 'session',
+  recipes: {},
+  seed: '',
+  steps: '',
+  guidance: '',
+  negative: '',
+  ...over
+});
+
+const approvedImage = {
+  ok: true,
+  draft: { draft_id: 'd1', status: 'approved', warnings: [], request: {} },
+  generate: { kind: 'image', prompt: 'rendered prompt', params: { seed: 7 }, contract: 'c' }
+};
+
+test('approval freshness: equal settings are current, any difference is not', () => {
+  assert.equal(isSettingsCurrent(null, 'k'), false);
+  assert.equal(isSettingsCurrent('k', 'k'), true);
+  assert.equal(isSettingsCurrent('k', 'k2'), false);
+  assert.match(STALE_SETTINGS_MESSAGE, /Run the preflight again/);
+});
+
+test('image: changing any approved setting after approval blocks Generate', () => {
+  const base = imageForm();
+  const draftSettings = imageKey(base, 'a fox');
+  const changes = [
+    { intent: 'high' },
+    { brand: 'OTHER' },
+    { contract: 'other-model' },
+    { aspect: '16:9' },
+    { projectSlug: 'other' },
+    { recipes: { lens: 'wide' } },
+    { seed: '42' },
+    { steps: '30' },
+    { guidance: '7' },
+    { negative: 'blurry' }
+  ];
+  for (const change of changes) {
+    const settings = imageKey(imageForm(change), 'a fox');
+    const reason = imageGuard({ enabled: true, draft: {}, approved: approvedImage, prompt: approvedImage.generate.prompt, settings, draftSettings });
+    assert.equal(reason, STALE_SETTINGS_MESSAGE, JSON.stringify(change));
+  }
+});
+
+test('image: an approval with unchanged settings still unlocks Generate', () => {
+  const settings = imageKey(imageForm(), 'a fox');
+  assert.equal(imageGuard({ enabled: true, draft: {}, approved: approvedImage, prompt: approvedImage.generate.prompt, settings, draftSettings: settings }), null);
+});
+
+test('image: a typed prompt change before approval makes the draft stale, not approvable', () => {
+  const draftSettings = imageKey(imageForm(), 'a fox');
+  const settings = imageKey(imageForm(), 'a dog');
+  assert.equal(imageGuard({ enabled: true, draft: {}, approved: null, prompt: 'a dog', settings, draftSettings }), STALE_SETTINGS_MESSAGE);
+});
+
+test('image: the gate off never blocks', () => {
+  assert.equal(imageGuard({ enabled: false, draft: {}, approved: null, prompt: '', settings: 'x', draftSettings: 'y' }), null);
+});
+
+test('video: changing template, overrides, camera move, frames, aspect, duration, resolution or cinema after approval blocks Generate', () => {
+  const form = (over = {}) => ({
+    venture: 'v',
+    projectSlug: 's',
+    provider: 'fal',
+    model: 'm',
+    prompt: 'a car',
+    template: 'tpl',
+    overrides: null,
+    cameraMove: '',
+    adPattern: '',
+    recipes: {},
+    continuityLocks: [],
+    startFrame: '',
+    endFrame: '',
+    aspect: '9:16',
+    duration: '4',
+    resolution: '',
+    cinemaStudio: false,
+    ...over
+  });
+  const draftSettings = videoKey(form(), '');
+  const draft = { engine_request: { provider: 'fal', model: 'm', prompt: 'a car' }, approval: { required: true, approved: true } };
+  const ok = videoGuard({ enabled: true, draft, provider: 'fal', model: 'm', prompt: 'a car', settings: draftSettings, draftSettings });
+  assert.equal(ok, null);
+  const changes = [
+    [form({ template: 'other' }), ''],
+    [form({ overrides: { role_blocking: {} } }), '{"role_blocking":{}}'],
+    [form({ cameraMove: 'dolly' }), ''],
+    [form({ startFrame: 'https://f/1.png' }), ''],
+    [form({ endFrame: 'https://f/2.png' }), ''],
+    [form({ aspect: '16:9' }), ''],
+    [form({ duration: '8' }), ''],
+    [form({ resolution: '1080p' }), ''],
+    [form({ cinemaStudio: true }), ''],
+    [form(), '{ "half": '],
+  ];
+  for (const [f, raw] of changes) {
+    const settings = videoKey(f, raw);
+    assert.equal(
+      videoGuard({ enabled: true, draft, provider: 'fal', model: 'm', prompt: 'a car', settings, draftSettings }),
+      STALE_SETTINGS_MESSAGE,
+      JSON.stringify(f) + raw
+    );
+  }
+});
+
+test('video: a model change is still reported as a model change first', () => {
+  const draft = { engine_request: { provider: 'fal', model: 'm', prompt: 'p' }, approval: { required: true, approved: true } };
+  assert.match(videoGuard({ enabled: true, draft, provider: 'fal', model: 'other', prompt: 'p', settings: 'a', draftSettings: 'b' }), /model changed/);
+});

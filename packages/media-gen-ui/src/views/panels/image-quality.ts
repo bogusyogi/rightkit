@@ -2,6 +2,8 @@
 // Logic for the image quality panel: intents, contract, recipe picks and the
 // guarded preflight → approve flow (studio.recipes.*). Kept free of React.
 
+import { STALE_SETTINGS_MESSAGE, isSettingsCurrent } from './approval-settings.js';
+
 export interface IntentInfo {
   model: string;
   label: string;
@@ -110,16 +112,29 @@ export function buildPreflightInput(f: QualityForm, prompt: string): Record<stri
   return input;
 }
 
+/**
+ * The settings a preflight covers, as one comparable string: everything the preflight input is built
+ * from, including the typed prompt. Two equal keys mean the same preflight would be run.
+ */
+export function settingsKey(f: QualityForm, prompt: string): string {
+  return JSON.stringify(buildPreflightInput(f, prompt));
+}
+
 export interface ImageGuardInput {
   enabled: boolean;
   draft: ImageDraft | null;
   approved: ApproveResult | null;
   prompt: string;
+  /** `settingsKey` of the form in view now. */
+  settings: string;
+  /** `settingsKey` the draft was previewed with, or null when there is no draft. */
+  draftSettings: string | null;
 }
 
 /** Why Generate stays blocked, or null when an approved draft is what would be sent. */
 export function guardReason(g: ImageGuardInput): string | null {
   if (!g.enabled) return null;
+  if (g.draft && !isSettingsCurrent(g.draftSettings, g.settings)) return STALE_SETTINGS_MESSAGE;
   if (!g.approved) return g.draft ? 'Approve the preflight to unlock Generate.' : 'Image quality gate is on: run the preflight and approve it before generating.';
   if (g.prompt !== g.approved.generate.prompt) return 'The prompt changed after approval. Run the preflight again.';
   return null;
