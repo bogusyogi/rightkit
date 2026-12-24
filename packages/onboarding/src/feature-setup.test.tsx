@@ -62,6 +62,26 @@ it("writes the picks that differ, and marks setup finished only when all were sa
   await waitFor(() => expect((progress.values[KEY] as { commit: { status: string } }).commit.status).toBe("done"));
 });
 
+it("saves no progress over one that could not be read", async () => {
+  const progress = memory();
+  const load = progress.load;
+  progress.load = async () => { throw new Error("locked"); };
+  const stored = { scan: false, edge: "left" };
+  const { view } = setup({ read: async () => stored, set: async () => null }, stored, progress);
+  await waitFor(() => expect(view.result.current.saveError).not.toBeNull());
+  expect(view.result.current.progress).toBeNull();
+  expect(progress.values[KEY]).toBeUndefined();
+  progress.load = load;
+});
+
+it("starts a finished setup from the stored settings, not from what was picked then", async () => {
+  const progress = memory({ [KEY]: { version: 1, first: true, draft: { scan: true }, deferred: [], commit: { status: "done", failed: {} } } });
+  const stored = { scan: false, edge: "left", done: true };
+  const { view } = setup({ read: async () => stored, set: async () => null }, stored, progress);
+  await waitFor(() => expect(view.result.current.progress?.first).toBe(false));
+  expect(view.result.current.on("scan")).toBe(false);
+});
+
 it("keeps the draft across a restart and writes no setting before the commit", async () => {
   const writes: string[] = [];
   const stored = { scan: true, edge: "left", done: true };

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.4
+- Fix: a forked conversation never takes the id of a removed one, and a row whose parent was removed is still listed. Written, not compiled.
 
 - `./headless`: `useHubSection`, `useHubMode`, `useStateCues` and `useConversationList` with `arrangeList` and `needsYouCount`; `./react`: `useCanvasAnimation`. Moved from an app; additive. Written, not compiled.
 - `dictationCueFor`, `dictationErrorRules` (`./headless`) and `useFeatureReelPlayback` `regionProps`. Moved from a host app; additive. (bogusyogi/heardright#349)

@@ -19,6 +19,11 @@ test("a folded row hides its kids and shows that one needs the user", () => {
   assert.deepEqual([folded.state, folded.kids.length, folded.kidCount], ["needs", 0, 1]);
 });
 
+test("a row whose parent was removed is still listed", () => {
+  const items = arrangeList([row("kid", "needs", 1, { parent: "gone" })], {}, DEFAULT_LIST_VIEW, label);
+  assert.deepEqual(items.map((i) => i.row.id), ["kid"]);
+});
+
 test("finished work that was seen reads as idle, and an archived row is left out", () => {
   const rows = [row("a", "done", 1), row("b", "needs", 2)];
   const items = arrangeList(rows, { a: { seen: true }, b: { archived: true } }, { ...DEFAULT_LIST_VIEW, sort: "status" }, label);

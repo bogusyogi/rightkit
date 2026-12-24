@@ -24,23 +24,22 @@ export interface SetupProgress {
 
 export const freshSetupProgress = (first: boolean): SetupProgress => ({ version: PROGRESS_VERSION, first, draft: {}, deferred: [], commit: { status: "idle", failed: {} } });
 
-/** The progress stored under `key`; null when there is none, it is of another version or it cannot be read. */
+/** The progress stored under `key`; null when there is none or it is of another version. Rejects when it cannot be read,
+ * so that fresh progress is never saved over it. */
 export async function loadSetupProgress(settings: SettingsBackend, key: string): Promise<SetupProgress | null> {
-  try {
-    const snapshot = await settings.load();
-    const raw = snapshot.values[key] as Partial<SetupProgress> | undefined;
-    if (!raw || raw.version !== PROGRESS_VERSION || typeof raw.first !== "boolean") return null;
-    const commit = raw.commit && typeof raw.commit === "object" ? raw.commit : undefined;
-    return {
-      version: PROGRESS_VERSION,
-      first: raw.first,
-      draft: raw.draft && typeof raw.draft === "object" ? raw.draft : {},
-      deferred: Array.isArray(raw.deferred) ? raw.deferred.filter((id): id is string => typeof id === "string") : [],
-      commit: { status: commit?.status === "done" ? "done" : commit?.status === "partial" ? "partial" : "idle", failed: commit?.failed ?? {} },
-    };
-  } catch {
-    return null;
-  }
+  const snapshot = await settings.load();
+  const raw = snapshot.values[key] as Partial<SetupProgress> | undefined;
+  if (!raw || raw.version !== PROGRESS_VERSION || typeof raw.first !== "boolean") return null;
+  const commit = raw.commit && typeof raw.commit === "object" ? raw.commit : undefined;
+  const done = commit?.status === "done";
+  return {
+    version: PROGRESS_VERSION,
+    // A finished setup starts again from the stored settings: nothing picked then is written a second time.
+    first: done ? false : raw.first,
+    draft: !done && raw.draft && typeof raw.draft === "object" ? raw.draft : {},
+    deferred: Array.isArray(raw.deferred) ? raw.deferred.filter((id): id is string => typeof id === "string") : [],
+    commit: { status: done ? "done" : commit?.status === "partial" ? "partial" : "idle", failed: commit?.failed ?? {} },
+  };
 }
 
 export interface SetupSettingsHost {
@@ -130,11 +129,15 @@ export function useFeatureSetup<F extends SetupFeature, P extends SetupPermissio
   const [busy, setBusy] = useState(false);
   const current = useRef<SetupProgress | null>(null);
   const saves = useRef<Promise<void>>(Promise.resolve());
+  const loading = useRef(false);
+  const mounted = useRef(true);
+  // True while there is no stored progress and the host has not answered, so whether this is the first run is unknown.
+  const unknown = useRef(false);
 
   const show = useCallback((next: SetupProgress, save: boolean) => {
     current.current = next;
     setProgress(next);
-    if (!save) return;
+    if (!save || unknown.current) return;
     saves.current = saves.current
       .then(() => latest.current.progress.patch({ [latest.current.progressKey]: next }))
       .then(() => setSaveError(null))
@@ -145,14 +148,31 @@ export function useFeatureSetup<F extends SetupFeature, P extends SetupPermissio
   };
 
   useEffect(() => {
-    if (current.current || !settled) return;
-    let alive = true;
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  // A failed read is tried again whenever the host's settings are read again.
+  useEffect(() => {
+    if (current.current || loading.current || !settled) return;
+    loading.current = true;
     void loadSetupProgress(backend, progressKey).then((saved) => {
-      if (!alive || current.current) return;
-      show(saved ?? freshSetupProgress(latest.current.stored?.[latest.current.doneKey] !== true), !saved);
+      loading.current = false;
+      if (!mounted.current || current.current) return;
+      setSaveError(null);
+      if (saved) return show(saved, false);
+      const host = latest.current.stored;
+      unknown.current = !host;
+      show(freshSetupProgress(host?.[latest.current.doneKey] !== true), true);
+    }, () => {
+      loading.current = false;
+      if (mounted.current) setSaveError(latest.current.words.saveFailed);
     });
-    return () => { alive = false; };
-  }, [settled, backend, progressKey, show]);
+  }, [settled, backend, progressKey, show, stored]);
+  useEffect(() => {
+    if (!unknown.current || !stored || !current.current) return;
+    unknown.current = false;
+    show({ ...current.current, first: stored[latest.current.doneKey] !== true }, true);
+  }, [stored, progress, show]);
 
   const values = stored ?? {};
   const draft = progress?.draft ?? {};
@@ -243,7 +263,8 @@ export function useFeatureSetup<F extends SetupFeature, P extends SetupPermissio
           if (reason) failed[options.doneKey] = reason;
         }
         const count = Object.keys(failed).length;
-        update((p) => ({ ...p, commit: { status: count === 0 ? "done" : "partial", failed } }));
+        update((p) => ({ ...p, ...(count === 0 ? { first: false, draft: {} } : {}), commit: { status: count === 0 ? "done" : "partial", failed } }));
+        if (count === 0) options.reload();
         if (count > 0) throw new Error(options.words.notSaved(count));
       } finally {
         setBusy(false);
@@ -253,6 +274,7 @@ export function useFeatureSetup<F extends SetupFeature, P extends SetupPermissio
     markDone: async (): Promise<void> => {
       const reason = await writeDone();
       if (reason) throw new Error(options.words.markFailed(reason));
+      update((p) => ({ ...p, first: false, draft: {}, commit: { status: "done", failed: {} } }));
     },
   };
 }

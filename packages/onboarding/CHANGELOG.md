@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.17 (unpublished)
+- Fix: setup progress that cannot be read is no longer replaced, the first run is decided only once the host answered, and a finished setup keeps no draft, so reopening it does not switch features back on. `loadSetupProgress` rejects on a failed read. Written, not compiled.
 - `useFeatureSetup` with `writeSetupSetting(s)` and the stored setup progress; `./speech`: `useMicMeter`, and `useRecognitionCheck` takes `marginSeconds`, `describeError` and a port without `subscribe`, and returns `result` and `starting`. Moved from an app; additive. Written, not compiled.
 - `useLegalReceiptGate`: a failed read after `accept` no longer closes the gate again. (bogusyogi/mailright#81)
 - `micCheckView`, `showsMicSetupStatus`, `setupDeviceStepReady` and `firstRunReadingFromSettings`; `useTrialActivation` returns `keyEntryVisible`/`showKeyEntry`; `useRecognitionCheck` returns `secondsRemaining`. Moved from a host app; additive.

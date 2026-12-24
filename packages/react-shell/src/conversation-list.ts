@@ -64,7 +64,9 @@ export function arrangeList<R extends ListRow>(rows: readonly R[], flags: Flags,
     return !archived && (view.show === "all" || rowState(r, flags) === view.show);
   };
   const kidsOf = (r: R) => rows.filter((k) => k.parent === r.id);
-  const visible = rows.filter((r) => !r.parent && (matches(r) || kidsOf(r).some(matches)));
+  const ids = new Set(rows.map((r) => r.id));
+  // A row whose parent is gone stands on its own.
+  const visible = rows.filter((r) => (!r.parent || !ids.has(r.parent)) && (matches(r) || kidsOf(r).some(matches)));
   const rank = (r: R) => STATE_ORDER.indexOf(rowState(r, flags));
   const compare = (a: R, b: R): number => {
     switch (view.sort) {
@@ -131,6 +133,12 @@ export function useConversationList<R extends ListRow>(flagsKey: string) {
       if (row.activity === "done") setFlag(row.id, { seen: true });
     },
     remove: (id: string) => setRows((all) => all.filter((r) => r.id !== id)),
-    fork: (row: R, name: string) => setRows((all) => [...all, { ...row, id: `${row.id}-fork-${all.length}`, name, activity: "idle", ageMin: 0 }]),
+    fork: (row: R, name: string) => setRows((all) => {
+      // Marks outlive a removed row, so its id is not taken again.
+      let n = 1;
+      const id = () => `${row.id}-fork-${n}`;
+      while (flags[id()] || all.some((r) => r.id === id())) n += 1;
+      return [...all, { ...row, id: id(), name, activity: "idle", ageMin: 0 }];
+    }),
   };
 }
