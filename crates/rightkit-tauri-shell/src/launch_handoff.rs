@@ -114,6 +114,27 @@ impl LaunchHandoff {
         }
     }
 
+    /// A native splash reported that it closed (macOS). Only the close of the live show's token
+    /// retires the splash; a stale one is logged and changes nothing. `app` is the host's handle,
+    /// `None` when it has not been recorded yet.
+    #[cfg(target_os = "macos")]
+    pub fn splash_closed<R: Runtime>(
+        &'static self,
+        tokens: &SplashTokens,
+        generation: u64,
+        app: Option<AppHandle<R>>,
+        host: LaunchHost<R>,
+    ) {
+        if !tokens.consume_close(generation) {
+            (host.sink)("splash_close_stale", &format!("generation={generation}"));
+            return;
+        }
+        match app {
+            Some(app) => self.splash_retired(app, host),
+            None => (host.sink)("splash_retire_no_app_handle", "app handle not installed"),
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|error| error.into_inner())
     }

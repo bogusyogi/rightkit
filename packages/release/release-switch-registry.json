@@ -133,7 +133,22 @@
     {
       "name": "TAURI_WEBVIEW_AUTOMATION",
       "class": "S1"
-    }
+    },
+    { "name": "RIGHTKIT_INGEST_ENGINE_KILLED_PID_FILE", "class": "S1", "source": "crates/rightkit-ingest-engine/src/runtime_checks.rs" },
+    { "name": "RIGHTKIT_TEST_TLS_CLIENT", "class": "S1", "source": "crates/rightkit-ingest-engine/src/test_host.rs" },
+    { "name": "INGEST_TEST_TLS", "class": "S1", "source": "crates/rightkit-ingest-tauri/src/test_support.rs" },
+    { "name": "RIGHTKIT_FFMPEG_KILLED_RUNNER", "class": "S1", "source": "crates/rightkit-ffmpeg/src/runner/tests.rs" },
+    { "name": "RIGHTKIT_FFMPEG_KILLED_DIR", "class": "S1", "source": "crates/rightkit-ffmpeg/src/runner/tests.rs" },
+    { "name": "RIGHTKIT_FS_LEASE_KILL_HELPER", "class": "S1", "source": "crates/rightkit-fs/src/lease.rs" },
+    { "name": "RIGHTKIT_JOBS_TEST_LOCK_HOLDER", "class": "S1", "source": "crates/rightkit-job-queue/src/runner.rs" },
+    { "name": "RIGHTKIT_JOBS_TEST_FIFO_DIR", "class": "S1", "source": "crates/rightkit-job-queue/src/runner.rs" },
+    { "name": "RIGHTKIT_JOBS_TEST_FIFO_INDEX", "class": "S1", "source": "crates/rightkit-job-queue/src/runner.rs" },
+    { "name": "RIGHTKIT_JOBS_TEST_FIFO_OUT", "class": "S1", "source": "crates/rightkit-job-queue/src/runner.rs" },
+    { "name": "RIGHTKIT_JOBS_TEST_FIFO_HOLD_MS", "class": "S1", "source": "crates/rightkit-job-queue/src/runner.rs" },
+    { "name": "RIGHTKIT_JOBS_TEST_CRASH_DIR", "class": "S1", "source": "crates/rightkit-job-queue/src/runner.rs" },
+    { "name": "RIGHTKIT_JOBS_TEST_CRASH_ID", "class": "S1", "source": "crates/rightkit-job-queue/src/runner.rs" },
+    { "name": "RIGHTKIT_MEDIA_FETCH_KILLED_PID_FILE", "class": "S1", "source": "crates/rightkit-media-fetch/src/process.rs" },
+    { "name": "RIGHTKIT_TLS_CLIENT_DLL_TEST_UNSET", "class": "S1", "source": "crates/rightkit-web-extract/src/tls.rs" }
   ],
   "conditionalForbiddenFeatures": {
     "content-only": [

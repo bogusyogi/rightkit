@@ -65,6 +65,32 @@ public enum UsageRampPosition: Equatable, Sendable {
     }
 }
 
+/// How a reading is coloured: one step for its band, or a place on the ramp between bands.
+public enum UsageTone: Equatable, Sendable {
+    case band(UsageBand)
+    case ramp(UsageRampPosition)
+}
+
+extension UsageBand {
+    /// A blocked reading and a row that sets its own band step straight to it; only the others ramp.
+    public static func tone(for usedFraction: Double?, isBlocked: Bool = false, override: UsageBand? = nil,
+                            ramps: Bool, watchLimit: Double, criticalLimit: Double) -> UsageTone {
+        guard !isBlocked, override == nil, ramps else {
+            return .band(band(for: usedFraction, isBlocked: isBlocked, override: override,
+                              watchLimit: watchLimit, criticalLimit: criticalLimit))
+        }
+        return .ramp(UsageRampPosition(usedFraction: usedFraction ?? 0, watchLimit: watchLimit))
+    }
+}
+
+extension UsageBlock {
+    /// The reset still ahead; one already past says nothing.
+    public func upcomingReset(at now: Date) -> Date? {
+        guard let resetsAt, resetsAt > now else { return nil }
+        return resetsAt
+    }
+}
+
 /// A count as a row shows it: exact below ten thousand, shortened above.
 public enum UsageCount: Equatable, Sendable {
     case exact(Int)

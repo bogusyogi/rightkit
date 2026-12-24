@@ -87,6 +87,21 @@ public struct MacUpdatePrompt: Equatable, Sendable {
             case .installing: 1
             }
         }
+
+        /// True while the install runs: no longer on offer and not yet waiting for a restart.
+        public var isInstalling: Bool { self != .available && self != .restart }
+
+        /// What the card offers, in order.
+        public var choices: [MacUpdateChoice] {
+            switch self {
+            case .available: [.install, .later]
+            case .restart: [.restart]
+            case .downloading, .extracting, .installing: []
+            }
+        }
+
+        /// The choice a close button makes; nil while the card cannot be closed.
+        public var closeChoice: MacUpdateChoice? { isInstalling ? nil : .close }
     }
 
     public var version: String

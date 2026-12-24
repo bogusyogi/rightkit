@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync as nodeSpawnSync } from "./background-process.mjs";
 import { resolveCommand } from "./command-resolve.mjs";
+import { ffmpegConfigurationProblem, ffmpegEncoderProblem } from "./ffmpeg-license.mjs";
 import { carriedCargoMapOf } from "./stage-seam.mjs";
 import { BUILD_LAUNCH_REFUSED, buildLaunch } from "./build-launch.mjs";
 import { directCargoPath, directHost, managedHost, nonCompilingCargoEnv, runCargoSync } from "./managed-cargo.mjs";
@@ -1254,13 +1255,12 @@ function probeFfmpegBinary(ctx, { file, tool, target, policy, row }) {
     for (const flag of row.requiredConfigureFlags) if (!tokens.has(flag)) fail("STAGE_SIDECAR_FFMPEG_PROBE_FAILED", `${tool} lacks catalog configure flag ${flag}`, { file });
     if (tool === "ffmpeg") for (const flag of policy.forbidConfigureFlags ?? []) if (tokens.has(flag)) fail("STAGE_SIDECAR_FFMPEG_PROBE_FAILED", `${tool} has forbidden configure flag ${flag}`, { file });
   }
-  for (const flag of ["--disable-gpl", "--disable-nonfree"]) if (!configuration.includes(flag)) fail("STAGE_SIDECAR_FFMPEG_PROBE_FAILED", `${tool} was not built with ${flag}; the LGPL redistribution terms do not hold`, { file });
-  const enabled = /--enable-(gpl|nonfree|libx264|libx265|libxvid|libfdk-aac)\b/.exec(configuration);
-  if (enabled) fail("STAGE_SIDECAR_FFMPEG_PROBE_FAILED", `${tool} was built with --enable-${enabled[1]}; it cannot ship under the LGPL`, { file });
+  const unlicensed = ffmpegConfigurationProblem(configuration);
+  if (unlicensed) fail("STAGE_SIDECAR_FFMPEG_PROBE_FAILED", `${tool} ${unlicensed}`, { file });
   if (tool === "ffmpeg") {
     const encoders = text(ctx.run(file, ["-hide_banner", "-encoders"], { cwd: ctx.appRoot, env: ctx.env }), "-encoders");
-    const gpl = /\b(libx264|libx264rgb|libx265|libxvid|libfdk_aac)\b/.exec(encoders);
-    if (gpl) fail("STAGE_SIDECAR_FFMPEG_PROBE_FAILED", `ffmpeg lists the ${gpl[1]} encoder; it cannot ship under the LGPL`, { file });
+    const unlicensedEncoder = ffmpegEncoderProblem(encoders);
+    if (unlicensedEncoder) fail("STAGE_SIDECAR_FFMPEG_PROBE_FAILED", `ffmpeg ${unlicensedEncoder}`, { file });
     if (isObject(policy)) {
       const names = new Set(encoders.split(/\r?\n/).map((line) => line.trim().split(/\s+/)).filter(([flags, name]) => /^[VAS][A-Z.]{5}$/.test(flags ?? "") && name !== "=").map((columns) => columns[1]));
       for (const name of policy.encoders ?? []) if (!names.has(name)) fail("STAGE_SIDECAR_FFMPEG_PROBE_FAILED", `ffmpeg lacks encoder ${name}`, { file });

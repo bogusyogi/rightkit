@@ -10,6 +10,7 @@ mod circle_revoke;
 mod consts;
 mod delivery;
 mod devices;
+mod engine_calls;
 mod error;
 mod google_carry;
 mod guests;
@@ -34,6 +35,7 @@ mod util;
 
 pub use consts::{METHODS, TOPICS};
 pub use devices::{circle_root, take_circle_lock};
+pub use engine_calls::{call_unlabelled, circle_devices};
 pub use error::HostError;
 pub use live::LiveMesh;
 pub use log::HostLog;

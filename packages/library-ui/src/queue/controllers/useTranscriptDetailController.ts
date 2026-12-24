@@ -353,6 +353,14 @@ export function useTranscriptDetailController(args: {
     }
   }, []);
 
+  /** Seek handler for timed lines; absent while nothing playable is attached. */
+  const seek = detail?.media_path && !mediaBroken ? seekMediaTo : undefined;
+
+  /** Open and Show in folder act on the transcript when there is one, else on the download. */
+  const fileTarget = detail ? transcriptViewState(detail).fileTarget : null;
+  const handleOpenTarget = fileTarget === "transcript" ? handleOpenFile : handleOpenMedia;
+  const handleRevealTarget = fileTarget === "transcript" ? handleReveal : handleRevealMedia;
+
   // Quantize playhead updates to whole seconds: the active-line lookup is per
   // timed line, so sub-second state churn from timeupdate (~4/s while playing)
   // would only re-render the transcript for nothing.
@@ -444,6 +452,7 @@ export function useTranscriptDetailController(args: {
     mediaBroken,
     setMediaBroken,
     seekMediaTo,
+    seek,
     handleMediaTime,
     captionsUrl,
     handleCopy,
@@ -454,6 +463,8 @@ export function useTranscriptDetailController(args: {
     handleReRun,
     handleReveal,
     handleRevealMedia,
+    handleOpenTarget,
+    handleRevealTarget,
     handleSaveAs,
   };
 }

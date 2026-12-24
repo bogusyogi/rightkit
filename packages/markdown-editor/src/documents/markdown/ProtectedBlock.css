@@ -179,3 +179,8 @@
     pointer-events: auto;
   }
 }
+
+/* A read-only document offers no block actions. `#root` as above, so it outweighs their layout rule. */
+#root [data-vr-md-readonly] .vr-protected-block-actions {
+  display: none;
+}

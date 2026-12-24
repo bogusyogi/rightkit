@@ -4,6 +4,10 @@
 //! the stored close preference's values and whether the main window hides to its tray/pill on
 //! close regardless of the preference (host: Windows and macOS).
 
+/// `main_hides_to_tray` for a host whose main window goes to its tray or pill on the desktop
+/// platforms that have one, whatever the preference says.
+pub const DESKTOP_MAIN_HIDES_TO_TRAY: bool = cfg!(any(target_os = "windows", target_os = "macos"));
+
 /// What a close request on `label` should do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloseDecision {

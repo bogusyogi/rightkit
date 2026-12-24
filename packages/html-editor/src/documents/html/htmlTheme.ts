@@ -1,7 +1,4 @@
-function cssVar(name: string, fallback: string): string {
-  if (typeof window === "undefined") return fallback;
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
-}
+import { cssVar } from "@rightkit/react-shell";
 
 export function htmlThemeStyleCss(): string {
   const line = cssVar("--line", "#3a372f");

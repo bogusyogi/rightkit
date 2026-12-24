@@ -27,6 +27,24 @@ final class UsageRulesTests: XCTestCase {
         XCTAssertEqual(UsagePercent.rounded(1.4), 100)
     }
 
+    func testOnlyAnUnblockedReadingWithoutItsOwnBandRamps() {
+        func tone(blocked: Bool = false, override: UsageBand? = nil, ramps: Bool = true) -> UsageTone {
+            UsageBand.tone(for: 0.25, isBlocked: blocked, override: override, ramps: ramps,
+                           watchLimit: 0.5, criticalLimit: 0.8)
+        }
+        XCTAssertEqual(tone(), .ramp(.beforeWatch(0.5)))
+        XCTAssertEqual(tone(ramps: false), .band(.ample))
+        XCTAssertEqual(tone(blocked: true), .band(.exhausted))
+        XCTAssertEqual(tone(override: .critical), .band(.critical))
+    }
+
+    func testAResetAlreadyPastSaysNothing() {
+        XCTAssertEqual(UsageBlock(reason: "r", resetsAt: now.addingTimeInterval(1)).upcomingReset(at: now),
+                       now.addingTimeInterval(1))
+        XCTAssertNil(UsageBlock(reason: "r", resetsAt: now).upcomingReset(at: now))
+        XCTAssertNil(UsageBlock(reason: "r", resetsAt: nil).upcomingReset(at: now))
+    }
+
     func testABlockComesBeforeTheOverrideAndTheLimits() {
         func band(_ used: Double?, blocked: Bool = false, override: UsageBand? = nil) -> UsageBand {
             .band(for: used, isBlocked: blocked, override: override, watchLimit: 0.7, criticalLimit: 0.9)

@@ -1,5 +1,6 @@
 import Foundation
 import RightKitApprovals
+import RightKitPresentation
 
 public enum Harness: Sendable, Hashable, Codable {
     case claude, codex, muse
@@ -307,12 +308,12 @@ public struct ClaudeAccountUsage: Decodable, Sendable, Hashable, Identifiable {
 extension ClaudeAccountUsage {
     /// The account's readable limits on one line, with the reading's age in whole minutes.
     public func line(noReading: String, age: (_ minutes: Int) -> String) -> String {
-        let read = limits.compactMap { limit -> String? in
+        let read = limits.compactMap { limit -> (name: String, usedPercent: Double)? in
             guard let name = limit.label, let used = limit.usedPercent else { return nil }
-            return "\(name) \(Int(used.rounded()))%"
+            return (name, used)
         }
-        guard !read.isEmpty else { return "\(label): \(noReading)" }
-        return "\(label): \(read.joined(separator: ", "))\(ageSeconds.map { age($0 / 60) } ?? "")"
+        return ValueFormat.limitsLine(
+            label, limits: read, noReading: noReading, ageSuffix: ageSeconds.map { age($0 / 60) })
     }
 }
 

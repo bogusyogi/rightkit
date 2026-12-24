@@ -184,6 +184,12 @@ public final class RightKitFoldingOverlay {
         }
     }
 
+    /// The host no longer lets, or lets again, the overlay give way. Forbidding it calls off a fold.
+    public func givingWayChanged(allowed: Bool) {
+        if !allowed { cancelFold() }
+        fullScreenChanged()
+    }
+
     // MARK: Peeking
 
     /// Opens for `duration` even when hidden, and offers `pid` to ``takeFocus()`` meanwhile. False
@@ -229,6 +235,17 @@ public final class RightKitFoldingOverlay {
     }
 
     // MARK: Notices
+
+    /// Has `put` put a notice up when there is a panel, then shows it for `duration`. A tool that
+    /// already holds notices holds this one too.
+    @discardableResult
+    public func putNotice(for duration: TimeInterval, heldByTool: () -> Bool, put: () -> Void) -> Bool {
+        guard host?.hasPanel == true else { return false }
+        put()
+        showNotice(for: duration)
+        if heldByTool() { holdNotice(true, byTool: true) }
+        return true
+    }
 
     /// Opens for a notice the host has just put up, and removes it after `duration`.
     public func showNotice(for duration: TimeInterval) {

@@ -73,6 +73,32 @@ public enum DictationLaunchRecovery {
     }
 }
 
+public extension DictationLaunchRecovery {
+    /// Reads the snapshot, the lease and the control state, in that order, then runs the recovery.
+    @MainActor
+    static func run(
+        store: DictationStateStore,
+        lease: () -> AppGroupOwnerLease?,
+        controlState: () -> RecordingControlState,
+        leaseTTL: TimeInterval,
+        isRecordingLocally: () -> Bool,
+        clearRecordingActive: () -> Void
+    ) {
+        let snapshot = store.snapshot
+        let ownerLease = lease()
+        let state = controlState()
+        run(
+            controlState: state,
+            snapshot: snapshot,
+            lease: ownerLease,
+            leaseTTL: leaseTTL,
+            isRecordingLocally: isRecordingLocally(),
+            store: store,
+            clearRecordingActive: clearRecordingActive
+        )
+    }
+}
+
 /// This process's side of the single recording lease shared with extensions.
 public enum RecordingOwnership {
     /// `name#pid`, the handle a lease records.

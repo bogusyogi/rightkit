@@ -35,6 +35,11 @@ public enum RightKitScreenEdge: Sendable {
             ? (panel.maxY - visible.maxY)...(panel.maxY - visible.minY)
             : (visible.minX - panel.minX)...(visible.maxX - panel.minX)
     }
+
+    /// A position `along` this edge from `panel`'s start, measured from `display`'s start instead.
+    public func alongDisplay(_ along: CGFloat, of panel: NSRect, on display: NSRect) -> CGFloat {
+        isVertical ? (display.maxY - panel.maxY) + along : (panel.minX - display.minX) + along
+    }
 }
 
 public struct RightKitEdgeStripMetrics: Sendable {

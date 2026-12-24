@@ -97,6 +97,35 @@ public struct OnboardingModelSteps<Model: ModelSetupModel> {
         models.startPreparingModelIfIdle()
     }
 
+    public func goBack() {
+        setStep(flow.previous(of: step()))
+    }
+
+    public func goForward() {
+        setStep(step() + 1)
+    }
+
+    /// The download page's button once the model is ready.
+    public func leaveDownload() {
+        setStep(flow.pages.microphone)
+    }
+
+    /// The last page's button: the next run of setup starts from its first page.
+    public func finishSetup(save: (Int) -> Void, complete: () -> Void) {
+        save(0)
+        complete()
+    }
+
+    /// The try-out page's record button. A new take takes a new baseline first; stopping keeps it.
+    public func toggleTryOut(
+        isRecording: Bool,
+        isTranscribing: Bool,
+        toggle: @escaping @MainActor () async -> Void
+    ) {
+        if !isRecording, !isTranscribing { resetTryOut() }
+        Task { await toggle() }
+    }
+
     private func prepareTryOut(on page: Int) {
         guard flow.preparesTryOut(step: page) else { return }
         resetTryOut()

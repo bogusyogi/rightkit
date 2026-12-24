@@ -11,6 +11,14 @@ pub struct Presentation {
     pub pill_capturable: bool,
 }
 
+impl Presentation {
+    /// The answer for [`crate::lifecycle::set_owner_reveal`]: a hidden session holds back both
+    /// reveals.
+    pub fn owner_reveal(self) -> (bool, bool) {
+        (self.hidden, self.hidden)
+    }
+}
+
 pub trait StartupExtension {
     fn attach(&self, builder: Builder) -> Builder;
 

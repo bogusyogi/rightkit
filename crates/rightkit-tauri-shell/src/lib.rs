@@ -32,6 +32,7 @@ pub mod b64;
 pub mod background_update;
 #[cfg(feature = "background-update")]
 pub mod background_update_session;
+pub mod blocking_task;
 pub mod boot;
 pub mod broker;
 #[cfg(feature = "engine")]

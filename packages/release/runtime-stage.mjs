@@ -2,6 +2,7 @@
 // Runtime staging that a `sidecars` kind cannot express, from config `runtimeStage`:
 //   right-release runtime-stage prepare --platform mac|win   the platform's steps, in the order declared
 //   right-release runtime-stage binary <name> --platform mac|win   verify a vendored program against its pin, then copy it
+//     (`ffmpegLgpl: true` also holds it to the LGPL rule `sidecars` applies)
 // Step types: mkdir, hostArch, remove, refuse, pinnedTree (a pinned zip that unpacks to a program with a folder beside
 // it, which `remote` cannot stage because it extracts one member), keepArch, writeJson.
 import { spawnSync } from "node:child_process";
@@ -9,6 +10,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { doorRefusal } from "./door.mjs";
+import { ffmpegConfigurationProblem, ffmpegEncoderProblem } from "./ffmpeg-license.mjs";
 import { invokedDirectly } from "./invoked-directly.mjs";
 import { CommandSpecError, loadAppConfig, relativeInside } from "./command-spec.mjs";
 import { defaultReleaseConfigFile } from "./release-config.mjs";
@@ -110,6 +112,11 @@ export function stageVerifiedBinary({ appRoot, config, name, platform, env = pro
     if (result.status !== 0) fail(`staged ${name} failed ${args.join(" ")}`);
     return `${result.stdout}\n${result.stderr}`;
   };
+  if (spec.ffmpegLgpl === true) {
+    const configuration = /^\s*configuration:(.*)$/m.exec(probe(["-version"]))?.[1] ?? "";
+    const problem = ffmpegConfigurationProblem(configuration) ?? ffmpegEncoderProblem(probe(["-hide_banner", "-encoders"]));
+    if (problem) fail(`staged ${name} ${problem}`);
+  }
   for (const check of spec.checks ?? []) {
     const found = new RegExp(check.pattern, check.flags ?? "").test(probe(check.args));
     if (found === (check.forbid === true)) fail(check.reason);

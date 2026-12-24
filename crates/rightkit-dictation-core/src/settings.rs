@@ -1,6 +1,8 @@
 mod accessors;
 mod blob;
 mod patch;
+#[cfg(feature = "settings-store")]
+mod store;
 
 pub use accessors::{
     normalize_pill_visibility, pill_position_key, screenshot_destination_patch,
@@ -21,6 +23,8 @@ pub use blob::{
     DEFAULT_TRANSCRIPT_CLEANUP, REQUIRED_ONBOARDING_VERSION,
 };
 pub use patch::{apply_patch_to, patch_requires_engine_restart};
+#[cfg(feature = "settings-store")]
+pub use store::{default_blob, store_options, DictationSettingsWrites};
 
 #[cfg(test)]
 mod tests;

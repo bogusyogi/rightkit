@@ -55,6 +55,15 @@ public enum MicrophoneTestFlow {
         }
     }
 
+    /// The test button: stops the test that is running, otherwise starts one.
+    public static func toggle<H: MicrophoneTestHost>(_ host: H, copy: MicrophoneTestCopy) async {
+        if host.isMicTesting {
+            stop(host, copy: copy)
+        } else {
+            await start(host, copy: copy)
+        }
+    }
+
     /// The test file is throwaway: it is removed once the recorder has closed it.
     public static func stop<H: MicrophoneTestHost>(_ host: H, copy: MicrophoneTestCopy) {
         guard host.isMicTesting else { return }
