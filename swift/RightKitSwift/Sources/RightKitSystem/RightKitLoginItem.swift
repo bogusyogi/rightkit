@@ -137,6 +137,16 @@ public struct RightKitLoginItem: Sendable {
     public static func register() throws { try SMAppService.mainApp.register() }
 
     public static func unregister() throws { try SMAppService.mainApp.unregister() }
+
+    /// Registers or unregisters the running app. Refused both ways, before anything is touched, unless
+    /// the app runs from `path`.
+    public static func set(_ enabled: Bool, onlyFrom path: String) throws {
+        guard isInstalled(bundleURL: Bundle.main.bundleURL, at: path) else {
+            throw RightKitLoginItemError.notAtExpectedInstallPath(
+                expected: path, actual: Bundle.main.bundleURL.resolvingSymlinksInPath().path)
+        }
+        if enabled { try register() } else { try unregister() }
+    }
 }
 
 extension RightKitPermissionProbes {

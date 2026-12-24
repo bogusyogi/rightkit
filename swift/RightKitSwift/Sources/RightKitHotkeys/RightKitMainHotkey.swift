@@ -11,6 +11,79 @@ public enum RightKitHotkeyConflictChoice: Sendable {
     case ask
 }
 
+/// The words a host stores for a ``RightKitHotkeyConflictChoice``. Any other text is not decided yet.
+public struct RightKitHotkeyConflictAnswers: Sendable {
+    public let takeOver: String
+    public let yield: String
+
+    public init(takeOver: String, yield: String) {
+        self.takeOver = takeOver
+        self.yield = yield
+    }
+
+    public var stored: [String] { [takeOver, yield] }
+
+    public func choice(_ stored: String) -> RightKitHotkeyConflictChoice {
+        switch stored {
+        case takeOver: return .takeOver
+        case yield: return .yield
+        default: return .ask
+        }
+    }
+}
+
+/// Asks who keeps a main key that another app also answers, one question at a time.
+@MainActor
+public final class RightKitHotkeyConflictQuestion<Key: Equatable> {
+    public enum Answer {
+        case takeOver
+        /// Leave the key to the other app. The host moves to `offer`, the free key the question named.
+        case yield(offer: Key?)
+        case chooseAnother
+    }
+
+    private let alternatives: [Key]
+    private let holders: (Key) -> [RightKitHotkeyHolder]
+    private var asking = false
+
+    /// `alternatives` are the keys to offer instead, best first; one that has a holder is passed over.
+    public init(alternatives: [Key], holders: @escaping (Key) -> [RightKitHotkeyHolder]) {
+        self.alternatives = alternatives
+        self.holders = holders
+    }
+
+    public func alternative(to key: Key) -> Key? {
+        alternatives.first { $0 != key && holders($0).isEmpty }
+    }
+
+    /// Asks on a later turn of the main queue if the question is `stillOpen` then. False when one is
+    /// already waiting. `words` gets the holders' names and the free key; its buttons are, in order,
+    /// take over, leave it, choose another.
+    public func ask(_ key: Key, holders: [RightKitHotkeyHolder], stillOpen: @escaping @MainActor () -> Bool,
+                    words: @escaping @MainActor (_ names: [String], _ offer: Key?)
+                        -> (title: String, text: String, buttons: [String]),
+                    answered: @escaping @MainActor (Answer) -> Void) -> Bool {
+        guard !asking else { return false }
+        asking = true
+        let names = holders.map(\.name)
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                defer { self.asking = false }
+                guard stillOpen() else { return }
+                let offer = self.alternative(to: key)
+                let text = words(names, offer)
+                switch RightKitHotkeyAlert.choose(title: text.title, text: text.text, buttons: text.buttons) {
+                case 0: answered(.takeOver)
+                case 1: answered(.yield(offer: offer))
+                default: answered(.chooseAnother)
+                }
+            }
+        }
+        return true
+    }
+}
+
 /// The app side of ``RightKitMainHotkey``: registration, the event tap, the question and its words.
 @MainActor
 public protocol RightKitMainHotkeyHost: AnyObject {
