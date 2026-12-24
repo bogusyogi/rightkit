@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (unpublished)
+- Fixed: the `!` ending a macro name in backticks (`` `println!` ``) was read as a shell command marker, so prose was run or replaced. A marker now has to start the text or follow whitespace. Not compiled.
 - Fixed: the first skill folder that has a skill decides about it. One the user edited or retired no longer fires, with its tool limits, from a later folder. Not compiled.
 - `/tree` answers on the daemon's slash API like every other interactive command: it says the command runs in the terminal session. Before, the API did not know it.
 
