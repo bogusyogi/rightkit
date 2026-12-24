@@ -12101,6 +12101,7 @@ dependencies = [
  "rightkit-tauri-shell",
  "rightkit-text-polish",
  "rightkit-transcript-library",
+ "rightkit-wait",
  "serde",
  "serde_json",
  "tauri",

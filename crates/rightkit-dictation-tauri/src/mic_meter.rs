@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use rightkit_audio::capture::DeviceInfo;
 use rightkit_audio::setup::mic_devices::{resolve_saved_device, SavedDeviceChoice};
-use rightkit_audio::setup::mic_meter::{MeterConfig, MeterEvent, MeterStartError, MicMeter};
+use rightkit_audio::setup::mic_meter::{
+    MeterConfig, MeterEvent, MeterStartError, MeterStatus, MicMeter,
+};
 use rightkit_dictation_core::mic_selection::{resolve_mic_selection, MicDeviceSnapshot};
 use serde_json::{json, Value};
 
@@ -82,6 +84,21 @@ pub fn event_payload(
     }
 }
 
+/// The payload for a renderer that reads levels and states only: an error event is reported to
+/// `sink` and becomes the `unavailable` status, every other payload is unchanged.
+pub fn channel_payload(
+    name: &str,
+    payload: &Value,
+    names: &MeterEventNames,
+    sink: fn(&str, &str),
+) -> Value {
+    if name != names.error {
+        return payload.clone();
+    }
+    sink("onboarding_mic_meter_failed", &payload.to_string());
+    json!({ "status": MeterStatus::Unavailable.as_str() })
+}
+
 /// The error text of a meter that did not start.
 pub fn start_error_text(error: MeterStartError, labels: &MeterLabels) -> String {
     match error {
@@ -124,7 +141,6 @@ pub fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rightkit_audio::setup::mic_meter::MeterStatus;
 
     const NAMES: MeterEventNames = MeterEventNames {
         level: "level",
@@ -161,6 +177,19 @@ mod tests {
         assert_eq!(
             event_payload(MeterEvent::Error { detail: None }, &NAMES, &LABELS),
             ("error", json!({ "message": "no capture" }))
+        );
+    }
+
+    #[test]
+    fn a_channel_reads_an_error_as_the_unavailable_status() {
+        let sink = |_: &str, _: &str| {};
+        assert_eq!(
+            channel_payload("level", &json!({ "level": 0.5 }), &NAMES, sink),
+            json!({ "level": 0.5 })
+        );
+        assert_eq!(
+            channel_payload("error", &json!({ "message": "gone" }), &NAMES, sink),
+            json!({ "status": "unavailable" })
         );
     }
 

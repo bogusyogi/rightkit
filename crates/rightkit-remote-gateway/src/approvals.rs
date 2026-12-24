@@ -383,6 +383,36 @@ pub fn request_digest(kind: &str, scope: &str, origin: &str, bind: &str, summary
     .display_digest(REQUEST_DOMAIN)
 }
 
+/// The request an owner's click is about, exactly as the list showed it to them.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct ShownRequest {
+    pub kind: String,
+    pub scope: String,
+    pub origin: String,
+    pub bind: String,
+    pub summary: String,
+}
+
+impl ShownRequest {
+    /// The parameters of the owner's answer to request `id`, bound to what was shown. The PIN goes
+    /// with an approval only.
+    pub fn answer(&self, id: &str, approve: bool, pin: Option<&str>) -> Value {
+        let digest = request_digest(
+            &self.kind,
+            &self.scope,
+            &self.origin,
+            &self.bind,
+            &self.summary,
+        );
+        let mut params = json!({ "id": id, "approve": approve, "digest": digest });
+        if let Some(pin) = pin.filter(|_| approve) {
+            params["method"] = json!("pin");
+            params["pin"] = json!(pin);
+        }
+        params
+    }
+}
+
 fn is_unlock(r: &Request) -> bool {
     r.kind == "session" && r.scope == UNLOCK_FAMILY
 }
@@ -1407,4 +1437,33 @@ pub fn owner_check(params: &Value) -> Result<Value> {
     let scope = scope_param(params)?;
     let granted = act_granted(scope)?;
     Ok(json!({ "scope": scope, "granted": granted }))
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_never_carries_the_pin() {
+        let shown = ShownRequest {
+            kind: "act".into(),
+            scope: "files.patch".into(),
+            origin: "door".into(),
+            bind: "b".into(),
+            summary: "s".into(),
+        };
+        let digest = request_digest("act", "files.patch", "door", "b", "s");
+        assert_eq!(
+            shown.answer("7", false, Some("1234")),
+            json!({ "id": "7", "approve": false, "digest": digest })
+        );
+        assert_eq!(
+            shown.answer("7", true, Some("1234")),
+            json!({ "id": "7", "approve": true, "digest": digest, "method": "pin", "pin": "1234" })
+        );
+        assert_eq!(
+            shown.answer("7", true, None),
+            json!({ "id": "7", "approve": true, "digest": digest })
+        );
+    }
 }
