@@ -249,13 +249,21 @@ extension AgentSessionScreenModel {
         let created = await startSession(host: host)
         guard let created, model.currentSessionId == created else {
             // It did not open, or another chat took its place: the words also wait on the launcher.
-            homeDraft = initialMessage
+            if isLauncherState {
+                composer = Self.keeping(initialMessage, ahead: composer)
+                homeDraft = composer
+            } else {
+                homeDraft = Self.keeping(initialMessage, ahead: homeDraft)
+            }
             return
         }
-        /// The words wait in the chat that was created, whose empty draft the screen loads.
+        /// The words wait in the chat that was created. Whatever was typed meanwhile is newer and follows them.
         func keep() {
-            composer = initialMessage
-            host.drafts.save(initialMessage, scope: host.draftScope(created))
+            let scope = host.draftScope(created)
+            // From the launcher the composer is the launcher's; this chat's newer text is then its draft.
+            let kept = Self.keeping(initialMessage, ahead: homeVisible ? host.drafts.load(scope: scope) : composer)
+            host.drafts.save(kept, scope: scope)
+            if !homeVisible { composer = kept }
         }
         guard model.state == .ready || model.state == .running else { return keep() }
         do {
@@ -263,13 +271,21 @@ extension AgentSessionScreenModel {
             let message = AgentComposerText.message(
                 initialMessage, attachments: attachments, heading: labels.attachmentsHeading
             )
-            composer = ""
+            // Text typed while the chat opened stays.
+            if composer == initialMessage { composer = "" }
             accepted()
             await model.send(message, continuedProcessing: host.continuedProcessing)
         } catch {
             keep()
             startError = labels.attachFailed(error.localizedDescription)
         }
+    }
+
+    /// `old` ahead of what was typed since. Text that is `old`, or goes on from it, is left as it is.
+    private static func keeping(_ old: String, ahead newer: String) -> String {
+        if newer.isEmpty { return old }
+        let goesOn = newer.hasPrefix(old) && newer.dropFirst(old.count).first?.isWhitespace != false
+        return goesOn ? newer : old + "\n" + newer
     }
 
     public func exportTranscript(

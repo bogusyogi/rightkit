@@ -667,6 +667,69 @@ struct SessionTrustWiringTests {
         #expect(screen.session.composer == "words")
     }
 
+    @Test func wordsTypedWhileALaunchFailsFollowTheOldOnes() async throws {
+        let screen = try await Screen(trust: trusted)
+        defer { screen.close() }
+        screen.session.composer = "words"
+        let message = try #require(screen.session.beginLauncherMessage())
+        scripted.refuseToOpen(true)
+        screen.wait.holds = true
+        let start = Task {
+            await screen.session.finishLauncherMessage(message, host: screen.host, attachments: { [] }, accepted: {})
+        }
+        await until { screen.wait.isWaiting }
+        screen.session.composer = "newer"
+        screen.wait.holds = false
+        await start.value
+
+        #expect(screen.session.composer == "words\nnewer")
+        #expect(screen.draftOfOpenChat == "words\nnewer")
+    }
+
+    @Test func wordsTypedWhileALaunchOpensStayInTheComposer() async throws {
+        let screen = try await Screen(trust: trusted)
+        defer { screen.close() }
+        screen.session.composer = "words"
+        let message = try #require(screen.session.beginLauncherMessage())
+        screen.wait.holds = true
+        let start = Task {
+            await screen.session.finishLauncherMessage(message, host: screen.host, attachments: { [] }, accepted: {})
+        }
+        await until { screen.wait.isWaiting }
+        screen.session.composer = "newer"
+        screen.wait.holds = false
+        await start.value
+
+        #expect(screen.session.composer == "newer")
+        #expect(scripted.turns.map(\.text) == ["words"])
+    }
+
+    /// No chat was made, so the launcher is still showing the composer.
+    @Test func wordsTypedOverALaunchThatMakesNoChatFollowTheOldOnes() async throws {
+        let screen = try await Screen(trust: trusted)
+        defer { screen.close() }
+        screen.session.composer = "words"
+        let message = try #require(screen.session.beginLauncherMessage())
+        screen.session.composer = "newer"
+        screen.session.selectedAccountId = "gone"
+
+        await screen.session.finishLauncherMessage(message, host: screen.host, attachments: { [] }, accepted: {})
+
+        #expect(screen.session.composer == "words\nnewer")
+        #expect(screen.session.homeDraft == "words\nnewer")
+    }
+
+    @Test func aReopenThatFailsDoesNotPauseAnEmptyQueue() async throws {
+        let screen = try await Screen(trust: untrusted)
+        defer { screen.close() }
+        await screen.decide(trusted)
+        scripted.refuseToOpen(true)
+
+        await screen.session.model.send("one")
+
+        #expect(!screen.session.model.queuePaused)
+    }
+
     /// The project sheet records the decision, then tells the model which project changed.
     @Test func aDecisionAboutAnotherProjectLeavesTheOpenChat() async throws {
         let screen = try await Screen(trust: trusted)
