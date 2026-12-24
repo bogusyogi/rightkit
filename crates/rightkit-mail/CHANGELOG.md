@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.4
+- Security: a sender could write `dmarc=pass` into a comment or address of the authentication header and turn a fail into 'Verified'. Only the verdict that opens each part is read, and an SPF or DMARC fail wins over a pass. Not compiled.
 
 - Search: a clock time (`10:30`) and a reply or forward prefix (`Re:invoice`, `Fwd:invoice`) are text; they were refused as unknown operators. Any other unknown operator is still refused by name. (bogusyogi/mailright#81)
 - Search: curly quotes mark a phrase like straight ones. macOS replaces typed quotes with curly ones, so a phrase search was refused as an invalid operator. (bogusyogi/mailright#14)
