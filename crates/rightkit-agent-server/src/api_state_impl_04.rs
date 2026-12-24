@@ -2291,6 +2291,8 @@ impl DaemonState {
             std::sync::atomic::Ordering::Acquire,
             |count| count.checked_sub(1),
         );
+        let file_turn = rightkit_agent_coding_tools::shell::new_file_tracking_turn();
+        rightkit_agent_coding_tools::shell::begin_turn_file_tracking(&session_id, file_turn).await;
         if turn_checkpoints_enabled {
             // Snapshot BEFORE the turn runs so the checkpoint is the state this
             // turn started from. Bounded: a slow snapshot never stalls the turn.
@@ -2487,7 +2489,7 @@ impl DaemonState {
         };
         // Files a background command changed during the turn get their restore points now, so a
         // rewind issued right after the turn sees them.
-        rightkit_agent_coding_tools::shell::settle_background_file_tracking(&session_id).await;
+        rightkit_agent_coding_tools::shell::settle_turn_file_tracking(&session_id, file_turn).await;
         let terminal_seq = conduit_clone.next_seq();
         conduit_clone.publish(ProtocolEvent::SessionTurnFinished {
             session_id: session_id.clone(),
@@ -2606,6 +2608,7 @@ impl DaemonState {
         } else {
             engine.dispatch_external_tool_call(request.call).await
         };
+        rightkit_agent_coding_tools::shell::settle_file_tracking_outside_turn(&session_id).await;
         if response.send(result).is_err() && request.permission_only {
             engine.revoke_external_tool_approval(&call_id);
         }
@@ -2825,7 +2828,7 @@ impl DaemonState {
                 sandbox_grant_prompts: sandbox_grant_prompts_for_driver,
             }));
             engine.set_plan_exit(Arc::new(crate::plan_exit::DaemonPlanExit {
-                session_id,
+                session_id: session_id.clone(),
                 conduit: plan_conduit_for_driver,
                 pending: plan_pending_for_driver,
                 permission_mode_tx: plan_mode_tx_for_driver,
@@ -2845,6 +2848,8 @@ impl DaemonState {
                 } else {
                     engine.dispatch_external_tool_call(request.call).await
                 };
+                rightkit_agent_coding_tools::shell::settle_file_tracking_outside_turn(&session_id)
+                    .await;
                 if response.send(result).is_err() && request.permission_only {
                     engine.revoke_external_tool_approval(&call_id);
                 }
