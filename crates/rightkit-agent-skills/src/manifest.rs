@@ -2,6 +2,8 @@
 
 mod github_url;
 mod parser;
+#[cfg(feature = "skill-library")]
+pub mod strict;
 pub(crate) use parser::frontmatter_head;
 
 pub use github_url::normalize_skill_pack_github_url;

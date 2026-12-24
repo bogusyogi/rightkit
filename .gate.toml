@@ -196,6 +196,9 @@ extra_tests = ["cargo test -p rightkit-mcp --locked --release --features agent_m
 [workspace.rightkit-agent-coding-tools]
 features = "host"
 
+[workspace.rightkit-agent-skills]
+features = "skill-library"
+
 [workspace.rightkit-agent-tools]
 features = "file-commands,grants-sqlite"
 # The demo set builds the same right-ctl program as the default set: its test runs here, then the default program is put back.

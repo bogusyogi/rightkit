@@ -9,6 +9,8 @@ pub mod custom_commands;
 pub mod draft;
 pub mod host_catalog;
 pub mod inline_shell;
+#[cfg(feature = "skill-library")]
+pub mod library;
 pub mod manifest;
 pub mod registry_catalog;
 pub mod registry_install;
