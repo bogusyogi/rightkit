@@ -68,6 +68,8 @@ pub struct TapEvent {
     pub location: (f64, f64),
     /// `kCGEventSourceUserData`: lets a process recognise its own synthetic events.
     pub user_data: i64,
+    /// A key-down the system sent again because the key is still held.
+    pub autorepeat: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,6 +176,8 @@ unsafe extern "C" fn callback(
             (0.0, 0.0)
         },
         user_data: CGEventGetIntegerValueField(event, K_CG_EVENT_SOURCE_USER_DATA),
+        autorepeat: !is_mouse
+            && CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_AUTOREPEAT) != 0,
     };
     match (ctx.handler)(&tap_event) {
         TapDecision::Pass => event,
