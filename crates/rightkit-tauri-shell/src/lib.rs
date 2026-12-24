@@ -33,6 +33,7 @@ pub mod background_update;
 pub mod boot;
 pub mod broker;
 pub mod caller_gate;
+pub mod carry_on;
 #[cfg(feature = "cli-accounts")]
 pub mod cli_accounts;
 pub mod clipboard;
@@ -66,6 +67,8 @@ pub mod entitlement_backend;
 mod entropy;
 pub mod error;
 pub mod external_link;
+#[cfg(feature = "resident-attach")]
+pub mod first_run;
 pub mod frameless;
 pub mod harden;
 #[cfg(feature = "host-services")]
@@ -161,6 +164,8 @@ pub(crate) mod winapi {
     pub use ::{webview2_com_039 as webview2_com, windows_062 as windows};
 }
 pub mod windows;
+#[cfg(all(feature = "companion", windows))]
+pub mod windows_notices;
 
 use std::collections::HashMap;
 use std::path::PathBuf;

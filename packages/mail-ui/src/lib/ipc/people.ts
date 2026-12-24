@@ -45,6 +45,11 @@ export function updateContact(
   return invoke<void>("update_contact", { accountId, resourceName, etag, name, emails, phones });
 }
 
+/** Puts everything `duplicates` hold into `resourceName`, then deletes them. */
+export function mergeContacts(accountId: string, resourceName: string, duplicates: string[]): Promise<void> {
+  return invoke<void>("merge_contacts", { accountId, resourceName, duplicates });
+}
+
 export function deleteContact(accountId: string, resourceName: string): Promise<void> {
   return invoke<void>("delete_contact", { accountId, resourceName });
 }

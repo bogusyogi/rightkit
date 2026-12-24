@@ -176,6 +176,29 @@ pub fn verify_restricted_handle(handle: HANDLE, ctx: &UserSecurity) -> Result<()
     verify_restricted_parts(owner, dacl, ctx)
 }
 
+/// Whether the file or folder at `path` (a link is opened, never followed) belongs to the current
+/// user and passes [`verify_restricted_handle`]. Anything that cannot be checked is `false`.
+pub fn is_restricted_path(path: &std::path::Path, report: Report) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    const READ_CONTROL: u32 = 0x0002_0000;
+    const SHARE_ALL: u32 = 0x7;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let Ok(identity) = UserSecurity::current(report) else {
+        return false;
+    };
+    let Ok(file) = std::fs::OpenOptions::new()
+        .access_mode(READ_CONTROL)
+        .share_mode(SHARE_ALL)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+    else {
+        return false;
+    };
+    verify_restricted_handle(HANDLE(file.as_raw_handle()), &identity).is_ok()
+}
+
 const WRITE_BITS: u32 =
     0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x1_0000 | 0x4_0000 | 0x8_0000 | 0x4000_0000 | 0x1000_0000;
 

@@ -142,6 +142,23 @@ export function unavailableMicName<D extends MicDeviceLike>(
   return selection.saved?.name ?? savedFallback;
 }
 
+/** A plain select's options: the system default, the saved device when it is not in the list (disabled, only with a word for it), then every device. */
+export function micSelectOptions<D extends MicDeviceLike>(
+  devices: readonly D[],
+  value: string | undefined,
+  words: { systemDefault: string; unavailable?(name: string): string; isDefault?(name: string): string },
+): { value: string; options: { value: string; label: string; disabled?: boolean }[] } {
+  const { saved, options, selected, usesSystemDefault } = resolveMicSelection(devices, value);
+  return {
+    value: usesSystemDefault ? SYSTEM_DEFAULT_MIC : value ?? SYSTEM_DEFAULT_MIC,
+    options: [
+      { value: SYSTEM_DEFAULT_MIC, label: words.systemDefault },
+      ...(words.unavailable && saved && !usesSystemDefault && !selected ? [{ value: value ?? "", label: words.unavailable(saved.name), disabled: true }] : []),
+      ...options.map((o) => ({ value: o.value, label: (o.device.default && words.isDefault?.(o.device.name)) || o.device.name })),
+    ],
+  };
+}
+
 /** The capture host's note on which device the system default resolves to. */
 export type MicDefaultUse = "system_default" | "default_headset_replaced";
 

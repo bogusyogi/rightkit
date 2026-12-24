@@ -3529,7 +3529,8 @@ pub(crate) fn execute_adapt_command(
             let batch_material = serde_json::to_value(&ids)
                 .map_err(|error| format!("issue ids serialize: {error}"))?;
             let batch_id = format!(
-                "adapt-insights-{}",
+                "{}{}",
+                crate::store::ADAPT_INSIGHTS_BATCH_PREFIX,
                 rightkit_adapt::canonical::sha256_canonical(&batch_material)
             );
             let envelopes = insight_admission_requests(&issues, &installation_id);

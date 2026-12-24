@@ -2,7 +2,7 @@
 
 ## 0.3.0
 
-- Fix: editing or merging a contact rewrote every name, address and number as bare text, dropping Home, Work and Mobile and the name parts. Only changed fields are written now, and an unchanged value keeps its type. Not compiled.
+- **Data loss:** `people::update_contact` writes only the fields that changed, and a phone number or address that stays keeps its label. Saving a contact dropped the labels of all of them. New `people::merge_contacts` carries every field of the duplicates over before it deletes them, and refuses contacts with different birthdays or genders. A change to addresses or numbers is refused when not every one of them was on screen (a list holds 100), and a merge keeps the phonetic name of a duplicate with the same name. A merge keeps both labels of a number or address saved under two, whole notes, and phonetic spellings it cannot put in the name (in the note). A contact changed since it was loaded asks for a reload. Not compiled. (audit 029-1)
 - Fix: a reconcile that could not read a message moved the cursor past it, so it was never noticed. The old cursor is kept and the next pass reconciles again. Not compiled.
 - Fix: an attachment or .eml over about 24 MB failed to download, over the 32 MB limit of an ordinary answer. These reads use the bulk limit (`Google::get_bulk_json`, additive). Not compiled.
 - Fix: a delta with many changes (600 mails marked read) ran past the pass deadline, stored nothing and started again each time. A pass now takes 150 messages and moves the cursor to there; the next pass goes on. `gmail::HistoryRecord` gains `id` (breaking for code that builds one). Not compiled.

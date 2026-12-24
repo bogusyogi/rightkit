@@ -154,14 +154,15 @@ public struct SupportDiagnosticsReport: Codable, Equatable, Sendable {
         return string
     }
 
-    /// Marketing version and build number from the bundle; the build falls back to the version.
+    /// Marketing version and build number from the bundle; the build falls back to `fallbackBuild`, else to the version.
     public static func appVersionLine(
         from bundle: Bundle = .main,
-        fallbackVersion: String
+        fallbackVersion: String,
+        fallbackBuild: String? = nil
     ) -> (version: String, build: String) {
         let info = bundle.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? fallbackVersion
-        let build = info?["CFBundleVersion"] as? String ?? version
+        let build = info?["CFBundleVersion"] as? String ?? fallbackBuild ?? version
         return (version, build)
     }
 

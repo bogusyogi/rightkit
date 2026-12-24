@@ -2,6 +2,7 @@
 // (first-run and acceptance state) and a persisted theme choice. Imports only `react`. What is read, applied and
 // shown belongs to the host.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { playStateCue } from "./tone.js";
 
 /** Options of {@link useStartupRead}. */
 export interface UseStartupReadOptions<T> {
@@ -139,4 +140,31 @@ export function useThemeChoiceSave<C extends string>(options: UseThemeChoiceSave
   }, []);
   const clearError = useCallback(() => setError(null), []);
   return { error, onChange, clearError };
+}
+
+export interface StateCueSource<K> {
+  /** Subscribes to the state changes; resolves the unsubscribe. */
+  subscribe: (handler: (state: string | undefined) => void) => Promise<() => void>;
+  /** The sound choices, read for each state that has a cue. A failed read plays nothing. */
+  choices: () => Promise<{ enabled: boolean | undefined; volume: number | undefined }>;
+  cueFor: (state: string | undefined) => K | null;
+  play: (cue: K, volume: number) => void;
+}
+
+/** Plays the cue of each state change the host reports; null listens to nothing. */
+export function useStateCues<K>(source: StateCueSource<K> | null): void {
+  const latest = useRef(source);
+  latest.current = source;
+  const on = source !== null;
+  useEffect(() => {
+    if (!on) return;
+    const stop = latest.current?.subscribe((state) => {
+      const now = latest.current;
+      if (!now?.cueFor(state)) return;
+      now.choices()
+        .then((choices) => playStateCue(state, { ...choices, cueFor: now.cueFor, play: now.play }))
+        .catch(() => undefined);
+    });
+    return () => void stop?.then((off) => off());
+  }, [on]);
 }

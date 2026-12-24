@@ -101,6 +101,10 @@ public final class AppDetailModel {
         visible.filter { $0.location == location }
     }
 
+    public func isAllPicked(_ rows: [AppsAPI.Related]) -> Bool {
+        rows.allSatisfy { picked.contains($0.path) }
+    }
+
     public func set(_ paths: [String], on: Bool) {
         for path in paths { touched.insert(path) }
         if on {

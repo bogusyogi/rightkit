@@ -133,6 +133,21 @@ final class UsageRulesTests: XCTestCase {
     }
 }
 
+final class UsageRememberedReadingTests: XCTestCase {
+    func testRememberedReadingsAreStaleSortedAndLeaveOutTheDisconnected() {
+        let read = Date(timeIntervalSince1970: 1_700_000_000)
+        func item(_ id: String) -> (snapshot: UsageSnapshot, fetchedAt: Date) {
+            (UsageSnapshot(id: id, displayName: id, glyphName: id, fidelity: .official, status: .ok, windows: []), read)
+        }
+        let shown = UsageArchive.readings(
+            ["b": item("b"), "a": item("a"), "gone": item("gone")], without: ["gone"], nicknames: ["b": "Work"])
+        XCTAssertEqual(shown.map(\.id), ["a", "b"])
+        XCTAssertEqual(shown.map(\.displayName), ["a", "Work"])
+        XCTAssertEqual(shown.map(\.status), [.stale(since: read), .stale(since: read)])
+        XCTAssertEqual(shown.map(\.readAt), [read, read])
+    }
+}
+
 private final class StubSource: UsageSource {
     let id: String
     var error: UsageSourceError?

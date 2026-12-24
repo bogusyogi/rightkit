@@ -216,6 +216,8 @@ fn finish_open_with(
     migration_gate::gate_and_migrate(&conn, db_path, key, policy)?;
     ensure_runtime_schema(&conn)?;
     drop_repeated_attachment_rows(&conn)?;
+    // A cleanup that fails must not keep the mail closed; the next open tries it again.
+    let _ = accounts_labels::drop_orphan_recipients(&conn);
     let _ = rightkit_db::optimize_on_open(&conn);
     Ok(OpenResult {
         conn,
