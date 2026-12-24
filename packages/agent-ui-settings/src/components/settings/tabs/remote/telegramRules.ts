@@ -2,6 +2,11 @@ import type { TelegramRemoteStatus } from "@rightkit/agent-ui-core/lib/types";
 
 export type Readiness = "pass" | "warn" | "block";
 
+/** A verdict as reported, read as `warn` when it is missing or not one of the three. */
+export function readinessOrWarn(verdict: string | undefined): Readiness {
+  return verdict === "pass" || verdict === "block" ? verdict : "warn";
+}
+
 export function telegramReadiness(status: TelegramRemoteStatus) {
   const runtime = status.runtime;
   return {

@@ -13,11 +13,19 @@ export function releaseVersionProblems({ product, app, version, releaseConfig, t
   requireFact(/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(version), `Invalid ${product} version`);
   requireFact(releaseConfig.app === app && releaseConfig.version === version, "Release identity disagrees with package.json");
   requireFact(tauriVersion === "../package.json" || tauriVersion === version, "Tauri must use the package version");
-  for (const [manifest, text] of Object.entries(cargoManifests)) {
-    const [, crateVersion] = text.match(/^\[package\][^[]*?^version = "([^"]+)"/m) ?? [];
-    requireFact(crateVersion === version, `${manifest} must use the package version ${version}, not ${crateVersion}`);
-  }
+  problems.push(...cargoVersionProblems(version, cargoManifests));
   return problems;
+}
+
+/**
+ * Each Cargo manifest whose `[package]` version is not `version`, for a release with no Tauri side.
+ * `cargoManifests` maps the manifest path, used in the message, to its text.
+ */
+export function cargoVersionProblems(version, cargoManifests) {
+  return Object.entries(cargoManifests).flatMap(([manifest, text]) => {
+    const [, crateVersion] = text.match(/^\[package\][^[]*?^version = "([^"]+)"/m) ?? [];
+    return crateVersion && crateVersion === version ? [] : [`${manifest} must use the package version ${version}, not ${crateVersion}`];
+  });
 }
 
 /**

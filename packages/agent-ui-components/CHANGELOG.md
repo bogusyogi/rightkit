@@ -3,6 +3,7 @@
 ## 0.2.0 (unpublished)
 - Added `groupMatchCount`, `searchHitRow`, `sessionRowTags` and `modelOptionState`; `useAttentionPanel` returns `snoozeControl`. Moved from the desktop app. Not compiled.
 - `SettingsNavItem` takes the host's icon type, `SettingsNavGroup` its group ids and `navItemForTab` its item list; `SkillsView` comes from `@rightkit/agent-ui-settings`. Not compiled.
+- `formatAgentElapsed` takes `{ hours: false }` to keep counting in minutes; it and `formatAgentTokens` read a fraction as its whole part and a value that is not a positive number as zero. Not compiled.
 - Added rules moved from the desktop app, among them `agentLiveness`, the connection profile and editor rules, `cappedRateLimit`, `environmentRuntimeState`, `fileTypeBadge`, `stepIssues` and `deliveryCommandSucceeded`; the activity, attention, bots, browser, harness, environments, search, review, run strip and recovery hooks now also return what may be done and what to show. Not compiled.
 - Added `undoRunNotice`: the message and tone after an undo, moved from the desktop app. The host passes the wording. Not compiled.
 - **Breaking:** `permissionRulePresets` is `PERMISSION_RULE_PRESETS`, with an `id` in place of each `label`; the host supplies the wording. Not compiled.

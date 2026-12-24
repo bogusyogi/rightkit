@@ -1057,6 +1057,7 @@
         "./lib/daemon/drivers",
         "./lib/daemon/inference",
         "./lib/daemon/marketplaces",
+        "./lib/daemon/routePrefixes",
         "./lib/daemon/streamReconcile",
         "./lib/daemon/transport",
         "./lib/daemon/workflows",

@@ -17,6 +17,11 @@ export interface TableToken {
   rows: string[][]
 }
 
+/** The items of a list block's content, blank lines left out. */
+export function listItems(content: string): string[] {
+  return content.split('\n').filter((line) => line.trim())
+}
+
 function removeTrailingTablePipe(value: string): string {
   let backslashes = 0
   for (let index = value.length - 2; index >= 0 && value[index] === '\\'; index--) backslashes++

@@ -3,6 +3,10 @@
 ## 0.2.0 (unpublished)
 - Added `isUntrustedContent`, `isSessionTitleAccepted`, `engineApprovalWait`, `openWorktree`, `environmentChipLabel` and `hasStreamingText`, moved from the desktop app. Not compiled.
 - Added `shortcutActionLabel`, `groupShortcutActions` and `cloudPlatformLabel`, moved from the desktop app. New subpath `lib/executionPending` holds the execution store's pending keys and reads them back. Not compiled.
+- `lib/crashSubsystem` also exports `crashDetails` and `copyCrashDetails`: the text a crashed surface offers to copy. Not compiled.
+- New `shellWindowActionQuietly` and `quietWindowControls` for the caption buttons a host draws; `formatShortcutForDisplay` takes the text between keys as a fourth argument. Not compiled.
+- New `lib/daemon/routePrefixes`: `DAEMON_ROUTE_PREFIXES`, the first path segment of every declared engine route, for a dev server's proxy. Not compiled.
+- Added `harnessIsolationLabel`: the host passes its wording, and a mode the rule does not know is shown as reported. Not compiled.
 - Added rules moved from the desktop app: `harnessIsolationKind`, `visibleStatusBarItems`, `sessionActionBadgeValue`, `blockingReadinessRows`, `readinessRowFix`, `capitalizeFirst`, `accountSwitchTarget`, `worktreeEmptyState`, `worktreeName`, `hasCacheUsage`, `turnContextPercent`, `formatCostEstimate`, `transcriptGroupKey` and `usePaletteOpenState`. Not compiled.
 - **Breaking:** the host must register its icon component with `setHostIcon` (from `components/Icon`) once at startup. `Icon` keeps `IconName` and draws with that component; the glyphs and the `@phosphor-icons/react` dependency are gone. Without a registration icons draw nothing and the console says so once.
 - The composer's `clear()` also leaves prompt history, so the next arrow key no longer brings the old draft back. Not compiled.

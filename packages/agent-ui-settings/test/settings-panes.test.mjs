@@ -6,7 +6,7 @@ import { classifyShortcutConflicts, settleShortcutRecordingState, updateShortcut
 import { readShortcutOverrides, SHORTCUT_OVERRIDES_STORAGE_KEY } from "../dist/components/settings/keyboard/shortcutOverrides.js";
 import { diagnosticsCardStatusClass, diagnosticsLabel, diagnosticsStatusClass } from "../dist/components/settings/tabs/shared.js";
 import { summarizeAppleSync } from "../dist/hooks/useAppleSync.js";
-import { telegramReadiness } from "../dist/components/settings/tabs/remote/telegramRules.js";
+import { readinessOrWarn, telegramReadiness } from "../dist/components/settings/tabs/remote/telegramRules.js";
 import CliUpdatePanel from "../dist/components/settings/cliUpdate/CliUpdatePanel.js";
 import { largestGpuMemoryMb, localModelVram } from "../dist/components/settings/tabs/models/localModelVram.js";
 import { executionBackendSummary } from "../dist/components/settings/tabs/execution/executionBackendSummary.js";
@@ -261,4 +261,8 @@ test("a probe and a chat smoke say what answered, or why not", () => {
   const chat = { passed: (model, reply) => `${model}: ${reply}`, emptyReply: "empty", failed: "failed" };
   assert.equal(chatSmokeResultMessage({ ok: true, model: "m", responsePreview: "" }, chat), "m: empty");
   assert.equal(chatSmokeResultMessage({ ok: false, model: "m", error: null }, chat), "failed");
+});
+
+test("a missing or unknown verdict reads as warn", () => {
+  assert.deepEqual(["pass", "warn", "block", "ready", undefined].map(readinessOrWarn), ["pass", "warn", "block", "warn", "warn"]);
 });

@@ -41,6 +41,7 @@ export * from "./lib/daemon/execution-recipes-local.js";
 export * from "./lib/daemon/inference.js";
 export * from "./lib/daemon/marketplaces.js";
 export * from "./lib/daemon/messages-stream-readiness.js";
+export * from "./lib/daemon/routePrefixes.js";
 export * from "./lib/daemon/runtime-learning.js";
 export * from "./lib/daemon/schedules-mcp-skills.js";
 export * from "./lib/daemon/sessions-permissions.js";

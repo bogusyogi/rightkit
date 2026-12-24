@@ -173,6 +173,10 @@
       "types": "./dist/lib/daemon/marketplaces.d.ts",
       "import": "./dist/lib/daemon/marketplaces.js"
     },
+    "./lib/daemon/routePrefixes": {
+      "types": "./dist/lib/daemon/routePrefixes.d.ts",
+      "import": "./dist/lib/daemon/routePrefixes.js"
+    },
     "./lib/daemon/streamReconcile": {
       "types": "./dist/lib/daemon/streamReconcile.d.ts",
       "import": "./dist/lib/daemon/streamReconcile.js"

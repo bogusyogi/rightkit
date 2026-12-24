@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { releaseChannelProblems, releaseVersionProblems } from "./release-truth.mjs";
+import { cargoVersionProblems, releaseChannelProblems, releaseVersionProblems } from "./release-truth.mjs";
 
 const facts = (over = {}) => ({
   product: "Example",
@@ -64,4 +64,9 @@ test("installer and updater keys on their channels pass, and each fault is named
 
 test("a check with no channel is refused, never passed", () => {
   assert.throws(() => releaseChannelProblems({ product: "Example", targets: targets(), channels: {} }), /needs a mac or win channel/);
+});
+
+test("a Cargo manifest must carry the package version", () => {
+  assert.deepEqual(cargoVersionProblems("1.2.3", { "Cargo.toml": '[package]\nname = "example"\nversion = "1.2.3"\n' }), []);
+  assert.deepEqual(cargoVersionProblems("1.2.3", { "Cargo.toml": '[package]\nversion = "1.2.2"\n' }), ["Cargo.toml must use the package version 1.2.3, not 1.2.2"]);
 });
