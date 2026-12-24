@@ -519,13 +519,12 @@ export function mailActions(get: StoreGet): MailActions {
     actOnOpen: (kind) => {
       const s = get();
       if (!s.openThread) return;
-      // Already in Trash: moving it there again would only claim a delete that did not happen.
-      if (kind === "trash" && s.openLabels.includes("TRASH")) return;
-      // Gmail 1:1: drafts are deleted via `drafts.delete`, not `messages.modify
-      // TRASH`. If the open thread carries the DRAFT label, trash becomes
-      // discard. This catches every entry point (toolbar trash button, more
-      // menu "Delete", future hotkeys) without needing per-callsite gating.
-      if (kind === "trash" && s.openLabels.includes("DRAFT")) {
+      // `openLabels` holds the labels of all its messages, so one trashed message or one reply
+      // draft says nothing about the conversation. In the Trash list there is no further delete.
+      if (kind === "trash" && rowsLabel(s) === "TRASH") return;
+      // Only a thread of drafts alone is discarded, which is permanent. One that holds received
+      // mail goes to Trash with its draft, and Undo brings both back.
+      if (kind === "trash" && s.threadMsgs.length > 0 && s.threadMsgs.every((m) => m.draft)) {
         const ref: ThreadRef = {
           account_id: s.openThread.account_id,
           thread_id: s.openThread.thread_id,
