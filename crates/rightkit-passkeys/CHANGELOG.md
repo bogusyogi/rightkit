@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.2.5
+- Additive, not compiled: `plugin::engine::Methods::VAULT`, the vault engine's four passkey method names, moved from the RightPass Windows provider.
 ## 0.2.4
 
 - New on desktop: `plugin::host` (activity count, idle exit, verified prompt), `plugin::daemon` (one verified connection with a method allowlist) and, on Windows only, `plugin::win` (the passkey plugin COM server, signature check, prompt and registration). The app passes its class id, names, framing and wording.

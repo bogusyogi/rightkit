@@ -11,6 +11,7 @@ What an app's engine process adds around the vault command set of `rightkit-pass
 | `ssh::SshHost` | one SSH agent endpoint for each paired agent | that agent's own processes |
 | `agent_ssh::notifying_hook`, `agent_ssh::ssh_directory` | the agent module as the vault's hook, waking the SSH endpoints after a change, and as their directory | the host |
 | `session::watch_session` | a lock on every session lock, suspend and sign-out | the host |
+| `contract::declaration` (feature `assembly`) | the app's command-line contract for agents | the engine's `contract` word |
 
 ## Use
 

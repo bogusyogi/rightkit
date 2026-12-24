@@ -563,6 +563,9 @@ impl LegalReceiptService {
         namespace: &str,
         manifest_json: &str,
     ) -> Result<Self, String> {
+        if std::path::Path::new(file).file_name() != Some(std::ffi::OsStr::new(file)) {
+            return Err(format!("the legal receipt name is not a file name: {file}"));
+        }
         std::fs::create_dir_all(dir)
             .map_err(|error| format!("could not create the config directory: {error}"))?;
         let document = Document::open_path(dir.join(file), namespace)

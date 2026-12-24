@@ -15,6 +15,9 @@ import android.service.autofill.SaveRequest
 import android.view.autofill.AutofillId
 import android.widget.RemoteViews
 import com.orthiclabs.rightkit.android.provider.CallerFacts
+import com.orthiclabs.rightkit.android.provider.PrivilegedAllowlist
+import com.orthiclabs.rightkit.android.provider.vaultBinding
+import com.orthiclabs.rightkit.android.unlock.DeviceUnlockKey
 
 /** The extras the service hands its auth activity. */
 internal object AutofillExtras {
@@ -31,15 +34,15 @@ internal object AutofillExtras {
  */
 public abstract class LoginAutofillService : AutofillService() {
     /** The row shown for the dataset. */
-    protected abstract fun presentation(): RemoteViews
+    protected open fun presentation(): RemoteViews = RemoteViews(packageName, vaultBinding.autofillRow)
 
     protected abstract val authActivity: Class<out Activity>
 
     protected abstract val saveActivity: Class<out Activity>
 
-    protected abstract fun isEnrolled(): Boolean
+    protected open fun isEnrolled(): Boolean = DeviceUnlockKey(this, vaultBinding.deviceUnlock).isEnrolled()
 
-    protected abstract fun privilegedAllowlist(): String
+    protected open fun privilegedAllowlist(): String = PrivilegedAllowlist.load(this, vaultBinding.allowlistAsset)
 
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
         val structure = request.fillContexts.lastOrNull()?.structure

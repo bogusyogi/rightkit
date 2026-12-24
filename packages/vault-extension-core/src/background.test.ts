@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { type BackgroundBrowser, type BackgroundOptions, type BrowserSender, startBackground } from "./background.js";
+import {
+  BACKGROUND_DEFAULTS,
+  type BackgroundBrowser,
+  type BackgroundOptions,
+  type BrowserSender,
+  startBackground,
+} from "./background.js";
 import { PAGE_MESSAGES } from "./page.js";
 import { PENDING_TTL_MS } from "./pending.js";
 
@@ -68,7 +74,7 @@ interface Request {
 }
 
 // A browser and a native host the test drives. `sessions` is what the host's lockdown answer counts.
-function fake() {
+function fake(options: BackgroundOptions = OPTIONS, alarms: number[] = []) {
   const requests: Request[] = [];
   const toPage: Array<{ message: Record<string, unknown>; options: unknown }> = [];
   const badges: Array<{ tabId?: number; text: string }> = [];
@@ -119,9 +125,9 @@ function fake() {
       onCommitted: { addListener: (listener) => void (events.committed = listener) },
     },
     action: { setBadgeText: async (details) => void badges.push(details) },
-    alarms: { create: () => {}, onAlarm: { addListener: (listener) => void (events.alarm = listener) } },
+    alarms: { create: (_name, info) => void alarms.push(info.periodInMinutes), onAlarm: { addListener: (listener) => void (events.alarm = listener) } },
   };
-  startBackground(api, OPTIONS);
+  startBackground(api, options);
   const send = (message: unknown, sender: BrowserSender = POPUP) =>
     new Promise<{ ok: boolean; code?: string; result?: Record<string, unknown> }>((resolve) => {
       events.message(message, sender, (reply) => resolve(reply as { ok: boolean }));
@@ -129,6 +135,21 @@ function fake() {
   const asked = (method: string) => requests.filter((request) => request.method === method);
   return { state, events, toPage, badges, send, asked };
 }
+
+test("background: omitted limits take the defaults, given ones win", () => {
+  assert.deepEqual(BACKGROUND_DEFAULTS, {
+    requestTimeoutMs: 15000,
+    pollMinutes: 0.5,
+    maxMatches: 50,
+    maxChoices: 50,
+    maxItemIdChars: 128,
+  });
+  const alarms: number[] = [];
+  const { pollMinutes: _omitted, ...bare } = OPTIONS;
+  fake(bare, alarms);
+  fake({ ...OPTIONS, pollMinutes: 2 }, alarms);
+  assert.deepEqual(alarms, [BACKGROUND_DEFAULTS.pollMinutes, 2]);
+});
 
 test("background: a popup message is refused from any other sender, and nothing reaches the host", async () => {
   const f = fake();

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.5
+
+- `bootstrapWindows({ failureMessage })` (`./react`): a start that throws writes the host's words into the mount element as an alert and throws the error on. `navLabel(groups, id, fallback)`: the label of a destination, for a page title. Moved from RightPass; additive. Written, not compiled.
+
 ## 0.9.4
 - Written, not compiled. `Popover` and `ContextMenu` take `isolateClicks`: clicks in the panel stop at the panel, so they do not reach the React handlers of the element that opened it. Default false; additive.
 - `./headless`: `ignoreHeldEnter`, the key handler of a button that asks to be clicked again to confirm. Moved from a host app; additive. Written, not compiled.

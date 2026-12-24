@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { missingExports, readPins } from "./build-wasm.mjs";
+import { missingExports, readPins, toolInstallCommands } from "./build-wasm.mjs";
 
 const manifest = (crate, bindgen) => `[dependencies]\nrightkit-vault-wasm = "${crate}"\nwasm-bindgen = "${bindgen}"\n`;
 const lock = (crate, bindgen) =>
@@ -22,4 +22,11 @@ test("a module without a needed export is named", () => {
   const all = "export function abi_version() {}\nexport function kdf_capacity_kib() {}\nexport function generate_password() {}\nexport class VaultCore {}\n";
   assert.deepEqual(missingExports(all), []);
   assert.deepEqual(missingExports(all.replace("export class VaultCore", "export class VaultCoreX")), ["VaultCore"]);
+});
+
+test("the tools installed are the wasm target and the CLI of the pinned version", () => {
+  assert.deepEqual(toolInstallCommands("0.2.130"), [
+    ["rustup", ["target", "add", "wasm32-unknown-unknown"]],
+    ["cargo", ["install", "wasm-bindgen-cli", "--version", "0.2.130", "--locked"]],
+  ]);
 });

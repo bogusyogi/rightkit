@@ -32,6 +32,8 @@ pub mod paths;
 pub mod proof;
 pub mod toolchain;
 #[cfg(feature = "vault-jni")]
+pub mod vault_exports;
+#[cfg(feature = "vault-jni")]
 pub mod vault_jni;
 
 pub use abi::{Abi, COMPILE_SDK, MIN_SDK, NDK_VERSION, SUPPORTED_ABIS};

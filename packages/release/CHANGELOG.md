@@ -1,4 +1,7 @@
 # Changelog
+## 0.6.120-rc.38
+- Added: `strictStaticPolicy` in `web-csp.mjs`, the strict Content-Security-Policy and hardening headers of a static web app, moved from RightPass. The app supplies its origins, the permissions it keeps and the comment of `_headers`. Not run.
+
 ## 0.6.120-rc.37
 - Fixed: the manifest a `runtime-manifest` sidecar writes for a bundle with FFmpeg now carries `ffmpeg`, `license`, `provenance` and `components` from the staged catalog rows; it listed only files and the ONNX identity. Not run.
 - Added `templates/nsis-kill-tree.nsh`: opt-in `installerHooks` file that ends the app's process tree before install. Moved from a host; an app that does not name it installs as before. Not compiled with makensis or run.

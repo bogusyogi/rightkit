@@ -99,6 +99,7 @@ mod shutdown;
 pub mod single_instance;
 pub mod stop;
 pub mod subscription;
+mod suite_signer;
 pub mod supervised_probe;
 pub mod supervision;
 pub mod supervisor;
@@ -197,6 +198,7 @@ pub use server::{
 };
 pub use service::{BuildError, Service, ServiceBuilder};
 pub use shutdown::{OrderedShutdown, PhaseOutcome, PhaseReport, ShutdownReport};
+pub use suite_signer::{suite_peer_policy, SUITE_MAC_TEAM_ID, SUITE_WINDOWS_SIGNER_COMMON_NAME};
 pub use transport::{
     endpoint_candidates, endpoint_for, find_live_endpoint, open_stream, open_stream_expecting,
     pid_alive, probe_endpoint, try_endpoint_for, Accepted, Conn, EndpointError, Listener, Stream,

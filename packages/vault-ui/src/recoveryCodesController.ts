@@ -30,6 +30,13 @@ export interface RecoveryCodesState {
 
 type CodedItem = Pick<ItemSummary, "id" | "revision">;
 
+/** The count of codes, once it has been read. */
+export const codesLeft = (status: RecoveryCodesState["status"]): RecoveryCodeStatus | undefined =>
+  typeof status === "object" ? status : undefined;
+
+/** Whether a code can be taken: the count is known and one is left. */
+export const canTakeCode = (status: RecoveryCodesState["status"]): boolean => (codesLeft(status)?.left ?? 0) !== 0;
+
 export function createRecoveryCodes({ records, guard, explain, copySecret, words, onChanged }: RecoveryCodesOptions) {
   const store = createStore<RecoveryCodesState>({ status: undefined, note: "", taken: undefined, editing: false, draft: "" });
   const run = (work: () => Promise<string | undefined>) => runAction(guard, work, (note) => store.set({ note }), explain);

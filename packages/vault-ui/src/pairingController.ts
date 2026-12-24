@@ -3,7 +3,7 @@
  * step at a time by the rules in `pairing.ts`, and polls while the sync server carries the messages. The engine holds
  * every key and does every check. No wording lives here: the app says what a refusal reads as.
  */
-import { isLocked, EngineError } from "./engine.js";
+import { errorText, isLocked, EngineError } from "./engine.js";
 import { classifyPairingError, pairNext, pairPolls, parseMessage, wireText, type PairEvent, type PairingReason, type PairStep } from "./pairing.js";
 import type { ViewGuard } from "./records.js";
 import { createStore, pageHost, useController, type PollHost } from "./requestQueue.js";
@@ -18,6 +18,10 @@ export interface PairingWords {
   /** The words for a refusal. */
   refusal: (reason: PairingReason, error: unknown) => string;
 }
+
+/** `refusal` over the app's words by reason: a reason with none shows the engine's message, and an empty one `failed`. */
+export const pairingRefusal = (words: Partial<Record<PairingReason, string>>, failed: string): PairingWords["refusal"] =>
+  (reason, error) => words[reason] ?? (errorText(error) || failed);
 
 export interface PairingOptions {
   sync: Pick<SyncClient, "pairInvite" | "pairBegin" | "pairReveal" | "pairCode" | "pairFinish" | "pairPoll">;

@@ -938,6 +938,7 @@ A Windows installer must end such helpers before it writes over them: an app opt
 For a Vite app. Every value is the app's; the package assembles, tags, hashes and checks.
 
 - `web-csp.mjs`: `contentSecurityPolicies({ directives, headerOnly, development })` returns the `meta`, `header` and `development` policies; `cspPlugin(policies)` writes the meta tag.
+- `web-csp.mjs` also has the strict preset `strictStaticPolicy({ connect, devConnect, allowSelf, comment })`: `policies` for `cspPlugin` and `headers` (the CSP and the hardening headers) for `staticSitePlugin`. The app supplies its origins, the permissions it keeps and the file's comment.
 - `web-static-site.mjs`: `staticSitePlugin({ app, version, commit, inputs, csp, headers })` adds SHA-384 `integrity` to index.html and emits `_headers` and `build-manifest.json`.
 - `node node_modules/@rightkit/release/web-dist-check.mjs --dist <dir>` checks `dist/` against the manifest, refuses inline script, third-party URLs, a missing policy or `frame-ancestors`, and writes `build-manifest.json.sha256`.
 

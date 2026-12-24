@@ -1,7 +1,7 @@
 # Changelog
 
-## Unreleased
-
+## 0.8.24
+- Additive, not compiled: `bundled_program::bundled_program_path` (feature `engine`) finds a bundled `externalBin` program beside the executable, else in the resource folder, and `host::SettingsHostService::open_keyed` opens a settings document that allows only the listed keys. Moved from RightPass. Requires `rightkit-daemon` 0.9.10.
 - Fix (feature `license`): `registered_license_client` opens the device identity on first use. A credential store that cannot be opened now fails the licence calls, not the client's construction, so it no longer stops a host's start. Not compiled.
 - Additive, moved from an app, not compiled: `engine_log::EngineLog` (feature `logs`) records an engine sidecar's stderr lines and protocol errors, redacted, in the shell's log runtime; `LicenseRegistration::from_build_values` (feature `license`) registers an app from compile-time values; `host::crash::install_window_crash_capture` (features `host-services`, `crash`) installs the window crash hook under a stored on/off choice.
 - Additive, moved from a host, not compiled: `command_capabilities!`, `CommandTable::require` and `command_policy::FORBIDDEN`, `DaemonRpc::refusal`, `daemon_env::apply_agent_environment`, `DaemonLaunch::command`, `DaemonHost::restart`, `host::setup_flag::setup_pending`, `host::pro_bridge::config_state_path` and `host::licensed_start` (the services a licensed app starts with and which failures stop it). (bogusyogi/coderight#567)

@@ -10921,7 +10921,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-android"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "jni 0.22.4",
  "rightkit-credentials",
@@ -11750,7 +11750,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.11"
+version = "0.9.12"
 dependencies = [
  "core-foundation 0.10.1",
  "futures-util",
@@ -13568,7 +13568,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-passkeys"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "base64ct",
  "getrandom 0.4.3",
@@ -13586,7 +13586,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -13800,7 +13800,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa-host"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "blake3",
  "rightkit-child-process",
@@ -14339,7 +14339,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.23"
+version = "0.8.24"
 dependencies = [
  "block2",
  "futures-util",
@@ -14609,7 +14609,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64ct",
  "psl",
@@ -14751,7 +14751,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-wasm"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chacha20poly1305",
  "data-encoding",

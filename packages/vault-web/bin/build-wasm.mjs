@@ -2,7 +2,8 @@
 // rightkit-vault-wasm-build: the reproducible build of an app's web vault core from the published crate rightkit-vault-wasm.
 //   run in : the app's web package (it holds wasm/Cargo.toml with exact pins, and wasm/Cargo.lock)
 //   output : pkg/rp_wasm.js, pkg/rp_wasm_bg.wasm, *.d.ts, and pkg/wasm-build.json (pins and SHA-256, for provenance)
-// Needs the rustup target wasm32-unknown-unknown and the pinned `wasm-bindgen` CLI on PATH. It checks both pins and installs nothing.
+//   --install-tools : add the rustup target and install the pinned `wasm-bindgen` CLI, then stop without building (CI).
+// A build needs both on PATH. It checks both pins and installs nothing.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -45,6 +46,14 @@ export function missingExports(js) {
   return EXPORTS.filter((name) => !new RegExp(`export .*\\b${name}\\b`).test(js));
 }
 
+/** The commands that put a build's tools on the machine: the wasm target and the CLI of the pinned wasm-bindgen. */
+export function toolInstallCommands(wasmBindgen) {
+  return [
+    ["rustup", ["target", "add", "wasm32-unknown-unknown"]],
+    ["cargo", ["install", "wasm-bindgen-cli", "--version", wasmBindgen, "--locked"]],
+  ];
+}
+
 function run(command, args, options = {}) {
   const done = spawnSync(command, args, { stdio: "inherit", encoding: "utf8", ...options });
   if (done.error) throw new Error(`${command} did not start: ${done.error.message}`);
@@ -52,14 +61,18 @@ function run(command, args, options = {}) {
   return done.stdout;
 }
 
-async function main() {
-  const { WASM_HEAP_CEILING_BYTES } = await import("../dist/wasm.js");
+async function main(argv) {
   const web = resolve(".");
   const manifest = join(web, "wasm", "Cargo.toml");
   const lock = join(web, "wasm", "Cargo.lock");
   const out = join(web, "pkg");
   if (!existsSync(lock)) throw new Error("wasm/Cargo.lock is missing: generate it once with an allowed lockfile run and commit it");
   const pins = readPins(readFileSync(manifest, "utf8"), readFileSync(lock, "utf8"));
+  if (argv.includes("--install-tools")) {
+    for (const [command, args] of toolInstallCommands(pins.wasmBindgen)) run(command, args);
+    return;
+  }
+  const { WASM_HEAP_CEILING_BYTES } = await import("../dist/wasm.js");
   const cli = run("wasm-bindgen", ["--version"], { stdio: ["ignore", "pipe", "inherit"] }).trim().split(/\s+/)[1];
   if (cli !== pins.wasmBindgen) throw new Error(`wasm-bindgen CLI is ${cli}, expected ${pins.wasmBindgen}`);
 
@@ -86,7 +99,7 @@ async function main() {
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  main().catch((error) => {
+  main(process.argv.slice(2)).catch((error) => {
     console.error(error.message);
     process.exitCode = 1;
   });
