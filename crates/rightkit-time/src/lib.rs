@@ -478,7 +478,7 @@ mod tests {
 mod month_day_year_tests {
     #[test]
     fn a_day_is_said_with_the_callers_month() {
-        let month = |index| ["Jan", "Feb"][index];
+        let month = |index: usize| ["Jan", "Feb"][index];
         assert_eq!(super::month_day_year(0, month), "Jan 1, 1970");
         assert_eq!(super::month_day_year(31 * 86_400 + 5, month), "Feb 1, 1970");
     }

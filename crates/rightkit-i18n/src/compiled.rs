@@ -15,7 +15,11 @@ pub fn system_tag<'a>(name: &str, ids: &[&'a str]) -> Option<&'a str> {
                 .iter()
                 .any(|region| rest.starts_with(region));
         let script = if traditional { "zh-hant" } else { "zh-hans" };
-        if let Some(id) = ids.iter().find(|id| id.eq_ignore_ascii_case(script)) {
+        if let Some(id) = ids
+            .iter()
+            .copied()
+            .find(|id| id.eq_ignore_ascii_case(script))
+        {
             return Some(id);
         }
     }
