@@ -43,6 +43,8 @@ type Config struct {
 	EvidenceRoot string
 	// Visible shows the app's window. Without it the app runs hidden.
 	Visible bool
+	// PrivateSelectors keeps selectors out of errors too, for a caller whose selectors can hold the user's words.
+	PrivateSelectors bool
 	// Never names what no order and no command of the journey may use, such as a control or a command that changes a key
 	// the session cannot restore. It is refused before it is sent. A click by coordinates names nothing and is not caught.
 	Never []string
@@ -238,6 +240,26 @@ func (s *Session) Command(args ...string) (json.RawMessage, error) {
 // harmless are the parameters whose values an error may show.
 var harmless = []string{"selector", "state", "frame", "timeoutMs", "window"}
 
+// withheld stands in an error for a value it may not show.
+const withheld = "(not shown)"
+
+// named is selector as this session's errors may show it.
+func (s *Session) named(selector string) string {
+	if s.config.PrivateSelectors {
+		return withheld
+	}
+	return selector
+}
+
+// describe is params for this session's errors.
+func (s *Session) describe(params map[string]any) string {
+	if s.config.PrivateSelectors && params["selector"] != nil {
+		params = maps.Clone(params)
+		params["selector"] = withheld
+	}
+	return describe(params)
+}
+
 // describe is params for an error: every name, and the values of the harmless ones only.
 func describe(params any) string {
 	plain, err := json.Marshal(params)
@@ -305,7 +327,7 @@ func (s *Session) Do(method string, params map[string]any) (json.RawMessage, err
 	}
 	answer, err := qa(s.config, "do", nil, []step{{method, params}})
 	if err != nil {
-		return nil, fmt.Errorf("%s %s: %w", method, describe(params), err)
+		return nil, fmt.Errorf("%s %s: %w", method, s.describe(params), err)
 	}
 	var replies []struct {
 		OK     bool            `json:"ok"`
@@ -313,13 +335,13 @@ func (s *Session) Do(method string, params map[string]any) (json.RawMessage, err
 		Error  json.RawMessage `json:"error"`
 	}
 	if err := json.Unmarshal(answer, &replies); err != nil {
-		return nil, fmt.Errorf("%s %s: its answer is not a list of replies", method, describe(params))
+		return nil, fmt.Errorf("%s %s: its answer is not a list of replies", method, s.describe(params))
 	}
 	if len(replies) != 1 {
-		return nil, fmt.Errorf("%s %s: %d replies to one order", method, describe(params), len(replies))
+		return nil, fmt.Errorf("%s %s: %d replies to one order", method, s.describe(params), len(replies))
 	}
 	if !replies[0].OK {
-		return nil, fmt.Errorf("%s %s: %s", method, describe(params), code(replies[0].Error))
+		return nil, fmt.Errorf("%s %s: %s", method, s.describe(params), code(replies[0].Error))
 	}
 	return replies[0].Result, nil
 }
@@ -335,7 +357,7 @@ func (s *Session) order(method string, params map[string]any, result any) {
 		return
 	}
 	if err := json.Unmarshal(answer, result); err != nil {
-		s.t.Fatalf("%s %s: its result has another form", method, describe(params))
+		s.t.Fatalf("%s %s: its result has another form", method, s.describe(params))
 	}
 }
 
@@ -369,7 +391,7 @@ func (s *Session) WaitFor(condition map[string]any, limit time.Duration) {
 	if !s.noPicture {
 		s.Screenshot("timed-out")
 	}
-	s.t.Fatalf("not true within %v: %s", limit, describe(condition))
+	s.t.Fatalf("not true within %v: %s", limit, s.describe(condition))
 }
 
 // PictureOnTimeout turns the picture of a wait that times out off or on again; it is on at first. Turn it
@@ -410,7 +432,7 @@ func (s *Session) Texts(selector string) []string {
 	}
 	s.order("dom", map[string]any{"selector": selector, "all": true}, &reply)
 	if reply.Matches == nil {
-		s.t.Fatalf("dom %s: the answer names no matches", selector)
+		s.t.Fatalf("dom %s: the answer names no matches", s.named(selector))
 	}
 	texts := make([]string, 0, len(*reply.Matches))
 	for _, m := range *reply.Matches {
