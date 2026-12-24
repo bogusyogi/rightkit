@@ -44,6 +44,16 @@ pub trait CommandSet: Send + Sync {
     fn is_long(&self, _method: &str, _params: &Value) -> bool {
         false
     }
+    /// The write declaration of `method`, asked only under a dry run. `Ok(Some(input))`: the
+    /// method writes, so the dispatcher answers
+    /// `{"dry_run":true,"would":{"command":method,"input":input}}` and runs neither
+    /// [`CommandSet::call`] nor [`CommandSet::call_conn`]. `input` is shown to the caller: leave
+    /// secrets and raw bodies out of it. `Err` refuses the request; a check the call makes before
+    /// it writes (a role, a data folder) must be repeated here to apply to a dry run.
+    /// `Ok(None)` (the default): the call runs and honours `dry_run` itself.
+    fn dry_run_input(&self, _method: &str, _params: &Value) -> JobResult<Option<Value>> {
+        Ok(None)
+    }
     fn call(&self, method: &str, params: &Value, dry_run: bool, emit: &Sink) -> JobResult<Value>;
     /// Like [`CommandSet::call`] but told which client connection asked (`0` for
     /// stdio and the CLI), so disconnect can be tied to the request.
@@ -592,6 +602,13 @@ impl Dispatcher {
         let canonical = self.canonical(method);
         let method = canonical.as_deref().unwrap_or(method);
         if let Some(s) = self.set_for(method) {
+            if dry_run {
+                if let Some(input) = s.dry_run_input(method, params)? {
+                    return Ok(
+                        json!({"dry_run": true, "would": {"command": method, "input": input}}),
+                    );
+                }
+            }
             return s.call_conn(conn, method, params, dry_run, emit);
         }
         match method {
@@ -2536,5 +2553,65 @@ mod exit_code_tests {
         );
         assert_eq!(exit(2, "not json"), 2);
         assert_eq!(exit(3, "not json"), 3);
+    }
+}
+
+#[cfg(test)]
+mod dry_run_declaration_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct Notes {
+        ran: AtomicUsize,
+    }
+
+    impl CommandSet for Notes {
+        fn methods(&self) -> Vec<String> {
+            ["note.put", "note.guarded", "note.list"]
+                .map(String::from)
+                .to_vec()
+        }
+        fn dry_run_input(&self, method: &str, params: &Value) -> JobResult<Option<Value>> {
+            match method {
+                "note.put" => Ok(Some(json!({"title": params["title"]}))),
+                "note.guarded" => Err(JobError::new("not_allowed", "wrong role")),
+                _ => Ok(None),
+            }
+        }
+        fn call(&self, _: &str, _: &Value, dry_run: bool, _: &Sink) -> JobResult<Value> {
+            self.ran.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({"ran": true, "dry_run": dry_run}))
+        }
+    }
+
+    #[test]
+    fn a_declared_write_never_runs_under_a_dry_run() {
+        let notes = Arc::new(Notes::default());
+        let d = Dispatcher::new("sample-engine", "1.2.3")
+            .with_request_dry_run()
+            .with_alias("put", "note.put")
+            .with(notes.clone());
+        let emit: Sink = Arc::new(|_| {});
+        let report = json!({"dry_run": true,
+            "would": {"command": "note.put", "input": {"title": "a"}}});
+        let params = json!({"title": "a", "token": "S1"});
+
+        // The process-wide flag, under an alias.
+        assert_eq!(d.call("put", &params, true, &emit).unwrap(), report);
+        // The request's own flag.
+        let asked = json!({"title": "a", "dry_run": true});
+        assert_eq!(d.call("note.put", &asked, false, &emit).unwrap(), report);
+        let refused = d.call("note.guarded", &params, true, &emit).unwrap_err();
+        assert_eq!(refused.code, "not_allowed");
+        assert_eq!(notes.ran.load(Ordering::SeqCst), 0);
+
+        // Not declared: the call runs and is told about the dry run.
+        let listed = d.call("note.list", &params, true, &emit).unwrap();
+        assert_eq!(listed, json!({"ran": true, "dry_run": true}));
+        // Without a dry run the declared write runs.
+        let put = d.call("note.put", &params, false, &emit).unwrap();
+        assert_eq!(put, json!({"ran": true, "dry_run": false}));
+        assert_eq!(notes.ran.load(Ordering::SeqCst), 2);
     }
 }

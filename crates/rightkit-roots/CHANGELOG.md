@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.5
+- Additive, moved from a host: `process::refuse_under_cargo`, the refusal of a Cargo-started process. Written, not compiled.
 - Additive: `CachedAppRoot::resolve_below`, for a host that resolves from `%LOCALAPPDATA%` alone. Not compiled.
 - Additive, moved from a host: `helper::CachedHelper`. Not compiled or run.
 - Moved from a host, written, not compiled: `CachedAppRoot`.

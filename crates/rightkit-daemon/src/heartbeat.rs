@@ -2,7 +2,7 @@
 //! every interval, and removed on a clean stop.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -93,6 +93,71 @@ impl Heartbeat {
             thread,
             removed: std::fs::remove_file(&self.path),
         }
+    }
+}
+
+/// What a heartbeat record ([`heartbeat_record`](crate::ticker::heartbeat_record)) says at a
+/// moment the caller names.
+#[derive(Debug)]
+pub enum HeartbeatStatus {
+    /// No file at the path.
+    Missing,
+    /// A file is there and is not a record.
+    Unreadable(HeartbeatUnreadable),
+    /// The record is at most `stale_after_secs` old.
+    Alive(HeartbeatSeen),
+    Stale(HeartbeatSeen),
+}
+
+/// Why a record did not read.
+#[derive(Debug)]
+pub enum HeartbeatUnreadable {
+    Read(io::Error),
+    Parse(serde_json::Error),
+    /// `pid` or `updated_ms` is absent or not a whole number from zero up.
+    Fields,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeartbeatSeen {
+    pub pid: u64,
+    pub updated_ms: u64,
+    /// Whole seconds: `now_secs` less `updated_ms` cut to seconds. Negative for a record dated
+    /// after `now_secs`.
+    pub age_secs: i64,
+    /// The record's `state`, `null` when it has none.
+    pub state: serde_json::Value,
+}
+
+/// Reads the record at `path` as of `now_secs` (seconds since the Unix epoch); no clock is read and
+/// nothing is written. A record dated in the future is [`HeartbeatStatus::Alive`] until the age
+/// passes the limit.
+pub fn read_status(path: &Path, now_secs: i64, stale_after_secs: i64) -> HeartbeatStatus {
+    use HeartbeatStatus::{Alive, Missing, Stale, Unreadable};
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Missing,
+        Err(error) => return Unreadable(HeartbeatUnreadable::Read(error)),
+    };
+    let record: serde_json::Value = match serde_json::from_slice(&bytes) {
+        Ok(record) => record,
+        Err(error) => return Unreadable(HeartbeatUnreadable::Parse(error)),
+    };
+    let (Some(pid), Some(updated_ms)) = (record["pid"].as_u64(), record["updated_ms"].as_u64())
+    else {
+        return Unreadable(HeartbeatUnreadable::Fields);
+    };
+    let age_secs = now_secs.saturating_sub((updated_ms / 1000) as i64);
+    let seen = HeartbeatSeen {
+        pid,
+        updated_ms,
+        age_secs,
+        state: record["state"].clone(),
+    };
+    if age_secs > stale_after_secs {
+        Stale(seen)
+    } else {
+        Alive(seen)
     }
 }
 
@@ -202,5 +267,35 @@ mod tests {
         assert!(stopped.removed.is_ok());
         assert!(!path.exists());
         assert!(seen.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_record_reads_as_missing_unreadable_alive_or_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("alive.json");
+        let read = |now| read_status(&path, now, 60);
+        assert!(matches!(read(0), HeartbeatStatus::Missing));
+
+        std::fs::write(&path, "{").unwrap();
+        assert!(matches!(
+            read(0),
+            HeartbeatStatus::Unreadable(HeartbeatUnreadable::Parse(_))
+        ));
+        std::fs::write(&path, r#"{"pid":"7","updated_ms":1}"#).unwrap();
+        assert!(matches!(
+            read(0),
+            HeartbeatStatus::Unreadable(HeartbeatUnreadable::Fields)
+        ));
+
+        // The milliseconds are cut off before the age is taken, and the limit itself is alive.
+        std::fs::write(&path, r#"{"pid":7,"updated_ms":100999}"#).unwrap();
+        let HeartbeatStatus::Alive(seen) = read(160) else {
+            panic!("alive at the limit");
+        };
+        assert_eq!((seen.pid, seen.updated_ms, seen.age_secs), (7, 100_999, 60));
+        assert!(seen.state.is_null());
+        assert!(matches!(read(161), HeartbeatStatus::Stale(_)));
+        // Dated after `now`.
+        assert!(matches!(read(10), HeartbeatStatus::Alive(seen) if seen.age_secs == -90));
     }
 }

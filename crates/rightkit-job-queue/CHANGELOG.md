@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.5
+- Additive, moved from a host: `CommandSet::dry_run_input` declares a method as a write; under a dry run the dispatcher answers `{"dry_run":true,"would":{"command","input"}}` without calling it. Default: not declared. Written, not compiled.
 - Fix: boot-stage notes were sent as lifecycle events, so during a restart a host read the old crash as a failed start, and could then miss a real crash. They are no longer sent; only transitions are. Not compiled.
 - Additive, moved from a host: `Dispatcher::with_max_in_flight` (a request past the cap answers a retryable `busy`; `shutdown` and `ping` are never refused) and `Dispatcher::with_init_method` (it succeeds at most once, then `already_initialised`). Both off by default. Written, not compiled.
 - Moved from a host, written, not compiled: `worker_cli`, `Fit::halving`, `read_worker::{unsupported, invalid, internal}`.
