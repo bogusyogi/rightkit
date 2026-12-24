@@ -30,6 +30,19 @@ public enum RightKitRecentAge: Equatable, Sendable {
     }
 }
 
+/// How long ago a millisecond time was, as one whole number and a unit: `42s`, `3m`, `5h`, `2d`.
+public enum RightKitCompactAge {
+    public static func text(
+        ms: Double, now: Date = Date(), seconds: String = "s", minutes: String = "m", hours: String = "h", days: String = "d"
+    ) -> String {
+        let secs = max(0, Int((now.timeIntervalSince1970 * 1000 - ms) / 1000))
+        if secs < 60 { return "\(secs)\(seconds)" }
+        if secs < 3600 { return "\(secs / 60)\(minutes)" }
+        if secs < 86400 { return "\(secs / 3600)\(hours)" }
+        return "\(secs / 86400)\(days)"
+    }
+}
+
 public enum RightKitURLDisplay {
     /// The path and query of a web address, empty for the root or for text that has no host.
     public static func pathAndQuery(of url: String) -> String {

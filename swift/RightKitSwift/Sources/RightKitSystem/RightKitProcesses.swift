@@ -242,13 +242,15 @@ public enum RightKitProcesses {
 
 #if os(macOS)
 extension RightKitProcesses {
-    /// Stops copies of a helper started before this process did, leaving out this process and
-    /// `sparing`. Blocking. Answers how many were stopped and how many of those needed SIGKILL.
-    public static func retireEarlier(executableSuffix suffix: String, sparing: pid_t?) -> (retired: Int, forced: Int) {
+    /// Stops the copies of a helper started before this process did that `matching` accepts, leaving out
+    /// this process and `sparing`. Blocking. Answers how many were stopped and how many of those needed SIGKILL.
+    public static func retireEarlier(
+        executableSuffix suffix: String, sparing: pid_t?, matching: (RightKitKernelProcess) -> Bool = { _ in true }
+    ) -> (retired: Int, forced: Int) {
         let me = getpid()
         let launched = startTime(pid: me) ?? Date()
         let stale = processes(withExecutableSuffix: suffix).filter {
-            $0.pid != me && $0.pid != sparing && $0.start < launched
+            $0.pid != me && $0.pid != sparing && $0.start < launched && matching($0)
         }
         guard !stale.isEmpty else { return (0, 0) }
         return (stale.count, stop(stale.map(\.pid)))

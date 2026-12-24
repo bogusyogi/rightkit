@@ -243,4 +243,27 @@ public struct RightKitThresholdTracker: Equatable, Sendable {
 
     public mutating func forget(id: String) { crossed.removeValue(forKey: id) }
 }
+
+/// How a host announces an event: on its own surface, or as a banner when the person chose banners or the
+/// surface has no room.
+public struct RightKitAlertDelivery: Sendable {
+    public let enabled: Bool
+    private let prefersBanner: Bool
+
+    public init(enabled: Bool, prefersBanner: Bool) {
+        self.enabled = enabled
+        self.prefersBanner = prefersBanner
+    }
+
+    /// `show` answers whether the surface took it. With `announced` false only the sound plays.
+    @MainActor
+    public func deliver(
+        announced: Bool = true, sound: () -> Void = {}, show: () -> Bool, banner: () -> Void
+    ) {
+        guard enabled else { return }
+        sound()
+        guard announced else { return }
+        if prefersBanner || !show() { banner() }
+    }
+}
 #endif

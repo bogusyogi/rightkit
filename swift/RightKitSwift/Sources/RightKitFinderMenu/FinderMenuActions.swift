@@ -71,4 +71,31 @@ public enum RightKitFinderMenuActions {
         return values.isDirectory == true && values.isPackage != true
     }
 }
+
+/// Has a Finder extension watch the whole startup disk and those of `volumes` that are mounted, in step
+/// with mounts, for as long as it lives.
+public final class RightKitFinderWatchedFolders {
+    private let volumes: [URL]
+    private var observers: [NSObjectProtocol] = []
+
+    public init(volumes: [URL]) {
+        self.volumes = volumes
+        update()
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.update()
+            })
+        }
+    }
+
+    deinit {
+        observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+    }
+
+    private func update() {
+        let mounted = volumes.filter { FileManager.default.fileExists(atPath: $0.path) }
+        FIFinderSyncController.default().directoryURLs = Set([URL(fileURLWithPath: "/")] + mounted)
+    }
+}
 #endif

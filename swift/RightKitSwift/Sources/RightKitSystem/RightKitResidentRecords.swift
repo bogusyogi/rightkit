@@ -20,15 +20,33 @@ public enum RightKitResidentRecords {
         return at >= since.timeIntervalSince1970 * 1000
     }
 
-    /// The pid of a live holder whose record says `role` and was updated in the last 30 s.
-    public static func holderPid(file: URL, role: String, now: Date = Date()) -> pid_t? {
-        guard let json = object(file, limit: 16384),
-              json["role"] as? String == role,
+    /// The record of a process that runs and wrote it in the last 30 s, with its pid.
+    private static func live(_ file: URL, role: String?, now: Date) -> (pid: pid_t, json: [String: Any])? {
+        guard let json = object(file, limit: role == nil ? 65536 : 16384),
+              role == nil || json["role"] as? String == role,
               let pid = (json["pid"] as? NSNumber)?.int32Value, pid > 1,
               let updated = (json["updated_ms"] as? NSNumber)?.doubleValue,
               now.timeIntervalSince1970 * 1000 - updated <= freshMilliseconds,
               RightKitProcesses.exists(pid: pid) else { return nil }
-        return pid
+        return (pid, json)
+    }
+
+    /// The pid of a live holder whose record says `role`, any role when nil, and was updated in the last 30 s.
+    public static func holderPid(file: URL, role: String?, now: Date = Date()) -> pid_t? {
+        live(file, role: role, now: now)?.pid
+    }
+
+    /// What a live record says under `state.<name>`, up to 300 characters and "" when it says nothing; nil
+    /// when the record is not live.
+    public static func published(_ name: String, file: URL, role: String? = nil, now: Date = Date()) -> String? {
+        live(file, role: role, now: now).map {
+            (($0.json["state"] as? [String: Any])?[name] as? String).map { String($0.prefix(300)) } ?? ""
+        }
+    }
+
+    /// Whether a state file has `<section>.enabled` set to false.
+    public static func isOff(_ section: String, file: URL) -> Bool {
+        (object(file, limit: .max)?[section] as? [String: Any])?["enabled"] as? Bool == false
     }
 
     /// The live process named by the resident record, with the service it says it is.
@@ -41,11 +59,7 @@ public enum RightKitResidentRecords {
     }
 
     public static func heartbeatIsFresh(file: URL, now: Date = Date()) -> Bool {
-        guard let json = object(file, limit: 65536),
-              let pid = (json["pid"] as? NSNumber)?.int32Value, pid > 1,
-              let updated = (json["updated_ms"] as? NSNumber)?.doubleValue,
-              now.timeIntervalSince1970 * 1000 - updated <= freshMilliseconds else { return false }
-        return RightKitProcesses.exists(pid: pid)
+        live(file, role: nil, now: now) != nil
     }
 
     /// Seconds the resident record says a request has been held, when its phase is `stalled`.

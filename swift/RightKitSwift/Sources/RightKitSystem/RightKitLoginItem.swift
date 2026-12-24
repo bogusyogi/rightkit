@@ -95,9 +95,10 @@ public struct RightKitLoginItem: Sendable {
     /// Registers or unregisters, then reads the status back. Throws `notAtExpectedInstallPath` before
     /// touching anything when the install-path rule fails (unregistering is always allowed).
     /// A thrown system error is returned as `error` only when the status does not
-    /// already show success or pending approval.
+    /// already show success or pending approval. A failed unregister is reported while the item is still
+    /// enabled, or with `reportsUnlessUnregistered` in every state but not registered.
     @discardableResult
-    public func setEnabled(_ enabled: Bool) throws -> (status: RightKitLoginItemStatus, outcome: RightKitLoginItemOutcome, error: String?) {
+    public func setEnabled(_ enabled: Bool, reportsUnlessUnregistered: Bool = false) throws -> (status: RightKitLoginItemStatus, outcome: RightKitLoginItemOutcome, error: String?) {
         if enabled, !isAtRequiredInstallPath {
             throw RightKitLoginItemError.notAtExpectedInstallPath(
                 expected: requiredInstallPath ?? "", actual: Bundle.main.bundleURL.resolvingSymlinksInPath().path)
@@ -111,7 +112,10 @@ public struct RightKitLoginItem: Sendable {
         let status = self.status
         let outcome = enabled
             ? RightKitLoginItemOutcome.afterRegister(threw: failure != nil, status: status)
-            : RightKitLoginItemOutcome(reportsError: failure != nil && status == .enabled, opensSettings: false, isEnabled: status == .enabled)
+            : RightKitLoginItemOutcome(
+                reportsError: failure != nil
+                    && (reportsUnlessUnregistered ? status != .notRegistered : status == .enabled),
+                opensSettings: false, isEnabled: status == .enabled)
         return (status, outcome, outcome.reportsError ? failure : nil)
     }
 
@@ -137,6 +141,36 @@ public struct RightKitLoginItem: Sendable {
     public static func register() throws { try SMAppService.mainApp.register() }
 
     public static func unregister() throws { try SMAppService.mainApp.unregister() }
+}
+
+/// Follows a login item that waits for the person's approval until it is settled.
+@MainActor
+public final class RightKitLoginItemWatch {
+    private let item: RightKitLoginItem
+    private let lasting: TimeInterval
+    private let loop: RightKitPollLoop
+
+    public init(_ item: RightKitLoginItem, every interval: TimeInterval = 3, lasting: TimeInterval = 600) {
+        self.item = item
+        self.lasting = lasting
+        loop = RightKitPollLoop(every: interval, tolerance: 0)
+    }
+
+    /// Reads the status off the main thread and hands on each reading, the last one included.
+    public func start(_ seen: @escaping @MainActor (RightKitLoginItemStatus) -> Void) {
+        let until = Date().addingTimeInterval(lasting)
+        loop.stop()
+        loop.start { [weak self] in
+            self?.loop.run { [weak self] in
+                guard let item = self?.item else { return }
+                let status = await Task.detached(priority: .utility) { item.status }.value
+                seen(status)
+                if status != .requiresApproval || Date() > until { self?.loop.stop() }
+            }
+        }
+    }
+
+    public func stop() { loop.stop() }
 }
 
 extension RightKitPermissionProbes {

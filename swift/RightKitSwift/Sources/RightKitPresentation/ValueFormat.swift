@@ -37,6 +37,11 @@ public enum ValueFormat {
         ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
     }
 
+    /// A rate in bytes per second, for example `1.2 MB/s`.
+    public static func byteRate(_ bytesPerSecond: Double) -> String {
+        bytes(Int64(bytesPerSecond.rounded())) + "/s"
+    }
+
     /// A fraction as a whole percentage, for example `0.456` as `46%`.
     public static func percent(_ fraction: Double) -> String {
         "\(Int((fraction * 100).rounded()))%"
