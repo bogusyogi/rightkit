@@ -91,3 +91,8 @@ test("sessionTurnFinished ends the turn", async () => {
   const working = await open([running, answer(2, "final"), at(3, "sessionTurnFinished", { turnId: "t1", status: "completed" })]);
   assert.equal(working.at(-1), false);
 });
+
+test("a session that cannot be saved ends the turn", async () => {
+  const working = await open([running, answer(2, "interim"), at(3, "persistenceFailed", { reason: "disk full" })]);
+  assert.equal(working.at(-1), false);
+});

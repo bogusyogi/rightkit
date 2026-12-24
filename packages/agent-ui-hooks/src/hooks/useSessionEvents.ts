@@ -271,6 +271,13 @@ export function useSessionEvents({
           void handlers.onRefresh();
           void handlers.onLoadTasks();
           break;
+        case "persistenceFailed":
+          // The session can no longer be saved: the engine stopped the turn and no `sessionTurnFinished` follows.
+          clearStreaming();
+          handlers.onWorking(false, event.sessionId);
+          handlers.onResetApproval();
+          handlers.onStatus(`The session could not be saved: ${event.reason}`);
+          break;
         case "toolResultAdded":
           setStreamingToolName(null);
           useStreamingStore.getState().setStreamingToolName(null);
