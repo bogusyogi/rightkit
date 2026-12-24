@@ -83,3 +83,16 @@ export function benchmarkRowSummary(row: BenchmarkReport) {
     modelSlug: row.model.includes("/") ? row.model.split("/").slice(-1)[0] : row.model,
   };
 }
+
+/** What the verifier printed, else what it failed with; null when it said nothing. */
+export function benchmarkVerifierOutput(result: {
+  verifyOutput?: string | null;
+  verifyError?: string | null;
+}): string | null {
+  return result.verifyOutput || result.verifyError || null;
+}
+
+/** The model a benchmark row names. */
+export function benchmarkModelLabel(row: BenchmarkReport): string {
+  return benchmarkRowSummary(row).modelSlug || row.model;
+}

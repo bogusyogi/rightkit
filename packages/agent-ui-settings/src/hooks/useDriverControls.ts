@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getProviderDisplay } from "@rightkit/agent-ui-core/lib/cliProviders";
 import type {
   DaemonConfig,
   DriverBindingStatus,
@@ -17,6 +18,19 @@ import {
   startDriver,
   stopDriver,
 } from "@rightkit/agent-ui-core/lib/daemon";
+
+/** The driver kinds a session can run as an external program. */
+export const EXTERNAL_DRIVER_KINDS: readonly ExternalDriverKind[] = ["claude"];
+
+/** The command that signs a driver's own program in again: the provider's own login command. */
+export function driverRepairCommand(kind: ExternalDriverKind): string {
+  return getProviderDisplay(kind).loginCommand;
+}
+
+/** The external driver a session runs on, or null for a native or unknown one. */
+export function externalDriverKind(kind: string | null | undefined): ExternalDriverKind | null {
+  return EXTERNAL_DRIVER_KINDS.find((known) => known === kind) ?? null;
+}
 
 export function useDriverDiscovery(config: DaemonConfig | null, kind: ExternalDriverKind, discoveryFailed: string) {
   const [discovery, setDiscovery] = useState<DriverDiscovery | null>(null);
@@ -41,7 +55,9 @@ export function useDriverDiscovery(config: DaemonConfig | null, kind: ExternalDr
     void refresh();
   }, [refresh]);
 
-  return { discovery, error, pending, refresh };
+  const diagnostic = error ?? discovery?.diagnostic ?? null;
+
+  return { discovery, error, diagnostic, pending, refresh };
 }
 
 export function useSessionDriver(

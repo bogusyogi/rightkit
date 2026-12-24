@@ -38,3 +38,7 @@ export function useToolsetDeletion(configured: ToolsetProfile[], onDelete: (id: 
     },
   };
 }
+
+export function canSaveToolset(draft: { id: string }, pendingId: string | null): boolean {
+  return pendingId !== "save" && Boolean(draft.id.trim());
+}

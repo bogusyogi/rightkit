@@ -70,3 +70,30 @@ export function splitNetworkProfileHosts(value: string): string[] {
     .map((host) => host.trim())
     .filter(Boolean);
 }
+
+/** The network profile a backend is set to; blank means none. */
+export function networkProfileSelection(draft: string): string | null {
+  return draft.trim() || null;
+}
+
+/** What a network profile is called while it may still be unnamed. */
+export function networkProfileDisplayName(draft: { name: string }, draftId: string): string {
+  return draft.name.trim() || draftId;
+}
+
+const DOCTOR_CHECKS_SHOWN = 3;
+
+export function doctorCheckPreview<Check>(checks: readonly Check[]): Check[] {
+  return checks.slice(0, DOCTOR_CHECKS_SHOWN);
+}
+
+/**
+ * The core sandbox diagnostics check. Without one the tier is unproven (warn), and there is nothing to
+ * fix (pass).
+ */
+export function coreSandboxStatus<Check extends { id: string; status: "pass" | "warn" | "block" }>(
+  report: { checks: readonly Check[] } | null,
+) {
+  const check = report?.checks.find((item) => item.id === "core_sandbox");
+  return { check, status: check?.status ?? "warn", fixStatus: check?.status ?? "pass" } as const;
+}

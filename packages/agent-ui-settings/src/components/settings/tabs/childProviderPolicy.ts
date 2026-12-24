@@ -52,3 +52,9 @@ export function defaultChildPolicy() {
     maxParallelPerProvider: {},
   };
 }
+
+/** How far a delegation chain may reach at this depth. */
+export function childDepthReach(maxDepth: number): "root" | "child" | "deeper" {
+  if (maxDepth === 1) return "root";
+  return maxDepth > 2 ? "deeper" : "child";
+}

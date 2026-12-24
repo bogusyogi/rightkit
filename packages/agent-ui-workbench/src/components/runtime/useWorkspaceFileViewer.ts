@@ -113,7 +113,17 @@ export function useWorkspaceFileViewer({
     }
   }, [dirty, reason, response?.kind, status]);
 
+  // What stands in place of the plain editor.
+  const notice: "binary" | "tooLarge" | "conflict" | null =
+    status === "unsupported" && response?.kind === "binary"
+      ? "binary"
+      : status === "unsupported" && response?.kind === "tooLarge"
+        ? "tooLarge"
+        : showConflict
+          ? "conflict"
+          : null;
   return {
+    notice,
     statusLabel,
     status,
     response,

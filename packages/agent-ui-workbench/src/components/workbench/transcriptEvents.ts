@@ -75,3 +75,46 @@ export function foldTranscriptEvents(events: readonly ProtocolEvent[]): Transcri
   flushEditedFiles("stream-end");
   return items;
 }
+
+export interface TranscriptChipWording {
+  approved: string;
+  rejected: string;
+  usage: string;
+  usageTokens: (promptTokens: number, completionTokens: number) => string;
+  route: (agentRole: string, modelId: string) => string;
+  routeDetail: (tier: string, snapshotHash: string) => string;
+}
+
+export interface TranscriptChip {
+  modelId: string;
+  tier?: string;
+  cost?: number;
+  hoverDetail?: string;
+}
+
+/** The one-line chip a routing, approval or usage event shows; null for any other event. */
+export function transcriptChip(event: ProtocolEvent, wording: TranscriptChipWording): TranscriptChip | null {
+  switch (event.$kind) {
+    case "toolApprovalResolved":
+      return { modelId: event.approved ? wording.approved : wording.rejected, tier: event.toolCallId };
+    case "providerRouteUpdated":
+      return { modelId: `${event.provider}/${event.model}`, tier: event.state };
+    case "dispatchDecided":
+      return { modelId: event.strategy, tier: event.rationale };
+    case "usageUpdated":
+      return {
+        modelId: wording.usage,
+        cost: event.costUsd,
+        tier: wording.usageTokens(event.promptTokens, event.completionTokens),
+      };
+    case "modelRouteDecision":
+      return {
+        modelId: wording.route(event.agentRole, event.modelId),
+        cost: event.estCostUsd,
+        tier: event.reason,
+        hoverDetail: wording.routeDetail(event.tier, event.priceSnapshot.hash),
+      };
+    default:
+      return null;
+  }
+}

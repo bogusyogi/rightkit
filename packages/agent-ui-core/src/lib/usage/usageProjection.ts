@@ -261,3 +261,8 @@ export function formatTurnCost(costUsd: number): string {
 export function shownTokenCount(hasUsage: boolean, totalTokens: number, contextTokens: number) {
   return { sessionTotal: hasUsage, count: hasUsage ? totalTokens : contextTokens };
 }
+
+/** How much of a prompt came from the cache: at least half is high, at least a fifth is medium. */
+export function cacheShareTier(share: number): "high" | "medium" | "low" {
+  return share >= 0.5 ? "high" : share >= 0.2 ? "medium" : "low";
+}

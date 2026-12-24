@@ -20,3 +20,8 @@ export function describeExecutionTarget(
     label: backend && backend !== "local" ? backend : (workspaceId ?? "runtime"),
   };
 }
+
+/** How a goal check ended; anything the engine has not settled reads as unverified. */
+export function goalVerificationState(value: string): "verified" | "failed" | "cancelled" | "unverified" {
+  return value === "verified" || value === "failed" || value === "cancelled" ? value : "unverified";
+}

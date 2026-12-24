@@ -225,3 +225,52 @@ export function artifactTrustState(artifact: ArtifactRow): {
     title: `No verdict or Approval recorded. Hash: ${artifact.contentHash}`,
   };
 }
+
+/** A 0..1 rate as a whole percentage. */
+export function formatPercent(fraction: number): string {
+  return `${(fraction * 100).toFixed(0)}%`;
+}
+
+/** An artifact's name, its trust summary and whether it has a file, each with its fallbacks. */
+export function artifactRowFacts(artifact: ArtifactRow) {
+  return {
+    title: artifact.path || artifact.id,
+    summary: artifact.verdict?.summary || artifact.provenance || artifact.meta,
+    hasPath: Boolean(artifact.path.trim()),
+  };
+}
+
+/** How a row opens: the document surface when the host has one, else the workspace file. */
+export function artifactOpenTarget(
+  hasPath: boolean,
+  host: { canOpen: boolean; canReveal: boolean },
+): "open" | "reveal" | null {
+  if (!hasPath) return null;
+  if (host.canOpen) return "open";
+  return host.canReveal ? "reveal" : null;
+}
+
+/** The control a recipe parameter takes; secrets are never shown. */
+export function recipeParameterInput(inputType: string): "boolean" | "number" | "password" | "text" {
+  if (inputType === "boolean" || inputType === "number") return inputType;
+  return inputType === "secret" ? "password" : "text";
+}
+
+export function recipeBooleanValue(checked: boolean): "true" | "false" {
+  return checked ? "true" : "false";
+}
+
+export function canAddMemory(draft: string, pending: boolean): boolean {
+  return !pending && Boolean(draft.trim());
+}
+
+export function auditHashPreview(hash: string): string {
+  return hash.slice(0, 8);
+}
+
+export function rolloutStageTone(stage: string | null | undefined): "warn" | "good" | "danger" | "neutral" {
+  const key = (stage || "").toLowerCase();
+  if (key === "canary") return "warn";
+  if (key === "partial" || key === "full") return "good";
+  return key === "rolledback" ? "danger" : "neutral";
+}

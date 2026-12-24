@@ -54,3 +54,22 @@ export async function undoRunFiles(
   }
   return { status: "done", reverted, failed };
 }
+
+export interface UndoRunNoticeWording {
+  unavailable: string;
+  nothing: string;
+  reverted: (reverted: number) => string;
+  partly: (reverted: number, failed: number) => string;
+}
+
+/** What to tell the user after an undo, and how serious it is. */
+export function undoRunNotice(
+  outcome: UndoRunFilesOutcome,
+  wording: UndoRunNoticeWording,
+): { message: string; tone: "error" | "info" | "success" } {
+  if (outcome.status === "unavailable") return { message: wording.unavailable, tone: "error" };
+  if (outcome.status === "nothing") return { message: wording.nothing, tone: "info" };
+  return outcome.failed === 0
+    ? { message: wording.reverted(outcome.reverted), tone: "success" }
+    : { message: wording.partly(outcome.reverted, outcome.failed), tone: "error" };
+}
