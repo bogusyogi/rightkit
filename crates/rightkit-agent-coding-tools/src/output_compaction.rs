@@ -924,10 +924,11 @@ fn mask_kv_secrets(line: &str) -> String {
     ];
     const QUOTES: [char; 2] = ['"', '\''];
     let mut line = line.to_string();
+    let mut lower = line.to_ascii_lowercase();
     for name in SENSITIVE_NAMES {
         // Only ever moves forward, and the mask holds no name, so this ends.
         let mut search_from = 0;
-        while let Some(rel) = line.to_ascii_lowercase()[search_from..].find(name) {
+        while let Some(rel) = lower[search_from..].find(name) {
             let name_start = search_from + rel;
             let name_end = name_start + name.len();
             search_from = name_end;
@@ -957,24 +958,25 @@ fn mask_kv_secrets(line: &str) -> String {
                 continue;
             };
             let value_region = after_sep.trim_start();
-            if value_region
-                .trim_start_matches(QUOTES)
-                .starts_with(SECRET_MASK)
-            {
-                continue;
-            }
             let raw = value_region
                 .split(|c: char| c.is_ascii_whitespace())
                 .next()
                 .unwrap_or_default();
             // The closing quote, comma and brackets of a JSON pair are not part of the value.
             let punctuation = |c: char| matches!(c, '"' | '\'' | ',' | '}' | ']');
+            // Skip only a whole mask: text left behind it is still the secret.
+            let masked = raw.trim_start_matches(QUOTES).strip_prefix(SECRET_MASK);
+            if masked.is_some_and(|rest| rest.trim_matches(punctuation).is_empty()) {
+                continue;
+            }
             let value = raw.trim_matches(punctuation);
-            if value.len() >= 8 {
+            // A closing bracket counts toward the length, so a 7-byte secret before `}` is masked.
+            if !value.is_empty() && raw.trim_matches(['"', '\'', ',']).len() >= 8 {
                 let start = line.len() - value_region.len()
                     + (raw.len() - raw.trim_start_matches(punctuation).len());
                 let end = start + value.len();
                 line.replace_range(start..end, SECRET_MASK);
+                lower.replace_range(start..end, SECRET_MASK);
             }
         }
     }
@@ -994,6 +996,14 @@ mod tests {
         assert_eq!(
             mask_secrets("token=[REDACTED] password=REDACTED"),
             "token=[REDACTED] password=[REDACTED]"
+        );
+        assert_eq!(
+            mask_secrets("secret=[REDACTED]:wJalrXUtnFEMI"),
+            "secret=[REDACTED]"
+        );
+        assert_eq!(
+            mask_secrets("{user=bob, password=hunter2}"),
+            "{user=bob, password=[REDACTED]}"
         );
     }
 
