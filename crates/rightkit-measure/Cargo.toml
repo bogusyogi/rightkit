@@ -14,6 +14,7 @@ name = "rightkit_measure"
 path = "src/lib.rs"
 
 [dependencies]
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
 rightkit-daemon = { version = "0.9.7", path = "../rightkit-daemon", default-features = false }
 rightkit-sys = { version = "0.1.0", path = "../rightkit-sys" }

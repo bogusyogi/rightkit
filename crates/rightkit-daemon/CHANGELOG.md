@@ -7,6 +7,8 @@
 - Additive, moved from a host, written, not compiled: `supervision` (the resident supervisor loop over `supervise`, the crash latch, the record and hang dumps).
 - Additive: `crash_latch::Pause` serializes as the record a status answer carries. Not compiled.
 - Additive, moved from a host: `EngineHost`, `contract::CallerGates`, `resident_run`, `resident_events`, `ProcessClaim`, `HolderSlot`, `StallWatch`, `set_console_hold`, `spawn_heartbeat_named`, `metrics::latency_bucket`. Written, not compiled.
+- `tool_handover::last_plain_line`, in no published version yet, takes the most characters it returns. Written, not compiled.
+- Additive, feature `companion` (off by default): `companion::Companion`, a host's supervision of one companion daemon, from the app. A shared copy runs only when `CompanionHost::trusted` accepts it. Written, not compiled.
 - macOS: a host reads its start time from the system instead of starting `ps` and `date`. A program started while another thread opens a listener could hold that port for a moment after the host had shut down.
 - A call whose result was announced in pieces and then could not be fetched (handoff, lost connection, deadline) returns the new non-retryable `result_undelivered` (`ERROR_RESULT_UNDELIVERED`, the cause in `details.cause`). `ClientPool` and the retrying calls no longer send the completed method again, idempotent or not. A request refused before dispatch is still resent. Not compiled or run.
 - A client returns `bad_response` for a reply that is valid JSON but not a response, `ready` or `event` envelope, and the host's own error for an error that answers no request (`id` 0), and closes the connection in both cases instead of waiting. Not compiled or run.

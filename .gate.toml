@@ -298,6 +298,7 @@ features = "sequence,control_plane"
 features = "tracing"
 # Only these tests: with the feature on, the service tests would announce themselves on the real network.
 [workspace.rightkit-send]
+features = "mesh"
 extra_b = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send --locked --release --features bonjour --lib --no-run" }]
 extra_tests = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send --locked --release --features bonjour --lib bonjour::" }]
 # The application picks the SQLite library; Windows has none of its own to link.
