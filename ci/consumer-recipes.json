@@ -118,6 +118,7 @@
         "./path-lists-logic",
         "./permissions-logic",
         "./pin-rows-logic",
+        "./remote-access-logic",
         "./remote-approvals-logic",
         "./rows-logic",
         "./secure-box-logic",
@@ -225,6 +226,13 @@
           "react-dom": "19.3.1"
         },
         "./pin-rows-logic": {
+          "@rightkit/platform-ui": "0.4.7",
+          "@rightkit/react-shell": "0.9.4",
+          "@rightkit/theme": "0.3.6",
+          "react": "19.3.1",
+          "react-dom": "19.3.1"
+        },
+        "./remote-access-logic": {
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.4",
           "@rightkit/theme": "0.3.6",
@@ -459,6 +467,7 @@
         "./github-release.mjs",
         "./installer-art.mjs",
         "./legal-contract.mjs",
+        "./linux-guest.mjs",
         "./linux-setup.mjs",
         "./macos-file-evidence.mjs",
         "./macos-notarization.mjs",
