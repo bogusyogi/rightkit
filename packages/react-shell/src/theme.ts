@@ -5,6 +5,11 @@ export type ResolvedTheme = "light" | "dark";
 
 export const THEME_CHOICES: readonly ThemeChoice[] = ["system", "light", "dark"];
 
+/** True when `value` (a stored setting) is one of {@link THEME_CHOICES}. */
+export function isThemeChoice(value: unknown): value is ThemeChoice {
+  return (THEME_CHOICES as readonly unknown[]).includes(value);
+}
+
 export interface ThemeStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
