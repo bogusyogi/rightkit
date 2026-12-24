@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::unlock::CallFailure;
-use crate::worker::{Choice, Shell, first, locked, spawn};
+use crate::worker::{CardKind, CardRef, Choice, Shell, first, locked, spawn};
 
 const PENDING: &str = "device.pair.pending";
 const APPROVE: &str = "device.pair.approve";
@@ -55,10 +55,10 @@ pub struct Join {
 
 pub trait PairingHost: Shell {
     fn sign_join(&self, challenge: &str, action: &str, client: &str) -> Result<Value, String>;
-    fn show_pairing(&self, pairing: &Pairing);
-    fn show_join(&self, join: &Join);
-    /// The step on screen failed with `code`; only Close is left.
-    fn show_failure(&self, code: &str);
+    fn show_pairing(&self, of: &CardRef, pairing: &Pairing);
+    fn show_join(&self, of: &CardRef, join: &Join);
+    /// The step of the card `of` failed with `code`; only Close is left.
+    fn show_failure(&self, of: &CardRef, code: &str);
     fn close(&self);
 }
 
@@ -166,7 +166,8 @@ impl PairingQueue {
         if state.shown.as_ref() == Some(&pending) {
             return;
         }
-        host.show_pairing(&pending);
+        let of = CardRef::new(CardKind::Pairing, &*pending.pairing_id);
+        host.show_pairing(&of, &pending);
         state.shown = Some(pending);
         state.failed = false;
         state.join = None;
@@ -194,7 +195,7 @@ impl PairingQueue {
         if state.join.as_ref() == Some(&next) {
             return;
         }
-        host.show_join(&next);
+        host.show_join(&CardRef::new(CardKind::Join, &*next.request_id), &next);
         state.join = Some(next);
         state.join_failed = false;
     }
@@ -212,19 +213,25 @@ impl PairingQueue {
         }
     }
 
-    pub fn choose(&'static self, host: &'static impl PairingHost, choice: Option<Choice>) {
-        let joining = {
-            let state = locked(&self.state);
-            state.shown.is_none() && state.join.is_some()
-        };
-        match choice {
-            Some(Choice::Accept) if joining => self.join_approve(host),
-            Some(Choice::Decline) if joining => self.join_decline(host),
-            Some(Choice::Close) if joining => self.close_join(host),
-            Some(Choice::Accept) => self.decide(host, APPROVE),
-            Some(Choice::Decline) => self.decide(host, REJECT),
-            Some(Choice::Close) => {
+    /// Answers the drawn card `of`; nothing happens when another card has taken its place.
+    pub fn choose(
+        &'static self,
+        host: &'static impl PairingHost,
+        of: &CardRef,
+        choice: Option<Choice>,
+    ) {
+        let id = of.id.as_str();
+        match (of.kind, choice) {
+            (CardKind::Join, Some(Choice::Accept)) => self.join_approve(host, id),
+            (CardKind::Join, Some(Choice::Decline)) => self.join_decline(host, id),
+            (CardKind::Join, Some(Choice::Close)) => self.close_join(host, id),
+            (CardKind::Pairing, Some(Choice::Accept)) => self.decide(host, APPROVE, id),
+            (CardKind::Pairing, Some(Choice::Decline)) => self.decide(host, REJECT, id),
+            (CardKind::Pairing, Some(Choice::Close)) => {
                 let mut state = locked(&self.state);
+                if state.shown.as_ref().is_some_and(|p| p.pairing_id != id) {
+                    return;
+                }
                 if let Some(pending) = state.shown.take() {
                     state.dismissed = Some(pending.pairing_id);
                 }
@@ -235,13 +242,13 @@ impl PairingQueue {
         }
     }
 
-    fn decide(&'static self, host: &'static impl PairingHost, method: &'static str) {
+    fn decide(&'static self, host: &'static impl PairingHost, method: &'static str, id: &str) {
         let pending = {
             let mut state = locked(&self.state);
             if state.busy || state.failed {
                 return;
             }
-            let Some(pending) = state.shown.clone() else {
+            let Some(pending) = state.shown.clone().filter(|p| p.pairing_id == id) else {
                 return;
             };
             if method == APPROVE && pending.stage != Stage::Confirm {
@@ -256,26 +263,8 @@ impl PairingQueue {
             "device_pair_thread_failed",
             move || {
                 let params = json!({"pairingId": pending.pairing_id.clone()});
-                let outcome = host.call(method, params);
-                let mut state = locked(&self.state);
-                state.busy = false;
-                match outcome {
-                    Ok(_) => {
-                        state.dismissed = Some(pending.pairing_id.clone());
-                        state.shown = None;
-                        state.failed = false;
-                        host.close();
-                    }
-                    Err(failure) => {
-                        host.log(
-                            "device_pair_failed",
-                            &[("method", method), ("reason", failure.reason().as_str())],
-                        );
-                        let code = refusal_code(&failure);
-                        state.failed = true;
-                        host.show_failure(&code);
-                    }
-                }
+                let outcome = host.call(method, params).map(drop);
+                self.decided(host, method, pending.pairing_id, outcome);
             },
         );
         if !spawned {
@@ -283,26 +272,63 @@ impl PairingQueue {
         }
     }
 
-    fn close_join(&'static self, host: &'static impl PairingHost) {
+    /// Applies the result of deciding pairing `id`; a pairing that has since taken its place is
+    /// left alone.
+    fn decided(
+        &self,
+        host: &impl PairingHost,
+        method: &str,
+        id: String,
+        outcome: Result<(), CallFailure>,
+    ) {
+        let mut state = locked(&self.state);
+        state.busy = false;
+        let replaced = state.shown.as_ref().is_some_and(|p| p.pairing_id != id);
+        match outcome {
+            Ok(()) => {
+                state.dismissed = Some(id);
+                if !replaced && state.shown.take().is_some() {
+                    state.failed = false;
+                    host.close();
+                }
+            }
+            Err(failure) => {
+                host.log(
+                    "device_pair_failed",
+                    &[("method", method), ("reason", failure.reason().as_str())],
+                );
+                if !replaced {
+                    state.failed = true;
+                    let of = CardRef::new(CardKind::Pairing, id);
+                    host.show_failure(&of, &refusal_code(&failure));
+                }
+            }
+        }
+    }
+
+    fn close_join(&'static self, host: &'static impl PairingHost, id: &str) {
         if !locked(&self.state).join_failed {
-            self.join_decline(host);
+            self.join_decline(host, id);
             return;
         }
         let mut state = locked(&self.state);
-        if let Some(request) = state.join.take() {
-            state.join_dismissed = Some(request.request_id);
+        if state.shown.is_some() {
+            return;
         }
-        state.join_failed = false;
-        host.close();
+        if let Some(request) = state.join.take_if(|join| join.request_id == id) {
+            state.join_dismissed = Some(request.request_id);
+            state.join_failed = false;
+            host.close();
+        }
     }
 
-    fn join_approve(&'static self, host: &'static impl PairingHost) {
+    fn join_approve(&'static self, host: &'static impl PairingHost, id: &str) {
         let request = {
             let mut state = locked(&self.state);
-            if state.join_busy || state.join_failed {
+            if state.join_busy || state.join_failed || state.shown.is_some() {
                 return;
             }
-            let Some(request) = state.join.clone() else {
+            let Some(request) = state.join.clone().filter(|join| join.request_id == id) else {
                 return;
             };
             state.join_busy = true;
@@ -334,7 +360,8 @@ impl PairingQueue {
                         host.log("device_join_failed", &[("reason", code.as_str())]);
                         if current {
                             state.join_failed = true;
-                            host.show_failure(&code);
+                            let of = CardRef::new(CardKind::Join, request.request_id);
+                            host.show_failure(&of, &code);
                         }
                     }
                 }
@@ -345,13 +372,13 @@ impl PairingQueue {
         }
     }
 
-    fn join_decline(&'static self, host: &'static impl PairingHost) {
+    fn join_decline(&'static self, host: &'static impl PairingHost, id: &str) {
         let request = {
             let mut state = locked(&self.state);
-            if state.join_busy {
+            if state.join_busy || state.shown.is_some() {
                 return;
             }
-            let Some(request) = state.join.take() else {
+            let Some(request) = state.join.take_if(|join| join.request_id == id) else {
                 return;
             };
             state.join_dismissed = Some(request.request_id.clone());
@@ -443,4 +470,56 @@ fn pairing_of(value: Option<&Value>) -> Option<Pairing> {
         key_fingerprint: text("keyFingerprint")?,
         stage,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worker::scripted::Scripted;
+
+    impl PairingHost for Scripted {
+        fn sign_join(&self, _: &str, _: &str, _: &str) -> Result<Value, String> {
+            Err("no key".to_string())
+        }
+        fn show_pairing(&self, of: &CardRef, _: &Pairing) {
+            self.draw(of);
+        }
+        fn show_join(&self, of: &CardRef, _: &Join) {
+            self.draw(of);
+        }
+        fn show_failure(&self, of: &CardRef, _: &str) {
+            self.draw(of);
+        }
+        fn close(&self) {
+            self.take_down(&[CardKind::Pairing, CardKind::Join]);
+        }
+    }
+
+    fn pairing(id: &str) -> Option<Pairing> {
+        Some(Pairing {
+            pairing_id: id.to_string(),
+            code: "12345678".to_string(),
+            device_name: String::new(),
+            platform: String::new(),
+            device_id: String::new(),
+            key_fingerprint: String::new(),
+            stage: Stage::Confirm,
+        })
+    }
+
+    #[test]
+    fn a_result_applies_only_to_the_pairing_it_was_asked_for() {
+        let queue: &'static PairingQueue = Box::leak(Box::default());
+        let host = Scripted::new();
+        queue.apply(host, true, pairing("a"));
+        queue.apply(host, true, pairing("b"));
+        let shown = Some(CardRef::new(CardKind::Pairing, "b"));
+        let refused = Err(CallFailure::Unknown(String::new()));
+        queue.decided(host, APPROVE, "a".to_string(), refused);
+        assert_eq!(host.drawn(), shown);
+        assert!(!locked(&queue.state).failed);
+        queue.decided(host, APPROVE, "a".to_string(), Ok(()));
+        assert_eq!(host.drawn(), shown);
+        assert!(locked(&queue.state).shown.is_some());
+    }
 }
