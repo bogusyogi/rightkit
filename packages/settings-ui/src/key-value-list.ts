@@ -27,6 +27,8 @@ export interface KeyValueList {
   valueDraft: string;
   setValueDraft: (next: string) => void;
   error: string;
+  /** Both fields hold more than space. */
+  canAdd: boolean;
   add: () => void;
   pendingRemoval: string | null;
   requestRemove: (key: string) => void;
@@ -99,6 +101,7 @@ export function useKeyValueList(options: UseKeyValueListOptions): KeyValueList {
     valueDraft,
     setValueDraft,
     error,
+    canAdd: keyDraft.trim() !== "" && valueDraft.trim() !== "",
     add,
     pendingRemoval: removal.pending,
     requestRemove: removal.request,
