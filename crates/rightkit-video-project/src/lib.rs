@@ -14,7 +14,9 @@
 //! - `batch` (feature `engine-commands`): durable delivery, resume, finishing pins, and covers.
 //! - `engine` (feature `engine-commands`): the support layer engine command modules share (JSON and
 //!   transcript files, analysis layout, clip ranges, flat settings files, project font, media tools).
-//! - `channel_recipe` (feature `channel-recipe`): the typed check of a channel recipe body.
+//! - `channel_recipe` (feature `channel-recipe`): the typed checks of a channel recipe body and of a project's recipe.
+//! - `recipe_library` (feature `channel-recipe`): the saved, versioned `recipes.*` library.
+//! - `recipe` (features `engine-commands` and `channel-recipe`): the resumable `recipe.run` pass.
 //! - `cmd` (feature `engine-commands`): `projects.create`, `slot.fill`, `storage.status` and
 //!   `storage.clear` handlers.
 
@@ -36,6 +38,10 @@ pub mod lock;
 pub mod loudness;
 pub mod probe;
 pub mod project;
+#[cfg(all(feature = "engine-commands", feature = "channel-recipe"))]
+pub mod recipe;
+#[cfg(feature = "channel-recipe")]
+pub mod recipe_library;
 pub mod reframe_track;
 pub mod render;
 pub mod source;

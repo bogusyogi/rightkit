@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-video-project"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Video project layer for Right Suite apps: project files, sources and their integrity, revisions on the timeline, render jobs, and portable project bundles."
@@ -19,9 +19,9 @@ default = []
 # project housekeeping handlers, moved from rightkit-engine-host's `project-cmd`. Adds rightkit-engine-host (for
 # `env::Env`), rightkit-transcript, rightkit-app-settings and rightkit-cache.
 engine-commands = ["dep:rightkit-engine-host", "dep:rightkit-transcript", "dep:rightkit-app-settings", "dep:rightkit-cache"]
-# Channel recipe validation (`channel_recipe`): checks a recipe body against the presets a render accepts (cut
-# presets, formats, caption styles, colour and audio ids). Moved from rightkit-pipeline. Adds rightkit-color.
-channel-recipe = ["dep:rightkit-color"]
+# Channel recipes: validation (`channel_recipe`, against the presets a render accepts), the saved library
+# (`recipe_library`) and, with `engine-commands`, the `recipe` run. Adds rightkit-color and rightkit-crypto.
+channel-recipe = ["dep:rightkit-color", "dep:rightkit-crypto"]
 
 [dependencies]
 chrono = { version = "0.4", features = ["serde", "clock"] }
@@ -39,6 +39,7 @@ rightkit-transcript = { version = "0.4.0", path = "../rightkit-transcript", opti
 rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings", optional = true }
 rightkit-cache = { version = "0.2.3", path = "../rightkit-cache", optional = true }
 rightkit-color = { version = "0.1.0", path = "../rightkit-color", optional = true }
+rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto", optional = true }
 
 # rightkit-typeset's citationberg 0.7.0 pins quick-xml 0.38.4 (RUSTSEC-2026-0194, RUSTSEC-2026-0195); a [patch] does not reach
 # dependents, so every workspace that links rightkit-typeset carries the same vendored fix (vendor/citationberg/VENDORED.md).
