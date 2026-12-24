@@ -87,6 +87,17 @@ const LOCAL_TERMINAL = ['succeeded', 'failed', 'cancelled', 'interrupted'];
 const isSettled = (job: SessionJob) =>
   job.source === 'local' ? LOCAL_TERMINAL.includes(job.status) : isTerminalJob(job.status) || isHeldJob(job.status);
 
+/**
+ * What a failed status check does to a cloud job: it records the error and leaves the job active.
+ * The provider job may still run and be charged, so one failed check must not settle it (the poller
+ * keeps asking). The next successful check clears the error (see `pollOne`).
+ */
+export const cloudPollFailurePatch = (error: unknown): Partial<SessionJob> => ({
+  error: errorMessage(error),
+  errorCode: errorCode(error),
+  errorMessage: errorMessage(error)
+});
+
 export function AppStateProvider({ children }: { children: ReactNode }) {
   const [doctor, setDoctor] = useState<DoctorReport | null>(null);
   const [doctorError, setDoctorError] = useState<string | null>(null);
@@ -227,7 +238,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           return;
         }
         if (!isTerminalJob(status.status)) {
-          patch(job.key, { status: status.status, stage: status.progress?.stage ?? null, stageMessage: status.progress?.message ?? null });
+          patch(job.key, {
+            status: status.status,
+            stage: status.progress?.stage ?? null,
+            stageMessage: status.progress?.message ?? null,
+            error: null,
+            errorCode: null,
+            errorMessage: null
+          });
           return;
         }
         if (isSuccessJob(status.status)) {
@@ -244,6 +262,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         }
         void refreshSpend();
       } catch (error) {
+        // A cloud job is paid for at the provider: a failed check (status or result) keeps it active and
+        // polling. Only a local job, which costs nothing, is failed by a check that errors.
+        if (job.source === 'cloud') {
+          patch(job.key, cloudPollFailurePatch(error));
+          return;
+        }
         patch(job.key, { status: 'failed', error: errorMessage(error), errorCode: errorCode(error), errorMessage: errorMessage(error) });
       }
     },
