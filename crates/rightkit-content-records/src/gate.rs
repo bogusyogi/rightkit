@@ -5,9 +5,9 @@ use rightkit_social_publish::calendar_time as time;
 use rightkit_social_publish::protocol::Scope;
 use rightkit_social_publish::util::non_empty;
 
-use crate::Fail;
 use crate::commands::record_or_missing;
 use crate::store::ContentStore;
+use crate::Fail;
 
 /// `Ok` when the calendar entry may be published at `now` (`None` is the current time). An entry no
 /// content occurrence names is `Ok`. Planned and cancelled occurrences of the entry are checked; a
@@ -23,11 +23,14 @@ pub fn may_publish(
     now: Option<&str>,
 ) -> Result<(), Fail> {
     non_empty(calendar_entry_id, "calendar_entry_id")?;
+    let calendar_entry_id = calendar_entry_id.trim();
     let now_secs = time::now_secs(now)?;
     let occurrences = store.occurrences_for_entry(scope, calendar_entry_id)?;
     let replaced = occurrences.iter().any(|o| o.state != "cancelled");
     for occurrence in occurrences {
-        if !speaks_for_entry(&occurrence.state, replaced) {
+        // A cancelled occurrence still answers for its record: a withdrawn or expired record refuses the
+        // entry even when another record was planned on it.
+        if occurrence.state == "published" {
             continue;
         }
         let record = record_or_missing(store, scope, &occurrence.content_id, now_secs)?;
@@ -52,7 +55,7 @@ pub fn may_publish(
                 ),
             ));
         }
-        if occurrence.state == "cancelled" {
+        if refuses_as_cancelled(&occurrence.state, replaced) {
             return Err((
                 "occurrence_cancelled",
                 format!(
@@ -65,20 +68,19 @@ pub fn may_publish(
     Ok(())
 }
 
-/// A published occurrence needs no check; a cancelled one is skipped once another took its place.
-fn speaks_for_entry(state: &str, replaced: bool) -> bool {
-    state != "published" && !(state == "cancelled" && replaced)
+/// A cancelled occurrence refuses the entry only while nothing else took its place.
+fn refuses_as_cancelled(state: &str, replaced: bool) -> bool {
+    state == "cancelled" && !replaced
 }
 
 #[cfg(test)]
 mod tests {
-    use super::speaks_for_entry;
+    use super::refuses_as_cancelled;
 
     #[test]
     fn a_replanned_entry_is_not_blocked_by_its_cancelled_occurrence() {
-        assert!(!speaks_for_entry("cancelled", true));
-        assert!(speaks_for_entry("cancelled", false));
-        assert!(speaks_for_entry("planned", true));
-        assert!(!speaks_for_entry("published", true));
+        assert!(!refuses_as_cancelled("cancelled", true));
+        assert!(refuses_as_cancelled("cancelled", false));
+        assert!(!refuses_as_cancelled("planned", false));
     }
 }

@@ -100,9 +100,9 @@ pub fn content_put(store: &dyn ContentStore, input: Value) -> Result<Value, Fail
         non_empty(&m.hash, "media hash")?;
         one_of(&m.kind, &CONTENT_MEDIA_KINDS, "media kind")?;
     }
-    if req.cooldown_days < 0 {
+    if !(0..=36_500).contains(&req.cooldown_days) {
         return Err(bad(format!(
-            "cooldown_days must be zero or more, got {}",
+            "cooldown_days must be from 0 to 36500, got {}",
             req.cooldown_days
         )));
     }
