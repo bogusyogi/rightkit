@@ -76,9 +76,9 @@ pub mod license_client_setup;
 #[cfg(feature = "license")]
 pub mod license_registration;
 #[cfg(feature = "license")]
-pub mod license_stored_setup;
-#[cfg(feature = "license")]
 pub mod license_runtime;
+#[cfg(feature = "license")]
+pub mod license_stored_setup;
 #[cfg(feature = "models")]
 pub mod models;
 pub mod policy;
