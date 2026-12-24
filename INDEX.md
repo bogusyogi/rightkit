@@ -8,7 +8,7 @@ Version columns: **Source** is the manifest version. **Published** is the latest
 
 Flags: `ok` means source, published and staged agree. `staged, not yet published` is in-flight work. `private` has no registry record by design. `MISMATCH` needs a release decision.
 
-Flagged mismatches: 2.
+Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
@@ -231,7 +231,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-prompt-recipes` | crates.io | 0.3.0 | 0.2.1 | 0.3.0 | staged, not yet published | prompt-recipes | Prompt contracts and validator, recipe composer, image workflow catalogue, character and LoRA lock data and video shot-contract templates over embedded JSON; host-supplied brands; optional studio command adapter over rightkit-media-gen. |
 | `rightkit-pty` | crates.io | 0.1.3 | 0.1.3 | 0.1.3 | ok | managed-pty | Async managed PTY child for Right Suite apps: owned tree, resize, bounded input, EOF, staged cancel, ConPTY and POSIX PTY. |
 | `rightkit-qa` | crates.io | 0.11.0 | 0.10.30 | 0.11.0 | staged, not yet published | desktop-qa | Rust QA harness for Right Suite apps: engine black-box scenarios, hidden native UI driving (the in-app control server is the dev-only `control` feature), Rust-test scenario wrapper, dynamic paid-provider mocks, loudness/WAV/PNG/frame validators, run lock, orphan sweep, hashed evidence. |
-| `rightkit-qa-host` | crates.io | 0.1.2 | 0.1.0 | 0.1.1 | **MISMATCH staged 0.1.1 != source 0.1.2** | qa-dev-entry | Dev-only: the session of an app's private dev entry point. Protects the owner's data, admits one agent session, and moves the original data back. |
+| `rightkit-qa-host` | crates.io | 0.1.2 | 0.1.0 | 0.1.2 | staged, not yet published | qa-dev-entry | Dev-only: the session of an app's private dev entry point. Protects the owner's data, admits one agent session, and moves the original data back. |
 | `rightkit-record` | crates.io | 0.4.2 | 0.4.1 | 0.4.2 | staged, not yet published | screen-recording | Per-window screen capture for any app, chosen by window id and pid: ScreenCaptureKit on macOS, Windows.Graphics.Capture on Windows. Record lifecycle, session bundles, redaction, verification and frame reader. Never sends input; needs Screen Recording permission. |
 | `rightkit-reframe` | crates.io | 0.2.2 | 0.2.1 | 0.2.2 | staged, not yet published | video-reframe | Tracked 9:16 reframe for Right Suite video apps: ONNX face detection (YuNet; CoreML, DirectML or CPU), subject tracking, a smoothed crop path, and approval-gated crop plans. |
 | `rightkit-remote-compute` | crates.io | 0.3.0 | 0.2.2 | 0.3.0 | staged, not yet published | remote-compute | Rented GPU workers: SSH and Vast.ai drivers, register/stage/run/teardown lifecycle, a host-replaceable worker store, and the time-billed spend bracket with duration, budget and idle enforcement |
@@ -338,7 +338,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/qa` | npm | 0.7.1 | 0.7.0 | 0.7.1 | staged, not yet published | rightkit-qa-journeys | qa-evidence | Shared QA evidence, ownership, browser helpers, and release-backdoor guards for Right Suite apps. |
 | `@rightkit/qa-chrome` | npm | 0.2.0 | 0.1.12 | 0.2.0 | staged, not yet published | rightkit-qa-chrome | browser-qa | Zero-dependency Chrome for Testing resolver, launcher and graceful close for Right Suite QA harnesses. |
 | `@rightkit/react-shell` | npm | 0.9.4 | 0.9.2 | 0.9.4 | staged, not yet published |  | app-shell-ui | Brand-neutral React frame for Right Suite desktop apps: optional fused sidebar+titlebar layout with slots, command palette, shortcut registry/help, toasts, modals, context menus, ui kit, theme hooks. |
-| `@rightkit/release` | npm | 0.6.120-rc.38 | 0.6.118 | 0.6.120-rc.37 | **MISMATCH staged 0.6.120-rc.37 != source 0.6.120-rc.38** | right-release, rightkit-gate, rightkit-linux-setup | release-tooling | Portable release CLI/SDK with fail-closed public GitHub Releases and private R2 + RightApps distribution. |
+| `@rightkit/release` | npm | 0.6.120-rc.38 | 0.6.118 | 0.6.120-rc.38 | staged, not yet published | right-release, rightkit-gate, rightkit-linux-setup | release-tooling | Portable release CLI/SDK with fail-closed public GitHub Releases and private R2 + RightApps distribution. |
 | `@rightkit/send-ui` | npm | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | send-ui | Nearby sharing UI for rightkit-send: devices, incoming requests, transfers and per-device trust, over the crate's JSON command surface. |
 | `@rightkit/settings-ui` | npm | 0.9.0 | 0.8.2 | 0.9.0 | staged, not yet published |  | settings-ui | Settings panel frame, search and standard sections (appearance, updates, license, legal, diagnostics, models, API keys, about) persisted through rightkit-app-settings. The panel shell and primitives (/core) need only React. |
 | `@rightkit/social-ui` | npm | 0.2.1 | 0.2.1 | 0.2.1 | ok |  | social-ui | Social media management UI: accounts, drafts, approvals and analytics screens with their data layer. |
