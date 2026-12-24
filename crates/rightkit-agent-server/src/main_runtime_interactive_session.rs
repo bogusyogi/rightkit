@@ -2471,6 +2471,8 @@ mod interactive_session {
         /// (P1-5 sideways movement) without touching the session being left.
         active_session_id: std::sync::Mutex<String>,
         turn_cancellation: std::sync::Mutex<Option<std::sync::Arc<super::RunCancellation>>>,
+        /// The turn of a sub-agent chat, which runs beside the root turn's control.
+        agent_turn: std::sync::Mutex<Option<std::sync::Arc<super::RunCancellation>>>,
         /// #132: tool/model overrides of the custom command whose expanded
         /// prompt the next matching turn submits.
         pending_command_turn: std::sync::Mutex<Option<crate::custom_commands::TurnOverrides>>,
@@ -2663,6 +2665,7 @@ mod interactive_session {
                 stream_endpoint: std::sync::Mutex::new(None),
                 active_session_id: std::sync::Mutex::new(String::new()),
                 turn_cancellation: std::sync::Mutex::new(None),
+                agent_turn: std::sync::Mutex::new(None),
                 live_pending: std::sync::Mutex::new(Vec::new()),
                 viewed_cursors: std::sync::Mutex::new(std::collections::HashMap::new()),
                 timeline_cursors: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -4554,6 +4557,14 @@ mod interactive_session {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .clone();
+            let agent = self
+                .agent_turn
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .take();
+            if let Some(agent) = agent {
+                agent.cancel_and_wait().await?;
+            }
             match control {
                 Some(control) => control.cancel_and_wait().await,
                 None => Ok(()),
@@ -7027,6 +7038,12 @@ mod interactive_session {
             let child_id = agent_id.0.clone();
             let catalog = tokio::runtime::Handle::try_current()
                 .map_err(|error| format!("agent chat needs an active runtime: {error}"))?;
+            let control = super::RunCancellation::new();
+            *self
+                .agent_turn
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()) = Some(control.clone());
+            let notices = std::sync::Arc::clone(&self.host_events);
             Ok(catalog.spawn(async move {
                 let result = async {
                     let host = super::SessionExecutionHost::select().await?;
@@ -7066,7 +7083,21 @@ mod interactive_session {
                         true,
                     );
                     args.permission_mode = Some(rightkit_agent_policy::PermissionMode::Ask);
-                    Ok::<i32, String>(super::run_session(args).await)
+                    let seen = host
+                        .events_after(&child_id, 0)
+                        .await?
+                        .iter()
+                        .map(daemon_event_seq_of)
+                        .max()
+                        .unwrap_or(0);
+                    // This chat has no surface for cards, so what the turn asks is refused at once.
+                    let code = tokio::select! {
+                        code = super::run_session_controlled(args, control.clone()) => code,
+                        never = refuse_unseen_cards(&host, &child_id, seen, &control, &notices) => {
+                            match never {}
+                        }
+                    };
+                    Ok::<i32, String>(code)
                 }
                 .await;
                 match result {
@@ -8015,6 +8046,48 @@ fn hook_error_notice(event: &serde_json::Value) -> String {
             }
         });
         ready
+    }
+
+    /// Deny every approval, decline every question and stop on a plan that a turn raises after
+    /// `seen`, and say so. For a turn whose cards nobody can see: it never ends.
+    async fn refuse_unseen_cards(
+        host: &super::SessionExecutionHost,
+        session_id: &str,
+        mut seen: i64,
+        control: &super::RunCancellation,
+        notices: &std::sync::Mutex<
+            std::collections::VecDeque<rightkit_terminal_ui::transcript::timeline::DaemonEvent>,
+        >,
+    ) -> std::convert::Infallible {
+        use super::hosted_run_session::{apply_unattended_policy, UnattendedInteraction};
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            // A failed read is read again; the card stays unanswered until then.
+            let Ok(events) = host.events_after(session_id, seen).await else {
+                continue;
+            };
+            for event in fresh_agent_events(&events, seen) {
+                seen = seen.max(daemon_event_seq_of(&event));
+                let refused = match apply_unattended_policy(host, session_id, &event, true).await {
+                    UnattendedInteraction::Continue => continue,
+                    UnattendedInteraction::ApprovalDenied => "asked for an approval; it was denied",
+                    UnattendedInteraction::QuestionDeclined => "asked a question; it was declined",
+                    UnattendedInteraction::PlanEndsRun => {
+                        control.requested.cancel();
+                        "proposed a plan; its turn was stopped"
+                    }
+                };
+                if let Ok(mut queue) = notices.lock() {
+                    queue.push_back(
+                        rightkit_terminal_ui::transcript::timeline::DaemonEvent::System {
+                            text: format!(
+                                "The sub-agent {refused}: a sub-agent chat cannot show it."
+                            ),
+                        },
+                    );
+                }
+            }
+        }
     }
 
     /// Interleave live projections with committed facts. A projection carries
