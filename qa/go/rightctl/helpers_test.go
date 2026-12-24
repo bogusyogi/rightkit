@@ -91,6 +91,7 @@ func TestABlockedStepNeverPasses(t *testing.T) {
 	report := &Report{}
 	run := &journey{TB: t}
 	report.Journey(run)
+	report.Hazard = "one draft may be left"
 	report.Step(run, "seen", func() {})
 	report.Step(run, "held | back", func() { Block("no account") })
 	for _, end := range run.atEnd {
@@ -104,13 +105,24 @@ func TestABlockedStepNeverPasses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range []string{": seen | pass |", ": held / back | blocked | no account |", "| blocked | some steps are blocked |"} {
+	for _, row := range []string{": seen | pass |", ": held / back | blocked | no account |", "| blocked | some steps are blocked; one draft may be left |"} {
 		if !strings.Contains(string(written), row) {
 			t.Errorf("no row %q in:\n%s", row, written)
 		}
 	}
 	if state, _ := journeyVerdict(true, "not proved", 0, false); state != "blocked" {
 		t.Error("a failed proof is a failure, not blocked")
+	}
+}
+
+func TestAStepWithTheSwitchOffDoesNotRun(t *testing.T) {
+	t.Setenv("RIGHTCTL_TEST_SWITCH", "")
+	ran := false
+	t.Run("step", func(t *testing.T) {
+		(&Report{Switch: "RIGHTCTL_TEST_SWITCH"}).Step(t, "acts", func() { ran = true })
+	})
+	if ran {
+		t.Error("the step ran with the switch off")
 	}
 }
 
