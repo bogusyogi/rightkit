@@ -446,12 +446,15 @@
       "surface": [
         "./bin/rightkit-gate.mjs",
         "./bin/rightkit-linux-setup.mjs",
+        "./build-stamp.mjs",
         "./cargo-contract.mjs",
         "./cargo-target.mjs",
         "./clear-staged-dir.mjs",
         "./cli/right-release.mjs",
         "./command-resolve.mjs",
         "./config-inspect.mjs",
+        "./cross-targets.mjs",
+        "./development-signing.mjs",
         "./direct-bootstrap.mjs",
         "./disk-policy.mjs",
         "./dmg-build.mjs",
@@ -460,9 +463,11 @@
         "./engine-sandbox.mjs",
         "./forbidden-literals.mjs",
         "./github-release.mjs",
+        "./install-facts.mjs",
         "./installer-art.mjs",
         "./legal-contract.mjs",
         "./linux-guest.mjs",
+        "./linux-installer.mjs",
         "./linux-setup.mjs",
         "./macos-file-evidence.mjs",
         "./macos-notarization.mjs",
@@ -851,7 +856,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-approvals/README.md": "15deb712f0d8e43aa43fa2f5ccb7bfd398a64b362ce89e35506e66fdf58330b1",
         "ci/consumers/npm/agent-ui-approvals/consumer.mjs": "b25074ae6c49fc357d7b73808c5e25077871825fabd2f5b56c16f49896b3b3a5",
-        "ci/consumers/npm/agent-ui-approvals/entries.mjs": "f94ff2294fcbb0da324efb842efa827b39f256d9f8d306d50da7a42981ec5b0d",
+        "ci/consumers/npm/agent-ui-approvals/entries.mjs": "9b555aa75c3f157a990208c1ed152754be863c4d6eddd3f97df3203a266a9547",
         "ci/consumers/npm/agent-ui-approvals/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-approvals/package.json": "23c438a3e5aa44b5de88a81daf6170d217a399201d397dd8f0977eb4e2131dcb",
         "ci/consumers/npm/agent-ui-approvals/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -877,6 +882,7 @@
         "./components/bots/botsTriggers",
         "./components/bots/useBotsPane",
         "./components/browser/useBrowserPane",
+        "./components/codeLines",
         "./components/delivery/useDeliveryPanel",
         "./components/environments/useEnvironmentsPanel",
         "./components/goals/parser",
@@ -909,16 +915,19 @@
         "./components/useSessionListRows",
         "./components/useSidebarSessions",
         "./components/useSkillsPicker",
+        "./components/useTranscriptRows",
         "./components/useVirtualRows",
         "./hooks/app/surfaces/sessionActions",
         "./hooks/app/surfaces/types",
         "./hooks/app/useAppAdminActions",
         "./hooks/app/useAppEffects",
+        "./hooks/app/useAppSessionEvents",
         "./hooks/app/useAppSurfaces",
         "./hooks/app/useCliAccountProfiles",
         "./hooks/app/useDockSurfaces",
         "./hooks/app/useFrameState",
         "./hooks/app/useSessionDialogs",
+        "./hooks/app/useSessionViewState",
         "./hooks/app/useSettingsSurfaceLoaders",
         "./hooks/app/useShellAccounts",
         "./hooks/app/useShellPanels",
@@ -996,7 +1005,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-components/README.md": "1bde10ae98a511ee26bda91f39b0c772d9e4cb0b63d7864b677e65dd3673f3c0",
         "ci/consumers/npm/agent-ui-components/consumer.mjs": "c6bd63327acffd627bece40ece86561bb3f07797c44986b76091e306ff67366c",
-        "ci/consumers/npm/agent-ui-components/entries.mjs": "b5445dbf406a2066a7d88526edf0ce56261798d23f401d6330e438ca20325282",
+        "ci/consumers/npm/agent-ui-components/entries.mjs": "c233c6f84d4ce2003053f58efbe56f3d78aaf90600fb72725f88299dcd634449",
         "ci/consumers/npm/agent-ui-components/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-components/package.json": "9893e7d88b994ca7466219f6c17446050ee061324be567f943b953895ad6a8e1",
         "ci/consumers/npm/agent-ui-components/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -1020,17 +1029,20 @@
         "./extensions/ExtensionRegistryProvider",
         "./extensions/ExtensionSlot",
         "./extensions/extensionRegistry",
+        "./hooks/palette/usePaletteController",
         "./hooks/palette/usePaletteRecents",
         "./hooks/runtime/useSchedulesRuntime",
         "./hooks/runtime/useWebhookTriggersRuntime",
         "./hooks/useConfirmationDialog",
         "./hooks/useCopyState",
+        "./hooks/useCrashRecovery",
         "./hooks/useGoalManagement",
         "./hooks/useLicenseState",
         "./hooks/useLspSettings",
         "./hooks/useNewSessionForm",
         "./hooks/usePendingConfirm",
         "./hooks/usePendingSwitch",
+        "./hooks/usePluginPanels",
         "./hooks/useSetupPending",
         "./hooks/useSubAgents",
         "./hooks/useWaitingSessionIds",
@@ -1221,7 +1233,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-core/README.md": "afeb51b668d844fadebf8969b24988b6a78887ced86045d996280b14e58d0665",
         "ci/consumers/npm/agent-ui-core/consumer.mjs": "a846f88bb80ce740a39a787a39be8a9fc372a29244015089ae53d26bc87e59c7",
-        "ci/consumers/npm/agent-ui-core/entries.mjs": "0cba0baca716c76afa49f900c6dd846d86aed7f1f2457150061b442c15ab2c63",
+        "ci/consumers/npm/agent-ui-core/entries.mjs": "201a45ede796c853c2b3e54be280861780b5ae83c7adcabf8f1d5a292b2c42ea",
         "ci/consumers/npm/agent-ui-core/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-core/package.json": "5f2fb0e4aa7f0208d2f3eefcacf6bcd076991698e73a8c17b63462f03599b129",
         "ci/consumers/npm/agent-ui-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -1319,7 +1331,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-hooks/README.md": "aa9f2a57f96de24cb82889a5d7b2caa5ac3a20f41cc5d4e88fc8621c0cd3d8b6",
         "ci/consumers/npm/agent-ui-hooks/consumer.mjs": "6c4e10486c901ac090f16a7254606f1abe510a744317a6ec7901b217d035a0f8",
-        "ci/consumers/npm/agent-ui-hooks/entries.mjs": "1a37b7d9a2958236cb5259bc64adb5f40fa494b7c6bcb22642a608e594eca865",
+        "ci/consumers/npm/agent-ui-hooks/entries.mjs": "366631ea5e8dd80a01434c1ff73fc8098c5bc2ceaf2cba8a4f262b48a8a33f37",
         "ci/consumers/npm/agent-ui-hooks/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-hooks/package.json": "c74727c4124471866e438867e1744dc36498c7bf6301e0742ea0243073bc68b1",
         "ci/consumers/npm/agent-ui-hooks/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -1350,6 +1362,7 @@
         "./components/settings/tabs/RepairTab",
         "./components/settings/tabs/RootModelPicker",
         "./components/settings/tabs/childProviderPolicy",
+        "./components/settings/tabs/draftEdits",
         "./components/settings/tabs/execution/capabilities",
         "./components/settings/tabs/execution/drafts",
         "./components/settings/tabs/execution/executionBackendSummary",
@@ -1417,7 +1430,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-settings/README.md": "26aa80301a672100c3fa9ba405aafc075ef29900b7202f8099e87c5aa0a2a9c4",
         "ci/consumers/npm/agent-ui-settings/consumer.mjs": "17acb8c44538e8e92a0bcf8c29c53cfc2156158d8658dd27b6ed5e05c7fe7f81",
-        "ci/consumers/npm/agent-ui-settings/entries.mjs": "3fdf2c796f6e20b983329f0c541f145d185a8c8aa13eecbceefea0405b14421a",
+        "ci/consumers/npm/agent-ui-settings/entries.mjs": "dde1e2cf7f61a6370f7c57e3b2e7c6bfb5108ae8036bcf473b6693135605b182",
         "ci/consumers/npm/agent-ui-settings/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-settings/package.json": "c26baf0f730427f151795d3a6585a13e0e78516657ed9fed505a1ff68291fa24",
         "ci/consumers/npm/agent-ui-settings/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -1435,6 +1448,7 @@
         "./components/diffParse",
         "./components/diffUtils",
         "./components/inputBarHelpers",
+        "./components/transcriptRules",
         "./components/useComposer",
         "./components/useTranscriptWindow",
         "./contexts/DaemonContext",
@@ -1455,7 +1469,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-web/README.md": "e7ccef104d806482bf6b7c7e066db05e161b8401fa04a4fdc395cc5bd089385a",
         "ci/consumers/npm/agent-ui-web/consumer.mjs": "ce251100aeff8a653666b71783cc9cf6d8c698a5e4a8f01d1b54e10dc5641847",
-        "ci/consumers/npm/agent-ui-web/entries.mjs": "2c2e5a40a3aab8af277a9567bd67478ebb8f9d0b730b860fcad010529a27258d",
+        "ci/consumers/npm/agent-ui-web/entries.mjs": "3e23b7c73c213ec1bd0a462c419131c7cb3e8521d92d8cfb710b178a37a16979",
         "ci/consumers/npm/agent-ui-web/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-web/package.json": "71b56ead0cf5a039306132c03e3af3337ba7d35b1516a7a7a34ccec8738660bd",
         "ci/consumers/npm/agent-ui-web/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -1563,7 +1577,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-workbench/README.md": "3fc96db2e1a394f29039d0e1bdc80b54b5d0402b87f8ba4ee8b9f4b75158eec0",
         "ci/consumers/npm/agent-ui-workbench/consumer.mjs": "334fca0c7df65b6335e2bb0ac404b3e58aafe743997abbc6715f8da6f376eb20",
-        "ci/consumers/npm/agent-ui-workbench/entries.mjs": "cdf040de5ff3d2c43443925756f870a90ddbc686126b02ed924b3d58a15a7612",
+        "ci/consumers/npm/agent-ui-workbench/entries.mjs": "61375cd196701c2cc97e0d9b8a8370e8b9efd4cbe53fea2207e54d37aec2182b",
         "ci/consumers/npm/agent-ui-workbench/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-workbench/package.json": "3d1e6105da87b2aa44dfa04c2917ce3b42f8980913f684ae173dacd0a6ffb91b",
         "ci/consumers/npm/agent-ui-workbench/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -1578,6 +1592,7 @@
       "surface": [
         ".",
         "./eslint",
+        "./native-catalog",
         "./rust/*",
         "./settings-manifest",
         "./tsconfig/base.json",
@@ -1689,6 +1704,7 @@
       "scenarios": 1,
       "surface": [
         ".",
+        "./legal",
         "./package.json",
         "./styles.css"
       ],
@@ -1741,7 +1757,7 @@
       },
       "files": {
         "ci/consumers/npm/document-workspace/README.md": "1ca17b72812e15852e24d0d4514c5f5b12b7c503b933bfd8572a8b11d149a559",
-        "ci/consumers/npm/document-workspace/consumer.mjs": "1d7c4cfd8f4f93ff2872291a3e32adaf246e92b36d309f44b43f32d41de909ac",
+        "ci/consumers/npm/document-workspace/consumer.mjs": "8a92d47743625555912896e4ddc8b315e4864e428f8ad9f7c0e8515d97e45277",
         "ci/consumers/npm/document-workspace/package.json": "78da55edb27007e19f3dc1bd4b67749a5d6c4ac47ed6c8ffe03295ca24d35835",
         "ci/consumers/npm/document-workspace/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -2242,8 +2258,8 @@
         "declaredOnly": []
       },
       "files": {
-        "ci/consumers/npm/terminal-ui/README.md": "4ef817c49a481fe0dfe2be0e7d30184f48a2fded5769b9a277f5a0123a47e2dd",
-        "ci/consumers/npm/terminal-ui/consumer.mjs": "5e382fa570457dcbce79398abb6eca2162b5a7b98b2832909e8a5e9d8f30af84",
+        "ci/consumers/npm/terminal-ui/README.md": "b747bbcfb89f8f9b7fe788ea25eec233ec8d6159e995e39c978c010053c9945c",
+        "ci/consumers/npm/terminal-ui/consumer.mjs": "31b0c4c7f987ce061e88804ce1ca97c31550c7793c883e34ed8feb74aa3120c1",
         "ci/consumers/npm/terminal-ui/package.json": "8266a16126e563e751ac29eb30e9f787fa8b54bfaada0219d5f2a032ede15191",
         "ci/consumers/npm/terminal-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -4743,9 +4759,9 @@
       "pkId": "PK194",
       "id": "ci/consumers/rightkit-contrast/src/main.rs",
       "files": {
-        "Cargo.toml": "3a907d125e21f6dfe8606831f4953cfb36133d7cec6547967c0c23368dcf89e6",
-        "README.md": "80fb8b56eafcc2a69e789ba9ac6c2419f82127c01c1c060047d40660aaa5b4b4",
-        "src/main.rs": "c174a7c43eb7c251dabc504ce5193d917f4af47f12fa44b248e8052efc354343"
+        "Cargo.toml": "c0fb3c07812d33ebc9d8f2d79b094457d4b9a438de76a07344728963330a6aa3",
+        "README.md": "efb3afce9215abba6e5cab92ac73c83cecc0ad5dfc02794f2024b9802351e4f7",
+        "src/main.rs": "b406bb5d52eb80a19b15cdf7a3b02fc85eb406f5584254bf409c6a0bb5272bd6"
       }
     },
     "rightkit-control": {
@@ -5130,7 +5146,7 @@
       "pkId": "PK279",
       "id": "ci/consumers/rightkit-vault-provider/src/main.rs",
       "files": {
-        "Cargo.toml": "3fadc8dc2b67643e9b880fcfd7cf2f20af0d40fcda756359d06040710488db5f",
+        "Cargo.toml": "7a2f2600638d188038dc64d5207ceea7920f93c1b8f00fe8e15d0ecc5dcaee32",
         "README.md": "ac7ee24632a46c1e4bab1e90c8972554f5c77a121063bfc060bcc5e15c0e3787",
         "src/main.rs": "2d83af4445870202a4ccb8e81e1572f4b35708c0db4214dffcb0dadefb7ffc62"
       }
