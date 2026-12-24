@@ -380,7 +380,10 @@ pub(crate) fn handle(
             // The shell cancels by request id when its wait ends. The job is the app's own, so
             // it goes ahead of queued peer jobs.
             let pending = PendingFileTranscription::register(request_id);
-            match handle.transcribe_file_own_options(path, pending.cancel_flag(), verbatim) {
+            let cancel = pending.cancel_flag();
+            let result = reload_before_file(runtime, &handle, &cancel)
+                .and_then(|()| handle.transcribe_file_own_options(path, cancel, verbatim));
+            match result {
                 Ok(transcript) => EngineFrame::base(
                     EngineSchemaName::FileTranscriptionResult,
                     request_id,
@@ -658,6 +661,29 @@ pub(crate) fn handle(
         ),
         Request::Shutdown => EngineFrame::health(request_id, &trace_id),
     }
+}
+
+/// A model or language chosen during a dictation is not loaded yet, and the next recording start
+/// would load it, failing a running file job. Waits out a dictation, then loads it.
+fn reload_before_file(
+    runtime: &Mutex<EngineRuntime>,
+    handle: &crate::worker::WorkerHandle,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let reply = loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err(crate::worker::FILE_CANCELLED.to_string());
+        }
+        {
+            let runtime = runtime.lock();
+            if runtime.is_idle() {
+                // Queued under the lock, so it is ahead of any later recording start.
+                break handle.request_reload_model()?;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    crate::worker::WorkerHandle::wait_reload_model(&reply).map(|_| ())
 }
 
 pub(crate) fn ensure_worker_event_pump(
@@ -1005,6 +1031,65 @@ mod accepted_tests {
         let hello = hello_envelope();
         assert_eq!(hello["contract_version"], CONTRACT_VERSION);
         assert_eq!(hello["instance"], engine_instance());
+    }
+}
+
+#[cfg(test)]
+mod file_reload_tests {
+    use super::*;
+    use crate::runtime::EngineState;
+    use crate::worker::{WorkerCmd, WorkerHandle};
+    use std::time::Duration;
+
+    #[test]
+    fn a_file_waits_out_the_dictation_and_loads_the_chosen_model_first() {
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let (_event_tx, event_rx) = std::sync::mpsc::channel();
+        let mut engine = EngineRuntime::new(std::path::PathBuf::from("."));
+        engine.worker = Some(WorkerHandle {
+            cmd_tx: Some(cmd_tx),
+            event_rx: Arc::new(Mutex::new(event_rx)),
+            cancel_epoch: Arc::default(),
+            wait_signal: Arc::default(),
+            file_jobs: Arc::default(),
+        });
+        engine.state = EngineState::Recording {
+            session_id: "s".into(),
+        };
+        let runtime = Arc::new(Mutex::new(engine));
+        let job = {
+            let runtime = Arc::clone(&runtime);
+            std::thread::spawn(move || {
+                handle(
+                    &runtime,
+                    &Arc::new(Mutex::new(io::stdout())),
+                    &Arc::new(AtomicBool::new(false)),
+                    "transcribe_file:test-reload",
+                    Request::TranscribeFile {
+                        path: std::path::PathBuf::from("a.wav"),
+                        verbatim: false,
+                    },
+                )
+            })
+        };
+        // Nothing reaches the worker while the dictation is on.
+        assert!(cmd_rx.recv_timeout(Duration::from_millis(300)).is_err());
+        runtime.lock().state = EngineState::Idle;
+        let Ok(WorkerCmd::ReloadModel {
+            reply: Some(reload),
+        }) = cmd_rx.recv_timeout(Duration::from_secs(2))
+        else {
+            panic!("the model is loaded before the file is submitted");
+        };
+        assert!(cmd_rx.recv_timeout(Duration::from_millis(300)).is_err());
+        reload.send(Ok(true)).unwrap();
+        let Ok(WorkerCmd::TranscribeFileJob { reply, .. }) =
+            cmd_rx.recv_timeout(Duration::from_secs(2))
+        else {
+            panic!("the file follows the load");
+        };
+        reply.send(Err("done".into())).unwrap();
+        job.join().unwrap();
     }
 }
 

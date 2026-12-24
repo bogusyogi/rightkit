@@ -335,6 +335,10 @@ thread_local! {
     static KEYS_ELIGIBLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Held by the tests that write or read the process-wide polish policy.
+#[cfg(unix)]
+static L3_POLICY_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The provider is process-wide and set once, so every test that needs one installs this one.
 #[cfg(unix)]
 fn install_test_config() {
@@ -354,6 +358,9 @@ fn a_change_applied_without_a_restart_records_the_policy_and_fails_closed() {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
+    let _policy = L3_POLICY_TESTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     install_test_config();
     let consent = || super::l3_policy_value()["cloud_consent"] == true;
     let policy = RestartPolicy::new(
@@ -458,6 +465,118 @@ fn a_failed_key_delivery_retires_its_generation_and_the_next_start_redelivers() 
     assert!(supervisor.generation() > failed_generation);
     assert_eq!(spawns.load(Ordering::SeqCst), 2);
     supervisor.shutdown();
+}
+
+/// A running engine whose key hand-off failed during a recording. It never answers a file request,
+/// and creates `seen` when one reaches it.
+#[cfg(unix)]
+fn engine_with_a_failed_hand_off(
+    seen: &std::path::Path,
+) -> (
+    super::EngineSupervisor,
+    std::sync::mpsc::Receiver<super::SupervisorEvent>,
+) {
+    use rightkit_job_queue::{OwnedCommand, RestartMode, RestartPolicy};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    install_test_config();
+    let _ = std::fs::remove_file(seen);
+    let policy = RestartPolicy::new(
+        RestartMode::OnDemand,
+        3,
+        Duration::from_secs(60),
+        Duration::from_millis(1),
+        Duration::from_millis(5),
+    )
+    .unwrap();
+    let marker = seen.to_path_buf();
+    let (supervisor, events) = super::EngineSupervisor::with_parts(
+        policy,
+        Arc::new(Mutex::new(None)),
+        false,
+        move || {
+            let mut command = OwnedCommand::new("/bin/sh");
+            command.env_allowlist(["PATH"]);
+            command.command_mut().arg("-c").arg(
+                r#"printf '%s\n' '{"type":"hello","engine":"t","version":"t/1","contract_version":1,"instance":"i"}'; while IFS= read -r line; do case "$line" in *shutdown*) exit 0;; *file_transcription_request*) : > "$0";; esac; done"#,
+            ).arg(&marker);
+            Ok(command)
+        },
+    );
+    KEYS_ELIGIBLE.set(true);
+    assert!(supervisor.start_without_keys().is_ok());
+    let claim = supervisor.claim_provider_keys_for_start();
+    assert!(supervisor.deliver_claimed_provider_keys(claim).is_err());
+    (supervisor, events)
+}
+
+#[cfg(unix)]
+fn file_request() -> EngineFrame {
+    sidecar_frame(
+        EngineSchemaName::FileTranscriptionRequest,
+        "transcribe_file:1",
+        None,
+        Some(EnginePayload::FileTranscriptionRequest {
+            path: "a.wav".into(),
+            verbatim: false,
+        }),
+    )
+}
+
+#[cfg(unix)]
+fn wait_for_marker(seen: &std::path::Path) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !seen.exists() {
+        assert!(std::time::Instant::now() < deadline, "no file request");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dictation_leaves_the_engine_to_a_running_file_and_retires_it_afterwards() {
+    let seen = std::env::temp_dir().join(format!("rk-file-kept-{}", std::process::id()));
+    let (supervisor, _events) = engine_with_a_failed_hand_off(&seen);
+    let failed = supervisor.generation();
+    let frame = file_request();
+
+    std::thread::scope(|scope| {
+        let file = scope.spawn(|| supervisor.call(&frame, std::time::Duration::from_secs(3)));
+        wait_for_marker(&seen);
+        assert!(supervisor.start_without_keys().is_ok());
+        assert_eq!(supervisor.generation(), failed, "the file keeps its engine");
+        assert!(file.join().unwrap().is_err(), "the stub never answers");
+    });
+
+    assert!(supervisor.start_without_keys().is_ok());
+    assert!(supervisor.generation() > failed, "the retirement was kept");
+    supervisor.shutdown();
+    let _ = std::fs::remove_file(&seen);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_removed_key_the_engine_did_not_take_retires_it_even_under_a_file() {
+    let _policy = L3_POLICY_TESTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let seen = std::env::temp_dir().join(format!("rk-file-stale-{}", std::process::id()));
+    let (supervisor, _events) = engine_with_a_failed_hand_off(&seen);
+    let failed = supervisor.generation();
+    let frame = file_request();
+
+    std::thread::scope(|scope| {
+        let file = scope.spawn(|| supervisor.call(&frame, std::time::Duration::from_secs(30)));
+        wait_for_marker(&seen);
+        KEYS_ELIGIBLE.set(false);
+        assert!(supervisor.apply_l3_policy_now().is_err());
+        assert!(supervisor.start_without_keys().is_ok());
+        assert!(supervisor.generation() > failed, "privacy before the file");
+        assert!(file.join().unwrap().is_err());
+    });
+    supervisor.shutdown();
+    let _ = std::fs::remove_file(&seen);
 }
 
 #[test]

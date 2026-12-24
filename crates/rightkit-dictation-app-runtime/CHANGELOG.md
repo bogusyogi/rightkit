@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- Fix: after a failed provider-key hand-off, the next dictation restarted the engine and killed a running file transcription. The restart now waits for a dictation that starts once the file is done, unless the engine refused a later key change, when it restarts at once. Not compiled.
 - Additive. Fix: a change to AI polish or a key could reach the engine only with a restart, so it waited while the engine was in use. `EngineSupervisor::apply_l3_policy_now` records the new policy and replaces the engine's keys without one. Not compiled.
 - Additive. `maintenance::start_background_maintenance`: the launch-time model-store cleanup, skipped in an owner session. Moved from HeardRight. Not compiled.
 - Breaking: `EngineEvent` gains a variant, so an exhaustive match adds an arm. `EngineEvent::VadStatus` carries the engine's voice activity state.
