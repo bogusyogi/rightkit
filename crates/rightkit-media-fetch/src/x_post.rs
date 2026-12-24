@@ -199,7 +199,7 @@ fn meta_content(doc: &Html, selector: &str) -> Option<String> {
 /// `full_text` on the page as a last resort (the focal tweet serializes first
 /// in TweetDetail streams).
 fn embedded_full_text(html: &str, status_id: &str) -> Option<String> {
-    const WINDOW: isize = 4096;
+    const WINDOW: usize = 4096;
     let needles = [
         format!("rest_id:\"{status_id}\""),
         format!("\"rest_id\":\"{status_id}\""),
@@ -220,8 +220,14 @@ fn embedded_full_text(html: &str, status_id: &str) -> Option<String> {
     }
     let mut candidates: Vec<(usize, String)> = Vec::new();
     for pos in &rest_id_positions {
-        let start = pos.saturating_sub(WINDOW as usize);
-        let end = (*pos + WINDOW as usize).min(html.len());
+        let mut start = pos.saturating_sub(WINDOW);
+        while !html.is_char_boundary(start) {
+            start -= 1;
+        }
+        let mut end = (*pos + WINDOW).min(html.len());
+        while !html.is_char_boundary(end) {
+            end += 1;
+        }
         for (off, value) in full_text_strings(&html[start..end]) {
             candidates.push((start + off, value));
         }
@@ -264,15 +270,19 @@ fn full_text_strings(hay: &str) -> Vec<(usize, String)> {
                         b't' => value.push('\t'),
                         b'r' => value.push('\r'),
                         b'u' if i + 4 < bytes.len() => {
-                            let hex = &hay[i + 1..i + 5];
-                            if let Ok(code) = u32::from_str_radix(hex, 16) {
-                                if let Some(c) = char::from_u32(code) {
-                                    value.push(c);
+                            // None when the four bytes end inside a character: not an escape.
+                            if let Some(hex) = hay.get(i + 1..i + 5) {
+                                if let Ok(code) = u32::from_str_radix(hex, 16) {
+                                    if let Some(c) = char::from_u32(code) {
+                                        value.push(c);
+                                    }
                                 }
+                                i += 4;
                             }
-                            i += 4;
                         }
-                        other => value.push(other as char),
+                        other if other.is_ascii() => value.push(other as char),
+                        // A longer character: the next turn copies it whole.
+                        _ => continue,
                     }
                     i += 1;
                 }
@@ -330,6 +340,26 @@ pub const X_POST_TEXT_JS: &str = r#"
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_of_long_characters_is_read_without_a_panic() {
+        // 4096 bytes before the id, and after it, end inside a character.
+        let page = format!(
+            "<html><body>{}rest_id:\"42\",full_text:\"the post\"{}",
+            "あ".repeat(1400),
+            "あ".repeat(1400)
+        );
+        let id = page.find("rest_id").unwrap();
+        assert!(!page.is_char_boundary(id - 4096) && !page.is_char_boundary(id + 4096));
+        assert_eq!(embedded_full_text(&page, "42").as_deref(), Some("the post"));
+    }
+
+    #[test]
+    fn a_backslash_before_a_long_character_keeps_the_text() {
+        let texts = full_text_strings(r#"full_text:"a\あb" full_text:"\u12あ" full_text:"\u0041""#);
+        let texts: Vec<_> = texts.into_iter().map(|(_, text)| text).collect();
+        assert_eq!(texts, ["aあb", "12あ", "A"]);
+    }
 
     #[test]
     fn x_images_keep_post_media_only_at_original_size() {
