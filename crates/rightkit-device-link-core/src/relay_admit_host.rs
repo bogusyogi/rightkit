@@ -108,17 +108,25 @@ impl AdmitFile<'_> {
         Ok(op)
     }
 
-    /// Prune the registrations and rewrite the admit list at `path` if it changed.
+    /// Prune the registrations and rewrite the admit list at `path` if it changed. When the paired
+    /// devices cannot be read, both files stay as they are.
     pub fn publish(&self, link: &DeviceLink, path: &Path, now: u64) -> Published {
         let _io = lock(self.io);
-        let registry = link.registry().ok();
-        let devices = registry.as_ref().map_or(&[][..], |r| &r.devices[..]);
+        let devices = match link.registry() {
+            Ok(registry) => registry.devices,
+            Err(error) => {
+                return Published {
+                    state_error: None,
+                    list: Err(io::Error::other(error)),
+                };
+            }
+        };
         let mut state = admit_state_load(self.root, self.state_file);
         let mut state_error = None;
-        if prune_admitted(&mut state, devices, now) {
+        if prune_admitted(&mut state, &devices, now) {
             state_error = admit_state_save(self.root, self.state_file, &state).err();
         }
-        let entries = admit_entries(link.identity().public_key_hex(), devices, &state, now);
+        let entries = admit_entries(link.identity().public_key_hex(), &devices, &state, now);
         let text = render_admit_file(&entries);
         let list = if std::fs::read_to_string(path).is_ok_and(|current| current == text) {
             Ok(None)
