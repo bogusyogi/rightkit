@@ -96,7 +96,8 @@ pub struct AskQueue {
     settled: BTreeSet<String>,
     busy: BTreeSet<String>,
     announced: BTreeSet<String>,
-    shown: Option<String>,
+    /// The ask on the card and how many the card says wait behind it.
+    shown: Option<(String, usize)>,
 }
 
 pub enum PresentAsk {
@@ -121,7 +122,7 @@ impl AskQueue {
     }
 
     pub fn shown(&self) -> Option<&str> {
-        self.shown.as_deref()
+        self.shown.as_ref().map(|(id, _)| id.as_str())
     }
 
     /// Takes the engine's waiting list and returns the asks not announced before.
@@ -163,10 +164,11 @@ impl AskQueue {
             };
         };
         let more = open.count();
-        if self.shown.as_deref() == Some(first.id.as_str()) {
+        let showing = Some((first.id.clone(), more));
+        if self.shown == showing {
             return PresentAsk::Keep;
         }
-        self.shown = Some(first.id.clone());
+        self.shown = showing;
         PresentAsk::Show { ask: first, more }
     }
 
@@ -263,6 +265,28 @@ mod tests {
         ));
         queue.finish("a", true);
         assert!(queue.take_live(vec![ask("a"), ask("b")]).is_empty());
+    }
+
+    #[test]
+    fn the_card_is_shown_again_when_the_waiting_count_changes() {
+        let mut queue = AskQueue::new();
+        queue.take_live(vec![ask("a")]);
+        assert!(matches!(
+            queue.present(false),
+            PresentAsk::Show { more: 0, .. }
+        ));
+        queue.take_live(vec![ask("a"), ask("b")]);
+        assert!(matches!(
+            queue.present(false),
+            PresentAsk::Show { more: 1, .. }
+        ));
+        assert!(matches!(queue.present(false), PresentAsk::Keep));
+        queue.take_live(vec![ask("a")]);
+        assert!(matches!(
+            queue.present(false),
+            PresentAsk::Show { more: 0, .. }
+        ));
+        assert_eq!(queue.shown(), Some("a"));
     }
 
     #[test]

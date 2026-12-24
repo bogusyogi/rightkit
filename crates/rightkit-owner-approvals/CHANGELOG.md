@@ -2,6 +2,7 @@
 
 ## 0.1.6
 
+- Fix (audit rightkit-033-2): `AskQueue::present` answers `Show` again when the number of asks waiting behind the shown one changes; it answered `Keep`, so the card kept a stale count. Not compiled or run.
 - Additive, written, not compiled: `phone_held` (signed phone approvals over a host trait) and the answer words in `phone_challenge`.
 - New module `key_file_write` (Unix): the root-owned phone key file change through `sudo`, with the read-back and restore, taken over from the app. Not compiled.
 - New module `pending_queue`, moved from a host: `CardQueue` and `AskQueue` (which waiting request the approval card shows), `UnlockWays`. New module `unlock`: the deny, signed and PIN approval, settings repair and PIN reset calls, confirmed by the engine's reply. Not compiled or run.
