@@ -50,6 +50,7 @@ pub mod routes;
 #[cfg(feature = "tool-broker")]
 pub mod run_gate;
 mod schema;
+pub mod suite;
 pub mod tool_result;
 mod work_store;
 

@@ -17,6 +17,26 @@ pub enum WeeklyRing {
     Outside,
 }
 
+impl WeeklyRing {
+    /// The word a settings file stores.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WeeklyRing::Off => "off",
+            WeeklyRing::Inside => "inside",
+            WeeklyRing::Outside => "outside",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "off" => Some(WeeklyRing::Off),
+            "inside" => Some(WeeklyRing::Inside),
+            "outside" => Some(WeeklyRing::Outside),
+            _ => None,
+        }
+    }
+}
+
 /// Services the embedding application provides.
 pub trait Host: Send + Sync + 'static {
     /// Whether the named user switch is on.

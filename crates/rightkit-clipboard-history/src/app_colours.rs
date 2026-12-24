@@ -15,6 +15,21 @@ pub struct AppColours {
 }
 
 impl AppColours {
+    /// The colour of the app `id` from its program's icon, `fallback` for an icon with no
+    /// colour and for an app that cannot be found.
+    #[cfg(windows)]
+    pub fn source_colour(&mut self, root: Option<&Path>, id: &str, fallback: u32) -> u32 {
+        self.colour(root, id, || {
+            let path = crate::capture::app_path(id)?;
+            Some(
+                rightkit_win_ui::fileicon::of(&path)
+                    .and_then(|icon| browse::dominant_colour(&icon.pixels))
+                    .unwrap_or(fallback),
+            )
+        })
+        .unwrap_or(fallback)
+    }
+
     /// The colour of the app `id`. `root` is the history folder; `read` gives the colour of an
     /// app not seen before, or `None` when the app cannot be found, which keeps nothing.
     pub fn colour(

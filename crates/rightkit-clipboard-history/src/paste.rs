@@ -82,6 +82,18 @@ pub enum Choice {
     CopyOnly,
 }
 
+impl Choice {
+    /// What picking an entry does when nothing else was asked: a paste, as plain text when the
+    /// person made that the default.
+    pub fn default_paste(plain_default: bool) -> Self {
+        if plain_default {
+            Choice::Plain
+        } else {
+            Choice::Paste
+        }
+    }
+}
+
 /// Puts the item on the clipboard and, unless it is a copy only, pastes it into `previous`
 /// (the window that was in front when the strip opened, as a handle value; 0 when none).
 /// `previous` also gets the foreground back for a copy only.

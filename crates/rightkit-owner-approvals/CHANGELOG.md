@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.6
+- Additive, written, not compiled: `phone_held::route`, the method router over the held, schedule and rule calls.
+- Additive, moved from an app (bogusyogi/prana#774): `OwnerProof::asks_this_computer`, `owner_proof::pin_asks_this_computer` and `HelloOwnerKey::pin_recovery_params`. Not compiled.
 - `HelloOwnerKey` no longer replaces the enrolled key when its status or the local public key cannot be read; it returns the error. Written, not compiled.
 
 - New modules `worker`, `owner_queue`, `browser_queue`, `phone_queue`, `pairing_queue` and `inbox_queue`, moved from a host: the threads that poll the waiting lists, choose the card and carry the owner's answer. `CallFailure` carries the failure text and tells "never reached" from "unknown"; `Engine::poll`; `PinStep`, `Why::text`, `pending::dollars`, `Payment::card_text`; `CardQueue::dismiss_shown` returns the ids it took down. Not compiled or run.

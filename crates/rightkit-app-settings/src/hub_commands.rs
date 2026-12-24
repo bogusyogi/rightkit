@@ -383,7 +383,7 @@ pub struct CommandLimits {
     pub max_item_bytes: usize,
 }
 
-fn within_bounds(value: &Value, depth: usize, limits: &CommandLimits) -> bool {
+pub(crate) fn within_bounds(value: &Value, depth: usize, limits: &CommandLimits) -> bool {
     depth <= limits.max_depth
         && match value {
             Value::Array(items) => {

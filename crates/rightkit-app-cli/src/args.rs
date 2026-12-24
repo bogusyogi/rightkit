@@ -316,6 +316,19 @@ impl From<&str> for CliFailure {
     }
 }
 
+/// [`BadArgument`] worded for a terminal: `command` names what was run and `help` the help command
+/// each sentence points at.
+pub fn bad_argument(bad: BadArgument, command: &str, help: &str) -> CliFailure {
+    match bad {
+        BadArgument::NoValue(flag) => format!("{flag} requires a value ({help})"),
+        BadArgument::NotNumber { name, .. } => format!("{name} takes a whole number ({help})"),
+        BadArgument::Unknown(extra) => {
+            format!("unexpected argument for {command}: {extra} ({help})")
+        }
+    }
+    .into()
+}
+
 /// Removes `--json` and says whether it was there. For a command named in `literal_commands`,
 /// everything after the first `--` is left as typed.
 pub fn take_machine_flag(arguments: &mut Vec<String>, literal_commands: &[&str]) -> bool {

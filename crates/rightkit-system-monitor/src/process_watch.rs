@@ -189,3 +189,31 @@ fn tick<H: WatchHost>(
         Err(_) => {}
     }
 }
+
+/// The names of the host's settings that hold the budgets.
+pub struct BudgetKeys<'a> {
+    pub cpu_percent: &'a str,
+    pub minutes: &'a str,
+    pub footprint_mb: &'a str,
+    /// Read for the footprint budget when `footprint_mb` is not set.
+    pub memory_cap_mb: &'a str,
+    pub threads: &'a str,
+    pub write_mb_per_hour: &'a str,
+}
+
+impl Budgets {
+    /// The budgets the settings say, each with its default. `number` answers the named setting
+    /// or the value passed with it.
+    pub fn from_settings(keys: &BudgetKeys<'_>, number: impl Fn(&str, f64) -> f64) -> Self {
+        Self {
+            cpu_percent: number(keys.cpu_percent, 10.0),
+            minutes: number(keys.minutes, 10.0).clamp(1.0, 60.0) as u64,
+            footprint_mb: number(
+                keys.footprint_mb,
+                number(keys.memory_cap_mb, crate::memory_guard::DEFAULT_CAP_MB),
+            ),
+            threads: number(keys.threads, 200.0),
+            write_mb_per_hour: number(keys.write_mb_per_hour, 500.0),
+        }
+    }
+}

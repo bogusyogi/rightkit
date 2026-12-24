@@ -4,6 +4,10 @@
 - Added `templates/nsis-preserve-documents.nsh`: installer hooks for an app with open documents, for the shipped in-place upgrade template. A running app is asked to save its recovery data through `--prepare-setup` instead of being killed, the program file is backed up and restored on abort or failure, and the app is relaunched after an abort or an update. It reads the program name from `RK_MAIN_EXE`, never from the path the template passes, and the installer build fails when the two disagree. The app passes its words. Moved from an app. An installer build with it: not run.
 - Added `release-truth.mjs`: `releaseVersionProblems` (one version in package.json, release config, Tauri config and Cargo manifests) and `releaseChannelProblems` (installer and updater key prefixes, `.sig` pairing, installer names, DMG and Windows signing inclusion). Moved from an app. Not run.
 
+
+## Unreleased
+
+- Additive, moved from an app (bogusyogi/prana#774): `linux-guest.mjs` writes a Linux archive's guest `install.sh` and `uninstall.sh` from `templates/linux-guest` with the app's names and sentences. Not run.
 ## 0.6.120-rc.37
 - Fixed: the manifest a `runtime-manifest` sidecar writes for a bundle with FFmpeg now carries `ffmpeg`, `license`, `provenance` and `components` from the staged catalog rows; it listed only files and the ONNX identity. Not run.
 - Added `templates/nsis-kill-tree.nsh`: opt-in `installerHooks` file that ends the app's process tree before install. Moved from a host; an app that does not name it installs as before. Not compiled with makensis or run.

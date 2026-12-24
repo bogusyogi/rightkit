@@ -10207,6 +10207,7 @@ name = "rightkit-agent-alerts"
 version = "0.1.0"
 dependencies = [
  "rightkit-daemon",
+ "rightkit-env",
  "rightkit-file-watch",
  "rightkit-fs",
  "rightkit-time",
@@ -12793,8 +12794,10 @@ dependencies = [
  "rightkit-crash",
  "rightkit-daemon",
  "rightkit-db",
+ "rightkit-disk-cleanup",
  "rightkit-fs",
  "rightkit-sidecar",
+ "rightkit-system-monitor",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -14258,6 +14261,7 @@ dependencies = [
  "rightkit-crypto",
  "rightkit-db",
  "rightkit-fs",
+ "rightkit-owner-approvals",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",

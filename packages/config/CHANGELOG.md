@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- `settings-manifest`: `ownerKeys: "remote-gateway"` checks a manifest against the remote tools' owner-only list, shipped as a generated file, so a host need not keep its own copy. Additive. Not run.
+- `@rightkit/config/settings-manifest`: `hubSwift` writes the manifest as a Swift `SettingsSpec` (defaults, choices, number ranges) for a settings screen; `hubSwiftFile` is exported.
+
 ## 0.1.2
 - `@rightkit/config/vite`: `themeBootAsset({ source, urlPath? })` serves a pre-paint theme script in dev and emits it as a build asset (default `/theme-boot.js`); the app passes its own script, so this package holds no theme. `dropBuildFolder({ folder })` deletes a folder from the build output after the bundle is written (a QA-only folder, so a release carries none). Both are exported from the package root too. Moved from an app's `vite.config.ts`; no new dependency (the `Plugin` type comes from the existing optional `vite` peer).
 

@@ -110,6 +110,19 @@ pub struct Reply {
     pub provider: Option<String>,
 }
 
+/// The engine call that keeps a question and its snipped picture as a chat post, for when the
+/// question could not be answered here.
+pub fn snip_post(question: &str, image: &std::path::Path) -> (&'static str, serde_json::Value) {
+    (
+        "thread.post",
+        serde_json::json!({
+            "text": question,
+            "origin": "snip",
+            "attachments": [{"kind": "image", "path": image.to_string_lossy()}],
+        }),
+    )
+}
+
 /// Asks the resident engine's `launcher.ask` one question and returns the answer, or why there
 /// is none. The engine answers with the person's own Claude Code, tools off; it needs only the
 /// `launcherAskTarget` setting (the launcher asks only while it is "inLauncher"), not `agentRequests`.

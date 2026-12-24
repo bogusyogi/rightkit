@@ -52,7 +52,7 @@ export { useRemovalFlow, focusRemoveButton } from "./removal.js";
 export type { RemovalFlow, UseRemovalFlowOptions } from "./removal.js";
 export { useKeyValueList } from "./key-value-list.js";
 export type { KeyValueList, UseKeyValueListOptions } from "./key-value-list.js";
-export { useVocabulary } from "./vocabulary.js";
+export { useVocabulary, VOCABULARY_LIMITS } from "./vocabulary.js";
 export type { HeardSuggestion, Vocabulary, VocabularyPort, VocabularySuggestionLike, VocabularyTerm, UseVocabularyOptions } from "./vocabulary.js";
 export { useProviderKeys, useProviderKeyError } from "./provider-keys.js";
 export type { ProviderKeyCheck, ProviderKeysMessages, ProviderKeysPort, UseProviderKeysOptions } from "./provider-keys.js";

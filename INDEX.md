@@ -8,11 +8,11 @@ Version columns: **Source** is the manifest version. **Published** is the latest
 
 Flags: `ok` means source, published and staged agree. `staged, not yet published` is in-flight work. `private` has no registry record by design. `MISMATCH` needs a release decision.
 
-Flagged mismatches: 0.
+Flagged mismatches: 1.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (292)
+## Rust crates (293)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -210,6 +210,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-models` | crates.io | 0.7.10 | 0.7.9 | 0.7.10 | staged, not yet published | model-installation | Shared local-model manifest and installer for Right Suite apps: one on-disk store (the suite layout), revisions and quantizations as manifests, resumable verified downloads, archive extraction, atomic activation, and hardware fit. |
 | `rightkit-motion` | crates.io | 0.4.2 | 0.4.1 | 0.4.2 | staged, not yet published | motion-beat-sync, motion-inspect-sheets, motion-takes | Product-neutral motion helpers for Right Suite video: bracketed-script beat sync, storyboard inspect sheets, and a frame-source render and encode driver (H.264/MPEG-4, ProRes 4444 and VP9 alpha, PNG stills) |
 | `rightkit-mpv` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | mpv-playback | mpv as a supervised helper process over a private JSON IPC channel with a typed command set, and the Windows child window it renders into. |
+| `rightkit-notch-settings` | crates.io | 0.1.0 | none recorded |  | **MISMATCH public package has no release record** |  | The settings of a Windows notch app: the file's schema, limits, rules and live copy. |
 | `rightkit-notch-ui` | crates.io | 0.2.7 | 0.2.5 | 0.2.7 | staged, not yet published | notch-ui | Notch drawing core: edge-aware geometry, spring motion, hover card model and a software renderer for ring gauges and cards. |
 | `rightkit-notifications` | crates.io | 0.1.4 | 0.1.2 | 0.1.4 | staged, not yet published | notifications | Neutral native notifications owner usable without Tauri: Client, Notification builder with actions and replace keys, Handle update and close, permission state, capabilities, and dock and taskbar badges (macOS UserNotifications, Windows WinRT toasts, Linux freedesktop). |
 | `rightkit-now-playing` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | now-playing | Now-playing and media-keys owner: publishes playback state and receives media-key and transport commands (SMTC on Windows, Now Playing on macOS, MPRIS on Linux) for native playback. |

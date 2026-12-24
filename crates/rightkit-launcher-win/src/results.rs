@@ -66,6 +66,17 @@ pub enum AskTarget {
     ChatGpt,
 }
 
+impl AskTarget {
+    /// The target of the stored ask setting (`inLauncher`, `chatgpt`); anything else is off.
+    pub fn of_setting(value: &str) -> Self {
+        match value {
+            "inLauncher" => AskTarget::Panel,
+            "chatgpt" => AskTarget::ChatGpt,
+            _ => AskTarget::Off,
+        }
+    }
+}
+
 /// The most rows of each kind, and the clipboard characters a placeholder takes.
 #[derive(Clone, Copy)]
 pub struct Limits {

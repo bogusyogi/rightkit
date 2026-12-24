@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- New for a host that ships its own program: `host_cli` (the command tree with operator-only commands refused; the host passes the help text that names it) and `dispatch::run_host`. Not compiled.
 - Requires `rightkit-child-process` 0.5.20: an older version has no `run_git_read` and the build failed against it. Not compiled.
 - Security: the commit check could start a program the repository's git config names. Its git reads now start none. Not compiled.
 - `memory review list`, `due`, `decide` and `prepare` run the store's `review-*` commands. Before, every one failed with `unsupported command`.

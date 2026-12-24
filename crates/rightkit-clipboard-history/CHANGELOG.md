@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.3
+- Additive, moved from a host, not compiled: `strip::Surface`, `model::Item::any_missing`, `paste::Choice::default_paste` and (Windows) `app_colours::AppColours::source_colour`.
 - Additive, moved from a host: `control::Browse::footer` and `empty` with `Footer`, `Empty` and `Message`. Not compiled or run.
 - Additive, moved from a host. `browse::ring_items` and `browse::first_line`: the entries of a quick-paste ring and their one-line hint. Not compiled or run.
 - Additive, moved from a host. `card_cache` (Windows): `CardCache` (thumbnails and file paths of the cards shown) and `preview_content`. Not compiled or run.

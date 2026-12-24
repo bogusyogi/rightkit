@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use rightkit_daemon::single_instance::Claim;
 use rightkit_daemon::{
     pid_alive, Client, ClientConfig, ClientPool, ConnectError, HostExpectation, RetryPolicy,
     ServiceError, ENGINE_SHUTTING_DOWN, ENGINE_STARTING, ERROR_CONNECTION_CLOSED,
@@ -703,6 +704,49 @@ impl<T> LocalChild<T> {
     }
 }
 
+impl<T> LocalChild<T> {
+    /// [`LocalChild::start`] only in the process that owns the instance claim.
+    pub fn start_if_owner(&self, claim: Claim, start: impl FnOnce() -> Option<T>) {
+        if claim == Claim::Owned {
+            self.start(start);
+        }
+    }
+}
+
+/// What restarting a child came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChildRestart {
+    /// This process held it and restarted it.
+    Local,
+    /// The engine took the request.
+    Engine,
+    /// Neither: the engine call failed.
+    Failed,
+}
+
+impl<H: ResidentHost> ResidentAttach<H> {
+    /// Restarts the child this process holds, else asks the engine to with `method`.
+    pub fn restart_child<T>(
+        &'static self,
+        child: &LocalChild<T>,
+        restart: impl FnOnce(&T),
+        method: &str,
+    ) -> ChildRestart {
+        if child.with_held(restart) {
+            return ChildRestart::Local;
+        }
+        match self.call(method, serde_json::json!({})) {
+            Ok(_) => ChildRestart::Engine,
+            Err(_) => ChildRestart::Failed,
+        }
+    }
+}
+
+/// Whether this process may run the local fallback: no other process holds the instance claim.
+pub fn may_fall_back(claim: Claim) -> bool {
+    claim != Claim::Taken
+}
+
 /// An engine topic as a webview event name: what Tauri refuses in a name becomes `:`.
 pub fn webview_event(topic: &str) -> String {
     topic
@@ -753,6 +797,22 @@ pub fn exit_when_hidden<R: Runtime>(
         before_exit(wait_until_hidden(&app, every, after));
         app.exit(0);
     });
+}
+
+/// [`exit_when_hidden`] for a window process that stands in for the engine: it stays while the
+/// application `held` it resident for another reason, and unless it owns the instance claim.
+pub fn exit_when_hidden_if_owner<R: Runtime>(
+    app: AppHandle<R>,
+    held: bool,
+    claim: impl FnOnce() -> Claim,
+    every: Duration,
+    after: Duration,
+    before_exit: impl FnOnce(Duration) + Send + 'static,
+) {
+    if held || claim() != Claim::Owned {
+        return;
+    }
+    exit_when_hidden(app, every, after, before_exit);
 }
 
 #[cfg(test)]

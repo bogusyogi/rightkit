@@ -12,9 +12,10 @@ include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "
 
 [dependencies]
 serde_json = "1"
+rightkit-env = { version = "0.1.0", path = "../rightkit-env" }
 rightkit-daemon = { version = "0.9.11", path = "../rightkit-daemon", default-features = false }
 rightkit-file-watch = { version = "0.4.6", path = "../rightkit-file-watch", default-features = false }
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"] }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "app-dirs"] }
 rightkit-time = { version = "0.1.6", path = "../rightkit-time" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 

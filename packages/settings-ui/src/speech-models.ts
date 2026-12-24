@@ -516,3 +516,26 @@ export function useSpeechModelReady(
   }, [enabled, usesAlt, attempt]);
   return { model, retry: () => setAttempt((n) => n + 1) };
 }
+
+/** The one local model a first-run step offers: its status, and the download that ends with `afterLocalInstall`. */
+export function useLocalModelStep<S extends LocalModelStatusLike>(
+  client: Pick<ModelLanesClient<S>, "localStatus" | "downloadLocal" | "afterLocalInstall">,
+  host: {
+    /** `useHostAction`'s `run` and `setError`, so the step shows one error. */
+    run: (work: () => Promise<S>, done: (status: S) => void) => Promise<void>;
+    setError: (error: string | null) => void;
+    fail: (reason: unknown) => void;
+  },
+) {
+  const { run, setError, fail } = host;
+  const [status, setStatus] = useState<S | null>(null);
+  const load = useCallback(() => { client.localStatus().then(setStatus, fail); }, [client, fail]);
+  const download = () => {
+    setError(null);
+    void run(() => client.downloadLocal(), (next) => {
+      setStatus(next);
+      void client.afterLocalInstall().catch(fail);
+    });
+  };
+  return { status, ready: status !== null && localModelReady(status), load, download };
+}

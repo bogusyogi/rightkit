@@ -125,6 +125,22 @@ impl Machine {
     pub fn disk_fraction(&self) -> Option<f32> {
         self.system_drive().map(Drive::used_fraction)
     }
+
+    /// The share used of the first external disk.
+    pub fn external_fraction(&self) -> Option<f32> {
+        self.drives
+            .iter()
+            .find(|d| d.external)
+            .map(Drive::used_fraction)
+    }
+
+    /// The share used of the first further internal disk.
+    pub fn second_internal_fraction(&self) -> Option<f32> {
+        self.drives
+            .iter()
+            .find(|d| !d.system && !d.external)
+            .map(Drive::used_fraction)
+    }
 }
 
 pub struct Sampler {

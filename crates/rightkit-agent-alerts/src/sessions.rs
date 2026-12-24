@@ -34,7 +34,22 @@ pub trait SessionHost {
     /// Where each Claude Code profile keeps its running-session records.
     fn claude_session_dirs(&self) -> Vec<PathBuf>;
     /// Where Codex keeps its rollout files.
-    fn codex_sessions_dir(&self) -> Option<PathBuf>;
+    fn codex_sessions_dir(&self) -> Option<PathBuf> {
+        codex_sessions_dir()
+    }
+}
+
+/// Codex's rollout folder of the Windows user.
+pub fn codex_sessions_dir() -> Option<PathBuf> {
+    rightkit_env::var_os("USERPROFILE")
+        .map(|home| PathBuf::from(home).join(".codex").join("sessions"))
+}
+
+/// The running-session folders of every Claude Code profile. `profiles_folder` is the folder the
+/// host keeps its extra profiles in.
+pub fn claude_session_dirs(profiles_folder: &str) -> Vec<PathBuf> {
+    let home = rightkit_fs::profile_home::profile_aware_home(profiles_folder);
+    rightkit_fs::profile_home::claude_sessions_dirs(&home, profiles_folder)
 }
 
 /// One of the newest sessions of a provider.

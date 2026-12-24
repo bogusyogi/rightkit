@@ -4,6 +4,7 @@ use crate::cli::{
     self, AdaptCommand, Command, ContextCommand, MemoryCommand, PushCommand, ReceiptsCommand,
     TranscriptCommand,
 };
+use crate::host_cli::{self, HostHelp};
 use crate::modes::{self, DispatchOutcome};
 use crate::{EXIT_INTERNAL_ERROR, EXIT_NOT_AVAILABLE, EXIT_OK, EXIT_USER_ERROR};
 use std::ffi::OsString;
@@ -20,7 +21,35 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    run_line(
+        args.into_iter().map(Into::into).collect(),
+        |args| cli::parse(args).map(|parsed| parsed.command),
+        memory_verb,
+        execute,
+    )
+}
+
+/// [`run`] for the command line of a host that ships its own program ([`crate::host_cli`]): the
+/// same exit codes and refusals, with operator-only commands refused.
+pub fn run_host<I, T>(args: I, help: &HostHelp) -> i32
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    run_line(
+        args.into_iter().map(Into::into).collect(),
+        |args| host_cli::parse(args, help).map(|parsed| parsed.command),
+        host_memory_verb,
+        execute_host,
+    )
+}
+
+fn run_line<C>(
+    args: Vec<OsString>,
+    parse: impl FnOnce(Vec<OsString>) -> Result<C, clap::Error>,
+    verb: fn(&C) -> Option<&str>,
+    execute: fn(C) -> DispatchOutcome,
+) -> i32 {
     let word = |index: usize| args.get(index).and_then(|arg| arg.to_str());
     let always_ok = if word(1) == Some("hook") {
         Some("hook")
@@ -31,8 +60,8 @@ where
     } else {
         None
     };
-    let parsed = match cli::parse(args) {
-        Ok(parsed) => parsed,
+    let command = match parse(args) {
+        Ok(command) => command,
         Err(error) if always_ok.is_some() => {
             let line = error.to_string();
             eprintln!(
@@ -52,7 +81,7 @@ where
             };
         }
     };
-    if let Some(refusal) = caller_refusal(memory_verb(&parsed.command)) {
+    if let Some(refusal) = caller_refusal(verb(&command)) {
         eprintln!("membrane: {refusal}");
         return if always_ok.is_some() {
             EXIT_OK
@@ -60,7 +89,7 @@ where
             EXIT_USER_ERROR
         };
     }
-    match store_newer_is_not_available(execute(parsed.command)) {
+    match store_newer_is_not_available(execute(command)) {
         DispatchOutcome::Ok => EXIT_OK,
         DispatchOutcome::UserError(error) => {
             eprintln!("membrane: {error}");
@@ -112,6 +141,67 @@ fn memory_verb(command: &Command) -> Option<&str> {
         },
         _ => None,
     }
+}
+
+fn host_memory_verb(command: &host_cli::Command) -> Option<&str> {
+    use host_cli::MemoryCommand as Memory;
+    match command {
+        host_cli::Command::Memory { command } => match command {
+            Memory::Push(_) => Some("push"),
+            Memory::Search(_) => Some("search"),
+            Memory::Delete(_) => Some("delete"),
+            Memory::Purge(_) => Some("purge"),
+            Memory::Review(_) => Some("review"),
+            Memory::Suppress(_) => Some("suppress"),
+            Memory::Resume(_) => Some("resume"),
+            Memory::Durable(rest) => rest.first().map(String::as_str),
+        },
+        _ => None,
+    }
+}
+
+/// The host-only commands run here; every other one is the same command [`execute`] runs.
+fn execute_host(command: host_cli::Command) -> DispatchOutcome {
+    use host_cli::{AdaptCommand as Adapt, Command as Host, MemoryCommand as Memory};
+    execute(match command {
+        Host::Context { command } => Command::Context { command },
+        Host::Memory { command } => Command::Memory {
+            command: match command {
+                Memory::Push(args) => MemoryCommand::Push(args),
+                Memory::Search(args) => MemoryCommand::Search(args),
+                Memory::Delete(args) => MemoryCommand::Delete(args),
+                Memory::Durable(rest) => MemoryCommand::Durable(rest),
+                Memory::Purge(args) => return modes::memory_purge(&args),
+                Memory::Review(rest) => return modes::memory_review(&rest),
+                Memory::Suppress(_) | Memory::Resume(_) => return modes::operator_only(),
+            },
+        },
+        Host::Adapt { command } => Command::Adapt {
+            command: match command {
+                Adapt::Observe(args) => AdaptCommand::Observe(args),
+                Adapt::Recall(args) => AdaptCommand::Recall(args),
+                Adapt::TasteReview(args) => AdaptCommand::TasteReview(args),
+                Adapt::Status(args) => AdaptCommand::Status(args),
+                Adapt::MineSession(args) => AdaptCommand::MineSession(args),
+                Adapt::Apply(_) | Adapt::AdjudicateTaste(_) | Adapt::Import(_) => {
+                    return modes::operator_only();
+                }
+                Adapt::Preferences(rest) => return modes::adapt_preferences(&rest),
+                Adapt::Mine(args) => return modes::adapt_mine(&args),
+            },
+        },
+        Host::History(args) => Command::History(args),
+        Host::Transcript { command } => Command::Transcript { command },
+        Host::Ledger { command } => Command::Ledger { command },
+        Host::Push { command } => Command::Push { command },
+        Host::Blueprint(args) => Command::Blueprint(args),
+        Host::Status(args) => Command::Status(args),
+        Host::Where(args) => Command::Where(args),
+        Host::Hook(args) => Command::Hook(args),
+        Host::Receipts { command } => Command::Receipts { command },
+        Host::Serve => Command::Serve,
+        Host::Init(args) => Command::Init(args),
+    })
 }
 
 /// A store written by a newer release is "not available", not a failure of this command.

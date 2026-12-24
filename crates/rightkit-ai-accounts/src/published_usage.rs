@@ -164,6 +164,80 @@ pub fn push_provider_row(out: &mut String, row: &ProviderRow<'_>, more: impl FnO
     out.push('}');
 }
 
+/// Which of the publisher's sign-in explanations a row carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignInHelp {
+    SignIn,
+    Expired,
+    AccessDenied,
+    /// Nothing to do with the sign-in: the reading speaks for itself.
+    Reading,
+}
+
+pub fn sign_in_help(status: Status) -> SignInHelp {
+    match status {
+        Status::SignIn => SignInHelp::SignIn,
+        Status::Expired => SignInHelp::Expired,
+        Status::AccessDenied => SignInHelp::AccessDenied,
+        _ => SignInHelp::Reading,
+    }
+}
+
+/// Whose sign-in a row's reading came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountSource {
+    ClaudeDesktop,
+    ClaudeCode,
+    Codex,
+}
+
+/// A reading with an account is Claude Desktop's.
+pub fn account_source(id: &str, reading: &Usage) -> AccountSource {
+    match id {
+        "claude" if reading.account.is_some() => AccountSource::ClaudeDesktop,
+        "claude" => AccountSource::ClaudeCode,
+        _ => AccountSource::Codex,
+    }
+}
+
+/// A row's summary line: the address, the plan and `via`, the publisher's words for the source.
+/// Claude Desktop's reading states no plan of the account shown.
+pub fn account_line(
+    source: AccountSource,
+    reading: &Usage,
+    email: Option<&str>,
+    via: String,
+) -> String {
+    let plan = reading
+        .plan
+        .as_deref()
+        .filter(|_| source != AccountSource::ClaudeDesktop);
+    let mut parts: Vec<String> = Vec::new();
+    parts.extend(email.map(str::to_string));
+    parts.extend(plan.map(str::to_string));
+    parts.push(via);
+    parts.join(" \u{b7} ")
+}
+
+/// The members only the Claude row has; `accounts` and `cli_account` are JSON.
+pub fn push_claude_members(
+    out: &mut String,
+    notice: Option<&str>,
+    accounts: &str,
+    cli_account: Option<&str>,
+) {
+    if let Some(notice) = notice {
+        out.push_str(",\"notice\":");
+        push_json_string(out, notice);
+    }
+    out.push_str(",\"claudeAccounts\":");
+    out.push_str(accounts);
+    if let Some(cli) = cli_account {
+        out.push_str(",\"claudeCliAccount\":");
+        out.push_str(cli);
+    }
+}
+
 /// Where a published snapshot came from.
 pub struct Published<'a> {
     /// The snapshot file's name.

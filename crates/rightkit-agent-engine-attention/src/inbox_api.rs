@@ -508,3 +508,30 @@ pub fn wakes<S: InboxStore>(inbox: &Inbox<S>, now: u64, sink: &dyn HostSink) -> 
         Vec::new()
     })
 }
+
+/// The held calls the owner may allow for longer than once; every other one is approved each time.
+pub const WIDE_APPROVAL_SCOPES: [&str; 4] =
+    ["files.patch", "files.fetch", "docs.write", "clipboard.read"];
+
+/// Whether the receipts switch, read by the host, is on: only `1` turns it on.
+pub fn receipts_switch(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
+/// Refuses the `needs.*` methods while agent requests are off.
+///
+/// # Errors
+///
+/// `agent_off` with the host's sentence.
+pub fn needs_gate(on: bool, message: &str) -> Result<(), ApiError> {
+    if on {
+        Ok(())
+    } else {
+        Err(refused("agent_off", message))
+    }
+}
+
+/// Whether `method` only reads the Inbox.
+pub fn reads_only(method: &str) -> bool {
+    matches!(method, LIST | GET)
+}

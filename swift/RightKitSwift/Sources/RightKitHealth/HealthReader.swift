@@ -45,6 +45,21 @@ public struct HealthObservation: Sendable, CustomStringConvertible, CustomDebugS
     public var debugDescription: String { description }
 }
 
+/// When health may be read: the person's switch (a `UserDefaults` flag under the host's key), the host's own
+/// say that its contract for this data is in place, and HealthKit itself.
+public struct HealthGate: Sendable {
+    public let enabledKey: String
+    public let contractLanded: Bool
+
+    public init(enabledKey: String, contractLanded: Bool) {
+        self.enabledKey = enabledKey
+        self.contractLanded = contractLanded
+    }
+
+    public var enabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
+    public var active: Bool { enabled && contractLanded && HealthReader.isHealthDataAvailable }
+}
+
 /// Reads the latest value of a few measures, and nothing at all unless the host's `isActive` says so.
 public struct HealthReader: Sendable {
     private let store = HKHealthStore()

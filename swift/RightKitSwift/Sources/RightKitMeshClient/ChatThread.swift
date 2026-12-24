@@ -128,6 +128,14 @@ public final class ChatThread {
         if let replying, Date.now.timeIntervalSince(replying.since) > 180 { self.replying = nil }
     }
 
+    /// How often an open thread is read again: sooner while a live turn is followed.
+    public static func watchInterval(live: Bool) -> Duration { .seconds(live ? 3 : 8) }
+
+    /// Loads until cancelled, at `watchInterval`. `live` is asked before each wait.
+    public func follow(live: @MainActor () -> Bool) async {
+        await watch(every: { Self.watchInterval(live: live()) })
+    }
+
     /// Loads until cancelled. `interval` is asked before each wait.
     public func watch(every interval: @MainActor () -> Duration) async {
         while !Task.isCancelled {

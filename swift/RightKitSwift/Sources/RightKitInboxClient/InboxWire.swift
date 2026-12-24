@@ -1,4 +1,5 @@
 import Foundation
+import RightKitPresentation
 
 public struct InboxAction: Decodable, Sendable, Identifiable {
     public let id: String
@@ -20,7 +21,13 @@ public struct InboxItem: Decodable, Sendable, Identifiable {
     public let evidenceCount: Int
     public let actions: [InboxAction]
 
-    public var live: Bool { state == "open" || state == "snoozed" }
+    public var standing: InboxStanding { InboxStanding(state) }
+    public var live: Bool { standing.live }
+    /// The actions not yet taken.
+    public var openActions: [InboxAction] { actions.filter { !$0.done } }
+    public var doneActions: [InboxAction] { actions.filter(\.done) }
+    /// Whether an action still open sends or changes something only after the owner signs.
+    public var needsSignedApproval: Bool { openActions.contains { $0.approval == "signed" } }
 }
 
 public struct InboxList: Decodable, Sendable {

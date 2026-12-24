@@ -309,6 +309,64 @@ pub fn circle(cx: f32, cy: f32, radius: f32) -> Vec<(f32, f32)> {
         .collect()
 }
 
+/// What a built-in tool depends on. The host says which of its tools is which.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolNeed {
+    /// A screen capture, taken through the capture keys' thread.
+    Capture,
+    /// The clipboard history.
+    Clipboard,
+    Launcher,
+    /// The launcher's notes.
+    Notes,
+    Nothing,
+}
+
+/// The host's switches that decide which tools are offered and which work.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ToolSwitches {
+    /// The capture keys are on and their thread runs.
+    pub capture: bool,
+    /// Clipboard history is on.
+    pub clipboard_history: bool,
+    /// Some view of the history can open.
+    pub clipboard_view: bool,
+    pub launcher: bool,
+    pub notes: bool,
+}
+
+impl ToolSwitches {
+    /// Whether a tool is offered at all.
+    pub fn listed(&self, need: ToolNeed) -> bool {
+        match need {
+            ToolNeed::Clipboard => self.clipboard_history,
+            ToolNeed::Launcher => self.launcher,
+            ToolNeed::Notes => self.launcher && self.notes,
+            ToolNeed::Capture | ToolNeed::Nothing => true,
+        }
+    }
+
+    /// Whether an offered tool can be used now.
+    pub fn enabled(&self, need: ToolNeed) -> bool {
+        match need {
+            ToolNeed::Capture => self.capture,
+            ToolNeed::Clipboard => self.clipboard_view,
+            ToolNeed::Launcher | ToolNeed::Notes | ToolNeed::Nothing => true,
+        }
+    }
+
+    /// Whether a tool's button on a card can be pressed: only the clipboard's is held back, since
+    /// a capture asked for by a click does not need the capture keys.
+    pub fn pressable(&self, need: ToolNeed) -> bool {
+        need != ToolNeed::Clipboard || self.clipboard_view
+    }
+
+    /// Whether the wheel shows its clipboard ring, when the person wants one.
+    pub fn ring_shown(&self, wanted: bool) -> bool {
+        wanted && self.enabled(ToolNeed::Clipboard)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

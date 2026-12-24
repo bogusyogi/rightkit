@@ -158,7 +158,68 @@ pub struct Transfer {
     pub retryable: bool,
 }
 
+/// What a transfer's wire `state` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Active,
+    Done,
+    /// Held for a computer that is away.
+    Queued,
+    Declined,
+    Failed,
+    /// Waiting for the other side; any other word reads as this.
+    Waiting,
+}
+
+/// How a transfer's card stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Waiting,
+    Active,
+    Done,
+    Problem,
+}
+
+impl Phase {
+    pub fn stage(self) -> Stage {
+        match self {
+            Phase::Active => Stage::Active,
+            Phase::Done => Stage::Done,
+            Phase::Queued | Phase::Waiting => Stage::Waiting,
+            Phase::Declined | Phase::Failed => Stage::Problem,
+        }
+    }
+}
+
 impl Transfer {
+    pub fn phase(&self) -> Phase {
+        match self.state.as_str() {
+            "active" => Phase::Active,
+            "done" => Phase::Done,
+            "queued" => Phase::Queued,
+            "declined" => Phase::Declined,
+            "failed" => Phase::Failed,
+            _ => Phase::Waiting,
+        }
+    }
+
+    /// The share to show: the bytes so far while active, the whole once done, else none.
+    pub fn progress(&self) -> Option<f32> {
+        match self.phase() {
+            Phase::Active => Some(self.fraction()),
+            Phase::Done => Some(1.0),
+            _ => None,
+        }
+    }
+
+    pub fn can_cancel(&self) -> bool {
+        matches!(self.phase(), Phase::Active | Phase::Waiting)
+    }
+
+    pub fn can_retry(&self) -> bool {
+        self.phase() == Phase::Failed && self.retryable
+    }
+
     pub fn is_open(&self) -> bool {
         self.state == "active" || self.state == "waiting"
     }

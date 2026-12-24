@@ -27,6 +27,28 @@ pub enum Contest {
     Override,
 }
 
+#[cfg(windows)]
+impl Contest {
+    /// The stored decision: `standDown`, `ask`; anything else overrides.
+    pub fn of_setting(stored: &str) -> Self {
+        match stored {
+            "standDown" => Contest::StandDown,
+            "ask" => Contest::Ask,
+            _ => Contest::Override,
+        }
+    }
+
+    /// Whether a feature that is switched on is still wanted under the stored decision.
+    pub fn wanted(feature_on: bool, stored: &str) -> bool {
+        feature_on && Self::of_setting(stored) != Contest::StandDown
+    }
+
+    /// The value to store for the person's answer to the question.
+    pub fn answer_setting(keep: bool) -> &'static str {
+        if keep { "override" } else { "standDown" }
+    }
+}
+
 /// A running program from a known list that competes for an input, looked for once per process.
 #[cfg(windows)]
 pub struct Contender {

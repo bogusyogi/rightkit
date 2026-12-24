@@ -116,6 +116,8 @@ export type {
 export { isSetupComplete, readStartupGate, useStartupGate } from "./startupGate.js";
 export type { StartupGatePhase, StartupGateSources, SetupRequirements } from "./startupGate.js";
 export * from "./receipt-acceptance.js";
+export { openSetupUnlessAccepted, rerunSetup, startupStillNeeded, useReopenableSetup } from "./reopen-setup.js";
+export type { RerunSetupOptions, ReopenableSetupOptions } from "./reopen-setup.js";
 export * from "./session-settings.js";
 export * from "./setup-gate.js";
 export { freshSetupProgress, loadSetupProgress, useFeatureSetup, writeSetupSetting, writeSetupSettings } from "./feature-setup.js";

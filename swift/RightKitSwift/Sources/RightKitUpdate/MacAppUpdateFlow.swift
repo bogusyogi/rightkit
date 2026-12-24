@@ -1,6 +1,7 @@
 #if os(macOS)
 import Combine
 import Foundation
+import RightKitHTTP
 
 /// A release as the flow caches it in user defaults.
 public struct MacUpdateRelease: Codable, Equatable, Sendable {
@@ -38,6 +39,34 @@ public struct MacUpdateRelease: Codable, Equatable, Sendable {
 public enum MacUpdateFetch: Sendable {
     case fresh(MacUpdateRelease, etag: String?)
     case unchanged
+}
+
+/// Why an asset was not fetched at all.
+public enum MacUpdateDownloadError: Error, Equatable, Sendable {
+    /// The release states no checksum for it.
+    case noChecksum
+}
+
+extension MacUpdateRelease {
+    /// The update feed a build names: only an HTTPS address counts.
+    public static func feedEndpoint(_ text: String?) -> URL? {
+        guard let text, let url = URL(string: text), url.scheme == "https" else { return nil }
+        return url
+    }
+}
+
+extension MacUpdateRelease.Asset {
+    /// Fetches the asset into `directory`, held to its size and checksum. Throws
+    /// ``MacUpdateDownloadError/noChecksum`` or the client's `HTTPError`.
+    public func download(
+        into directory: URL, using client: HTTPClient, progress: @escaping @Sendable (Double?) -> Void
+    ) async throws -> URL {
+        guard let sha256 else { throw MacUpdateDownloadError.noChecksum }
+        return try await client.download(
+            HTTPRequest(url: url, headers: ["Accept": "application/octet-stream"], timeout: 60),
+            to: directory.appendingPathComponent(name),
+            expectedSize: size, expectedSHA256: sha256, progress: progress).fileURL
+    }
 }
 
 /// The card the flow asks the host to show.

@@ -211,3 +211,7 @@ export function useRecognitionCheck<R extends RecognitionCheckResult = Recogniti
 }
 
 export type RecognitionCheckController = ReturnType<typeof useRecognitionCheck>;
+
+/** Whether a setup step may run the level meter: the check is not holding the microphone or working on what it heard. */
+export const micMeterFree = (check: { starting: boolean; phase: string }): boolean =>
+  !check.starting && check.phase !== "recording" && check.phase !== "processing";

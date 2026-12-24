@@ -296,6 +296,35 @@ pub trait Host: Send + Sync {
     fn off_note(&self, trips: u32, reason: &str) -> String;
 }
 
+/// The names of the host's settings that hold the index limits.
+pub struct LimitKeys<'a> {
+    pub auto_pause: &'a str,
+    pub max_trips: &'a str,
+    pub pause_minutes: &'a str,
+    pub cpu_percent: &'a str,
+    pub footprint_mb: &'a str,
+    pub write_mb_per_hour: &'a str,
+}
+
+impl Limits {
+    /// The limits the settings say, each with its default and floor. `flag` and `number` answer
+    /// the named setting; `number` answers the value passed with it when it is not set.
+    pub fn from_settings(
+        keys: &LimitKeys<'_>,
+        flag: impl Fn(&str) -> bool,
+        number: impl Fn(&str, f64) -> f64,
+    ) -> Self {
+        Self {
+            auto_pause: flag(keys.auto_pause),
+            max_trips: (number(keys.max_trips, 3.0) as u32).max(1),
+            pause_minutes: (number(keys.pause_minutes, 5.0) as u64).max(1),
+            cpu_percent: number(keys.cpu_percent, 100.0),
+            footprint_mb: number(keys.footprint_mb, 512.0),
+            write_mb_per_hour: number(keys.write_mb_per_hour, 2048.0),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

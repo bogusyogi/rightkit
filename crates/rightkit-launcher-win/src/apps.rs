@@ -388,6 +388,11 @@ pub fn program_name(path: &str) -> String {
     named.or_else(|| stem.map(display_name)).unwrap_or_default()
 }
 
+/// The program known to take Alt+Space that has a window open, by name.
+pub fn alt_space_holder() -> Option<&'static str> {
+    running_named("chatgpt").then_some("ChatGPT")
+}
+
 /// Whether a program with a window open has `needle` (lower case) in its name or path.
 pub fn running_named(needle: &str) -> bool {
     running().iter().any(|app| {

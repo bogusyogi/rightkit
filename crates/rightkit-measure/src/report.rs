@@ -31,6 +31,13 @@ pub struct Budget<'a> {
     pub megabytes: u64,
 }
 
+/// The most memory the file index may hold before a report marks it over budget.
+pub const INDEX_BUDGET: Budget<'static> = Budget {
+    field: "fileIndexBudget",
+    gauge: "index.heapMb",
+    megabytes: 512,
+};
+
 pub fn windows(dir: &Path, since: u64, until: u64) -> io::Result<Vec<Window>> {
     let mut held: Vec<Window> = Vec::new();
     let mut floor = u64::MAX;

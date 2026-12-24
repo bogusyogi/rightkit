@@ -23,6 +23,7 @@
 //! }
 //! ```
 
+pub mod access;
 pub mod apps;
 pub mod call;
 pub mod caller;
@@ -36,6 +37,7 @@ pub mod methods;
 pub mod params;
 pub mod registry;
 pub mod sidecar;
+pub mod sync_methods;
 pub mod wire;
 
 pub use registry::{CommandRegistry, CommandSpec, Handler};

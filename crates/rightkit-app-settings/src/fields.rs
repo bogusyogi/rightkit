@@ -453,6 +453,99 @@ pub fn set_known<'a>(
     true
 }
 
+/// The members of `offered` that the list names, kept as a choice even when it names none.
+pub fn set_chosen<'a>(
+    value: &CommandArg,
+    slot: &mut Option<Vec<String>>,
+    offered: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    let mut chosen = Vec::new();
+    let accepted = set_known(value, &mut chosen, offered);
+    if accepted {
+        *slot = Some(chosen);
+    }
+    accepted
+}
+
+/// How a surface shows itself: always, only under the pointer, or not at all.
+pub const VISIBILITY_WORDS: [&str; 3] = ["alwaysShow", "onHover", "hidden"];
+
+pub fn visibility_word(visible: bool, folds: bool) -> &'static str {
+    let [always, on_hover, hidden] = VISIBILITY_WORDS;
+    if !visible {
+        hidden
+    } else if folds {
+        on_hover
+    } else {
+        always
+    }
+}
+
+/// One of [`VISIBILITY_WORDS`]. Hiding keeps whether the surface folded.
+pub fn set_visibility(value: &CommandArg, visible: &mut bool, folds: &mut bool) -> bool {
+    let CommandArg::Text(text) = value else {
+        return false;
+    };
+    let [always, on_hover, hidden] = VISIBILITY_WORDS;
+    match text.as_str() {
+        word if word == always => (*visible, *folds) = (true, false),
+        word if word == on_hover => (*visible, *folds) = (true, true),
+        word if word == hidden => *visible = false,
+        _ => return false,
+    }
+    true
+}
+
+/// A choice for all, which drops every per-key choice.
+pub fn set_for_all<K, T>(
+    value: &CommandArg,
+    parse: impl FnOnce(&str) -> Option<T>,
+    all: &mut T,
+    per_key: &mut BTreeMap<K, T>,
+) -> bool {
+    let accepted = set_parsed(value, all, parse);
+    if accepted {
+        per_key.clear();
+    }
+    accepted
+}
+
+/// Text `valid` accepts, kept as empty when it is the default.
+pub fn set_valid_unless_default(
+    value: &CommandArg,
+    slot: &mut String,
+    valid: impl FnOnce(&str) -> bool,
+    default: &str,
+) -> bool {
+    match value {
+        CommandArg::Text(text) if valid(text) => {
+            *slot = stored_unless(text, default);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// `unset_word` clears the choice; other text is taken when `valid` accepts it.
+pub fn set_unless_word(
+    value: &CommandArg,
+    slot: &mut Option<String>,
+    unset_word: &str,
+    valid: impl FnOnce(&str) -> bool,
+) -> bool {
+    match value {
+        CommandArg::Text(text) if text == unset_word => {
+            *slot = None;
+            true
+        }
+        CommandArg::Text(text) if valid(text) => {
+            *slot = Some(text.clone());
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Any finite number, handed to `store` as it is.
 pub fn set_finite(value: &CommandArg, store: impl FnOnce(f64)) -> bool {
     match value {

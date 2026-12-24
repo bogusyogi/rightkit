@@ -17,6 +17,8 @@ mod error;
 #[allow(unsafe_code)]
 pub mod ffi;
 mod inline;
+#[cfg(feature = "inventory")]
+pub mod inventory_worker;
 #[cfg(feature = "contract")]
 mod job_commands;
 #[cfg(feature = "protocol")]

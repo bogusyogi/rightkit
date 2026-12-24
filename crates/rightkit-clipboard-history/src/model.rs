@@ -144,6 +144,16 @@ impl Item {
         self.meta_value(key).and_then(Value::as_f64)
     }
 
+    /// Whether a file item has lost a file: it was noted on copy (`meta.anyMissing`), or one of
+    /// the first 8 of `paths` is no longer there. Reads the file system.
+    pub fn any_missing(&self, paths: &[String]) -> bool {
+        matches!(self.meta_value("anyMissing"), Some(Value::Bool(true)))
+            || paths
+                .iter()
+                .take(8)
+                .any(|path| !std::path::Path::new(path).exists())
+    }
+
     /// A file item's first names (`meta.names`).
     pub fn meta_names(&self) -> Vec<String> {
         self.meta_value("names")

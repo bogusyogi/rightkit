@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- Additive, moved from a host, not compiled: `cli::{BrowserCli, run, REQUEST_GIVE_UP, LOGIN_GIVE_UP}`, the `browser` command itself.
 - Security: `browser.do` reads what has the focus before a key press and asks for a Space on anything but a text field, naming it (`focus_of`, `PageFocus`). Not compiled. (audit 022-3)
 - **Breaking:** `agent_tools::run` returns `None` for a call that names no browser tool, so a host can pass it on; written, not compiled.
 - `cli`: the browser command line (arguments as requests and the owner waits), from the app; written, not compiled.

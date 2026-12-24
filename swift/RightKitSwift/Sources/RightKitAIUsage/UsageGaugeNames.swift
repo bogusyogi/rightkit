@@ -48,6 +48,18 @@ public struct RightKitUsageWarning: Equatable, Sendable {
         guard hasCurrentReading, isCritical(usedFraction) else { return nil }
         percent = Int((usedFraction * 100).rounded())
     }
+
+    /// The rule of a usage gauge: it warns when its reading is critical or exhausted, by the row's own
+    /// band when it states one, else by the limits.
+    public init?(name: String, isBlocked: Bool, hasCurrentReading: Bool, usedFraction: Double,
+                 bandOverride: UsageBand?, watchLimit: Double, criticalLimit: Double) {
+        self.init(name: name, isBlocked: isBlocked, hasCurrentReading: hasCurrentReading,
+                  usedFraction: usedFraction) { fraction in
+            let band = bandOverride
+                ?? UsageBand.band(for: fraction, watchLimit: watchLimit, criticalLimit: criticalLimit)
+            return band == .critical || band == .exhausted
+        }
+    }
 }
 
 extension Sequence where Element == RightKitUsageWarning {

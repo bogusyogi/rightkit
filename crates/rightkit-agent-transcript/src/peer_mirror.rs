@@ -17,6 +17,17 @@ pub enum PullFailure {
     Unavailable,
 }
 
+impl PullFailure {
+    /// The failure a refused pull answered with `code` means.
+    pub fn from_code(code: &str) -> Self {
+        if matches!(code, "not_granted" | "forbidden") {
+            Self::Refused
+        } else {
+            Self::Unavailable
+        }
+    }
+}
+
 pub trait MirrorHost {
     /// The next chunks after `cursor` from the device: `chunks`, `cursor`, `sessions`, `more`.
     fn pull(&self, device_id: &str, cursor: &Value) -> Result<Value, PullFailure>;
