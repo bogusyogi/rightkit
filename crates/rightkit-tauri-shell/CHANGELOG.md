@@ -16,6 +16,7 @@
 - Fix, not compiled: with `webview_policy_main_only`, frames under a remote page with an opaque origin (`CSP: sandbox`) were taken for local and hardened, `window.open` included.
 
 ## 0.8.23
+- Fix (macOS, iOS): a Dock reopen or an opened file or link no longer hangs a `DestroyOnHide` or `DestroyAndRecreate` app with no main window: the window is brought back after the run event, not inside it. A reveal the show policy forbids no longer builds that window. Not compiled.
 - Fix: a second launch or deep link arriving while the app was still starting crashed the handler and the link was lost. It now waits and is handled once the app's windows exist. Not compiled.
 
 - Additive, moved from an app, written, not compiled: `carry_on::CarryOn`, `first_run::FirstRun`, `windows_notices` (feature `companion`), `host::license_stored_setup`, `LegalReceiptService::from_declaration`, `b64::field`, `companion_tie::{application_of, open_application}`, `single_instance_host::{LaunchRoute, OnceArgument}`, and in `resident_attach` `blocking`, `Reply`, `LocalChild`, `exit_when_hidden` and `ResidentAttach::{begin_unless_claimed, hand_over, remote, route}`. Written, not compiled.
