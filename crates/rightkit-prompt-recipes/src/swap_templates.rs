@@ -137,7 +137,14 @@ fn list(ctx: &Context) -> Value {
     let mut unreadable: Vec<Value> = Vec::new();
     match fs::read_dir(root(ctx)) {
         Ok(rd) => {
-            for entry in rd.flatten() {
+            for entry in rd {
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    Err(e) => {
+                        unreadable.push(json!({"id": "", "code": "template_unreadable", "message": e.to_string()}));
+                        continue;
+                    }
+                };
                 let folder = entry.path();
                 if !folder.is_dir() {
                     continue;
@@ -493,15 +500,15 @@ fn video_request(
     )
 }
 
-/// `templates.swap_preflight`: template + slot media -> a priced, unapproved template draft.
-/// Route: explicit `provider`+`model`, else the template's default model, else the cheapest
-/// candidate by the engine's dry-run estimate.
 /// The dry run's price in USD. A dry run without a numeric `est_usd` gives no price: such a route
 /// is not usable and never wins as the cheapest (it used to be priced at the largest number).
 fn priced_usd(estimate: &Value) -> Option<f64> {
     estimate["est_usd"].as_f64()
 }
 
+/// `templates.swap_preflight`: template + slot media -> a priced, unapproved template draft.
+/// Route: explicit `provider`+`model`, else the template's default model, else the cheapest
+/// candidate by the engine's dry-run estimate.
 fn swap_preflight(ctx: &Context, input: &Value) -> RecipeResult<Value> {
     let id = text(input, "template_id")
         .or_else(|| text(input, "id"))

@@ -23,11 +23,15 @@ pub const COMMANDS: &[&str] = &[
 
 /// The catalogue entry for `code` (case-insensitive), if the host registered one.
 fn find(code: &str) -> Option<Value> {
-    let wanted = code.trim().to_ascii_uppercase();
+    let wanted = code.trim();
     brand_catalog()["brands"]
         .as_array()?
         .iter()
-        .find(|b| b["code"] == wanted.as_str())
+        .find(|b| {
+            b["code"]
+                .as_str()
+                .is_some_and(|c| c.eq_ignore_ascii_case(wanted))
+        })
         .cloned()
 }
 
