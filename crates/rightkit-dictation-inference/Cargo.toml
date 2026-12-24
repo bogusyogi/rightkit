@@ -43,7 +43,7 @@ rightkit-fs = { version = "0.5.0", default-features = false, features = ["digest
 rightkit-asr = { version = "0.6.0", default-features = false, path = "../rightkit-asr", features = ["onnx-tdt", "directml"] }
 ndarray = { version = "0.17" }
 rightkit-onnx = { version = "0.3.0", default-features = false, features = ["session", "ndarray", "directml"], path = "../rightkit-onnx" }
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_Memory", "Win32_System_Threading"] }
+windows-sys = { workspace = true }
 windows = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]

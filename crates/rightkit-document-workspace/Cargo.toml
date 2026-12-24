@@ -63,7 +63,7 @@ base64 = "0.23"
 getrandom = "0.4"
 rightkit-http = { version = "0.4.2", path = "../rightkit-http", default-features = false, features = ["async"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
-tokio = { version = "1", default-features = false, features = ["sync"], optional = true }
+tokio = { workspace = true, optional = true }
 url = { version = "2", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -74,4 +74,4 @@ windows = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1", default-features = false, features = ["rt", "macros"] }
+tokio = { workspace = true }

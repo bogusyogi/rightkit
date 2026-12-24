@@ -11411,7 +11411,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-code-audit-provider-sdk"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -11786,7 +11786,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon-remote"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -14183,7 +14183,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sidecar"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "libc 0.2.191",
  "serde",

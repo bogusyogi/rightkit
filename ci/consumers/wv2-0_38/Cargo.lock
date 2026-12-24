@@ -3128,7 +3128,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sidecar"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "libc",
  "serde",

@@ -37,7 +37,7 @@ rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
 rightkit-job-queue = { version = "0.6.0", features = ["store"], path = "../rightkit-job-queue" }
 rightkit-app-settings = { version = "0.4.0", default-features = false, features = ["sql"], path = "../rightkit-app-settings" }
 serde = { version = "1", features = ["derive"] }
-tokio = { version = "1.54.1", default-features = false, features = ["rt"] }
+tokio = { workspace = true }
 serde_json = { version = "1" }
 sqlite-vec = { version = "0.1" }
 zerocopy = { version = "0.8" }

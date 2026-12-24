@@ -18,7 +18,7 @@ rightkit-engine-host = { version = "0.2.0", path = "../rightkit-engine-host" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 regex = { version = "1.13.1" }
-tokio = { version = "1.53.3", features = ["full"] }
+tokio = { workspace = true }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls", "stream", "query", "form"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pem"] }
 base64 = { version = "0.23" }

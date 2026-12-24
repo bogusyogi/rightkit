@@ -21,7 +21,7 @@ path = "src/lib.rs"
 
 [dependencies]
 rightkit-child-process = { version = "0.5.9", path = "../rightkit-child-process", features = ["tokio"] }
-tokio = { version = "1", default-features = false, features = ["io-util", "net", "rt", "time"] }
+tokio = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

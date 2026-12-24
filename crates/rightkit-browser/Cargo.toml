@@ -18,7 +18,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["rt", "sync", "time", "net", "io-util", "macros"] }
+tokio = { workspace = true }
 url = "2"
 # The loopback relay between chromiumoxide and Chrome's DevTools pipe (every platform).
 async-tungstenite = { version = "0.35", default-features = false, features = ["tokio-runtime"] }
@@ -67,7 +67,7 @@ host-env = []
 
 [dev-dependencies]
 # `#[tokio::test(flavor = "multi_thread")]` in the e2e tests; production code needs no multi-thread runtime.
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio = { workspace = true }
 
 [package.metadata.rightkit]
 continuous = "held-resource"

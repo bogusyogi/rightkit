@@ -41,7 +41,7 @@ rightkit-daemon = { version = "0.9.11", path = "../rightkit-daemon", optional = 
 rightkit-logs = { version = "0.4.8", path = "../rightkit-logs", default-features = false, optional = true }
 async-trait = "0.1"
 tokio-util = "0.7"
-tokio = { version = "1", features = ["rt", "time", "macros"] }
+tokio = { workspace = true }
 rightkit-memory-core = { version = "0.2.0", path = "../rightkit-memory-core" }
 
 [target.'cfg(unix)'.dependencies]

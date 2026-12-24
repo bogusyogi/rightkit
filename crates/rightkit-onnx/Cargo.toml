@@ -90,7 +90,7 @@ ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, fea
 
 [target.'cfg(target_os = "windows")'.dependencies]
 ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = ["std", "api-24", "load-dynamic", "directml"] }
-windows-sys = { version = "0.61.2", features = ["Win32_System_SystemInformation"] }
+windows-sys = { workspace = true }
 
 [[bin]]
 name = "rightkit-onnx-provision"

@@ -94,7 +94,7 @@ serde_yaml = { version = "0.9" }
 toml = { version = "1.1" }
 thiserror = { version = "2" }
 jsonschema = { version = "0.60", default-features = false }
-tokio = { version = "1", features = ["full"] }
+tokio = { workspace = true }
 axum = { version = "0.8" }
 tokio-stream = { version = "0.1" }
 tower = { version = "0.5", features = ["util"] }
@@ -115,7 +115,7 @@ base64 = { version = "0.23" }
 
 [dev-dependencies]
 # A paused clock for the waits that end after minutes.
-tokio = { version = "1", features = ["test-util"] }
+tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2" }
@@ -124,4 +124,4 @@ libc = { version = "0.2" }
 mach2 = { version = "0.6" }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+windows-sys = { workspace = true }

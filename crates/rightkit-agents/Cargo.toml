@@ -39,7 +39,7 @@ rightkit-sidecar = {version = "0.3.0", path = "../rightkit-sidecar", optional = 
 rightkit-job-queue = { version = "0.6.2", path = "../rightkit-job-queue", default-features = false, features = ["supervisor"], optional = true }
 rightkit-time = {version = "0.1.1", path = "../rightkit-time", optional = true}
 thiserror = {version = "2", optional = true}
-tokio = {version = "1", features = ["rt", "macros", "process", "io-util", "sync", "time", "net"], optional = true}
+tokio = { workspace = true, optional = true }
 
 [package.metadata.rightkit]
 continuous = "held-resource"

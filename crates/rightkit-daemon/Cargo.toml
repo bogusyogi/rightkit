@@ -30,7 +30,7 @@ getrandom = "0.4"
 mdns-sd = { version = "0.13", optional = true }
 # `app-client`.
 rightkit-http = { version = "0.4.2", path = "../rightkit-http", default-features = false, features = ["async"], optional = true }
-tokio = { version = "1", features = ["rt", "time"], optional = true }
+tokio = { workspace = true, optional = true }
 futures-util = { version = "0.3", default-features = false, optional = true }
 url = { version = "2", optional = true }
 sysinfo = { version = "0.40", optional = true }
@@ -45,7 +45,7 @@ core-foundation = { version = "0.10" }
 [target.'cfg(windows)'.dependencies]
 # Elevated-caller check and console release.
 rightkit-sys = { version = "0.1.0", path = "../rightkit-sys", features = ["windows-api"] }
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows-sys = { workspace = true }
 # Windows named pipes with a current-user-only DACL. cfg(windows) only: this
 # backend compiles on the Windows host (see API.md for the exact command).
 windows = { workspace = true }

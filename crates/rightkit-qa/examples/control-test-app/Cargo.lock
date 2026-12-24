@@ -3150,7 +3150,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sidecar"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "libc",
  "serde",
@@ -3162,7 +3162,7 @@ dependencies = [
 name = "rightkit-sys"
 version = "0.1.0"
 dependencies = [
- "libc 0.2.191",
+ "libc",
  "windows 0.62.2",
 ]
 
