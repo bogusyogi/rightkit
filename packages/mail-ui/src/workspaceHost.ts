@@ -2,6 +2,7 @@
 // workspace state, and the toast, dialog, preferences, compose and download flows as the host actions.
 import type { WorkspaceClient } from "@rightkit/workspace-ui/client";
 import type { WorkspaceHost } from "@rightkit/workspace-ui/host";
+import { AVATAR_COLORS } from "@rightkit/workspace-ui/lib/avatar";
 import { showDialog } from "./hooks/dialog.js";
 import {
   clearCompletedTasks,
@@ -43,6 +44,7 @@ import {
   mergeContacts,
   updateEvent,
 } from "./lib/ipc.js";
+import { mailHost } from "./lib/host.js";
 import { setPref } from "./lib/preferences.js";
 import { composeEditorRef, useAppStore } from "./store/index.js";
 
@@ -108,4 +110,9 @@ export const mailWorkspaceHost: WorkspaceHost = {
   },
   saveDownload: (label, download) => store().saveAndScan(label, download),
   openView: (view) => store().setView(view),
+  // Read when asked, since the mail host is configured after this object is built. With no palette of its own the mail
+  // views use the shared one, so the workspace views do too.
+  get look() {
+    return { avatarPalette: mailHost().avatarPalette ?? AVATAR_COLORS };
+  },
 };

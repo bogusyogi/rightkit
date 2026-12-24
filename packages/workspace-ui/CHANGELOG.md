@@ -2,6 +2,7 @@
 
 ## 0.5.0
 
+- Written, not compiled. Fix: "Ends after" takes 1 to 730 repeats (`repeatCount`, `MAX_REPEATS`). A blank field saved as one repeat and there was no upper limit; a new event now asks for a number (`calendarNeedsRepeatCount`), and `repeatRule()` throws for any other value.
 - Written, not compiled. `meetInviteHtml()` builds the invite body from the host's sentences; `useImageFallback()` for a picture that may not load.
 - Written, not compiled. Adds `driveThumbnailLink`, `eventTitle`, `chipTime`, `useCalendarNavModel().checkFor`, `useContactsNavModel().groupRows`, and `showUntil`, `showCount` and a weekday `initial` on the event form model.
 - **Breaking**, data loss: `WorkspaceClient.mergeContacts`. Merging duplicates in Contacts deleted them after carrying over only their addresses and phone numbers, without organisation, notes, postal addresses and labels.

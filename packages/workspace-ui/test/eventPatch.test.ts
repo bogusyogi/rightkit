@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { EventForm } from "../src/client.ts";
-import { eventPatch } from "../src/lib/calendarLayout.ts";
+import { eventPatch, repeatCount, repeatRule } from "../src/lib/calendarLayout.ts";
 
 const opened: EventForm = {
   id: "e1", calendarId: "team", summary: "Planning", start: "2026-05-25T10:00", end: "2026-05-25T11:00",
@@ -59,4 +59,11 @@ test("Meet, reminder and repeat are sent when they were set", () => {
   assert.deepEqual(edited({ addMeet: false, reminderMinutes: "5", recurrence: "DAILY" }), {
     addMeet: false, reminderMinutes: 5, recurrence: "RRULE:FREQ=DAILY",
   });
+});
+
+test("an end after N takes 1 to 730 repeats, and nothing else makes a rule", () => {
+  assert.deepEqual(["1", " 12 ", "730"].map(repeatCount), [1, 12, 730]);
+  assert.deepEqual(["", " ", "0", "731", "-2", "1.5", "3x"].map(repeatCount), [null, null, null, null, null, null, null]);
+  assert.equal(repeatRule({ ...opened, recurrence: "DAILY", recurEnd: "count", recurCount: "3" }), "RRULE:FREQ=DAILY;COUNT=3");
+  assert.throws(() => repeatRule({ ...opened, recurrence: "DAILY", recurEnd: "count", recurCount: "" }), /COUNT/);
 });

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.0
+- Written, not compiled. Fix: `mailWorkspaceHost` gives `look.avatarPalette`, the mail host's palette or the shared one, so workspace views colour people as the mail views do.
 - Written, not compiled. Inbox and sidebar port, additive: `inboxToolbarModel()` gives `labelRefs`, `actions[].danger`, `sort.options` and `page.range`; `inboxCategoryTabs()` gives `name`; `useInboxModel` gives `isFocused`; `useHeldWork()` gives `visible` and each item `recipientLine`; `useMailSidebar()` gives `badge` and `name` on rows, `labelRow()`, `openMailbox()`, `openView()`, `openSavedSearch()` and `dropSavedSearch()`; `useAccountSwitcher()` gives `badge`; `folderActions` gives `isDangerAction()`.
 - Written, not compiled. Reader port, additive: `useAttachmentPreview` gives `sheetStatus`, `sheetCutText` and `emptySheetFile` (with `sheetCutOf`, `emptySheetFileOf`); `useFindBar` gives `countLabel` and `canStep`; `useReaderMessage` gives `findText`, `senderName`, `authLine` and `translation.sourceCode`; `useMessageInvite` gives `busy`; label `previewSheetRows`.
 - Written, not compiled. Add `confirmDialog(message)` in `hooks/dialog`; `useRuntimeHealth()` returns `stale` and per-service `lastSuccessText` and `lastError`; `useLocalDataSettings().archive.fraction`; `useLocalLogs()` returns `previewKb`, `maxKb`, `canUseLog` and `canReveal`; `useVacationSettings()` returns `startMax` and `endMin`; `useStorageSettingsModel()` gives `ineligibleReason` and `canCompact`; `useFilterSettings()` takes `onEditStart`.

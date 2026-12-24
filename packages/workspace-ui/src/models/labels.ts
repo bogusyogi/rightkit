@@ -44,6 +44,7 @@ export interface CalendarLabels {
   calendarRecurAll: string;
   calendarConfirmDelete(summary: string): string;
   calendarNeedsTitleAndStart: string;
+  calendarNeedsRepeatCount: string;
   calendarNeedsGuests: string;
   calendarCheckingAvailability: string;
   calendarAllFree: string;
@@ -201,6 +202,7 @@ export const DEFAULT_WORKSPACE_LABELS: WorkspaceLabels = {
   calendarRecurAll: "All events",
   calendarConfirmDelete: (summary) => `Delete "${summary}"? Guests will be notified.`,
   calendarNeedsTitleAndStart: "Event needs a title and start time.",
+  calendarNeedsRepeatCount: "Enter a number of repeats from 1 to 730.",
   calendarNeedsGuests: "Add guests first.",
   calendarCheckingAvailability: "Checking…",
   calendarAllFree: "All guests are free.",

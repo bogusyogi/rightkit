@@ -414,7 +414,7 @@ export interface LicenseOptions {
   firstRead?: { frame?: (parts: { state: LicenseGateState; body: ReactNode }) => ReactNode };
   /** Fired after activate/deactivate so the app can refresh its licence state. */
   onChange?: (view: LicenseView | null) => void;
-  /** Fired after `onChange` when the returned licence is active. */
+  /** Fired after `onChange` when an activation returns an active licence. */
   onActivated?: () => void;
   /** Reword every visible string. */
   labels?: LicenseLabels;
@@ -546,10 +546,7 @@ function LicenseLoaded({ client, o }: { client: LicenseClientLike; o: LicenseOpt
   const L = o.labels ?? {};
   const ids = o.ids ?? {};
   const [key, setKey] = useState("");
-  const lic = useLicenseSection({ client, beforeDeactivate: o.beforeDeactivate, confirmDeactivate: o.confirmDeactivate, notAcceptedMessage: L.notAccepted, onChange: (view) => {
-    o.onChange?.(view);
-    if (view?.status === "active") o.onActivated?.();
-  } });
+  const lic = useLicenseSection({ client, beforeDeactivate: o.beforeDeactivate, confirmDeactivate: o.confirmDeactivate, notAcceptedMessage: L.notAccepted, onChange: o.onChange, onActivated: o.onActivated });
   // Until the first read settles a null view means "not read yet", never "Free".
   if (!lic.loaded) return <LicenseStatusRow o={o} text={L.loading ?? "Checking licence…"} />;
   // A read that failed leaves no view. The licence is then unknown: never "Free", no plan panel and no purchase offer.

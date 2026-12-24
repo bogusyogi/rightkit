@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CalEvent, EventForm } from "../client.js";
 import { useWorkspaceClient, useWorkspaceHost, useWorkspaceState } from "../host.js";
-import { calendarDays, eventFormModel, eventPatch, eventTimes, eventTitle, eventWhen, repeatRule, shiftDay, slotAt, splitGuests } from "../lib/calendarLayout.js";
+import { calendarDays, eventFormModel, eventPatch, eventTimes, eventTitle, eventWhen, repeatCount, repeatRule, shiftDay, slotAt, splitGuests } from "../lib/calendarLayout.js";
 import { addDays, rangeFor, startOfDay, startOfWeek } from "../lib/calendarUtils.js";
 import { latestFor } from "../lib/latest.js";
 import { useWorkspaceLabels, type WorkspaceModelOptions } from "./labels.js";
@@ -180,6 +180,11 @@ export function useCalendarModel(o: WorkspaceModelOptions = {}) {
       return;
     }
     const f = eventForm;
+    // Only a new event sends its repeat rule.
+    if (!f.id && f.recurrence && f.recurEnd === "count" && repeatCount(f.recurCount) === null) {
+      setErr(labels.calendarNeedsRepeatCount);
+      return;
+    }
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     try {
       if (f.id) {

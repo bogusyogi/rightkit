@@ -215,6 +215,15 @@ export function eventFormModel(form: EventForm, setForm: (form: EventForm | null
   };
 }
 
+/** The most repeats an event can be given ("Ends after N"). */
+export const MAX_REPEATS = 730;
+
+/** The "Ends after" field as a number; null unless it holds a whole number from 1 to MAX_REPEATS. */
+export function repeatCount(text: string): number | null {
+  const n = /^\s*\d+\s*$/.test(text) ? Number(text) : 0;
+  return n >= 1 && n <= MAX_REPEATS ? n : null;
+}
+
 /** The RRULE line of the form's repeat fields; null when it does not repeat. */
 export function repeatRule(f: EventForm): string | null {
   if (!f.recurrence) return null;
@@ -224,8 +233,9 @@ export function repeatRule(f: EventForm): string | null {
     const ymd = f.recurUntil.replace(/-/g, "");
     parts.push(f.allDay ? `UNTIL=${ymd}` : `UNTIL=${ymd}T235959Z`);
   } else if (f.recurEnd === "count") {
-    const n = Math.max(1, parseInt(f.recurCount, 10) || 0);
-    if (n > 0) parts.push(`COUNT=${n}`);
+    const n = repeatCount(f.recurCount);
+    if (n === null) throw new Error(`COUNT must be a whole number from 1 to ${MAX_REPEATS}`);
+    parts.push(`COUNT=${n}`);
   }
   return `RRULE:${parts.join(";")}`;
 }
