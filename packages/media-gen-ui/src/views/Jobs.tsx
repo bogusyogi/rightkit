@@ -46,7 +46,7 @@ const FILTERS: Array<{ id: Filter; label: string }> = [
 
 /** The view's own wording for a job whose stored request the engine cannot read. */
 const UNREADABLE_COPY = 'The stored request for this job is not readable; regenerate it from the Create view.';
-const NOT_RETRYABLE_COPY = 'The engine does not record this job as failed or cancelled, so nothing was sent again. Check it in Jobs.';
+const NOT_RETRYABLE_COPY = 'The engine does not record this job, or the one already sent for it, as failed or cancelled, so nothing was sent again. Check it in Jobs.';
 
 /** A non-terminal job with no observed progress for this long is stale: its
  * runner stopped (crash, closed window) and nothing is driving it. */

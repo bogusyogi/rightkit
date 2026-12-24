@@ -15,8 +15,14 @@ export const STORED_REQUEST_UNREADABLE = 'stored_request_unreadable';
 /** Thrown when the engine does not record the job as failed or cancelled, so sending it again could pay twice. */
 export const JOB_NOT_RETRYABLE = 'job_not_retryable';
 const RETRYABLE_STATES = ['failed', 'error', 'cancelled', 'canceled'];
-/** Jobs with a retry in flight, shared by every view. */
-const retrying = new Set<string>();
+// What has been sent again, shared by every view. A failed job, its retry, its fallback and their
+// retries are one line, named by the first job.
+/** Lines with a resubmission being sent. */
+const sending = new Set<string>();
+/** A job sent again → the first job of its line. */
+const lineOf = new Map<string, string>();
+/** First job of a line → the newest job sent for it. */
+const newestOf = new Map<string, string>();
 
 /** The stored engine request, for resubmitting a job as a new one. Null when the record is unreadable. */
 export function storedRequest(status: JobStatus): GenerateRequest | null {
@@ -120,30 +126,67 @@ export interface RetryJob {
 
 export interface RetryDeps extends ConsentDeps {
   fetchStatus(jobId: string): Promise<JobStatus>;
-  submit(request: GenerateRequest, label: string, aspect: string | undefined, refusal?: unknown): Promise<unknown>;
+  submit(request: GenerateRequest, label: string, aspect: string | undefined, refusal?: unknown): Promise<{ jobId: string }>;
   newRequestId(): string;
+}
+
+/**
+ * Send a failed job's work again, as a retry or a fallback. Refused (`JOB_NOT_RETRYABLE`) until the
+ * job last sent for it is recorded as failed or cancelled, so a second click cannot pay twice.
+ * Resolves false when `send` sent nothing (null) or a resubmission of this job is already being sent.
+ */
+export async function resendJob(
+  jobId: string,
+  fetchStatus: RetryDeps['fetchStatus'],
+  send: () => Promise<{ jobId: string } | null>
+): Promise<boolean> {
+  const line = lineOf.get(jobId) ?? jobId;
+  if (sending.has(line)) return false;
+  sending.add(line);
+  try {
+    const newest = newestOf.get(line);
+    if (newest && !RETRYABLE_STATES.includes((await fetchStatus(newest)).status.toLowerCase())) throw new Error(JOB_NOT_RETRYABLE);
+    const sent = await send();
+    if (!sent) return false;
+    lineOf.set(sent.jobId, line);
+    newestOf.set(line, sent.jobId);
+    return true;
+  } finally {
+    sending.delete(line);
+  }
 }
 
 /**
  * Resubmit the failed job's stored request, not the model the caller has selected now.
  * The engine's status decides, not the caller's row: a held (`outcome_unknown`), running or finished
- * job is refused. Resolves true when the new job was submitted, false when the user declined the
- * upload or a retry of this job is already being sent.
+ * job is refused, as is a job already sent again (see `resendJob`). Resolves true when the new job was
+ * submitted, false when the user declined the upload or a retry of this job is already being sent.
  */
 export async function retryJob(job: RetryJob, deps: RetryDeps): Promise<boolean> {
-  if (retrying.has(job.jobId)) return false;
-  retrying.add(job.jobId);
-  try {
+  return resendJob(job.jobId, deps.fetchStatus, async () => {
     const status = await deps.fetchStatus(job.jobId);
     if (!RETRYABLE_STATES.includes(status.status.toLowerCase())) throw new Error(JOB_NOT_RETRYABLE);
     const request = storedRequest(status);
     if (!request) throw new Error(STORED_REQUEST_UNREADABLE);
     const sent: GenerateRequest = { ...request, request_id: deps.newRequestId() };
-    const done = await submitWithUploadConsent((refusal) => deps.submit(sent, job.label, job.aspect, refusal), deps);
-    return done !== null;
-  } finally {
-    retrying.delete(job.jobId);
-  }
+    return submitWithUploadConsent((refusal) => deps.submit(sent, job.label, job.aspect, refusal), deps);
+  });
+}
+
+/**
+ * Run a local job again on this computer: the cloud engine has no record of it. The size is read from
+ * the job's `<width>x<height>` aspect. Resolves false when its model is no longer listed.
+ */
+export async function retryLocalJob<P extends { id: string; defaults: { width: number; height: number } }>(
+  job: { model: string; prompt: string; aspect?: string },
+  profiles: readonly P[],
+  submit: (profile: P, prompt: string, width: number, height: number) => Promise<unknown>
+): Promise<boolean> {
+  const profile = profiles.find((p) => p.id === job.model);
+  if (!profile) return false;
+  const size = /^(\d+)x(\d+)$/.exec(job.aspect ?? '');
+  await submit(profile, job.prompt, size ? Number(size[1]) : profile.defaults.width, size ? Number(size[2]) : profile.defaults.height);
+  return true;
 }
 
 // ---------------------------------------------------------------------------

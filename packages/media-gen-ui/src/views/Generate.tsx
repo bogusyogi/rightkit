@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StudioPanels } from './panels/StudioPanels.js';
-import { assetUrl, errorCode, errorMessage, estimateGeneration, fetchJobStatus, fetchModelPriceFacts, installLocalImageProfile, isTauri, type GenerateRequest, type MediaKind, type ModelEntry, type ModelPriceFacts, saveReferencePng } from '../lib/api.js';
+import { assetUrl, errorCode, errorMessage, estimateGeneration, fetchJobStatus, fetchModelPriceFacts, installLocalImageProfile, isHeldJob, isTauri, type GenerateRequest, type MediaKind, type ModelEntry, type ModelPriceFacts, saveReferencePng } from '../lib/api.js';
 import { ASSUMED_ROUNDING_SENTENCE, UNCONFIRMED_PRICE_LABEL, UNCONFIRMED_PRICE_SENTENCE, UPSCALE_SCALES, addReference, avatarCaps, buildMediaParams, buildParams, durationChoices, durationSpec, imageCaps, isAssumedRounding, isKeyless, isUnconfirmedPrice, isValidDuration, lipsyncCaps, musicCaps, preferredProvider, priceFactNotes, reconcileDuration, referenceCaps, sfxCaps, upscaleCaps, videoCaps, voiceIdSpec, withReferenceParams, type ReferenceCaps } from '../lib/gen-params.js';
 import { noModelMessage, priceCaption } from '../lib/model-select.js';
-import { cloudRequest, displayName, isMediaKind, jobInputsFor, localImageSize, promptProblem, runStep, submitErrorText, voiceFallback } from '../lib/generate-form.js';
-import { JOB_NOT_RETRYABLE, STORED_REQUEST_UNREADABLE, retryJob, submitWithUploadConsent } from '../lib/job-actions.js';
+import { cloudRequest, displayName, isMediaKind, jobInputsFor, localImageSize, promptProblem, rememberRun, repeatsPendingRun, runStep, submitErrorText, voiceFallback } from '../lib/generate-form.js';
+import { JOB_NOT_RETRYABLE, STORED_REQUEST_UNREADABLE, resendJob, retryJob, retryLocalJob, submitWithUploadConsent } from '../lib/job-actions.js';
 import { handoffFormValues, onHandoff, takeHandoff, type Handoff, type HandoffView } from '../lib/handoff.js';
 import { jobIsActive, useApp, type SessionJob } from '../lib/app-state.js';
 import type { SettingsSectionId, ViewId } from '../lib/nav.js';
@@ -100,7 +100,9 @@ const URL_RE = /^https?:\/\/\S+$/i;
 
 /** The view's own wording for a job whose stored request the engine cannot read. */
 const UNREADABLE_COPY = 'The stored request for this job is not readable; regenerate it from the Create view.';
-const NOT_RETRYABLE_COPY = 'The engine does not record this job as failed or cancelled, so nothing was sent again. Check it in Jobs.';
+const NOT_RETRYABLE_COPY = 'The engine does not record this job, or the one already sent for it, as failed or cancelled, so nothing was sent again. Check it in Jobs.';
+const RUN_PENDING_COPY = 'This run is already in progress with the same input. Change the input, or wait for it to finish.';
+const LOCAL_MODEL_GONE_COPY = 'This local model is no longer listed, so the job was not run again.';
 
 export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNavigate: (view: ViewId, section?: SettingsSectionId) => void }) {
   const app = useApp();
@@ -398,6 +400,14 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
         }
         const params = { ...withMaskParam(withStartParam(withReferenceParams(built.params, references, refCaps), startInput, references, Boolean(refCaps)), maskInput, maskPath), ...Object.assign({}, ...Object.values(studioParams)) };
         const request = cloudRequest({ kind, provider: current.provider, model: current.model, prompt: text, params });
+        const pending = (key: string) => {
+          const sent = app.jobs.find((j) => j.key === key);
+          return !sent || jobIsActive(sent) || isHeldJob(sent.status);
+        };
+        if (repeatsPendingRun(request, { prompt: text, audioUrl }, pending)) {
+          setError({ code: null, message: RUN_PENDING_COPY });
+          return;
+        }
         // A local reference image goes to the person's own fal storage so NanoBanana can read it;
         // the engine refuses until this run is approved. The approval covers this one submit.
         const job = await submitWithUploadConsent(
@@ -415,6 +425,7 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
           }
         );
         if (!job) return;
+        rememberRun(request, text, job.key);
         const ins = jobInputsFor(kind, { imageUrl, videoUrl, audioUrl });
         if (ins) setJobInputs((all) => ({ ...all, [job.key]: ins }));
       }
@@ -426,7 +437,7 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
     }
   }
 
-  async function useFallback(text: string) {
+  async function useFallback(text: string, failed?: SessionJob) {
     if (busy) return;
     setError(null);
     // The fallback offers the first other voice route the engine lists, in its list order.
@@ -437,21 +448,35 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
     }
     setBusy(true);
     try {
-      await app.submitCloud(fb.request, fb.label);
+      const send = () => app.submitCloud(fb.request, fb.label);
+      // From a failed row: one fallback or retry of it at a time. The composer's has no job behind it.
+      if (failed) await resendJob(failed.jobId, fetchJobStatus, send);
+      else await send();
     } catch (e) {
-      setError({ code: errorCode(e), message: submitErrorText(errorMessage(e)) });
+      const message = errorMessage(e);
+      setError({ code: errorCode(e), message: message === JOB_NOT_RETRYABLE ? NOT_RETRYABLE_COPY : submitErrorText(message) });
     } finally {
       setBusy(false);
     }
   }
-  const fallbackFor = kind === 'voice' ? (job: SessionJob) => void useFallback(job.prompt) : undefined;
+  const fallbackFor = kind === 'voice' ? (job: SessionJob) => void useFallback(job.prompt, job) : undefined;
 
   const reuse = (job: SessionJob) => setPrompt(job.prompt);
-  // Resubmits the failed job's stored model and params, not the model selected now.
+  // Resubmits the failed job's stored model and params, not the model selected now. It sends nothing
+  // from the composer, so a blocked studio panel does not stop it.
   const retry = (job: SessionJob) => {
-    if (busy || studioBlocked) return;
+    if (busy) return;
     setError(null);
     setBusy(true);
+    if (job.source === 'local') {
+      retryLocalJob(job, app.localProfiles, app.submitLocal)
+        .then((sent) => {
+          if (!sent) setError({ code: null, message: LOCAL_MODEL_GONE_COPY });
+        })
+        .catch((e) => setError({ code: errorCode(e), message: submitErrorText(errorMessage(e)) }))
+        .finally(() => setBusy(false));
+      return;
+    }
     retryJob(
       { jobId: job.jobId, label: job.label, aspect: job.aspect },
       {

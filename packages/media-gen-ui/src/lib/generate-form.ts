@@ -76,6 +76,30 @@ export function jobInputsFor(kind: MediaKind, urls: { imageUrl: string; videoUrl
   return null;
 }
 
+/** Runs sent from inputs that stay in the form, each with the prompt typed for it and its job. */
+const sentRuns: Array<{ inputs: string; prompt: string; jobKey: string }> = [];
+const runInputs = (r: GenerateRequest) => JSON.stringify([r.kind, r.provider, r.model, r.params]);
+
+/**
+ * True when a Run would pay again for one still pending: a Run that needs no typed prompt keeps its
+ * inputs, so a second click repeats it. A changed input or a newly typed prompt is a different Run.
+ */
+export function repeatsPendingRun(
+  request: GenerateRequest,
+  typed: { prompt: string; audioUrl: string },
+  isPending: (jobKey: string) => boolean
+): boolean {
+  if (promptProblem({ kind: request.kind, prompt: '', audioUrl: typed.audioUrl })) return false;
+  const inputs = runInputs(request);
+  const text = typed.prompt.trim();
+  return sentRuns.some((s) => s.inputs === inputs && (!text || text === s.prompt) && isPending(s.jobKey));
+}
+
+/** Records a submitted Run for `repeatsPendingRun`. */
+export function rememberRun(request: GenerateRequest, prompt: string, jobKey: string): void {
+  sentRuns.push({ inputs: runInputs(request), prompt: prompt.trim(), jobKey });
+}
+
 /**
  * The voice fallback request: the first other voice route the engine lists, in its list order.
  * `ok: false` carries the line to show when the engine lists no other voice route.

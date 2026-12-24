@@ -10,7 +10,9 @@ import {
   staleJobKeys,
   storedRequest,
   submitWithUploadConsent,
-  JOB_NOT_RETRYABLE
+  JOB_NOT_RETRYABLE,
+  resendJob,
+  retryLocalJob
 } from '../lib/job-actions.ts';
 
 const UPLOAD_REFUSAL = Object.assign(new Error('upload_confirmation_required: local files'), { code: 'upload_confirmation_required' });
@@ -38,7 +40,7 @@ test('retry submits the failed job stored model, not the model selected now', as
       fetchStatus: async () => storedJob(),
       submit: async (request, label, aspect, refusal) => {
         sent.push({ request, label, aspect, refusal });
-        return { job_id: 'job-2' };
+        return { jobId: 'job-2' };
       },
       newRequestId: () => 'req-new',
       isConsentRefusal,
@@ -64,7 +66,7 @@ test('retry of a job with local images asks, then runs with the refusal as appro
       submit: async (request, label, aspect, refusal) => {
         calls.push(refusal);
         if (refusal === undefined) throw UPLOAD_REFUSAL;
-        return { job_id: 'job-2' };
+        return { jobId: 'job-2' };
       },
       newRequestId: () => 'req-1',
       isConsentRefusal,
@@ -210,7 +212,8 @@ test('retry refuses a job the engine does not record as failed or cancelled, and
   for (const status of ['outcome_unknown', 'queued', 'running', 'succeeded']) {
     let submits = 0;
     await assert.rejects(
-      retryJob({ jobId: 'job-1', label: 'Fox' }, retryDeps(status, async () => (submits += 1))),
+      // An id no other test has sent again, so the refusal comes from this job's own status.
+      retryJob({ jobId: `own-${status}`, label: 'Fox' }, retryDeps(status, async () => (submits += 1))),
       { message: JOB_NOT_RETRYABLE },
       status
     );
@@ -225,14 +228,65 @@ test('a second retry of a job while the first is being sent submits nothing', as
   const deps = retryDeps('failed', async () => {
     submits += 1;
     await sending;
+    return { jobId: 'flight-2' };
   });
-  const first = retryJob({ jobId: 'job-1', label: 'Fox' }, deps);
-  assert.equal(await retryJob({ jobId: 'job-1', label: 'Fox' }, deps), false);
+  const first = retryJob({ jobId: 'flight-1', label: 'Fox' }, deps);
+  assert.equal(await retryJob({ jobId: 'flight-1', label: 'Fox' }, deps), false);
   release();
   assert.equal(await first, true);
   assert.equal(submits, 1);
-  // Once it has finished, a deliberate retry runs again.
-  assert.equal(await retryJob({ jobId: 'job-1', label: 'Fox' }, deps), true);
-  assert.equal(submits, 2);
 });
 
+test('after a retry returns, the job is not sent again until the new job fails or is cancelled', async () => {
+  const states = { 'paid-1': 'failed' };
+  let submits = 0;
+  const deps = {
+    ...retryDeps('failed', async () => {
+      const jobId = `paid-${(submits += 1) + 1}`;
+      states[jobId] = 'running';
+      return { jobId };
+    }),
+    fetchStatus: async (id) => storedJob({ job_id: id, status: states[id] })
+  };
+  const retry = (jobId) => retryJob({ jobId, label: 'Fox' }, deps);
+  assert.equal(await retry('paid-1'), true);
+  for (const status of ['queued', 'running', 'outcome_unknown', 'succeeded']) {
+    states['paid-2'] = status;
+    await assert.rejects(retry('paid-1'), { message: JOB_NOT_RETRYABLE }, status);
+  }
+  assert.equal(submits, 1);
+  states['paid-2'] = 'failed';
+  assert.equal(await retry('paid-2'), true);
+  // paid-2 failed, but its own retry is running: the first row stays refused.
+  await assert.rejects(retry('paid-1'), { message: JOB_NOT_RETRYABLE });
+  assert.equal(submits, 2);
+  states['paid-3'] = 'cancelled';
+  assert.equal(await retry('paid-1'), true);
+  assert.equal(submits, 3);
+});
+
+test('a fallback is remembered for its failed job: a second click or a retry sends nothing', async () => {
+  let submits = 0;
+  const send = async () => {
+    submits += 1;
+    return { jobId: 'fall-2' };
+  };
+  const fetchStatus = async (id) => storedJob({ job_id: id, status: id === 'fall-2' ? 'queued' : 'failed' });
+  assert.equal(await resendJob('fall-1', fetchStatus, send), true);
+  await assert.rejects(resendJob('fall-1', fetchStatus, send), { message: JOB_NOT_RETRYABLE });
+  await assert.rejects(retryJob({ jobId: 'fall-1', label: 'Fox' }, { ...retryDeps('failed', send), fetchStatus }), { message: JOB_NOT_RETRYABLE });
+  assert.equal(submits, 1);
+});
+
+test('a local job is run again on this computer with its model, prompt and size', async () => {
+  const profile = { id: 'sdxl', defaults: { width: 512, height: 512 } };
+  const calls = [];
+  const submit = async (...args) => calls.push(args);
+  assert.equal(await retryLocalJob({ model: 'sdxl', prompt: 'a fox', aspect: '1344x768' }, [profile], submit), true);
+  assert.equal(await retryLocalJob({ model: 'sdxl', prompt: 'a fox' }, [profile], submit), true);
+  assert.equal(await retryLocalJob({ model: 'gone', prompt: 'a fox' }, [profile], submit), false);
+  assert.deepEqual(calls, [
+    [profile, 'a fox', 1344, 768],
+    [profile, 'a fox', 512, 512]
+  ]);
+});
