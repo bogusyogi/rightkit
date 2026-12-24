@@ -19,6 +19,7 @@ const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9][A-Za-z0-9._-]{0
 const RELEASE_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$/;
 const STABLE_SEMVER_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const SHA256 = /^[a-f0-9]{64}$/;
+const RELEASE_COMMIT = /^[0-9a-f]{7,40}$/;
 
 export function prepareGitHubRelease({ repoRoot, releaseId, platform, repo, stateRoot, dryRun = false, verifiedSeal }) {
   if (!RELEASE_RE.test(releaseId)) throw new Error(`invalid release id: ${releaseId}`);
@@ -55,6 +56,7 @@ export function prepareGitHubRelease({ repoRoot, releaseId, platform, repo, stat
     installer,
     assets,
     tag: `v${sealed.manifest.version}`,
+    commit: sealed.manifest.commit,
     title: `${sealed.manifest.app === "cutright" ? "CutRight Studio" : sealed.manifest.app} ${sealed.manifest.version}`,
     notes: [
       `Signed ${platform === "mac" ? "& notarized universal macOS" : "Windows"} installer.`,
@@ -137,6 +139,7 @@ export function prepareGitHubDirectRelease({
     checksumsPath: checksumsFile,
     assets: payload,
     tag: manifest.tag,
+    commit: manifest.sourceCommit,
     title: `${manifest.product} ${manifest.version}`,
     notes: [`Direct portable ${manifest.product} release.`, "", `Build commit: \`${manifest.sourceCommit}\``, "Manifest, detached signature, checksums, provenance, SBOM, and archives are attached."].join("\n"),
     notesFile,
@@ -255,7 +258,7 @@ export function prepareGitHubAddonRelease({ repoRoot, config, configRoot = repoR
   const stateDir = path.join(repoRoot, ".right-release", "state", "addons", manifest.addon, manifest.version, commit.slice(0, 8), platform, "github");
   mkdirSync(stateDir, { recursive: true });
   return {
-    publicationArtifacts, kind: "addon", manifest, manifestPath, sealedDir, assets: [...assets, manifestPath], tag,
+    publicationArtifacts, kind: "addon", manifest, manifestPath, sealedDir, assets: [...assets, manifestPath], tag, commit: manifest.commit,
     title: `${manifest.addon} ${manifest.version} ${platform} add-on`,
     notes: [`Signed ${platform === "mac" ? "macOS" : "Windows"} add-on component set.`, "", `Build commit: \`${manifest.commit}\``, `Manifest SHA-256: \`${digest}\``].join("\n"),
     notesFile: path.join(stateDir, "release-notes.md"),
@@ -294,7 +297,8 @@ export function publishGitHubRelease(plan, { repo, dryRun = false, run = runComm
   if (!existing.ok) {
     const notesFile = plan.notesFile;
     writeFileSync(notesFile, `${plan.notes}\n`);
-    run("gh", ["release", "create", plan.tag, "--repo", repo, "--title", plan.title, "--notes-file", notesFile]);
+    if (!RELEASE_COMMIT.test(plan.commit ?? "")) throw new Error("release has no sealed commit to tag");
+    run("gh", ["release", "create", plan.tag, "--repo", repo, "--target", plan.commit, "--title", plan.title, "--notes-file", notesFile]);
     rmSync(notesFile, { force: true });
   }
   run("gh", ["release", "upload", plan.tag, ...plan.assets, "--repo", repo]);

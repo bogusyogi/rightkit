@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Data loss:** undoing a file the agent created over 512 KiB could delete your own edit when the edit kept the file's length, because the undo compared sizes only. The undo now compares a hash of the whole file. Not compiled. (audit rightpass-017-33)
 - A notice (rate limit, cache miss) or your own message (push, `/stop`, `!cmd`) in the middle of an answer left its first part unfinished, so later output stayed out of scrollback. A notice no longer splits it; your message settles the first part, which is not shown again. A viewed sub-agent's text is now its own plain-text block and never joins the answer. Not compiled. (audit viewright-007-1)
 - A second orchestration run in one session reused the first run's lesson ids, so an approval was lost and the new lesson could not be approved; each run now has its own ids. Not compiled.
 - A coding worker still at work after 5 minutes was stopped and started again on its half-done edits, up to the retry limit. It now has the configured `max-wall-clock-minutes`. Not compiled.

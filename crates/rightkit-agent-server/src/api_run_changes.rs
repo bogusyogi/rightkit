@@ -2302,12 +2302,9 @@ fn bincode_deserialize<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, 
 }
 
 fn fingerprint_path(path: &Path) -> Option<String> {
-    let metadata = std::fs::metadata(path).ok()?;
-    if metadata.len() > MAX_UNDO_BYTES {
-        return Some(format!("size:{}", metadata.len()));
-    }
-    let bytes = std::fs::read(path).ok()?;
-    Some(rightkit_fs::digest::sha256_bytes(&bytes))
+    // Streamed, so a large file is hashed whole: a size-only token let an
+    // in-place edit that kept the length pass the undo check.
+    rightkit_fs::digest::sha256_file(path).ok()
 }
 
 fn short_hex(value: &str) -> String {
@@ -3564,3 +3561,22 @@ impl SnakeCaseExt for String {
 }
 
 // ── Tests (executed by the final integration lane) ───────────────────────────
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::*;
+
+    #[test]
+    fn a_large_file_edited_in_place_at_the_same_length_has_a_new_fingerprint() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("big.csv");
+        let mut bytes = vec![b'a'; MAX_UNDO_BYTES as usize + 1];
+        std::fs::write(&path, &bytes).expect("write large file");
+        let before = fingerprint_path(&path).expect("fingerprint");
+        bytes[0] = b'b';
+        std::fs::write(&path, &bytes).expect("edit in place");
+        let after = fingerprint_path(&path).expect("fingerprint");
+        assert_ne!(before, after);
+        assert!(!before.starts_with("size:"));
+    }
+}
