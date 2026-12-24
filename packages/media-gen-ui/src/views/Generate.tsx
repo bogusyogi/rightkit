@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StudioPanels } from './panels/StudioPanels.js';
-import { assetUrl, errorCode, errorMessage, estimateGeneration, fetchJobStatus, fetchModelPriceFacts, installLocalImageProfile, isHeldJob, isTauri, type GenerateRequest, type MediaKind, type ModelEntry, type ModelPriceFacts, saveReferencePng } from '../lib/api.js';
+import { assetUrl, errorCode, errorMessage, estimateGeneration, fetchJobStatus, fetchModelPriceFacts, installLocalImageProfile, isTauri, isTerminalJob, type GenerateRequest, type MediaKind, type ModelEntry, type ModelPriceFacts, saveReferencePng } from '../lib/api.js';
 import { ASSUMED_ROUNDING_SENTENCE, UNCONFIRMED_PRICE_LABEL, UNCONFIRMED_PRICE_SENTENCE, UPSCALE_SCALES, addReference, avatarCaps, buildMediaParams, buildParams, durationChoices, durationSpec, imageCaps, isAssumedRounding, isKeyless, isUnconfirmedPrice, isValidDuration, lipsyncCaps, musicCaps, preferredProvider, priceFactNotes, reconcileDuration, referenceCaps, sfxCaps, upscaleCaps, videoCaps, voiceIdSpec, withReferenceParams, type ReferenceCaps } from '../lib/gen-params.js';
 import { noModelMessage, priceCaption } from '../lib/model-select.js';
-import { cloudRequest, displayName, isMediaKind, jobInputsFor, localImageSize, promptProblem, rememberRun, repeatsPendingRun, runStep, submitErrorText, voiceFallback } from '../lib/generate-form.js';
-import { JOB_NOT_RETRYABLE, STORED_REQUEST_UNREADABLE, resendJob, retryJob, retryLocalJob, submitWithUploadConsent } from '../lib/job-actions.js';
+import { cloudRequest, displayName, isMediaKind, jobInputsFor, localImageSize, earlierRuns, promptProblem, rememberRun, runStep, submitErrorText, voiceFallback } from '../lib/generate-form.js';
+import { JOB_NOT_RETRYABLE, STORED_REQUEST_UNREADABLE, resendJob, retryJob, retryLocalJob, sendOnce, submitWithUploadConsent } from '../lib/job-actions.js';
 import { handoffFormValues, onHandoff, takeHandoff, type Handoff, type HandoffView } from '../lib/handoff.js';
 import { jobIsActive, useApp, type SessionJob } from '../lib/app-state.js';
 import type { SettingsSectionId, ViewId } from '../lib/nav.js';
@@ -400,18 +400,10 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
         }
         const params = { ...withMaskParam(withStartParam(withReferenceParams(built.params, references, refCaps), startInput, references, Boolean(refCaps)), maskInput, maskPath), ...Object.assign({}, ...Object.values(studioParams)) };
         const request = cloudRequest({ kind, provider: current.provider, model: current.model, prompt: text, params });
-        const pending = (key: string) => {
-          const sent = app.jobs.find((j) => j.key === key);
-          return !sent || jobIsActive(sent) || isHeldJob(sent.status);
-        };
-        if (repeatsPendingRun(request, { prompt: text, audioUrl }, pending)) {
-          setError({ code: null, message: RUN_PENDING_COPY });
-          return;
-        }
         // A local reference image goes to the person's own fal storage so NanoBanana can read it;
         // the engine refuses until this run is approved. The approval covers this one submit.
-        const job = await submitWithUploadConsent(
-          (refusal) => app.submitCloud(request, displayName(current.name), effAspect || undefined, refusal),
+        const send = (sent: GenerateRequest) => submitWithUploadConsent(
+          (refusal) => app.submitCloud(sent, displayName(current.name), effAspect || undefined, refusal),
           {
             isConsentRefusal: needsFalUploadConfirmation,
             agree: (e) => {
@@ -424,14 +416,20 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
             }
           }
         );
+        // A Run that repeats kept inputs joins their line: refused while its newest job is pending.
+        const earlier = earlierRuns(request, { prompt: text, audioUrl });
+        const job = earlier.length
+          ? await resendJob(earlier, fetchJobStatus, (requestId) => send({ ...request, request_id: requestId }), isTerminalJob)
+          : await sendOnce(request, () => crypto.randomUUID(), send);
         if (!job) return;
-        rememberRun(request, text, job.key);
+        rememberRun(request, text, job.jobId);
         const ins = jobInputsFor(kind, { imageUrl, videoUrl, audioUrl });
         if (ins) setJobInputs((all) => ({ ...all, [job.key]: ins }));
       }
       setPrompt('');
     } catch (e) {
-      setError({ code: errorCode(e), message: submitErrorText(errorMessage(e)) });
+      const message = errorMessage(e);
+      setError({ code: errorCode(e), message: message === JOB_NOT_RETRYABLE ? RUN_PENDING_COPY : submitErrorText(message) });
     } finally {
       setBusy(false);
     }
@@ -448,10 +446,10 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
     }
     setBusy(true);
     try {
-      const send = () => app.submitCloud(fb.request, fb.label);
+      const send = (request: GenerateRequest) => app.submitCloud(request, fb.label);
       // From a failed row: one fallback or retry of it at a time. The composer's has no job behind it.
-      if (failed) await resendJob(failed.jobId, fetchJobStatus, send);
-      else await send();
+      if (failed) await resendJob(failed.jobId, fetchJobStatus, (requestId) => send({ ...fb.request, request_id: requestId }));
+      else await sendOnce(fb.request, () => crypto.randomUUID(), send);
     } catch (e) {
       const message = errorMessage(e);
       setError({ code: errorCode(e), message: message === JOB_NOT_RETRYABLE ? NOT_RETRYABLE_COPY : submitErrorText(message) });
@@ -482,7 +480,6 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
       {
         fetchStatus: fetchJobStatus,
         submit: (request, label, aspect, refusal) => app.submitCloud(request, label, aspect, refusal),
-        newRequestId: () => crypto.randomUUID(),
         isConsentRefusal: needsFalUploadConfirmation,
         agree: (e) => falUpload.confirm(falUploadNames(e), falUploadCount(e) ?? undefined)
       }

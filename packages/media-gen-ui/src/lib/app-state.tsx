@@ -30,6 +30,8 @@ import {
 import type { LocalImageProfile } from './types.js';
 
 export interface SessionJob {
+  /** Set on a submit's answer when the engine already had this job (see `Submitted`). */
+  deduplicated?: boolean;
   key: string;
   source: 'cloud' | 'local';
   jobId: string;
@@ -329,9 +331,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         errorMessage: null,
         assets: [],
         aspect,
-        createdAt: Date.now()
+        createdAt: Date.now(),
+        deduplicated: Boolean(response.deduplicated)
       };
-      setJobs((list) => [job, ...list]);
+      // A job the engine already had keeps its row. One not listed yet is read by the poller, which
+      // loads its result or error.
+      setJobs((list) => (list.some((j) => j.key === job.key) ? list : [job.deduplicated ? { ...job, status: 'submitted' } : job, ...list]));
       void refreshSpend();
       return job;
     },

@@ -77,27 +77,25 @@ export function jobInputsFor(kind: MediaKind, urls: { imageUrl: string; videoUrl
 }
 
 /** Runs sent from inputs that stay in the form, each with the prompt typed for it and its job. */
-const sentRuns: Array<{ inputs: string; prompt: string; jobKey: string }> = [];
+const sentRuns: Array<{ inputs: string; prompt: string; jobId: string }> = [];
 const runInputs = (r: GenerateRequest) => JSON.stringify([r.kind, r.provider, r.model, r.params]);
 
 /**
- * True when a Run would pay again for one still pending: a Run that needs no typed prompt keeps its
- * inputs, so a second click repeats it. A changed input or a newly typed prompt is a different Run.
+ * The jobs of earlier Runs this one repeats, newest last: a Run that needs no typed prompt keeps its
+ * inputs, so a second click sends them again. A changed input or a newly typed prompt is a different
+ * Run; for music and sound, made from the prompt, so is any typed prompt.
  */
-export function repeatsPendingRun(
-  request: GenerateRequest,
-  typed: { prompt: string; audioUrl: string },
-  isPending: (jobKey: string) => boolean
-): boolean {
-  if (promptProblem({ kind: request.kind, prompt: '', audioUrl: typed.audioUrl })) return false;
+export function earlierRuns(request: GenerateRequest, typed: { prompt: string; audioUrl: string }): string[] {
+  if (promptProblem({ kind: request.kind, prompt: '', audioUrl: typed.audioUrl })) return [];
   const inputs = runInputs(request);
   const text = typed.prompt.trim();
-  return sentRuns.some((s) => s.inputs === inputs && (!text || text === s.prompt) && isPending(s.jobKey));
+  const fromPrompt = request.kind === 'music' || request.kind === 'sfx';
+  return sentRuns.filter((s) => s.inputs === inputs && (!text || (!fromPrompt && text === s.prompt))).map((s) => s.jobId);
 }
 
-/** Records a submitted Run for `repeatsPendingRun`. */
-export function rememberRun(request: GenerateRequest, prompt: string, jobKey: string): void {
-  sentRuns.push({ inputs: runInputs(request), prompt: prompt.trim(), jobKey });
+/** Records a submitted Run for `earlierRuns`. */
+export function rememberRun(request: GenerateRequest, prompt: string, jobId: string): void {
+  sentRuns.push({ inputs: runInputs(request), prompt: prompt.trim(), jobId });
 }
 
 /**

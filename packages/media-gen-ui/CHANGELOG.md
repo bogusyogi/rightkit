@@ -6,6 +6,7 @@
 - Added `lib/job-actions.ts` and `lib/generate-form.ts`: retry resubmits the failed job's stored model and params, a retry of local images asks for upload consent (no dead end), resume and liveness rules move out of the views, and the image and video gates drop an approval once any setting it covered changes (`views/panels/approval-settings.ts`). Written, not compiled.
 - Fixed: a cancel the provider did not confirm shows the job as held (`outcome_unknown`), not cancelled; retry reads the engine's status and sends only a failed or cancelled job (`job_not_retryable` otherwise), once at a time; a preflight run again after an approval uses the typed prompt, not the rendered one. Written, not compiled.
 - Fixed: a retry or voice fallback of a failed job is refused until the job last sent for it fails or is cancelled; a Run that needs no typed prompt is refused while the same input is pending; a blocked studio panel no longer makes Retry do nothing; Retry of a local image job runs it locally. Written, not compiled.
+- Fixed: a retry, a fallback and a Run repeating kept inputs share one line, so none sends while another's job is pending; a resubmission's `request_id` is made from the line's newest job, so a lost answer or a restart finds that job instead of paying again, and an unanswered Run is sent under the same id again; typing the same music or sound prompt again is a new Run. `RetryDeps.newRequestId` is gone. Written, not compiled.
 
 ## 0.3.0
 

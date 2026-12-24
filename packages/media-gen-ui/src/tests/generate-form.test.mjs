@@ -8,8 +8,8 @@ import {
   jobInputsFor,
   localImageSize,
   promptProblem,
+  earlierRuns,
   rememberRun,
-  repeatsPendingRun,
   runStep,
   submitErrorText,
   voiceFallback
@@ -90,24 +90,29 @@ test('submitErrorText drops the engine code prefix', () => {
   assert.equal(submitErrorText('Plain message'), 'Plain message');
 });
 
-test('a second Run on the same kept inputs is refused while its job is pending', () => {
+test('a second Run on the same kept inputs repeats the earlier one', () => {
   const run = (over = {}) => ({ kind: 'upscale', provider: 'fal', model: 'up', prompt: 'upscale', params: { image_url: 'https://x/a.png' }, ...over });
-  const typed = (prompt = '') => ({ prompt, audioUrl: '' });
-  const pending = new Set(['cloud:1']);
-  const repeats = (request, prompt) => repeatsPendingRun(request, typed(prompt), (key) => pending.has(key));
-  assert.equal(repeats(run()), false);
+  const earlier = (request, prompt = '') => earlierRuns(request, { prompt, audioUrl: '' });
+  assert.deepEqual(earlier(run()), []);
   // The typed note is cleared after the submit; the second click still sends the same input.
-  rememberRun(run({ prompt: 'sharper' }), 'sharper', 'cloud:1');
-  assert.equal(repeats(run()), true);
-  assert.equal(repeats(run(), 'sharper'), true);
-  assert.equal(repeats(run(), 'softer'), false);
-  assert.equal(repeats(run({ params: { image_url: 'https://x/b.png' } })), false);
-  pending.clear();
-  assert.equal(repeats(run()), false);
+  rememberRun(run({ prompt: 'sharper' }), 'sharper', 'j1');
+  assert.deepEqual(earlier(run()), ['j1']);
+  assert.deepEqual(earlier(run(), 'sharper'), ['j1']);
+  assert.deepEqual(earlier(run(), 'softer'), []);
+  assert.deepEqual(earlier(run({ params: { image_url: 'https://x/b.png' } })), []);
+});
+
+test('typing a music or sound prompt again is a new Run; an empty second click is not', () => {
+  for (const kind of ['music', 'sfx']) {
+    const request = { kind, provider: 'fal', model: 'm', prompt: 'rain', params: {} };
+    rememberRun(request, 'rain', `${kind}-1`);
+    assert.deepEqual(earlierRuns(request, { prompt: 'rain', audioUrl: '' }), []);
+    assert.deepEqual(earlierRuns({ ...request, prompt: kind }, { prompt: '', audioUrl: '' }), [`${kind}-1`]);
+  }
 });
 
 test('a Run that needs a typed prompt is not held back: the prompt is cleared after each submit', () => {
   const request = { kind: 'image', provider: 'fal', model: 'm', prompt: 'a fox', params: {} };
-  rememberRun(request, 'a fox', 'cloud:2');
-  assert.equal(repeatsPendingRun(request, { prompt: 'a fox', audioUrl: '' }, () => true), false);
+  rememberRun(request, 'a fox', 'j2');
+  assert.deepEqual(earlierRuns(request, { prompt: 'a fox', audioUrl: '' }), []);
 });

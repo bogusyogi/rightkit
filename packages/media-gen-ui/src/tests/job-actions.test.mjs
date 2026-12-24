@@ -12,6 +12,7 @@ import {
   submitWithUploadConsent,
   JOB_NOT_RETRYABLE,
   resendJob,
+  sendOnce,
   retryLocalJob
 } from '../lib/job-actions.ts';
 
@@ -42,7 +43,6 @@ test('retry submits the failed job stored model, not the model selected now', as
         sent.push({ request, label, aspect, refusal });
         return { jobId: 'job-2' };
       },
-      newRequestId: () => 'req-new',
       isConsentRefusal,
       agree: async () => assert.fail('no consent asked for a request without local files')
     }
@@ -50,7 +50,8 @@ test('retry submits the failed job stored model, not the model selected now', as
   assert.equal(ok, true);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].request.model, 'flux-old');
-  assert.equal(sent[0].request.request_id, 'req-new');
+  // Made from the newest job of the line, so sending it twice finds the same job.
+  assert.equal(sent[0].request.request_id, 'resend-job-1');
   assert.equal(sent[0].label, 'Fox');
   assert.equal(sent[0].aspect, '1:1');
   assert.equal(sent[0].refusal, undefined);
@@ -68,7 +69,6 @@ test('retry of a job with local images asks, then runs with the refusal as appro
         if (refusal === undefined) throw UPLOAD_REFUSAL;
         return { jobId: 'job-2' };
       },
-      newRequestId: () => 'req-1',
       isConsentRefusal,
       agree: async (refusal) => {
         asked += 1;
@@ -92,7 +92,6 @@ test('retry that the user declines sends nothing more', async () => {
         submits += 1;
         throw UPLOAD_REFUSAL;
       },
-      newRequestId: () => 'req-1',
       isConsentRefusal,
       agree: async () => false
     }
@@ -111,7 +110,6 @@ test('retry of an unreadable stored request fails with the regenerate message an
         submit: async () => {
           submits += 1;
         },
-        newRequestId: () => 'req',
         isConsentRefusal,
         agree: async () => true
       }
@@ -203,7 +201,6 @@ test('resume that the engine refuses does not mark the job fresh', async () => {
 const retryDeps = (status, submit) => ({
   fetchStatus: async () => storedJob({ status }),
   submit,
-  newRequestId: () => 'new-id',
   isConsentRefusal,
   agree: async () => true
 });
@@ -272,7 +269,7 @@ test('a fallback is remembered for its failed job: a second click or a retry sen
     return { jobId: 'fall-2' };
   };
   const fetchStatus = async (id) => storedJob({ job_id: id, status: id === 'fall-2' ? 'queued' : 'failed' });
-  assert.equal(await resendJob('fall-1', fetchStatus, send), true);
+  assert.deepEqual(await resendJob('fall-1', fetchStatus, send), { jobId: 'fall-2' });
   await assert.rejects(resendJob('fall-1', fetchStatus, send), { message: JOB_NOT_RETRYABLE });
   await assert.rejects(retryJob({ jobId: 'fall-1', label: 'Fox' }, { ...retryDeps('failed', send), fetchStatus }), { message: JOB_NOT_RETRYABLE });
   assert.equal(submits, 1);
@@ -289,4 +286,90 @@ test('a local job is run again on this computer with its model, prompt and size'
     [profile, 'a fox', 1344, 768],
     [profile, 'a fox', 512, 512]
   ]);
+});
+
+// The engine's rule for `generate`: a known request id answers with that job, whatever the request says.
+const engine = (prefix) => {
+  const states = {};
+  const ids = new Map();
+  let made = 0;
+  return {
+    states,
+    made: () => made,
+    fetchStatus: async (id) => storedJob({ job_id: id, status: states[id] ?? 'failed' }),
+    submit: async (requestId) => {
+      const known = ids.get(requestId);
+      if (known) return { jobId: known, status: states[known], deduplicated: true };
+      const jobId = `${prefix}-${(made += 1)}`;
+      ids.set(requestId, jobId);
+      states[jobId] = 'submitted';
+      return { jobId, status: 'submitted' };
+    }
+  };
+};
+const retryOn = (e, jobId, lose = false) =>
+  retryJob(
+    { jobId, label: 'Fox' },
+    {
+      ...retryDeps('failed', async (request) => {
+        const answer = await e.submit(request.request_id);
+        if (lose) throw new Error('answer lost');
+        return answer;
+      }),
+      fetchStatus: e.fetchStatus
+    }
+  );
+
+test('a retry whose answer was lost finds its job instead of paying again, and follows it once it fails', async () => {
+  const e = engine('lost');
+  await assert.rejects(retryOn(e, 'lost-a', true), /answer lost/);
+  // The same click again, as after a restart: the line holds only the first job.
+  assert.equal(await retryOn(e, 'lost-a'), true);
+  assert.equal(e.made(), 1);
+  await assert.rejects(retryOn(e, 'lost-a'), { message: JOB_NOT_RETRYABLE });
+  e.states['lost-1'] = 'failed';
+  assert.equal(await retryOn(e, 'lost-a'), true);
+  assert.equal(e.made(), 2);
+});
+
+test('a retry that is handed back an earlier job that has since failed sends the next one', async () => {
+  const e = engine('old');
+  await e.submit('resend-old-a');
+  e.states['old-1'] = 'failed';
+  assert.equal(await retryOn(e, 'old-a'), true);
+  assert.equal(e.made(), 2);
+  assert.equal(e.states['old-2'], 'submitted');
+});
+
+test('a retry and a repeated Run see each other: one pending job per line', async () => {
+  const done = (status) => ['complete', 'failed', 'cancelled'].includes(status);
+  const e = engine('line');
+  const run = (ids) => resendJob(ids, e.fetchStatus, e.submit, done);
+  // A failed, Retry sends line-1: the Run repeating A is refused while it runs.
+  assert.equal(await retryOn(e, 'line-a'), true);
+  await assert.rejects(run(['line-a']), { message: JOB_NOT_RETRYABLE });
+  // It failed and the Run sends line-2: Retry on A is refused while that runs.
+  e.states['line-1'] = 'failed';
+  assert.equal((await run(['line-a'])).jobId, 'line-2');
+  await assert.rejects(retryOn(e, 'line-a'), { message: JOB_NOT_RETRYABLE });
+  // A finished job may be run again, not retried.
+  e.states['line-2'] = 'complete';
+  assert.equal((await run(['line-a', 'line-2'])).jobId, 'line-3');
+  await assert.rejects(retryOn(e, 'line-a'), { message: JOB_NOT_RETRYABLE });
+  assert.equal(e.made(), 3);
+});
+
+test('a request is sent under the same id until the engine answers', async () => {
+  const request = { kind: 'music', provider: 'fal', model: 'm', prompt: 'once', params: {} };
+  const ids = [];
+  let next = 0;
+  const newId = () => `id-${(next += 1)}`;
+  const send = (fail) => async (sent) => {
+    ids.push(sent.request_id);
+    if (fail) throw new Error('answer lost');
+  };
+  await assert.rejects(sendOnce(request, newId, send(true)), /answer lost/);
+  await sendOnce(request, newId, send(false));
+  await sendOnce(request, newId, send(false));
+  assert.deepEqual(ids, ['id-1', 'id-1', 'id-2']);
 });
