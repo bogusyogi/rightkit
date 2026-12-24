@@ -264,6 +264,7 @@ extra_reads = ["crates/rightkit-android/android", "crates/rightkit-android/andro
 timeout_s = 3600
 setup = [
   { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 dependencies" },
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 -Prightkit.mesh=true dependencies" },
   { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android-agent-client dependencies" },
 ]
 build = [
@@ -272,6 +273,7 @@ build = [
 ]
 tests = [
   { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 test" },
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 -Prightkit.mesh=true test" },
   { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android-agent-client test" },
 ]
 
@@ -449,7 +451,7 @@ features = "host"
 features = "cli-run,drive-sync,engine-methods,link-replay,tool-broker"
 
 [workspace.rightkit-tauri-shell]
-features = "app-lock,background-update,companion,crash,daemon-host,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,pro-bridge,qa-probes,quick-fill,resident-attach,update,update-license,workspace-tools"
+features = "app-lock,background-update,companion,crash,daemon-host,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,pro-bridge,qa-probes,quick-fill,resident-attach,start-refusal,update,update-license,workspace-tools"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 [workspace.rightkit-overlay-win]

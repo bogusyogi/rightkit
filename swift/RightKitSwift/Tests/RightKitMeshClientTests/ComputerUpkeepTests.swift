@@ -1,0 +1,91 @@
+import XCTest
+@testable import RightKitMeshClient
+
+/// A computer client that keeps what it was asked, in order.
+actor RecordingComputerClient: ComputerClient {
+    private(set) var calls: [String] = []
+    private let paired: [Peer]
+
+    init(paired: [Peer] = []) { self.paired = paired }
+
+    func peers() async -> [Peer] { calls.append("peers"); return paired }
+    func peersFailure() async -> String? { nil }
+    func resumeFailure() async -> String? { nil }
+    func syncCircle(peer: Peer) async -> Bool { calls.append("sync"); return false }
+    func chats(peer: Peer) async throws -> [ChatSummary] { calls.append("chats"); return [] }
+    func claudeAccounts(peer: Peer) async -> [String: String] { [:] }
+    func claudeUsage(peer: Peer) async -> [ClaudeAccountUsage] { [] }
+    func messages(peer: Peer, chat: String, limit: Int) async throws -> [ChatMessage] { [] }
+    func receivedItems(peer: Peer) async throws -> [ReceivedItem] { calls.append("received"); return [] }
+
+    func beginPairing(qr: String) async throws -> PairingStep { throw CancellationError() }
+    func completePairing(id: String, code: String) async throws -> Peer { throw CancellationError() }
+    func cancelPairing(id: String) async {}
+    func unpair(peer: Peer) async {}
+    func takeReceived(peer: Peer, item: ReceivedItem, into file: URL) async throws { throw CancellationError() }
+    func acknowledgeReceived(peer: Peer, item: ReceivedItem) async throws { throw CancellationError() }
+    func adminQueue(peer: Peer) async throws -> AdminQueue { throw CancellationError() }
+    func spotCurrent(peer: Peer) async throws -> SpotTakeover? { nil }
+    func renewActivityLease(peer: Peer) async {}
+    func browserPending(peer: Peer) async throws -> [BrowserRequest] { [] }
+    func browserSessions(peer: Peer) async throws -> [BrowserSession] { [] }
+    func browserChallenge(peer: Peer, id: String) async throws -> String { throw CancellationError() }
+    func browserApprove(peer: Peer, id: String, nonce: String, keyID: String, sig: String) async throws -> String { throw CancellationError() }
+    func browserDeny(peer: Peer, id: String) async throws {}
+    func browserFrame(peer: Peer, session: String, afterSeq: Int) async throws -> BrowserFrame { throw CancellationError() }
+    func browserInput(peer: Peer, session: String, events: [BrowserInputEvent]) async throws {}
+    func browserDone(peer: Peer, session: String) async throws {}
+}
+
+@MainActor
+final class ComputerUpkeepTests: XCTestCase {
+    private let peer = Peer(id: "p", name: "Desk", platform: .mac, online: true)
+    private var store: ReceivedStore {
+        ReceivedStore(location: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+    }
+
+    func testALockedPhoneDoesNotPickUpWhatWasSent() async {
+        let client = RecordingComputerClient()
+        let feed = ComputerFeed(peer: peer, store: store, pickupFailed: "failed")
+        await feed.pickUpReceived(client: client, locked: { true })
+        let locked = await client.calls
+        XCTAssertEqual(locked, [])
+        await feed.pickUpReceived(client: client, locked: { false })
+        let unlocked = await client.calls
+        XCTAssertEqual(unlocked, ["received"])
+    }
+
+    func testPullingReadsTheChatsThenWhatWasSent() async {
+        let client = RecordingComputerClient()
+        let feed = ComputerFeed(peer: peer, store: store, pickupFailed: "failed")
+        await feed.pullToRefresh(client: client, locked: { false })
+        let calls = await client.calls
+        XCTAssertEqual(calls, ["chats", "received"])
+    }
+}
+
+@MainActor
+final class ComputerStartTests: XCTestCase {
+    private func list(_ client: RecordingComputerClient) -> ComputerList<RecordingComputerClient> {
+        ComputerList(
+            client: client, mesh: client,
+            store: ReceivedStore(location: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)),
+            orderKey: "test.order.\(UUID().uuidString)",
+            wording: ComputerListWording(pickupFailed: "", pairingFailed: { $0 }))
+    }
+
+    func testAPairedComputerCountsAsSetUpAfterTheListAndCircleAreRead() async {
+        let client = RecordingComputerClient(paired: [Peer(id: "p", name: "Desk", platform: .mac, online: true)])
+        var setUp = 0
+        await list(client).start { setUp += 1 }
+        let calls = await client.calls
+        XCTAssertEqual(calls, ["peers", "sync"])
+        XCTAssertEqual(setUp, 1)
+    }
+
+    func testNoComputerLeavesSetupOpen() async {
+        var setUp = 0
+        await list(RecordingComputerClient()).start { setUp += 1 }
+        XCTAssertEqual(setUp, 0)
+    }
+}

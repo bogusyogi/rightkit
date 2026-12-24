@@ -37,6 +37,13 @@ impl CarryOn {
         self.report("window.focus", window.set_focus());
     }
 
+    /// [`CarryOn::focus`], except in a hidden session, which takes no focus from the person.
+    pub fn focus_unless_hidden<R: Runtime>(self, window: &WebviewWindow<R>) {
+        if !crate::lifecycle::qa_hidden() {
+            self.focus(window);
+        }
+    }
+
     pub fn destroy<R: Runtime>(self, window: &WebviewWindow<R>) {
         self.report("window.destroy", window.destroy());
     }

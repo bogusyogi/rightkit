@@ -27,3 +27,23 @@ test("a term count the host already knows wins over the one read", async () => {
   assert.equal(await shown(null), 2);
   await act(async () => root.unmount());
 });
+
+test("the reading is the same object until a figure changes", async () => {
+  const client = { query: async () => ({ items: [], total: 0, has_more: false }), terms: async () => ["a"], isCancelled: () => false };
+  let stats: unknown;
+  function Host({ known }: { known?: number; tick: number }) {
+    stats = useHistoryStats(client, true, 0, known);
+    return null;
+  }
+  const root = createRoot(page.window.document.querySelector("main")!);
+  const shown = async (tick: number, known?: number) => {
+    await act(async () => root.render(createElement(Host, { known, tick })));
+    return stats;
+  };
+  const first = await shown(0);
+  assert.equal(await shown(1), first);
+  const counted = await shown(2, 7);
+  assert.notEqual(counted, first);
+  assert.equal(await shown(3, 7), counted);
+  await act(async () => root.unmount());
+});

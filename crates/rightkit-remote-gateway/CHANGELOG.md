@@ -4,6 +4,8 @@
 - Additive (feature `engine-door`), from a host, written, not compiled: `owner_door` (`OwnerDoor::owner`, `OwnerDoor::METHODS`, `approval`, the method names and `APPROVAL_QUERY_METHODS`), the engine's answers to the `remote.*` and `screen.*` methods and to other programs' approval questions. Both take the host's `gate::Gate`: a read-only engine answers none of them, and `owner` refuses every method to a program that is not one of the two owner surfaces.
 - Additive, moved from an app, not compiled: `cli::cli_failure` and `memory::runnable_profile_areas`.
 - Comments only: the protected keys, prefixes and owner commands name `RightKitSwift`'s `RemoteGatewayPolicy.swift` as the Mac copy.
+- Additive, moved from a host app, not compiled: `owner_settings::{hub_challenge_params, hub_signed_params, hub_setting_change}`, `OwnerChannel::take_piped_key` and `unlock::hub_pin_recovery`, the hub's side of an owner's change.
+- **Breaking**: `agent_secrets::entry::SecureEntry` has a `ready` field, asked before any secret prompt. Requires `rightkit-owner-approvals` 0.1.6.
 - Additive, moved from a host, not compiled: `chat_phone::NoChat`, the refusing stand-in for a build without chat.
 
 - Additive: `agent_run::{stamp_submitter_for, require_identified_submitter, ASSISTANT_MODE_TOOLS, ASSISTANT_RUN_LIMITS, profile_card_kind}`, a host engine's submitter checks, mode tool lists and run limits. Written, not compiled.

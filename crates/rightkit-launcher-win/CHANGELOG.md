@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.2
+- `results` and `clip_strip::tree` take an item's words from `Item::spoken`; what they say is unchanged. Not compiled or run.
 - Additive, moved from a host: `clip_strip::{StripMetrics, place, geometry, preview_pose}` (where the strip and its preview go) and `clip_strip::{StripNames, tree}` (its accessibility tree, with concealed items masked). Not compiled.
 - Additive, moved from a host, not compiled: `results::AskTarget::of_setting`, `panel::HotkeyStatus::is_problem`, `apps::alt_space_holder`, `chat::snip_post`.
 - Added `clip_strip`, moved from a host: the strip window over clipboard history (`start`, `StripSpec`, `StripHost`, `StripState`). Not compiled or run.

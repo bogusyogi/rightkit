@@ -47,6 +47,8 @@ pub mod shell_events;
 pub mod user_hotkeys;
 pub mod vocabulary_commands;
 pub mod whisper_host;
+#[cfg(feature = "tauri")]
+pub mod window_return;
 
 pub mod dictation_control;
 pub mod engine_events;
@@ -55,6 +57,7 @@ pub mod focus_coverage;
 #[cfg(target_os = "macos")]
 pub mod focus_diagnostics;
 pub mod host;
+pub mod host_session;
 pub mod hotkey_wiring;
 pub mod lifecycle;
 pub mod mic_meter;

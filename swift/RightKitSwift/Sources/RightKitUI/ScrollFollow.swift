@@ -45,3 +45,62 @@ extension View {
         }
     }
 }
+
+/// When a conversation scrolls to its end.
+enum ConversationEnd {
+    static func followsTurns(previousCount: Int, atEnd: Bool) -> Bool { atEnd || previousCount == 0 }
+    static func followsReply(underWay: Bool, atEnd: Bool) -> Bool { underWay && atEnd }
+}
+
+@available(iOS 18.0, macOS 15.0, watchOS 11.0, *)
+extension View {
+    /// Keeps the end in view as `changes` changes, while the reader is there. `atEnd` follows their scrolling;
+    /// the host sets it when the reader sends.
+    public func followsNewContent(
+        _ proxy: ScrollViewProxy, to end: some Hashable, changes: some Equatable, atEnd: Binding<Bool>,
+        within distance: CGFloat, animation: Animation?
+    ) -> some View {
+        onScrollNearBottom(within: distance) { atEnd.wrappedValue = $0 }
+            .onChange(of: changes) { _, _ in
+                guard atEnd.wrappedValue else { return }
+                proxy.scrollToBottom(end, animation: animation)
+            }
+    }
+
+    /// A conversation: the reader's own send always brings the end into view and the first turns do; later
+    /// turns and a reply getting under way do while the reader is there.
+    public func followsConversation(
+        _ proxy: ScrollViewProxy, to end: some Hashable, sent: Int, turns: Int, replying: Bool,
+        within distance: CGFloat, animation: Animation?
+    ) -> some View {
+        modifier(ConversationFollow(
+            proxy: proxy, end: end, sent: sent, turns: turns, replying: replying, distance: distance,
+            animation: animation))
+    }
+}
+
+@available(iOS 18.0, macOS 15.0, watchOS 11.0, *)
+private struct ConversationFollow<End: Hashable>: ViewModifier {
+    let proxy: ScrollViewProxy
+    let end: End
+    let sent: Int
+    let turns: Int
+    let replying: Bool
+    let distance: CGFloat
+    let animation: Animation?
+    @State private var atEnd = true
+
+    func body(content: Content) -> some View {
+        content
+            .onNearBottomChange(within: distance) { atEnd = $0 }
+            .onChange(of: sent) { show() }
+            .onChange(of: turns) { previous, _ in
+                if ConversationEnd.followsTurns(previousCount: previous, atEnd: atEnd) { show() }
+            }
+            .onChange(of: replying) { _, underWay in
+                if ConversationEnd.followsReply(underWay: underWay, atEnd: atEnd) { show() }
+            }
+    }
+
+    private func show() { proxy.scrollToBottom(end, animation: animation) }
+}

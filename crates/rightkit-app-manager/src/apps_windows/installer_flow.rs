@@ -235,6 +235,15 @@ impl Prompt {
         }
     }
 
+    /// Whether `choice` on this card acts on a package that could not be verified: the host words
+    /// that button as such.
+    pub fn acts_unverified(&self, choice: Choice) -> bool {
+        matches!(
+            (self, choice),
+            (Self::Untrusted(_), Choice::Install) | (Self::Unverifiable(_), Choice::ShowFile)
+        )
+    }
+
     /// Whether the card has a button row: work that cannot be stopped has none.
     pub fn has_buttons(&self) -> bool {
         self.stage() != Stage::Working || !self.choices().is_empty()
@@ -1275,6 +1284,20 @@ mod tests {
                 },
                 &[Open, Undo, Recycle],
             ),
+            (
+                Prompt::Installing {
+                    name: name(),
+                    cancel: true,
+                },
+                &[Cancel],
+            ),
+            (
+                Prompt::Installing {
+                    name: name(),
+                    cancel: false,
+                },
+                &[],
+            ),
             (Prompt::Closing(name()), &[]),
             (Prompt::Undoing(name()), &[]),
             (
@@ -1290,6 +1313,32 @@ mod tests {
         for (prompt, offered) in cases {
             assert_eq!(prompt.choices(), offered, "{prompt:?}");
         }
+    }
+
+    #[test]
+    fn only_a_button_on_an_unverified_package_is_worded_as_such() {
+        let item = Item {
+            path: PathBuf::from("app.msi"),
+            kind: PackageKind::Msi,
+            trust: Trust::Unsigned,
+            name: "App".into(),
+            version: "2".into(),
+            installed: None,
+            id: "app".into(),
+            location: None,
+            running: false,
+            uncertain: false,
+            same_signer: false,
+            relaunch: Vec::new(),
+            staged: None,
+        };
+        let untrusted = Prompt::Untrusted(item.clone());
+        let unverifiable = Prompt::Unverifiable(item.clone());
+        assert!(untrusted.acts_unverified(Choice::Install));
+        assert!(unverifiable.acts_unverified(Choice::ShowFile));
+        assert!(!Prompt::Ask(item).acts_unverified(Choice::Install));
+        assert!(!Prompt::Several(2).acts_unverified(Choice::ShowFile));
+        assert!(!untrusted.acts_unverified(Choice::Dismiss));
     }
 
     #[test]
@@ -1343,6 +1392,67 @@ mod tests {
                 ..facts(PackageKind::Exe)
             }),
             Route::Untrusted
+        );
+    }
+
+    #[test]
+    fn each_refusal_alone_stops_an_unasked_install() {
+        let msi = facts(PackageKind::Msi);
+        let refusals = [
+            (
+                Facts {
+                    signed: false,
+                    ..msi
+                },
+                Route::Untrusted,
+            ),
+            (
+                Facts {
+                    staged: false,
+                    ..msi
+                },
+                Route::Unverifiable,
+            ),
+            (Facts { auto: false, ..msi }, Route::Ask),
+            (facts(PackageKind::Exe), Route::Installer),
+            (
+                Facts {
+                    installed: true,
+                    ..msi
+                },
+                Route::AskReplace,
+            ),
+            (
+                Facts {
+                    installed: true,
+                    running: true,
+                    ..msi
+                },
+                Route::QuitAndUpdate,
+            ),
+        ];
+        for (refused, expected) in refusals {
+            assert_eq!(route(refused), expected, "{expected:?}");
+        }
+        let replacing = Facts {
+            installed: true,
+            replaces: true,
+            ..msi
+        };
+        assert_eq!(route(replacing), Route::AutoReplace);
+        assert_eq!(
+            route(Facts {
+                signed: false,
+                ..replacing
+            }),
+            Route::Untrusted
+        );
+        assert_eq!(
+            route(Facts {
+                staged: false,
+                ..replacing
+            }),
+            Route::Unverifiable
         );
     }
 

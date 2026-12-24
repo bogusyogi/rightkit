@@ -556,6 +556,11 @@ mod tests {
     use super::*;
     use crate::card::{Button, CardContent, Panel};
     use rightkit_win_ui::glyphs::Symbol;
+    use rightkit_win_ui::raii::OwnedWindow;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, WINDOW_STYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+    };
+    use windows::core::w;
 
     const WORDS: Words<'static> = Words {
         tools: "Tools",
@@ -611,6 +616,47 @@ mod tests {
 
     fn ids(tree: &Tree) -> Vec<&str> {
         tree.items().iter().map(|item| item.id.as_str()).collect()
+    }
+
+    /// A blank card window off every screen's usual area, destroyed on drop.
+    fn window(style: WINDOW_STYLE) -> OwnedWindow {
+        // SAFETY: a system class and static strings; no parent, menu or creation data.
+        let made = unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP | style,
+                -4000,
+                -4000,
+                40,
+                20,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        OwnedWindow::adopt(made.expect("a window"))
+    }
+
+    #[test]
+    fn a_card_is_in_the_tree_only_while_its_window_shows_for_that_notch() {
+        let added = |cards: &Cards<()>, notch: isize| {
+            let mut tree = Tree::new();
+            add_shown_card(&mut tree, &WORDS, cards, notch, || None);
+            tree.items().len()
+        };
+        let mut cards = Cards::<()>::new();
+        cards.shown = Some(shown(vec![Row::Note("Low".into())], true, false));
+        assert_eq!(added(&cards, 1), 0, "no card window yet");
+        cards.window = Some(window(WINDOW_STYLE(0)));
+        assert_eq!(added(&cards, 1), 0, "hidden");
+        cards.window = Some(window(WS_VISIBLE));
+        assert_eq!(added(&cards, 1), 2);
+        assert_eq!(added(&cards, 2), 0, "another notch's card");
+        cards.shown = None;
+        assert_eq!(added(&cards, 1), 0);
     }
 
     #[test]

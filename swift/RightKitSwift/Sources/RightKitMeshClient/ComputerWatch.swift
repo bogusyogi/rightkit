@@ -23,10 +23,21 @@ extension ComputerFeed {
                 await refreshAdmin(client: client)
                 await refreshBrowser(client: client)
                 if peer.platform.hasDesktopSections { await refreshSpot(client: client) }
-                if !locked() { await refreshReceived(client: client) }
+                await pickUpReceived(client: client, locked: locked)
             }
             try? await Task.sleep(for: .seconds(4))
         }
+    }
+
+    /// Takes what the computer sent, unless the app is locked.
+    public func pickUpReceived(client: any ComputerClient, locked: @MainActor () -> Bool) async {
+        if !locked() { await refreshReceived(client: client) }
+    }
+
+    /// The owner's pull to refresh: the chats, then what the computer sent.
+    public func pullToRefresh(client: any ComputerClient, locked: @MainActor () -> Bool) async {
+        await refresh(client: client)
+        await pickUpReceived(client: client, locked: locked)
     }
 
     /// The line under the chat list: when the list is from, or why it could not be read.
@@ -53,6 +64,14 @@ extension ComputerFeed {
 }
 
 extension ComputerList {
+    /// The first read of the list, then of the circle. `setUp` runs when a computer is already paired, so
+    /// first-run setup counts as done.
+    public func start(setUp: @MainActor () -> Void) async {
+        await reload()
+        await syncCircle()
+        if isSetUp { setUp() }
+    }
+
     /// Looks for a takeover on every reachable desktop every 5 seconds until cancelled.
     public func watchSpots(client: any ComputerClient, locked: @MainActor () -> Bool) async {
         while !Task.isCancelled {
