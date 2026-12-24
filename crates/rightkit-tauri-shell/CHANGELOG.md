@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.8.24
+
+- Additive (feature `engine`), not compiled: `engine::EngineSpec::stdio(program, args)`, the spec of a sidecar that serves on `--stdio`. Moved from RightPass.
 - Security (feature `engine`): a failed `rk_shell_engine_call` or `rk_shell_engine_call_tagged` sent the engine's message to the webview unscrubbed. It is now scrubbed, and left out without feature `logs`. `details`, engine event frames and `hello` are unchanged. Not compiled or run.
 - Security (feature `engine`): the engine lifecycle event sent the raw stderr tail, and unscrubbed exit reasons and failure messages, to the webview. The events sent at startup and on lifecycle changes, `rk_shell_ready` and `rk_shell_engine_status` now scrub them with `rightkit_logs::scrub_text`, and leave them out in a build without feature `logs`. Not compiled or run.
 - Additive, moved from an app, not compiled: `host::registered_license_client_unless_guarded` (feature `license`) leaves licensing disabled while the credential guard is active, and `engine_log::remove_retired_log` (feature `logs`) deletes the engine log file an app wrote itself before the shell runtime took its events.

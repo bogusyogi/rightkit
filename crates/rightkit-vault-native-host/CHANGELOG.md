@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.6
+- The crate ships no program: each app builds its own host from the library. The one here carried RightPass's names. Re-exports `LOCKDOWN`. Not compiled.
 - New module `register::command_line`: `parse`, `execute` and `run` install, uninstall and report a host from the command line, headless, with explicit extension ids; host name, description and lockdown names come from the caller.
 - Fixed: on Linux the Firefox manifest goes to `~/.mozilla/native-messaging-hosts`, the folder Firefox reads; it went to `~/.mozilla/NativeMessagingHosts`.
 

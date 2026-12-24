@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.13 (unpublished)
+- `relaunchForUpdate` takes `linux: { platform, relaunch }`: the restart on Linux, where the shell has no helper. Additive. Moved from RightPass.
 
 - `createAppUpdateClient()` in `./native`: the Pro version, the restart after an install and a failed restart leaving the update ready.
 - `createUpdateFlow().createUpdatesAdapter()` also answers `manualDownload` (`pending`, `open`), so a settings section can offer the staged installer. Additive.

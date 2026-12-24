@@ -12,7 +12,7 @@ use crate::{Error, ItemKind, Result, Vault};
 /// The file in the accounts folder that lists the accounts.
 const FILE_NAME: &str = "accounts.json";
 /// The vault file an accounts folder holds before it lists any account.
-const FIRST_VAULT_FILE: &str = "vault.rkpv";
+const FIRST_VAULT_FILE: &str = crate::names::VAULT_FILE;
 /// The name given to the account listed for `FIRST_VAULT_FILE`.
 const FIRST_NAME: &str = "Personal";
 const VAULT_EXTENSION: &str = ".rkpv";

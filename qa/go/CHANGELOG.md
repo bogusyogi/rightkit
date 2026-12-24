@@ -1,5 +1,10 @@
 # Changelog
 
+
+## Unreleased (RightPass port)
+
+- `legalgate.AcceptOwner` and `journeys.RefuseTimeout`. Moved from RightPass. Not compiled.
+- `owner.LaunchHidden`, `owner.RequireHealth` and `owner.InstalledEngine`; `rightctl.(*Session).RequireHealth`, `rightctl.SessionFolder` and `rightctl.AppPid`; `vaultscreen.RequireNoVault`; `installed.CommandLine`, `installed.EndedClean` and `installed.StartSidecar`; new package `testrun` (run lock, owner-data guard, proved run folder). Moved from RightPass. Not compiled.
 ## Unreleased
 
 - Add what HeardRight's journeys still held (written, not compiled): `canonicaleval` (the canonical-corpus WER scorer; the caller now names the report's corpus); `dictation` gains `Dictate`, `RequireDelivered`, `Field.Hold` (hold-to-talk), `CardGrid` (speech-model card reader) and `PageOf`; `appdriver` gains `ReadState`, `LabelSlug` and `Choice`; `eventlog.Mark` and `From`; `rightctl.Pids`; `desktopcapture.Rect.FromRight` and `FromCorner`; `capturejourney.RegionAbove`; `desktopinput.VisibleTitled` and `KeepPointer` (Windows). Selectors, labels, clips and waits come from the caller.

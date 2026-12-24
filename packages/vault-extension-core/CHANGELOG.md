@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.3.1
+- Fix: `codeOnly` dropped the line after a trailing empty `//` comment, so the source bans did not read it. The policy also refuses a manifest with no public key or no Firefox id.
+- `extensionApi<T>()` (root and `pageRules`): Firefox's `browser` or Chromium's `chrome`. Additive. Moved from the RightPass extension. Not built.
 - `requestTimeoutMs`, `pollMinutes`, `maxMatches`, `maxChoices` and `maxItemIdChars` of `startBackground` are optional and default to the new `BACKGROUND_DEFAULTS` (15000, 0.5, 50, 50, 128), moved from the RightPass extension. Not built.
 
 ## 0.3.0

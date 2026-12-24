@@ -83,6 +83,19 @@ impl EngineSpec {
             call_timeout: Some(Duration::from_secs(60)),
         }
     }
+
+    /// The spec of an engine sidecar that serves its protocol on stdio (`rightkit-engine-host`'s convention):
+    /// `program <args> --stdio`, with no console window.
+    pub fn stdio(program: impl Into<std::path::PathBuf>, args: &[&str]) -> Self {
+        let program = program.into();
+        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        Self::new(move || {
+            let mut command = OwnedCommand::new(&program);
+            command.command_mut().args(&args).arg("--stdio");
+            command.windows_hide();
+            command
+        })
+    }
 }
 
 /// Who needs the engine, and when it may leave. See [`EngineHost::hold`].
