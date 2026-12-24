@@ -14627,6 +14627,7 @@ dependencies = [
  "rightkit-engine-host",
  "rightkit-ffmpeg",
  "rightkit-fs",
+ "rightkit-media-gen-client",
  "rightkit-timeline",
  "rightkit-transcript",
  "serde",

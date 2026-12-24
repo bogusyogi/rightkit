@@ -2,6 +2,12 @@
 
 ## 0.1.5 (unpublished)
 
+- New, additive (feature `bundle`, off by default): `bundle` owns `bundle.export` and `bundle.import`, portable project bundles moved from CutRight. The host supplies the manifest kind, engine version, staging prefix and `BundleLimits`. Requires `rightkit-fs` 0.5.6. Not compiled.
+- Security (`bundle`, against the code it replaces): import accepted members export never writes, including `exports/batches/*.json`, `renders/`, `qa/` and lock files; two members that land on one file; and source records naming files the bundle does not carry. All are refused.
+- Security (`bundle`): a member named by another name of an earlier file, such as the Windows 8.3 short name `project/PROJEC~1.JSO` or `SETTIN~1.JSO`, replaced the checked `project.json` or `settings.json` in staging, passing the overwrite and source-record refusals. A staged file is never replaced: a later member landing on it with other bytes is refused. Not compiled.
+- Security (`bundle`): a network or device path (`\\host\share`, `//`, `\\?\UNC\`) in a source record, in `settings.json` or in a generated-source record entered the imported project, where a later verify or export opened it. Such a bundle is refused, including one exported as `referenced` from sources on a network share; a `settings.json` that is not JSON is refused too. Local absolute references still import. Not compiled.
+- Security (`bundle`): import opened and hashed whatever path the manifest named, so a network path handed the person's sign-in to that server; such a path is reported `network_path` and not opened.
+- Security (`bundle`): no bound on the manifest, on JSON members read whole, on member count or on total size; `BundleLimits` bounds each.
 - Requires `rightkit-fs` 0.5.6: the sweep of 0.5.3 to 0.5.5 does not check the computer, so it could remove a temp another computer on a shared folder was still writing.
 - A render, ingest or still render killed midway left its temp file, which can be very large, in the project for good. The next run into that folder now removes it, unless the computer was restarted in between: then it stays. Temps left by earlier versions stay. A project copy or bundle that skips temp files must also skip names with `.rkowned-`. Not compiled.
 - Security: a batch state file, which an imported project can carry, could name a cover or output key outside the batch, so choosing a new cover deleted or wrote that file. Such a state file is now refused. Not compiled.
