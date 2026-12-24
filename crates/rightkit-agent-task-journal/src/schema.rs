@@ -348,18 +348,27 @@ pub(crate) fn bump_epoch(conn: &Connection) -> JobResult<u64> {
 }
 
 /// Tables that say how the journal works and hold nothing a person wrote: versions, counters, the owner epoch and the switches.
-const KEPT_BY_ERASE: [&str; 2] = ["pulse_journal_meta", rightkit_job_queue::OWNER_TABLE];
+/// `sqlite_sequence` is SQLite's own counter: event numbers must go on rising.
+const KEPT_BY_ERASE: [&str; 3] = [
+    "pulse_journal_meta",
+    rightkit_job_queue::OWNER_TABLE,
+    "sqlite_sequence",
+];
 
 /// Deletes every row but those of [`KEPT_BY_ERASE`], inside the caller's transaction. It goes by the tables the file has, so a table
-/// added later is erased too. No tombstone is written: sync must not carry this to another computer as deletions.
-pub(crate) fn erase_rows(conn: &Connection) -> JobResult<()> {
+/// added later is erased too, and so are SQLite's statistics, which hold samples of the indexed ids. A link request that could still
+/// be delivered again keeps its row, or it would run a second time; the row holds ids only. No tombstone is written: sync must not
+/// carry this to another computer as deletions.
+pub(crate) fn erase_rows(conn: &Connection, link_margin_ms: u64) -> JobResult<()> {
     conn.execute_batch("PRAGMA defer_foreign_keys = ON")?;
     let tables = conn
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")?
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
     for table in tables {
-        if !KEPT_BY_ERASE.contains(&table.as_str()) {
+        if table == "pulse_link_requests" {
+            link::prune(conn, now_ms(), link_margin_ms)?;
+        } else if !KEPT_BY_ERASE.contains(&table.as_str()) {
             conn.execute(&format!("DELETE FROM \"{table}\""), [])?;
         }
     }

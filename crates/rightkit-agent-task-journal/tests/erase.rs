@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rightkit_agent_task_contract::TaskEnvelope;
 use rightkit_agent_task_journal::{
-    Journal, JournalHost, KindFacts, Lane, LogLevel, TaskError, TaskInput,
+    Journal, JournalHost, KindFacts, Lane, LinkEntry, LinkSubmit, LogLevel, TaskError, TaskInput,
 };
 use rightkit_job_queue::rusqlite::{params, Connection};
 use rightkit_job_queue::JobResult;
@@ -98,7 +98,7 @@ fn erase_leaves_nothing_in_the_files_of_an_open_journal_and_it_keeps_working() {
     let _ = std::fs::remove_dir_all(&dir);
     let path = dir.join("tasks.db");
     let journal = open(&path);
-    let id = journal.submit(&task("one")).unwrap()["task_id"]
+    let id = journal.submit(&task(SECRET)).unwrap()["task_id"]
         .as_str()
         .unwrap()
         .to_string();
@@ -112,6 +112,9 @@ fn erase_leaves_nothing_in_the_files_of_an_open_journal_and_it_keeps_working() {
         )
         .unwrap();
     drop(beside);
+    drop(journal);
+    // The second opening writes SQLite's statistics, which hold samples of the ids.
+    let journal = open(&path);
     assert!(!holding(&dir).is_empty());
     let epoch = journal.owner_epoch();
 
@@ -127,9 +130,41 @@ fn erase_leaves_nothing_in_the_files_of_an_open_journal_and_it_keeps_working() {
 
     journal.erase().unwrap();
     // The same key is a new task: the journal does not remember the erased one.
-    let again = journal.submit(&task("one")).unwrap();
+    let again = journal.submit(&task(SECRET)).unwrap();
     assert_ne!(again["task_id"], id.as_str());
     drop(journal);
     assert_eq!(open(&path).owner_epoch(), epoch + 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn link(request_id: &str, expires_at_ms: u64) -> LinkEntry {
+    LinkEntry {
+        request_id: request_id.into(),
+        device_id: "phone".into(),
+        pairing_id: "pair".into(),
+        body_sha256: [7; 32],
+        issued_at_ms: 1,
+        expires_at_ms,
+    }
+}
+
+#[test]
+fn a_link_request_that_is_delivered_again_after_the_erase_does_not_run_a_second_time() {
+    let dir = std::env::temp_dir().join(format!("journal-erase-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let journal = open(&dir.join("tasks.db"));
+    let alive = link("alive", i64::MAX as u64);
+    let expired = link("expired", 1);
+    for (key, entry) in [("one", &alive), ("two", &expired)] {
+        let accepted = journal.submit_linked(&task(key), entry).unwrap();
+        assert!(matches!(accepted, LinkSubmit::Accepted(_)));
+    }
+
+    journal.erase().unwrap();
+    let again = journal.submit_linked(&task("one"), &alive);
+    assert_eq!(again.unwrap_err().code, "task_not_found");
+    assert!(journal.link_row("alive").unwrap().is_some());
+    assert!(journal.link_row("expired").unwrap().is_none());
+    drop(journal);
     let _ = std::fs::remove_dir_all(&dir);
 }

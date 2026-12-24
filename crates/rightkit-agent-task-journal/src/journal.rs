@@ -925,10 +925,13 @@ impl Journal {
     /// Erases every task, record and event of the open journal, and their traces in its files: the wipe of a computer the owner
     /// revoked. A running task is stopped by the loss of its row (`RunCtl::state`). Nothing is marked as deleted, so sync carries
     /// none of it to another computer; stop the sync first. The versions, counters and switches stay, and the journal keeps working.
+    /// A link request that has not expired keeps its row of ids, so a second delivery is refused and does not run again.
     /// Safe to repeat: on an error the caller calls it again.
     pub fn erase(&self) -> JobResult<()> {
         let _gate = lock(&self.gate);
-        self.store.write(schema::erase_rows)?;
+        let link_margin = self.host.link_prune_margin_ms();
+        self.store
+            .write(|conn| schema::erase_rows(conn, link_margin))?;
         self.store.read(schema::shrink)
     }
 
