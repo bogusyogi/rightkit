@@ -1457,6 +1457,42 @@ fn invalid_app_id_error(e: &instance::InvalidAppId) -> Box<dyn std::error::Error
     format!("rightkit-tauri-shell: single-instance cannot start, app id is not usable: {e}").into()
 }
 
+/// Engine-authored text on its way to the webview: scrubbed, or left out when this build has no
+/// scrubber (feature `logs` off).
+#[cfg(all(feature = "engine", feature = "logs"))]
+fn webview_text(text: &str) -> String {
+    rightkit_logs::scrub_text(text)
+}
+
+#[cfg(all(feature = "engine", not(feature = "logs")))]
+fn webview_text(_: &str) -> String {
+    String::new()
+}
+
+/// The supervisor's lifecycle event as the webview may see it.
+#[cfg(feature = "engine")]
+fn webview_lifecycle_event(mut event: engine::LifecycleEvent) -> engine::LifecycleEvent {
+    let scrub = |text: Option<String>| {
+        text.map(|text| webview_text(&text))
+            .filter(|text| !text.is_empty())
+    };
+    event.stderr_tail = scrub(event.stderr_tail);
+    event.last_exit_reason = scrub(event.last_exit_reason);
+    event.message = webview_text(&event.message);
+    event
+}
+
+/// A lifecycle state (`EngineHost::lifecycle` or the start outcome) as the webview may see it.
+#[cfg(feature = "engine")]
+fn webview_lifecycle_state(mut state: serde_json::Value) -> serde_json::Value {
+    for key in ["message", "last_error"] {
+        if let Some(serde_json::Value::String(text)) = state.get_mut(key) {
+            *text = webview_text(text);
+        }
+    }
+    state
+}
+
 /// The window-visibility policy a configuration declares.
 fn show_policy_of(cfg: &ShellBuilder) -> lifecycle::ShowPolicy {
     lifecycle::ShowPolicy {
@@ -1766,7 +1802,9 @@ fn setup(
                         match events.recv_timeout(std::time::Duration::from_millis(250)) {
                             Ok(event) => {
                                 let _ = handle.emit(EVENT_ENGINE, serde_json::json!({
-                                    "call": "$lifecycle", "event": host.lifecycle(), "supervisor": event
+                                    "call": "$lifecycle",
+                                    "event": webview_lifecycle_state(host.lifecycle()),
+                                    "supervisor": webview_lifecycle_event(event)
                                 }));
                             }
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -1818,6 +1856,7 @@ fn setup(
                         serde_json::json!({"state": "error", "code": e.code, "message": e.message})
                     }
                 };
+                let payload = webview_lifecycle_state(payload);
                 engine.set_lifecycle(payload.clone());
                 if !supervised {
                     let _ = handle.emit(
@@ -2252,6 +2291,32 @@ macro_rules! __rk_handler_pdf {
 #[cfg(not(feature = "pdf-host"))]
 macro_rules! __rk_handler_pdf {
     ($($cmd:tt)*) => { $crate::__rk_handler_logs![$($cmd)*] };
+}
+
+#[cfg(all(test, feature = "engine"))]
+mod webview_lifecycle_tests {
+    #[test]
+    fn engine_text_is_scrubbed_before_it_reaches_the_webview() {
+        let raw = "GET https://h.example/o?fields=a,b&sig=S1 by ada@example.com";
+        let event = super::webview_lifecycle_event(crate::engine::LifecycleEvent {
+            state: rightkit_job_queue::Lifecycle::Down,
+            generation: 1,
+            attempt: 1,
+            restart_count_window: 0,
+            last_exit_code: Some(1),
+            last_exit_reason: Some(raw.into()),
+            recovery_ms: None,
+            stderr_tail: Some(raw.into()),
+            restart_on_demand: false,
+            message: raw.into(),
+        });
+        let state = super::webview_lifecycle_state(
+            serde_json::json!({"message": raw, "last_error": raw}),
+        );
+        let out = format!("{event:?} {state}");
+        assert!(!out.contains("S1") && !out.contains("ada@"), "{out}");
+        assert_eq!(cfg!(feature = "logs"), event.stderr_tail.is_some());
+    }
 }
 
 #[cfg(test)]

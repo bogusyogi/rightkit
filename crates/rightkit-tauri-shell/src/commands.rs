@@ -85,7 +85,10 @@ pub fn rk_shell_ready(
     crate::lifecycle::mark_links_ready(webview.label(), &state.main_label, &state.frontend_ready);
     crate::lifecycle::flush_links(&app);
     #[cfg(feature = "engine")]
-    let engine = state.engine.as_ref().map(|e| e.lifecycle());
+    let engine = state
+        .engine
+        .as_ref()
+        .map(|e| crate::webview_lifecycle_state(e.lifecycle()));
     #[cfg(not(feature = "engine"))]
     let engine: Option<Value> = None;
     Ok(
@@ -650,7 +653,7 @@ pub fn rk_shell_engine_status(
             .state::<ShellState>()
             .engine
             .as_ref()
-            .map(|e| e.lifecycle()))
+            .map(|e| crate::webview_lifecycle_state(e.lifecycle())))
     }
     #[cfg(not(feature = "engine"))]
     {

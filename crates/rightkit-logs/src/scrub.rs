@@ -972,10 +972,16 @@ fn redact_url_text_counted(text: &str) -> (String, u64, u64) {
 
 /// Byte length of the URL token at the start of `after` (the text following `://`). A bracketed
 /// IPv6 authority is skipped whole before the terminator search, so its `]` does not end the URL.
+///
+/// A comma, bracket or apostrophe does not end a URL inside its userinfo, nor one that goes on to
+/// a query or fragment: such a URL runs to whitespace, a double quote, a backtick or an angle
+/// bracket, and only closing punctuation at its very end is left outside. Where prose and URL
+/// cannot be told apart, more is redacted, not less.
 fn url_token_end(after: &str) -> usize {
-    let authority_end = after.find(['/', '?', '#']).unwrap_or(after.len());
-    let host_start = after[..authority_end].rfind('@').map_or(0, |at| at + 1);
-    let mut from = 0;
+    let run = &after[..after.find(is_url_hard_terminator).unwrap_or(after.len())];
+    let authority_end = run.find(['/', '?', '#']).unwrap_or(run.len());
+    let host_start = run[..authority_end].rfind('@').map_or(0, |at| at + 1);
+    let mut from = host_start;
     if after[host_start..].starts_with('[') {
         if let Some(close) = after[host_start..].find(']') {
             let inside = &after[host_start + 1..host_start + close];
@@ -984,13 +990,30 @@ fn url_token_end(after: &str) -> usize {
             }
         }
     }
-    after[from..]
+    let end = after[from..]
         .find(is_url_terminator)
-        .map_or(after.len(), |i| from + i)
+        .map_or(after.len(), |i| from + i);
+    let Some(mark) = run[from..].find(['?', '#']).map(|i| from + i) else {
+        return end;
+    };
+    // A second URL before the `?` is redacted on its own, so that it loses its userinfo too.
+    if mark > end && run[end..mark].contains("://") {
+        return end;
+    }
+    let core = run
+        .trim_end_matches([')', ']', '}', ',', '\'', '.', ';', ':'])
+        .len();
+    run[core..]
+        .find([')', ']', '}', ',', '\''])
+        .map_or(run.len(), |i| core + i)
+}
+
+fn is_url_hard_terminator(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '"' | '<' | '>' | '`')
 }
 
 fn is_url_terminator(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`' | ')' | ']' | '}' | ',')
+    is_url_hard_terminator(c) || matches!(c, ')' | ']' | '}' | ',' | '\'')
 }
 
 /// Redact one URL token (the text after `://`): userinfo dropped, query to `?[redacted]`,
@@ -1133,6 +1156,43 @@ mod url_text_tests {
             redact_url_text("see [https://[::1]/?t=1] done"),
             "see [https://[::1]/?[redacted]] done"
         );
+    }
+
+    #[test]
+    fn commas_and_brackets_do_not_cut_a_query_short() {
+        for (input, expected) in [
+            (
+                "url 'https://h.example/p?q=it's&sig=S1' failed",
+                "url 'https://h.example/p?[redacted]' failed",
+            ),
+            ("https://h.example/p#it's,S1", "https://h.example/p"),
+            (
+                "https://u:pa,s(s)'S1@h.example/a failed",
+                "https://h.example/a failed",
+            ),
+            (
+                "GET https://h.example/o?fields=a,b&f=(x)[0]{y}&X-Amz-Signature=S1 failed",
+                "GET https://h.example/o?[redacted] failed",
+            ),
+            (
+                "https://h.example/w_1,h_2/a_(b).png?sig=S1",
+                "https://h.example/w_1,h_2/a_(b).png?[redacted]",
+            ),
+            (
+                "(see https://h.example/p?sig=a,S1), then",
+                "(see https://h.example/p?[redacted]), then",
+            ),
+            (
+                "[https://h.example/p?sig=a)S1].",
+                "[https://h.example/p?[redacted]].",
+            ),
+            (
+                "https://a.example,https://u:pw@b.example/?sig=S1",
+                "https://a.example,https://b.example/?[redacted]",
+            ),
+        ] {
+            assert_eq!(redact_url_text(input), expected);
+        }
     }
 
     #[test]

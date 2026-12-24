@@ -2,6 +2,7 @@
 
 ## 0.1.10
 
+- Security: `scrubLogText` stopped redacting a URL at a comma, bracket or apostrophe inside its query, fragment or `user:password@` (and at the `]` of an IPv6 host), leaving the rest readable. Matches `rightkit-logs` 0.4.8. Not compiled or run.
 - `diagnosticReportText`, `diagnosticSourceLevel` and the `DiagnosticReport` types: a host's crash and log report. Moved from an app; additive. Written, not compiled.
 - `installRendererLogging`: logs `app_started` and `renderer_error` events with no message or stack. Additive.
 

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.8
+- Security: URL redaction (`redact_url_text` and every text scrub) stopped at a comma, bracket or apostrophe inside a query, fragment or `user:password@`, or in the path before a query, leaving the rest readable. Such a URL now runs to whitespace, a double quote, a backtick or an angle bracket; closing punctuation at its end stays outside. Not compiled or run.
 - Additive, written, not compiled: `activity::{assemble, Source, Moves}`, reading a history's sources into one timeline.
 - Fixed (Windows): crash and diagnostic reports named Windows 11 as "Windows 10". A build from 22000 is now named Windows 11. Not compiled.
 - Additive, moved from a host: `EventFile`, a capped JSONL event file written off the calling thread, and `stderr_sink`, a child's standard error into a rotating file. Not compiled or run.
