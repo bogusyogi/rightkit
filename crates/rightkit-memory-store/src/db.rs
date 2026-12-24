@@ -98,6 +98,57 @@ fn staged_backups(store: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(staged)
 }
 
+/// The backups the schema upgrades left beside the store (`<store>.pre-*.bak`) that are still
+/// readable without the key.
+fn plaintext_upgrade_backups(store: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let name = store.file_name().unwrap_or_default().to_string_lossy();
+    let prefix = format!("{name}.pre-");
+    let folder = match store.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
+    let entries = match std::fs::read_dir(folder) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let mut backups = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let file = entry.file_name();
+        let file = file.to_string_lossy();
+        if file.starts_with(&prefix) && file.ends_with(".bak") && !store_is_sealed(&entry.path()) {
+            backups.push(entry.path());
+        }
+    }
+    Ok(backups)
+}
+
+/// Encrypt one upgrade backup where it is. It is replaced only by a copy that reads the same.
+fn seal_upgrade_backup(backup: &Path, key: &[u8; 32]) -> Result<(), String> {
+    let fail = |error: &dyn std::fmt::Display| format!("encrypt {}: {error}", backup.display());
+    let sealing = sealing_path(backup);
+    if sealing.exists() {
+        std::fs::remove_file(&sealing).map_err(|error| fail(&error))?;
+    }
+    export_encrypted_copy(backup, &sealing, key).map_err(|error| fail(&error))?;
+    {
+        let plain = DbOptions::new(backup)
+            .open_read_only()
+            .map_err(|error| fail(&error))?;
+        let copy = DbOptions::new(&sealing)
+            .with_raw_key(*key)
+            .open_read_only()
+            .map_err(|error| fail(&error))?;
+        let before = table_digest(&plain).map_err(|error| fail(&error))?;
+        let after = table_digest(&copy).map_err(|error| fail(&error))?;
+        if before != after {
+            return Err(fail(&"the encrypted copy does not match"));
+        }
+    }
+    rightkit_fs::publish_file(&sealing, backup).map_err(|error| fail(&error))?;
+    Ok(())
+}
+
 fn table_digest(conn: &Connection) -> rusqlite::Result<(usize, u64, String)> {
     let mut names: Vec<String> = conn
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?
@@ -142,6 +193,8 @@ pub fn seal_unfinished(store: &Path) -> bool {
     sealing_path(store).exists()
         || plaintext_backup_path(store).exists()
         || staged_backups(store).map_or(true, |staged| !staged.is_empty())
+        || (store_is_sealed(store)
+            && plaintext_upgrade_backups(store).map_or(true, |backups| !backups.is_empty()))
 }
 
 /// Settle what an interrupted seal left. The key is needed only when the store is sealed. The caller
@@ -177,6 +230,14 @@ pub fn settle_interrupted_seal(store: &Path, key: Option<&[u8; 32]>) -> Result<(
     for path in staged {
         std::fs::remove_file(&path)
             .map_err(|error| format!("remove {}: {error}", path.display()))?;
+    }
+    if store_is_sealed(store) {
+        let backups = plaintext_upgrade_backups(store)
+            .map_err(|error| format!("look for backups beside {}: {error}", store.display()))?;
+        for backup in backups {
+            let key = key.ok_or("the store is sealed and its key is not known")?;
+            seal_upgrade_backup(&backup, key)?;
+        }
     }
     Ok(())
 }
@@ -732,6 +793,29 @@ mod tests {
         assert!(!seal_unfinished(&path));
         assert!(staged.iter().all(|file| !file.exists()));
         assert!(path.exists() && of_another.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_plaintext_upgrade_backup_beside_an_encrypted_store_is_unfinished_work() {
+        let dir = std::env::temp_dir().join(format!(
+            "rightkit-memory-store-db-test-{}-upgrade-backup",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("memory.db");
+        let backup = dir.join("memory.db.pre-v2.bak");
+        drop(open_store(&backup).unwrap());
+        // A plain store leaves its backups as they are.
+        drop(open_store(&path).unwrap());
+        assert!(!seal_unfinished(&path));
+        // Anything that does not start as a plaintext database reads as an encrypted one.
+        std::fs::write(&path, [0x5a_u8; 4096]).unwrap();
+        assert!(seal_unfinished(&path));
+        let error = settle_interrupted_seal(&path, None).unwrap_err();
+        assert!(error.contains("its key is not known"), "{error}");
+        assert!(backup.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
