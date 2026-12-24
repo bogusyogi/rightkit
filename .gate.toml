@@ -177,6 +177,9 @@ features = "client"
 features = "commands"
 
 # The same for these: preflight refuses a crate whose tests sit behind a feature no step turns on (scripts/ci/unrun-tests.mjs).
+[workspace.rightkit-sync-keys]
+features = "runtime"
+
 [workspace.rightkit-mcp]
 features = "agent_mcp,advanced-http,agent_mcp-host-env"
 # The keyring set replaces the loader the trust-gate tests use, so its sign-in tests run by themselves.
