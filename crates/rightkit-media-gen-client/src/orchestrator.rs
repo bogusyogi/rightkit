@@ -284,6 +284,19 @@ impl<R: Runner> Orchestrator<R> {
                 });
             }
         }
+        if entry.state == RequestState::Failed {
+            // Pending again before the engine is asked: when the answer is lost, `recover` must
+            // find the job this call may have bought.
+            self.journal.update(|d| {
+                if let Some(e) = d.requests.get_mut(rid) {
+                    if e.job_id.is_none() {
+                        e.state = RequestState::Pending;
+                        e.error = None;
+                    }
+                }
+                Ok(())
+            })?;
+        }
         let spec = GenerateSpec {
             kind: entry.kind,
             provider: entry.provider.clone(),

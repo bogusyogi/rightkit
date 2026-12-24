@@ -661,6 +661,29 @@ fn a_refusal_the_user_can_put_right_is_asked_again_only_when_submitted_again() {
 }
 
 #[test]
+fn a_lost_reply_to_a_request_submitted_again_is_recovered_without_a_second_job() {
+    let h = harness();
+    let o = h.orchestrator();
+    h.fake.set(|st| st.refusal = Some("spend_cap"));
+    assert!(o.submit(&spec(), Some("req-cap")).is_err());
+    h.fake.set(|st| {
+        st.refusal = None;
+        st.crash_next_generate = true;
+    });
+    assert!(
+        o.submit(&spec(), Some("req-cap")).is_err(),
+        "the reply was lost"
+    );
+    assert_eq!(o.request("req-cap").unwrap().state, RequestState::Pending);
+
+    let out = o.recover().unwrap();
+    assert_eq!(out.len(), 1);
+    let sub = out[0].1.as_ref().unwrap();
+    assert_eq!(sub.job_id, "job-1");
+    assert!(sub.deduplicated);
+}
+
+#[test]
 fn a_corrupt_journal_is_refused_and_never_overwritten() {
     let h = harness();
     let o = h.orchestrator();
