@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (unpublished; 0.2.7 was never published)
+- `useRecentDashboard` option `wordsSince`: the host counts the words of the week in its store, so "this week" and the time saved are no longer short past the recent rows. Without the option nothing changes. Additive. Not compiled.
 - **Breaking**, fix: a shorter "Keep" asks first, with the number of rows it deletes. `LibraryRetention.set` takes `mayDelete` and resolves a `LibraryRetentionChange`.
 - Fix: when deleting the old rows fails, "Keep" shows the period the host has stored.
 - `useHistoryLibrary`: holding Delete or Backspace no longer confirms its own question and deletes the selected records. Each step needs a press of its own.
