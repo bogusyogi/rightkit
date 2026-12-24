@@ -994,6 +994,9 @@ mod imp {
     /// Owned by one thread of one process at a time, so that looking for marks and changing the
     /// ACL or exemption list happen as one step. `scope` is the folder whose ACL changes (whatever
     /// the SID, as each change rewrites the whole list), or `loopback` for the one exemption list.
+    /// One name for every permission rewrite: inherited entries cross folders, so nested roots must not change at once.
+    const ACL_CHANGES: &str = "acl";
+
     struct GrantLock(*mut c_void);
 
     impl GrantLock {
@@ -1108,7 +1111,7 @@ mod imp {
             match registry.get_mut(&key) {
                 Some(entry) => {
                     if writable && !entry.writable {
-                        let _change = GrantLock::take(&lease_path_key(path))?;
+                        let _change = GrantLock::take(ACL_CHANGES)?;
                         let mark = GrantMark::hold(&key, true)?;
                         grant_sid_path_access(path, sid, writable)?;
                         entry.mark = mark;
@@ -1121,7 +1124,7 @@ mod imp {
                     // write-capable ACE for this SID is stale (leaked by a
                     // crashed run): remove it before granting the narrower
                     // read/execute access.
-                    let _change = GrantLock::take(&lease_path_key(path))?;
+                    let _change = GrantLock::take(ACL_CHANGES)?;
                     if !writable
                         && !GrantMark::held_anywhere(&key, true)
                         && path_has_write_grant(path, sid)
@@ -1184,7 +1187,7 @@ mod imp {
                 return;
             }
             let writable = entry.writable;
-            let change = GrantLock::take(&lease_path_key(&self.path));
+            let change = GrantLock::take(ACL_CHANGES);
             // Closes this process's mark before looking for anyone else's.
             drop(registry.remove(&self.key).map(|entry| entry.mark));
             // Without the lock nothing says who else holds the grant: it stays.
