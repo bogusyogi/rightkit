@@ -63,6 +63,8 @@ fn bind_message(error: BindError) -> String {
             reason: VerificationFailure::Manifest(e),
             ..
         } => e.to_string(),
+        // Catalog failures: this bind verifies by manifest, so none is produced.
+        #[cfg(feature = "catalog")]
         other => other.to_string(),
     }
 }
