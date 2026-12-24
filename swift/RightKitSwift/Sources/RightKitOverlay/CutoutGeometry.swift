@@ -57,6 +57,18 @@ public struct RightKitCutoutProximity: Equatable, Sendable {
         guard settled, let old, let new else { return false }
         return old.joined != new.joined
     }
+
+    /// Whether a bar's reading runs across the cutout: readings are shown and a bar of one cell is joined.
+    public static func readsAcross(_ cutout: RightKitCutoutProximity?, showsReadings: Bool, cellCount: Int) -> Bool {
+        showsReadings && cutout?.joined == true && cellCount == 1
+    }
+
+    /// The depth a bar is drawn at: `merged` while it is joined to the cutout, else `expanded` or `resting`.
+    public static func barDepth(_ cutout: RightKitCutoutProximity?, isExpanded: Bool, resting: CGFloat,
+                                expanded: CGFloat, merged: CGFloat) -> CGFloat {
+        if cutout?.joined == true { return merged }
+        return isExpanded ? expanded : resting
+    }
 }
 
 /// One drawn piece of a bar, measured along its edge from the panel's start.
