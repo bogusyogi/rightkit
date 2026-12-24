@@ -290,10 +290,10 @@ fn execute_request(request: GitRequest) -> Result<Value, String> {
     require_absolute_workspace(&request.workspace_root)?;
     let loopback = validated_loopback(request.loopback_base.as_deref())?;
     // libgit2 will not move a file it calls modified, so these run with the pointers back in place.
+    // `pull` does the same itself, after its download.
     let moves_files = matches!(
         request.operation.as_str(),
-        "pull"
-            | "switchBranch"
+        "switchBranch"
             | "merge"
             | "rebase"
             | "rebaseContinue"
@@ -869,7 +869,11 @@ fn pull_fetched(repo: &Repository) -> Result<Value, String> {
             "Pull is not a fast-forward; resolve merge or rebase on cloud/computer.".into(),
         );
     }
-    fast_forward(repo, &head_name, annotated.id(), "pull")?;
+    // Only now, so an app killed during the download still has its LFS files.
+    let hydrated = dehydrate_lfs(repo)?;
+    let moved = fast_forward(repo, &head_name, annotated.id(), "pull");
+    restore_lfs(repo, &hydrated);
+    moved?;
     Ok(json!({"result": "fastForward", "commit": annotated.id().to_string()}))
 }
 
@@ -885,6 +889,7 @@ fn fast_forward(
     let commit = repo
         .find_commit(target)
         .map_err(|error| format!("Read branch commit: {error}"))?;
+    keep_ignored_files(repo, &commit_index(&commit)?)?;
     repo.checkout_tree(commit.as_object(), Some(CheckoutBuilder::new().safe()))
         .map_err(|error| format!("Check out fast-forward: {error}"))?;
     repo.find_reference(head_name)
@@ -894,6 +899,61 @@ fn fast_forward(
             &format!("{} fast-forward {what}", rightkit_agent_config::app_name()),
         )
         .map_err(|error| format!("Fast-forward branch: {error}"))?;
+    Ok(())
+}
+
+fn commit_index(commit: &git2::Commit<'_>) -> Result<git2::Index, String> {
+    let failed = |error: git2::Error| format!("Read commit files: {error}");
+    let mut index = git2::Index::new().map_err(failed)?;
+    index
+        .read_tree(&commit.tree().map_err(failed)?)
+        .map_err(failed)?;
+    Ok(index)
+}
+
+/// A safe checkout replaces an ignored file, unread, when `incoming` adds its path, so refuse
+/// before anything moves. A file that already holds the incoming content is let through, which
+/// `overwrite_ignored(false)` would not do; in a merge that flag would also drop the incoming file
+/// from the merge commit, because conflicts are allowed there.
+fn keep_ignored_files(repo: &Repository, incoming: &git2::Index) -> Result<(), String> {
+    let Some(root) = repo.workdir() else {
+        return Ok(());
+    };
+    let head = repo.head().ok().and_then(|head| head.peel_to_tree().ok());
+    // Stage 1 is a conflict's common ancestor, which is never written.
+    for entry in incoming.iter().filter(|entry| (entry.flags >> 12) & 3 != 1) {
+        let path = String::from_utf8_lossy(&entry.path);
+        let path = Path::new(&*path);
+        // The path itself, or a file standing where one of its folders has to go.
+        for at in path.ancestors().filter(|at| !at.as_os_str().is_empty()) {
+            // The safe checkout already protects what is tracked.
+            if head.as_ref().is_some_and(|tree| tree.get_path(at).is_ok()) {
+                break;
+            }
+            let file = root.join(at);
+            let Ok(found) = std::fs::symlink_metadata(&file) else {
+                continue;
+            };
+            if at != path && found.is_dir() {
+                continue;
+            }
+            let ignored = repo
+                .is_path_ignored(at)
+                .map_err(|error| format!("Check ignored files: {error}"))?;
+            let same = || {
+                at == path
+                    && found.is_file()
+                    && git2::Oid::hash_file(git2::ObjectType::Blob, &file)
+                        .is_ok_and(|id| id == entry.id)
+            };
+            if ignored && !same() {
+                return Err(format!(
+                    "'{}' is ignored by Git here and the incoming change would overwrite it. Move or rename it, then try again.",
+                    at.display()
+                ));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -940,10 +1000,7 @@ fn stage(repo: &Repository, paths: Option<&[String]>) -> Result<Value, String> {
                 continue;
             }
             if is_edited_lfs_file(repo, &index, path) {
-                return Err(format!(
-                    "'{}' is a Git LFS file and LFS upload is not supported, so a changed one cannot be staged.",
-                    path.display()
-                ));
+                return Err(lfs_stage_refusal(path));
             }
             index
                 .add_path(path)
@@ -1032,7 +1089,7 @@ fn push_refspec(
     {
         if let Some(path) = lfs_file_missing_on_origin(repo, tip.id())? {
             return Err(format!(
-                "Push refused: '{path}' is a new Git LFS file and LFS upload is not supported, so nobody else could download it."
+                "Push refused: '{path}' is a new Git LFS file and LFS upload is not supported, so nobody else could download it. Reverting it does not help, because the commit that added it would still be pushed; only a branch without that commit can be."
             ));
         }
     }
@@ -1116,6 +1173,7 @@ fn switch_branch(repo: &Repository, raw: Option<&str>) -> Result<Value, String> 
         .get()
         .peel_to_commit()
         .map_err(|error| format!("Read branch commit: {error}"))?;
+    keep_ignored_files(repo, &commit_index(&commit)?)?;
     // Files before HEAD, as in `fast_forward`.
     repo.checkout_tree(commit.as_object(), Some(CheckoutBuilder::new().safe()))
         .map_err(|error| format!("Check out branch: {error}"))?;
@@ -1315,6 +1373,18 @@ fn stage_hunk(
             return Err(mismatch());
         }
     }
+    // A deletion puts no new content in the index.
+    if diff
+        .deltas()
+        .any(|delta| delta.status() != git2::Delta::Deleted)
+    {
+        let index = repo
+            .index()
+            .map_err(|error| format!("Open index: {error}"))?;
+        if is_edited_lfs_file(repo, &index, selected) {
+            return Err(lfs_stage_refusal(selected));
+        }
+    }
     repo.apply(&diff, git2::ApplyLocation::Index, None)
         .map_err(|error| format!("Stage hunk: {error}"))?;
     Ok(json!({"paths": [selected.display().to_string()]}))
@@ -1450,6 +1520,13 @@ fn merge(repo: &Repository, request: &GitRequest) -> Result<Value, String> {
     if !analysis.is_normal() {
         return Err("These branches cannot be merged.".into());
     }
+    let their_commit = repo
+        .find_commit(annotated.id())
+        .map_err(|error| format!("Read branch commit: {error}"))?;
+    let planned = repo
+        .merge_commits(&head_commit, &their_commit, None)
+        .map_err(|error| format!("Plan merge: {error}"))?;
+    keep_ignored_files(repo, &planned)?;
     repo.reference(
         &format!("refs/{}/premerge", rightkit_agent_config::host_slug()),
         head_commit.id(),
@@ -1480,9 +1557,6 @@ fn merge(repo: &Repository, request: &GitRequest) -> Result<Value, String> {
     let tree = repo
         .find_tree(tree_id)
         .map_err(|error| format!("Read tree: {error}"))?;
-    let their_commit = repo
-        .find_commit(annotated.id())
-        .map_err(|error| format!("Read branch commit: {error}"))?;
     let oid = repo
         .commit(
             Some("HEAD"),
@@ -1921,6 +1995,7 @@ fn revert(repo: &Repository, request: &GitRequest) -> Result<Value, String> {
         "Revert \"{summary}\"\n\nThis reverts commit {}.\n",
         target.id()
     );
+    keep_ignored_files(repo, &index)?;
     // Update the files first: the checkout baseline is HEAD, so committing
     // first would leave nothing to check out.
     repo.checkout_tree(tree.as_object(), Some(CheckoutBuilder::new().safe()))
@@ -2206,9 +2281,9 @@ fn lfs_pointer_blob(repo: &Repository, id: git2::Oid) -> Option<(String, u64)> {
 }
 
 /// `Index::get_path` panics on an empty path or one starting with `./`.
-fn index_entry(index: &git2::Index, path: &Path) -> Option<git2::IndexEntry> {
+fn index_entry(index: &git2::Index, path: &Path, stage: i32) -> Option<git2::IndexEntry> {
     match path.components().next() {
-        Some(Component::Normal(_)) => index.get_path(path, 0),
+        Some(Component::Normal(_)) => index.get_path(path, stage),
         _ => None,
     }
 }
@@ -2216,7 +2291,7 @@ fn index_entry(index: &git2::Index, path: &Path) -> Option<git2::IndexEntry> {
 /// Whether `path` is an LFS file `lfsFetch` filled: the index holds its pointer and the file holds
 /// exactly the bytes that pointer names. libgit2 runs no LFS filter, so it calls the file modified.
 fn is_hydrated(repo: &Repository, index: &git2::Index, path: &Path) -> bool {
-    let (Some(root), Some(entry)) = (repo.workdir(), index_entry(index, path)) else {
+    let (Some(root), Some(entry)) = (repo.workdir(), index_entry(index, path, 0)) else {
         return false;
     };
     let Some((oid, size)) = lfs_pointer_blob(repo, entry.id) else {
@@ -2250,13 +2325,23 @@ fn is_edited_lfs_file(repo: &Repository, index: &git2::Index, path: &Path) -> bo
     let Some(root) = repo.workdir() else {
         return false;
     };
-    index_entry(index, path).is_some_and(|entry| lfs_pointer_blob(repo, entry.id).is_some())
-        && !is_lfs_pointer_file(&root.join(path))
+    // A conflicted path has no stage 0; its two sides are stages 2 and 3.
+    [0, 2, 3].into_iter().any(|stage| {
+        index_entry(index, path, stage)
+            .is_some_and(|entry| lfs_pointer_blob(repo, entry.id).is_some())
+    }) && !is_lfs_pointer_file(&root.join(path))
         && repo
             .get_attr(path, "filter", git2::AttrCheckFlags::default())
             .ok()
             .flatten()
             == Some("lfs")
+}
+
+fn lfs_stage_refusal(path: &Path) -> String {
+    format!(
+        "'{}' is a Git LFS file and LFS upload is not supported, so a changed one cannot be staged.",
+        path.display()
+    )
 }
 
 struct HydratedFile {
@@ -2317,6 +2402,12 @@ fn dehydrate_lfs_file(
     if hash_file(&cached)? != (oid.clone(), size) {
         return Err(format!(
             "Cached LFS object {oid} failed size/hash verification."
+        ));
+    }
+    // Read the file last: it may have been saved since it was found unchanged.
+    if hash_file(&file)? != (oid.clone(), size) {
+        return Err(format!(
+            "'{path}' changed just now and was left as it is. Try again."
         ));
     }
     atomic_write(&file, &pointer)?;
@@ -2841,13 +2932,6 @@ fn hydrate_lfs_object(
     object_path: &Path,
 ) -> Result<(), String> {
     let target = contained_existing_path(root, Path::new(relative))?;
-    let pointer = std::fs::read_to_string(&target)
-        .map_err(|error| format!("Read LFS pointer '{relative}': {error}"))?;
-    if parse_lfs_pointer_text(&pointer) != Some((oid.to_string(), size)) {
-        return Err(format!(
-            "LFS pointer '{relative}' changed before hydration."
-        ));
-    }
     let (actual_oid, actual_size) = hash_file(object_path)?;
     if actual_oid != oid || actual_size != size {
         return Err(format!(
@@ -2856,6 +2940,14 @@ fn hydrate_lfs_object(
     }
     let mut input = File::open(object_path)
         .map_err(|error| format!("Open cached LFS object {oid}: {error}"))?;
+    // Read the file last: a save made while the object was verified must not be overwritten.
+    let pointer = std::fs::read_to_string(&target)
+        .map_err(|error| format!("Read LFS pointer '{relative}': {error}"))?;
+    if parse_lfs_pointer_text(&pointer) != Some((oid.to_string(), size)) {
+        return Err(format!(
+            "LFS pointer '{relative}' changed before hydration."
+        ));
+    }
     rightkit_fs::atomic_write_with(&target, rightkit_fs::AtomicOptions::default(), |file| {
         std::io::copy(&mut input, file).map(|_| ())
     })
@@ -3562,10 +3654,7 @@ mod tests {
             );
             assert_eq!(made["ok"], true, "{made}");
         }
-        let second = format!(
-            "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize 7\n",
-            "a".repeat(64)
-        );
+        let second = pointer_to("a");
         let reopened = Repository::open(directory.path()).unwrap();
         commit_files(&reopened, &[("model.bin", second.as_str())], "newer model");
         let switch = |branch: &str| {
@@ -3601,6 +3690,177 @@ mod tests {
         );
     }
 
+    fn pointer_to(digit: &str) -> String {
+        format!(
+            "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize 7\n",
+            digit.repeat(64)
+        )
+    }
+
+    #[test]
+    fn a_pull_keeps_a_fetched_lfs_file_or_brings_the_new_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let (origin, phone) = origin_and_clone(directory.path());
+        track_and_commit(&origin);
+        fetch_origin(&phone);
+        pull_fetched(&phone).unwrap();
+        // `track_and_commit` wrote through its own handles.
+        let origin = Repository::open(origin.workdir().unwrap()).unwrap();
+        commit_files(&origin, &[("a.txt", "theirs\n")], "unrelated");
+        fetch_origin(&phone);
+
+        let file = phone.workdir().unwrap().join("model.bin");
+        let (oid, _) = parse_lfs_pointer_text(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let cached = |repo: &Repository| {
+            lfs_object_path(&repo.path().join("lfs").join("objects"), &oid).unwrap()
+        };
+        std::fs::create_dir_all(cached(&phone).parent().unwrap()).unwrap();
+        std::fs::copy(cached(&origin), cached(&phone)).unwrap();
+        let local = phone
+            .find_remote("origin")
+            .unwrap()
+            .url()
+            .unwrap()
+            .to_owned();
+        phone
+            .remote_set_url("origin", "https://github.com/owner/repo.git")
+            .unwrap();
+        fetch_lfs(&phone);
+        assert_eq!(pull_fetched(&phone).unwrap()["result"], "fastForward");
+        assert_eq!(read(&phone, "a.txt"), "theirs\n");
+        assert_eq!(std::fs::read(&file).unwrap(), LFS_BYTES);
+        assert!(!has_changes(&phone).unwrap());
+
+        let newer = pointer_to("a");
+        commit_files(&origin, &[("model.bin", newer.as_str())], "newer model");
+        phone.remote_set_url("origin", &local).unwrap();
+        fetch_origin(&phone);
+        assert_eq!(pull_fetched(&phone).unwrap()["result"], "fastForward");
+        assert_eq!(std::fs::read(&file).unwrap(), newer.as_bytes());
+    }
+
+    #[test]
+    fn an_edit_saved_while_the_pointer_is_swapped_in_is_kept() {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = Repository::init(directory.path()).unwrap();
+        repo.remote("origin", "https://github.com/owner/repo.git")
+            .unwrap();
+        track_and_commit(&repo);
+        fetch_lfs(&repo);
+        let file = directory.path().join("model.bin");
+        // As if saved after `dehydrate_lfs` had found the file unchanged.
+        std::fs::write(&file, b"saved just now").unwrap();
+        let reopened = Repository::open(directory.path()).unwrap();
+        let index = reopened.index().unwrap();
+        assert!(dehydrate_lfs_file(&reopened, &index, "model.bin").is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"saved just now");
+    }
+
+    #[test]
+    fn a_hunk_never_puts_raw_text_over_an_lfs_pointer() {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = Repository::init(directory.path()).unwrap();
+        track_and_commit(&repo);
+        let file = directory.path().join("model.bin");
+        let patch = || {
+            run(&repo, json!({"operation": "diff"}))["value"]["diff"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let stage_hunk = |patch: String| {
+            run(
+                &repo,
+                json!({"operation": "stageHunk", "paths": ["model.bin"], "patch": patch}),
+            )
+        };
+
+        std::fs::write(&file, "edited on the phone\n").unwrap();
+        let edit = patch();
+        assert!(edit.contains("+edited on the phone"), "{edit}");
+        let staged = stage_hunk(edit);
+        assert!(
+            staged["error"].as_str().unwrap().contains("LFS"),
+            "{staged}"
+        );
+
+        std::fs::remove_file(&file).unwrap();
+        let removed = stage_hunk(patch());
+        assert_eq!(removed["ok"], true, "{removed}");
+    }
+
+    #[test]
+    fn a_conflicted_lfs_file_is_never_staged_as_raw_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = Repository::init(directory.path()).unwrap();
+        track_and_commit(&repo);
+        let repo = Repository::open(directory.path()).unwrap();
+        let main = repo.head().unwrap().shorthand().unwrap().to_owned();
+        create_branch(&repo, Some("work")).unwrap();
+        commit_files(&repo, &[("model.bin", pointer_to("a").as_str())], "theirs");
+        switch_branch(&repo, Some(&main)).unwrap();
+        commit_files(&repo, &[("model.bin", pointer_to("b").as_str())], "ours");
+        let merged = run(&repo, json!({"operation": "merge", "branch": "work"}));
+        assert_eq!(merged["value"]["state"], "conflicted", "{merged}");
+
+        std::fs::write(directory.path().join("model.bin"), b"resolved by hand").unwrap();
+        let staged = run(&repo, json!({"operation": "stage", "paths": ["model.bin"]}));
+        assert!(
+            staged["error"].as_str().unwrap().contains("LFS"),
+            "{staged}"
+        );
+    }
+
+    fn ignore_on_this_device(repo: &Repository, pattern: &str) {
+        std::fs::create_dir_all(repo.path().join("info")).unwrap();
+        std::fs::write(repo.path().join("info").join("exclude"), pattern).unwrap();
+    }
+
+    #[test]
+    fn a_pull_overwrites_an_ignored_file_only_with_the_same_content() {
+        let directory = tempfile::tempdir().unwrap();
+        let (origin, phone) = origin_and_clone(directory.path());
+        ignore_on_this_device(&phone, "local.env\n");
+        let file = phone.workdir().unwrap().join("local.env");
+        std::fs::write(&file, "mine\n").unwrap();
+        commit_files(&origin, &[("local.env", "theirs\n")], "theirs");
+        fetch_origin(&phone);
+        let before = phone.head().unwrap().target();
+
+        assert!(pull_fetched(&phone).unwrap_err().contains("local.env"));
+        assert_eq!(std::fs::read(&file).unwrap(), b"mine\n");
+        assert_eq!(phone.head().unwrap().target(), before);
+
+        std::fs::write(&file, "theirs\n").unwrap();
+        assert_eq!(pull_fetched(&phone).unwrap()["result"], "fastForward");
+    }
+
+    #[test]
+    fn a_switch_and_a_merge_keep_an_ignored_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = Repository::init(directory.path()).unwrap();
+        commit_files(&repo, &[("a.txt", "one\n")], "first");
+        let main = repo.head().unwrap().shorthand().unwrap().to_owned();
+        create_branch(&repo, Some("work")).unwrap();
+        commit_files(&repo, &[("local.env", "theirs\n")], "theirs");
+        switch_branch(&repo, Some(&main)).unwrap();
+        commit_files(&repo, &[("b.txt", "ours\n")], "ours");
+        ignore_on_this_device(&repo, "local.env\n");
+        let file = directory.path().join("local.env");
+        std::fs::write(&file, "mine\n").unwrap();
+        let before = repo.head().unwrap().target();
+
+        for operation in ["switchBranch", "merge"] {
+            let done = run(&repo, json!({"operation": operation, "branch": "work"}));
+            assert!(
+                done["error"].as_str().unwrap().contains("local.env"),
+                "{done}"
+            );
+            assert_eq!(std::fs::read(&file).unwrap(), b"mine\n");
+            assert_eq!(repo.head().unwrap().target(), before);
+        }
+    }
+
     #[test]
     fn a_conflicted_pointer_file_is_never_filled() {
         let directory = tempfile::tempdir().unwrap();
@@ -3634,6 +3894,7 @@ mod tests {
             error.contains("model.bin") && error.contains("LFS"),
             "{error}"
         );
+        assert!(error.contains("Reverting it does not help"), "{error}");
 
         // Once origin has it, neither it nor a copy under another name is new.
         let phone = Repository::open(phone.workdir().unwrap()).unwrap();
