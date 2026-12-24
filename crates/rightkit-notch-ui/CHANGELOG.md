@@ -1,8 +1,9 @@
 # Changelog
 
 ## 0.2.7
+- `card::push_windows` and `Panel::session_actions`: grouping of usage windows with their detail rows, and the actions of session rows. Moved from a host. Not compiled.
 - `gauges`: which readings go on a cell's rings, the text under them and the gauge past its limit. Moved from a host. Not compiled.
-- Additive, moved from a host. `dock` (Windows): one docked window per display (`Dock`, `Panel`, `DockHost`, `DockSettings`): reconcile with retry, follow the active display, redock, fold, minimise in place. Not compiled or run.
+- Additive, moved from a host. `dock` (Windows): one docked window per display (`Dock`, `Panel`, `DockHost`, `DockSettings`): reconcile with retry, follow the active display, redock, fold, minimise in place. Also the refresh pass with full-screen hiding, self-heal and republish, drawing only what changed, motion and working-arc timers. Not compiled or run.
 - `motion::Sweeps`: ring values glide to a new reading and a ring turns once per refresh. Moved from a host. Not compiled.
 - Additive, moved from a host. `throttle::StallWatch` (slow pass, card frame and window message logging, hover-to-card timing) and `survey::Request::new`. Not compiled or run.
 - `wheel_window::chosen_tools`: the chosen tools that are offered and shown, in order. Moved from a host. Not compiled.

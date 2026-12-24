@@ -43,6 +43,28 @@ pub enum Report {
     Drives(Vec<Drive>),
 }
 
+impl Report {
+    /// The whole degrees Celsius of the drive a volume sits on: the drive reported as `name`,
+    /// or for the system volume the only drive there is. `None` when it is out of reach or
+    /// states no temperature.
+    pub fn volume_celsius(&self, name: &str, system: bool) -> Option<i64> {
+        let Report::Drives(drives) = self else {
+            return None;
+        };
+        let drive = match drives.as_slice() {
+            [only] if system => Some(only),
+            _ => drives.iter().find(|d| d.name.eq_ignore_ascii_case(name)),
+        }?;
+        let celsius = drive
+            .last
+            .as_ref()
+            .filter(|_| drive.reachable)
+            .and_then(|reading| reading.temperature_c)
+            .filter(|c| c.is_finite())?;
+        Some(celsius.round() as i64)
+    }
+}
+
 static REPORT: Mutex<Report> = Mutex::new(Report::Pending);
 
 pub fn current() -> Report {
