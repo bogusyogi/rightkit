@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.1 (unpublished)
+- `useLocaleChoice` takes `settled`: a host read that ended with no stored language follows the system. `followedChoice` is that rule. Moved from an app; additive. Written, not compiled.
+
 
 - `createI18n` returns `useLocaleChoice` and `dateLocale`. Moved from an app; additive. Written, not compiled.
 - Issue #416 (Pulse Windows port): the Rust pair `rightkit-i18n` now loads these catalogs in native code. No change to the TypeScript runtime.

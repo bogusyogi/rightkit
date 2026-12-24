@@ -51,6 +51,9 @@ export interface Account {
 export const cachedAt = (account: ClaudeAccount): number | null => (account.active ? null : (account.capturedAt ?? null));
 
 /** An account can be forgotten once it is not the active one and its sign-in is gone from this computer. */
+/** The short name of a provider: the first word of its account's name. */
+export const providerShortName = (name: string): string => name.split(" ")[0]!;
+
 export const canForget = (account: ClaudeAccount): boolean => !account.active && account.onDisk === false;
 
 /** What can be done with a provider's login as it stands. `keychainFallback` is the value to send, null where it has no keychain. */

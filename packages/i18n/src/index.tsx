@@ -97,6 +97,9 @@ function render(message: Message | undefined, args: readonly unknown[]): string 
 
 const normalizeTag = (value: string): string => value.trim().replace(/_/g, "-").toLowerCase();
 
+/** The language choice to follow: the host's stored one, "system" once its read has settled without one, else none yet. */
+export const followedChoice = (choice: unknown, settled: boolean): unknown => choice ?? (settled ? "system" : undefined);
+
 export function createI18n<C extends Catalog>(english: C, options: I18nOptions<C> = {}) {
   const defaultLocale = options.defaultLocale ?? "en";
   const loaders = options.loaders ?? {};
@@ -218,8 +221,9 @@ export function createI18n<C extends Catalog>(english: C, options: I18nOptions<C
 
   function useI18n(): I18nValue<C> { return useContext(Context); }
 
-  /** Shows the host's stored language choice, a tag or "system"; the default language when it names none. Nothing until it is known. */
-  function useLocaleChoice(choice: unknown, onError: (cause: unknown) => void): void {
+  /** Shows the host's stored language choice, a tag or "system"; the default language when it names none. Nothing until it is known: a choice, or `settled` for a read that ended without one. */
+  function useLocaleChoice(stored: unknown, onError: (cause: unknown) => void, settled = false): void {
+    const choice = followedChoice(stored, settled);
     const { setLocale } = useI18n();
     const failed = useRef(onError);
     failed.current = onError;
