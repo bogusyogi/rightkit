@@ -400,7 +400,8 @@ fn dequote(raw: &str) -> Option<String> {
 }
 
 /// Programs with an option that writes or runs something, and wrappers that run their operand: a
-/// wildcard at the start of an argument could expand to a file named like that option or program.
+/// wildcard at the start of an argument, or in one that starts with `-`, could expand to a file
+/// named like that option or program.
 const GLOB_SENSITIVE: &[&str] = &[
     "cargo", "chrt", "date", "diff", "env", "file", "find", "git", "go", "hostname", "ionice",
     "kubectl", "nice", "npm", "pnpm", "printf", "rg", "sed", "sort", "stdbuf", "test", "timeout",
@@ -589,9 +590,12 @@ fn parse_plain_command_from_node(
                         .iter()
                         .any(|word| program_name(word).is_some_and(|name| names.contains(&name)))
                 };
-                // Any wildcard in a `sed` word can bring in a file name that is read as a script.
-                let wildcard = (text.starts_with(['*', '?', '[']) && runs(GLOB_SENSITIVE))
-                    || (text.contains(['*', '?', '[']) && runs(&["sed"]));
+                // Any wildcard in a `sed` or `printf` word can bring in a file name that is read
+                // as a script or a format.
+                let globbed = text.contains(['*', '?', '[']);
+                let wildcard =
+                    (globbed && text.starts_with(['-', '*', '?', '[']) && runs(GLOB_SENSITIVE))
+                        || (globbed && runs(&["sed", "printf"]));
                 obscured |= hidden || wildcard;
                 words.push(text.to_owned());
                 unquoted.push(plain);
@@ -729,8 +733,17 @@ fn strip_wrapper_command(command: &[String], loose: bool) -> Option<&[String]> {
         }
         "ionice" => {
             while index < command.len() && command[index].starts_with('-') {
+                let option = command[index].as_str();
+                // `-p`, `-P` and `-u` change processes that already run.
+                let retargets = match option.strip_prefix("--") {
+                    Some(long) => long.starts_with(['p', 'u']),
+                    None => option.contains(['p', 'P', 'u']),
+                };
+                if retargets && !loose {
+                    return None;
+                }
                 index += if matches!(
-                    command[index].as_str(),
+                    option,
                     "-c" | "-n"
                         | "-p"
                         | "-P"
@@ -2186,6 +2199,45 @@ mod tests {
             PermissionDecision::Ask,
         );
         assert_decisions(&["nice -n 5 ls", "timeout 5 ls"], PermissionDecision::Allow);
+    }
+
+    #[test]
+    fn a_wildcard_that_can_become_an_option_or_format_requires_approval() {
+        assert_decisions(
+            &[
+                "find . -size -*",
+                "test -* 'a[$(id)]'",
+                "printf a* PATH; ls",
+            ],
+            PermissionDecision::Ask,
+        );
+        assert_decisions(
+            &[
+                "find . -name '*.rs'",
+                "test -f Cargo.toml",
+                "printf '%s\\n' 'a*'",
+            ],
+            PermissionDecision::Allow,
+        );
+    }
+
+    #[test]
+    fn ionice_on_a_running_process_requires_approval() {
+        assert_decisions(
+            &[
+                "ionice -c 3 -p 123 ls",
+                "ionice -p123 ls",
+                "ionice --pid=123 ls",
+                "ionice -P 5 ls",
+                "ionice -u 501 ls",
+                "timeout 5 ionice -tp123 ls",
+            ],
+            PermissionDecision::Ask,
+        );
+        assert_decisions(
+            &["ionice -c 3 ls", "ionice -c3 -n 7 -t ls"],
+            PermissionDecision::Allow,
+        );
     }
 
     #[test]

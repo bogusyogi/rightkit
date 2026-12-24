@@ -12,6 +12,8 @@
 - Security: `bash \  -c ls` ran a file named by the escaped space unasked; a backslash before a space or tab now asks. Not compiled.
 - Security: `nice -n * ls` or `timeout * ls` could run a file name as a program; a leading wildcard after `nice`, `timeout`, `stdbuf`, `ionice`, `chrt` or `env` now asks. Not compiled.
 - Security: `printf '%n' PATH` changed a variable unasked; `%n` now asks. Not compiled.
+- Security: `find . -size -*`, `test -* x` or `printf a* PATH` ran unasked although a file name could become an option or a `%n` format; a wildcard in a word that starts with `-` after `find`, `test`, `git` and the other programs with such options, and any unquoted wildcard after `printf`, now asks. Not compiled.
+- Security: `ionice -c 3 -p 123 ls` changed a running process unasked; `ionice` with `-p`, `-P` or `-u` now asks. Not compiled.
 - Security: `sed` wrote a file unasked through a delimiter inside `[...]`, an unknown `s` flag or a wildcard that brings in a second script; each now asks. Not compiled.
 - Security: `tree -Lo 1 out` wrote `out` unasked; `I`, `L` or `P` inside a cluster now asks unless it is last or `L` has its number attached. Not compiled.
 - Security: `cd sub && git status` could run a program named by a bare repository in `sub`; `git` after `cd` or `pushd` now asks outside the sandbox. Not compiled.
