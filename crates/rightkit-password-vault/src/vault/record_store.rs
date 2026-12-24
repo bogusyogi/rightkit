@@ -244,6 +244,37 @@ pub(super) fn read(path: &Path, id: Option<&str>) -> Result<(VaultFile, Stamp)> 
     read_connected(conn, id)
 }
 
+/// One consistent snapshot and one indexed point lookup per supplied id. Never enumerate rows.
+pub(super) fn read_candidates(path: &Path, ids: &[&str]) -> Result<VaultFile> {
+    const MAX_SEALED_BYTES: usize = 2 * 1024 * 1024;
+    let mut conn = DbOptions::new(path).open_read_only().map_err(disk_error)?;
+    if rightkit_db::journal_mode(&conn).map_err(disk_error)? != "delete" {
+        return Err(Error::Format("record store rollback journal required"));
+    }
+    let snapshot = conn.transaction().map_err(disk_error)?;
+    let (mut file, _) = header(&snapshot)?;
+    let mut remaining = MAX_SEALED_BYTES;
+    {
+        let mut find = snapshot.prepare(
+            "SELECT CASE WHEN length(envelope) <= ?2 THEN envelope END FROM vault_items WHERE id = ?1",
+        ).map_err(disk_error)?;
+        for id in ids {
+            let entry: Option<Option<Vec<u8>>> = find
+                .query_row(params![id, remaining as i64], |row| row.get(0))
+                .optional()
+                .map_err(disk_error)?;
+            if let Some(bytes) = entry {
+                let bytes = bytes.ok_or(Error::Format("record chooser read budget"))?;
+                remaining -= bytes.len();
+                file.items.push(parse_item(id, Some(bytes))?);
+            }
+        }
+    }
+    validate(&file)?;
+    snapshot.commit().map_err(disk_error)?;
+    Ok(file)
+}
+
 /// The owner engine can let SQLite recover a hot rollback journal before loading its
 /// authorized local store. Native provider and desktop read-only callers never use this path.
 #[cfg(feature = "engine")]

@@ -57,6 +57,12 @@ mod record_store;
 mod rotation;
 #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "selected-read")))]
 mod selected_read;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    feature = "record-store",
+    feature = "root-key"
+))]
+pub use selected_read::read_login_candidates;
 #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "selected-read")))]
 pub use selected_read::VaultItemReader;
 

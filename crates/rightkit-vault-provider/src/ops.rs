@@ -253,6 +253,29 @@ pub fn list_logins(
     Ok(json!({ "logins": found }))
 }
 
+/// Verify hints from a native caller's identity inventory without scanning the vault.
+/// No discovery, no secrets, no fallback to full scan. A later fill authorizes independently.
+#[cfg(feature = "record-store")]
+pub fn list_nominated_logins(
+    vault_path: &Path,
+    layout: &Layout,
+    root_key: &[u8],
+    target_json: &str,
+    candidate_ids: &[&str],
+) -> Result<Value, Failure> {
+    layout.validate()?;
+    let target = Target::parse(target_json)?;
+    let scope = logins::scope(&target)?;
+    let key = crate::session::root_key_from(root_key)?;
+    let found: Vec<Value> =
+        rightkit_password_vault::read_login_candidates(vault_path, candidate_ids, key)?
+            .iter()
+            .filter(|item| logins::item_matches(&scope, item, layout))
+            .map(logins::identity)
+            .collect();
+    Ok(json!({ "logins": found }))
+}
+
 /// One login's username and password, after the target is decided again: `{username, password}`, as JSON bytes in a buffer
 /// that zeroes itself. The caller must have verified the person for this fill before it released the root key.
 pub fn reveal_login(
@@ -940,6 +963,97 @@ mod tests {
         assert_eq!(
             code_of(reveal_login(&path, &layout, &key, &id, &other)),
             Some("caller_refused")
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "record-store")]
+    #[test]
+    fn nominated_chooser_is_bounded_exact_and_does_not_fall_back() -> TestResult {
+        let layout = synthetic();
+        let dir = temp_files_dir("candidate-record-store");
+        let (key, _) = make_vault(&dir)?;
+        let portable = layout.vault_path(&dir);
+        let record_store = dir.join("candidate.sqlite");
+        let target = |origin: &str| {
+            json!({
+                "package": "com.example.browser", "signer_cert_sha256": [CERT],
+                "web_origin": origin, "origin_framework_verified": true
+            })
+            .to_string()
+        };
+        let page = target("https://example.com");
+        let other = target("https://example.net");
+        let mut session = Session::open(&portable, &layout, &key)?;
+        let hidden = session
+            .vault
+            .add_collection(rightkit_password_vault::AGENT_COLLECTION)?
+            .id;
+        let mut save =
+            |target: &str, name: &str, collection: Option<String>| -> Result<String, Failure> {
+                let mut draft = logins::new_login_draft(
+                    &session.vault,
+                    &layout,
+                    &Target::parse(target)?,
+                    name,
+                    name,
+                    &saved_password(),
+                )?;
+                if let Some(collection) = collection {
+                    draft.collection = collection;
+                }
+                Ok(session.vault.save(draft, NOW)?.id)
+            };
+        let chosen = save(&page, "chosen", None)?;
+        let unseen = save(&page, "unseen", None)?;
+        let unrelated = save(&other, "other origin", None)?;
+        let trashed = save(&page, "trashed", None)?;
+        let hidden = save(&page, "agent only", Some(hidden))?;
+        session.vault.trash(&trashed, NOW)?;
+        session.vault.stage_record_store(&record_store)?;
+        drop(session);
+
+        let listed = list_nominated_logins(
+            &record_store,
+            &layout,
+            &key,
+            &page,
+            &[&unrelated, &chosen, "missing", &chosen, &trashed, &hidden],
+        )?;
+        assert_eq!(
+            listed,
+            json!({ "logins": [{ "id": chosen, "title": "chosen", "username": "chosen" }] })
+        );
+        assert!(!listed.to_string().contains(&unseen));
+        assert_eq!(
+            code_of(list_nominated_logins(
+                &portable,
+                &layout,
+                &key,
+                &page,
+                &[&chosen],
+            )),
+            Some("vault_format")
+        );
+        assert_eq!(
+            code_of(list_nominated_logins(
+                &record_store,
+                &layout,
+                &key,
+                &page,
+                &["missing"; 33],
+            )),
+            Some("malformed")
+        );
+        assert_eq!(
+            code_of(list_nominated_logins(
+                &record_store,
+                &layout,
+                &[0u8; 32],
+                &page,
+                &[&chosen],
+            )),
+            Some("unlock_failed")
         );
         Ok(())
     }

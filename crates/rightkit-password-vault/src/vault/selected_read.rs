@@ -129,6 +129,55 @@ impl VaultItemReader {
     }
 }
 
+/// Metadata from explicitly nominated opaque ids, never discovery by origin. The same native
+/// snapshot is used for all ids. Only the record store can guarantee this bound; JSON refuses.
+#[cfg(all(feature = "record-store", feature = "root-key"))]
+pub fn read_login_candidates(
+    path: &Path,
+    ids: &[&str],
+    key: crate::RootKey,
+) -> Result<Vec<ItemSummary>> {
+    const MAX_IDS: usize = 32;
+    if ids.len() > MAX_IDS || ids.iter().any(|id| id.is_empty() || id.len() > 128) {
+        return Err(Error::Invalid {
+            what: "candidate ids",
+            reason: "outside read budget",
+        });
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let ids: Vec<_> = ids.iter().copied().filter(|id| seen.insert(*id)).collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !super::record_store::is_record_store(path)? {
+        return Err(Error::Format("record store required for bounded lookup"));
+    }
+    let file = super::record_store::read_candidates(path, &ids)?;
+    let mut reader = VaultItemReader::from_file(file, "");
+    reader.unlock_with_root_key(key)?;
+    let hidden: std::collections::BTreeSet<_> = reader
+        .vault
+        .collection_names()?
+        .into_iter()
+        .filter_map(|(id, name)| (name == super::AGENT_COLLECTION).then_some(id))
+        .collect();
+    let mut found = Vec::new();
+    for id in ids {
+        match reader.vault.collection_of(id) {
+            Ok(collection) if hidden.contains(&collection) => continue,
+            Err(Error::Unknown(_)) => continue,
+            Err(error) => return Err(error),
+            Ok(_) => {}
+        }
+        match reader.vault.get(id) {
+            Ok(item) if item.kind == crate::ItemKind::Login => found.push(item),
+            Ok(_) | Err(Error::Unknown(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(found)
+}
+
 fn parse_failure(err: serde_json::Error) -> Error {
     if let Some(kind) = err.io_error_kind() {
         return Error::Io(kind.to_string());

@@ -78,3 +78,21 @@ Group: export the sealed snapshot through the authorized app writer and publish 
 The app must stage the compatible provider snapshot and verify the exact bytes and file type
 it is handing to each platform. Local qualification on JSON does not establish indexed native
 provider qualification, nor that a release App Group copy uses the indexed format.
+
+### Bounded native chooser hints (record-store)
+
+A native caller that already has opaque identity IDs may call `ops::list_nominated_logins`
+after user verification. It checks up to 32 input IDs in one read-only record-store
+snapshot: at most one indexed item query per distinct ID, at most 2 MiB in aggregate
+sealed item rows, and the existing sealed header limit. It returns only the eligible
+login identities, in nomination order; absence, trash and hidden collections are not
+suggestions. Input IDs are hints, not authorization: origin and app binding are still
+checked, and fill authorizes again. A portable JSON snapshot refuses rather than
+silently doing a full scan.
+
+This is not origin discovery and is not wired to an OS chooser that supplies only a
+site or app identifier. Origins are inside sealed credential bodies. The existing
+full chooser and identity-store refresh therefore remain unbounded in vault size.
+An origin-only cold chooser requires a separate reviewed local index with an
+explicit privacy/staleness budget, or a native source of candidate IDs. No
+plaintext shadow index or new cryptographic format is introduced here.

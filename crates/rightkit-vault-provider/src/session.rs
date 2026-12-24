@@ -168,7 +168,7 @@ struct Assertion {
 
 /// The root key as 32 bytes. A wrong length is `unlock_failed` (the code a host branches on) with the status
 /// `InvalidArgument` (the number an ABI reports).
-fn root_key_from(bytes: &[u8]) -> Result<RootKey, Failure> {
+pub(crate) fn root_key_from(bytes: &[u8]) -> Result<RootKey, Failure> {
     let array = Zeroizing::new(<[u8; ROOT_KEY_LEN]>::try_from(bytes).map_err(|_| {
         Failure::with_status(
             "unlock_failed",
