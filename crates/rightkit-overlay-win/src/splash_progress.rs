@@ -114,6 +114,21 @@ pub fn taskbar_clock(
     )
 }
 
+/// [`taskbar_clock`] of the machine's local time now.
+#[cfg(windows)]
+pub fn local_taskbar_clock(am: &str, pm: &str) -> (String, String) {
+    let now = crate::native::local_time();
+    taskbar_clock(
+        u32::from(now.wHour),
+        u32::from(now.wMinute),
+        u32::from(now.wMonth),
+        u32::from(now.wDay),
+        i32::from(now.wYear),
+        am,
+        pm,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

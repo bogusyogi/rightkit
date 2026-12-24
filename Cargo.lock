@@ -10792,6 +10792,7 @@ dependencies = [
  "rightkit-daemon",
  "rightkit-db",
  "rightkit-device-link-core",
+ "rightkit-engine-host",
  "rightkit-env",
  "rightkit-fs",
  "rightkit-job-queue",
@@ -11970,6 +11971,7 @@ dependencies = [
 name = "rightkit-dictation-core"
 version = "0.4.0"
 dependencies = [
+ "rightkit-app-settings",
  "rightkit-credentials",
  "rightkit-fs",
  "rightkit-logs",
@@ -13544,6 +13546,7 @@ dependencies = [
 name = "rightkit-overlay-win"
 version = "0.1.9"
 dependencies = [
+ "rightkit-a11y-win",
  "rightkit-automation",
  "rightkit-overlay",
  "rightkit-wait",

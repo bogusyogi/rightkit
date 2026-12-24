@@ -217,6 +217,15 @@ pub const WEEKLY_RADIUS: f32 = 37.5 * DESIGN;
 pub const WEEKLY_STROKE: f32 = 5.0 * DESIGN;
 /// The second ring's radius when it is drawn outside the main ring (the Mac's 65 px).
 pub const WEEKLY_OUTSIDE_RADIUS: f32 = 65.0 * DESIGN;
+
+/// The second ring's radius where the choice puts it; `None` draws none.
+pub fn second_ring_radius(ring: host::WeeklyRing) -> Option<f32> {
+    match ring {
+        host::WeeklyRing::Off => None,
+        host::WeeklyRing::Inside => Some(WEEKLY_RADIUS),
+        host::WeeklyRing::Outside => Some(WEEKLY_OUTSIDE_RADIUS),
+    }
+}
 /// The dashed second ring's dash and gap along the arc (the Mac's `[4, 2]` points).
 pub const WEEKLY_DASH: (f32, f32) = (4.0, 2.0);
 /// Space between neighbouring rings along the stack.
@@ -753,4 +762,22 @@ pub fn along_for_left(monitor_left: i32, monitor_width: i32, notch_width: i32, l
     }
     let centre = i64::from(left) + i64::from(notch_width) / 2 - i64::from(monitor_left);
     (centre * 1000 / i64::from(monitor_width)).clamp(0, 1000) as u16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_second_ring_sits_where_the_choice_puts_it() {
+        assert_eq!(second_ring_radius(host::WeeklyRing::Off), None);
+        assert_eq!(
+            second_ring_radius(host::WeeklyRing::Inside),
+            Some(WEEKLY_RADIUS)
+        );
+        assert_eq!(
+            second_ring_radius(host::WeeklyRing::Outside),
+            Some(WEEKLY_OUTSIDE_RADIUS)
+        );
+    }
 }

@@ -28,6 +28,19 @@ public extension RecordingActivityContentState {
     }
 }
 
+/// A state that stores the limit warning as an optional: absent unless set, so a state saved before the
+/// flag existed decodes, and encodes back unchanged.
+public protocol RecordingActivityLimitWarningStoring: RecordingActivityContentState {
+    var limitWarning: Bool? { get set }
+}
+
+public extension RecordingActivityLimitWarningStoring {
+    var isLimitWarning: Bool {
+        get { limitWarning == true }
+        set { limitWarning = newValue ? true : nil }
+    }
+}
+
 public protocol RecordingActivityDescribing: ActivityAttributes where ContentState: RecordingActivityContentState {
     init(recordingSessionID: String)
     var sessionID: String { get }

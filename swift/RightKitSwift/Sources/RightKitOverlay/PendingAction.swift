@@ -47,6 +47,11 @@ public final class RightKitThrottledAction {
         pending.schedule(after: interval) { [weak self] in self?.run() }
     }
 
+    /// A change smaller than `step` is one of a stream and is throttled; a larger one runs now.
+    public func changed(by delta: CGFloat, streamedBelow step: CGFloat) {
+        if abs(delta) < step { request() } else { runNow() }
+    }
+
     /// Runs now, in place of a run that waits.
     public func runNow() {
         pending.cancel()

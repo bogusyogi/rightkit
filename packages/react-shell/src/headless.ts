@@ -61,7 +61,7 @@ export {
   type ShownRow,
 } from "./conversation-list.js";
 export { focusConnectedOrPageDestination, focusPageDestination, type FocusPageOptions } from "./focus-page.js";
-export { useHashRoute, type UseHashRouteOptions } from "./hash-route.js";
+export { useHashRoute, useHashTarget, type UseHashRouteOptions } from "./hash-route.js";
 export {
   DEFAULT_SPLASH_STALL_SECS,
   splashMessageForWait,

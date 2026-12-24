@@ -160,6 +160,18 @@ impl SettingsBlob {
         normalize_pill_visibility(&self.pill_visibility_or_default())
     }
 
+    /// Whether the resting pill stays up between dictations (visibility `"always"`).
+    pub fn pill_always_resting(&self) -> bool {
+        self.pill_visibility_normalized() == "always"
+    }
+
+    /// The stored ASR compute profile; none stored means `"automatic"`.
+    pub fn asr_compute_profile_or_automatic(&self) -> String {
+        self.asr_compute_profile
+            .clone()
+            .unwrap_or_else(|| "automatic".to_string())
+    }
+
     /// The model/execution-provider choice kept in `extras` under [`MODEL_CHOICE_KEY`], if any.
     pub fn model_choice(&self) -> Option<String> {
         self.extras

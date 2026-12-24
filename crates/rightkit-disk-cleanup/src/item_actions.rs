@@ -199,6 +199,17 @@ pub fn preview_bytes(
     Ok(bytes)
 }
 
+/// The largest preview one engine reply carries; past it the encoded text is too long to send.
+pub const PREVIEW_REPLY_BYTES: usize = 11 * 1024 * 1024;
+
+/// A preview's bytes when they fit one engine reply, else the host's refusal, `too_large`.
+pub fn fits_reply(bytes: Vec<u8>, too_large: &str) -> Result<Vec<u8>, String> {
+    if bytes.len() > PREVIEW_REPLY_BYTES {
+        return Err(too_large.to_string());
+    }
+    Ok(bytes)
+}
+
 /// The item's (device, inode) pair. On Windows these are stable hashes of the volume serial and
 /// the NTFS file id, kept under 2^53 so they survive the trip through a page's numbers.
 #[cfg(unix)]
@@ -568,6 +579,15 @@ mod tests {
         std::fs::create_dir_all(root.join("source")).unwrap();
         std::fs::write(root.join("source/log"), b"first").unwrap();
         std::fs::canonicalize(root).unwrap()
+    }
+
+    #[test]
+    fn a_preview_past_the_reply_limit_is_refused() {
+        assert!(fits_reply(vec![0; PREVIEW_REPLY_BYTES], "too large").is_ok());
+        assert_eq!(
+            fits_reply(vec![0; PREVIEW_REPLY_BYTES + 1], "too large"),
+            Err("too large".to_string())
+        );
     }
 
     #[test]

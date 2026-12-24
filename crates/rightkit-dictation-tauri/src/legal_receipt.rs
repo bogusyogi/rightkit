@@ -2,6 +2,7 @@
 //!
 //! Moved from HeardRight `host_services.rs` and `settings.rs`.
 
+use rightkit_app_settings::StoreHandle;
 use rightkit_dictation_core::settings::SettingsBlob;
 use rightkit_tauri_shell::host::legal_fields::ReceiptFields;
 
@@ -13,6 +14,14 @@ pub fn read(blob: SettingsBlob) -> ReceiptFields {
         accepted_at: blob.legal_accepted_at,
         eligibility_basis: blob.legal_eligibility_basis,
     }
+}
+
+/// [`write`] `fields` and save, as one settings transaction.
+pub fn save(store: &StoreHandle<SettingsBlob>, fields: ReceiptFields) -> Result<(), String> {
+    store.transact(|blob| {
+        write(blob, fields);
+        Ok(())
+    })
 }
 
 /// Put `fields` into `blob`; the host saves it.

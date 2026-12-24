@@ -2,6 +2,7 @@
 
 ## 0.2.8
 - Additive, moved from a host, not compiled: `cleanup_runs::background_scan_and_save`, `duplicates::scan_folder_when`, `folder_growth::{history_copy, BackgroundSaves::save_history}` and `storage_index::Host::home_scanned`, which `Host::scanned` now calls for a scan of the home folder. Adds `rightkit-sys` and, on macOS, `rightkit-sysmem`.
+- Additive, from a host, written, not compiled: `item_actions::{PREVIEW_REPLY_BYTES, fits_reply}`, the preview size one engine reply carries; the host words the refusal.
 - Additive, written, not compiled: `compress_run::{compress_status, CompressStatus, ffmpeg_beside_app, FfmpegMissing, DEFAULT_QUALITY, VIDEO_LIMIT}`.
 - Rule pack 2: 276 cleanup rules ported from Kudu's rule data (macOS and Windows per-user caches and logs; 92 safe, 184 review), reviewed per bogusyogi/rightkit#1530; Kudu's MIT notice ships in `NOTICE`.
 - `volume_usage`: sysinfo 0.40 returns the disk list as a `Result`; an unreadable list leaves the usage unknown (it no longer fails to compile).

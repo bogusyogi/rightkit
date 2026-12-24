@@ -123,6 +123,14 @@ open class RightKitRegionHostingView<Content: View>: NSHostingView<Content> {
         return super.hitTest(point)
     }
 
+    /// Takes the mouse in `rects`, and lets `panel` take it only while the pointer is in one of them.
+    public func take(_ rects: [CGRect], in panel: RightKitOverlayPanel?) {
+        interactiveRects = rects
+        guard let panel else { return }
+        let regions = RightKitOverlayHitRegions(rects, origin: .topLeft)
+        panel.setClickThrough(regions.ignoresMouseEvents(at: panel.pointerFromTopLeft) ?? true)
+    }
+
     /// Where files may be dropped. Register for `.fileURL` as well.
     public var dropRect: CGRect?
     public var onDropTargeted: ((Bool) -> Void)?

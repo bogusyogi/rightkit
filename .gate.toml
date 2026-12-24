@@ -197,7 +197,7 @@ extra_tests = ["cargo test -p rightkit-mcp --locked --release --features agent_m
 features = "host"
 
 [workspace.rightkit-agent-tools]
-features = "grants-sqlite"
+features = "file-commands,grants-sqlite"
 # The demo set builds the same right-ctl program as the default set: its test runs here, then the default program is put back.
 extra_reads = ["qa/go/programs", "qa/go/go.mod"]
 extra_build = [
@@ -302,8 +302,6 @@ features = "code,minimize,render-qa"
 features = "sequence,control_plane"
 [workspace.rightkit-logs]
 features = "tracing,timeline"
-[workspace.rightkit-agent-engine-attention]
-features = "host"
 # Only these tests: with the feature on, the service tests would announce themselves on the real network.
 [workspace.rightkit-send]
 features = "mesh"
@@ -439,20 +437,23 @@ features = "content,supervisor"
 features = "circle-keys,devicelink"
 
 [workspace.rightkit-remote-gateway]
-features = "mcp-server"
+features = "engine-door,mcp-server"
 
 [workspace.rightkit-spend]
 features = "project-budgets"
 
+[workspace.rightkit-agent-engine-attention]
+features = "host"
+
 [workspace.rightkit-agent-task-journal]
-features = "cli-run,drive-sync,link-replay,tool-broker"
+features = "cli-run,drive-sync,engine-methods,link-replay,tool-broker"
 
 [workspace.rightkit-tauri-shell]
 features = "app-lock,background-update,companion,crash,daemon-host,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,pro-bridge,qa-probes,quick-fill,resident-attach,update,update-license,workspace-tools"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 [workspace.rightkit-overlay-win]
-features = "interactive-desktop"
+features = "interactive-desktop,uia"
 
 # Registers a product's plugin with the coding harnesses; Go products import it, others build cmd/right-plugin.
 [workspace.ax-go]

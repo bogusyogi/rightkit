@@ -553,3 +553,77 @@ test("batched git reads: names with spaces, non-ASCII, a folder, a missing or ou
     `${at(outside, "y (#1)")}cites the contract file ../none.md, which that commit does not hold`,
   ]);
 });
+
+test("G34 batches moved crates' Git reads independent of crate count and keeps package policy", (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "rk-moved-crates-"));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const save = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    fs.writeFileSync(path.join(repo, file), text);
+  };
+  const commit = (message) => {
+    git(repo, "add", "-A");
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message);
+  };
+  const count = 30;
+  const pkg = (i) => `rightkit-${String(i).padStart(2, "0")}`;
+  const old = (i) => `crates/old-${pkg(i)}`;
+  const moved = (i) => `crates/new-${pkg(i)}`;
+  const version = "0.1.0";
+  const original = "#[cfg(test)]\nmod tests {\n    // old tests\n}\n";
+  git(repo, "init", "-q", "-b", "main");
+  save("Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
+  save("packages/release/rightkit-versions.json", JSON.stringify({ registry: { cargo: Object.fromEntries(Array.from({ length: count }, (_, i) => [pkg(i), version])) } }));
+  for (let i = 0; i < count; i++) {
+    save(`${old(i)}/Cargo.toml`, `[package]\nname = "${pkg(i)}"\nversion = "${version}"\ninclude = ["src/**", "tests/**"]\n`);
+    save(`${old(i)}/src/quoted é.rs`, original);
+    save(`${old(i)}/tests/case.rs`, "// before\n");
+    save(`${old(i)}/notes.md`, "before\n");
+    if (i === 1) save(`${old(i)}/src/lib.rs`, 'include_str!("../tests/case.rs");\n');
+    if (i === 2) save(`${old(i)}/src/removed.rs`, "pub fn removed() {}\n");
+  }
+  commit("baseline");
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  git(repo, "checkout", "-q", "--detach");
+
+  const move = (i) => {
+    fs.renameSync(path.join(repo, old(i)), path.join(repo, moved(i)));
+    // A pure move, excluded-file changes and Rust tests alone need no bump.
+    save(`${moved(i)}/notes.md`, "after\n");
+    save(`${moved(i)}/src/quoted é.rs`, i === 0 ? `pub fn new() {}\n${original}` : original.replace("old tests", "new tests"));
+    save(`${moved(i)}/tests/case.rs`, "// after\n");
+    if (i === 2) {
+      fs.rmSync(path.join(repo, moved(i), "src/removed.rs"));
+      save(`${moved(i)}/src/added.rs`, "pub fn added() {}\n");
+    }
+  };
+  const runTraced = (name) => {
+    const trace = path.join(repo, ".git", `trace-${name}.jsonl`);
+    const saved = { before: process.env.RK_PUSH_BEFORE, trace: process.env.GIT_TRACE2_EVENT };
+    delete process.env.RK_PUSH_BEFORE;
+    process.env.GIT_TRACE2_EVENT = trace;
+    let findings;
+    try {
+      findings = RULES.find((r) => r.id === "published-contents-frozen").run({ repo, commit: "HEAD" });
+    } finally {
+      if (saved.before === undefined) delete process.env.RK_PUSH_BEFORE; else process.env.RK_PUSH_BEFORE = saved.before;
+      if (saved.trace === undefined) delete process.env.GIT_TRACE2_EVENT; else process.env.GIT_TRACE2_EVENT = saved.trace;
+    }
+    const commands = fs.readFileSync(trace, "utf8").trim().split("\n").map(JSON.parse).filter((row) => row.event === "start");
+    return { findings, starts: commands.length };
+  };
+
+  move(0);
+  commit("one move");
+  const one = runTraced("one");
+  for (let i = 1; i < count; i++) move(i);
+  commit("thirty moves");
+  const many = runTraced("many");
+  assert.deepEqual(one.findings.map((p) => p.subject), [pkg(0)]);
+  assert.match(one.findings[0].problem, /\(src\/quoted é\.rs\)/);
+  assert.deepEqual(many.findings.map((p) => p.subject).sort(), [pkg(0), pkg(1), pkg(2)]);
+  assert.match(many.findings.find((p) => p.subject === pkg(1)).problem, /\(tests\/case\.rs\)/);
+  assert.match(many.findings.find((p) => p.subject === pkg(2)).problem, /\(src\/added\.rs, src\/removed\.rs\)/);
+  assert.equal(many.starts, one.starts, `1 moved crate started ${one.starts} Git processes; ${count} moved crates started ${many.starts}`);
+  t.diagnostic(`G34 Git starts: 1 moved crate = ${one.starts}; ${count} moved crates = ${many.starts}`);
+});

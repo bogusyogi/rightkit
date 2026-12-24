@@ -112,9 +112,24 @@ impl StripScroll {
     }
 }
 
+/// The scroll of a row of tabs of these widths, `gap` apart and followed by a control `tail`
+/// wide, held within what runs past `room`.
+pub fn tab_row_scroll(at: f32, widths: &[f32], tail: f32, gap: f32, room: f32) -> f32 {
+    let run = widths.iter().sum::<f32>() + tail + gap * widths.len() as f32;
+    at.clamp(0.0, (run - room).max(0.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tab_row_scrolls_only_what_runs_past_its_room() {
+        let widths = [50.0, 60.0];
+        assert_eq!(tab_row_scroll(500.0, &widths, 20.0, 4.0, 100.0), 38.0);
+        assert_eq!(tab_row_scroll(-3.0, &widths, 20.0, 4.0, 100.0), 0.0);
+        assert_eq!(tab_row_scroll(10.0, &widths, 20.0, 4.0, 300.0), 0.0);
+    }
 
     fn geometry(count: usize) -> StripGeometry {
         StripGeometry {

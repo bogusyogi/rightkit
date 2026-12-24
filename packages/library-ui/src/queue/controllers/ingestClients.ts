@@ -44,6 +44,15 @@ export const INGEST_SETTINGS_CONFLICT = "settings_conflict";
 /** Command names of the actions on a signed-in source. */
 export const INGEST_AUTH_COMMANDS = { signIn: "sign_in", test: "test_auth", clear: "clear_auth" } as const;
 
+/** Command names of the native update check and install, for `createNativeUpdateCheck`. */
+export const INGEST_UPDATE_COMMANDS = {
+  checkCommand: "update_native_check",
+  installCommand: "update_native_install",
+} as const;
+
+/** The shell's text fetch from the app's own site, for `createTextRequestFetch`. */
+export const INGEST_REQUEST_COMMAND = "brand_request";
+
 export interface IngestClientOptions {
   /** The host's native file picker. */
   pickFiles: (options: {

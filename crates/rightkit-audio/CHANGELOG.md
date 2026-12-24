@@ -2,6 +2,7 @@
 
 ## 0.4.9
 
+- Additive, moved from a host, not compiled: `setup::calibration_engine::require_engine`.
 - Fix: on macOS, memory could build up on long-lived threads that read or requested microphone permission. Those calls now drain their own autorelease pool. Not compiled.
 - A voice calibration recording left by a crash is removed at the next start, after a reboot too. `pcm_dir` must now be a folder only this computer writes. Not compiled.
 - While a Mac laptop's lid is closed, its own microphone, which the closed lid switches off, no longer replaces a Bluetooth default headset: a microphone in the headphone jack, a wired or a USB one does, else the headset stays.

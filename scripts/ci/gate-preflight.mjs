@@ -41,34 +41,42 @@ function diskTree(dir) {
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }
 
-/** A commit on HEAD that no branch holds, with `tree` as its files: the rules then read uncommitted files as they read a commit. Its one
- * merge base with main is HEAD's own; HEAD's parent is its second parent because the rules about commit messages leave merges out. */
-function standIn(dir, tree) {
-  const git = (args, options = {}) => execFileSync("git", args, { cwd: dir, encoding: "utf8", ...options }).trim();
-  const env = { ...process.env };
-  for (const role of ["AUTHOR", "COMMITTER"]) Object.assign(env, { [`GIT_${role}_NAME`]: "preflight", [`GIT_${role}_EMAIL`]: "preflight@example.invalid", [`GIT_${role}_DATE`]: git(["log", "-1", "--format=%cI"]) });
-  return git(["commit-tree", tree, "-p", "HEAD", "-p", "HEAD^1", "-m", "Uncommitted files on disk"], { env });
+/** Compare verified source to the branch's accepted baseline, without creating a commit. */
+export function selectedRange(dir, selected) {
+  const line = (at, args) => {
+    const r = spawnSync("git", args, { cwd: at, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    return r.status === 0 ? r.stdout.trim() : "";
+  };
+  const head = line(dir, ["rev-parse", "--verify", "HEAD^{commit}"]);
+  const named = /^[0-9a-f]{40}$/.test(selected ?? "");
+  const isHead = named && !!head && head === selected;
+  if (!isHead && !(named && head && line(dir, ["cat-file", "-t", selected]) === "tree" && diskTree(dir) === selected)) {
+    throw new Error("GATE_COMMIT must match the selected checkout HEAD or the tree of the files on disk");
+  }
+  const trunkRef = ["rev-parse", "--verify", "-q", "refs/remotes/origin/main^{commit}"];
+  const main = line(dir, trunkRef) || line(sourceCheckout(dir), trunkRef);
+  if (!main) throw new Error("preflight needs origin/main to check the whole change; fetch the trusted main ref and retry");
+  const bases = line(dir, ["merge-base", "--all", head, main]).split(/\s+/).filter(Boolean);
+  if (bases.length !== 1) throw new Error("preflight needs one complete merge base with origin/main; fetch its history and retry");
+  if (bases[0] === head && isHead) {
+    const parent = line(dir, ["rev-parse", "--verify", "HEAD^1^{commit}"]);
+    if (!parent) throw new Error("preflight requires the selected main commit's first parent; fetch checkout history and retry");
+    return { commit: selected, parent };
+  }
+  return { commit: selected, parent: bases[0] };
 }
 
-/** The commit the rules check and its base. With uncommitted files the gate names the tree of the files on disk (OD-20): there is no commit, so one stands in. */
-export function selectedRange(dir, selected) {
-  const git = (rev) => execFileSync("git", ["rev-parse", "--verify", rev], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  const isTree = () => spawnSync("git", ["cat-file", "-t", selected], { cwd: dir, encoding: "utf8" }).stdout?.trim() === "tree";
-  const named = /^[0-9a-f]{40}$/.test(selected ?? "");
-  const isHead = named && git("HEAD") === selected;
-  if (!isHead && !(named && isTree() && diskTree(dir) === selected)) throw new Error("GATE_COMMIT must match the selected checkout HEAD or the tree of the files on disk");
-  // Gate 0.6.10 checks a copy that has the source's objects and no remotes, so main is asked of the source checkout there.
-  const main = [dir, sourceCheckout(dir)].map((at) => spawnSync("git", ["rev-parse", "--verify", "-q", "refs/remotes/origin/main"], { cwd: at, encoding: "utf8" }).stdout?.trim()).find(Boolean);
-  const onMain = (rev) => Boolean(main) && spawnSync("git", ["merge-base", "--is-ancestor", rev, main], { cwd: dir, stdio: "ignore" }).status === 0;
-  let parent;
-  try {
-    const first = git("HEAD^1^{commit}");
-    let second = null;
-    try { second = git("HEAD^2^{commit}"); } catch { /* not a merge */ }
-    // A merge is compared with main's side of it: main merged into a branch is its second parent, and what main changed is not this branch's change.
-    parent = second && !onMain(first) && onMain(second) ? second : first;
-  } catch { throw new Error("preflight requires the selected commit's first parent. Fetch checkout history before starting the gate"); }
-  return { commit: isHead ? selected : standIn(dir, selected), parent };
+/** CI starts on the last commit, not on the branch: its plan compares with HEAD's first parent, or with main's side when HEAD merges main. */
+export function planBase(dir) {
+  const git = (at, args) => spawnSync("git", args, { cwd: at, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  const at = (rev, where = dir) => git(where, ["rev-parse", "--verify", "-q", rev]).stdout.trim();
+  const first = at("HEAD^1^{commit}");
+  if (!first) throw new Error("preflight requires the first parent of HEAD to plan CI; fetch checkout history and retry");
+  const second = at("HEAD^2^{commit}");
+  const trunk = "refs/remotes/origin/main^{commit}";
+  const main = at(trunk) || at(trunk, sourceCheckout(dir));
+  const onMain = (rev) => git(dir, ["merge-base", "--is-ancestor", rev, main]).status === 0;
+  return second && !onMain(first) && onMain(second) ? second : first;
 }
 
 // Reuse the production selector, shard planner and secret scanner without
@@ -167,7 +175,6 @@ export function sourceRepositoryName(release) {
 async function managed() {
   const { commit, parent, release } = managedInputs(root, process.env);
   process.env.RK_RELEASE_PACKAGE_ROOT = release;
-  process.env.RK_PUSH_BEFORE = parent;
   delete process.env.RK_PREFLIGHT_COMPILE_TIER_PASSED;
   const parseToml = loadTomlParse();
   if (!parseToml(read(root, ".gate.toml")).check?.some((check) => check.id === "repository-preflight" && check.reads_commit === true)) {
@@ -180,18 +187,18 @@ async function managed() {
   if (unlinked.notRun) console.log(`preflight: declared system functions not looked up: ${unlinked.notRun}`);
   for (const problem of problems) console.error(`preflight: ${problem}`);
   if (problems.length) return 1;
-  console.log(`preflight: repository rules on ${commit}${commit === process.env.GATE_COMMIT ? "" : " (uncommitted files on disk)"}, base ${parent}`);
+  console.log(`preflight: source rules on ${commit}, content base ${parent}; commit-history rules run on the committed CI/release path`);
   const folders = namedFolders(process.env.GATE_WORKSPACES, read(root, ".gate.toml"), (file) => manifestName(root, file));
   console.log(`preflight: build named ${(process.env.GATE_WORKSPACES ?? "").trim() || "no workspace"}; unit rules cover ${folders ? folders.join(", ") : "the whole repository"}`);
   const changed = folders ? execFileSync("git", ["diff", "--name-only", "-z", "--no-renames", parent, commit, "--"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean) : null;
-  const code = await main(["--commit", commit], { snapshot: root, folders, changed });
+  const code = await main(["--commit", commit], { snapshot: root, folders, changed, sourceBase: parent });
   if (folders) {
     // A build that names its workspaces dispatches no CI (OD-31), so no CI plan is made for it; the folders it named are still read for secrets.
     console.log(`preflight: no CI plan for a build that names its workspaces; ${await scanFolders(root, folders.filter((folder) => fs.existsSync(path.join(root, folder))))} named directories scanned`);
     return code;
   }
   console.log("preflight: planning Windows and macOS commands and scanning their selected inputs");
-  const { windows, macos, scanned } = await planCommitted(root, parent, commit);
+  const { windows, macos, scanned } = await planCommitted(root, planBase(root), commit);
   console.log(`preflight: ${windows} Windows and ${macos} macOS commands planned, ${scanned} directories scanned`);
   return code;
 }

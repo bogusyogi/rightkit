@@ -50,7 +50,8 @@ pub enum SplashEvent {
     },
     /// The window is hidden and `waiting` closures are about to run.
     Retired { waiting: usize },
-    /// `stage` is `open`, `retire` or `close`.
+    /// `stage` is `open`, `retire` or `close`; a [`CardActions`](crate::splash_card::CardActions)
+    /// card adds `wallpaper` and `action`.
     Failed { stage: &'static str, error: String },
 }
 

@@ -136,7 +136,10 @@ export interface AppLicenseOptions {
   invoke: LicenseInvoke;
   /** `createLicenseClient`'s result: the shell's `rightkit_license_*` commands. */
   client: LicenseClient;
-  /** Pass the Pro-bridge client only where the bridge exists (a native runtime); its rule runs around deactivation and activation. */
+  /**
+   * The Pro-bridge client; its rule runs around deactivation and activation. `createProBridgeClient`'s calls are best
+   * effort, so a host needs no runtime check before passing it.
+   */
   proBridge?: Pick<ProBridgeClient, 'beforeDeactivate' | 'afterActivate'>;
   /** The window event dispatched after each licence mutation; the lifecycle monitor re-checks on it. */
   updatedEvent: string;

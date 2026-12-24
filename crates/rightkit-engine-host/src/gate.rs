@@ -13,6 +13,27 @@ pub struct Gate<'a> {
     pub read_only: bool,
 }
 
+/// Which engines serve a method of a family with its own rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Served {
+    /// The method changes things: [`Gate::changes`] refuses it on a read-only engine and refuses
+    /// a preview of it.
+    ByOwningEngineOnly,
+    /// The method only reads: a read-only engine serves it too, and a preview of it is the call.
+    AlsoByReadOnlyEngine,
+}
+
+impl Served {
+    /// By whether the method changes things.
+    pub fn by_effect(changes_things: bool) -> Served {
+        if changes_things {
+            Served::ByOwningEngineOnly
+        } else {
+            Served::AlsoByReadOnlyEngine
+        }
+    }
+}
+
 /// Method lists a bare call (no caller label, no origin) is refused for, in this order.
 #[derive(Clone, Copy, Debug)]
 pub struct Gated<'a> {
@@ -51,6 +72,28 @@ impl Gate<'_> {
     pub fn changes(&self, method: &str, dry_run: bool) -> JobResult<()> {
         self.owned(method)?;
         no_preview(method, dry_run)
+    }
+
+    /// The checks of a bare call in a method family with its own rules: `resident` names the
+    /// method only the resident engine serves and why, and `served` says which engines serve
+    /// this one.
+    pub fn family(
+        &self,
+        method: &str,
+        resident: Option<(&str, &str)>,
+        served: Served,
+        dry_run: bool,
+    ) -> JobResult<()> {
+        if let Some((_, why)) = resident.filter(|(only, _)| *only == method) {
+            return Err(JobError::new(
+                "resident_required",
+                format!("{method} is served only on the resident engine, {why}"),
+            ));
+        }
+        match served {
+            Served::ByOwningEngineOnly => self.changes(method, dry_run),
+            Served::AlsoByReadOnlyEngine => Ok(()),
+        }
     }
 
     /// The refusal of an owner-surface method.
@@ -92,6 +135,22 @@ pub fn no_preview(method: &str, dry_run: bool) -> JobResult<()> {
         "dry_run_unsupported",
         format!("{method} cannot be previewed with dry_run"),
     ))
+}
+
+/// `device_link_unavailable`: this engine started no device link.
+pub fn no_device_link() -> JobError {
+    JobError::new(
+        "device_link_unavailable",
+        "the device link is not running in this engine",
+    )
+}
+
+/// `journal_unavailable`: this engine started no task journal.
+pub fn no_task_journal() -> JobError {
+    JobError::new(
+        "journal_unavailable",
+        "the task journal is not running in this engine",
+    )
 }
 
 /// The `unknown_method` refusal.
@@ -149,6 +208,33 @@ mod tests {
         assert!(GATE.owned_unless(&["a.read"], "a.read").is_ok());
         let refused = GATE.owned_unless(&["a.read"], "a.write").unwrap_err();
         assert_eq!(refused.code, "read_only");
+    }
+
+    #[test]
+    fn a_family_serves_its_resident_method_only_there_and_previews_no_change() {
+        const OWNER: Gate<'static> = Gate {
+            read_only: false,
+            ..GATE
+        };
+        let resident = Some(("f.act", "which knows the caller"));
+        let (change, read) = (Served::by_effect(true), Served::by_effect(false));
+        assert_eq!(change, Served::ByOwningEngineOnly);
+        assert_eq!(read, Served::AlsoByReadOnlyEngine);
+        let refused = OWNER.family("f.act", resident, change, false).unwrap_err();
+        assert_eq!(refused.code, "resident_required");
+        assert!(OWNER.family("f.list", resident, read, true).is_ok());
+        assert!(GATE.family("f.list", resident, read, false).is_ok());
+        assert_eq!(
+            OWNER
+                .family("f.set", resident, change, true)
+                .unwrap_err()
+                .code,
+            "dry_run_unsupported"
+        );
+        assert_eq!(
+            GATE.family("f.set", None, change, false).unwrap_err().code,
+            "read_only"
+        );
     }
 
     #[test]

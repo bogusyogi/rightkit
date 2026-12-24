@@ -38,6 +38,15 @@ public enum RightKitFonts {
             CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
         }
     }
+
+    /// As ``register(names:in:additionalRoots:)``, with the extra roots given as paths from the working
+    /// directory, which is where a development run finds the checkout's fonts.
+    public static func register(names: [String], in bundle: Bundle, workingDirectoryRoots: [String]) {
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        register(names: names, in: bundle, additionalRoots: workingDirectoryRoots.map {
+            cwd.appendingPathComponent($0, isDirectory: true)
+        })
+    }
 }
 
 /// Registers bundled font files from their data and remembers each one's PostScript name.

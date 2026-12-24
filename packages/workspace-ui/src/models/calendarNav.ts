@@ -1,6 +1,7 @@
 // The calendar sidebar's behaviour: the mini month and which calendars overlay the grid.
-import { useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { useWorkspaceHost, useWorkspaceState } from "../host.js";
+import { FIRST_VISIBLE_HOUR, minuteOffset } from "../lib/calendarLayout.js";
 import { addDays, startOfDay } from "../lib/calendarUtils.js";
 import { useWorkspaceLabels, type WorkspaceModelOptions } from "./labels.js";
 
@@ -98,4 +99,11 @@ export function useCalendarNavModel(o: WorkspaceModelOptions = {}) {
     navigate: (id: string) => (id === ALL_CALENDARS_ID ? showAll() : solo(id)),
     createEvent: () => setEventSeed({ summary: "", withMeet: false }),
   };
+}
+
+/** A day or week grid, whose hours are `hourHeight` tall, opens scrolled to the first visible hour. */
+export function useFirstVisibleHour(ref: RefObject<HTMLElement | null>, hourHeight: number): void {
+  useEffect(() => {
+    if (ref.current) ref.current.scrollTop = minuteOffset(FIRST_VISIBLE_HOUR * 60, hourHeight);
+  }, []);
 }

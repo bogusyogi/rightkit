@@ -96,6 +96,14 @@ public struct TranscriptSelection: Equatable, Sendable {
         isSelecting = false
     }
 
+    /// A confirmed deletion. A request with no rows does nothing; otherwise `perform` gets the rows and
+    /// the request's trace source, then selection mode ends.
+    public mutating func delete(_ request: TranscriptDeletionRequest, perform: (Set<UUID>, String) -> Void) {
+        guard !request.ids.isEmpty else { return }
+        perform(request.ids, request.traceSource)
+        clear()
+    }
+
     /// A tap on a row. Nothing happens outside selection mode or on a read-only row.
     public mutating func tap<Item: TranscriptHistoryItem>(_ item: Item) {
         guard isSelecting, !item.isReadOnly else { return }

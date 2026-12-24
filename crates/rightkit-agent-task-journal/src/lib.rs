@@ -51,6 +51,8 @@ pub mod routes;
 pub mod run_gate;
 mod schema;
 pub mod suite;
+#[cfg(feature = "engine-methods")]
+pub mod task_methods;
 pub mod tool_result;
 mod work_store;
 
