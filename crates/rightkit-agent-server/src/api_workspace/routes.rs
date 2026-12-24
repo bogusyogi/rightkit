@@ -636,4 +636,17 @@ mod file_tests {
             "café = 2\n"
         );
     }
+
+    #[tokio::test]
+    async fn a_folder_trusted_from_the_terminal_is_open_to_the_file_routes() {
+        let state = crate::scratch_state::scratch_daemon();
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a.txt"), "a\n").unwrap();
+        // The terminal records the canonical path, on Windows with its `\\\\?\\` prefix.
+        let canonical = std::fs::canonicalize(folder.path()).unwrap();
+        crate::main_runtime::trust_workspace(&canonical.to_string_lossy().replace('\\', "/"))
+            .unwrap();
+        let file = read(&state, &folder.path().to_string_lossy(), "a.txt").await;
+        assert_eq!(file.content.as_deref(), Some("a\n"));
+    }
 }
