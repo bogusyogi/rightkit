@@ -322,7 +322,9 @@ impl MediaToolKind {
             }
             Self::MediaFetch => {
                 let url = required_value(args, "url")?;
-                let mut argv = Vec::new();
+                // yt-dlp reads `yt-dlp.conf` from the folder it runs in, so a workspace could add
+                // options such as `--exec`.
+                let mut argv = vec!["--ignore-config".to_string()];
                 if let Some(format) = optional_value(args, "format")? {
                     argv.extend(["-f".to_string(), format]);
                 }
@@ -950,7 +952,14 @@ mod tests {
             .unwrap();
 
         assert_eq!(spec.program, "yt-dlp");
-        assert_eq!(spec.args, vec!["--dump-json", "https://example.com/video"]);
+        assert_eq!(
+            spec.args,
+            vec![
+                "--ignore-config",
+                "--dump-json",
+                "https://example.com/video"
+            ]
+        );
     }
 
     #[test]
