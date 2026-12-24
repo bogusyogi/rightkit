@@ -11,7 +11,6 @@ use std::sync::{Arc, Mutex};
 #[derive(Default)]
 struct SlowTarget {
     refuses_targeted: bool,
-    private_clipboard: bool,
     effects: Arc<Mutex<Vec<&'static str>>>,
 }
 
@@ -118,9 +117,6 @@ impl Platform for SlowTarget {
             formats: 1,
         })
     }
-    fn clip_marked_private(&self) -> bool {
-        self.private_clipboard
-    }
     fn clip_write(&self, _: &str) -> Option<u64> {
         self.did("clip_write");
         Some(2)
@@ -140,11 +136,10 @@ impl Platform for SlowTarget {
     }
 }
 
-fn deliver(refuses_targeted: bool, private: bool) -> (DeliveryOutcome, Vec<&'static str>) {
+fn deliver(refuses_targeted: bool) -> (DeliveryOutcome, Vec<&'static str>) {
     let effects: Arc<Mutex<Vec<&'static str>>> = Arc::default();
     let target = SlowTarget {
         refuses_targeted,
-        private_clipboard: private,
         effects: effects.clone(),
     };
     let automation = Automation::new(target, Policy::new(["editor"]));
@@ -156,11 +151,8 @@ fn deliver(refuses_targeted: bool, private: bool) -> (DeliveryOutcome, Vec<&'sta
         ..DeliveryOptions::default()
     };
     let record = automation.deliver_text(&pin, "after", &options);
-    // Only a paste replaces the clipboard; what was there can be given back unless marked private.
-    assert_eq!(
-        record.held_clipboard.is_some(),
-        refuses_targeted && !private
-    );
+    // Only a paste replaces the clipboard; what was there can be given back.
+    assert_eq!(record.held_clipboard.is_some(), refuses_targeted);
     if let Some(held) = record.held_clipboard {
         assert!(held.restore(automation.platform()));
     }
@@ -174,18 +166,14 @@ fn a_post_the_read_back_does_not_see_is_sent_unconfirmed_and_nothing_follows_it(
         tier,
         reason: "nothing_landed".into(),
     };
-    assert_eq!(deliver(false, false), (sent(Tier::Targeted), vec!["post"]));
+    assert_eq!(deliver(false), (sent(Tier::Targeted), vec!["post"]));
     // The paste leaves the staged text, so a late paste cannot put in the old clipboard. The
     // last effect is the test's own call of `restore`.
     assert_eq!(
-        deliver(true, false),
+        deliver(true),
         (
             sent(Tier::Foreground),
             vec!["clip_write", "foreground", "clip_restore"]
         )
-    );
-    assert_eq!(
-        deliver(true, true),
-        (sent(Tier::Foreground), vec!["clip_write", "foreground"])
     );
 }

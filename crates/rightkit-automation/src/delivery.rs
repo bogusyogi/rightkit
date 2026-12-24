@@ -92,8 +92,8 @@ pub enum DeliveryOutcome {
 
 /// The clipboard an unconfirmed paste replaced. The paste may still be pending, so it is not put
 /// back here; a caller gives it back with [`HeldClipboard::restore`] once the user has seen the
-/// field. Nothing is held for a clipboard its writer marked concealed or transient. `Debug` does
-/// not show the contents.
+/// field. A clipboard its writer marked concealed or transient counts as lossy and is never
+/// pasted over, so none is held. `Debug` does not show the contents.
 #[derive(Clone)]
 pub struct HeldClipboard {
     snapshot: ClipSnapshot,
@@ -611,8 +611,6 @@ impl<P: Platform> Automation<P> {
         if !snap.lossless {
             return Err(fail(Why::ClipboardLossy));
         }
-        // Asked before the text replaces what the marks are on.
-        let private = self.p.clip_marked_private();
         let Some(staged) = self.p.clip_write(text) else {
             return Err(fail(Why::ClipboardUnavailable));
         };
@@ -656,7 +654,7 @@ impl<P: Platform> Automation<P> {
             }
             Verdict::Unproven(why) => {
                 // Staged text stays on the clipboard so the user can recover it.
-                rec.held_clipboard = (!private).then(|| HeldClipboard {
+                rec.held_clipboard = Some(HeldClipboard {
                     snapshot: snap.clone(),
                     staged_change: staged,
                 });
