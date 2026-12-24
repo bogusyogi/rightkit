@@ -24,7 +24,7 @@ driver = ["http", "mirror", "rightkit-password-vault/engine", "dep:rightkit-cred
 # `mirror::Mirror`: keeps an unlocked vault and a `SyncClient` in line, with no thread, file or HTTP of its own.
 mirror = ["dep:rightkit-password-vault"]
 # Portable SQLite authority for the existing v2 opaque envelopes; no listener or credentials.
-native-authority = ["dep:rightkit-db"]
+native-authority = ["dep:rightkit-db", "dep:tempfile"]
 
 [dependencies]
 rightkit-db = { version = "0.5.14", path = "../rightkit-db", optional = true, default-features = false }
@@ -43,6 +43,7 @@ x25519-dalek = { version = "3", default-features = false, features = ["static_se
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tempfile = { version = "3.27", optional = true }
 
 [package.metadata.rightkit]
 continuous = true

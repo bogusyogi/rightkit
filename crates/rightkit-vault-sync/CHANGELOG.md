@@ -3,6 +3,7 @@
 ## 0.1.8 (unpublished)
 
 - Added an opt-in native SQLite authority and in-process v2 JSON adapter for the existing roster, opaque log, and checkpoints. The current Worker, Node self-host and client default remain unchanged. A network host and the remaining protocol routes are not included.
+- Native authority v2 adds staged encrypted attachment storage, active-device admission, exact length/digest checks, quotas, transactional deletion and a v1 authority-only schema upgrade.
 
 - Fixed, not compiled: an item moved to another collection and back, or moved and edited before either was sent, was refused by the other devices from then on. The revision now goes out naming the item's synced heads in its other collections too. (audit rightkit-039-1)
 - Fixed, not compiled: a delete made where the item was, before the move reached that device, deleted the moved and edited item with no conflict. It now counts as a refused import and the item stays. A delete applies only to a revision its author had, so a restart (which forgets the refusal) no longer deletes the item once it is moved back; the state file is unchanged. Known limit: the device that deleted it refuses every later change of it, and while the item is back in that collection its changes are not sent.

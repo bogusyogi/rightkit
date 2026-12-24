@@ -31,6 +31,9 @@ const MAX_PUSH_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PAGE_BYTES: usize = 4 * 1024 * 1024;
 const DEFAULT_LOG_QUOTA_BYTES: u64 = 50 * 1024 * 1024;
 
+mod files;
+pub use files::{DeviceScope, FileRequest, FileResponse, StagedDownload, StagedUpload};
+
 type Result<T> = std::result::Result<T, AuthorityError>;
 
 #[derive(Debug, thiserror::Error)]
@@ -127,11 +130,20 @@ struct Head {
 pub struct NativeAuthority {
     conn: Connection,
     log_quota_bytes: u64,
+    file_quota_bytes: u64,
+    stage_dir: PathBuf,
 }
 impl NativeAuthority {
     pub fn open(path: impl Into<PathBuf>) -> Result<Self> {
         let mut options = DbOptions::new(path);
         options.durability = DurabilityProfile::Full;
+        options.foreign_keys = true;
+        let stage_dir = options
+            .path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .to_path_buf();
         // Do not apply writer pragmas to an existing unrelated database.
         if options.path.try_exists()? {
             let read = options.open_read_only()?;
@@ -139,7 +151,8 @@ impl NativeAuthority {
         }
         let mut conn = options.open_writer()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if !check_layout(&tx)? {
+        let version = check_layout(&tx)?;
+        if version == 0 {
             tx.execute_batch(
                 "CREATE TABLE roster (
                     app TEXT NOT NULL, account TEXT NOT NULL, seq INTEGER NOT NULL,
@@ -156,12 +169,30 @@ impl NativeAuthority {
                  ) WITHOUT ROWID;",
             )?;
             tx.pragma_update(None, "application_id", APPLICATION_ID)?;
-            tx.pragma_update(None, "user_version", 1)?;
+        }
+        if version < 2 {
+            tx.execute_batch(
+                "CREATE TABLE sealed_file (
+                    app TEXT NOT NULL, account TEXT NOT NULL, id TEXT NOT NULL,
+                    size INTEGER NOT NULL CHECK(size>0), uploaded INTEGER NOT NULL,
+                    digest BLOB NOT NULL CHECK(length(digest)=32),
+                    PRIMARY KEY (app,account,id)
+                 ) WITHOUT ROWID;
+                 CREATE TABLE sealed_chunk (
+                    app TEXT NOT NULL, account TEXT NOT NULL, id TEXT NOT NULL,
+                    ordinal INTEGER NOT NULL, body BLOB NOT NULL CHECK(length(body) BETWEEN 1 AND 65536),
+                    PRIMARY KEY (app,account,id,ordinal),
+                    FOREIGN KEY (app,account,id) REFERENCES sealed_file(app,account,id) ON DELETE CASCADE
+                 ) WITHOUT ROWID;",
+            )?;
+            tx.pragma_update(None, "user_version", 2)?;
         }
         tx.commit()?;
         Ok(Self {
             conn,
             log_quota_bytes: DEFAULT_LOG_QUOTA_BYTES,
+            file_quota_bytes: 1024 * 1024 * 1024,
+            stage_dir,
         })
     }
 
@@ -493,12 +524,12 @@ impl NativeAuthority {
     }
 }
 
-/// Returns true for this schema and false for an empty SQLite file.
-fn check_layout(db: &Connection) -> Result<bool> {
+/// Returns an authority database version, or zero for an empty SQLite file.
+fn check_layout(db: &Connection) -> Result<u32> {
     let application: u32 = db.pragma_query_value(None, "application_id", |row| row.get(0))?;
     let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
     match (application, version) {
-        (APPLICATION_ID, 1) => Ok(true),
+        (APPLICATION_ID, 1 | 2) => Ok(version),
         (0, 0) => {
             let existing: bool = db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%')",
@@ -508,7 +539,7 @@ fn check_layout(db: &Connection) -> Result<bool> {
             if existing {
                 Err(refused(409, "wrong_database"))
             } else {
-                Ok(false)
+                Ok(0)
             }
         }
         _ => Err(refused(409, "wrong_database")),

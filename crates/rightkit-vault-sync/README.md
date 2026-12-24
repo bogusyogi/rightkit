@@ -19,11 +19,19 @@ does contain device public keys and sync metadata as well as the sealed bodies.
 An immediate transaction binds accepted roster changes, unique operation IDs, log order, checkpoint floors and
 durable commits. An identical retry returns its original position. Conflicting revisions remain separate operations.
 The current TypeScript Worker and Node + SQLite self-host stay the reference and are unchanged. The native slice does
-not implement device sign-in, pairing, recovery, key-wrap records, attachments, account erase or compaction and is not a
+not implement device sign-in, pairing, recovery, key-wrap records, account erase or compaction and is not a
 drop-in backend. It applies the existing Rust revision-shape check. A refused operation does not advance the log or suppress a later
 stored duplicate or independently valid position in the same batch. Before cutover, compare all other results against
 the real reference server. No transport or cryptographic
 format changes are made.
+
+The v2 attachment component accepts only a verified device principal and checks that the device is active on every
+operation and again inside the upload commit. It checks exact length and SHA-256 on a size-bounded private stage before
+opening a writer transaction. Metadata and ciphertext chunks commit or delete together. Reads verify a private snapshot
+before serving, and an identical retry keeps the original upload receipt. The host must supply streaming size and
+request-duration limits, bounded concurrent staging and authentication; the account-only v2 JSON adapter does not
+route attachments. The separate device-scoped adapter handles the existing v2 binary/JSON file paths, and still needs a listener
+with the production auth policy and qualification against the reference server. Schema v2 upgrades only the native v1 authority database, leaving its log and roster intact.
 
 ## What it builds on
 

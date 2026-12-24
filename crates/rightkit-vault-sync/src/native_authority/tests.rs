@@ -12,16 +12,16 @@ use std::{
     thread,
 };
 
-struct Scratch(PathBuf);
+pub(super) struct Scratch(PathBuf);
 impl Scratch {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let path = std::env::temp_dir()
             .join(crate::random_id("rp-native-authority-").expect("synthetic id"));
         fs::create_dir(&path).expect("fresh test directory");
         Self(path)
     }
 
-    fn db(&self) -> PathBuf {
+    pub(super) fn db(&self) -> PathBuf {
         self.0.join("authority.sqlite")
     }
 }
