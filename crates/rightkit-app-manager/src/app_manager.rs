@@ -3119,3 +3119,48 @@ pub fn open_store(url: Option<&str>) -> Result<(), String> {
     }
     .map_err(|e| e.to_string())
 }
+
+/// The sentences of a Homebrew update job.
+#[derive(Clone, Copy)]
+pub struct BrewSentences {
+    pub running: &'static str,
+    pub done: &'static str,
+}
+
+/// What the Update button does for the app at `path`: a Homebrew upgrade in the background
+/// (`running`, reported through `emit` and `record`), or opening the app (`opened`) or its store
+/// page (`store`).
+pub fn start_update(
+    path: String,
+    words: BrewSentences,
+    record: fn(&str, bool),
+    emit: impl Fn(crate::apps::jobs::UpdateJob) + Send + 'static,
+) -> Result<String, String> {
+    use crate::apps::jobs::{UpdateJob, app_stem};
+    let action = update_action(&path)?;
+    match action {
+        UpdateAction::Homebrew { cask } => {
+            emit(UpdateJob::new(&path, "running", words.running.into()));
+            let name = app_stem(&path);
+            std::thread::spawn(move || match homebrew_upgrade(&cask) {
+                Ok(_) => {
+                    record(&name, true);
+                    emit(UpdateJob::new(&path, "done", words.done.into()))
+                }
+                Err(error) => {
+                    record(&name, false);
+                    emit(UpdateJob::new(&path, "failed", error))
+                }
+            });
+            Ok("running".into())
+        }
+        UpdateAction::Sparkle => {
+            open_app(&path)?;
+            Ok("opened".into())
+        }
+        UpdateAction::AppStore { url } => {
+            open_store(url.as_deref())?;
+            Ok("store".into())
+        }
+    }
+}

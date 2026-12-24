@@ -93,6 +93,8 @@ export function useDuplicateReview(review: Review) {
   }
   return {
     ...state, groups, pending, setPending, moveToTrash,
+    extraCopies: groups.reduce((sum, group) => sum + group.extras.length, 0),
+    pendingBytes: pending ? pending.items.reduce((sum, item) => sum + item.bytes, 0) : 0,
     reclaimable: groups.reduce((sum, group) => sum + group.extras.length * group.size_bytes, 0),
     itemsFor: (kept: string, bytes: number, paths: string[]) => paths.map((path) => ({ kept, bytes, path })),
     chooseHome: review.chooseHome, setDraft: review.setDraft, find: review.find,

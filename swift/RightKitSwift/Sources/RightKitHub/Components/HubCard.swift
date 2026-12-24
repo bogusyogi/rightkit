@@ -18,6 +18,11 @@ public enum HubTone: Sendable, Equatable {
         case .bad: return palette.bad
         }
     }
+
+    /// The tone of a used share: `ok` until `warn`, then `warn` until `bad`.
+    public static func usage(_ fraction: Double, warn: Double, bad: Double) -> HubTone {
+        fraction >= bad ? .bad : fraction >= warn ? .warn : .ok
+    }
 }
 
 /// A rounded panel with a hairline border. Content is laid out top to bottom, leading aligned.

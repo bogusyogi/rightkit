@@ -601,6 +601,7 @@ impl DaemonState {
         {
             options.toolset = Some("verifier".to_string());
         }
+        let own_toolset_for_metadata = options.own_toolset.clone();
         // A role's `effort` (e.g. `[orchestration.agents.coder] effort = "medium"`) applies when the
         // spawn asked for none. Without it every role ran at the provider's default (high on Fable
         // and Sonnet 5.5), with no way to set it per role.
@@ -661,7 +662,7 @@ impl DaemonState {
         // FM-034 S-2: wire TrustPolicy::requires_isolation at session-start routing.
         // Must be before any git worktree creation seam so Bypass on non-sandboxed
         // workspaces forces isolation even if caller requested in-place.
-        let initial_mode_for_isolation = options.permission_mode.unwrap_or(if parent_session_id.is_some() {
+        let mut initial_mode_for_isolation = options.permission_mode.unwrap_or(if parent_session_id.is_some() {
         rightkit_agent_policy::PermissionMode::AutoSafe } else {
         rightkit_agent_policy::PermissionMode::Ask });
         // A sub-agent whose workspace is already an engine-owned isolation worktree (its parent's
@@ -670,6 +671,9 @@ impl DaemonState {
         // `worktree` its result trailer reports.
         let already_isolated = parent_session_id.is_some() && is_engine_isolation_worktree(std::path::Path::new(workspace_root.trim()));
         let requires_isolation = !already_isolated && rightkit_agent_policy::TrustPolicy::requires_isolation(initial_mode_for_isolation, workspace_trust);
+        // A resume comes back in Ask or Plan, but the session's earlier edits are in the worktree
+        // it was isolated in, so it goes on there whatever the mode.
+        let resumes_in_worktree = seed.is_some() && !workspace_root.trim().is_empty() && is_engine_isolation_worktree(&std::path::Path::new(workspace_root.trim()).join(rightkit_agent_config::state_dir_name()).join("worktrees").join(id));
         if requires_isolation {
             tracing::warn!(
                 session_id = %id,
@@ -684,7 +688,7 @@ impl DaemonState {
         // the worktree tool / daemon seam after LiveSession exists. The log above
         // proves the decision was evaluated; the path derivation proves it is wired
         // before the creation seam.
-        let forced_worktree_path: Option<String> = if requires_isolation {
+        let forced_worktree_path: Option<String> = if requires_isolation || resumes_in_worktree {
             let base = workspace_root.trim();
             // Isolated path under the workspace when it is a valid dir, else temp.
             let candidate = if base.is_empty() || base == "/" {
@@ -692,7 +696,18 @@ impl DaemonState {
             } else {
                 std::path::PathBuf::from(base).join(rightkit_agent_config::state_dir_name()).join("worktrees").join(id)
             };
-            if let Err(e) = std::fs::create_dir_all(&candidate) {
+            // A command can swap one of these folders for a link elsewhere, which must not get this
+            // workspace's trust. Checked before anything is made there or git follows it.
+            let below = std::path::Path::new(rightkit_agent_config::state_dir_name()).join("worktrees").join(id);
+            if !(base.is_empty() || base == "/") && leads_elsewhere(std::path::Path::new(base), &below) {
+                tracing::warn!(session_id = %id, path = %candidate.display(), "isolation worktree path leads elsewhere through a link; running in place");
+                // Bypass was to be isolated; unattended edits must not land in the real tree instead.
+                if requires_isolation {
+                    initial_mode_for_isolation = rightkit_agent_policy::PermissionMode::Ask;
+                    options.permission_mode = Some(initial_mode_for_isolation);
+                }
+                None
+            } else if let Err(e) = std::fs::create_dir_all(&candidate) {
                 tracing::warn!(session_id = %id, error = %e, path = %candidate.display(), "failed to create forced worktree directory");
                 None
             } else if candidate.join(".git").exists() {
@@ -849,7 +864,7 @@ impl DaemonState {
         if seed.is_none() {
         let row = rightkit_agent_engine_storage::SessionRow {
         id: id.to_string(), title: title.to_string(), workspace_root: workspace_root.to_string(), created_at: now.clone(), updated_at: now.clone(), parent_session_id: parent_session_id.map(|s| s.to_string()), role: role.map(|s| s.to_string()), status: "idle".to_string(), config_json: serde_json::json!({
-        "model": model_label, "providerId": provider_id_for_metadata, "explicitModel": explicit_model_for_metadata, "explicitProvider": explicit_provider_for_metadata, "inferenceSelection": options.inference_selection.clone(), "inferenceFingerprint": options.inference_fingerprint.clone(), "allowedTools": allowed_tools_for_metadata, "disallowedTools": disallowed_tools_for_metadata, "toolset": toolset_for_metadata, "activeSkills": active_skills_for_metadata, "executionBackend": execution_backend_for_metadata, "executionWorkspaceId": execution_workspace_id_for_metadata, "executionNetworkProfile": execution_network_profile_for_metadata, "executionResourceLimits": execution_resource_limits_for_metadata, "driverKind": driver_kind_for_metadata, "mcpChannel": mcp_channel_for_metadata, "specId": spec_id_for_metadata, "workspaceTrust": workspace_trust_for_metadata, "effort": effort_for_metadata, "thinkingBudgetTokens": thinking_budget_tokens_for_metadata, "disableThinking": disable_thinking_for_metadata, "safeMode": safe_mode_for_metadata, "forkedFromSessionId": forked_from_session_id_for_metadata, "budgetCeilingUsd": effective_budget_ceiling_usd, "permissionMode": initial_mode_for_isolation.wire_name(), "briefDefault": options.brief_default, "fableMode": options.fable_mode, "systemPrompt": options.system_prompt.clone(), "appendSystemPrompt": options.append_system_prompt.clone(), "bare": options.bare, "addDir": options.add_dir.clone(), "outputSchema": options.output_schema.clone(), })
+        "model": model_label, "providerId": provider_id_for_metadata, "explicitModel": explicit_model_for_metadata, "explicitProvider": explicit_provider_for_metadata, "inferenceSelection": options.inference_selection.clone(), "inferenceFingerprint": options.inference_fingerprint.clone(), "allowedTools": allowed_tools_for_metadata, "disallowedTools": disallowed_tools_for_metadata, "toolset": toolset_for_metadata, "ownToolset": own_toolset_for_metadata, "activeSkills": active_skills_for_metadata, "executionBackend": execution_backend_for_metadata, "executionWorkspaceId": execution_workspace_id_for_metadata, "executionNetworkProfile": execution_network_profile_for_metadata, "executionResourceLimits": execution_resource_limits_for_metadata, "driverKind": driver_kind_for_metadata, "mcpChannel": mcp_channel_for_metadata, "specId": spec_id_for_metadata, "workspaceTrust": workspace_trust_for_metadata, "effort": effort_for_metadata, "thinkingBudgetTokens": thinking_budget_tokens_for_metadata, "disableThinking": disable_thinking_for_metadata, "safeMode": safe_mode_for_metadata, "forkedFromSessionId": forked_from_session_id_for_metadata, "budgetCeilingUsd": effective_budget_ceiling_usd, "permissionMode": initial_mode_for_isolation.wire_name(), "briefDefault": options.brief_default, "fableMode": options.fable_mode, "systemPrompt": options.system_prompt.clone(), "appendSystemPrompt": options.append_system_prompt.clone(), "bare": options.bare, "addDir": options.add_dir.clone(), "outputSchema": options.output_schema.clone(), })
         .to_string(), tags: String::new(), recovery_marker: None, };
         let store2 = store.clone();
         let deleted_session_ids = self.deleted_session_ids.clone();
@@ -990,6 +1005,7 @@ impl DaemonState {
             &hook_bus,
             FsPath::new(workspace_root),
             options.safe_mode,
+            &mcp_channel,
         );
         }
         let hook_bus_for_engine = hook_bus.clone();
@@ -2013,7 +2029,11 @@ impl DaemonState {
         };
         // `expose = "direct"` servers: wait for them (bounded) and put their tools in the model's tool
         // list from the first request; the catalog adopts the replacement at its next provider boundary.
-        let direct_defs = mcp_manager.direct_tools().await;
+        let mut direct_defs = mcp_manager.direct_tools().await;
+        direct_defs.retain(|def| {
+            rightkit_mcp::agent_mcp::parse_qualified_name(&def.name)
+                .is_none_or(|(server, _)| mcp_manager.is_channel_allowed(&server, &mcp_channel_for_engine))
+        });
         let direct_servers: std::collections::HashSet<String> = direct_defs
             .iter()
             .filter_map(|def| rightkit_mcp::agent_mcp::parse_qualified_name(&def.name))
@@ -2287,6 +2307,8 @@ impl DaemonState {
             std::sync::atomic::Ordering::Acquire,
             |count| count.checked_sub(1),
         );
+        let file_turn = rightkit_agent_coding_tools::shell::new_file_tracking_turn();
+        rightkit_agent_coding_tools::shell::begin_turn_file_tracking(&session_id, file_turn).await;
         if turn_checkpoints_enabled {
             // Snapshot BEFORE the turn runs so the checkpoint is the state this
             // turn started from. Bounded: a slow snapshot never stalls the turn.
@@ -2483,7 +2505,7 @@ impl DaemonState {
         };
         // Files a background command changed during the turn get their restore points now, so a
         // rewind issued right after the turn sees them.
-        rightkit_agent_coding_tools::shell::settle_background_file_tracking(&session_id).await;
+        rightkit_agent_coding_tools::shell::settle_turn_file_tracking(&session_id, file_turn).await;
         let terminal_seq = conduit_clone.next_seq();
         conduit_clone.publish(ProtocolEvent::SessionTurnFinished {
             session_id: session_id.clone(),
@@ -2602,6 +2624,7 @@ impl DaemonState {
         } else {
             engine.dispatch_external_tool_call(request.call).await
         };
+        rightkit_agent_coding_tools::shell::settle_file_tracking_outside_turn(&session_id).await;
         if response.send(result).is_err() && request.permission_only {
             engine.revoke_external_tool_approval(&call_id);
         }
@@ -2821,7 +2844,7 @@ impl DaemonState {
                 sandbox_grant_prompts: sandbox_grant_prompts_for_driver,
             }));
             engine.set_plan_exit(Arc::new(crate::plan_exit::DaemonPlanExit {
-                session_id,
+                session_id: session_id.clone(),
                 conduit: plan_conduit_for_driver,
                 pending: plan_pending_for_driver,
                 permission_mode_tx: plan_mode_tx_for_driver,
@@ -2841,6 +2864,8 @@ impl DaemonState {
                 } else {
                     engine.dispatch_external_tool_call(request.call).await
                 };
+                rightkit_agent_coding_tools::shell::settle_file_tracking_outside_turn(&session_id)
+                    .await;
                 if response.send(result).is_err() && request.permission_only {
                     engine.revoke_external_tool_approval(&call_id);
                 }
@@ -3267,6 +3292,119 @@ mod role_compact_window_tests {
             policy()
         );
     }
+}
+
+/// True when `<base>/<below>` is that very folder: no link below `base` leads somewhere else.
+/// Both sides start from a canonical path, so Windows spells both `\\?\`.
+fn is_unlinked_worktree_folder(base: &std::path::Path, below: &std::path::Path) -> bool {
+    match (base.canonicalize(), base.join(below).canonicalize()) {
+        (Ok(root), Ok(real)) => real == root.join(below),
+        _ => false,
+    }
+}
+
+/// True when something already on disk on the way from `base` down `below` is a link, or cannot be
+/// told apart from one. Folders not made yet are fine.
+fn leads_elsewhere(base: &std::path::Path, below: &std::path::Path) -> bool {
+    let mut walked = std::path::PathBuf::new();
+    for part in below.components() {
+        walked.push(part);
+        // `symlink_metadata` also finds a link whose target is missing.
+        match base.join(&walked).symlink_metadata() {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+            _ if !is_unlinked_worktree_folder(base, &walked) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+impl DaemonState {
+    /// Why `mode` may not be applied to `live`: it calls for the session's own worktree, and a link
+    /// on the way there stops that being made.
+    pub(crate) fn linked_isolation_refusal(
+        &self,
+        live: &LiveSession,
+        mode: rightkit_agent_policy::PermissionMode,
+        trust: rightkit_agent_policy::WorkspaceTrust,
+    ) -> Option<String> {
+        let root = std::path::Path::new(live.workspace_root.trim());
+        let below = std::path::Path::new(rightkit_agent_config::state_dir_name())
+            .join("worktrees")
+            .join(&live.id);
+        (rightkit_agent_policy::TrustPolicy::requires_isolation(mode, trust)
+            // Session create does not look below an empty or filesystem root either.
+            && root.parent().is_some()
+            && leads_elsewhere(root, &below))
+        .then(|| "Bypass is refused: the folder for this session's isolated worktree is a link or cannot be checked".to_string())
+    }
+}
+
+/// False when a stored session root is no longer reached without a link: from `top`, its top
+/// session's root, when it lies under that, and from the folder holding an engine checkout
+/// (`<state dir>/worktrees/<name>` or a pooled one) when it runs through one.
+fn is_unlinked_stored_root(top: &std::path::Path, root: &std::path::Path) -> bool {
+    // A caller may have spelled the root from the canonical form of `top`.
+    let real_top = top.canonicalize().unwrap_or_else(|_| top.to_path_buf());
+    let plain_top = crate::api_permissions::strip_verbatim_prefix(&real_top.to_string_lossy());
+    let linked_below_top = root
+        .strip_prefix(top)
+        .or_else(|_| root.strip_prefix(&real_top))
+        .or_else(|_| root.strip_prefix(&plain_top))
+        .is_ok_and(|rest| {
+            top.parent().is_some()
+                && !rest.as_os_str().is_empty()
+                && !is_unlinked_worktree_folder(top, rest)
+        });
+    if linked_below_top {
+        return false;
+    }
+    let state = rightkit_agent_config::state_dir_name();
+    let parts: Vec<_> = root.components().collect();
+    let first_checkout = parts.windows(3).position(|level| {
+        level[0].as_os_str() == std::ffi::OsStr::new(state)
+            && ["worktrees", "subagent-worktree-pool"]
+                .iter()
+                .any(|folder| level[1].as_os_str() == *folder)
+    });
+    // One comparison from the outermost checkout down covers every level nested in it.
+    first_checkout.is_none_or(|at| {
+        let base: std::path::PathBuf = parts[..at].iter().collect();
+        let below: std::path::PathBuf = parts[at..].iter().collect();
+        is_unlinked_worktree_folder(&base, &below)
+    })
+}
+
+/// The stored root of a session as an absolute path. Older sub-sessions hold a worktree path as the
+/// caller spelled it, from the parent's workspace. Only a direct child's parent is known to be the
+/// top session, so `None` for any other relative root and for one that does not lie under `top`.
+fn absolute_stored_root(top: &str, direct_child: bool, root: String) -> Option<String> {
+    let path = std::path::Path::new(root.trim());
+    if root.trim().is_empty() || root.trim() == top || path.is_absolute() {
+        return Some(root);
+    }
+    let joined = std::path::Path::new(top).join(path);
+    (direct_child && joined.is_absolute() && joined.starts_with(top))
+        .then(|| joined.to_string_lossy().into_owned())
+}
+
+/// The folder a fork of the sub-session `child` starts in, or `None` when a resume of `child` would
+/// refuse its stored one.
+pub(crate) fn inherited_child_root(
+    child: &rightkit_agent_engine_storage::SessionRow,
+    rows: &[rightkit_agent_engine_storage::SessionRow],
+) -> Option<String> {
+    let top_id = persisted_lineage_root_id(&child.id, rows);
+    let top = rows
+        .iter()
+        .find(|row| row.id == top_id)
+        .map(|row| row.workspace_root.trim())
+        .unwrap_or_default();
+    let direct = child.parent_session_id.as_deref() == Some(top_id.as_str());
+    let root = absolute_stored_root(top, direct, child.workspace_root.clone())?;
+    let kept = root.trim().is_empty()
+        || is_unlinked_stored_root(std::path::Path::new(top), std::path::Path::new(root.trim()));
+    kept.then_some(root)
 }
 
 /// True when `workspace` is a linked git worktree the engine made under

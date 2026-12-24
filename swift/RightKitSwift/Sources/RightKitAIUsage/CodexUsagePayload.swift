@@ -12,6 +12,34 @@ public enum CodexUsagePayload {
         public let usedFraction: Double
         public let resetsAt: Date?
         public let duration: Double?
+
+        public var length: Length {
+            let seconds = duration ?? 0
+            guard seconds > 0 else {
+                return fallback == "primary" ? .unstatedPrimary : .unstatedSecondary
+            }
+            let minutes = seconds / 60
+            if minutes < 60 { return .minutes(Int(minutes)) }
+            if minutes < 60 * 24 { return .hours(Int(minutes / 60)) }
+            let days = Int((minutes / (60 * 24)).rounded())
+            switch days {
+            case 7:  return .week
+            case 30: return .month
+            default: return .days(days)
+            }
+        }
+    }
+
+    /// How long a window lasts, in the largest unit that fits.
+    public enum Length: Equatable, Sendable {
+        case minutes(Int)
+        case hours(Int)
+        case days(Int)
+        case week
+        case month
+        /// The window states no length and is the first or the second of its pair.
+        case unstatedPrimary
+        case unstatedSecondary
     }
 
     public struct CreditWindow: Equatable, Sendable {

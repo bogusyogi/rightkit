@@ -14,6 +14,12 @@ public enum RightKitDisplayLookup {
         case mouseInRect
     }
 
+    /// `screen` while it is still attached.
+    @MainActor
+    public static func attached(_ screen: NSScreen?) -> NSScreen? {
+        NSScreen.screens.first { $0 === screen }
+    }
+
     /// The first screen, in `NSScreen.screens` order, whose frame holds the point; nil when none
     /// does or there are no screens.
     ///

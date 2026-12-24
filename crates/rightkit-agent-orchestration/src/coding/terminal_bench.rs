@@ -283,6 +283,51 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_sort_task_ships_a_test_that_calls_the_answer() {
+        let task = TbenchCatalog::all_tasks()
+            .into_iter()
+            .find(|task| task.id == "tb-003")
+            .unwrap();
+        let file = |wanted: &str| {
+            task.setup_files
+                .iter()
+                .find(|(name, _)| name == wanted)
+                .map(|(_, content)| content.as_str())
+                .unwrap_or_default()
+        };
+        assert!(file("sort_test.rs").contains("#[test]"));
+        assert!(file("sort_test.rs").contains("merge_sort(&mut "));
+        assert!(file("Cargo.toml").contains("path = \"sort_test.rs\""));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_doc_task_passes_only_once_every_function_is_documented() {
+        let task = TbenchCatalog::all_tasks()
+            .into_iter()
+            .find(|task| task.id == "tb-008")
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for (name, content) in &task.setup_files {
+            std::fs::write(dir.path().join(name), content).unwrap();
+        }
+        let passes = || {
+            std::process::Command::new("bash")
+                .args(["-c", &task.verify_command])
+                .current_dir(dir.path())
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(!passes(), "undocumented functions must fail");
+        let utils = dir.path().join("utils.js");
+        let source = std::fs::read_to_string(&utils).unwrap();
+        let documented = source.replace("function ", "/** Documented. */\nfunction ");
+        std::fs::write(&utils, documented).unwrap();
+        assert!(passes(), "documented functions must pass");
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_jq_task_fails_unchanged_and_passes_with_a_fallback() {

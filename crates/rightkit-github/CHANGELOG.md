@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- Fix: the check-runs request asked for GitHub's default page of 30, so a failing check after the 30th was not counted. It asks for 100. Not compiled.
 
 - Requires `rightkit-agent-orchestration` 0.2.0.
 

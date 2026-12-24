@@ -1,7 +1,14 @@
 # Changelog
 
-## 0.8.23
+## Unreleased
 
+- Settings bridge moved to `rightkit-app-settings` (feature `bridge`); `host::settings` re-exports the same names and keeps `SettingsHostService`, the `rightkit_settings_*` commands and `EVENT_SETTINGS_CHANGED`, with unchanged behaviour. Written, not compiled.
+- Additive, not compiled: `ShellBuilder::webview_policy_main_only` keeps the hardening script, the native hardening and the navigation policy to the main webview, for an app that embeds third-party pages in its own child views and popups.
+
+## 0.8.23
+- Fix: a second launch or deep link arriving while the app was still starting crashed the handler and the link was lost. It now waits and is handled once the app's windows exist. Not compiled.
+
+- Additive, moved from an app, written, not compiled: `carry_on::CarryOn`, `first_run::FirstRun`, `windows_notices` (feature `companion`), `host::license_stored_setup`, `LegalReceiptService::from_declaration`, `b64::field`, `companion_tie::{application_of, open_application}`, `single_instance_host::{LaunchRoute, OnceArgument}`, and in `resident_attach` `blocking`, `Reply`, `LocalChild`, `exit_when_hidden` and `ResidentAttach::{begin_unless_claimed, hand_over, remote, route}`. Written, not compiled.
 - Additive, moved from a host, not compiled: `DaemonHost::handle_run_event` with `DaemonRunHost` (save the window, hold the exit back, stop the daemon, then exit), `MainReveal::open_first`, `reveal_restored` and `setup_closing` with `FirstWindow`, `instance_claim::{claim_for_app, release, OpenedLinks}`, `SetupFlag::finish`, `CommandTable::gate` and `unsupported_pro_bridge_commands!`. `MainReveal::request` takes any closure. (bogusyogi/coderight#567)
 - Additive (feature `crash`), not compiled: `CrashSink::with_on_record` calls the host after each renderer error report, also one the rate limit refused. (bogusyogi/coderight#567)
 - Security: `b64::decode` accepts canonical standard base64 only. Whitespace, missing or extra padding, data after padding and non-zero pad bits are refused; before, it stopped at the first `=` and took what came before it. It reads the page's clipboard data, the engine's licence acknowledgement and the wallpaper; all three are written by a standard encoder.

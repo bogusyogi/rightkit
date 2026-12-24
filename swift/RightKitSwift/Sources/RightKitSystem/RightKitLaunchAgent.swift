@@ -194,6 +194,14 @@ public struct RightKitLaunchAgent: Sendable {
         }
     }
 
+    /// Unload the agent and leave its plist; true when launchd did it within `timeout`.
+    public func bootOut(label: String, environment: [String: String]? = nil, timeout: TimeInterval = 5) -> Bool {
+        guard (try? Self.validate(label: label)) != nil else { return false }
+        return RightKitBoundedProcess.run(
+            executable: URL(fileURLWithPath: "/bin/launchctl"), arguments: ["bootout", target(label)],
+            environment: environment, timeout: timeout).succeeded
+    }
+
     // MARK: launchctl
 
     private struct Output {

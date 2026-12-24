@@ -27,6 +27,7 @@ use crate::sensor_compile_control::{
 use crate::sensor_lsp::LspSession;
 use crate::sensor_one_shot::{run_one_shot, run_tool};
 use crate::sensor_parse::{parse_problems, relative_path};
+use crate::sensor_program::tool_program;
 use crate::sensor_supervisor::{
     DeferReason, Readiness, SensorSupervisor, StartDecision, SupervisorConfig, SupervisorEvent,
     TERMINATE_GRACE,
@@ -126,25 +127,11 @@ fn language_of(path: &Path) -> Option<SensorLanguage> {
         .and_then(SensorLanguage::from_extension)
 }
 
-fn resolve_program(name: &str) -> PathBuf {
-    let Some(search) = std::env::var_os("PATH") else {
-        return PathBuf::from(name);
-    };
-    for dir in std::env::split_paths(&search) {
-        for candidate in [name.to_owned(), format!("{name}.exe")] {
-            let path = dir.join(candidate);
-            if path.is_file() {
-                return path;
-            }
-        }
-    }
-    PathBuf::from(name)
-}
-
 fn discover_compilers() -> CompilerSet {
     let compilers = COMPILER_NAMES
         .iter()
-        .map(|name| resolve_program(name))
+        // A compiler that is only a batch file is still one to deny.
+        .map(|name| tool_program(name).map_or_else(|batch| batch.shim, |found| found.program))
         .filter(|path| path.is_absolute())
         .collect();
     CompilerSet {
@@ -386,13 +373,20 @@ impl SensorHub {
         tool: &'static SensorTool,
         key: &SensorKey,
     ) -> Result<LspSession, String> {
+        let found = tool_program(tool.program).map_err(|refused| refused.to_string())?;
         let spec = AnalyserSpec {
-            program: resolve_program(tool.program),
-            args: tool.args.iter().map(|arg| (*arg).into()).collect(),
+            program: found.program,
+            args: found
+                .leading_args
+                .into_iter()
+                .chain(tool.args.iter().map(|arg| (*arg).into()))
+                .collect(),
             cwd: job.root.clone(),
             helpers: Vec::new(),
             rustright_client: None,
-            read_roots: vec![job.root.clone()],
+            read_roots: std::iter::once(job.root.clone())
+                .chain(found.read_roots)
+                .collect(),
             write_roots: Vec::new(),
             env: Vec::new(),
         };
@@ -434,7 +428,7 @@ impl SensorHub {
 fn qualify_control(compilers: &CompilerSet, build: &str) {
     let interpreter = ["python3", "python"]
         .into_iter()
-        .map(resolve_program)
+        .filter_map(|name| tool_program(name).ok().map(|found| found.program))
         .find(|path| path.is_absolute());
     match qualify_recorded(&crate::cli::state_root(), compilers, interpreter, build) {
         Ok(control) => {

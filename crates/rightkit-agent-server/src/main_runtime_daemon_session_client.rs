@@ -1354,6 +1354,10 @@ pub(crate) fn parse_rewind_report(body: &Value) -> crate::api_sessions::rewind::
                     .collect()
             })
             .unwrap_or_default(),
+        kept_dir: body
+            .get("keptDir")
+            .and_then(Value::as_str)
+            .map(str::to_string),
     }
 }
 

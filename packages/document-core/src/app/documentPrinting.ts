@@ -101,9 +101,64 @@ const DOCUMENT_PRINT_CSS = `
 
 type PrintDocumentInput = { kind: "plain-text"; text: string };
 
+/** An address that reads nothing from the network or the disk: inline data, a blob or a fragment. */
+const LOCAL_ADDRESS = /^\s*(?:data:|blob:|#)/i;
+/** Attributes whose value is CSS, so it can load through url(). */
+const CSS_ATTRIBUTES = new Set([
+  "style", "fill", "stroke", "filter", "mask", "clip-path", "cursor",
+  "marker", "marker-start", "marker-mid", "marker-end",
+]);
+
+function cssLoadsOnlyLocal(css: string): boolean {
+  // Any backslash is refused: an escape can spell url( or @import in ways a pattern does not see.
+  return !(
+    /\\|@import|(?:image|image-set|src)\s*\(/i.test(css) ||
+    /url\((?!\s*["']?\s*(?:data:|blob:|#))/i.test(css)
+  );
+}
+
+/** For markup that holds a file's content: no script, and nothing that loads except data:, blob:
+ *  and fragments. Links keep their text and address; they load nothing by themselves. */
+export function localOnlyPrintMarkup(markup: string): string {
+  // The <html> element of an inert document: nothing loads while it is being cleaned.
+  const root = DOMPurify.sanitize(markup, {
+    WHOLE_DOCUMENT: true,
+    RETURN_DOM: true,
+    // <use> draws a shape defined elsewhere in the same file; only a `#` reference survives below.
+    ADD_TAGS: ["use"],
+    FORBID_TAGS: ["link", "template", "animatecolor", "animatemotion", "animatetransform"],
+  }) as HTMLElement;
+  for (const element of [root, ...root.querySelectorAll("*")]) {
+    // A style with element children (possible inside <svg>) is refused: textContent includes their
+    // text, but the style sheet does not, so the check would read other CSS than the engine.
+    if (
+      element.localName === "style" &&
+      (element.childElementCount > 0 || !cssLoadsOnlyLocal(element.textContent ?? ""))
+    ) {
+      element.remove();
+      continue;
+    }
+    const link = element.localName === "a" || element.localName === "area";
+    const use = element.localName === "use";
+    for (const attribute of Array.from(element.attributes)) {
+      const name = attribute.localName;
+      const loads =
+        name === "srcset" ||
+        name === "ping" ||
+        ((["src", "poster", "background"].includes(name) || (name === "href" && !link)) &&
+          !LOCAL_ADDRESS.test(attribute.value)) ||
+        (use && name === "href" && !attribute.value.startsWith("#")) ||
+        (CSS_ATTRIBUTES.has(name) && !cssLoadsOnlyLocal(attribute.value));
+      if (loads) element.removeAttributeNode(attribute);
+    }
+  }
+  return root.outerHTML;
+}
+
 /** Print pre-rendered HTML markup (e.g. a cloned DOCX pages element, or an iframe's serialized
  *  document) via the shared print host. The markup renders in the SAME document, so classes from
- *  already-loaded stylesheets (app theme, vendor DOCX CSS) still apply to the cloned nodes. */
+ *  already-loaded stylesheets (app theme, vendor DOCX CSS) still apply to the cloned nodes.
+ *  The markup is not sanitized here: pass a file's content through localOnlyPrintMarkup first. */
 export async function printHtmlMarkup(
   markup: string,
   isCurrent?: () => boolean,

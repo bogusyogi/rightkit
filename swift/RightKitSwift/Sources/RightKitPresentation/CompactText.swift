@@ -89,6 +89,16 @@ public enum CompactText {
 }
 
 extension CompactText {
+    /// What a card shows of `text`: its excerpt, or the raw text when the excerpt is empty, cut to
+    /// `limit`, or to `full` once expanded; and whether there is more than `limit` to expand to.
+    public static func preview(_ text: String, limit: Int, full: Int, expanded: Bool) -> (body: String, canExpand: Bool) {
+        let whole = excerpt(text, limit: Int.max)
+        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shown = expanded ? full : limit
+        let body = excerpt(text, limit: shown)
+        return (body.isEmpty ? String(raw.prefix(shown)) : body, (whole.isEmpty ? raw : whole).count > limit)
+    }
+
     /// The first line, cut at a word boundary when longer than `limit`.
     public static func headline(_ text: String, limit: Int) -> String {
         let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
@@ -103,5 +113,19 @@ extension CompactText {
     public static func oneLine(_ text: String, limit: Int) -> String {
         let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
         return line.count > limit ? String(line.prefix(limit)) + "…" : line
+    }
+}
+
+extension CompactText {
+    /// The start and the end of the text around an ellipsis, `limit` characters in all.
+    public static func middle(_ text: String, limit: Int) -> String {
+        if text.count <= limit { return text }
+        return "\(text.prefix(limit / 2))…\(text.suffix((limit - 1) / 2))"
+    }
+
+    /// The text with a capital first letter, and the rest in lower case when asked for.
+    public static func capitalized(_ text: String, lowercasingRest: Bool = false) -> String {
+        let rest = String(text.dropFirst())
+        return text.prefix(1).uppercased() + (lowercasingRest ? rest.lowercased() : rest)
     }
 }

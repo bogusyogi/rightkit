@@ -262,11 +262,11 @@ impl DaemonState {
         } else {
             match self.agent_descriptor_with_workspace_config(workspace_config, role) {
                 Some(d) => {
-                    let base = rightkit_llm::agent_providers::find_provider(&d.provider_id)
-                        .map(|p| p.base_url.to_string())
-                        .unwrap_or_else(|| global.base_url.clone());
-                    let key = rightkit_llm::agent_providers::load_api_key(&d.provider_id)
-                        .unwrap_or_else(|| global.api_key.clone());
+                    let (base, key) = crate::api::DaemonState::unrouted_provider_endpoint(
+                        &d.provider_id,
+                        global,
+                        rightkit_llm::agent_providers::load_api_key(&d.provider_id),
+                    );
                     (
                         rightkit_llm::agent_providers::provider_model_id(
                             &d.provider_id,

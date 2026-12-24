@@ -7,13 +7,14 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use rightkit_agent_engine_attention::inbox::{InboxState, NewInboxItem, RaiseOutcome};
 use serde_json::{json, Value};
 
 use crate::instruction::{
     Action, ApprovalSource, Condition, OwnerApproval, StandingInstruction, Trigger,
 };
 use crate::owner_api::{bad, ApiError, ApiResult};
-use crate::rule_runner::{self, BriefMemory, MAX_RULES};
+use crate::rule_runner::{self, BriefMemory, RunStart, MAX_RULES};
 use crate::state::AssistStore;
 
 const NOTIFY_SCOPE: &str = "notify";
@@ -384,5 +385,142 @@ mod tests {
         );
         assert!(remove(&store, &files, &json!({ "id": "r1" })).is_ok());
         assert!(!files.is_log_only("r1"));
+    }
+}
+
+// ---- the checks a host runs before a notice or a run --------------------------------------
+
+/// Raises `item` through `raise` unless the standing instruction that made it is stale or
+/// approved to be logged only; a held item is reported as suppressed.
+pub fn raise_unless_held<H: rule_runner::RuleHost>(
+    host: &H,
+    files: &RuleFiles,
+    tools: impl Fn(&str) -> Vec<String>,
+    item: NewInboxItem,
+    raise: impl FnOnce(NewInboxItem) -> Result<RaiseOutcome, String>,
+) -> Result<RaiseOutcome, String> {
+    if let Some(instruction) = item.check_id.strip_prefix("instruction.") {
+        let held = holdback(&host.store(), files, instruction, tools)?;
+        if let Some(held) = held {
+            match held {
+                Holdback::Stale => {
+                    host.info("rules.notice_stale", json!({ "instruction": instruction }));
+                }
+                Holdback::LogOnly => host.info(
+                    "rules.would_notify",
+                    json!({ "instruction": instruction, "item": item.id }),
+                ),
+            }
+            return Ok(RaiseOutcome::Suppressed {
+                id: item.id,
+                state: InboxState::Dismissed,
+            });
+        }
+    }
+    raise(item)
+}
+
+/// True when this instruction runs `brief_recipe` and `change_key` says nothing it could report
+/// changed since its last run.
+pub fn brief_skips_run<H: rule_runner::RuleHost>(
+    host: &H,
+    files: &RuleFiles,
+    brief_recipe: &str,
+    instruction: &StandingInstruction,
+    change_key: impl FnOnce() -> Option<String>,
+) -> bool {
+    let Action::RunRecipe { recipe, .. } = &instruction.action else {
+        return false;
+    };
+    if recipe != brief_recipe {
+        return false;
+    }
+    let Some(now_key) = change_key() else {
+        return false;
+    };
+    let unchanged = rule_runner::brief_unchanged(files, &instruction.id, &now_key);
+    if unchanged {
+        host.info(
+            "rules.brief_unchanged",
+            json!({ "instruction": instruction.id }),
+        );
+    }
+    unchanged
+}
+
+/// Where a host submits a standing instruction's run. Errors are the host's error codes.
+pub trait RunQueue {
+    type Run;
+    /// `scheduled` is true for a schedule trigger, false for a mail or check signal.
+    fn build(
+        &self,
+        scheduled: bool,
+        instruction: &StandingInstruction,
+        key: &str,
+        recipe: &str,
+    ) -> Result<Self::Run, String>;
+    fn submit(&self, run: &Self::Run) -> Result<(), String>;
+}
+
+/// [`rule_runner::RuleHost::start_run`] with its checks in order: the approval still holds, the
+/// rule is not log-only, there is a queue, the run builds, the occurrence is marked running.
+pub fn start_checked_run<H: rule_runner::RuleHost, Q: RunQueue>(
+    host: &H,
+    files: &RuleFiles,
+    tools: impl Fn(&str) -> Vec<String>,
+    queue: Option<&Q>,
+    instruction: &StandingInstruction,
+    key: &str,
+    mark_running: &mut dyn FnMut() -> bool,
+) -> RunStart {
+    let Action::RunRecipe { recipe, .. } = &instruction.action else {
+        return RunStart::Skipped;
+    };
+    let instruction_id = instruction.id.as_str();
+    let current = still_current(&host.store(), instruction, tools).unwrap_or_else(|error| {
+        host.warn("rules.liveness_unread", json!({ "message": error }));
+        false
+    });
+    if !current {
+        host.info(
+            "rules.run_stale",
+            json!({ "instruction": instruction_id, "revision": instruction.revision }),
+        );
+        return RunStart::Skipped;
+    }
+    if files.is_log_only(instruction_id) {
+        host.info(
+            "rules.would_run",
+            json!({ "instruction": instruction_id, "recipe": recipe }),
+        );
+        return RunStart::Skipped;
+    }
+    let Some(queue) = queue else {
+        host.info("rules.no_journal", json!({}));
+        return RunStart::Skipped;
+    };
+    let scheduled = matches!(instruction.trigger, Trigger::Schedule { .. });
+    let run = match queue.build(scheduled, instruction, key, recipe) {
+        Ok(run) => run,
+        Err(code) => {
+            host.warn("rules.run_not_built", json!({ "code": code }));
+            return RunStart::Skipped;
+        }
+    };
+    if !mark_running() {
+        return RunStart::Skipped;
+    }
+    match queue.submit(&run) {
+        Ok(()) => {
+            host.info(
+                "rules.run_started",
+                json!({ "instruction": instruction_id }),
+            );
+            RunStart::Started
+        }
+        Err(code) => {
+            host.warn("rules.run_refused", json!({ "code": code }));
+            RunStart::Skipped
+        }
     }
 }

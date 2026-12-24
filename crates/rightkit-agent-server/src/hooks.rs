@@ -754,7 +754,8 @@ mod hook_bus_revocation_tests {
 mod hook_runner_tests {
     use super::*;
     use rightkit_mcp::agent_mcp::{
-        McpChannelPermissions, McpError, McpManager, McpToolDef, McpToolResult, McpTransport,
+        McpChannelPermissions, McpError, McpManager, McpResourceContent, McpResourceDef,
+        McpToolDef, McpToolResult, McpTransport,
     };
 
     /// A server with one `ping` tool that reports the session of each call.
@@ -782,6 +783,14 @@ mod hook_runner_tests {
                 content: String::new(),
                 is_error: false,
             })
+        }
+
+        async fn list_resources(&self) -> Result<Vec<McpResourceDef>, McpError> {
+            Ok(Vec::new())
+        }
+
+        async fn read_resource(&self, uri: &str) -> Result<McpResourceContent, McpError> {
+            Err(McpError::ResourceNotFound(uri.to_string()))
         }
     }
 

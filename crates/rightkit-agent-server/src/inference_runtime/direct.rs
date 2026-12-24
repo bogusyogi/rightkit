@@ -208,7 +208,7 @@ mod tests {
         validate_direct_connection(&DirectConnection {
             id: "c".into(),
             name: "local".into(),
-            protocol: super::super::InferenceProtocol::OpenAiCompatible,
+            protocol: super::super::InferenceProtocol::OpenaiCompatible,
             normalized_base_url: base_url.into(),
             auth_kind: DirectAuthKind::None,
             auth_header_name: None,
@@ -233,7 +233,8 @@ mod tests {
             assert_eq!(check(url), Ok(()), "{url}");
         }
         for url in [
-            "http://[::ffff:8.8.8.8]:11434",
+            // ::ffff:8.8.8.8 as a parsed URL writes it back.
+            "http://[::ffff:808:808]:11434",
             "http://[2001:4860:4860::8888]",
             "http://[fd00::1]",
             "http://localhost.example.com",

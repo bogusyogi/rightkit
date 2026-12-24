@@ -40,6 +40,7 @@ import {
   setTaskStatus,
   truncateEventSeries,
   updateContact,
+  mergeContacts,
   updateEvent,
 } from "./lib/ipc.js";
 import { setPref } from "./lib/preferences.js";
@@ -78,6 +79,7 @@ export const mailWorkspaceClient: WorkspaceClient = {
   listAllContacts,
   createContact,
   updateContact,
+  mergeContacts,
   deleteContact,
   listContactGroups,
   createMeet,
@@ -101,7 +103,7 @@ export const mailWorkspaceHost: WorkspaceHost = {
       composeEditorRef.current?.insertHTML(`${html}&nbsp;`);
       return "inserted";
     }
-    store().openComposeTo("", "", `${html}<br><br>`);
+    store().openComposeTo("", "", "", `${html}<br><br>`);
     return "new-message";
   },
   saveDownload: (label, download) => store().saveAndScan(label, download),

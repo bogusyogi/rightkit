@@ -25,6 +25,11 @@ final class RadialPointerTests: XCTestCase {
         XCTAssertEqual(pointer(ringWedge: nil).tap(at: .zero, ringOpen: false), .nothing)
     }
 
+    func testItemsAreUniqueAvailableAndCapped() {
+        let items = RightKitRadialItems.pick(["a", "b", "a", "gone", "c", "d"], limit: 3) { $0 == "gone" ? nil : $0 }
+        XCTAssertEqual(items, ["a", "b", "c"])
+    }
+
     func testTextWrapsAtTheLastSpaceThatFits() {
         XCTAssertEqual(RightKitRadialText.wrappedOnce("one two three", width: 7), ["one two", "three"])
         XCTAssertEqual(RightKitRadialText.wrappedOnce("", width: 7), [])
