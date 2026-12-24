@@ -28,6 +28,8 @@
     "./github-release.mjs": "./github-release.mjs",
     "./installer-art.mjs": "./installer-art.mjs",
     "./legal-contract.mjs": "./legal-contract.mjs",
+    "./build-stamp.mjs": "./build-stamp.mjs",
+    "./install-facts.mjs": "./install-facts.mjs",
     "./linux-guest.mjs": "./linux-guest.mjs",
     "./linux-setup.mjs": "./linux-setup.mjs",
     "./macos-file-evidence.mjs": "./macos-file-evidence.mjs",
