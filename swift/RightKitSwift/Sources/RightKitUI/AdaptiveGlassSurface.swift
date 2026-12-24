@@ -11,6 +11,19 @@ public enum RightKitGlassStyle: Sendable {
     case clear
 }
 
+/// What a host's own surface styles fall back to where the system has no native glass.
+public enum RightKitNativeGlass {
+    public static var isAvailable: Bool {
+        if #available(iOS 26.0, macOS 26.0, watchOS 26.0, *) { return true } else { return false }
+    }
+
+    /// `wanted`, or `fallback` when it needs native glass and there is none.
+    public static func resolved<Style>(_ wanted: Style, needsGlass: Bool, fallback: Style,
+                                       available: Bool = RightKitNativeGlass.isAvailable) -> Style {
+        needsGlass && !available ? fallback : wanted
+    }
+}
+
 enum RightKitGlassRenderingMode: Equatable {
     case native
     case material
