@@ -1,5 +1,7 @@
 # Changelog
 ## 0.6.120-rc.37
+- Fixed: a `registryMax` in `ownership-mandatory-set.json` left behind its `min` was caught only by a unit test; RightKit's preflight now refuses it (`mandatory-floors`, bogusyogi/rightkit#2111). Not compiled.
+- Fixed: the RightKit drift report and `rightkit-drift.mjs --apply` skipped pre-release pins such as `0.6.120-rc.5`, and raising `0.6.120` could also rewrite an `-rc` pin of it. Pre-release pins are now read, ordered by their number and written whole. Not compiled.
 - Fixed: on a host without a broker an iOS build stopped at its first `xcodegen` or `xcodebuild` step with a TypeError. The steps now run, and `xcodebuild` writes its archive, export and derived data under `.right-release/native` and reports them. Not compiled.
 - Fixed: `disk sweep` and `disk run` copied a folder to another volume and then threw the copy away when that volume stored the same files in fewer blocks, so the folder was never freed. The check now compares file sizes. Not compiled.
 - Fixed: when making the holding folder failed (full disk, no permission, a symlinked base), the item was deleted with no undo. It now stays where it is and the error is reported. Not compiled.
