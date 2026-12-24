@@ -37,6 +37,7 @@ use rightkit_fs::FileLock;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::batch_rules::project_relative;
 use crate::render::parse_preset;
 use crate::{Access, Project, ProjectError};
 
@@ -265,18 +266,6 @@ fn io(context: impl Into<String>, e: std::io::Error) -> BatchError {
     BatchError::new("io_error", format!("{}: {e}", context.into()))
 }
 
-/// Project-relative path with `/` separators; absolute when `path` is outside `dir`.
-fn rel(dir: &Path, path: &Path) -> String {
-    match path.strip_prefix(dir) {
-        Ok(r) => r
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/"),
-        Err(_) => path.display().to_string(),
-    }
-}
-
 fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
@@ -336,24 +325,38 @@ fn corrupt(path: &Path, detail: impl std::fmt::Display) -> BatchError {
     )
 }
 
-fn read_batch(schema: &str, path: &Path, id: &str) -> Result<Batch, BatchError> {
+/// An output whose key, render or cover a batch may not use. Checked on the way in and on the
+/// way out, so a state file this code saves always loads.
+fn refused_output(batch: &Batch) -> Option<&Output> {
+    batch.outputs.iter().find(|o| {
+        o.key != output_key(o.variant.as_deref(), &o.preset)
+            || !crate::fsutil::batch_names_stay_inside(
+                &batch.id,
+                &o.key,
+                o.cover.as_ref().map(|c| c.path.as_str()),
+                o.output.as_deref(),
+            )
+    })
+}
+
+fn read_batch(schema: &str, dir: &Path, path: &Path, id: &str) -> Result<Batch, BatchError> {
     let bytes = std::fs::read(path).map_err(|e| io(format!("reading {}", path.display()), e))?;
-    let batch: Batch = serde_json::from_slice(&bytes).map_err(|e| corrupt(path, e))?;
+    let mut batch: Batch = serde_json::from_slice(&bytes).map_err(|e| corrupt(path, e))?;
     if batch.schema != schema {
         return Err(corrupt(path, format!("schema {:?}", batch.schema)));
     }
     if batch.id != id {
         return Err(corrupt(path, format!("it names id {:?}", batch.id)));
     }
-    if let Some(o) = batch.outputs.iter().find(|o| {
-        o.key != output_key(o.variant.as_deref(), &o.preset)
-            || !crate::fsutil::batch_names_stay_inside(
-                id,
-                &o.key,
-                o.cover.as_ref().map(|c| c.path.as_str()),
-                o.output.as_deref(),
-            )
-    }) {
+    // An absolute render path inside this project (an older save) is this project's own file.
+    for o in &mut batch.outputs {
+        if let Some(saved) = o.output.as_mut() {
+            if Path::new(saved.as_str()).is_absolute() {
+                *saved = project_relative(dir, Path::new(saved.as_str()));
+            }
+        }
+    }
+    if let Some(o) = refused_output(&batch) {
         return Err(corrupt(
             path,
             format!("output {:?} names a file outside the batch", o.key),
@@ -368,11 +371,17 @@ fn load(schema: &str, dir: &Path, id: &str) -> Result<Batch, BatchError> {
     if !path.is_file() {
         return Err(BatchError::bad(format!("no batch {id:?} in this project")));
     }
-    read_batch(schema, &path, id)
+    read_batch(schema, dir, &path, id)
 }
 
 fn save(dir: &Path, batch: &Batch) -> Result<(), BatchError> {
     let path = state_path(dir, &batch.id);
+    if let Some(o) = refused_output(batch) {
+        return Err(internal(format!(
+            "batch {} was not saved: output {:?} names a file outside the batch",
+            batch.id, o.key
+        )));
+    }
     let mut bytes = serde_json::to_vec_pretty(batch)
         .map_err(|e| internal(format!("serialising batch {}: {e}", batch.id)))?;
     bytes.push(b'\n');
@@ -636,7 +645,7 @@ fn create(
     let _guard = if dry_run { None } else { Some(lock(dir)?) };
     let path = state_path(dir, &id);
     if path.is_file() {
-        let existing = read_batch(schema, &path, &id)?;
+        let existing = read_batch(schema, dir, &path, &id)?;
         let mut existing_keys: Vec<&str> =
             existing.outputs.iter().map(|o| o.key.as_str()).collect();
         existing_keys.sort_unstable();
@@ -1003,7 +1012,7 @@ fn process(
                 output.display()
             )));
         }
-        let output_rel = rel(dir, &output);
+        let output_rel = project_relative(dir, &output);
         mutate(schema, dir, id, key, |x| {
             x.state = State::Rendered;
             x.output = Some(output_rel);
@@ -1145,7 +1154,7 @@ fn make_cover(
     .map_err(|e| ProjectError::io(format!("writing {}", path.display()), e.into()))?;
     Ok(Cover {
         at_ms,
-        path: rel(ctx.dir, &path),
+        path: project_relative(ctx.dir, &path),
         blake3: rightkit_fs::digest::blake3_bytes(&bytes),
     })
 }
@@ -1252,7 +1261,7 @@ fn list(schema: &str, dir: &Path) -> Result<Value, BatchError> {
             let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
-            match read_batch(schema, &path, id) {
+            match read_batch(schema, dir, &path, id) {
                 Ok(batch) => batches.push(batch),
                 Err(e) => invalid.push(json!({"id": id, "error": e.message})),
             }
