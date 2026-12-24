@@ -266,6 +266,11 @@ export interface DevicesPageOptions {
   onPairingRequest: (listener: () => void) => () => void;
 }
 
+/** The devices that still have access: the list without the revoked ones, empty while it is unread. */
+export function activeDevices(devices: DeviceView[] | null): DeviceView[] {
+  return (devices ?? []).filter((d) => !d.revoked);
+}
+
 /** The paired-devices page's state and actions. The page draws the owner gate, the pairing request, the lists and the cards. */
 export function useDevicesPage({ client, owner, labels: t, keyKinds, joinToken, isListenOff, turnOnListen, onPairingRequest }: DevicesPageOptions) {
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
@@ -502,7 +507,7 @@ export function useDevicesPage({ client, owner, labels: t, keyKinds, joinToken, 
   const cancelAddGate = () => (waiting ? useTypedPin() : setGate(false));
 
   return {
-    devices, pending, joinCmd, gate, waiting, problem, copied, pasted, setPasted, canJoin: pasted.trim() !== "", error: actionError ?? error, listenOff, notice, busy,
+    devices, active: activeDevices(devices), pending, joinCmd, gate, waiting, problem, copied, pasted, setPasted, canJoin: pasted.trim() !== "", error: actionError ?? error, listenOff, notice, busy,
     revoking, setRevoking, now, ownerGate, ownerNote, ownerWaiting, ownerKeys, bindNote, ownerWeaker,
     run, confirmAdd, cancelAddGate, cancelAdd, copyCommand, joinPasted, turnOn, confirmKey, removeKey,
     cancelOwnerGate, approve, reject, setAdmit, setAccess, confirmRevoke,

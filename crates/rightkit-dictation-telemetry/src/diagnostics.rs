@@ -402,6 +402,13 @@ pub fn settings_projection(
     })
 }
 
+/// The projected keys a bundle leaves out by default: where screenshots go and the first-run state.
+pub const DEFAULT_OMIT: &[&str] = &[
+    "screenshot_destination",
+    "onboarding_complete",
+    "onboarding_version",
+];
+
 /// [`settings_projection`] without the top-level keys in `omit`.
 pub fn settings_projection_without(
     settings: &rightkit_dictation_core::settings::SettingsBlob,
@@ -417,6 +424,15 @@ pub fn settings_projection_without(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_default_omissions_leave_the_bundle() {
+        let report = settings_projection_without(&Default::default(), DEFAULT_OMIT);
+        for key in DEFAULT_OMIT {
+            assert!(report.get(*key).is_none(), "{key}");
+        }
+        assert!(report.get("delivery_method").is_some());
+    }
 
     #[test]
     fn the_settings_projection_reports_lists_by_length_only() {

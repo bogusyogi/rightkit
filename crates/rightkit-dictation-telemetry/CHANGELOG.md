@@ -2,6 +2,7 @@
 
 ## 0.3.0 (unpublished)
 
+- `diagnostics::DEFAULT_OMIT`, the projected settings a bundle leaves out by default. Moved from a host app. Additive. Not compiled.
 - `diagnostics::{BundleSpec, engine_sources, settings_projection_without}`: the redacted log bundle as JSON, read or exported and shown. Moved from a host app. Additive. Written, not compiled.
 - **Breaking:** requires `rightkit-dictation-core` 0.4; its `EngineTimeline` is in the public API.
 - `diagnostics::Diagnostics` adds the dictation runtime's and its framework's thread names and crates to the report allow list, so an application lists only its own. Moved from a host app. (bogusyogi/heardright#349)
