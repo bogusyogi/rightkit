@@ -17,8 +17,11 @@ path = "src/lib.rs"
 # No SQLite backend feature here: the application picks it, as for every rightkit-db consumer.
 rightkit-db = { version = "0.5.13", path = "../rightkit-db", default-features = false }
 rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "digest"] }
+# `store` brings `JobTable`, the publish job table; it also selects the bundled SQLite.
+rightkit-job-queue = { version = "0.6.5", path = "../rightkit-job-queue", default-features = false, features = ["store"] }
 rightkit-spend = { version = "0.2.5", path = "../rightkit-spend" }
-rightkit-social-publish = { version = "0.2.0", path = "../rightkit-social-publish" }
+rightkit-social-publish = { version = "0.3.0", path = "../rightkit-social-publish" }
+rightkit-text-gate = { version = "0.1.0", path = "../rightkit-text-gate" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 

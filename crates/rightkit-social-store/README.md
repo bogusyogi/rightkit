@@ -42,6 +42,14 @@ Errors are a code and a message: `bad_input`, `backup_inside_store`, `backup_tar
 `restore_in_progress`, `restore_failed`, `restore_receipt_failed`, `restore_recovery_failed`, `store_fence_lost`,
 `io_error`, `db_error`, `internal`, `unknown_method`.
 
+## Publish store
+
+`PublishStore::new(conn, PublishHost { require_role, erase_rows })` implements `ChannelLookup`, `WriteTxn`,
+`PublishJobStore`, `PublishQueueStore`, `CalendarReader`, `PublishQuotaStore`, `MachineStore`, `AccountStore`
+and `DeletionStore` of `rightkit-social-publish`. Pass `create_job_table` to `ChannelStore` as `publish_jobs`.
+`StorePublishGate` is the publish gate: the host gives it a `rightkit-text-gate` `GateHost`, its `GateNames`
+and a `PublishClaimReview`.
+
 ## Limits
 
 - The whole snapshot copy is bounded by the database busy timeout (five seconds by default, as
