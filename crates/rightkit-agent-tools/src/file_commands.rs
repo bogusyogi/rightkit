@@ -2,11 +2,32 @@
 //! file and answers here, `open` is the running app's work through [`OpenClient`]. Which formats the
 //! app opens is the shared format table of `rightkit_docs::files`.
 
+use std::io::{self, Write};
+use std::sync::Arc;
+
 use rightkit_docs::files;
-use rightkit_job_queue::{CommandSet, JobError, JobResult, Sink};
+use rightkit_job_queue::{
+    run_cli_framed, CommandSet, Dispatcher, Framing, JobError, JobResult, Sink,
+};
 use serde_json::{json, Value};
 
+use crate::app_contract::AppContract;
+use crate::contract_entry::handle_read_only_entry;
 use crate::file_open::{existing_file, OpenClient, OpenError};
+
+/// One bounded JSON line, the framing every suite helper speaks. A refusal exits 2 and a result
+/// nobody knows exits 3.
+const FRAMING: Framing<'static> = Framing {
+    limit: 1024 * 1024,
+    refusal_codes: &[
+        "bad_input",
+        "not_found",
+        "not_a_file",
+        "unsupported",
+        "locked",
+    ],
+    unknown_codes: &["unreachable", "unknown"],
+};
 
 /// The `info` and `open` commands, both taking the file as `path`.
 #[derive(Debug, Clone, Copy)]
@@ -32,6 +53,59 @@ impl CommandSet for FileCommands {
                 .open(&path, self.exe_name, files::is_openable_format)
                 .map_err(job_error),
         }
+    }
+}
+
+/// The names of one app's command line.
+#[derive(Debug, Clone, Copy)]
+pub struct CliNames {
+    /// The program, `<app>-cli`.
+    pub program: &'static str,
+    pub version: &'static str,
+    /// The product name `open`'s usage line shows.
+    pub product: &'static str,
+}
+
+impl FileCommands {
+    /// The dispatcher serving `info` and `open` and nothing else.
+    pub fn dispatcher(self, names: CliNames) -> Dispatcher {
+        Dispatcher::new(names.program, names.version)
+            .without_builtin("ping")
+            .without_builtin("doctor")
+            .without_builtin("shutdown")
+            .with_cli_target("open", "path")
+            .with_cli_target("info", "path")
+            .with_method_meta(
+                "open",
+                json!(format!("<file>  open a file in {}", names.product)),
+            )
+            .with_method_meta(
+                "info",
+                json!("<file>  format, size and modified time of a file"),
+            )
+            .with(Arc::new(self))
+    }
+
+    /// The whole command line: `contract [--json]`, `info <file>` and `open <file>`. Returns the
+    /// exit code: 0 done, 1 state not reached, 2 refused or bad usage, 3 no result known.
+    pub fn run_cli(
+        self,
+        names: CliNames,
+        args: &[String],
+        contract: impl FnOnce() -> Result<AppContract, String>,
+        out: &mut dyn Write,
+    ) -> io::Result<i32> {
+        if let Some(answer) = handle_read_only_entry(args, contract, out) {
+            return answer;
+        }
+        run_cli_framed(
+            &self.dispatcher(names),
+            args.iter().cloned(),
+            &mut io::stdin(),
+            out,
+            &mut io::stderr(),
+            &FRAMING,
+        )
     }
 }
 

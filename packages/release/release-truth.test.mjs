@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { releaseChannelProblems, releaseVersionProblems } from "./release-truth.mjs";
+import { releaseChannelProblems, releaseIdentityProblems, releaseVersionProblems } from "./release-truth.mjs";
 
 const facts = (over = {}) => ({
   product: "Example",
@@ -64,4 +64,28 @@ test("installer and updater keys on their channels pass, and each fault is named
 
 test("a check with no channel is refused, never passed", () => {
   assert.throws(() => releaseChannelProblems({ product: "Example", targets: targets(), channels: {} }), /needs a mac or win channel/);
+});
+
+test("a changed identity, provider, missing check or dropped forbidden name is each named", () => {
+  const releaseConfig = {
+    distribution: { provider: "r2-example" },
+    buildInputs: { include: ["scripts/check.mjs"] },
+    releaseSwitches: { forbid: [{ name: "MARKER" }, "PLAIN"] },
+  };
+  const facts = {
+    product: "Example",
+    tauriConfig: { productName: "Example", identifier: "app.example" },
+    releaseConfig,
+    productName: "Example",
+    identifier: "app.example",
+    provider: "r2-example",
+    checkScript: "scripts/check.mjs",
+    forbidden: ["MARKER", "PLAIN"],
+  };
+  assert.deepEqual(releaseIdentityProblems(facts), []);
+  assert.deepEqual(releaseIdentityProblems({ ...facts, identifier: "app.other" }), ["Example bundle identity changed"]);
+  assert.deepEqual(releaseIdentityProblems({ ...facts, provider: "r2-other" }), ["Example needs the r2-other update provider"]);
+  assert.deepEqual(releaseIdentityProblems({ ...facts, checkScript: "scripts/gone.mjs" }), ["The product check is missing from build inputs"]);
+  assert.deepEqual(releaseIdentityProblems({ ...facts, releaseConfig: { ...releaseConfig, releaseSwitches: { forbid: ["PLAIN"] } } }),
+    ["The Example binary scan must forbid MARKER"]);
 });

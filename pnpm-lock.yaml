@@ -1513,7 +1513,7 @@ importers:
   packages/pdf-ui:
     dependencies:
       pdfjs-dist:
-        specifier: ^6.4.299
+        specifier: 6.4.299
         version: 6.4.299
     devDependencies:
       '@types/node':

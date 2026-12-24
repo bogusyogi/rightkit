@@ -2,6 +2,9 @@
 
 ## 0.8.24
 - Additive, moved from a host, not compiled: `startup_steps::StartupSteps`, `Dock::leave_when_onboarded`, `macos_settings::{open_pane, open_url}` (`Ok` off macOS), `background_update_session::start_outside_owner_session` and `LicenseAccess::require_pro`.
+- Additive, not compiled: `windows::reveal_unshown_after`, a timed `MainReveal` for a host whose page shows its own window, so a page that never loads still leaves one.
+- The suite log redaction keys include `html`, so a collected bundle never carries a document body field. Moved from a host. Not compiled.
+- Additive: the package has a `links` key and publishes the commands `handler!` registers, by feature, to a dependent's build script (`rightkit_build_script::acl`).
 - Fix: require `rightkit-license` 0.3.7; this crate calls what 0.3.6 does not have, so a kept lock could not compile.
 - Additive, not compiled: `bundled_program::bundled_program_path` (feature `engine`) finds a bundled `externalBin` program beside the executable, else in the resource folder, and `host::SettingsHostService::open_keyed` opens a settings document that allows only the listed keys. Moved from RightPass. Requires `rightkit-daemon` 0.9.10.
 - Additive, moved from an app, written, not compiled: `ShellBuilder::prepare_setup_on_second_instance` with `lifecycle::{PREPARE_SETUP_ARG, EVENT_PREPARE_SETUP, wants_prepare_setup}`; `startup_extension::{begin_session, apply_hidden_session}`; the document-preview preset `preview::{document_preview_store, interactive_csp, MDX_CSP, KIND_MDX, KIND_INTERACTIVE}`; `webview2_menu::{install_preview_menu, PreviewMenu, classify_preview_frame}`; and `pdf_host::claim_document_keys` (feature `pdf-host`).

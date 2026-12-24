@@ -1,5 +1,7 @@
 # Changelog
 ## 0.6.120-rc.38
+- Additive, moved from an app: `release-truth.mjs` `releaseIdentityProblems`, a product's bundle identity, update provider, own check among the build inputs and forbidden binary-scan names.
+- Additive, moved from an app, not built: `templates/nsis-file-type-icons.nsh`, per-format Explorer icons (`RK_FILE_TYPE_ICON`, `RK_REFRESH_SHELL_ICONS`). The shipped template already creates, identifies and removes the Start Menu shortcut, so a hooks file should not.
 - Additive, moved from an app (bogusyogi/prana#774): `linux-guest.mjs` writes a Linux archive's guest `install.sh` and `uninstall.sh` from `templates/linux-guest` with the app's names and sentences. Not run.
 - Added opt-ins to `templates/nsis-in-place-upgrade.nsi` so an app with a fork of it can use it unchanged in behaviour (bogusyogi/heardright#349): `RK_APP_BRAND`, `RK_SHORTCUT_AUMID`, `RK_PLAIN_INSTALL`, `RK_CHECK_RUNNING_BY_NAME`, `RK_KEEP_UNINSTALLER_ON_REINSTALL` and `RK_HOW_TO_INSTALL_OLD_KEY`. An app that defines none is unchanged. Not compiled.
 - Additive, moved from an app (bogusyogi/prana#774): `server-scripts.mjs` writes a relay host's `relay-revoke.sh` and `relay-cutoff.sh` (restart on revocation, monthly byte budget) and a headless engine host's `<name>-user.sh`, `<name>-inbox.sh` and `<name>-always-on.sh` (user separation, unit hardening, loopback firewall, device trust, credential route) from `templates/server-scripts` with the app's names, paths and sentences. Not run on a host.
