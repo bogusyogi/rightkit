@@ -27,7 +27,7 @@ pub enum Key {
     Down,
     Home,
     End,
-    /// The number row, `1` as 0.
+    /// The number row, `1` as 0, up to [`NUMBERED_CARDS`].
     Digit(usize),
     A,
     B,
@@ -38,6 +38,9 @@ pub enum Key {
     Z,
     Other,
 }
+
+/// The first cards that a digit key chooses, and so the ones that carry a number.
+pub const NUMBERED_CARDS: usize = 9;
 
 impl Key {
     /// The key a Windows virtual-key code stands for.
@@ -1485,7 +1488,7 @@ mod tests {
     #[test]
     fn virtual_keys_read_as_the_browsers_keys() {
         assert_eq!(Key::from_vk(0x31), Key::Digit(0));
-        assert_eq!(Key::from_vk(0x39), Key::Digit(8));
+        assert_eq!(Key::from_vk(0x39), Key::Digit(NUMBERED_CARDS - 1));
         assert_eq!(Key::from_vk(0x30), Key::Other);
         assert_eq!(Key::from_vk(0x1B), Key::Escape);
         assert_eq!(Key::from_vk(0x5A), Key::Z);
