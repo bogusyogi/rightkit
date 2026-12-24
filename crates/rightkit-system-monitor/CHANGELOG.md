@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.6
+- Additive, moved from a host, written, not compiled: `memory_guard::{run, take_restart, Host}` (the guard loop, logging with `rightkit_logs::Level`), `drive_service` (the drive health service), `history_worker` settings following and `process_watch` (the self-watch against budgets).
 - Moved from a host, written, not compiled: `cli` (`procs`, `monitor`, `gpu-temperature`, status, worker process rows).
 - Additive, moved from a host: `history_worker::HistoryWorker`, the sampling thread a preference turns on and off. Written, not compiled.
 - Additive, moved from a host: `child_cap::ChildCapWatch`, when to read a supervised child's footprint, when it is over its cap and how often the cap may restart it. Written, not compiled.

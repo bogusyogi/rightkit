@@ -56,7 +56,7 @@ fn publish(report: Report) {
     *REPORT.lock().unwrap_or_else(PoisonError::into_inner) = report;
 }
 
-fn now_secs() -> u64 {
+pub(crate) fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())

@@ -11,6 +11,7 @@ pub mod cli;
 pub mod drive_health;
 #[cfg(windows)]
 pub mod drive_health_windows;
+pub mod drive_service;
 pub mod drive_watch;
 pub mod gpu_temp;
 pub mod history_worker;
@@ -21,6 +22,7 @@ pub mod monitor;
 pub mod process_details_windows;
 pub mod process_inspect;
 pub mod process_sampler;
+pub mod process_watch;
 pub mod process_window;
 pub mod processes;
 pub mod smartctl;
