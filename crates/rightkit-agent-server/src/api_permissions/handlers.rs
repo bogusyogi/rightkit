@@ -24,9 +24,14 @@ async fn set_permission_mode_handler(
     };
     // Rule 62: `Bypass` is refused while the workspace is untrusted; the error names the state.
     if let Some(message) = permission_mode_refusal(&state, &live, mode) {
+        let trust = state.session_workspace_trust(&live.workspace_root);
+        let code = match rightkit_agent_policy::TrustPolicy::bypass_refusal(mode, trust) {
+            Some(_) => "bypass_refused_untrusted",
+            None => "bypass_refused_linked_worktree",
+        };
         return (
             StatusCode::FORBIDDEN,
-            Json(serde_json::json!({ "error": message, "code": "bypass_refused_untrusted" })),
+            Json(serde_json::json!({ "error": message, "code": code })),
         )
             .into_response();
     }

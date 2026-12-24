@@ -3340,9 +3340,11 @@ impl DaemonState {
 fn is_unlinked_stored_root(top: &std::path::Path, root: &std::path::Path) -> bool {
     // A caller may have spelled the root from the canonical form of `top`.
     let real_top = top.canonicalize().unwrap_or_else(|_| top.to_path_buf());
+    let plain_top = crate::api_permissions::strip_verbatim_prefix(&real_top.to_string_lossy());
     let linked_below_top = root
         .strip_prefix(top)
         .or_else(|_| root.strip_prefix(&real_top))
+        .or_else(|_| root.strip_prefix(&plain_top))
         .is_ok_and(|rest| {
             top.parent().is_some()
                 && !rest.as_os_str().is_empty()
@@ -3365,6 +3367,38 @@ fn is_unlinked_stored_root(top: &std::path::Path, root: &std::path::Path) -> boo
         let below: std::path::PathBuf = parts[at..].iter().collect();
         is_unlinked_worktree_folder(&base, &below)
     })
+}
+
+/// The stored root of a session as an absolute path. Older sub-sessions hold a worktree path as the
+/// caller spelled it, from the parent's workspace. Only a direct child's parent is known to be the
+/// top session, so `None` for any other relative root and for one that does not lie under `top`.
+fn absolute_stored_root(top: &str, direct_child: bool, root: String) -> Option<String> {
+    let path = std::path::Path::new(root.trim());
+    if root.trim().is_empty() || root.trim() == top || path.is_absolute() {
+        return Some(root);
+    }
+    let joined = std::path::Path::new(top).join(path);
+    (direct_child && joined.is_absolute() && joined.starts_with(top))
+        .then(|| joined.to_string_lossy().into_owned())
+}
+
+/// The folder a fork of the sub-session `child` starts in, or `None` when a resume of `child` would
+/// refuse its stored one.
+pub(crate) fn inherited_child_root(
+    child: &rightkit_agent_engine_storage::SessionRow,
+    rows: &[rightkit_agent_engine_storage::SessionRow],
+) -> Option<String> {
+    let top_id = persisted_lineage_root_id(&child.id, rows);
+    let top = rows
+        .iter()
+        .find(|row| row.id == top_id)
+        .map(|row| row.workspace_root.trim())
+        .unwrap_or_default();
+    let direct = child.parent_session_id.as_deref() == Some(top_id.as_str());
+    let root = absolute_stored_root(top, direct, child.workspace_root.clone())?;
+    let kept = root.trim().is_empty()
+        || is_unlinked_stored_root(std::path::Path::new(top), std::path::Path::new(root.trim()));
+    kept.then_some(root)
 }
 
 /// True when `workspace` is a linked git worktree the engine made under

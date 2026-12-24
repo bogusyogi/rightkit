@@ -577,6 +577,11 @@ impl DaemonState {
                 SessionRuntimeOptions::default(),
             ),
         };
+        let direct_child = parent.as_deref() == Some(lineage_root_id.as_str());
+        let Some(ws) = absolute_stored_root(&top_root, direct_child, ws) else {
+            tracing::warn!(session_id = %id, "resume refused: the stored workspace is relative and not under the top session's");
+            return None;
+        };
         // Sessions rule 35: restore Ask or Plan, never Bypass (a child included).
         let (resumed_mode, lowered_from) = match &row {
             Some(r) => resumed_permission_mode(&r.config_json),

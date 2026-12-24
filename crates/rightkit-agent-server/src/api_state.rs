@@ -273,6 +273,11 @@ mod resume_state_tests {
                 "top-of-named",
                 workspace.join("swapped-wt"),
             ),
+            // Rows that hold the path as the caller spelled it.
+            ("relative-kept", "top-of-named", "kept-wt".into()),
+            ("relative-swapped", "top-of-named", "swapped-wt".into()),
+            ("relative-outside", "top-of-named", "../outside".into()),
+            ("relative-grandchild", "child-in-kept-wt", "kept-wt".into()),
         ] {
             let row = rightkit_agent_engine_storage::SessionRow {
                 id: id.to_string(),
@@ -294,6 +299,31 @@ mod resume_state_tests {
         assert!(state.resume_session("child-of-swapped").await.is_none());
         assert!(state.resume_session("child-in-kept-wt").await.is_some());
         assert!(state.resume_session("child-in-swapped-wt").await.is_none());
+        let resumed = state
+            .resume_session("relative-kept")
+            .await
+            .expect("resumed");
+        assert_eq!(
+            std::path::Path::new(&resumed.workspace_root),
+            workspace.join("kept-wt")
+        );
+        for refused in [
+            "relative-swapped",
+            "relative-outside",
+            "relative-grandchild",
+        ] {
+            assert!(state.resume_session(refused).await.is_none(), "{refused}");
+        }
+        for (source, forked) in [("child-of-swapped", false), ("child-in-kept-wt", true)] {
+            let fork = crate::api_sessions::lifecycle::fork_session_handler(
+                axum::extract::State(state.clone()),
+                axum::extract::Path(source.to_string()),
+                axum::http::HeaderMap::new(),
+                axum::Json(serde_json::from_value(serde_json::json!({})).expect("request")),
+            )
+            .await;
+            assert_eq!(fork.is_ok(), forked, "{source}");
+        }
     }
 
     #[cfg(unix)]

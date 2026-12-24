@@ -3,6 +3,9 @@
 ## 0.4.0
 - **Security:** a command could replace a session's isolation worktree with a link to another repository's worktree, and the next resume worked there with the workspace's trust. Such a link is now refused and the session runs in the workspace folder. Not compiled.
 - **Security:** a sub-agent stored its parent's worktree, or a worktree at a path the caller named, as its own folder, so a resume followed a link a command had put there, out of the workspace. It is now not resumed when that folder, under its top session's workspace or in an engine worktree, is missing or reached through a link. Not compiled.
+- **Security:** a sub-agent given a relative worktree path such as `wt` stored it as written, so a resume followed a link later put at that name. The full path is now stored; an older relative one is resumed from the top session's workspace and refused when it does not lie under it or is not that session's direct child. Not compiled.
+- **Security:** a fork of a sub-session copied its stored folder without checking it, so it could start in a linked folder. Such a fork is now refused with 403. Not compiled.
+- A Bypass switch refused because of a linked worktree folder reported the code `bypass_refused_untrusted`. It now reports `bypass_refused_linked_worktree`. Not compiled.
 - **Security:** a `--yolo` session whose state or `worktrees` folder was a link ran in the real tree without isolation. It is now made in Ask mode, switching it to Bypass is refused, so a `--yolo` run stops with that reason, and nothing is made through the link. Not compiled.
 - A run naming a stored session that could not be resumed showed only "HTTP 409". The message now says the id is taken and to look in the log. Not compiled.
 - One failed read of the trust file, such as while another process replaced it, made a new session untrusted. It is now read up to three times; a missing or damaged file still grants nothing. Not compiled.
