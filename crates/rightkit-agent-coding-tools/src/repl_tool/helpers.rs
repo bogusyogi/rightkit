@@ -1,10 +1,9 @@
 use std::pin::Pin;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 
-/// Read one newline-terminated REPL protocol frame with a hard byte bound.
-/// The frame is the helper's only output surface; an unbounded read would
-/// let a runaway helper grow session memory without limit.
-pub(super) async fn read_frame_bounded(
+/// Read one newline-terminated line of the REPL pipe with a hard byte bound: an
+/// unbounded read would let a runaway helper grow session memory without limit.
+async fn read_frame_bounded(
     reader: &mut BufReader<Pin<Box<dyn AsyncRead + Send>>>,
     limit: usize,
 ) -> std::io::Result<Option<Vec<u8>>> {
@@ -31,6 +30,28 @@ pub(super) async fn read_frame_bounded(
         frame.extend_from_slice(&available[..take]);
         reader.consume(take);
     }
+}
+
+/// What a helper puts before its reply, so the reply is told apart from other writes to the pipe.
+const FRAME_MARKER: &[u8] = b"\x1erk-repl-frame\x1e";
+
+/// The helper's reply, and what the evaluation wrote to the same pipe before it (a child process,
+/// a raw descriptor write), cut at `limit` bytes. `None` when the pipe closes without a reply.
+pub(super) async fn read_reply_bounded(
+    reader: &mut BufReader<Pin<Box<dyn AsyncRead + Send>>>,
+    limit: usize,
+) -> std::io::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    let mut other = Vec::new();
+    while let Some(mut line) = read_frame_bounded(reader, limit).await? {
+        if line.starts_with(FRAME_MARKER) {
+            line.drain(..FRAME_MARKER.len());
+            return Ok(Some((line, other)));
+        }
+        line.push(b'\n');
+        let room = limit.saturating_sub(other.len());
+        other.extend_from_slice(&line[..line.len().min(room)]);
+    }
+    Ok(None)
 }
 
 pub(super) fn node_command() -> String {
@@ -182,6 +203,10 @@ def start_timer(ms):
     except Exception:
         return None
 
+def reply(frame):
+    # The leading newline ends whatever a child process left on the line.
+    print("\n\x1erk-repl-frame\x1e" + json.dumps(frame), flush=True)
+
 def split_expr(src):
     tree = ast.parse(src, mode="exec")
     if tree.body and isinstance(tree.body[-1], ast.Expr):
@@ -212,69 +237,127 @@ for line in sys.stdin:
         finally:
             if stop_timer is not None:
                 stop_timer()
-        print(json.dumps({
+        reply({
             "ok": True,
             "id": req.get("id"),
             "stdout": out.getvalue(),
             "stderr": err.getvalue(),
             "result": "" if result is None else repr(result),
-        }), flush=True)
+        })
     except EvalTimeout:
         # The evaluation stopped; the namespace and the process are intact.
-        print(json.dumps({
+        reply({
             "ok": False,
             "id": req.get("id"),
             "stdout": locals().get("out", io.StringIO()).getvalue(),
             "stderr": locals().get("err", io.StringIO()).getvalue(),
             "error": "Evaluation interrupted after %s ms; the session and its variables are kept." % req.get("timeout_ms"),
-        }), flush=True)
+        })
     except Exception:
-        print(json.dumps({
+        reply({
             "ok": False,
             "id": req.get("id"),
             "stdout": locals().get("out", io.StringIO()).getvalue(),
             "stderr": locals().get("err", io.StringIO()).getvalue(),
             "error": traceback.format_exc(),
-        }), flush=True)
+        })
 "#;
 
 pub(super) const NODE_HELPER: &str = r#"
 const readline = require('readline');
 const vm = require('vm');
-const context = vm.createContext({ console });
+const { Console } = require('console');
+const { Writable } = require('stream');
+let stdout = '';
+let stderr = '';
+const capture = (append) => new Writable({ decodeStrings: false, write(chunk, encoding, done) { append(String(chunk)); done(); } });
+// A whole console of its own: any method the helper's console lacks would write to the reply pipe.
+const context = vm.createContext({ console: new Console(capture((text) => { stdout += text; }), capture((text) => { stderr += text; })) });
+const reply = (frame) => process.stdout.write('\n\x1erk-repl-frame\x1e' + JSON.stringify(frame) + '\n');
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 
 rl.on('line', (line) => {
-  let stdout = '';
-  let stderr = '';
+  stdout = '';
+  stderr = '';
   let req = null;
-  const originalLog = console.log;
-  const originalError = console.error;
-  console.log = (...args) => { stdout += args.map(String).join(' ') + '\n'; };
-  console.error = (...args) => { stderr += args.map(String).join(' ') + '\n'; };
   try {
     req = JSON.parse(line);
     // `timeout` stops a runaway synchronous snippet without ending the process or its variables.
     const result = vm.runInContext(req.code || '', context, req.timeout_ms ? { timeout: req.timeout_ms } : {});
-    console.log = originalLog;
-    console.error = originalError;
-    process.stdout.write(JSON.stringify({
+    reply({
       ok: true,
       id: req.id === undefined ? null : req.id,
       stdout,
       stderr,
       result: result === undefined ? '' : String(result),
-    }) + '\n');
+    });
   } catch (error) {
-    console.log = originalLog;
-    console.error = originalError;
-    process.stdout.write(JSON.stringify({
+    reply({
       ok: false,
       id: req === null || req.id === undefined ? null : req.id,
       stdout,
       stderr,
       error: error && error.stack ? error.stack : String(error),
-    }) + '\n');
+    });
   }
 });
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    /// Runs one evaluation in the real helper and returns its reply and the other pipe bytes.
+    async fn evaluate(program: &str, args: &[&str], code: &str) -> (serde_json::Value, String) {
+        let mut child = std::process::Command::new(program)
+            .args(args)
+            .env_remove("PYTHONUTF8")
+            .env_remove("PYTHONIOENCODING")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let request = serde_json::json!({"id": 0, "code": code}).to_string();
+        writeln!(child.stdin.take().unwrap(), "{request}").unwrap();
+        let output = child.wait_with_output().unwrap().stdout;
+        let mut reader = BufReader::new(
+            Box::pin(std::io::Cursor::new(output)) as Pin<Box<dyn AsyncRead + Send>>
+        );
+        let (frame, other) = read_reply_bounded(&mut reader, 65_536)
+            .await
+            .unwrap()
+            .expect("a reply");
+        (
+            serde_json::from_slice(&frame).unwrap(),
+            String::from_utf8_lossy(&other).into_owned(),
+        )
+    }
+
+    #[tokio::test]
+    async fn raw_writes_to_the_pipe_are_kept_apart_from_the_reply() {
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        if !executable_on_path(python) {
+            return;
+        }
+        let code = "import os\nos.write(1, b'raw')\n1";
+        let (reply, other) = evaluate(python, &["-u", "-c", PYTHON_HELPER], code).await;
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(reply["result"], "1");
+        assert_eq!(other.trim_end(), "raw");
+    }
+
+    #[tokio::test]
+    async fn every_console_method_is_captured() {
+        if !node_runtime_available() {
+            return;
+        }
+        let code = "console.info('info'); console.debug('debug'); console.table([7])";
+        let (reply, other) = evaluate(&node_command(), &["-e", NODE_HELPER], code).await;
+        let stdout = reply["stdout"].as_str().unwrap();
+        for part in ["info", "debug", "7"] {
+            assert!(stdout.contains(part), "{stdout}");
+        }
+        assert_eq!(other.trim(), "");
+    }
+}

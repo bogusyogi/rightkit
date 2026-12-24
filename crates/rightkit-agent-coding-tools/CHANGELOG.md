@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- A `repl` session was ended, and its variables lost, when anything other than the helper's reply reached its output: a child process, a raw write, `console.info` or `console.table`. Replies are marked, other output is returned as stdout, and Node's whole console is captured. Not compiled.
 - With lazy loading, a `tool_search` with no query loaded the names in its index and could use up the session's 48 places, so a later search loaded nothing. Only what a query finds is loaded now; core tools are never counted and eager tools take no request slot. Not compiled.
 - `schedule_cron` crashed on a step of zero (`*/0`) and refused comma lists and month or weekday names that the runner accepts. It checks an expression with `rightkit_scheduler::time::validate_cron` now; stored schedules are unchanged. Not compiled.
 - `workspace_checkpoint` keeps at most 200 checkpoints per workspace, and of file versions that only they hold at most 2 GiB; the oldest automatic ones go first, then those made by hand, record and ref together. Besides these it keeps the newest one of a session and the way back from a restore of the last seven days, and each one with a file no newer checkpoint has. None goes whose removal frees nothing. `CheckpointRecord` gains `sequence`. Not compiled.

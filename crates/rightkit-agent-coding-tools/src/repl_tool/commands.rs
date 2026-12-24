@@ -1,6 +1,6 @@
 use super::artifacts::{changed_artifacts, format_repl_artifacts, snapshot_workspace_artifacts};
 use super::helpers::{
-    host_named_helper, node_command, read_frame_bounded, NODE_HELPER, PYTHON_HELPER,
+    host_named_helper, node_command, read_reply_bounded, NODE_HELPER, PYTHON_HELPER,
 };
 use super::session_tool::{ReplSession, ReplTool, MAX_REPL_FRAME_BYTES};
 use crate::context::ToolContext;
@@ -236,13 +236,13 @@ impl ReplTool {
             }
             None => std::time::Duration::from_secs(10),
         };
-        let frame = match tokio::time::timeout(
+        let (frame, direct) = match tokio::time::timeout(
             deadline,
-            read_frame_bounded(&mut session.stdout, MAX_REPL_FRAME_BYTES),
+            read_reply_bounded(&mut session.stdout, MAX_REPL_FRAME_BYTES),
         )
         .await
         {
-            Ok(Ok(Some(frame))) => frame,
+            Ok(Ok(Some(reply))) => reply,
             Ok(Ok(None)) => {
                 return Err(ToolResult::error(format!(
                     "REPL '{}' exited before returning output",
@@ -290,7 +290,12 @@ impl ReplTool {
             )));
         }
 
-        let stdout = value["stdout"].as_str().unwrap_or("").trim_end();
+        let stdout = format!(
+            "{}{}",
+            String::from_utf8_lossy(&direct),
+            value["stdout"].as_str().unwrap_or("")
+        );
+        let stdout = stdout.trim_end();
         let stderr = value["stderr"].as_str().unwrap_or("").trim_end();
         let result = value["result"].as_str().unwrap_or("").trim_end();
         let error = value["error"].as_str().unwrap_or("").trim_end();
