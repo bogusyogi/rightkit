@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.2
+- Added, moved from a host: `apps::{program_name, running_named, today}`. Not compiled or run.
 - Added `apps::quit_all`.
 - Added `panel`: the launcher panel (window, hot key with its Alt+Space question, result list, pins and use counts, file and background searches, command output, answer and note views, accessibility tree). The application supplies `Theme`, `Words`, the result list and its actions through `ListHost`, and drives it through a static `Handle`. Moved from a launcher panel.
 - Windows now also depends on `rightkit-a11y-win`, `rightkit-notch-ui`, `rightkit-overlay` and `rightkit-overlay-win`.

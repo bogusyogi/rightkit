@@ -2,6 +2,7 @@
 
 pub mod android;
 mod atomic;
+mod changed;
 mod classes;
 mod collect;
 mod consent;
@@ -35,6 +36,7 @@ mod upload;
 mod value_writer;
 mod writer;
 
+pub use changed::ChangedLines;
 pub use classes::{ClassRetention, ClassRule, ClassedLog};
 pub use collect::{
     collect_diagnostics, prepare_diagnostic_events, BundleMetadata, CollectionPolicy,
