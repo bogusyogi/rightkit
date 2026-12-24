@@ -126,6 +126,16 @@ export function laneGeometry(lane: number, lanes: number): { leftPct: number; wi
   return { leftPct: lane * widthPct, widthPct };
 }
 
+/** How far down a time column, whose hours are `hourHeight` tall, a minute of the day sits. */
+export function minuteOffset(minute: number, hourHeight: number): number {
+  return (minute / 60) * hourHeight;
+}
+
+/** A timed event's top edge and height in such a column. */
+export function spanGeometry(startMinute: number, endMinute: number, hourHeight: number): { top: number; height: number } {
+  return { top: minuteOffset(startMinute, hourHeight), height: minuteOffset(endMinute - startMinute, hourHeight) };
+}
+
 /** The events a month-grid day shows before it says how many more there are. */
 export const MONTH_DAY_EVENT_CAP = 4;
 
@@ -210,6 +220,9 @@ export function eventFormModel(form: EventForm, setForm: (form: EventForm | null
       { value: "count" as const, label: labels.calendarEndsAfter },
     ],
     minUntil: form.start.slice(0, 10),
+    /** The range of the "Ends after" count. */
+    minCount: 1,
+    maxCount: MAX_REPEATS,
     showAvailability: !!form.attendees.trim(),
     cancel: () => setForm(null),
   };
