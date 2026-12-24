@@ -12,6 +12,12 @@ public enum RightKitCutoutRest {
         isHeldOff ? nil : offset
     }
 
+    /// Whether the host moves a released bar back to its place itself. A bar held off the cutout is
+    /// left where it was let go for `putDown` to settle.
+    public static func relocatesOnRelease(isHeldOff: Bool) -> Bool {
+        !isHeldOff
+    }
+
     /// The free bar's offset, measured from the cutout, for a bar whose middle is `offset` from the
     /// middle of the edge.
     public static func freeOffset(ofMiddle offset: CGFloat, cutoutWidth: CGFloat,
