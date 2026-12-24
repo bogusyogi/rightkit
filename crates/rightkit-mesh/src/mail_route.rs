@@ -220,9 +220,7 @@ impl<N: MailNames> Mail<N> {
 
     /// One queue round. An item that cannot be read is done.
     pub fn round(&self, handle: &dyn Fn(&PeerInfo, MailItem) -> Taken) -> bool {
-        let members = self.trust.members();
         self.queue.round(
-            &members,
             &|from, bytes| match serde_json::from_slice::<MailItem>(bytes) {
                 Ok(item) => (item.kind(), handle(from, item)),
                 Err(_) => ("unreadable", Taken::Done),

@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.9.11
+- Additive, moved from a host, not compiled: `helper_status::HelperStatus`, one status line for a helper and a watch that reports its changes.
+- Windows `instance_mutex::InstanceLock::acquire_newest_wins`: asks the window of an older copy to close and waits for the lock. Moved from a host. Not compiled.
+- Windows `ui_records`: finding the UI executable, reading state records, the relay heartbeat and a stalled engine phase for a `UiSupervisor` host. Moved from a host. Not compiled.
 - Additive, moved from a host, written, not compiled: `supervision` (the resident supervisor loop over `supervise`, the crash latch, the record and hang dumps).
 - Additive: `crash_latch::Pause` serializes as the record a status answer carries. Not compiled.
 - Additive, moved from a host: `EngineHost`, `contract::CallerGates`, `resident_run`, `resident_events`, `ProcessClaim`, `HolderSlot`, `StallWatch`, `set_console_hold`, `spawn_heartbeat_named`, `metrics::latency_bucket`. Written, not compiled.

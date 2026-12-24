@@ -368,3 +368,130 @@ fn merged_agent_pushes_recover_each_original_body_byte_for_byte() {
         .unwrap();
     assert_eq!(sources, 2);
 }
+
+/// One changed word at the end of a text this long leaves the two 0.92 alike by their words.
+fn retention(days: u32) -> String {
+    format!(
+        "The nightly job copies every table of the main store to the second disk, checks each copy \
+         by reading it back, writes the result to the log and then removes all copies older than \
+         {days}"
+    )
+}
+
+fn hash_store() -> (tempfile::TempDir, MemoryStore) {
+    open(Arc::new(HashEmbedder::new()))
+}
+
+#[test]
+fn a_text_that_differs_only_in_a_detail_is_kept_in_quarantine_not_dropped() {
+    for (original, incoming) in [
+        (retention(30), retention(60)),
+        (
+            "Call loadCache first.".to_owned(),
+            "Call loadcache first.".to_owned(),
+        ),
+    ] {
+        let (_dir, store) = hash_store();
+        let id = put(&store, "original", &original, SCOPE, &[]);
+        let error = store
+            .try_put("changed", &incoming, SCOPE, MemoryTier::Semantic)
+            .expect_err("not stored");
+        assert!(error.contains(&id), "{error}");
+        assert_eq!(count(&store, "memories"), 1);
+        assert_eq!(count(&store, "memory_quarantine"), 1);
+
+        // A person who restores it wants both.
+        let changed = format!("{SCOPE}/changed");
+        assert!(store.restore_quarantined(&changed).unwrap());
+        assert_eq!(count(&store, "memories"), 2);
+        assert_eq!(count(&store, "memory_quarantine"), 0);
+    }
+}
+
+#[test]
+fn a_text_joins_the_memory_that_says_the_same_even_beside_a_closer_conflict() {
+    let (_dir, store) = hash_store();
+    let thirty = put(&store, "thirty", &retention(30), SCOPE, &[]);
+    store
+        .try_put("sixty", &retention(60), SCOPE, MemoryTier::Semantic)
+        .expect_err("a conflict");
+    let sixty = format!("{SCOPE}/sixty");
+    assert!(store.restore_quarantined(&sixty).unwrap());
+    assert_eq!(put(&store, "again", &retention(30), SCOPE, &[]), thirty);
+    assert_eq!(put(&store, "again", &retention(60), SCOPE, &[]), sixty);
+}
+
+#[test]
+fn a_push_of_the_same_text_names_the_memory_it_joined() {
+    let (_dir, store) = hash_store();
+    let push = |request: &str, text: &str| {
+        agent_memory_push(&store, "repo", SCOPE, request, "agent", text).unwrap()
+    };
+    let first = push("first", ORIGINAL);
+    assert_eq!(first["status"], "stored");
+    assert_eq!(first["dedup"]["joinedTo"], Value::Null);
+    let second = push("second", ORIGINAL);
+    assert_eq!(second["status"], "already-stored");
+    assert_eq!(second["dedup"]["joinedTo"], first["memoryId"]);
+    let third = push("third", &ORIGINAL.to_uppercase());
+    assert_eq!(third["status"], "deduplicated");
+    assert_eq!(third["dedup"]["joinedTo"], first["memoryId"]);
+}
+
+#[test]
+fn texts_of_one_name_wait_in_quarantine_side_by_side_and_each_comes_back_whole() {
+    let (_dir, store) = hash_store();
+    put(&store, "original", &retention(30), SCOPE, &[]);
+    for days in [60, 90, 90] {
+        store
+            .try_put("changed", &retention(days), SCOPE, MemoryTier::Semantic)
+            .expect_err("a conflict");
+    }
+    let waiting = store.quarantined_ids();
+    assert_eq!(waiting.len(), 2, "{waiting:?}");
+    for id in &waiting {
+        assert!(store.restore_quarantined(id).unwrap());
+    }
+    assert_eq!(count(&store, "memories"), 3);
+    assert_eq!(count(&store, "memory_quarantine"), 0);
+}
+
+#[test]
+fn a_restore_never_replaces_another_text_of_the_same_name() {
+    let (_dir, store) = hash_store();
+    put(&store, "original", &retention(30), SCOPE, &[]);
+    store
+        .try_put("changed", &retention(60), SCOPE, MemoryTier::Semantic)
+        .expect_err("a conflict");
+    let changed = put(&store, "changed", PARAPHRASE, SCOPE, &[]);
+    assert!(store.restore_quarantined(&changed).is_err());
+    assert_eq!(count(&store, "memories"), 2);
+    assert_eq!(count(&store, "memory_quarantine"), 1);
+}
+
+#[test]
+fn an_approved_proposal_admitted_twice_leaves_its_memory_as_it_is() {
+    let (_dir, store) = hash_store();
+    let admit = || {
+        store
+            .admit_approved_proposal(
+                "proposal",
+                &json!({"text":ORIGINAL,"scopeId":SCOPE}).to_string(),
+            )
+            .unwrap()
+    };
+    let ApprovedProposalAdmissionV1::Admitted { memory_id } = admit() else {
+        panic!("admitted");
+    };
+    let name = memory_id.rsplit('/').next().unwrap();
+    assert_eq!(put(&store, name, PARAPHRASE, SCOPE, &[]), memory_id);
+    assert!(matches!(
+        admit(), ApprovedProposalAdmissionV1::Duplicate { existing_id } if existing_id == memory_id
+    ));
+    let text: String = store
+        .db()
+        .lock()
+        .query_row("SELECT content FROM memories", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(text, PARAPHRASE);
+}

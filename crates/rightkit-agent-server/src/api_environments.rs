@@ -1177,9 +1177,18 @@ pub(crate) async fn run_managed_process_with_timeout(
     timeout: std::time::Duration,
 ) -> Result<ManagedProcessOutput, String> {
     use rightkit_sandbox::execution::{CommandLaunchSpec, ProcessLaunchContext};
-    let adapter = crate::main_runtime::governed_child_process_launcher()
+    // An agent in the workspace can replace the folder with a link at any moment. Resolved once, the
+    // working directory and the sandbox stay with the same folder, and a later link is refused.
+    let workspace = rightkit_fs::canonicalize_plain(workspace_root)
+        .map_err(|error| format!("managed process workspace {workspace_root}: {error}"))?;
+    let workspace_root = workspace.to_string_lossy();
+    let sandbox_root = managed_sandbox_root(&workspace_root);
+    let mut folders = vec![std::path::PathBuf::from(&sandbox_root)];
+    if !workspace.starts_with(&sandbox_root) {
+        folders.push(workspace.clone());
+    }
+    let adapter = crate::main_runtime::governed_child_process_launcher_settled(folders, None)
         .map_err(|error| format!("managed process launch policy unavailable: {error}"))?;
-    let sandbox_root = managed_sandbox_root(workspace_root);
     let mut child = adapter
         .spawn(CommandLaunchSpec {
             program: program.to_string(),

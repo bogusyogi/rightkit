@@ -61,6 +61,7 @@ pub mod event_log;
 mod fail_limit;
 pub mod hang_dump;
 pub mod heartbeat;
+pub mod helper_status;
 mod host_call;
 mod host_identity;
 mod incumbent;
@@ -107,6 +108,8 @@ pub mod ticker;
 pub mod tool_copies;
 pub mod tool_handover;
 mod transport;
+#[cfg(windows)]
+pub mod ui_records;
 #[cfg(windows)]
 pub mod ui_supervisor;
 pub mod wake;

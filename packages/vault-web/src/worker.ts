@@ -169,8 +169,7 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
 
   /**
    * One sync step: one at a time, and a rollback stops the rest until the vault is locked and unlocked. The step's result
-   * and its sync state are written in one storage write. A lock that lands before that write discards the step; one that
-   * lands during it still leaves a write that is whole, since the state and the vault always go together.
+   * and its sync state are written in one storage write, whole even when a lock lands during it.
    */
   async function syncStep<R extends SyncReport>(
     adapter: VaultCoreAdapter,
@@ -182,19 +181,22 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     try {
       const origin = requireOrigin();
       const opened = await syncFor(adapter, origin);
+      // Set once the step has returned: the core has taken the queue, so memory and storage must not diverge.
+      let taken = false;
       let report: R;
       try {
-        report = run(opened, makeSyncFetch(origin), nowMs());
+        report = await (await theStore()).syncStep(() => {
+          if (core !== adapter) throw new CoreError("locked", "The vault is locked.");
+          const result = run(opened, makeSyncFetch(origin), nowMs());
+          taken = true;
+          return result;
+        });
       } catch (error) {
-        if (error instanceof CoreError && error.code === "rollback" && core === adapter) rolledBack = true;
-        throw error;
-      }
-      if (core !== adapter) throw new CoreError("locked", "The vault locked during the sync.");
-      try {
-        await (await theStore()).commitSync(report.persisted, report.state);
-      } catch (error) {
-        // As with `persist`: the core has already taken the queue, so memory and storage must not diverge.
-        if (core === adapter) dropSession();
+        const stale = error instanceof StoreError && error.code === "stale";
+        if (core === adapter) {
+          if (error instanceof CoreError && error.code === "rollback") rolledBack = true;
+          if (taken || stale) dropSession();
+        }
         throw error;
       }
       if (core === adapter) rebuildIndex(adapter);

@@ -139,6 +139,33 @@ fn encode_used(used: &BTreeSet<usize>) -> String {
         .join(",")
 }
 
+/// The used list for the stored text `codes`: every code that one of `states`, a stored text with its
+/// used list, has as spent. Codes are told apart by their text, so another order or a new code
+/// among them changes nothing.
+pub(crate) fn used_among<'a>(
+    codes: &str,
+    states: impl Iterator<Item = (&'a str, &'a str)>,
+) -> String {
+    let split = |text: &'a str| {
+        let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+        lines.map(strip_numbering)
+    };
+    let mut spent: BTreeSet<&str> = BTreeSet::new();
+    for (text, used) in states {
+        let used: BTreeSet<usize> = used
+            .split(',')
+            .filter_map(|n| n.trim().parse().ok())
+            .collect();
+        let marked = split(text).enumerate().filter(|(n, _)| used.contains(n));
+        spent.extend(marked.map(|(_, code)| code));
+    }
+    let lines = codes.lines().map(str::trim).filter(|line| !line.is_empty());
+    let marked = lines
+        .enumerate()
+        .filter(|(_, line)| spent.contains(strip_numbering(line)));
+    encode_used(&marked.map(|(n, _)| n).collect())
+}
+
 /// How many codes the item holds and how many of them are unused.
 pub fn status(vault: &Vault, id: &str) -> Result<Status> {
     let fields = vault.get(id)?.fields;
@@ -190,7 +217,8 @@ pub fn take_next(
     Ok(SecretString::new(code))
 }
 
-/// Replaces the item's codes with the codes in `text` and clears the used list. Returns the new status.
+/// Replaces the item's codes with the codes in `text`. A code the item already had as used, now or
+/// in an earlier version, stays used. Returns the new status.
 pub fn replace(
     vault: &mut Vault,
     id: &str,
@@ -199,7 +227,6 @@ pub fn replace(
     now: u64,
 ) -> Result<Status> {
     let codes = parse(text)?;
-    let total = codes.len();
     let stored = SecretString::new(
         codes
             .iter()
@@ -207,19 +234,16 @@ pub fn replace(
             .collect::<Vec<_>>()
             .join("\n"),
     );
-    let mut fields = vault.get(id)?.fields;
-    fields.retain(|name, _| name.as_str() != USED_FIELD);
     vault.edit(
         id,
         expected_revision,
         ItemPatch {
-            fields: Some(fields),
             set_secrets: BTreeMap::from([(SECRET_FIELD.to_string(), stored)]),
             ..ItemPatch::default()
         },
         now,
     )?;
-    Ok(Status { total, left: total })
+    status(vault, id)
 }
 
 #[cfg(test)]
@@ -319,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn codes_are_spent_once_in_order_and_replace_resets_them() -> Result<()> {
+    fn codes_are_spent_once_in_order_and_stay_spent_when_pasted_again() -> Result<()> {
         let (mut vault, id, revision) = item()?;
         let filled = replace(&mut vault, &id, revision, "1. AAAA\n2. BBBB\n", 2)?;
         assert_eq!(filled, Status { total: 2, left: 2 });
@@ -344,6 +368,15 @@ mod tests {
         let refilled = replace(&mut vault, &id, revision, "CCCC", 6)?;
         assert_eq!(refilled, Status { total: 1, left: 1 });
         assert_eq!(vault.get(&id)?.fields.get(USED_FIELD), None);
+
+        let revision = vault.get(&id)?.revision;
+        let pasted = replace(&mut vault, &id, revision, "CCCC\nBBBB\nDDDD", 7)?;
+        assert_eq!(pasted, Status { total: 3, left: 2 });
+        let revision = vault.get(&id)?.revision;
+        assert_eq!(take_next(&mut vault, &id, revision, 8)?.expose(), "CCCC");
+        let revision = vault.get(&id)?.revision;
+        let extended = replace(&mut vault, &id, revision, "CCCC\nBBBB\nDDDD\nEEEE", 9)?;
+        assert_eq!(extended, Status { total: 4, left: 2 });
         Ok(())
     }
 

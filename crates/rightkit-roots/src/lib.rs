@@ -32,6 +32,7 @@
 mod app_root;
 mod cached_root;
 pub use cached_root::CachedAppRoot;
+pub mod helper;
 pub mod injected_root;
 pub mod lock;
 pub mod mode;

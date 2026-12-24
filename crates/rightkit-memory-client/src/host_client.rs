@@ -231,11 +231,14 @@ impl HostClient {
             file,
             self.limits.tail_bytes,
             want,
-            self.limits.line_chars,
+            usize::MAX,
         ) else {
             return missing();
         };
-        let rows: Vec<String> = lines.iter().map(|line| (self.redact)(line)).collect();
+        let rows: Vec<String> = lines
+            .iter()
+            .map(|line| self.redacted(line, self.limits.line_chars))
+            .collect();
         json!({ "count": rows.len(), "lines": rows, "truncated": truncated, "available": true })
     }
 
@@ -292,8 +295,8 @@ impl HostClient {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         let done = run_bounded(binary, &args, stdin, &options)?;
         if !done.status.success() {
-            return Err(match last_plain_line(&done.stderr.bytes, 300) {
-                Some(line) => format!("Membrane refused: {}", (self.redact)(&line)),
+            return Err(match last_plain_line(&done.stderr.bytes, usize::MAX) {
+                Some(line) => format!("Membrane refused: {}", self.redacted(&line, 300)),
                 None => "Membrane did not return a usable answer".into(),
             });
         }
@@ -312,9 +315,13 @@ impl HostClient {
         self.json_stdin(args, &[])
     }
 
+    /// `text` without its secrets, then cut: a secret cut in half would not be recognised.
+    fn redacted(&self, text: &str, chars: usize) -> String {
+        (self.redact)(text).chars().take(chars).collect()
+    }
+
     fn cut_redacted(&self, text: &str) -> String {
-        let cut: String = text.chars().take(self.limits.title_chars).collect();
-        (self.redact)(&cut)
+        self.redacted(text, self.limits.title_chars)
     }
 
     /// The newest remembered notes.

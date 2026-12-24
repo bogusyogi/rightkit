@@ -247,6 +247,24 @@ pub fn request(request: Request) {
     );
 }
 
+/// For a keyboard hook: while a capture is active, Escape and Space act on it and must not
+/// reach the program underneath. True when `vk` was one of them.
+pub fn capture_key(vk: u32, repeat: bool) -> bool {
+    const ESCAPE: u32 = 0x1B;
+    const SPACE: u32 = 0x20;
+    if (vk != ESCAPE && vk != SPACE) || !active() {
+        return false;
+    }
+    if !repeat {
+        if vk == ESCAPE {
+            key_escape();
+        } else {
+            key_space();
+        }
+    }
+    true
+}
+
 pub fn key_escape() {
     post(WM_KEY_ESCAPE, 0);
 }
@@ -1401,6 +1419,36 @@ extern "system" fn plain_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: 
         WM_ERASEBKGND => LRESULT(1),
         // SAFETY: default processing of the unchanged message.
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+/// A one-place store for the last captured file until the screen that asks for it takes it.
+pub struct SnipSlot(std::sync::Mutex<Option<PathBuf>>);
+
+impl SnipSlot {
+    pub const fn new() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+
+    /// Keeps `file`, replacing one nobody took.
+    pub fn put(&self, file: PathBuf) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(file);
+    }
+
+    pub fn take(&self) -> Option<PathBuf> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+}
+
+impl Default for SnipSlot {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

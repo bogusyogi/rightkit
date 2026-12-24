@@ -7,6 +7,8 @@
 //! - [`book`]: the account book, each account's last usage reading and the hub's Accounts list.
 //! - [`switcher`]: the model of a Desktop account switcher card (slots, phases, list parsing).
 //! - [`names`]: the names the owner gives each account, merged across devices.
+//! - [`desktop_app`]: the installed Claude Desktop on Windows, read only: running, signed-in
+//!   account, account folders and cached usage.
 //! - [`desktop_roots`]: every Claude Desktop data folder on this computer.
 //! - [`desktop_usage_cache`]: the usage responses Claude Desktop cached on Windows (Chromium
 //!   block-file cache), dated and decoded.
@@ -27,6 +29,7 @@ pub mod book;
 pub mod cli;
 pub mod cli_accounts;
 pub mod desktop;
+pub mod desktop_app;
 pub mod desktop_roots;
 pub mod desktop_usage_cache;
 pub mod names;
@@ -37,5 +40,6 @@ pub mod runs;
 pub mod switcher;
 pub mod switcher_card;
 pub mod sync;
+pub mod sync_card;
 pub mod usage_live;
 pub mod usage_windows;

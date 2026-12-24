@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.3.6
+- Additive, moved from a host: `drive_watch::{warnings, short_name}`, `drive_health::written_size_text` and `Reading::has_verdict`. Written, not compiled.
+- `drive_watch::Report::volume_celsius`, `machine_gauges::{external_first, whole_watts}` and `MemInfo::shown_pressure`. Moved from a host. Not compiled.
 - Additive, moved from a host, written, not compiled: `memory_guard::{run, take_restart, Host}` (the guard loop, logging with `rightkit_logs::Level`), `drive_service` (the drive health service), `history_worker` settings following and `process_watch` (the self-watch against budgets).
 - Additive, from a host: `top_by_memory`. Written, not compiled.
 - Additive, moved from a host, written, not compiled: `memory_guard::{run, take_restart, Host}` (the guard loop, logging with `rightkit_logs::Level`), `drive_service` (the drive health service), `history_worker` settings following and `process_watch` (the self-watch against budgets).

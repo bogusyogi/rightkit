@@ -223,7 +223,8 @@ pub struct PlacedMemory {
     pub scope: String,
     /// Lowercase tier name.
     pub tier: String,
-    /// `stored`, `replayed` (this exact text was submitted before; nothing written) or
+    /// `stored`, `replayed` (this exact text was submitted before; nothing written),
+    /// `already-stored` (the memory `id` has this exact text; nothing written) or
     /// `deduplicated` (an older near-identical memory, `id`, was kept instead).
     pub status: String,
 }

@@ -38,7 +38,7 @@ rightkit-job-queue = { version = "0.6.3", path = "../rightkit-job-queue", defaul
 # The journal's schema migrations and version check (`schema.rs`); the same crate and features the job store links, so one SQLite.
 rightkit-db = { version = "0.5.3", path = "../rightkit-db", features = ["bundled", "statement-cache"] }
 # `digest::hex` / `digest::unhex` for the stored request hash (`link.rs`); private atomic writes for `breaker.rs`.
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["digest", "fs"] }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["digest", "fs"] }
 # The record store for device sync (`record_store.rs`, feature `mesh-sync`): `rightkit_mesh::RecordStore`. Optional, so the default journal does not link the network stack.
 rightkit-mesh = { version = "0.3.0", path = "../rightkit-mesh", default-features = false, optional = true }
 # The sync backend the journal carrier drives (`carrier.rs`, feature `drive-sync`).

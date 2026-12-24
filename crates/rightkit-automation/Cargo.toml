@@ -26,6 +26,8 @@ paths = ["dep:rightkit-roots"]
 # shipping apps opt in explicitly; without it `offscreen` fails with a typed
 # `OcclusionSpiNotCompiled` error on macOS.
 offscreen-private-spi = []
+# Windows only: `win::console_helper`, which runs `win::console_tab` in a helper process.
+console-helper = ["dep:rightkit-child-process"]
 # `desktop`: dictation-grade focus continuity (stop-time destination pinning and validation),
 # clipboard staging with exact generation tracking, frontmost-window identity, window text
 # harvest and native text writes for macOS and Windows. Off by default.

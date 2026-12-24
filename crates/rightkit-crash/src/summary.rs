@@ -1,6 +1,13 @@
 //! One-line summaries of a report for a host's own log. They carry no message text and no stack.
 
 use serde_json::Value;
+use std::panic::PanicHookInfo;
+
+/// `file:line` of a panic, empty when the panic carries none.
+pub fn panic_location(info: &PanicHookInfo<'_>) -> String {
+    info.location()
+        .map_or_else(String::new, |at| format!("{}:{}", at.file(), at.line()))
+}
 
 /// `thread=<t> loc=<l> msg_len=<n>` for a panic report; the message is counted, never copied.
 pub fn panic_log_line(report: &Value) -> String {
