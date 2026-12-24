@@ -480,6 +480,8 @@ fn deliver_in(
                     send_cancel(peer, &session.session_id);
                     return Ok(Outcome::Cancelled);
                 }
+                // Nothing more is sent: the receiver need not wait for it.
+                send_cancel(peer, &session.session_id);
                 return Err(error);
             }
         }
