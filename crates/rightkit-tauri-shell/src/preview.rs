@@ -14,7 +14,8 @@
 //!   reused.
 //! * Each response carries a `Content-Security-Policy` chosen by the document's registered KIND from
 //!   the app's own kind-to-policy map, not by the content, so a document cannot widen its own policy.
-//!   This crate bakes in no policy string except the deny-all [`DENY_CSP`] for refusals.
+//!   The store bakes in no policy string except the deny-all [`DENY_CSP`] for refusals; the one
+//!   ready-made map is [`document_preview_store`].
 //! * The iframe should keep `sandbox="allow-scripts"` (never `allow-same-origin`), so the document
 //!   runs in an opaque origin and cannot reach the app, IPC, or the parent DOM.
 //! * Registration is bounded in per-document size, total size and entry count.
@@ -326,6 +327,66 @@ impl PreviewStore {
         map.retain(|_, e| e.kind != kind);
         before - map.len()
     }
+}
+
+/// Document-preview kind for compiled MDX. The renderer sends it as `kind`.
+pub const KIND_MDX: &str = "mdx";
+/// Document-preview kind for interactive HTML. The renderer sends it as `kind`.
+pub const KIND_INTERACTIVE: &str = "interactive";
+
+/// The policy of [`KIND_MDX`]. MDX runs compiler-produced local code with `new Function`, so
+/// `'unsafe-eval'` is needed, but only inside this opaque-origin document: no network, no forms, no
+/// base override, data: assets only. `@rightkit/markdown-editor` carries the same text as a
+/// `<meta>` (`MdxPreviewFrame.tsx`): change both together.
+pub const MDX_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'";
+
+/// Schemes [`interactive_csp`] refuses as a site scheme, on top of the ones
+/// [`crate::nav::validate_internal_scheme`] refuses: each would let a page load more than the files
+/// of its granted folder.
+const NEVER_SITE_SCHEME: [&str; 7] = [
+    "about",
+    "asset",
+    "blob",
+    "data",
+    "filesystem",
+    "ipc",
+    "tauri",
+];
+
+/// The policy of [`KIND_INTERACTIVE`] for an app whose site-root scheme is `site_scheme`.
+///
+/// Interactive HTML behaves like a browser tab for CDN-driven pages: http(s) scripts, styles and
+/// fonts load. The site scheme is granted for SUBRESOURCES only and `connect-src` omits it, so a
+/// page may display files from its granted root but cannot read their bytes back.
+/// `@rightkit/html-editor` carries the same text as a `<meta>` (`htmlInteractive.ts`) for a page
+/// shown outside the preview protocol: change both together.
+///
+/// `site_scheme` must be a plain custom scheme: it is written into the policy.
+pub fn interactive_csp(site_scheme: &str) -> Result<String, ShellError> {
+    let site = crate::nav::validate_internal_scheme(site_scheme).map_err(ShellError::Invalid)?;
+    if NEVER_SITE_SCHEME.contains(&site.as_str()) {
+        return Err(ShellError::Invalid(format!(
+            "{site}: cannot be a preview site scheme"
+        )));
+    }
+    Ok(format!("default-src 'none'; script-src 'unsafe-inline' {site}: blob: http: https:; style-src 'unsafe-inline' {site}: http: https:; img-src {site}: data: blob: http: https:; font-src {site}: data: http: https:; media-src {site}: data: blob: http: https:; connect-src http: https:; base-uri {site}:; form-action 'none'"))
+}
+
+/// The document-preview preset: [`KIND_MDX`] under [`MDX_CSP`] and [`KIND_INTERACTIVE`] under
+/// [`interactive_csp`], with the default size, total and count limits. Serve it with
+/// [`crate::ShellBuilder::preview_protocol`].
+///
+/// Token lifetime is the longest a store accepts ([`MAX_TTL`]): the default of one hour would
+/// answer 404 to a long-open document's iframe on a webview-initiated reload.
+pub fn document_preview_store(site_scheme: &str) -> Result<PreviewStore, ShellError> {
+    PreviewStore::new([
+        (KIND_MDX, MDX_CSP.to_owned()),
+        (KIND_INTERACTIVE, interactive_csp(site_scheme)?),
+    ])?
+    .with_limits(PreviewLimits {
+        ttl: MAX_TTL,
+        ..PreviewLimits::default()
+    })
 }
 
 /// The preview schemes this app registered with [`crate::ShellBuilder::preview_protocol`]. Managed
@@ -923,5 +984,89 @@ mod tests {
         let mut keys: Vec<_> = json.as_object().unwrap().keys().cloned().collect();
         keys.sort();
         assert_eq!(keys, ["token", "url"]);
+    }
+}
+
+#[cfg(test)]
+mod document_preview_tests {
+    use super::*;
+    use tauri::http::{header, Request, StatusCode};
+
+    /// The response policy decided for a kind, as the served document carries it.
+    fn served_csp(store: &PreviewStore, kind: &str) -> String {
+        let token = store.register(kind, "<p>hi</p>".into()).unwrap();
+        let request = Request::builder()
+            .uri(format!("app-preview://localhost/{token}"))
+            .body(Vec::new())
+            .unwrap();
+        let response = serve_preview_request(store, &request);
+        assert_eq!(response.status(), StatusCode::OK);
+        response
+            .headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn each_preview_kind_is_served_under_its_own_policy_and_no_other_kind_is_served() {
+        let store = document_preview_store("app-site").unwrap();
+
+        let mdx = served_csp(&store, KIND_MDX);
+        assert_eq!(
+            mdx,
+            "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"
+        );
+        assert!(
+            !mdx.contains("http:") && !mdx.contains("https:"),
+            "compiled MDX may run eval, so it reaches nothing outside"
+        );
+
+        let interactive = served_csp(&store, KIND_INTERACTIVE);
+        assert_eq!(
+            interactive,
+            "default-src 'none'; script-src 'unsafe-inline' app-site: blob: http: https:; style-src 'unsafe-inline' app-site: http: https:; img-src app-site: data: blob: http: https:; font-src app-site: data: http: https:; media-src app-site: data: blob: http: https:; connect-src http: https:; base-uri app-site:; form-action 'none'"
+        );
+        assert!(!interactive.contains("'unsafe-eval'"));
+        let connect = interactive
+            .split(';')
+            .map(str::trim)
+            .find(|part| part.starts_with("connect-src "))
+            .expect("a connect-src of its own");
+        assert!(
+            !connect.contains("app-site"),
+            "a page may show files of its site root but not read their bytes: {connect}"
+        );
+
+        assert!(store.register("other", "x".into()).is_err());
+        assert_eq!(store.limits().ttl, MAX_TTL);
+    }
+
+    #[test]
+    fn a_site_scheme_that_would_widen_the_policy_is_refused() {
+        for scheme in [
+            "",
+            "*",
+            "http",
+            "HTTPS",
+            "ws",
+            "file",
+            "data",
+            "Blob",
+            "filesystem",
+            "about",
+            "asset",
+            "tauri",
+            "ipc",
+            "app-site: *",
+            "app-site; script-src *",
+            "app-site https:",
+            "'unsafe-eval'",
+        ] {
+            assert!(interactive_csp(scheme).is_err(), "{scheme:?}");
+            assert!(document_preview_store(scheme).is_err(), "{scheme:?}");
+        }
     }
 }
