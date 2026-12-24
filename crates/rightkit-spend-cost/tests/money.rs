@@ -1,13 +1,13 @@
 //! The refusals that keep a charge from getting easier, over a real SQLite ledger and the app
 //! tables' shape.
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::Arc;
 
+use rightkit_spend::rusqlite::{params, Connection, OptionalExtension, Row};
 use rightkit_spend::ReservationState;
-use rightkit_spend::rusqlite::{Connection, OptionalExtension, Row, params};
 use rightkit_spend_cost::{
-    CostBook, CostStore, Host, MoneyWrite, NewPrice, NotCharged, PRICE_MAX_AGE_DAYS, Price,
-    ReserveRequest, SafetyFactor, Scope, StoreResult,
+    CostBook, CostStore, Host, MoneyWrite, NewPrice, NotCharged, Price, ReserveRequest,
+    SafetyFactor, Scope, StoreResult, PRICE_MAX_AGE_DAYS,
 };
 
 const DAY: i64 = 86_400;
@@ -54,7 +54,8 @@ CREATE TABLE variance_acks (venture TEXT, channel TEXT, month TEXT, route_id TEX
     PRIMARY KEY (venture, channel, month, route_id));
 ";
 
-const PRICE_COLUMNS: &str = "route_id, version, provider, model_slug, unit, amount_micro, currency, \
+const PRICE_COLUMNS: &str =
+    "route_id, version, provider, model_slug, unit, amount_micro, currency, \
     source_url, source_path_line, fetched_at, verified_by, created_at";
 
 fn read_price(r: &Row<'_>) -> rightkit_spend::rusqlite::Result<Price> {
@@ -475,6 +476,15 @@ fn a_late_charge_is_always_counted() {
     }
     assert_eq!(committed_micro(&book), 100);
     assert_eq!(reserved_micro(&book), 0);
+    // A second call under the same hold is added, once.
+    for _ in 0..2 {
+        book.report_dispatch_actual(&scope(), &engine, "e2", 10)
+            .unwrap();
+    }
+    assert_eq!(committed_micro(&book), 110);
+    book.report_dispatch_actual(&scope(), &engine, "e3", 0)
+        .unwrap_err();
+    book.acknowledge_overrun(&scope(), &id, None).ok();
 
     // A hold that expired in flight: the ceiling is committed, then the bill is higher.
     let id = held(&book, "q3");

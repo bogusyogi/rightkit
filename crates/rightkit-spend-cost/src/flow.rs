@@ -8,7 +8,7 @@ use rightkit_spend::{
 use crate::ports::{CostStore, Host, MoneyWrite, Scope};
 use crate::price::DISPATCH_UNITS;
 use crate::{
-    CostBook, CostError, Result, currency_ok, micro_non_negative, month_ok, non_empty, trimmed_opt,
+    currency_ok, micro_non_negative, month_ok, non_empty, trimmed_opt, CostBook, CostError, Result,
 };
 
 /// The acknowledgement recorded for an overrun the allowance covered, so that the ledger's overrun
@@ -540,8 +540,19 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
             let res = self.settle_context(&tx, scope, reservation_id)?;
             return self.outcome_of(&tx, scope, &res);
         }
-        let settled =
-            self.commit_in_tx(&tx, scope, reservation_id, Settle::Actual(actual_micro))?;
+        let res = self.settle_context(&tx, scope, reservation_id)?;
+        let another_call =
+            res.state == ReservationState::Committed && !res.billed_unknown() && actual_micro > 0;
+        let settled = if another_call {
+            // Each engine request id is its own call: its cost is added to what is already counted.
+            let total = res
+                .committed_micro
+                .unwrap_or(0)
+                .saturating_add(actual_micro);
+            self.count_late_charge(&tx, &res, Settle::Actual(total))?
+        } else {
+            self.commit_in_tx(&tx, scope, reservation_id, Settle::Actual(actual_micro))?
+        };
         let recorded_at = self.host.format_instant(self.host.now());
         self.store.insert_dispatch_report(
             &tx,
