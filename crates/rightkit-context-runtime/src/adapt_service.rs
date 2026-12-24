@@ -146,7 +146,7 @@ pub fn inspect_issues(store: &MemoryStore, scope: &str, limit: usize) -> Result<
     }
     let scope = crate::scope::normalize_scope(scope);
     let conn = store.db().lock();
-    let mut stmt = conn.prepare("SELECT id,content,lifecycle_state FROM memories WHERE artifact_family='adapt' AND record_type='insight_issue' AND scope_id=?1 ORDER BY id LIMIT ?2")
+    let mut stmt = conn.prepare("SELECT id,content,lifecycle_state FROM memories WHERE artifact_family='adapt' AND record_type='insight_issue' AND scope_id=?1 AND superseded_by IS NULL ORDER BY id LIMIT ?2")
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(rusqlite::params![scope, (limit + 1) as i64], |row| {

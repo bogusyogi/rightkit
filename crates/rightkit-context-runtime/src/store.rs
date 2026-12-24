@@ -4933,6 +4933,49 @@ impl MemoryStore {
         Ok(())
     }
 
+    /// Insights were once named after their detector family. Such a row that
+    /// holds the issue now written under its own id is superseded by it.
+    fn supersede_family_named_insight_on(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        replacement: &MemoryEntry,
+        item: &MemoryBatchItem,
+        context: &MemoryEventContext,
+    ) -> Result<(), String> {
+        let family = serde_json::from_str::<serde_json::Value>(&item.content)
+            .ok()
+            .and_then(|issue| issue["payload"]["family"].as_str().map(str::to_owned));
+        let Some(family) = family else {
+            return Ok(());
+        };
+        let old_id = format!("{}/{family}", replacement.scope_id);
+        let old: Option<String> = tx
+            .query_row(
+                "SELECT content FROM memories WHERE id=?1 AND id<>?2
+                    AND artifact_family='adapt' AND record_type='insight_issue'
+                    AND lifecycle_state='active' AND superseded_by IS NULL",
+                rusqlite::params![old_id, replacement.id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        let same_issue = old
+            .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
+            .is_some_and(|issue| issue["issue_id"].as_str() == Some(item.item_id.as_str()));
+        if !same_issue {
+            return Ok(());
+        }
+        self.apply_lifecycle_input_on(
+            tx,
+            replacement,
+            &MemoryLifecycleInputV1 {
+                supersedes: Some(old_id),
+                ..item.lifecycle.clone()
+            },
+            context,
+        )
+    }
+
     fn apply_lifecycle_input_on(
         &self,
         tx: &rusqlite::Transaction<'_>,
@@ -9523,6 +9566,10 @@ impl MemoryStore {
                 .with_trace(&item.trace_id);
             self.apply_lifecycle_input_on(&tx, &entry, &item.lifecycle, &context)
                 .map_err(MemoryBatchError::Persist)?;
+            if item.record_type == "insight_issue" {
+                self.supersede_family_named_insight_on(&tx, &entry, item, &context)
+                    .map_err(MemoryBatchError::Persist)?;
+            }
             log_memory_event(
                 &self.operation_attribution,
                 &tx,
@@ -12928,5 +12975,43 @@ mod adapt_identity_tests {
             .query_row("SELECT COUNT(*) FROM memories", [], |row| row.get(0))
             .unwrap();
         assert_eq!(count, 4);
+    }
+
+    #[test]
+    fn the_row_named_after_the_family_is_superseded_and_kept() {
+        let store = MemoryStore::new();
+        let sealed = issue("cargo");
+        let text = serde_json::to_string(&sealed).unwrap();
+        let old = store
+            .try_put(
+                "repeated_command",
+                &text,
+                "global",
+                rightkit_memory_core::MemoryTier::Semantic,
+            )
+            .unwrap();
+        store
+            .db()
+            .lock()
+            .execute(
+                "UPDATE memories SET artifact_family='adapt', record_type='insight_issue'",
+                [],
+            )
+            .unwrap();
+        store
+            .try_put_verified_adapt_insights(std::slice::from_ref(&sealed))
+            .unwrap();
+        let (state, successor, content): (String, String, String) = store
+            .db()
+            .lock()
+            .query_row(
+                "SELECT lifecycle_state, superseded_by, content FROM memories WHERE id=?1",
+                [&old],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(state, "superseded");
+        assert_eq!(successor, format!("global/{}", sealed.issue_id));
+        assert_eq!(content, text);
     }
 }
