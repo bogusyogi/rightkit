@@ -20,11 +20,47 @@ use tauri::{AppHandle, Runtime};
 
 use crate::dictation_control::cancel_dictation_inner;
 use crate::dictation_hotkeys::{conflict_payload, run_on_main, EmitStatus};
+use crate::host_session::HostSession;
 use crate::hotkey_wiring::windows::{install_input_hooks_exact, HookSetup};
 use crate::hotkey_wiring::{self as wiring, on_middle_click};
 use crate::runtime::CancelSource;
 use crate::shell::Shell;
 use crate::telemetry;
+
+/// The settings that name a chord of the set; a patch of one is registered before it is saved.
+const CHORD_SETTINGS: [&str; 3] = ["hotkey_toggle", "hotkey_cancel", "hotkey_open_hub"];
+
+fn names_chord(patch: &serde_json::Value) -> bool {
+    CHORD_SETTINGS.iter().any(|key| patch.get(key).is_some())
+}
+
+/// Which sessions may hold the shortcuts, and what a refused one is told.
+#[derive(Clone, Copy)]
+pub struct ShortcutGate {
+    pub session: fn() -> HostSession,
+    /// The error of a registration in a test or hidden session.
+    pub unavailable: &'static str,
+    /// The error of reading the conflict in a hidden session.
+    pub inactive: &'static str,
+}
+
+impl ShortcutGate {
+    fn may_register(&self) -> Result<(), String> {
+        if (self.session)().takes_global_input() {
+            Ok(())
+        } else {
+            Err(self.unavailable.to_owned())
+        }
+    }
+
+    fn may_read_conflict(&self) -> Result<(), String> {
+        if (self.session)().hidden {
+            Err(self.inactive.to_owned())
+        } else {
+            Ok(())
+        }
+    }
+}
 
 /// The low-level keyboard hook cancels on this chord itself, so it is not registered.
 const HOOK_CANCEL_CHORD: &str = "Ctrl+Esc";
@@ -65,6 +101,7 @@ pub struct UserHotkeys<R: Runtime> {
     conflict: ConflictState,
     keyboard: KeyboardState,
     mouse: MiddleClickState,
+    gate: Option<ShortcutGate>,
 }
 
 /// Whether the keyboard hook does the cancel, when the set `[toggle, send, cancel, open hub]` is
@@ -97,7 +134,26 @@ impl<R: Runtime> UserHotkeys<R> {
             conflict: ConflictState::new(),
             keyboard,
             mouse,
+            gate: None,
         }
+    }
+
+    /// Hold the shortcuts back from the sessions `gate` names.
+    pub const fn gated(mut self, gate: ShortcutGate) -> Self {
+        self.gate = Some(gate);
+        self
+    }
+
+    fn may_register(&self) -> Result<(), String> {
+        self.gate.map_or(Ok(()), |gate| gate.may_register())
+    }
+
+    /// [`Self::conflict`] for a page: refused in a hidden session, where nothing is registered.
+    pub fn readable_conflict(&self) -> Result<Option<serde_json::Value>, String> {
+        if let Some(gate) = self.gate {
+            gate.may_read_conflict()?;
+        }
+        Ok(self.conflict())
     }
 
     /// The renderer payload of the current conflict.
@@ -227,6 +283,7 @@ impl<R: Runtime> UserHotkeys<R> {
 
     /// Register the stored set and publish the result.
     pub fn register(&'static self, app: &AppHandle<R>) -> Result<(), String> {
+        self.may_register()?;
         let _guard = self
             .registration
             .lock()
@@ -242,6 +299,7 @@ impl<R: Runtime> UserHotkeys<R> {
         patch: serde_json::Value,
         expected: Option<u64>,
     ) -> Result<(SettingsBlob, u64), String> {
+        self.may_register()?;
         let _guard = self
             .registration
             .lock()
@@ -275,6 +333,35 @@ impl<R: Runtime> UserHotkeys<R> {
                 Err(error)
             }
         }
+    }
+
+    /// Save a settings patch. One that names a chord goes through [`Self::apply_patch`], so the
+    /// set is registered before it is saved; any other is saved as it is.
+    pub fn save_patch(
+        &'static self,
+        app: &AppHandle<R>,
+        patch: serde_json::Value,
+        expected: Option<u64>,
+    ) -> Result<(SettingsBlob, u64), String> {
+        if names_chord(&patch) {
+            return self.apply_patch(app, patch, expected);
+        }
+        (self.config.store)().edit_at(expected, |blob| apply_patch_to(blob, &patch))
+    }
+
+    /// Register the stored set, then boot the engine (not in a test session) whether or not that
+    /// worked. The registration's result is returned.
+    pub fn register_and_boot(
+        &'static self,
+        app: &AppHandle<R>,
+        source: &str,
+    ) -> Result<(), String> {
+        let registration = self.register(app);
+        let session = self
+            .gate
+            .map_or_else(HostSession::default, |gate| (gate.session)());
+        session.boot_engine(|| (self.config.shell)(app), source);
+        registration
     }
 
     pub fn set_ptt_enabled(&self, enabled: bool) {
@@ -333,6 +420,39 @@ impl<R: Runtime> UserHotkeys<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_test_or_hidden_session_registers_nothing() {
+        let gate = |session: fn() -> HostSession| ShortcutGate {
+            session,
+            unavailable: "unavailable",
+            inactive: "inactive",
+        };
+        let own = gate(HostSession::default);
+        assert_eq!(own.may_register(), Ok(()));
+        assert_eq!(own.may_read_conflict(), Ok(()));
+        let test = gate(|| HostSession {
+            test: true,
+            hidden: false,
+        });
+        assert_eq!(test.may_register(), Err("unavailable".to_string()));
+        assert_eq!(test.may_read_conflict(), Ok(()));
+        let hidden = gate(|| HostSession {
+            test: false,
+            hidden: true,
+        });
+        assert_eq!(hidden.may_register(), Err("unavailable".to_string()));
+        assert_eq!(hidden.may_read_conflict(), Err("inactive".to_string()));
+    }
+
+    #[test]
+    fn only_a_patch_of_a_chord_goes_through_registration() {
+        for key in CHORD_SETTINGS {
+            assert!(names_chord(&serde_json::json!({ key: "Ctrl+K" })));
+        }
+        assert!(!names_chord(&serde_json::json!({ "push_to_talk": true })));
+        assert!(!names_chord(&serde_json::json!("hotkey_toggle")));
+    }
 
     #[test]
     fn a_set_needs_modifiers_and_one_action_per_chord() {
