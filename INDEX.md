@@ -32,7 +32,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-engine-attention` | crates.io | 0.2.7 | 0.2.6 | 0.2.7 | staged, not yet published | agent-attention | Agent attention inbox: unread/needs-input items, snooze, density, quiet hours and deep links as axum routes |
 | `rightkit-agent-engine-cli` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | agent-cli | Agent engine command-line argument model |
 | `rightkit-agent-engine-core` | crates.io | 0.3.0 | 0.2.8 | 0.3.0 | staged, not yet published | agent-engine | Agent engine core: the agent turn loop, tool dispatch, permission and approval flow, compaction, goals, guardian and worker agents |
-| `rightkit-agent-engine-history` | crates.io | 0.1.6 | 0.1.6 | 0.1.6 | ok | agent-history | Agent engine conversation history store helpers |
+| `rightkit-agent-engine-history` | crates.io | 0.1.7 | 0.1.6 | 0.1.7 | staged, not yet published | agent-history | Agent engine conversation history store helpers |
 | `rightkit-agent-engine-mobile-runtime` | crates.io | 0.2.0 | 0.1.3 | 0.2.0 | staged, not yet published | agent-mobile-runtime | Agent engine mobile runtime: in-process engine host for platforms without fork/exec (iOS), with journal, FFI-friendly session API and portable tool profile |
 | `rightkit-agent-engine-protocol` | crates.io | 0.5.0 | 0.4.2 | 0.5.0 | staged, not yet published | agent-protocol | Agent engine protocol: events, envelopes, tool calls, trust wrapping and settlement types shared by agent hosts |
 | `rightkit-agent-engine-runtime-middleware` | crates.io | 0.1.5 | 0.1.5 | 0.1.5 | ok | agent-runtime-middleware | Agent engine runtime middleware: request and turn interception hooks |
