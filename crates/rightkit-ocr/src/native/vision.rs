@@ -226,6 +226,11 @@ fn recognize_lines(img: &RgbImage) -> Result<Vec<OcrLine>, String> {
 
 /// One Vision request over exactly these pixels.
 fn recognize_raster(prepared: &RgbImage) -> Result<Vec<OcrLine>, String> {
+    // Callers run this on long-lived worker threads, which have no autorelease pool of their own.
+    objc2::rc::autoreleasepool(|_| recognize_raster_pooled(prepared))
+}
+
+fn recognize_raster_pooled(prepared: &RgbImage) -> Result<Vec<OcrLine>, String> {
     let cg = cg_image_from_rgb(prepared)?;
 
     unsafe {

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.18
+- Fix: on macOS, memory could build up on long-lived threads that checked or asked for user verification (Touch ID). Each call and the reply now drain their own autorelease pool. Not compiled.
 - `card_provider`: `reconcile` closes the card before it answers and reads the charges again, so a late charge is not released and an overcharged card is closed. Closed orders no longer count towards `MAX_TRACKED_ORDERS`.
 - `card_provider`: after `Settled { card_deactivated: false }` the card can still be closed with `close_card`; it answered `UnknownOrder`.
 - `vault_request`: a takeover that expires or is terminated advances the agent's fence, as a hand-back does. Ending one takeover can no longer remove a newer one that started meanwhile.

@@ -84,7 +84,7 @@ fn mermaid_unclosed_blocks_keep_source_without_notice() {
 fn mermaid_fallback_notices_preserve_source() {
     for (name, source, width) in [
         ("invalid", "```mermaid\nflowchart LR\nA[unfinished\n```", 80),
-        ("unsupported", "```mermaid\npie\n\"Cats\": 2\n```", 80),
+        ("unsupported", "```mermaid\ngantt\n\"Cats\": 2\n```", 80),
         (
             "unsupported shape after supported edges",
             "```mermaid\nflowchart TD\nP --> Q\nA[(Database)]\n```",
