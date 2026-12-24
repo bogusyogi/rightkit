@@ -1,6 +1,7 @@
-//! Keeper CSV export. The file has no header row, so columns are read by position: title, login, password, URL,
-//! notes, then custom fields as name and value pairs. Every custom value is kept as a secret, because the file does
-//! not say which ones are sensitive. A row with a custom name and no value is rejected, not guessed.
+//! Keeper CSV export. The file has no header row, so columns are read by position: folder, title, login, password,
+//! URL, notes, shared folder, then custom fields as name and value pairs. The pair `TFC:Keeper` is the seed of the
+//! one-time codes. Every other custom value is kept as a secret, because the file does not say which ones are
+//! sensitive. A row with a custom name and no value is rejected, not guessed.
 
 use rightkit_password_vault::ItemKind;
 
@@ -8,6 +9,9 @@ use crate::assemble::{source_ref, Collector, Work};
 use crate::error::{Error, Result};
 use crate::model::{ImportBatch, Limits, SourceFormat};
 use crate::table::{parse, Cell, Row};
+
+/// The name of the custom field in which Keeper exports the seed of the one-time codes.
+const TOTP_FIELD: &str = "TFC:Keeper";
 
 /// The cell at `idx`, or the empty string when the row is shorter.
 fn at(row: &Row, idx: usize) -> &str {
@@ -22,13 +26,16 @@ pub(crate) fn import(bytes: &[u8], limits: &Limits) -> Result<ImportBatch> {
     let mut c = Collector::new(SourceFormat::KeeperCsv, *limits);
     for row in &rows {
         let record = row.record();
-        let title = at(row, 0);
-        let login = at(row, 1);
-        let password = at(row, 2);
-        let url = at(row, 3).trim();
-        let notes = at(row, 4);
-        let custom = row.cells.get(5..).unwrap_or(&[]);
-        if custom.len() % 2 != 0 {
+        let folder = at(row, 0).trim();
+        let title = at(row, 1);
+        let login = at(row, 2);
+        let password = at(row, 3);
+        let url = at(row, 4).trim();
+        let notes = at(row, 5);
+        let shared_folder = at(row, 6).trim();
+        let custom = row.cells.get(7..).unwrap_or(&[]);
+        let unpaired = custom.chunks_exact(2).remainder();
+        if unpaired.iter().any(|name| !name.as_str().is_empty()) {
             c.reject(
                 "unknown",
                 source_ref(&record, title),
@@ -56,9 +63,19 @@ pub(crate) fn import(bytes: &[u8], limits: &Limits) -> Result<ImportBatch> {
             w.secret("password", password);
         }
         w.secret("note", notes);
+        if folder.is_empty() {
+            w.folder = Some(shared_folder.to_string());
+        } else {
+            w.folder = Some(folder.to_string());
+            w.custom_field("Shared Folder", shared_folder);
+        }
         for (n, pair) in custom.chunks(2).enumerate() {
             let label = pair.first().map(|c| c.as_str()).unwrap_or("").trim();
             let value = pair.get(1).map(|c| c.as_str()).unwrap_or("");
+            if label == TOTP_FIELD {
+                w.secret("totp_seed", value);
+                continue;
+            }
             let label = if label.is_empty() {
                 format!("field {}", n + 1)
             } else {
@@ -68,7 +85,7 @@ pub(crate) fn import(bytes: &[u8], limits: &Limits) -> Result<ImportBatch> {
         }
         c.accept(w)?;
     }
-    c.note("Keeper CSV has no header row: the columns were read by position (title, login, password, URL, notes, then name and value pairs).");
+    c.note("Keeper CSV has no header row: the columns were read by position (folder, title, login, password, URL, notes, shared folder, then name and value pairs).");
     c.note("A passkey is not imported from this Keeper CSV: a site that used one must be registered again.");
     Ok(c.finish())
 }
@@ -78,8 +95,8 @@ mod tests {
     use super::*;
     use crate::model::ImportedItem;
 
-    const GOOD: &str = "Example,ada,correct-horse-42,https://example.com,recovery words,PIN,4321\n\
-Wifi,,,,network key 1234\n";
+    const GOOD: &str = "Work,Example,ada,correct-horse-42,https://example.com,recovery words,,TFC:Keeper,JBSWY3DPEHPK3PXP,PIN,4321\n\
+,Wifi,,,,network key 1234,Home\n";
 
     fn limits() -> Limits {
         Limits::default()
@@ -105,15 +122,23 @@ Wifi,,,,network key 1234\n";
             login.secrets.get("password").map(|s| s.expose()),
             Some("correct-horse-42")
         );
-        assert_eq!(
-            login.secrets.get("custom.PIN").map(|s| s.expose()),
-            Some("4321")
-        );
+        assert_eq!(login.origins, ["https://example.com"]);
+        assert_eq!(login.folder.as_deref(), Some("Work"));
+        assert!(login.fields.values().all(|v| v != "correct-horse-42"));
+        for (name, value) in [
+            ("custom.PIN", "4321"),
+            ("note", "recovery words"),
+            ("totp_seed", "JBSWY3DPEHPK3PXP"),
+        ] {
+            let kept = login.secrets.get(name).map(|s| s.expose());
+            assert_eq!(kept, Some(value), "{name}");
+        }
         let note = titled(&batch, "Wifi").ok_or(Error::Invalid {
             what: "test item",
             reason: "Wifi is missing",
         })?;
         assert_eq!(note.kind, ItemKind::Note);
+        assert_eq!(note.folder.as_deref(), Some("Home"));
         assert_eq!(
             note.secrets.get("note").map(|s| s.expose()),
             Some("network key 1234")
@@ -123,7 +148,7 @@ Wifi,,,,network key 1234\n";
 
     #[test]
     fn a_custom_name_without_a_value_rejects_that_row_only() -> Result<()> {
-        let text = "Example,ada,pw-one-two-3,,,PIN\nWifi,,,,network key\n";
+        let text = ",Example,ada,pw-one-two-3,,,,PIN\n,Wifi,,,,network key\n";
         let batch = import(text.as_bytes(), &limits())?;
         assert_eq!(batch.items.len(), 1);
         assert_eq!(batch.report.rejected.len(), 1);

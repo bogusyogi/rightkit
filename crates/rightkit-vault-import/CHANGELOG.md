@@ -2,6 +2,7 @@
 
 ## 0.2.2
 
+- **Fixed: a Keeper CSV was read one column off.** The file starts with the folder. The password was stored as the web address, a plain field that lists and searches show, the login name as the password, and notes were lost. Folder and shared folder are kept now, and `TFC:Keeper` is read as the seed of the one-time codes. Items from an earlier Keeper import must be imported again. Not compiled. (audit 032-1)
 - **Fixed: a 1Password (1PUX) or Proton Pass archive with two entries of one name is refused.** Only the last of them was read, so the import could leave one out without a word.
 
 ## 0.2.1
