@@ -1243,12 +1243,11 @@ fn card_proc_dispatch<H: DockHost>(
                 let menu_open = host.state(|dock, _| dock.card.menu.is_some());
                 if menu_open {
                     close_menu(host);
-                    if let Some(controller) = host.controller() {
-                        if let Err(error) =
+                    if let Some(controller) = host.controller()
+                        && let Err(error) =
                             PostMessageW(Some(controller), WM_CLOSE, WPARAM(0), LPARAM(0))
-                        {
-                            (H::WIN32_ERROR)("PostMessageW", &error, "card_menu_dismiss");
-                        }
+                    {
+                        (H::WIN32_ERROR)("PostMessageW", &error, "card_menu_dismiss");
                     }
                 } else {
                     let (x, y) = lparam_point(lparam);

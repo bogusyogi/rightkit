@@ -1397,10 +1397,7 @@ impl UsageEngine {
         tracker: &Tracker,
         status: Status,
     ) -> Option<Outcome> {
-        let reading = self
-            .host
-            .desktop_reading(id, now, tracker.account_since)
-            .ok()?;
+        let reading = self.desktop_reading(id, now, tracker.account_since).ok()?;
         let windows = unknown_past_reset(reading.windows, now);
         if windows.iter().all(|w| w.unknown) {
             return None;
@@ -1415,7 +1412,6 @@ impl UsageEngine {
 
     fn desktop_cache_outcome(&self, id: &str, now: u64, tracker: &Tracker) -> Option<Outcome> {
         let reading = self
-            .host
             .desktop_reading(id, now, tracker.account_since)
             .ok()
             .filter(|reading| !reading.aged)?;

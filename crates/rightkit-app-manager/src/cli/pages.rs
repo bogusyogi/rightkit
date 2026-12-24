@@ -30,6 +30,8 @@ const NAMES: &[&str] = &[
     "share",
 ];
 
+type ShareTrust = fn(&str, &[String]) -> Option<(&'static str, Value)>;
+
 /// The host's names, words and ways of reaching its engine.
 pub struct PagesCli<'a> {
     /// The name a failed write to stdout is reported under, also named in `usage:` lines.
@@ -41,7 +43,7 @@ pub struct PagesCli<'a> {
     pub call: fn(&str, Value) -> Result<Value, Failure>,
     pub call_bounded: fn(&str, Value, Duration) -> Result<Value, Failure>,
     /// A sharing trust command read into the engine method and its params.
-    pub share_trust: fn(&str, &[String]) -> Option<(&'static str, Value)>,
+    pub share_trust: ShareTrust,
 }
 
 /// Whether this router takes the command.

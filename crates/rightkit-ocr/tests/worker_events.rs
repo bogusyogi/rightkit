@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex};
 #[cfg(unix)]
 use std::time::{Duration, Instant};
 
+use rightkit_ocr::worker::MAX_INPUT_BYTES;
 #[cfg(unix)]
-use rightkit_ocr::worker::WORKER_DEADLINE;
-use rightkit_ocr::worker::{self, MAX_INPUT_BYTES};
+use rightkit_ocr::worker::{self, WORKER_DEADLINE};
 #[cfg(unix)]
 use rightkit_ocr::OcrBackend;
 use rightkit_ocr::{

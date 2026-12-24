@@ -369,17 +369,6 @@ fn open_with_shell(target: &str) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::display_name;
-
-    #[test]
-    fn titles_start_upper() {
-        assert_eq!(display_name("chrome"), "Chrome");
-        assert_eq!(display_name(""), "");
-    }
-}
-
 /// What a program path is called: an executable's product name, else its file name made readable.
 pub fn program_name(path: &str) -> String {
     let stem = Path::new(path).file_stem().and_then(|s| s.to_str());
@@ -406,4 +395,15 @@ pub fn today(months: &[&str; 12]) -> String {
     let now = unsafe { GetLocalTime() };
     let month = months[(usize::from(now.wMonth).clamp(1, 12)) - 1];
     format!("{month} {}, {}", now.wDay, now.wYear)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_name;
+
+    #[test]
+    fn titles_start_upper() {
+        assert_eq!(display_name("chrome"), "Chrome");
+        assert_eq!(display_name(""), "");
+    }
 }

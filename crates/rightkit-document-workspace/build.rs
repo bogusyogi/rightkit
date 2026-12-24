@@ -11,8 +11,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/command_list.rs");
     if std::env::var_os("CARGO_FEATURE_TAURI_HOST").is_some() {
         println!(
-            "cargo:commands={}:{}",
-            command_list::GROUP,
+            "cargo:commands=rk-documents:{}",
             command_list::COMMANDS.join(",")
         );
     }

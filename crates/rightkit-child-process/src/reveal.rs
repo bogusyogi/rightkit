@@ -420,6 +420,26 @@ pub fn open_installer(path: &Path, scope: &PathScope) -> io::Result<()> {
     run_checked(path, scope, RevealAction::Open, true)
 }
 
+/// Shows `path`, scoped to itself: a folder the host wants opened is opened, anything else is
+/// revealed in its parent folder. `open_directory` says whether `path` is such a folder.
+pub fn show(path: &Path, open_directory: bool) -> io::Result<()> {
+    let scope = PathScope::new([path])?;
+    if open_directory {
+        return open_folder(path, &scope);
+    }
+    reveal(path, &scope)
+}
+
+/// [`show`] for a path the person picked: Windows opens a folder, every other system and every file
+/// reveals it in its parent folder.
+pub fn show_item(path: &Path) -> io::Result<()> {
+    show(path, item_opens(path))
+}
+
+fn item_opens(path: &Path) -> bool {
+    cfg!(windows) && path.is_dir()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -701,24 +721,4 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         let _ = fs::remove_dir_all(&root);
     }
-}
-
-/// Shows `path`, scoped to itself: a folder the host wants opened is opened, anything else is
-/// revealed in its parent folder. `open_directory` says whether `path` is such a folder.
-pub fn show(path: &Path, open_directory: bool) -> io::Result<()> {
-    let scope = PathScope::new([path])?;
-    if open_directory {
-        return open_folder(path, &scope);
-    }
-    reveal(path, &scope)
-}
-
-/// [`show`] for a path the person picked: Windows opens a folder, every other system and every file
-/// reveals it in its parent folder.
-pub fn show_item(path: &Path) -> io::Result<()> {
-    show(path, item_opens(path))
-}
-
-fn item_opens(path: &Path) -> bool {
-    cfg!(windows) && path.is_dir()
 }

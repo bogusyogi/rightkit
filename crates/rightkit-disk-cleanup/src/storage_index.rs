@@ -1106,20 +1106,20 @@ impl<H: Host> StorageIndex<H> {
         search: &Search,
         live: impl FnOnce(&Search) -> Option<(Vec<Row>, &'static str)>,
     ) -> Result<SearchResult, String> {
-        if search.changed.is_none() {
-            if let Some((hits, source)) = live(search) {
-                let rows = hits
-                    .into_iter()
-                    .filter(|row| search.min_bytes.is_none_or(|min| row.bytes > min))
-                    .take(search.limit)
-                    .collect();
-                return Ok(SearchResult {
-                    rows,
-                    undated: 0,
-                    has_dates: false,
-                    source,
-                });
-            }
+        if search.changed.is_none()
+            && let Some((hits, source)) = live(search)
+        {
+            let rows = hits
+                .into_iter()
+                .filter(|row| search.min_bytes.is_none_or(|min| row.bytes > min))
+                .take(search.limit)
+                .collect();
+            return Ok(SearchResult {
+                rows,
+                undated: 0,
+                has_dates: false,
+                source,
+            });
         }
         self.search(search)
     }

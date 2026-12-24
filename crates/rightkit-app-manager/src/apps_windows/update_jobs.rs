@@ -110,13 +110,12 @@ impl UpdateHost {
     ) {
         let host = *self;
         run_exclusive(busy, move || {
-            if !force {
-                if let Some(saved) = (host.load)() {
-                    if winget::is_fresh(&saved, now_secs()) {
-                        emit(UpdateEvent::Done(host.report(Some(&saved))));
-                        return;
-                    }
-                }
+            if !force
+                && let Some(saved) = (host.load)()
+                && winget::is_fresh(&saved, now_secs())
+            {
+                emit(UpdateEvent::Done(host.report(Some(&saved))));
+                return;
             }
             let installed = (host.installed)();
             let found = winget::check(&installed, &|row: &AppUpdate| {
@@ -176,10 +175,10 @@ impl UpdateHost {
         let host = *self;
         let saved = (host.load)();
         let target = winget::upgrade_target(saved.as_ref(), &path);
-        if target.is_err() {
-            if let Some(record) = rollback::undo_target(&(host.installers)(), &path)? {
-                return Ok(host.undo(path, record, emit));
-            }
+        if target.is_err()
+            && let Some(record) = rollback::undo_target(&(host.installers)(), &path)?
+        {
+            return Ok(host.undo(path, record, emit));
         }
         let (id, source, before, latest) = target?;
         let job = move |path: &str, state: &'static str, message: String| {
