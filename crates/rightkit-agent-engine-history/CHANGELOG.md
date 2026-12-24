@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.7
 
 - Add `HistoryStore::change_is_recorded`, so a change is not given a second restore point. Additive. Not compiled.
 

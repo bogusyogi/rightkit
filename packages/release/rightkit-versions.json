@@ -792,7 +792,7 @@
     "rightkit-agent-engine-attention": "0.2.7",
     "rightkit-agent-engine-cli": "0.1.1",
     "rightkit-agent-engine-core": "0.3.0",
-    "rightkit-agent-engine-history": "0.1.6",
+    "rightkit-agent-engine-history": "0.1.7",
     "rightkit-agent-engine-mobile-runtime": "0.2.0",
     "rightkit-agent-engine-protocol": "0.5.0",
     "rightkit-agent-engine-runtime-middleware": "0.1.5",
