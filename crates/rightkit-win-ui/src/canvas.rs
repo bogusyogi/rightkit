@@ -662,12 +662,37 @@ impl Canvas {
 
     /// Composites a text mask with its top-left corner at `(x, y)`.
     pub fn draw_mask(&mut self, mask: &Mask, x: i32, y: i32, color: Rgb, alpha: f32) {
+        self.draw_mask_columns(mask, mask.width, (x, y), color, alpha);
+    }
+
+    /// Composites a text mask from `x`, centred on `mid_y`, cut off after `room` pixels.
+    pub fn draw_mask_in_room(
+        &mut self,
+        mask: &Mask,
+        (x, mid_y): (f32, f32),
+        room: f32,
+        color: Rgb,
+        alpha: f32,
+    ) {
+        let columns = mask.width.min(room.max(0.0) as usize);
+        let y = (mid_y - mask.height as f32 / 2.0).round() as i32;
+        self.draw_mask_columns(mask, columns, (x.round() as i32, y), color, alpha);
+    }
+
+    fn draw_mask_columns(
+        &mut self,
+        mask: &Mask,
+        columns: usize,
+        (x, y): (i32, i32),
+        color: Rgb,
+        alpha: f32,
+    ) {
         for row in 0..mask.height {
             let py = y + row as i32;
             if py < 0 {
                 continue;
             }
-            for column in 0..mask.width {
+            for column in 0..columns {
                 let px = x + column as i32;
                 if px < 0 {
                     continue;
@@ -683,5 +708,23 @@ impl Canvas {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mask_wider_than_its_room_is_cut_and_stays_centred() {
+        let mask = Mask {
+            width: 3,
+            height: 2,
+            coverage: vec![255; 6],
+        };
+        let mut canvas = Canvas::new(4, 4);
+        canvas.draw_mask_in_room(&mask, (0.0, 2.0), 2.0, 0xFF_FFFF, 1.0);
+        let lit: Vec<usize> = (0..16).filter(|&i| canvas.pixels[i] != 0).collect();
+        assert_eq!(lit, [4, 5, 8, 9]);
     }
 }
