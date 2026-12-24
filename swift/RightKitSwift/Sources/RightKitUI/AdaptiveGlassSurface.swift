@@ -19,7 +19,7 @@ public enum RightKitNativeGlass {
 
     /// `wanted`, or `fallback` when it needs native glass and there is none.
     public static func resolved<Style>(_ wanted: Style, needsGlass: Bool, fallback: Style,
-                                       available: Bool = isAvailable) -> Style {
+                                       available: Bool = RightKitNativeGlass.isAvailable) -> Style {
         needsGlass && !available ? fallback : wanted
     }
 }
