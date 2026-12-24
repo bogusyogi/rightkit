@@ -1,0 +1,30 @@
+[package]
+name = "rightkit-spend-cost"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Cost model over rightkit-spend: versioned price rows and their qualification, per-route safety factors and ceilings, allowance currency, variance flags and the guarded reserve, commit and release flow."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["spend", "budget", "cost", "pricing"]
+categories = ["database"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_spend_cost"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-spend = { version = "0.2.5", path = "../rightkit-spend" }
+thiserror = "2"
+
+[dev-dependencies]
+# The library leaves the SQLite backend to the application. The test build links one itself.
+rightkit-db = { version = "0.5.3", path = "../rightkit-db", features = ["bundled"] }
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "cost rules over a SQLite ledger, called per command; no network, no background work, spawns no continuous work, no pattern in the runtime-budgets.mjs set matches non-test src"
+
+# One Cargo workspace and lock per crate (rightkit#1285).

@@ -988,6 +988,22 @@ impl Ledger {
         route_totals_by_state_rows(conn, scope, period)
     }
 
+    /// The id of the oldest overrun of one allowance that no acknowledgement covers, on the
+    /// caller's connection (see [`Ledger::allowance_on`]); `None` when every overrun is
+    /// acknowledged. The same reservation [`SpendError::OverrunUnacknowledged`] names, for a
+    /// caller that reports the block before its own checks run.
+    pub fn oldest_unacknowledged_overrun_on(
+        &self,
+        conn: &Connection,
+        scope: &str,
+        period: &str,
+    ) -> Result<Option<String>> {
+        if unacknowledged_overruns(conn, scope, period)? == 0 {
+            return Ok(None);
+        }
+        oldest_unacknowledged_overrun(conn, scope, period).map(Some)
+    }
+
     /// Hold `estimate_micro` against the allowance before a paid call, with no account and no
     /// currency. Idempotent on `request_id`: the same request id with the same scope, period,
     /// route, price version and estimate returns the stored reservation (`replayed`) and
