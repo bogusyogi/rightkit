@@ -2,8 +2,6 @@
 //! reverse-DNS prefix: show or select a section, restart the child, a changed state and, on
 //! Windows, quit.
 
-#![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
-
 use tauri::{AppHandle, Wry};
 
 use crate::carry_on::CarryOn;
