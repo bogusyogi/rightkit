@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add `dictation`: the driver of a dictation journey (paste target under a focus watch, delivery and quiet waits, abort, dictation into the desktop, push-to-talk press events, deletion of only the history rows a journey made). Add `desktopinput.TopWindows`, `WindowAt`, `HoldPointer` (Windows) and `DesktopHold.Watch`, `appdriver.WaitUserIdle`, `NativeClick` and `FrameProbe`, and `capturejourney.Region` (stills and frame sequences of a screen rectangle). Ported from HeardRight (#2960). Not compiled.
 - Fix `owner` on Windows: an app launched with `DieWithRunner` kept running after the runner crashed. It and everything it starts are now in a job that ends with the runner or when the app is stopped; an app in that job cannot start a program with `CREATE_BREAKAWAY_FROM_JOB`. macOS still ignores `DieWithRunner`: the app keeps running. `proc` adds `StartKilledWithParent`. Not compiled.
 - Add to `rightctl`: `Config.Never`, what no order or command of a journey may name, refused before it is sent.
 - Add `programs`: tests of a crate's own built program, run by that crate's gate workspace.
