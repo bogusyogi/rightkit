@@ -11,6 +11,7 @@ use super::{
 use crate::caller_path::{is_network_or_device, REFUSED};
 use crate::host::ffmpeg::FfmpegBinary;
 use rightkit_child_process::{OwnedCommand, RunOptions};
+use rightkit_ffmpeg::h264_rule as h264;
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -797,9 +798,18 @@ impl LocalBlender {
                 });
             }
         }
-        if kind == Kind::Video {
-            let _ = self.ffmpeg_handle()?;
-        }
+        // The worker never launches ffmpeg: it asks the host (`encode-request.json`) and the monitor runs the
+        // owner handle. A missing encoder is refused here, before the render, not after its last frame.
+        let encoder = if kind == Kind::Video {
+            let ffmpeg = self.ffmpeg_handle()?;
+            let listing = h264::probe_listing(&ffmpeg).map_err(unavailable)?;
+            let pick = h264::decide(&listing, None, false);
+            let transparent = req.params.get("transparent").and_then(Value::as_bool);
+            codec_args(transparent.unwrap_or(false), pick).map_err(unavailable)?;
+            Some((ordinary_path(ffmpeg.ffmpeg_path()), pick))
+        } else {
+            None
+        };
         self.test_key("")?;
         let job = self.job_json(req, job_id, recipe, kind, &worker, &dir)?;
         let job_bytes = serde_json::to_vec_pretty(&job).map_err(|e| unavailable(e.to_string()))?;
@@ -856,12 +866,6 @@ impl LocalBlender {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // The worker never launches ffmpeg: it asks the host (`encode-request.json`) and the monitor runs the owner handle.
-        let encoder = if kind == Kind::Video {
-            Some(ordinary_path(self.ffmpeg_handle()?.ffmpeg_path()))
-        } else {
-            None
-        };
         if let Some(assets) = &self.config.assets {
             command.command_mut().env(ASSETS_ENV, ordinary_path(assets));
         }
@@ -1239,7 +1243,7 @@ fn monitor_blender(
     stderr_log: PathBuf,
     stderr_capture: rightkit_logs::StderrCapture,
     job_dir: PathBuf,
-    encoder: Option<PathBuf>,
+    encoder: Option<(PathBuf, h264::Pick)>,
     budget: Duration,
 ) {
     let started = Instant::now();
@@ -1289,8 +1293,8 @@ fn monitor_blender(
         if let Some(event) = &last_event {
             *shared_event.lock().unwrap_or_else(|e| e.into_inner()) = Some(event.clone());
         }
-        if let Some(ffmpeg) = &encoder {
-            encode_tick(&mut encode, &job_dir, ffmpeg, &job_id);
+        if let Some((ffmpeg, pick)) = &encoder {
+            encode_tick(&mut encode, &job_dir, ffmpeg, *pick, &job_id);
         }
         if cancelled(&job_id) {
             let _ = child.terminate_tree_bounded(Duration::from_secs(10));
@@ -1374,6 +1378,42 @@ fn monitor_blender(
         .remove(&provider_id);
 }
 
+/// Codec arguments of the encode: ProRes 4444 keeps transparency; anything else is H.264 with the
+/// encoder the shared rule picked. The hardware encoders default to a very low bitrate, so one is set.
+fn codec_args(transparent: bool, pick: h264::Pick) -> Result<Vec<&'static str>, String> {
+    if transparent {
+        return Ok(vec![
+            "-c:v",
+            "prores_ks",
+            "-profile:v",
+            "4",
+            "-pix_fmt",
+            "yuva444p10le",
+        ]);
+    }
+    let h264::Pick::H264(name) = pick else {
+        return Err(format!(
+            "{}: no usable H.264 encoder ({}) in the resolved ffmpeg",
+            h264::CODE,
+            h264::platform_encoder()
+        ));
+    };
+    let mut args = vec![
+        "-c:v",
+        name,
+        "-b:v",
+        "8M",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+    ];
+    if name == "h264_videotoolbox" {
+        args.extend(["-allow_sw", "1"]);
+    }
+    Ok(args)
+}
+
 /// One owner-spawned ffmpeg run answering the worker's `encode-request.json`. It never blocks the monitor: the
 /// monitor calls [`encode_tick`] once per poll, so cancel, lease renewal and Blender's own exit keep being observed
 /// while the encode runs.
@@ -1386,7 +1426,7 @@ struct EncodeRun {
 impl EncodeRun {
     /// `None`: the worker has asked for nothing (or the question was answered). `Some(Err)`: the request is invalid or
     /// ffmpeg did not start. `Some(Ok)`: running.
-    fn start(job_dir: &Path, ffmpeg: &Path) -> Option<Result<EncodeRun, String>> {
+    fn start(job_dir: &Path, ffmpeg: &Path, pick: h264::Pick) -> Option<Result<EncodeRun, String>> {
         let request = read_json(&job_dir.join("encode-request.json")).ok()?;
         if job_dir.join("encode-result.json").exists() {
             return None;
@@ -1419,25 +1459,7 @@ impl EncodeRun {
             args.push(
                 ordinary_path(&job_dir.join("frames").join("frame_%06d.png")).into_os_string(),
             );
-            let codec: &[&str] = if transparent {
-                &[
-                    "-c:v",
-                    "prores_ks",
-                    "-profile:v",
-                    "4",
-                    "-pix_fmt",
-                    "yuva444p10le",
-                ]
-            } else {
-                &[
-                    "-c:v",
-                    "libx264",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-movflags",
-                    "+faststart",
-                ]
-            };
+            let codec = codec_args(transparent, pick)?;
             args.extend(codec.iter().map(std::ffi::OsString::from));
             args.extend(["-frames:v".into(), frames.to_string().into()]);
             args.push(
@@ -1514,7 +1536,13 @@ fn write_encode_result(job_dir: &Path, answer: Result<(), String>) {
 }
 
 /// Advances the encode by one non-blocking step (start it when the worker asked, else check the running one).
-fn encode_tick(run: &mut Option<EncodeRun>, job_dir: &Path, ffmpeg: &Path, job_id: &str) {
+fn encode_tick(
+    run: &mut Option<EncodeRun>,
+    job_dir: &Path,
+    ffmpeg: &Path,
+    pick: h264::Pick,
+    job_id: &str,
+) {
     if let Some(active) = run.as_mut() {
         if let Some(done) = active.step(job_id) {
             *run = None;
@@ -1522,7 +1550,7 @@ fn encode_tick(run: &mut Option<EncodeRun>, job_dir: &Path, ffmpeg: &Path, job_i
         }
         return;
     }
-    match EncodeRun::start(job_dir, ffmpeg) {
+    match EncodeRun::start(job_dir, ffmpeg, pick) {
         None => {}
         Some(Ok(started)) => *run = Some(started),
         Some(Err(message)) => write_encode_result(job_dir, Err(message)),
@@ -2106,6 +2134,17 @@ fn review_required(message: impl Into<String>) -> ProviderError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_opaque_video_is_encoded_with_the_platform_h264_encoder() {
+        let platform = h264::platform_encoder();
+        let args = codec_args(false, h264::Pick::H264(platform)).unwrap();
+        assert_eq!(args[..2], ["-c:v", platform]);
+        assert!(!args.contains(&"libx264"));
+        let err = codec_args(false, h264::Pick::Unavailable).unwrap_err();
+        assert!(err.starts_with(h264::CODE), "{err}");
+        assert!(codec_args(true, h264::Pick::Unavailable).is_ok());
+    }
 
     fn text(args: &[std::ffi::OsString]) -> Vec<String> {
         args.iter()

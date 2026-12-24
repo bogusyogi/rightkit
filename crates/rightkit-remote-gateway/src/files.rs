@@ -488,6 +488,15 @@ pub fn read_more(
         out.push_str(&text);
         last_returned = number_now;
     }
+    // The scan stops at `LINES_SCAN_MAX`: that end is not the file's end.
+    if ended && meta.len() > LINES_SCAN_MAX {
+        return Err(Refusal::new(
+            "too_large",
+            format!(
+                "lines are read from the first {LINES_SCAN_MAX} bytes of a file and these go past them; ask for earlier lines, or read by offset"
+            ),
+        ));
+    }
     if last_returned == 0 && ended && first > number_now {
         return Err(bad(&format!(
             "the file has {number_now} lines; startLine is after the last one"

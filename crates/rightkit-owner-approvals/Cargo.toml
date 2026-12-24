@@ -25,6 +25,8 @@ rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials" }
 rightkit-logs = { version = "0.4.0", default-features = false, path = "../rightkit-logs" }
 rightkit-app-host = { version = "0.1.0", path = "../rightkit-app-host" }
+rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-device-link-types = { version = "0.1.0", path = "../rightkit-device-link-types" }
 rightkit-approvals = { version = "0.2.3", default-features = false, path = "../rightkit-approvals" }
 
