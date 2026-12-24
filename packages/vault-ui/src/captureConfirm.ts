@@ -12,7 +12,7 @@ export function createCaptureConfirm(engine: CaptureWriter, onSaved: () => void)
   return {
     getState: store.get,
     subscribe: store.subscribe,
-    /** Writes the capture. `busy` stays on after a save, as the host takes the banner away. */
+    /** Writes the capture. `onSaved` must take the capture away at once; the same controller serves the next one. */
     confirm: async (capture: CapturedLogin, items: readonly ItemSummary[], collections: readonly Collection[]): Promise<void> => {
       store.set({ busy: true, error: undefined });
       try {
@@ -22,6 +22,7 @@ export function createCaptureConfirm(engine: CaptureWriter, onSaved: () => void)
           return;
         }
         onSaved();
+        store.set({ busy: false, error: undefined });
       } catch (e) {
         store.set({ busy: false, error: { reason: "other", message: errorText(e) } });
       }

@@ -36,3 +36,35 @@ pub fn choose(devices: &[(String, String)], to: &str, none_nearby: &str) -> Resu
         }
     }
 }
+
+/// Why [`active_device`] named none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoDevice {
+    Unknown,
+    Ambiguous,
+}
+
+/// The id of the one `active` row of a device list that `target` names, by device id or by name in
+/// any case.
+pub fn active_device(devices: &serde_json::Value, target: &str) -> Result<String, NoDevice> {
+    let wanted = target.to_lowercase();
+    let found: Vec<String> = devices
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|row| row["state"] == "active")
+        .filter(|row| {
+            row["deviceId"].as_str() == Some(target)
+                || row["name"]
+                    .as_str()
+                    .is_some_and(|n| n.to_lowercase() == wanted)
+        })
+        .filter_map(|row| row["deviceId"].as_str().map(str::to_owned))
+        .collect();
+    match found.as_slice() {
+        [one] => Ok(one.clone()),
+        [] => Err(NoDevice::Unknown),
+        _ => Err(NoDevice::Ambiguous),
+    }
+}

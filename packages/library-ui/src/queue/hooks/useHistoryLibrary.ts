@@ -274,8 +274,9 @@ export function useHistoryLibrary({ invoke, pickFolder, pageSize, labels }: Hist
       id: "library.delete-selected",
       chord: ["delete", "backspace"],
       label: labelsRef.current.deleteSelected,
-      run: () => {
-        void bulkDelete();
+      // A held key neither asks nor confirms: each step is a press of its own.
+      run: (event) => {
+        if (!event.repeat) void bulkDelete();
       },
     });
     return registry.attach(window);

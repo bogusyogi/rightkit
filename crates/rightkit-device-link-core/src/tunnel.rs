@@ -2,6 +2,8 @@
 //! reaches, and the one local client allowed to use this side. Who may open a tunnel is the
 //! host's check, made before either.
 
+use rightkit_app_cli::engine::{Failure, REFUSED_EXIT, UNKNOWN_EXIT};
+use serde_json::{Value, json};
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
@@ -133,6 +135,54 @@ pub fn relay(
         eprintln!("could not close the tunnel: {error}");
     }
     Ok(())
+}
+
+/// Why `connect` did not carry a session.
+#[derive(Debug)]
+pub enum ConnectFailed {
+    /// Only port 22 is carried.
+    PortRefused,
+    /// The engine did not open a door.
+    Engine(Failure),
+    /// The engine's answer had no usable port and token.
+    BadAnswer,
+    /// The local door did not open.
+    NoDoor,
+}
+
+impl ConnectFailed {
+    /// The error code and exit code; `None` for an engine failure, which carries its own.
+    pub fn code_and_exit(&self) -> Option<(&'static str, u8)> {
+        match self {
+            Self::PortRefused => Some(("port_refused", REFUSED_EXIT)),
+            Self::Engine(_) => None,
+            Self::BadAnswer => Some(("bad_answer", UNKNOWN_EXIT)),
+            Self::NoDoor => Some(("tunnel_unreachable", UNKNOWN_EXIT)),
+        }
+    }
+}
+
+/// The ssh proxy command: asks `call` for a local door to port 22 of `device`, then carries
+/// `input` and `output` through it.
+pub fn connect(
+    device: &str,
+    port: &str,
+    call: impl FnOnce(Value) -> Result<Value, Failure>,
+    local_wait: Duration,
+    input: impl Read + Send + 'static,
+    output: impl Write,
+) -> Result<(), ConnectFailed> {
+    if port.parse::<u16>().ok() != Some(22) {
+        return Err(ConnectFailed::PortRefused);
+    }
+    let answer = call(json!({"device": device, "port": 22})).map_err(ConnectFailed::Engine)?;
+    let (Some(port), Some(token)) = (
+        answer["port"].as_u64().and_then(|p| u16::try_from(p).ok()),
+        answer["token"].as_str(),
+    ) else {
+        return Err(ConnectFailed::BadAnswer);
+    };
+    relay(port, token, local_wait, input, output).map_err(|_| ConnectFailed::NoDoor)
 }
 
 #[cfg(test)]

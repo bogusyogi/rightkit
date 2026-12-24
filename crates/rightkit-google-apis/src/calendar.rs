@@ -1,8 +1,10 @@
 mod invite;
 mod invite_ics;
 mod mutations;
+mod patch;
 pub use invite::*;
 pub use mutations::*;
+pub use patch::{EventPatch, SeriesMove};
 // Google Calendar v3 REST client. Builds on the shared `google` client for
 // auth, retry, and backoff.
 //
@@ -73,7 +75,7 @@ pub struct CalEvent {
     pub recurring_event_id: String,
 }
 
-/// Input for create_event / update_event (Deserialize ← frontend).
+/// Input for create_event; an edit sends an [`EventPatch`] (Deserialize ← frontend).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EventInput {
@@ -358,7 +360,7 @@ fn parse_event(e: RawEvent, calendar_id: &str) -> CalEvent {
 }
 
 // ---------------------------------------------------------------------------
-// Helper: build the JSON body for create / update
+// Helper: build the JSON body for create
 // ---------------------------------------------------------------------------
 
 fn event_body(ev: &EventInput, include_meet: bool) -> Value {
@@ -392,10 +394,7 @@ fn event_body(ev: &EventInput, include_meet: bool) -> Value {
 
     // reminders
     if let Some(mins) = ev.reminder_minutes {
-        body["reminders"] = json!({
-            "useDefault": false,
-            "overrides": [{ "method": "popup", "minutes": mins }]
-        });
+        body["reminders"] = reminders(mins);
     }
 
     // recurrence
@@ -405,16 +404,26 @@ fn event_body(ev: &EventInput, include_meet: bool) -> Value {
 
     // Meet
     if include_meet {
-        let request_id = random_hex_id();
-        body["conferenceData"] = json!({
-            "createRequest": {
-                "requestId": request_id,
-                "conferenceSolutionKey": { "type": "hangoutsMeet" }
-            }
-        });
+        body["conferenceData"] = new_meet();
     }
 
     body
+}
+
+fn reminders(minutes: i64) -> Value {
+    json!({
+        "useDefault": false,
+        "overrides": [{ "method": "popup", "minutes": minutes }]
+    })
+}
+
+fn new_meet() -> Value {
+    json!({
+        "createRequest": {
+            "requestId": random_hex_id(),
+            "conferenceSolutionKey": { "type": "hangoutsMeet" }
+        }
+    })
 }
 
 /// Generate a random 16-char hex string for the Meet conferenceData requestId.

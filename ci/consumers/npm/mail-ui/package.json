@@ -21,8 +21,8 @@
     "@rightkit/platform-ui": "0.4.7",
     "@rightkit/react-shell": "0.9.4",
     "@rightkit/release": "0.6.52",
-    "@rightkit/settings-ui": "0.8.3",
+    "@rightkit/settings-ui": "0.9.0",
     "@rightkit/theme": "0.3.6",
-    "@rightkit/workspace-ui": "0.4.1"
+    "@rightkit/workspace-ui": "0.5.0"
   }
 }

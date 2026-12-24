@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::engine::Failure;
+use crate::engine::{Failure, REFUSED_EXIT, step_failure};
 use crate::out;
 
 /// How long one wait call asks the engine to hold.
@@ -55,6 +55,63 @@ pub fn await_answer(
     }
 }
 
+/// What one command the owner approves is called and says.
+pub struct OwnerCommand<'a> {
+    /// The engine method, named in failure receipts.
+    pub method: &'a str,
+    /// The command as a failure line names it.
+    pub label: &'a str,
+    /// The program name its output is written under.
+    pub program: &'a str,
+    pub give_up: Duration,
+    /// Why the id is missing when the engine did not return one.
+    pub missing_id: &'a str,
+    /// Printed before ` (<id>).` while waiting.
+    pub waiting: &'a str,
+    /// Why nothing came back after `give_up`.
+    pub gave_up: &'a str,
+    pub notes: CommandNotes<'a>,
+}
+
+/// Files `params` with `call`, waits for the owner's answer and prints the finished command.
+/// The error is the exit code of what was already printed.
+pub fn owner_command(
+    spec: &OwnerCommand<'_>,
+    params: Value,
+    machine: bool,
+    call: impl Fn(Value) -> Result<Value, Failure>,
+) -> Result<(), u8> {
+    let step =
+        |step: &'static str| move |failure: Failure| report_step(spec, machine, step, failure);
+    let submitted = call(params).map_err(step("submit"))?;
+    let id = id_of(&submitted, spec.missing_id).map_err(step("submit"))?;
+    if !machine {
+        eprintln!("{} ({id}).", spec.waiting);
+    }
+    let answer = await_answer(
+        &id,
+        spec.give_up,
+        Failure::Unknown(spec.gave_up.to_string()),
+        |answer| answer.get("state").and_then(Value::as_str) != Some("waiting"),
+        call,
+    )
+    .map_err(step("wait"))?;
+    if print_command(spec.program, &id, &answer, machine, spec.notes) {
+        Ok(())
+    } else {
+        Err(1)
+    }
+}
+
+/// Prints why one step of an owner-approved command failed; the command's exit code.
+pub fn report_step(spec: &OwnerCommand<'_>, machine: bool, step: &str, failure: Failure) -> u8 {
+    step_failure(spec.method, spec.label, step, failure, REFUSED_EXIT).report(
+        spec.program,
+        machine,
+        false,
+    )
+}
+
 /// Where an owner's answer stands after polling.
 #[derive(Debug)]
 pub enum Polled {
@@ -92,6 +149,75 @@ pub fn poll_pending<E>(
             rest();
         }
     }
+}
+
+/// The methods, wait and waiting notice of an approval the owner gives elsewhere.
+pub struct Approval<'a> {
+    /// Files the request; its answer has `request` and `summary`.
+    pub file: &'a str,
+    /// Asked with `{"id": request}` until its `state` is not `pending`.
+    pub outcome: &'a str,
+    /// The filed params with `request` added.
+    pub commit: &'a str,
+    pub wait: Duration,
+    /// Between two outcome calls.
+    pub pause: Duration,
+    /// The line shown while waiting, from the request id and the filed answer.
+    pub notice: &'a dyn Fn(&str, &Value) -> String,
+}
+
+/// How an approval request ended without a yes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotApproved {
+    Denied,
+    /// Expired or withdrawn.
+    Lapsed,
+    /// No answer within the wait.
+    TimedOut,
+}
+
+#[derive(Debug)]
+pub enum ApprovalError<E> {
+    Call(E),
+    /// The filed answer named no request.
+    NoRequest,
+    NotApproved(NotApproved),
+}
+
+/// Files `params`, waits for the owner and commits only after `approved`. `already` returns the
+/// result when the filed answer says nothing is left to approve.
+pub fn approval<E>(
+    spec: &Approval<'_>,
+    mut params: Value,
+    already: impl FnOnce(&Value) -> Option<Value>,
+    mut call: impl FnMut(&str, Value) -> Result<Value, E>,
+) -> Result<Value, ApprovalError<E>> {
+    let filed = call(spec.file, params.clone()).map_err(ApprovalError::Call)?;
+    if let Some(done) = already(&filed) {
+        return Ok(done);
+    }
+    let request = filed["request"]
+        .as_str()
+        .ok_or(ApprovalError::NoRequest)?
+        .to_string();
+    eprintln!("{}", (spec.notice)(&request, &filed));
+    let polled = poll_pending(spec.wait, spec.pause, false, || {
+        call(spec.outcome, json!({ "id": request }))
+    })
+    .map_err(ApprovalError::Call)?;
+    let refusal = match polled {
+        Polled::Settled(state, _) => match state.as_deref() {
+            Some("approved") => None,
+            Some("denied") => Some(NotApproved::Denied),
+            _ => Some(NotApproved::Lapsed),
+        },
+        Polled::TimedOut => Some(NotApproved::TimedOut),
+    };
+    if let Some(refusal) = refusal {
+        return Err(ApprovalError::NotApproved(refusal));
+    }
+    params["request"] = json!(request);
+    call(spec.commit, params).map_err(ApprovalError::Call)
 }
 
 /// The notes printed beside a finished command.
@@ -297,6 +423,33 @@ mod tests {
             );
             assert!(ended.is_err());
             assert_eq!(seen.borrow().len(), calls);
+        }
+    }
+
+    #[test]
+    fn only_an_approved_request_is_committed() {
+        let notice = |_: &str, _: &Value| String::new();
+        let spec = Approval {
+            file: "file",
+            outcome: "outcome",
+            commit: "commit",
+            wait: Duration::ZERO,
+            pause: Duration::ZERO,
+            notice: &notice,
+        };
+        for (state, committed) in [("approved", true), ("denied", false), ("expired", false)] {
+            let mut methods = Vec::new();
+            let ended = approval(
+                &spec,
+                json!({ "id": "b" }),
+                |_| None,
+                |method, _| {
+                    methods.push(method.to_string());
+                    Ok::<_, ()>(json!({ "request": "r", "state": state }))
+                },
+            );
+            assert_eq!(ended.is_ok(), committed);
+            assert_eq!(methods.contains(&"commit".to_string()), committed);
         }
     }
 

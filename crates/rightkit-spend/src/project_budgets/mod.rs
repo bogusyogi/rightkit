@@ -13,10 +13,11 @@ use serde_json::{json, Value};
 
 use crate::{Allowance as SpendAllowance, Ledger, ReserveOptions, SpendError};
 
+mod approval;
 mod cli;
 mod mandates;
 
-pub use cli::{run, Cli};
+pub use cli::{engine_code, run, Cli};
 pub use mandates::{Mandates, Payable, MANDATE_SIGNATURE_KIND};
 
 pub const DEFAULT_TTL_SECONDS: i64 = 3600;
