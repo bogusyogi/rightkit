@@ -15,7 +15,7 @@ use rightkit_context_protocol::{
     RESIDENT_MAX_FRAME_BYTES, RESIDENT_SERVICE,
 };
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub mod error;
@@ -49,15 +49,28 @@ impl ResidentClient {
         // program behind the endpoint must be this executable: the OS names it before a byte is
         // written. A resident of another install is refused and the caller runs in process.
         let exe = std::env::current_exe().map_err(|error| not_running(error.to_string()))?;
+        Self::connect_to(suite, exe, budget, DEFAULT_REQUEST_DEADLINE)
+    }
+
+    /// Connect within `budget` to the resident of `suite` that `executable` serves, for a program
+    /// that is not the resident's own. Each request is bounded by `deadline`.
+    pub fn connect_to(
+        suite: rightkit_daemon::Suite,
+        executable: PathBuf,
+        budget: Duration,
+        deadline: Duration,
+    ) -> Result<Self, ClientError> {
         let config = rightkit_daemon::ClientConfig::new(RESIDENT_SERVICE, RESIDENT_APP)
             .suite(suite)
             .deadline(Some(budget));
         let client = rightkit_daemon::Client::connect_expecting(
             &config,
-            &rightkit_daemon::HostExpectation::executable(exe),
+            &rightkit_daemon::HostExpectation::executable(executable),
         )
-        .map_err(|error| not_running(error.into_service_error().message))?;
-        client.set_deadline(Some(DEFAULT_REQUEST_DEADLINE));
+        .map_err(|error| ClientError::NotRunning {
+            reason: error.into_service_error().message,
+        })?;
+        client.set_deadline(Some(deadline));
         Ok(Self { client })
     }
 

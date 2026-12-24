@@ -1358,6 +1358,76 @@ fn dirs_identical(a: &Path, b: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// Remove what a killed writer left in `dir`: regular files named as an atomic write names its
+/// temp ([`atomic_temp_stem`]). `owned` (paths or names of files this crate writes there) limits
+/// them to those files' temps, for a folder others also write in; `None` takes every one, for the
+/// store's own staging. `deep` includes subfolders. Call only under the model lock, which every
+/// writer of these files holds. Links are not followed; `.part` checkpoints are not temps.
+pub(crate) fn remove_orphan_temps(dir: &Path, owned: Option<&[String]>, deep: bool) -> Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(Error::io(dir.display(), e)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| Error::io(dir.display(), e))?;
+        let path = entry.path();
+        let kind = entry
+            .file_type()
+            .map_err(|e| Error::io(path.display(), e))?;
+        if kind.is_dir() && deep {
+            remove_orphan_temps(&path, owned, deep)?;
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(stem) = name.to_str().and_then(atomic_temp_stem) else {
+            continue;
+        };
+        let is_owned = owned.is_none_or(|names| {
+            names
+                .iter()
+                .any(|n| temp_prefix(n.rsplit('/').next().unwrap_or(n)) == stem)
+        });
+        if kind.is_file() && is_owned {
+            fs::remove_file(&path).map_err(|e| Error::io(path.display(), e))?;
+        }
+    }
+    Ok(())
+}
+
+/// `<name>` of a complete `.<name>.rktmp-<pid>-<n>-<nanos hex>-<attempt>`, the temp name of
+/// `rightkit_fs::atomic` writes, else `None`.
+fn atomic_temp_stem(name: &str) -> Option<&str> {
+    let (stem, tail) = name
+        .strip_prefix('.')?
+        .rsplit_once(rightkit_fs::atomic::TEMP_MARKER)?;
+    let mut parts = tail.split('-');
+    let (pid, n, nanos, attempt) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    let decimal = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let hex = !nanos.is_empty()
+        && nanos.len() <= 8
+        && nanos
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    (parts.next().is_none()
+        && !stem.is_empty()
+        && decimal(pid)
+        && decimal(n)
+        && hex
+        && decimal(attempt))
+    .then_some(stem)
+}
+
+/// The part of a file name rightkit-fs puts in its temp name: at most 64 bytes, cut on a
+/// character boundary.
+fn temp_prefix(name: &str) -> &str {
+    let mut end = name.len().min(64);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
+}
+
 pub(crate) fn remove_tree(path: &Path) -> Result<()> {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,

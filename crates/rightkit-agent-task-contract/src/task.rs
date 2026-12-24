@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::device::DeviceRef;
-use super::intent::Intent;
-use super::principal::Principal;
+use super::intent::{INTENT_SCHEMA_VERSION, Intent, IntentSource};
+use super::principal::{PRINCIPAL_SCHEMA_VERSION, Principal, PrincipalKind};
 
 /// Version of the [`TaskEnvelope`] record. Version 2 added `kind`; version 1 envelopes still parse
 /// (`kind` defaults to empty) but the engine's submit refuses any version other than this one.
@@ -63,6 +63,51 @@ pub struct TaskEnvelope {
     pub checkpoint_ref: Option<String>,
     /// References to outputs. Content travels separately, redacted.
     pub output_refs: Vec<String>,
+}
+
+/// What a new task of this computer says; [`NewTask::envelope`] fixes the rest.
+pub(crate) struct NewTask {
+    pub kind: String,
+    pub conversation_id: String,
+    pub utterance_id: String,
+    pub origin: Principal,
+    pub source: IntentSource,
+    pub target_device: DeviceRef,
+    pub idempotency_key: String,
+    pub policy_ref: String,
+}
+
+impl NewTask {
+    /// The envelope in state `accepted`, first generation, with an empty task id (the journal
+    /// assigns it).
+    pub(crate) fn envelope(self) -> TaskEnvelope {
+        TaskEnvelope {
+            schema_version: TASK_ENVELOPE_SCHEMA_VERSION,
+            task_id: String::new(),
+            kind: self.kind,
+            conversation_id: self.conversation_id,
+            utterance: UtteranceRef {
+                schema_version: UTTERANCE_REF_SCHEMA_VERSION,
+                utterance_id: self.utterance_id,
+                generation: 1,
+            },
+            origin: self.origin,
+            context_refs: Vec::new(),
+            authority: None,
+            intent: Intent {
+                schema_version: INTENT_SCHEMA_VERSION,
+                source: self.source,
+            },
+            target_device: self.target_device,
+            idempotency_key: self.idempotency_key,
+            deadline_ms: None,
+            policy_ref: self.policy_ref,
+            owner_epoch: 0,
+            status: TaskStatus::Accepted,
+            checkpoint_ref: None,
+            output_refs: Vec::new(),
+        }
+    }
 }
 
 /// The addressed utterance and its generation, used for dedupe and cancel.
@@ -451,41 +496,26 @@ impl DirectRequest<'_> {
         }
         let key = self.key()?;
         let device_id = self.device.device_id.clone();
-        Ok(TaskEnvelope {
-            schema_version: TASK_ENVELOPE_SCHEMA_VERSION,
-            task_id: String::new(),
+        Ok(NewTask {
             kind: self.kind.to_string(),
             conversation_id: key.clone(),
-            utterance: UtteranceRef {
-                schema_version: UTTERANCE_REF_SCHEMA_VERSION,
-                utterance_id: key.clone(),
-                generation: 1,
-            },
+            utterance_id: key.clone(),
             origin: Principal {
-                schema_version: crate::principal::PRINCIPAL_SCHEMA_VERSION,
-                kind: crate::principal::PrincipalKind::Owner,
+                schema_version: PRINCIPAL_SCHEMA_VERSION,
+                kind: PrincipalKind::Owner,
                 subject: self.owner_subject.to_string(),
                 connection: Some(device_id.clone()),
             },
-            context_refs: Vec::new(),
-            authority: None,
-            intent: Intent {
-                schema_version: crate::intent::INTENT_SCHEMA_VERSION,
-                source: crate::intent::IntentSource::Direct {
-                    chat: self.chat.to_string(),
-                    device: device_id,
-                    message_id: key.clone(),
-                    quote: prompt.to_string(),
-                },
+            source: IntentSource::Direct {
+                chat: self.chat.to_string(),
+                device: device_id,
+                message_id: key.clone(),
+                quote: prompt.to_string(),
             },
             target_device: self.device,
             idempotency_key: key,
-            deadline_ms: None,
             policy_ref: self.policy_ref.to_string(),
-            owner_epoch: 0,
-            status: TaskStatus::Accepted,
-            checkpoint_ref: None,
-            output_refs: Vec::new(),
-        })
+        }
+        .envelope())
     }
 }

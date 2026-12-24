@@ -12,6 +12,7 @@
 //! HeardRight/CutRight swap the dependency only. See `API.md`.
 
 mod capture;
+pub mod card_feed;
 mod cues;
 #[cfg(feature = "dictation")]
 pub mod dictation;
@@ -29,7 +30,9 @@ pub use capture::{
     ReleaseOutcome, CAPTURE_HEARTBEAT_MS, CAPTURE_LEASE_MS, CAPTURE_RESERVATION_MS,
 };
 pub use cues::{parse_srt_cues, Cue};
-pub use host::{answers_handshake, ensure_host, HostLaunch, Stance};
+pub use host::{
+    answers_handshake, ensure_host, ensure_installed_host, HostLaunch, InstalledHost, Stance,
+};
 pub use preflight::preflight_file;
 pub use route::{transcribe_via_running_host, LocalReason, RouteOutcome, ServiceRoute};
 pub use session_watch::{

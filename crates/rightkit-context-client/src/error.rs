@@ -42,6 +42,20 @@ impl ClientError {
         }
     }
 
+    /// The text of the resident or the transport alone, without this client's own prefix or the
+    /// daemon's error code.
+    pub fn message(&self) -> &str {
+        match self {
+            Self::NotRunning { reason } => reason,
+            Self::Transport { message } => message
+                .split_once(": ")
+                .map_or(message.as_str(), |(_code, text)| text),
+            Self::Timeout { message }
+            | Self::Refused { message, .. }
+            | Self::Protocol { message } => message,
+        }
+    }
+
     pub fn is_not_running(&self) -> bool {
         matches!(self, Self::NotRunning { .. })
     }

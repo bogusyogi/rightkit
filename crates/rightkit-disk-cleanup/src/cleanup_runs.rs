@@ -335,3 +335,128 @@ pub fn restore_from_bin(home: &std::path::Path, id: &str) -> Result<cs::RestoreR
     journal.close();
     Ok(result)
 }
+
+impl<T: Clone + Send + 'static> ScanFlight<Result<T, String>> {
+    /// [`ScanFlight::run`] with the scan on its own thread named `name`; `panicked` is the error
+    /// when that thread dies.
+    pub fn run_on_thread(
+        &self,
+        name: &str,
+        scan: fn() -> Result<T, String>,
+        panicked: &str,
+    ) -> Result<T, String> {
+        self.run(|| {
+            std::thread::Builder::new()
+                .name(name.into())
+                .spawn(scan)
+                .map_err(|e| e.to_string())?
+                .join()
+                .map_err(|_| panicked.to_string())?
+        })
+    }
+}
+
+/// One full scan: the rules, the host's own findings merged by `merge`, the identity stamps on
+/// Windows, then `save`. Timings and a failed save go to `log`.
+pub fn scan_and_save<E: std::fmt::Display>(
+    home: &std::path::Path,
+    merge: impl FnOnce(&mut cs::Report),
+    save: impl FnOnce(&cs::Report) -> Result<(), E>,
+    log: &dyn Fn(&str),
+) -> Result<cs::Report, String> {
+    let started = Instant::now();
+    let running = cs::running_process_names();
+    let mut report = cs::scan(home, &running)?;
+    merge(&mut report);
+    #[cfg(windows)]
+    stamp_identities(&mut report);
+    let scan_ms = started.elapsed().as_millis();
+    let saved = Instant::now();
+    if let Err(error) = save(&report) {
+        log(&format!("saving cleanup findings failed: {error}"));
+    }
+    log(&format!(
+        "cleanup scan done: scan {scan_ms} ms, {} findings, save {} ms",
+        report.findings.len(),
+        saved.elapsed().as_millis(),
+    ));
+    Ok(report)
+}
+
+#[cfg(windows)]
+fn trashed(_home: &std::path::Path, item: &cs::ActivityItem) -> cs::BinLookup {
+    bin_lookup(item)
+}
+
+#[cfg(not(windows))]
+fn trashed(home: &std::path::Path, item: &cs::ActivityItem) -> cs::BinLookup {
+    cs::trash_lookup(home, item)
+}
+
+/// Applies the requests: on Windows their identities are confirmed first, and what the host or
+/// that check refused is listed with the skipped items.
+pub fn apply(
+    home: &std::path::Path,
+    items: Vec<cs::Request>,
+    extra: &[cs::CleanupRule],
+    refused: Vec<cs::Skipped>,
+    plan: Option<&str>,
+    run: Option<&str>,
+    trasher: &mut dyn FnMut(&std::path::Path) -> Result<(), String>,
+) -> Result<cs::ApplyResult, String> {
+    #[cfg(windows)]
+    let mut refused = refused;
+    #[cfg(windows)]
+    let (items, confirmed) = confirm_identities(items);
+    #[cfg(windows)]
+    refused.extend(confirmed);
+    let mut result = cs::apply_run_with_rules(
+        home,
+        &items,
+        &mut cs::running_process_list,
+        extra,
+        plan,
+        run,
+        trasher,
+        &mut |item| trashed(home, item),
+    )?;
+    result.skipped.extend(refused);
+    Ok(result)
+}
+
+/// The counts a host logs for one apply or restore.
+pub fn run_fields(
+    requested: usize,
+    done: usize,
+    bytes: u64,
+    skipped: &[cs::Skipped],
+) -> serde_json::Value {
+    serde_json::json!({
+        "requested": requested,
+        "moved": done,
+        "bytes": bytes,
+        "skipped": skipped.len(),
+        "skipped_by_reason": skipped_by_reason(skipped),
+    })
+}
+
+#[derive(serde::Serialize)]
+pub struct CleanupHistory {
+    pub actions: Vec<cs::Activity>,
+    pub warnings: Vec<String>,
+}
+
+pub fn history(home: &std::path::Path) -> Result<CleanupHistory, String> {
+    let (actions, warnings) = cs::history_warned(home, &mut |item| trashed(home, item))?;
+    Ok(CleanupHistory { actions, warnings })
+}
+
+#[cfg(not(windows))]
+pub fn restore(home: &std::path::Path, id: &str) -> Result<cs::RestoreResult, String> {
+    cs::restore(home, id)
+}
+
+#[cfg(windows)]
+pub fn restore(home: &std::path::Path, id: &str) -> Result<cs::RestoreResult, String> {
+    restore_from_bin(home, id)
+}
