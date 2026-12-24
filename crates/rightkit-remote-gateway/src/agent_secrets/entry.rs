@@ -15,6 +15,8 @@ pub struct SecureEntry {
     /// What the system says the prompt is for.
     pub target: &'static str,
     pub put: fn(Value) -> Result<Value>,
+    /// Refuses when nothing could be stored, so no secret is ever asked for and then dropped.
+    pub ready: fn() -> Result<()>,
     pub pin_missing: &'static str,
     pub login_missing: &'static str,
     pub login_caption: &'static str,
@@ -58,7 +60,9 @@ fn expiry(text: &str) -> Option<(u64, u64)> {
 }
 
 impl SecureEntry {
+    /// Asked before every prompt: the host is ready to store, and the owner gave a PIN.
     fn need_pin(&self, pin: &str) -> Result<()> {
+        (self.ready)()?;
         if pin.is_empty() {
             return Err(self.pin_missing.to_string());
         }
@@ -141,6 +145,7 @@ mod tests {
         const ENTRY: SecureEntry = SecureEntry {
             target: "t",
             put: |_| Err("sent".to_string()),
+            ready: || Ok(()),
             pin_missing: "pin",
             login_missing: "login",
             login_caption: "",
@@ -170,6 +175,16 @@ mod tests {
         assert_eq!(refused(ENTRY.save_code("i", " ", "1")), "host");
         assert_eq!(refused(ENTRY.save_card(&card, "")), "pin");
         assert_eq!(refused(ENTRY.save_card(&card, "1")), "card");
+        let unready = SecureEntry {
+            ready: || Err("not ready".to_string()),
+            ..ENTRY
+        };
+        assert_eq!(
+            refused(unready.save_login("l", "h", "", false)),
+            "not ready"
+        );
+        assert_eq!(refused(unready.save_code("i", "h", "1")), "not ready");
+        assert_eq!(refused(unready.save_card(&card, "1")), "not ready");
     }
 
     #[test]
