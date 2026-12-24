@@ -225,6 +225,12 @@ fn ocr_failure(error: rightkit_ocr::OcrError) -> OcrFailure {
     }
 }
 
+/// Whether the launch needs the network: the two tools that are given a URL, and any session with
+/// a network profile.
+fn needs_network(tool: &str, network_profile: Option<&str>) -> bool {
+    matches!(tool, "media_fetch" | "web_extract") || network_profile.is_some()
+}
+
 #[async_trait::async_trait]
 impl Tool for rightkit_ffmpeg::agent_media::NativeMediaTool {
     fn name(&self) -> &str {
@@ -252,7 +258,7 @@ impl Tool for rightkit_ffmpeg::agent_media::NativeMediaTool {
         // media crate no longer owns an uninjectable raw spawn seam.
         rightkit_ffmpeg::agent_media::set_checked_ocr_provider(native_ocr);
         let adapter = GovernedMediaProcessLaunchAdapter {
-            network_required: ctx.execution_network_profile.is_some(),
+            network_required: needs_network(self.name(), ctx.execution_network_profile.as_deref()),
         };
         let result = self.execute_with_adapter(args, &media_ctx, &adapter).await;
         ToolResult {
@@ -282,6 +288,25 @@ impl Tool for rightkit_ffmpeg::agent_media::NativeMediaTool {
 mod tests {
     use super::*;
     use crate::ToolRegistry;
+
+    #[test]
+    fn only_the_url_tools_get_network_without_a_profile() {
+        use rightkit_ffmpeg::agent_media::{MediaToolKind, NativeMediaTool};
+        for (kind, expected) in [
+            (MediaToolKind::MediaFetch, true),
+            (MediaToolKind::WebExtract, true),
+            (MediaToolKind::Ocr, false),
+            (MediaToolKind::FfmpegExtract, false),
+        ] {
+            let tool = NativeMediaTool::new(kind);
+            assert_eq!(
+                needs_network(tool.name(), None),
+                expected,
+                "{}",
+                tool.name()
+            );
+        }
+    }
 
     #[test]
     fn a_missing_recogniser_is_not_reported_as_a_failed_read() {
