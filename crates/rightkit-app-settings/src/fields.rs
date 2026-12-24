@@ -158,6 +158,11 @@ pub struct Fields<'a> {
 }
 
 impl<'a> Fields<'a> {
+    /// A stored value as a setter's argument, within the document's bounds.
+    pub fn command_arg(&self, value: &Value) -> CommandArg {
+        self.bounds.command_arg(value)
+    }
+
     pub fn value(&self, name: &str) -> Option<&'a Value> {
         self.members.get(name).filter(|value| !value.is_null())
     }
@@ -414,22 +419,6 @@ pub fn set_parsed<T>(
     }
 }
 
-/// A list, cleaned as [`bounded_list`] does.
-pub fn set_list(
-    value: &CommandArg,
-    slot: &mut Vec<String>,
-    max_items: usize,
-    max_item_bytes: usize,
-) -> bool {
-    match value {
-        CommandArg::List(ids) => {
-            *slot = bounded_list(ids, max_items, max_item_bytes);
-            true
-        }
-        _ => false,
-    }
-}
-
 /// The members of `known` that the list names, in the order of `known`.
 pub fn set_known<'a>(
     value: &CommandArg,
@@ -445,11 +434,6 @@ pub fn set_known<'a>(
         .map(str::to_string)
         .collect();
     true
-}
-
-/// A finite number, rounded into `low..=high` and handed to `store`.
-pub fn set_number(value: &CommandArg, low: f64, high: f64, store: impl FnOnce(f64)) -> bool {
-    clamped_number(value, low, high).map(store).is_some()
 }
 
 /// Any finite number, handed to `store` as it is.

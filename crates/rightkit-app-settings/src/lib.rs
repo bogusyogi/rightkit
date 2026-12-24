@@ -20,6 +20,7 @@ mod secret;
 #[cfg(feature = "sql")]
 mod sql;
 mod store;
+pub mod table;
 
 #[cfg(feature = "sql")]
 pub use sql::{SqlError, SqlSettings};
