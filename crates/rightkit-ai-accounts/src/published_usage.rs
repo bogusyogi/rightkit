@@ -7,6 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use crate::names::{Names, label_in};
+use crate::usage_live::{Status, Usage};
+use rightkit_app_settings::{push_json_optional, push_json_string};
 
 /// Epoch seconds as RFC 3339; empty when out of range.
 pub fn rfc3339(epoch: u64) -> String {
@@ -38,6 +40,128 @@ pub fn limits(account: &Value) -> Vec<Value> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The email a provider's row is labelled with. A Claude reading taken for a Claude Desktop
+/// account is not labelled with the command line's email.
+pub fn account_email(
+    id: &str,
+    reading: &Usage,
+    claude: impl FnOnce() -> Option<String>,
+    codex: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    if id == "claude" {
+        if reading.account.is_some() {
+            None
+        } else {
+            claude()
+        }
+    } else {
+        codex()
+    }
+}
+
+/// The publisher's words for the states a row reports as its last error.
+#[derive(Clone, Copy, Debug)]
+pub struct ErrorWords<'a> {
+    pub rate_limited: &'a str,
+    pub unavailable: &'a str,
+    pub offline: &'a str,
+    pub sign_in: &'a str,
+}
+
+/// One provider's account row as the publisher writes it.
+pub struct ProviderRow<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    /// The user has the provider switched on.
+    pub connected: bool,
+    pub uses_keychain: bool,
+    pub reading: &'a Usage,
+    pub sign_in_explanation: &'a str,
+    /// Written only while there is no reading.
+    pub sign_in_title: &'a str,
+    pub email: Option<&'a str>,
+    /// Written only once there is a reading.
+    pub summary: &'a str,
+    pub errors: ErrorWords<'a>,
+}
+
+/// Appends the row's JSON object; `more` adds the publisher's own members before it closes.
+pub fn push_provider_row(out: &mut String, row: &ProviderRow<'_>, more: impl FnOnce(&mut String)) {
+    let reading = row.reading;
+    let has_reading = !reading.windows.is_empty() || reading.status == Status::Ok;
+    out.push_str("{\"id\":");
+    push_json_string(out, row.id);
+    out.push_str(",\"name\":");
+    push_json_string(out, row.name);
+    out.push_str(&format!(
+        ",\"connected\":{},\"usesKeychain\":{},\"refusedAccess\":{},\"needsRenewal\":{},\"signInExplanation\":",
+        row.connected,
+        row.uses_keychain,
+        reading.status == Status::AccessDenied,
+        reading.status == Status::Expired,
+    ));
+    push_json_string(out, row.sign_in_explanation);
+    if !has_reading {
+        out.push_str(",\"signInTitle\":");
+        push_json_string(out, row.sign_in_title);
+    }
+    if has_reading {
+        out.push_str(",\"summary\":");
+        push_json_string(out, row.summary);
+    }
+    out.push_str(",\"label\":");
+    push_json_optional(out, row.email);
+    out.push_str(",\"plan\":");
+    push_json_optional(out, reading.plan.as_deref());
+    out.push_str(",\"limits\":[");
+    for (n, window) in reading
+        .windows
+        .iter()
+        .filter(|window| !window.unknown)
+        .enumerate()
+    {
+        if n > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"label\":");
+        let label = match &window.group {
+            Some(group) => format!("{group} \u{b7} {}", window.label),
+            None => window.label.clone(),
+        };
+        push_json_string(out, &label);
+        out.push_str(&format!(
+            ",\"usedFraction\":{}",
+            if window.fraction.is_finite() {
+                window.fraction
+            } else {
+                0.0
+            }
+        ));
+        if let Some(seconds) = window.seconds() {
+            out.push_str(&format!(",\"seconds\":{seconds}"));
+        }
+        out.push('}');
+    }
+    out.push(']');
+    if has_reading && let Some(updated) = reading.updated {
+        out.push_str(",\"lastReadAt\":");
+        push_json_string(out, &rfc3339(updated));
+    }
+    let error = match reading.status {
+        Status::RateLimited => Some(row.errors.rate_limited),
+        Status::Unavailable => Some(row.errors.unavailable),
+        Status::Offline => Some(row.errors.offline),
+        Status::SignIn => Some(row.errors.sign_in),
+        _ => None,
+    };
+    if has_reading && let Some(error) = error {
+        out.push_str(",\"lastError\":");
+        push_json_string(out, error);
+    }
+    more(out);
+    out.push('}');
 }
 
 /// Where a published snapshot came from.

@@ -26,7 +26,7 @@ export function useContactsModel(o: ContactsModelOptions = {}) {
   const look = useWorkspaceLook();
   const palette = o.avatarPalette ?? look?.avatarPalette;
   const colorOf = (key: string) => (palette ? avatarColor(key, palette) : undefined);
-  const { searchRecipients, listAllContacts, createContact, updateContact, deleteContact, saveTextDownload } = useWorkspaceClient();
+  const { searchRecipients, listAllContacts, createContact, updateContact, mergeContacts, deleteContact, saveTextDownload } = useWorkspaceClient();
   const showDialog = useWorkspaceHost().dialog;
   const openComposeTo = useWorkspaceHost().composeTo;
   const activeAccount = useWorkspaceState((s) => s.activeAccount);
@@ -153,9 +153,11 @@ export function useContactsModel(o: ContactsModelOptions = {}) {
   function saveEditor() {
     if (!activeAccount || !editor) return;
     const name = editor.name.trim();
-    const emails = editor.emails.map((e) => e.trim()).filter(Boolean);
-    const phones = editor.phones.map((p) => p.trim()).filter(Boolean);
-    if (!name && emails.length === 0) {
+    // An emptied line stays in an update: its place tells which label belongs to which value.
+    const lines = (values: string[]) => values.map((v) => v.trim()).filter((v) => v || editor.resource_name);
+    const emails = lines(editor.emails);
+    const phones = lines(editor.phones);
+    if (!name && !emails.some(Boolean)) {
       setErr(labels.contactNeedsNameOrEmail);
       return;
     }
@@ -257,20 +259,22 @@ export function useContactsModel(o: ContactsModelOptions = {}) {
     if (!activeAccount || contactsBusy) return;
     if ((await showDialog({ kind: "confirm", message: labels.contactConfirmMerge(group.dups.length, group.primary.display_name || group.primary.emails[0] || labels.contactNoName) })) !== "ok")
       return;
-    const all = [group.primary, ...group.dups];
-    const emails = Array.from(new Set(all.flatMap((c) => c.emails.map((e) => e.trim())).filter(Boolean)));
-    const phones = Array.from(new Set(all.flatMap((c) => c.phones.map((p) => p.trim())).filter(Boolean)));
-    const name = all.map((c) => c.display_name).find((n) => n.trim()) || emails[0] || "";
     const done = startBusy();
-    updateContact(activeAccount, group.primary.resource_name, group.primary.etag, name, emails, phones)
-      .then(async () => {
-        for (const d of group.dups) await deleteContact(activeAccount!, d.resource_name);
+    mergeContacts(
+      activeAccount,
+      group.primary.resource_name,
+      group.dups.map((d) => d.resource_name)
+    )
+      .then(() => {
         showUndo(labels.contactMerged);
         setContactDupes((prev) => (prev ? prev.filter((g) => g !== group) : prev));
-        reloadAfterChange();
       })
       .catch((e) => setErr(String(e)))
-      .finally(done);
+      .finally(() => {
+        // Also after a failure: some of the duplicates may be gone.
+        reloadAfterChange();
+        done();
+      });
   }
 
   const patch = (p: Partial<Editor>) => setEditor((e) => (e ? { ...e, ...p } : e));

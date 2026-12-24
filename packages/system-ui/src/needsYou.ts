@@ -214,6 +214,8 @@ export function useNeedsYou(client: NeedsClient) {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<NeedsFailure | null>(null);
   const [notice, setNotice] = useState<NeedsOutcome["outcome"] | null>(null);
+  // Kept apart from `error`: the timed read must not erase why a resume failed.
+  const [resumeError, setResumeError] = useState<NeedsFailure | null>(null);
   const latest = useRef(0);
 
   const load = useCallback(() => {
@@ -221,7 +223,9 @@ export function useNeedsYou(client: NeedsClient) {
     client
       .agentState()
       .then((answer) => {
-        if (ticket === latest.current) setStopped(answer.stopped === true);
+        if (ticket !== latest.current) return;
+        setStopped(answer.stopped === true);
+        if (answer.stopped !== true) setResumeError(null);
       })
       .catch(() => {
         if (ticket === latest.current) setStopped(null);
@@ -257,10 +261,11 @@ export function useNeedsYou(client: NeedsClient) {
   }, [load]);
 
   const resume = () => {
+    setResumeError(null);
     client
       .agentResume()
       .then(load)
-      .catch((e: unknown) => setError(failure(e)));
+      .catch((e: unknown) => setResumeError(failure(e)));
   };
 
   /** A card answered: show its outcome, if any, and read the list again. */
@@ -269,7 +274,7 @@ export function useNeedsYou(client: NeedsClient) {
     load();
   };
 
-  return { requests, approvals, stopped, loaded, error, notice, resume, finished };
+  return { requests, approvals, stopped, loaded, error: resumeError ?? error, notice, resume, finished };
 }
 
 /** One request card: its view once opened, the answer it sends, and the withdraw. */

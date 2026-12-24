@@ -2,6 +2,12 @@
 
 ## 0.3.0 (unpublished; 0.2.7 was never published)
 - `useHistoryStats`, `useHistoryChanges`, `createHistoryExport`, and `showsOriginal` / `shownText` from `useDeliveryHistory`. Moved from an app; additive. Written, not compiled.
+- A save that works clears the error of the one that failed before it. Not compiled.
+- A row is listed once when new rows arrive between two pages of the list. Not compiled.
+- `useHistoryLibrary`: the total goes down when records are deleted. Not compiled.
+- A transcript that cannot be saved as a file now shows the error; it used to say nothing. New option `saveFailedMessage`. Not compiled.
+- A refresh of the list reads as many rows as were loaded, not only the first page, so selected rows stay and Export writes all of them. Not compiled.
+- "Load more" no longer stays on "Loading" after the list refreshed while it was reading. Not compiled.
 - **Breaking**, fix: a shorter "Keep" asks first, with the number of rows it deletes. `LibraryRetention.set` takes `mayDelete` and resolves a `LibraryRetentionChange`.
 - Fix: when deleting the old rows fails, "Keep" shows the period the host has stored.
 - `useHistoryLibrary`: holding Delete or Backspace no longer confirms its own question and deletes the selected records. Each step needs a press of its own.

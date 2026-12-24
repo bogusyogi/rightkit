@@ -118,6 +118,24 @@ pub fn post_message(window: isize, message: u32) {
     drop(try_post_message(window, message));
 }
 
+/// [`post_message`] that reports a post Windows refused to the error sink, with `context`.
+pub fn post_message_or_report(window: isize, message: u32, context: &str) {
+    if window != 0 {
+        // SAFETY: PostMessageW tolerates a stale handle (it just fails).
+        let posted = unsafe {
+            PostMessageW(
+                Some(HWND(window as *mut std::ffi::c_void)),
+                message,
+                WPARAM(0),
+                LPARAM(0),
+            )
+        };
+        if let Err(error) = posted {
+            diag::win32_error("PostMessageW", &error, context);
+        }
+    }
+}
+
 pub fn double_click_ms() -> u64 {
     // SAFETY: a plain query with no arguments.
     u64::from(unsafe { GetDoubleClickTime() })

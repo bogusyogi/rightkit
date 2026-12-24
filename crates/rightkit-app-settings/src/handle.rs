@@ -21,6 +21,7 @@
 
 use crate::{Change, Error, Store, StoreOptions, Subscription};
 use serde::{de::DeserializeOwned, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -309,6 +310,78 @@ impl<T: Serialize + DeserializeOwned + Default + Clone> StoreHandle<T> {
             Err(error) => Err(format!("settings not saved: {}", describe(&error))),
         }
     }
+
+    /// As [`StoreHandle::transact_at`], answering with the edited settings and their revision.
+    pub fn edit_at(
+        &self,
+        expected: Option<u64>,
+        edit: impl FnOnce(&mut T) -> Result<(), String>,
+    ) -> Result<(T, u64), String> {
+        self.transact_at(expected, |value| {
+            edit(value)?;
+            Ok(value.clone())
+        })
+    }
+
+    /// Put the exact earlier values of the top-level keys in `before` back; every other key keeps
+    /// its value.
+    pub fn restore_keys(&self, before: &BTreeMap<String, serde_json::Value>) -> Result<(), String> {
+        self.transact(|settings| {
+            *settings = with_keys(settings, before)?;
+            Ok(())
+        })
+    }
+}
+
+fn with_keys<T: Serialize + DeserializeOwned>(
+    settings: &T,
+    before: &BTreeMap<String, serde_json::Value>,
+) -> Result<T, String> {
+    let mut value =
+        serde_json::to_value(settings).map_err(|error| format!("restore settings: {error}"))?;
+    if let Some(object) = value.as_object_mut() {
+        object.extend(before.iter().map(|(key, old)| (key.clone(), old.clone())));
+    }
+    serde_json::from_value(value).map_err(|error| format!("restore settings: {error}"))
+}
+
+/// The last settings the owner published in this process, for readers on any thread. `None` until
+/// the first publish; a reader keeps the value it got while later ones replace it.
+pub struct PublishedCopy<T>(std::sync::RwLock<Option<Arc<T>>>);
+
+impl<T: Clone> PublishedCopy<T> {
+    pub const fn new() -> Self {
+        Self(std::sync::RwLock::new(None))
+    }
+
+    pub fn set(&self, value: T) {
+        *self
+            .0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(value));
+    }
+
+    pub fn get(&self) -> Option<Arc<T>> {
+        self.0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Changes the published value alone, starting from `empty` when nothing was published.
+    pub fn change(&self, empty: impl FnOnce() -> T, edit: impl FnOnce(&mut T)) {
+        let mut slot = self
+            .0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        edit(Arc::make_mut(slot.get_or_insert_with(|| Arc::new(empty()))));
+    }
+}
+
+impl<T: Clone> Default for PublishedCopy<T> {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[cfg(test)]
@@ -329,6 +402,15 @@ mod tests {
             parse_revision("9007199254740993"),
             Ok(9_007_199_254_740_993)
         );
+    }
+
+    #[test]
+    fn restored_keys_leave_the_other_keys_alone() {
+        let now = BTreeMap::from([("a".to_string(), Some(2)), ("b".to_string(), Some(3))]);
+        let before = BTreeMap::from([("a".to_string(), serde_json::Value::Null)]);
+        let restored = with_keys(&now, &before).unwrap();
+        assert_eq!(restored["a"], None);
+        assert_eq!(restored["b"], Some(3));
     }
 
     #[test]

@@ -271,6 +271,9 @@ export function useDeliveryHistory<R extends DeliveryRecordLike, T, V>(
   const [retention, setRetention] = useState<T | null>(null);
   const [recovery, setRecovery] = useState<V | null>(null);
   const request = useRef(0);
+  // How many rows of the current query are on screen: a reload reads that many again, so picked rows
+  // further down stay in the list.
+  const shown = useRef({ queryFor: null as unknown, count: 0 });
 
   useEffect(() => {
     const timer = window.setTimeout(() => setTerm(search.trim()), 250);
@@ -296,9 +299,20 @@ export function useDeliveryHistory<R extends DeliveryRecordLike, T, V>(
   const load = useCallback(() => {
     const mine = ++request.current;
     setStatus((s) => (s === "ready" ? s : "loading"));
-    latest.current.client.query(queryFor(0)).then(
+    const wanted = shown.current.queryFor === queryFor ? shown.current.count : 0;
+    const readShown = async () => {
+      let page = await latest.current.client.query(queryFor(0));
+      const items = [...page.items];
+      while (items.length < wanted && page.has_more && page.items.length > 0 && mine === request.current) {
+        page = await latest.current.client.query(queryFor(items.length));
+        items.push(...page.items);
+      }
+      return { ...page, items };
+    };
+    readShown().then(
       (page) => {
         if (mine !== request.current) return;
+        shown.current = { queryFor, count: page.items.length };
         setItems(page.items);
         setTotal(page.total);
         setHasMore(page.has_more);
@@ -352,6 +366,7 @@ export function useDeliveryHistory<R extends DeliveryRecordLike, T, V>(
     latest.current.client.query(queryFor(items.length)).then(
       (page) => {
         if (mine !== request.current) return;
+        shown.current = { queryFor, count: items.length + page.items.length };
         setItems((current) => {
           const seen = new Set(current.map((row) => row.delivery_id));
           return [...current, ...page.items.filter((row) => !seen.has(row.delivery_id))];

@@ -5,7 +5,7 @@
 //! feature `json` on top of it; a consumer that only compares two files does not.
 
 use crate::error::{FsError, Result};
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::path::Path;
 
 /// The filesystem's own identity for an open file. Serialized (with feature `json`) as the same
@@ -23,9 +23,10 @@ pub struct FileKey {
 const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 
 /// Opens `path` read-only for its identity. On Windows the handle may be a directory's (the
-/// backup-semantics flag); on unix an ordinary read-only open already works for a directory.
+/// backup-semantics flag).
+#[cfg(not(unix))]
 fn open_for_identity(path: &Path) -> std::io::Result<File> {
-    let mut open = OpenOptions::new();
+    let mut open = std::fs::OpenOptions::new();
     open.read(true);
     #[cfg(windows)]
     {
@@ -38,20 +39,36 @@ fn open_for_identity(path: &Path) -> std::io::Result<File> {
 impl FileKey {
     /// The identity of the file or directory at `path`, following a symlink at `path` to its target
     /// as `File::open` does. A directory works on every platform.
+    ///
+    /// On unix the file is never opened: closing any descriptor of a file releases every POSIX lock
+    /// this process holds on it, those of a live SQLite connection included.
     pub fn of_path(path: &Path) -> Result<Self> {
-        let file = open_for_identity(path).map_err(|e| FsError::io(path, e))?;
-        Self::of_file(&file, path)
+        #[cfg(unix)]
+        {
+            let meta = std::fs::metadata(path).map_err(|e| FsError::io(path, e))?;
+            Ok(Self::of_unix_meta(&meta))
+        }
+        #[cfg(not(unix))]
+        {
+            let file = open_for_identity(path).map_err(|e| FsError::io(path, e))?;
+            Self::of_file(&file, path)
+        }
+    }
+
+    #[cfg(unix)]
+    fn of_unix_meta(meta: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            volume: meta.dev(),
+            index: meta.ino(),
+        }
     }
 
     pub fn of_file(file: &File, shown: &Path) -> Result<Self> {
         #[cfg(unix)]
         {
-            use std::os::unix::fs::MetadataExt;
             let meta = file.metadata().map_err(|e| FsError::io(shown, e))?;
-            Ok(Self {
-                volume: meta.dev(),
-                index: meta.ino(),
-            })
+            Ok(Self::of_unix_meta(&meta))
         }
         #[cfg(windows)]
         {
@@ -70,11 +87,7 @@ impl FileKey {
         #[cfg(unix)]
         {
             let _ = path;
-            use std::os::unix::fs::MetadataExt;
-            Some(Self {
-                volume: meta.dev(),
-                index: meta.ino(),
-            })
+            Some(Self::of_unix_meta(meta))
         }
         #[cfg(not(unix))]
         {

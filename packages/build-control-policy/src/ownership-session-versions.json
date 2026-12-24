@@ -817,7 +817,7 @@
     "rightkit-agent-transcript": "0.1.5",
     "rightkit-agents": "0.4.0",
     "rightkit-ai-accounts": "0.1.7",
-    "rightkit-ai-keys": "0.1.1",
+    "rightkit-ai-keys": "0.1.2",
     "rightkit-android": "0.3.9",
     "rightkit-app-cli": "0.1.0",
     "rightkit-app-host": "0.1.3",
@@ -878,6 +878,7 @@
     "rightkit-device": "0.5.4",
     "rightkit-device-link": "0.1.0",
     "rightkit-device-link-core": "0.2.0",
+    "rightkit-device-link-host": "0.1.0",
     "rightkit-device-link-types": "0.1.5",
     "rightkit-dictation-app-runtime": "0.4.0",
     "rightkit-dictation-command-host": "0.4.0",
@@ -1011,7 +1012,7 @@
     "rightkit-system-monitor": "0.3.6",
     "rightkit-tauri-shell": "0.8.23",
     "rightkit-terminal-ui": "0.3.0",
-    "rightkit-text-polish": "0.1.4",
+    "rightkit-text-polish": "0.1.5",
     "rightkit-theme": "0.1.2",
     "rightkit-time": "0.1.6",
     "rightkit-timeline": "0.1.2",
@@ -1581,7 +1582,8 @@
       "0.1.6"
     ],
     "rightkit-ai-keys": [
-      "0.1.0"
+      "0.1.0",
+      "0.1.1"
     ],
     "rightkit-android": [
       "0.2.0",
@@ -2843,7 +2845,8 @@
     "rightkit-text-polish": [
       "0.1.1",
       "0.1.2",
-      "0.1.3"
+      "0.1.3",
+      "0.1.4"
     ],
     "rightkit-theme": [
       "0.1.0",

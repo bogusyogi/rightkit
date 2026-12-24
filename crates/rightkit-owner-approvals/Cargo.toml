@@ -37,4 +37,5 @@ rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+rightkit-credentials = { version = "0.5.9", features = ["protected-key"], path = "../rightkit-credentials" }
 windows = { version = "=0.62.2", features = ["Foundation", "Security_Credentials", "Security_Credentials_UI", "Security_Cryptography", "Security_Cryptography_Core", "Storage_Streams", "Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography"] }

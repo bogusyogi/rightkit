@@ -10880,6 +10880,7 @@ version = "0.1.7"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-app-host",
+ "rightkit-app-settings",
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-env",
@@ -10899,7 +10900,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ai-keys"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rightkit-credentials",
  "rightkit-http",
@@ -10989,8 +10990,11 @@ dependencies = [
  "rightkit-file-watch",
  "rightkit-fs",
  "rightkit-http",
+ "rightkit-launcher",
  "rightkit-system-monitor",
+ "rightkit-time",
  "rightkit-wait",
+ "rightkit-win-ui",
  "serde",
  "serde_json",
  "sysinfo",
@@ -11851,6 +11855,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-device-link-host"
+version = "0.1.0"
+dependencies = [
+ "rightkit-agent-task-contract",
+ "rightkit-agent-task-journal",
+ "rightkit-chat-bridge",
+ "rightkit-crypto",
+ "rightkit-daemon",
+ "rightkit-engine-host",
+ "rightkit-env",
+ "rightkit-fs",
+ "rightkit-google-identity",
+ "rightkit-job-queue",
+ "rightkit-mesh",
+ "rightkit-owner-approvals",
+ "rightkit-remote-gateway",
+ "rightkit-send",
+ "rightkit-sidecar",
+ "rightkit-wait",
+ "rightkit-web-session",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "rightkit-device-link-types"
 version = "0.1.5"
 dependencies = [
@@ -12082,6 +12111,7 @@ dependencies = [
  "rightkit-tauri-shell",
  "rightkit-text-polish",
  "rightkit-transcript-library",
+ "rightkit-wait",
  "serde",
  "serde_json",
  "tauri",
@@ -14227,7 +14257,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-text-polish"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "regex",
  "rightkit-fs",
