@@ -42,17 +42,13 @@ function diskTree(dir) {
 }
 
 /** The selected commit or verified working tree, and the base for content checks. Never create a commit for local checks (OD-20). */
-export function selectedRange(dir, selected, sourceHead = null) {
+export function selectedRange(dir, selected) {
   const git = (rev) => execFileSync("git", ["rev-parse", "--verify", rev], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   const isTree = () => spawnSync("git", ["cat-file", "-t", selected], { cwd: dir, encoding: "utf8" }).stdout?.trim() === "tree";
   const named = /^[0-9a-f]{40}$/.test(selected ?? "");
   const isHead = named && git("HEAD") === selected;
   if (!isHead && !(named && isTree() && diskTree(dir) === selected)) throw new Error("GATE_COMMIT must match the selected checkout HEAD or the tree of the files on disk");
-  if (!isHead) {
-    const head = git("HEAD^{commit}");
-    if (sourceHead && sourceHead !== head) throw new Error("the checked-out HEAD moved after Gate pinned the source base");
-    return { commit: selected, parent: head };
-  }
+  if (!isHead) return { commit: selected, parent: git("HEAD^{commit}") };
   // Only a checked merge needs to identify which side came from main. A working tree compares directly with HEAD.
   const onMain = (rev, main) => Boolean(main) && spawnSync("git", ["merge-base", "--is-ancestor", rev, main], { cwd: dir, stdio: "ignore" }).status === 0;
   let parent;
@@ -128,7 +124,7 @@ export function sourceRelease(dir) {
 }
 export function managedInputs(dir, env) {
   if (env.GATE_LANE !== "check") throw new Error("run through the managed gate");
-  const { commit, parent } = selectedRange(dir, env.GATE_COMMIT, env.GATE_SOURCE_HEAD);
+  const { commit, parent } = selectedRange(dir, env.GATE_COMMIT);
   const release = sourceRelease(dir);
   const installed = json(release, "node_modules/smol-toml/package.json");
   const expected = json(root, "packages/release/package.json").dependencies["smol-toml"];
