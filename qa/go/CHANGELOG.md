@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add what HeardRight's journeys held: in `rightctl` `Config.EventLog` and `CloseMargin`, `NeedTime`, `FreshEvidence`, `Session.Evidence`, `EventLog`, `DesktopWindows`, `Refusal` and the killed-half test (`RunKilled`); in `appdriver` the page reads and pointer orders (`All`, `First`, `Count`, `TextOf`, `BodyText`, `RawBodyText`, `RequireOne`, `Click`, `ClickByText`, `SetViewport`, `WaitAny`, `Settle`, `Wheel`, `Park`, `HoverFirst`); in `journeys` `Gate`, `Block`, `RunSuite` and `Manifest.FolderFaults`; `proof.Note`; `daemon.Command`. Not compiled.
 - Fix `owner` on Windows: an app launched with `DieWithRunner` kept running after the runner crashed. It and everything it starts are now in a job that ends with the runner or when the app is stopped; an app in that job cannot start a program with `CREATE_BREAKAWAY_FROM_JOB`. macOS still ignores `DieWithRunner`: the app keeps running. `proc` adds `StartKilledWithParent`. Not compiled.
 - Add to `rightctl`: `Config.Never`, what no order or command of a journey may name, refused before it is sent.
 - Add `programs`: tests of a crate's own built program, run by that crate's gate workspace.
