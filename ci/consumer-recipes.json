@@ -844,7 +844,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-approvals/README.md": "15deb712f0d8e43aa43fa2f5ccb7bfd398a64b362ce89e35506e66fdf58330b1",
         "ci/consumers/npm/agent-ui-approvals/consumer.mjs": "b25074ae6c49fc357d7b73808c5e25077871825fabd2f5b56c16f49896b3b3a5",
-        "ci/consumers/npm/agent-ui-approvals/entries.mjs": "4e08d77a852f5065bdd7199f9009951c6b5c14eeedbe98342bd35e75e830a419",
+        "ci/consumers/npm/agent-ui-approvals/entries.mjs": "32d121a3d1da17005c12cb552c2e8fa6980cbc9477d4d38d3db5a2f6f2d923fa",
         "ci/consumers/npm/agent-ui-approvals/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-approvals/package.json": "23c438a3e5aa44b5de88a81daf6170d217a399201d397dd8f0977eb4e2131dcb",
         "ci/consumers/npm/agent-ui-approvals/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",

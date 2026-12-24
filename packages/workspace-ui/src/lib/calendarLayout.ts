@@ -147,6 +147,18 @@ export function slotAt(dayMs: number, offsetY: number, hourHeight: number): numb
 /** The addresses in the guest field, however they were separated. */
 export const splitGuests = (text: string) => text.split(/[,;\s]+/).filter(Boolean);
 
+/** The title an event shows: its summary, or the untitled label when it has none. */
+export function eventTitle(ev: CalEvent, labels: CalendarLabels): string {
+  return ev.summary || labels.calendarUntitled;
+}
+
+/** The time a chip shows: null for an all-day event; otherwise its start, plus the online marker when `withMarker`
+ *  is set and the event has a Meet link. */
+export function chipTime(ev: CalEvent, labels: CalendarLabels, withMarker = false): string | null {
+  if (ev.all_day) return null;
+  return hhmm(ev.start) + (withMarker && ev.meet_link ? ` · ${labels.calendarOnlineMarker}` : "");
+}
+
 /** The line that says when an event is. */
 export function eventWhen(ev: CalEvent, labels: CalendarLabels): string {
   const when = ev.all_day
@@ -182,11 +194,16 @@ export function eventFormModel(form: EventForm, setForm: (form: EventForm | null
       return {
         code,
         label: labels.calendarByday[code],
+        /** The one letter the day's button shows. */
+        initial: labels.calendarByday[code].charAt(0),
         on,
         toggle: () => update({ recurByday: on ? form.recurByday.filter((d) => d !== code) : [...form.recurByday, code] }),
       };
     }),
     showEnds: !!form.recurrence,
+    /** The date field that shows under "Ends" for an end on a date, and the count field for an end after N. */
+    showUntil: form.recurEnd === "until",
+    showCount: form.recurEnd === "count",
     endOptions: [
       { value: "never" as const, label: labels.calendarEndsNever },
       { value: "until" as const, label: labels.calendarEndsOnDate },
