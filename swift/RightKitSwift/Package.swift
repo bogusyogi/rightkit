@@ -274,6 +274,7 @@ let package = Package(
         .target(name: "RightKitManagedConfig"),
         // Platform hosts for engine tools; today the on-demand resource pack manager (iOS).
         .target(name: "RightKitToolHosts"),
+        .testTarget(name: "RightKitToolHostsTests", dependencies: ["RightKitToolHosts"]),
         // Cloudflare and Fly.io account connectors.
         .target(name: "RightKitCloudProviders", dependencies: ["RightKitCredentials", "RightKitOAuth"]),
         // GitHub account, device-code sign-in and pull request client.

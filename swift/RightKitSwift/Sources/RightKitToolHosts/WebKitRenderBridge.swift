@@ -1,6 +1,14 @@
 // Headless page render in a non-persistent WKWebView that refuses private and non-loopback-start hosts.
-#if os(iOS)
 import Foundation
+
+/// A cancelled load is one the page replaced, for instance by a script redirect. It does not end
+/// a render: the next load, or the timeout, does.
+func loadWasReplaced(_ error: Error) -> Bool {
+    let failure = error as NSError
+    return failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled
+}
+
+#if os(iOS)
 import WebKit
 
 @MainActor
@@ -137,11 +145,8 @@ public final class WebKitRenderBridge: NSObject, WKNavigationDelegate {
         fail(error)
     }
 
-    /// A cancelled load is one the page replaced, for instance by a script redirect: the next
-    /// load, or the timeout, ends the render.
     private func fail(_ error: Error) {
-        let failure = error as NSError
-        if failure.domain == NSURLErrorDomain, failure.code == NSURLErrorCancelled { return }
+        if loadWasReplaced(error) { return }
         finish(["error": error.localizedDescription])
     }
 
