@@ -93,13 +93,13 @@ fn run_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, ()> {
 }
 
 /// Native port of `treeishSemanticGraph`. Materialises `treeish`'s full tree
-/// into a detached worktree, builds an in-memory graph body over it with the
+/// into a temporary folder, builds an in-memory graph body over it with the
 /// crate's own graph builder (the same function `engine::build_and_publish`
 /// calls for the live repository, never publishing this one to the store),
 /// and projects it through the same `semantic_graph_from_generation` used
 /// for the `snapshot`/`generation` reference kinds.
 fn treeish_semantic_graph(repo_root: &Path, treeish: &str) -> Result<Value, BlueprintError> {
-    crate::delta_store::with_treeish_worktree(repo_root, treeish, |worktree| {
+    crate::delta_store::with_treeish_files(repo_root, treeish, |worktree| {
         let historical_store = crate::graph_dir::graph_db_path(worktree);
         let authorization = crate::engine::verified_construction_reason(&historical_store)
             .map_err(|error| error.to_string())?;

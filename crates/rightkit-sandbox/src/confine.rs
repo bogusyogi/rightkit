@@ -9,7 +9,7 @@ use crate::{SandboxError, SandboxPolicy};
 use std::io;
 use std::process::Command;
 
-fn to_io(error: SandboxError) -> io::Error {
+pub(crate) fn to_io(error: SandboxError) -> io::Error {
     match error {
         SandboxError::Io(e) => e,
         SandboxError::InvalidPolicy(message) => {

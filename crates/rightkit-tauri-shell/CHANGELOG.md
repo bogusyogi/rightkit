@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Security (feature `workspace-tools`): listing branches and checking for changes could start a program the project's git config names. Reads now start none, and `switch_git_branch` runs in the sandbox: repository hooks no longer run, a filter has no network, and a repository whose data lies elsewhere (a submodule) is refused. Not compiled.
 - Settings bridge moved to `rightkit-app-settings` (feature `bridge`); `host::settings` re-exports the same names and keeps `SettingsHostService`, the `rightkit_settings_*` commands and `EVENT_SETTINGS_CHANGED`, with unchanged behaviour. Written, not compiled.
 - Additive, not compiled: `ShellBuilder::webview_policy_main_only` keeps the hardening script, the native hardening and the navigation policy to the main webview, for an app that embeds third-party pages in its own child views and popups.
 
