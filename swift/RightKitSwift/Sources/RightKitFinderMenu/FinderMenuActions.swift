@@ -74,7 +74,7 @@ public enum RightKitFinderMenuActions {
 
 /// Has a Finder extension watch the whole startup disk and those of `volumes` that are mounted, in step
 /// with mounts, for as long as it lives.
-public final class RightKitFinderWatchedFolders {
+public final class RightKitFinderWatchedFolders: @unchecked Sendable {
     private let volumes: [URL]
     private var observers: [NSObjectProtocol] = []
 

@@ -82,6 +82,26 @@ extension RightKitSystemSampler.Reading {
     }
 }
 
+/// The newest published reading, kept for a reader on another thread.
+public final class RightKitLatestReading: @unchecked Sendable {
+    private let lock = NSLock()
+    private var latest: [String: Any] = [:]
+
+    public init() {}
+
+    public func publish(_ state: [String: Any]) {
+        lock.lock()
+        latest = state
+        lock.unlock()
+    }
+
+    public var current: [String: Any] {
+        lock.lock()
+        defer { lock.unlock() }
+        return latest
+    }
+}
+
 /// Whether anybody looks at the detailed readings: a hovering pointer or an open settings window.
 public final class RightKitDetailDemand: @unchecked Sendable {
     private let lock = NSLock()

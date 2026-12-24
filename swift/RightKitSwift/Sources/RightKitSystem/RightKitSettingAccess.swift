@@ -151,4 +151,9 @@ public enum RightKitSettingChange {
         guard let held = current.flatMap(place) else { return true }
         return next > held
     }
+
+    /// Whether writing `on` for `id` would turn off the only one of `all` that is on.
+    public static func turnsOffLast<ID>(_ id: ID, on: Bool, all: [ID], isOn: (ID) -> Bool) -> Bool {
+        !on && isOn(id) && all.filter(isOn).count <= 1
+    }
 }
