@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.13 (unpublished)
+
+- `createUpdateFlow().createUpdatesAdapter()` also answers `manualDownload` (`pending`, `open`), so a settings section can offer the staged installer. Additive.
+
 ## 0.4.12 (unpublished)
 
 - `createBootProbation` and the native owner run one set of vectors. `begin` now refuses a version or an install path that is empty, over 256 bytes or has control characters, as native does, and a failure carries `lastStage`. It still refuses a blank install path, which native accepts. `createNativeBootProbation` passes `lastStage` on too; it was dropped.
