@@ -14,15 +14,18 @@ import {
   groupByCategory,
   guardReason,
   parseOverrides,
+  settingsKey,
   usd,
   videoQuality,
   type Draft,
   type Recipe,
   type RecipeField,
   type RecipeLibrary,
+  type ShotForm,
   type TemplateInfo,
   type Venture
 } from './video-quality.js';
+import { STALE_SETTINGS_MESSAGE, isSettingsCurrent } from './approval-settings.js';
 import { Badge, Button, Checkbox, Input, Notice, Pill, Select as RkSelect, Toggle } from '@rightkit/react-shell/react';
 import { readUiSetting, writeUiSetting } from '../../lib/settings-backend.js';
 import { hostBrandCodes } from '../../lib/brands.js';
@@ -90,6 +93,8 @@ export function VideoShotPanel({ provider, model, prompt, setPrompt, setParams, 
   const [cinema, setCinema] = useState(false);
 
   const [draft, setDraft] = useState<Draft | null>(null);
+  // The settings the draft was previewed with; an approval covers only these.
+  const [draftSettings, setDraftSettings] = useState<string | null>(null);
   const [busy, setBusy] = useState<'preflight' | 'approve' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -138,8 +143,32 @@ export function VideoShotPanel({ provider, model, prompt, setPrompt, setParams, 
     };
   }, [venture]);
 
+  const overrides = parseOverrides(overridesText);
+  const shotForm: ShotForm = {
+    venture,
+    projectSlug,
+    provider,
+    model,
+    prompt: basePrompt.current,
+    template,
+    overrides: overrides.ok ? overrides.value : null,
+    cameraMove,
+    adPattern,
+    recipes,
+    continuityLocks: locks,
+    startFrame,
+    endFrame,
+    aspect,
+    duration,
+    resolution,
+    cinemaStudio: cinema
+  };
+  const settings = settingsKey(shotForm, overridesText);
   // Generate stays blocked until the draft in view is approved and still matches what would be sent.
-  const reason = useMemo(() => guardReason({ enabled, draft, provider, model, prompt }), [enabled, draft, provider, model, prompt]);
+  const reason = useMemo(
+    () => guardReason({ enabled, draft, provider, model, prompt, settings, draftSettings }),
+    [enabled, draft, provider, model, prompt, settings, draftSettings]
+  );
   useEffect(() => {
     blockRef.current(reason);
   }, [reason]);
@@ -169,7 +198,6 @@ export function VideoShotPanel({ provider, model, prompt, setPrompt, setParams, 
     []
   );
 
-  const overrides = parseOverrides(overridesText);
   const current = (field: RecipeField) => recipes[field] ?? '';
   const move = moves.find((m) => m.slug === cameraMove);
   const pattern = patterns.find((p) => p.slug === adPattern);
@@ -188,26 +216,9 @@ export function VideoShotPanel({ provider, model, prompt, setPrompt, setParams, 
     }
     setBusy('preflight');
     try {
-      const input = buildPreflightInput({
-        venture,
-        projectSlug,
-        provider,
-        model,
-        prompt: basePrompt.current,
-        template,
-        overrides: overrides.value,
-        cameraMove,
-        adPattern,
-        recipes,
-        continuityLocks: locks,
-        startFrame,
-        endFrame,
-        aspect,
-        duration,
-        resolution,
-        cinemaStudio: cinema
-      });
+      const input = buildPreflightInput(shotForm);
       setDraft(await videoQuality.preflight(input));
+      setDraftSettings(settings);
     } catch (e) {
       setDraft(null);
       setError(errorText(e));
@@ -221,6 +232,7 @@ export function VideoShotPanel({ provider, model, prompt, setPrompt, setParams, 
     setError(null);
     setBusy('approve');
     try {
+      if (!isSettingsCurrent(draftSettings, settings)) throw new Error(STALE_SETTINGS_MESSAGE);
       if (!draft.fingerprint) throw new Error('This draft carries no fingerprint to approve; run the preflight again.');
       const next = await videoQuality.approve(draft.draft_id, draft.fingerprint);
       setDraft(next);
