@@ -270,6 +270,23 @@ pub enum Words<'a> {
     SaveList(&'a io::Error),
 }
 
+/// The two switches sharing with paired devices stands on.
+#[derive(Debug, Clone, Copy)]
+pub struct MeshSwitches {
+    /// Sharing over the device link.
+    pub send: bool,
+    /// Sharing with nearby devices as a whole.
+    pub nearby: bool,
+}
+
+impl MeshSwitches {
+    /// Sharing over the device link runs only with both switches on.
+    #[must_use]
+    pub fn on(self) -> bool {
+        self.send && self.nearby
+    }
+}
+
 /// What the router asks of its host.
 pub trait MeshHost: HostBase + Send + Sync + 'static {
     type Trust: TrustHost + Send + Sync + 'static;
@@ -283,8 +300,8 @@ pub trait MeshHost: HostBase + Send + Sync + 'static {
     /// A line for the security audit.
     fn security(&self, event: &str, fields: Value);
 
-    /// Sharing over the device link is switched on.
-    fn enabled(&self) -> bool;
+    /// The owner's switches, read together.
+    fn switches(&self) -> MeshSwitches;
     fn phone_receive_on(&self) -> bool;
     fn phone_ttl_minutes(&self) -> Option<u64>;
     /// Files for a chat from the owner's own computers are taken without asking.
@@ -390,7 +407,7 @@ impl<H: MeshHost> Mesh<H> {
     }
 
     pub fn enabled(&'static self) -> bool {
-        self.host.enabled()
+        self.host.switches().on()
     }
 
     pub(crate) fn device(&'static self, device_id: &str) -> Option<MeshDevice> {
@@ -533,4 +550,18 @@ impl<H: MeshHost> Mesh<H> {
 /// The usual [`MeshRules::send_confirm_wait`]: two minutes, and a second more for every 50 MiB.
 pub fn confirm_wait_for_size(size: u64) -> Duration {
     Duration::from_secs(120 + size / (50 * 1024 * 1024))
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::MeshSwitches;
+
+    #[test]
+    fn sharing_over_the_device_link_needs_both_switches() {
+        let on = |send, nearby| MeshSwitches { send, nearby }.on();
+        assert!(on(true, true));
+        assert!(!on(true, false));
+        assert!(!on(false, true));
+        assert!(!on(false, false));
+    }
 }

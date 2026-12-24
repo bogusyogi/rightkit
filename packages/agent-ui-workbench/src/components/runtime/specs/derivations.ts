@@ -22,6 +22,11 @@ export function selectSpecBinding(
   };
 }
 
+/** A spec the session is already bound to cannot be bound again. */
+export function canBindSessionSpec(binding: { selectedIsBound: boolean }): boolean {
+  return !binding.selectedIsBound;
+}
+
 export function specCompletionGate(completion: SessionSpecCompletion) {
   const tone: "ready" | "warnings" | "blocked" = completion.canComplete
     ? completion.warningCount > 0

@@ -70,6 +70,11 @@ public struct RightKitClaudeProfile: Equatable, Hashable, Sendable {
         return profiles
     }
 
+    /// The profile watched for a switch of accounts: the default one.
+    public static func followedForAccountSwitch(_ profiles: [RightKitClaudeProfile]) -> RightKitClaudeProfile? {
+        profiles.first { $0.slug == nil }
+    }
+
     /// A name taken from the first part of the mail domain, such as `Example` for `me@example.com`.
     public static func accountLabel(forAddress address: String?) -> String? {
         guard let address, let at = address.lastIndex(of: "@") else { return nil }

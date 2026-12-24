@@ -218,7 +218,7 @@ for (const evidenceSource of ["enrollment-pending-advisory", "committed-git-tree
 // A realistic app on every host: the tool, signing and registry probes of the admission answer from the fixture environment.
 // A mac release is signed only from the app the gate stored, so a fixture names a target the gate can build.
 // macPackage replaces the hand-written prePackage and package scripts.
-const GATE_BUILT_MAC = { macPackage: {}, prePackage: undefined, package: undefined };
+const GATE_BUILT_MAC = { macPackage: {}, notarize: { app: "Fixture.app", file: "fixture.dmg" }, sign: { prePackageFiles: ["Fixture.app"] }, prePackage: undefined, package: undefined };
 const buildOf = (config, args, { env = {}, platform = "mac" } = {}) => spawnSync(process.execPath, [build, "--config", config, "--platform", platform, ...args], {
   cwd: path.dirname(config), encoding: "utf8", env: managedEnv(config, { platform, env }),
 });

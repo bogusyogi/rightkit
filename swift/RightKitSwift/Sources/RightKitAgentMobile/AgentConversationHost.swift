@@ -122,7 +122,8 @@ public struct AgentConversationStart {
     public var cloudflareToken: String?
     public var launch: @MainActor (LocalEngineHost) async throws -> LocalRuntime
 
-    public init(
+    /// Not public: only `start(_:settings:...)` builds one, which reads trust as the engine opens.
+    init(
         record: AgentSessionRecord<TranscriptMessage, UsageState>,
         store: AgentSessionStore<TranscriptMessage, UsageState>,
         providerLabel: String,

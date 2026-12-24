@@ -112,6 +112,10 @@ public extension ToolInteractions {
             return request
         }
 
+        public func canSubmitAnswers(_ answers: [String]) -> Bool {
+            canSubmit && ToolInteractions.hasAnswer(answers)
+        }
+
         public var canSubmit: Bool {
             switch status {
             case .pending: return current != nil && !isSubmitting

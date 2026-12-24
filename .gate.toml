@@ -280,6 +280,9 @@ tests = [
 [workspace.rightkit-build-script]
 features = "swift,windows-resources"
 
+[workspace.rightkit-dictation-core]
+features = "settings-store"
+
 [workspace.rightkit-dictation-ffi]
 features = "session"
 
@@ -447,11 +450,20 @@ features = "project-budgets"
 [workspace.rightkit-agent-engine-attention]
 features = "host"
 
+[workspace.rightkit-disk-cleanup]
+features = "encode"
+
+[workspace.rightkit-assist]
+features = "host"
+
 [workspace.rightkit-agent-task-journal]
 features = "cli-run,drive-sync,engine-methods,link-replay,tool-broker"
 
+[workspace.rightkit-contrast]
+features = "engine-commands"
+
 [workspace.rightkit-tauri-shell]
-features = "app-lock,background-update,companion,crash,daemon-host,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,pro-bridge,qa-probes,quick-fill,resident-attach,start-refusal,update,update-license,workspace-tools"
+features = "app-lock,background-update,companion,crash,daemon-host,dictation,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,pro-bridge,qa-probes,quick-fill,resident-attach,start-refusal,update,update-license,workspace-tools"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 [workspace.rightkit-overlay-win]
@@ -555,7 +567,8 @@ package = [
 [workspace.agent-ui-core]
 dir = "packages/agent-ui-core"
 kind = "node"
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+# Its tests compare the daemon client, events and sandbox switches with these sources outside the package.
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "crates/rightkit-agent-server", "crates/rightkit-agent-engine-protocol", "crates/rightkit-agent-coding-tools", "packages/agent-ui-web/src"]
 setup = [
   { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
   # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
@@ -1087,7 +1100,7 @@ dir = "packages/release"
 kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/ci"]
 b = ["node --check bin/rightkit-gate.mjs"]
-tests = ["node --test apple-profile-renew.test.mjs ios-package-recipe.test.mjs ios-testflight.test.mjs model-delivery-preflight.test.mjs release-refusals.e2e.test.mjs sign-half.test.mjs sign-half-review.test.mjs nsis-payload.test.mjs nsis-in-place-rollback.test.mjs private-dev-entry.test.mjs"]
+tests = ["node --test apple-profile-renew.test.mjs ios-package-recipe.test.mjs ios-testflight.test.mjs model-delivery-preflight.test.mjs release-refusals.e2e.test.mjs sign-half.test.mjs sign-half-review.test.mjs nsis-payload.test.mjs nsis-in-place-rollback.test.mjs private-dev-entry.test.mjs linux-guest.test.mjs server-scripts.test.mjs build-stamp.test.mjs install-facts.test.mjs"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"%GATE_TARGET_DIR%\\rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"$GATE_TARGET_DIR/rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },

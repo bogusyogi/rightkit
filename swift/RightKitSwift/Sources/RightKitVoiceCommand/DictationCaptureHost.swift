@@ -22,7 +22,7 @@ public enum DictationMicrophoneAccess: Equatable, Sendable {
 }
 
 /// A stop, send or cancel spoken while recording.
-public enum DictationSpokenCommandKind: Equatable, Sendable {
+public enum DictationSpokenCommandKind: Equatable, Sendable, CaseIterable {
     case stop
     case send
     case cancel

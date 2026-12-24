@@ -458,6 +458,8 @@ pub struct SessionEngine {
     /// Notes from tool-call hooks (source, text), held until every call of the reply has its
     /// result: a message between two results makes a provider drop the later one.
     pending_hook_notes: Vec<(String, String)>,
+    /// Hook events a stop kept from starting, until the stopped reply's observation names them.
+    stopped_hooks: std::collections::BTreeSet<&'static str>,
     /// Host-owned H2 receipt projection. Sentinel/Beacon consumes this
     /// append-only projection; the model cannot write to it.
     assurance_broker: Option<Arc<Mutex<crate::assurance_broker::AssuranceBroker>>>,
@@ -1190,6 +1192,7 @@ impl SessionEngine {
             reported_optional_gaps: std::collections::HashSet::new(),
             session_start_hooks_fired: false,
             pending_hook_notes: Vec::new(),
+            stopped_hooks: Default::default(),
             assurance_broker: {
                 {
                     crate::assurance_broker::AssuranceBroker::open(assurance_broker_path)

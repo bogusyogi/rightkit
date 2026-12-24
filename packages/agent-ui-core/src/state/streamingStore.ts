@@ -21,6 +21,11 @@ export interface StreamingStoreState {
   clear: () => void;
 }
 
+/** An answer is arriving once it has streamed any text. */
+export function hasStreamingText(state: StreamingStoreState): boolean {
+  return state.streamingText.length > 0;
+}
+
 export const useStreamingStore = create<StreamingStoreState>((set) => ({
   streamingText: "",
   streamingReasoning: "",

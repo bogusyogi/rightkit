@@ -15,6 +15,9 @@ final class LocalSessionPersistence {
     private var store: AgentSessionStore<TranscriptMessage, UsageState>?
     private var sessionId: String?
     private var providerLabel = ""
+    /// Checkpoints in the order they were asked for: one answered late never replaces a newer one.
+    private var asked = 0
+    private var kept: [String: Int] = [:]
     private let host: AgentConversationHost
 
     init(host: AgentConversationHost) {
@@ -37,14 +40,24 @@ final class LocalSessionPersistence {
         store.deliverInstructions(id: sessionId, delivered: ids, messages: messages)
     }
 
-    func checkpoint(of runtime: LocalRuntime, messages: @autoclosure () -> [TranscriptMessage]) async {
+    /// The chat and its messages are read together, before the wait: another chat may be open by the time
+    /// the engine answers. An engine that answers nothing leaves the stored checkpoint.
+    func checkpoint(of runtime: LocalRuntime, messages: [TranscriptMessage]) async {
         guard let store, let sessionId else { return }
+        asked += 1
+        let order = asked
         let checkpoint = await runtime.checkpoint()
-        store.checkpoint(id: sessionId, checkpointJson: checkpoint, messages: messages())
+        guard order > kept[sessionId, default: 0] else { return }
+        kept[sessionId] = order
+        store.checkpoint(
+            id: sessionId, checkpointJson: checkpoint ?? store.record(id: sessionId)?.checkpointJson,
+            messages: messages)
     }
 
     func save(checkpoint: String?, messages: [TranscriptMessage]) {
         if let store, let sessionId {
+            asked += 1
+            kept[sessionId] = asked
             store.checkpoint(id: sessionId, checkpointJson: checkpoint, messages: messages)
         }
     }

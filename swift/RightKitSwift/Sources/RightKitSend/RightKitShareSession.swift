@@ -198,6 +198,7 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
     public let bridge: RightKitShareBridge
     public let history: RightKitShareHistory
     private let timings: RightKitShareTimings
+    private let pasteboard: NSPasteboard
 
     public private(set) var card = RightKitShareCard.none
     /// Said in a note once the next send succeeds.
@@ -221,10 +222,13 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
     private var sendTransferID: String?
     private var sendFinished = false
 
-    public init(bridge: RightKitShareBridge, history: RightKitShareHistory, timings: RightKitShareTimings) {
+    /// `pasteboard` decides whether an offline computer can take what is on it.
+    public init(bridge: RightKitShareBridge, history: RightKitShareHistory, timings: RightKitShareTimings,
+                pasteboard: NSPasteboard = .general) {
         self.bridge = bridge
         self.history = history
         self.timings = timings
+        self.pasteboard = pasteboard
     }
 
     // MARK: Devices
@@ -253,10 +257,9 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
     /// An offline computer that can still take clipboard text through the mailbox.
     public func queuesPaste(_ device: RightKitShareDevice) -> Bool {
         guard device.isOffline, device.isComputer, !(host?.shareMailboxID ?? "").isEmpty else { return false }
-        let board = NSPasteboard.general
-        return board.availableType(from: [.string]) != nil
-            && !board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
-            && !board.canReadObject(forClasses: [NSImage.self], options: nil)
+        return pasteboard.availableType(from: [.string]) != nil
+            && !pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+            && !pasteboard.canReadObject(forClasses: [NSImage.self], options: nil)
     }
 
     public func isPasteDefault(_ device: RightKitShareDevice) -> Bool {

@@ -2,6 +2,7 @@
 
 ## 0.1.0
 
+- `plugin_asks`: `run_answer` runs the allow or decline command and reads the state it answers with; `PluginAsks::watch` takes the delay before the first pass. Moved from a host, with tests of both and of the order of the questions. Not compiled or run.
 - Additive, moved from a host, not compiled: `hub_alerts::HubAlerts` (alerts a service raises by id, shown once), `notice::Kind::{about_provider, tree_mark}`, `session_watch::Ended::kind` and `SessionWatch::lit`.
 - Additive, moved from a host, not compiled: `notice` (`Kind` with its names, seconds, sounds, press and focus rules; `AskSlot`, `Chime`, `SoundSwitch`, `Press`, `Raised` and `raised`), `sessions::claude_session_dirs` and `codex_sessions_dir` (also the default of `SessionHost::codex_sessions_dir`), and `levels::drop_hub_owned_warnings`. Adds rightkit-env.
 - `center::Notices::close_ask`: an ask slot is emptied only by the source whose card it holds. Not compiled.

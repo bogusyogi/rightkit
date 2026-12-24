@@ -203,6 +203,8 @@ export function useConductorSelection<Controls extends { model: string; driverKi
     conductorOptions: conductorDiscovery.options,
     activeConductor,
     driverConductor,
+    /** How a prompt reaches an external conductor; null when the native one runs the session. */
+    driverSend: activeConductor === "native" ? null : driverConductor.send,
     driverModelLabel,
     setConductorRuntimeModel,
     changeConductor,

@@ -5,8 +5,8 @@
  * `--mode qa`) or `false`, so in release bundles `QA_BUILD` is `false` and every
  * `if (QA_BUILD)` / `QA_BUILD && ...` branch is dead-code-eliminated, including the
  * env-var fallback below. The fallback only exists for dev server and vitest,
- * where the define is absent. `scripts/check-release-refuses-qa.mjs` verifies the release configs
- * enable no QA feature and that `right-release dist-scan` forbids the QA markers. Do not read `VITE_RIGHTKIT_QA` anywhere else.
+ * where the define is absent. Release preflight verifies, for a release config that declares `releasePolicy.qa`,
+ * that it enables no QA feature and that `right-release dist-scan` forbids the QA markers. Do not read `VITE_RIGHTKIT_QA` anywhere else.
  *
  * Host-configurable without a runtime flag: a host that names its switch differently maps its own names onto
  * these two in its Vite config, e.g. `define: { __RIGHTKIT_QA__: <the host's define expression>,

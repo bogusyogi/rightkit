@@ -45,6 +45,11 @@ pub mod wire;
 pub use registry::{CommandRegistry, CommandSpec, Handler};
 pub use wire::{EngineError, EngineEvent, EngineRequest};
 
+/// Whether a request is a dry run: the transport's own flag, or `params.dry_run` set to `true`.
+pub fn is_dry_run(flag: bool, params: &serde_json::Value) -> bool {
+    flag || params["dry_run"].as_bool().unwrap_or(false)
+}
+
 /// Who the engine is: name, version, contract version, usage text and environment prefix.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EngineSpec {
@@ -100,6 +105,19 @@ impl EngineSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_flag_or_a_true_param_is_a_dry_run() {
+        let asked = serde_json::json!({"dry_run": true});
+        assert!(is_dry_run(false, &asked));
+        assert!(is_dry_run(true, &serde_json::json!({"dry_run": false})));
+        for params in [
+            serde_json::json!({}),
+            serde_json::json!({"dry_run": "true"}),
+        ] {
+            assert!(!is_dry_run(false, &params));
+        }
+    }
 
     #[test]
     fn spec_defaults_are_neutral() {

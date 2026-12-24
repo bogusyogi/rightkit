@@ -32,9 +32,7 @@ pub trait ApprovalLists {
     fn pending_held(&self) -> Result<Vec<HeldItem>, Self::Error>;
     /// Whether the host's switch allows schedules and rules; the refusal while it does not. Asked
     /// before every read of either list.
-    fn ready(&self) -> Result<(), Self::Error> {
-        Ok(())
-    }
+    fn ready(&self) -> Result<(), Self::Error>;
     /// The schedule list reply (`schedules`).
     fn schedules(&self) -> Result<Value, Self::Error>;
     /// The rule list reply (`rules`).

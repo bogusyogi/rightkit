@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.12
+- Additive, moved from an app, not compiled: `resident_run::always_on_switch`.
 - Additive, moved from a host, not compiled: `resident_run::ResidentSignals::health`, the doctor's ready and reason while a request stalls; the host words the reason.
 - Additive, moved from a host: `host_link::Failure::message`, a refusal's words without its code. Not compiled.
 - Additive, moved from an app, not compiled: `CallWaits`, `CallDeadline` and `EngineHost::call_by`, the standard, longer, bounded and quick deadlines of an engine call.

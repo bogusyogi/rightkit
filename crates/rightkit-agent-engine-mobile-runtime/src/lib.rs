@@ -848,6 +848,13 @@ impl MobileRuntime {
             .map_err(|error| RuntimeError::Engine(error.to_string()));
         self.close_steering(&mut engine);
         drop(engine);
+        // One audit entry per stopped turn, however often the host repeats its stop.
+        if *self.interrupt_tx.borrow() {
+            append_audit(
+                &self.audit_log,
+                crate::audit_log::AuditEventKind::TurnInterrupted,
+            );
+        }
         // ENG-18/33: mirror every event this turn published — including tool
         // outcomes, which is what makes an effect durable in the journal, not
         // just present in the process's in-memory conduit — regardless of
@@ -1007,10 +1014,6 @@ impl MobileRuntime {
     pub fn interrupt(&self) {
         self.interrupt_tx
             .send_modify(|interrupted| *interrupted = true);
-        append_audit(
-            &self.audit_log,
-            crate::audit_log::AuditEventKind::TurnInterrupted,
-        );
     }
 
     /// Hand the host every event it has not yet seen, advancing the cursor.
@@ -1932,6 +1935,30 @@ mod tests {
         assert!(runtime.pending_approvals().is_empty());
         // A stale tap from the UI must not take the process down.
         assert!(!runtime.resolve_approval("no-such-call", true));
+    }
+
+    #[tokio::test]
+    async fn a_repeated_stop_writes_one_audit_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = MobileRuntime::new(config(dir.path().to_path_buf())).unwrap();
+        // `join!` polls the turn first, so the stops land while it waits on the provider.
+        let (_, ()) = tokio::join!(runtime.submit("hello"), async {
+            runtime.interrupt();
+            runtime.interrupt();
+            runtime.interrupt();
+        });
+        let storage = runtime.audit_log.path().parent().unwrap().to_path_buf();
+        let stops = crate::audit_log::read_all(&storage, "s1")
+            .unwrap()
+            .into_iter()
+            .filter(|event| {
+                matches!(
+                    event.kind,
+                    crate::audit_log::AuditEventKind::TurnInterrupted
+                )
+            })
+            .count();
+        assert_eq!(stops, 1);
     }
 
     /// `submit` blocks one OS thread for the whole call; this calls

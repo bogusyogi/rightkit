@@ -54,6 +54,12 @@ pub fn cap_bytes(configured_mb: f64) -> u64 {
     (configured_mb.max(MIN_CAP_MB) as u64).saturating_mul(MB)
 }
 
+/// The cap a guard holds a process to, [`cap_bytes`] of the configured figure: `None` while the
+/// guard is off, when the figure is not read.
+pub fn cap_when_on(on: bool, configured_mb: impl FnOnce() -> f64) -> Option<u64> {
+    on.then(|| cap_bytes(configured_mb()))
+}
+
 /// What one footprint reading calls for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -295,5 +301,17 @@ mod cap_restarts_tests {
         restarts.note();
         assert_eq!(restarts.recent(Duration::from_secs(60)), 2);
         assert_eq!(restarts.recent(Duration::ZERO), 0);
+    }
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::*;
+
+    #[test]
+    fn there_is_a_cap_only_while_the_guard_is_on() {
+        assert_eq!(cap_when_on(false, || panic!("read while off")), None);
+        assert_eq!(cap_when_on(true, || 2048.0), Some(2048 * MB));
+        assert_eq!(cap_when_on(true, || 1.0), Some(cap_bytes(MIN_CAP_MB)));
     }
 }

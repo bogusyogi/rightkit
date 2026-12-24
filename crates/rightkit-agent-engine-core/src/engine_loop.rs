@@ -336,6 +336,7 @@ impl SessionEngine {
         // for again in a later turn is not taken for the loop of an earlier one, and a resumed
         // process (which starts with fresh counters) behaves exactly as the live one did.
         // Otherwise the counts of the engine's lifetime carry over from turn to turn.
+        self.stopped_hooks.clear();
         if crate::host_options::reset_loop_counters_per_turn() {
             self.stall_guardrail.reset();
             self.idempotency_axis.reset();
@@ -2362,6 +2363,17 @@ impl SessionEngine {
                 self.account_stopped_reply(sid, &response, &stream_persistence, metadata);
                 return Err(EngineError::Interrupted);
             }
+            if self.interrupt_is_pending() {
+                self.record_undispatched_streaming_calls(
+                    sid,
+                    deferred_calls[index..].iter().cloned(),
+                    "the turn was interrupted before dispatch completed",
+                    &mut turn_results,
+                );
+                self.account_stopped_reply(sid, &response, &stream_persistence, metadata);
+                self.settle_stopped_reply(&response.tool_calls, &turn_results, iteration, sid);
+                return Err(EngineError::Interrupted);
+            }
             // A steer or cancel that arrives while earlier calls ran is read before the next
             // call starts, not after the whole reply: the remaining calls are recorded as not
             // run and the next iteration applies the directive.
@@ -2391,7 +2403,8 @@ impl SessionEngine {
                 let overlapped = self.dispatch_concurrent_batch_bounded(&batch, &mut turn_results);
                 if let Some(interrupt_rx) = interrupt_rx {
                     tokio::select! {
-                        _ = overlapped => {}
+                        // Read first: the call being dropped must not take its own approval's cancel path.
+                        biased;
                         () = wait_for_interrupt_signal(interrupt_rx) => {
                             self.cancel_open_approvals(sid);
                             // Batch calls without a result were running: they get a
@@ -2414,6 +2427,7 @@ impl SessionEngine {
                                     ),
                                     &mut turn_results,
                                 );
+                                self.note_skipped_post_tool_hooks(&call.name);
                             }
                             self.record_undispatched_streaming_calls(
                                 sid,
@@ -2427,8 +2441,15 @@ impl SessionEngine {
                                 &stream_persistence,
                                 metadata,
                             );
+                            self.settle_stopped_reply(
+                                &response.tool_calls,
+                                &turn_results,
+                                iteration,
+                                sid,
+                            );
                             return Err(EngineError::Interrupted);
                         }
+                        _ = overlapped => {}
                     }
                 } else {
                     overlapped.await;
@@ -2440,7 +2461,8 @@ impl SessionEngine {
             let serial = self.dispatch_streaming_tool_call(call, &mut turn_results);
             if let Some(interrupt_rx) = interrupt_rx {
                 tokio::select! {
-                    _ = serial => {}
+                    // Read first: the call being dropped must not take its own approval's cancel path.
+                    biased;
                     () = wait_for_interrupt_signal(interrupt_rx) => {
                         // The call that was running had its future dropped: it needs a
                         // result of its own, or the provider sees a tool call with no answer.
@@ -2456,6 +2478,7 @@ impl SessionEngine {
                                 ),
                                 &mut turn_results,
                             );
+                            self.note_skipped_post_tool_hooks(&call.name);
                         }
                         self.record_undispatched_streaming_calls(
                             sid,
@@ -2464,8 +2487,15 @@ impl SessionEngine {
                             &mut turn_results,
                         );
                         self.account_stopped_reply(sid, &response, &stream_persistence, metadata);
+                        self.settle_stopped_reply(
+                            &response.tool_calls,
+                            &turn_results,
+                            iteration,
+                            sid,
+                        );
                         return Err(EngineError::Interrupted);
                     }
+                    _ = serial => {}
                 }
             } else {
                 serial.await;
@@ -2481,6 +2511,12 @@ impl SessionEngine {
             turn_results,
             stream_persistence,
         ))
+    }
+
+    /// A stop is read before each tool call starts, so no further call runs under an engine the host
+    /// has stopped (for one, because it took back the workspace's trust).
+    pub(in crate::engine) fn interrupt_is_pending(&self) -> bool {
+        self.interrupt_rx.as_ref().is_some_and(|rx| *rx.borrow())
     }
 
     /// True while a steer, reprompt or cancel waits in the live-control queue.

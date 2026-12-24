@@ -208,3 +208,7 @@ extension FileViewerDocument {
         showDiff = false
     }
 }
+
+extension FileViewerDocument {
+    public var hasUnsavedEdits: Bool { isEditing && isDirty }
+}

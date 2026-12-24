@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.1
+- Added, moved from a host, not built or run: the `./legal` entry (the legal gate's rules without the workspace); `configureLegal` takes `texts`, the bundled documents; `legalDocumentText`, `legalGateTexts` and `quitOrExit` (quit on decline, exit when the quit fails). Gate document links also carry `path`.
 
 - Added, moved from a host, not built or run: `DOCUMENT_SHORTCUTS` with `shortcutHint`, the one table of keys the handler, help overlay and hints read; `useSidebarRailModel`; `docxMenuRules`; a pane's `paneStyle` from `useDocumentRouterTableModel`.
 - **Breaking**: help groups list `[action, label]` instead of `[combo, label]`; `keyShortcutsAttr` takes an action; `shortcutChord` is removed.

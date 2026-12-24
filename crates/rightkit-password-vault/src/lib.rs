@@ -46,6 +46,7 @@ mod generator;
 pub mod hotp;
 mod keys;
 mod matcher;
+pub mod names;
 mod origin;
 pub mod passphrase;
 pub mod policy;

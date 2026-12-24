@@ -1,4 +1,6 @@
 import type { TranscriptMessage } from "@rightkit/agent-ui-core/lib/types";
+import { parseExternalizedOutput, stripAgentBookkeeping } from "@rightkit/agent-ui-core/lib/messageNotices";
+import { looksLikeDiff as looksLikeRenderableDiff } from "@rightkit/agent-ui-hooks/components/workbench/diffModel";
 
 const FILE_EDIT_TOOL_NAMES = new Set(["edit_file", "multi_edit", "write_file", "apply_patch"]);
 const HUNK_HEADER_PATTERN = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
@@ -87,6 +89,12 @@ export function extractStdout(resultText: string): string {
   const fence = /```(?:[a-zA-Z0-9_-]*)\n([\s\S]*?)\n```/.exec(resultText);
   if (fence?.[1]) return fence[1];
   return resultText;
+}
+
+/** The exit code a command result reports and whether it passed (exit 0); null when none is reported. */
+export function extractCommandExit(resultText: string): { code: number; passed: boolean } | null {
+  const code = extractExitCode(resultText);
+  return code === null ? null : { code, passed: code === 0 };
 }
 
 export function extractExitCode(resultText: string): number | null {
@@ -206,5 +214,38 @@ export function editedFileTotals(files: ReadonlyArray<{ additions?: number; dele
       deletions: acc.deletions + (file.deletions ?? 0),
     }),
     { additions: 0, deletions: 0 },
+  );
+}
+
+/** How a tool result is shown: as an image, as a diff, or as text. */
+export function toolResultKind(summary: string): "image" | "diff" | "text" {
+  if (isImageBlock(summary)) return "image";
+  return looksLikeRenderableDiff(summary) ? "diff" : "text";
+}
+
+/** A text result: the stored-elsewhere notice when it is one, else the text without agent bookkeeping, or nothing. */
+export function toolResultText(text: string) {
+  const external = parseExternalizedOutput(text);
+  if (external) return { kind: "externalized" as const, ...external };
+  const cleaned = stripAgentBookkeeping(text);
+  return cleaned ? { kind: "text" as const, text: cleaned } : null;
+}
+
+/** What copying a message puts on the clipboard. */
+export function messageCopyText(message: TranscriptMessage): string {
+  const content = "content" in message ? (message.content as string) : "";
+  return content ?? "";
+}
+
+/** Whether a transcript group view would render the same, so it need not render again. */
+export function sameGroupViewProps<
+  Props extends { group: unknown; onEdit?: unknown; density?: unknown; working?: unknown; steps?: unknown },
+>(prev: Props, next: Props): boolean {
+  return (
+    prev.group === next.group &&
+    prev.onEdit === next.onEdit &&
+    prev.density === next.density &&
+    prev.working === next.working &&
+    prev.steps === next.steps
   );
 }

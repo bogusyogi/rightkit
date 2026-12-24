@@ -36,11 +36,32 @@ public final class FeedbackSubmissionModel {
     public private(set) var isSending = false
     public private(set) var sentReference: String?
     public private(set) var statusMessage: String?
+    /// True once a mail draft could not be opened; the host clears it with its alert.
+    public var mailUnavailable = false
 
     private let messages: Messages
 
     public init(messages: Messages) {
         self.messages = messages
+    }
+
+    /// Opens a mail draft of the report. `onOpened` runs when a mail app took it; no address link or no app
+    /// sets `mailUnavailable`.
+    public func openMail(
+        to address: String, subject: String, message: String, diagnostics: String,
+        open: (URL, @escaping @Sendable (Bool) -> Void) -> Void,
+        onOpened: @escaping @MainActor () -> Void
+    ) {
+        let body = FeedbackMail.body(message: message, diagnostics: diagnostics)
+        guard let url = FeedbackMail.url(to: address, subject: subject, body: body) else {
+            mailUnavailable = true
+            return
+        }
+        open(url) { accepted in
+            Task { @MainActor [weak self] in
+                if accepted { onOpened() } else { self?.mailUnavailable = true }
+            }
+        }
     }
 
     /// `onSent` runs after the reference has been on screen for 1.5 seconds.

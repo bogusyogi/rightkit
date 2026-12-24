@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.5
+- Additive: `names` holds the vault directory, file and field names and the browser lockdown method. Moved from RightPass. Not compiled.
 - Security, not compiled: the rule for which secret fields can be revealed is public, so every front end applies the same one.
 
 ## 0.3.4

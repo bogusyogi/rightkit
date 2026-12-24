@@ -6,6 +6,15 @@ public enum UsageAlertKind: Equatable, Sendable {
     case reset
     case sessionLimitReached
     case weeklyLimitReached
+
+    /// Which of the person's alert choices govern this alert.
+    public var alertKind: RightKitAlertKind {
+        switch self {
+        case .reset: .usageResetNotice
+        case .sessionLimitReached: .sessionLimit
+        case .weeklyLimitReached: .weeklyLimit
+        }
+    }
 }
 
 /// A limit window that reset or ran out.
@@ -178,6 +187,9 @@ public struct UsageThresholdAlert: Equatable, Sendable {
     public let glyphName: String
     public let usedPercent: Int
     public let resetsAt: Date?
+
+    /// A threshold of the whole limit is the limit reached, not a share of it used.
+    public var isLimitReached: Bool { threshold >= 100 }
 }
 
 @MainActor

@@ -41,28 +41,45 @@ public class PermissionRequest internal constructor(
     }
 
     public companion object {
+        /**
+         * [caller] names the asking screen. It differs between screens alive at once, or the later one takes
+         * the earlier one's answer, and stays the same when a screen is recreated, so a saved answer reaches it.
+         */
         public fun register(
             context: Context,
             registry: ActivityResultRegistry,
             permission: String,
+            caller: String,
             onState: (PermissionState) -> Unit,
+        ): PermissionRequest = register(
+            held = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED,
+            permission = permission,
+            caller = caller,
+            onState = onState,
+        ) { key, answer ->
+            val launcher = registry.register(key, ActivityResultContracts.RequestPermission()) { answer(it) }
+            Launcher(launch = { launcher.launch(permission) }, release = { launcher.unregister() })
+        }
+
+        internal fun register(
+            held: Boolean,
+            permission: String,
+            caller: String,
+            onState: (PermissionState) -> Unit,
+            connect: (key: String, answer: (Boolean) -> Unit) -> Launcher,
         ): PermissionRequest {
             // An answer saved across a recreated activity arrives during register, before the request exists.
             var request: PermissionRequest? = null
             var early: Boolean? = null
-            val launcher = registry.register(
-                "rightkit.permission:$permission",
-                ActivityResultContracts.RequestPermission(),
-            ) { allowed -> request?.answered(allowed) ?: run { early = allowed } }
-            val made = PermissionRequest(
-                held = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED,
-                launch = { launcher.launch(permission) },
-                release = { launcher.unregister() },
-                onState = onState,
-            )
+            val launcher = connect("rightkit.permission:$caller:$permission") { allowed ->
+                request?.answered(allowed) ?: run { early = allowed }
+            }
+            val made = PermissionRequest(held, launcher.launch, launcher.release, onState)
             request = made
             early?.let(made::answered)
             return made
         }
     }
+
+    internal class Launcher(val launch: () -> Unit, val release: () -> Unit)
 }

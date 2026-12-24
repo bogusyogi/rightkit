@@ -4,6 +4,11 @@ import Foundation
 public struct EngineAnswer: Decodable, Sendable, Equatable {
     public let answer: String
     public let provider: String?
+
+    public init(answer: String, provider: String?) {
+        self.answer = answer
+        self.provider = provider
+    }
 }
 
 /// A question that was not answered; `message` is what to show.

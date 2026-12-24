@@ -65,3 +65,11 @@ export function isWaitingOnApproval(sessions: SessionRow[], openSessionId: strin
   const chat = sessions.find((session) => session.id === openSessionId)?.chatState;
   return Boolean(chat?.needsYou && chat.pendingApprovals > 0);
 }
+
+/** What the approval queue needs to know about the engine's wait on the open session. */
+export function engineApprovalWait(sessions: SessionRow[], openSessionId: string | null | undefined) {
+  return {
+    engineWaitingOnApproval: isWaitingOnApproval(sessions, openSessionId),
+    engineWaitingSince: sessions.find((session) => session.id === openSessionId)?.chatState?.since ?? null,
+  };
+}

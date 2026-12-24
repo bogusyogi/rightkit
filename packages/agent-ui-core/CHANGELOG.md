@@ -1,6 +1,24 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- `lib/utils` exports `dataUrl` and `imageSource`, the one data URL rule of the desktop composer and the browser client. Not compiled.
+- `useNewSessionForm` returns `canCreate`, the rule exported as `canCreateSession`. Moved from a host, not compiled.
+- Fixed by hand in the generated daemon client: a stray trailing comma in the operation list, and a failed request reports the body's `message` first, as the generator writes it. No test in this package compares the client with its generator; the host's does. Not run.
+- The daemon client checks a host ran moved here as package tests: the helper-to-operation table and scanner (`scripts/daemon-contract/helper-routes*.mjs`), the Rust mirror checks and the source rules. Not run.
+- **Breaking:** `./daemon-contract` no longer exports `readDaemonSource` (and `scripts/daemon-contract/daemon-source.mjs` is gone); `readDaemonBarrel` in `scripts/daemon-contract/helper-routes.mjs` reads the daemon barrel for the package tests and is not exported.
+- Added `mainAppLoader` and `shownTurnUsage`, moved from the desktop app. Not compiled.
+- Added `shortcutActionWords`, moved from the desktop app. Not compiled.
+- New `hooks/useCrashRecovery` (`usePaneRecovery`, `useRootRecovery`), `hooks/usePluginPanels` and `closeOnlyWindowControls`. Moved from the desktop app. Not compiled.
+- New `hooks/palette/usePaletteController`: what the command palette lists and runs. The host passes its own views and glyphs. Moved from the desktop app. Not compiled.
+- Added `formatScore`, moved from the desktop app. Not compiled.
+- The host command table has the `devices_*` commands and `orchestration_competing_results`, with their types in `lib/types/remote-core` and `lib/types/execution`. Not compiled.
+- New `hooks/usePendingConfirm`, `hooks/useNewSessionForm`, `hooks/usePendingSwitch` and `lib/conductorRoster`; `hooks/useCopyState` moved here from `agent-ui-workbench` and takes how long "copied" shows. Also `processOutputLine`, `isRemovableAccount`, `verifyCliProviderHarness` and the composer store's `appendToDraft`. Moved from the desktop and web apps. Not compiled.
+- Added `isUntrustedContent`, `isSessionTitleAccepted`, `engineApprovalWait`, `openWorktree`, `environmentChipLabel` and `hasStreamingText`, moved from the desktop app. Not compiled.
+- Added `shortcutActionLabel`, `groupShortcutActions` and `cloudPlatformLabel`, moved from the desktop app. New subpath `lib/executionPending` holds the execution store's pending keys and reads them back. Not compiled.
+- `lib/crashSubsystem` also exports `crashDetails` and `copyCrashDetails`: the text a crashed surface offers to copy. Not compiled.
+- New `shellWindowActionQuietly` and `quietWindowControls` for the caption buttons a host draws; `formatShortcutForDisplay` takes the text between keys as a fourth argument. Not compiled.
+- New `lib/daemon/routePrefixes`: `DAEMON_ROUTE_PREFIXES`, the first path segment of every declared engine route, for a dev server's proxy. Not compiled.
+- Added `harnessIsolationLabel`: the host passes its wording, and a mode the rule does not know is shown as reported. Not compiled.
 - Added rules moved from the desktop app: `harnessIsolationKind`, `visibleStatusBarItems`, `sessionActionBadgeValue`, `blockingReadinessRows`, `readinessRowFix`, `capitalizeFirst`, `accountSwitchTarget`, `worktreeEmptyState`, `worktreeName`, `hasCacheUsage`, `turnContextPercent`, `formatCostEstimate`, `transcriptGroupKey` and `usePaletteOpenState`. Not compiled.
 - **Breaking:** the host must register its icon component with `setHostIcon` (from `components/Icon`) once at startup. `Icon` keeps `IconName` and draws with that component; the glyphs and the `@phosphor-icons/react` dependency are gone. Without a registration icons draw nothing and the console says so once.
 - The composer's `clear()` also leaves prompt history, so the next arrow key no longer brings the old draft back. Not compiled.

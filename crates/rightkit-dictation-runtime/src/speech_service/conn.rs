@@ -721,7 +721,7 @@ fn refresh(ctx: &Ctx) {
         } else if position > 0 {
             QueueReason::BehindJobs
         } else if lease_wait {
-            QueueReason::Other("waiting_for_model_lease".into())
+            QueueReason::Other(QueueReason::WAITING_FOR_MODEL_LEASE.into())
         } else {
             QueueReason::LoadingModel
         };

@@ -40,7 +40,7 @@ export function codeOnly(source: string): string {
   return source
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/^\s*\/\/.*$/gm, "")
-    .replace(/\s\/\/\s.*$/gm, "");
+    .replace(/[^\S\r\n\u2028\u2029]\/\/[^\S\r\n\u2028\u2029].*$/gm, "");
 }
 
 export function extensionPolicy(policy: ExtensionPolicy): PolicyCheck[] {
@@ -135,7 +135,7 @@ export function extensionPolicy(policy: ExtensionPolicy): PolicyCheck[] {
       run: () => {
         const text = codeOnly(read("src/content.ts"));
         const used = [...text.matchAll(/pageRules\.(\w+)/g)].map((match) => match[1] ?? "");
-        assert.deepEqual(used.filter((name) => name !== "pageNotice"), ["startPageAgent"]);
+        assert.deepEqual(used.filter((name) => name !== "pageNotice" && name !== "extensionApi"), ["startPageAgent"]);
         assert.match(text, /pageRules\.startPageAgent\(\{ runtime: api\.runtime, showBanner \}\);/);
         assert.equal(/onMessage|sendMessage|addEventListener|querySelector|elementFromPoint|document\.forms|\.value\b/.test(text), false);
       },
@@ -151,10 +151,12 @@ export function extensionPolicy(policy: ExtensionPolicy): PolicyCheck[] {
         assert.match(String(chromium.path), /^__ABSOLUTE_PATH_TO_/);
         assert.match(String(firefox.path), /^__ABSOLUTE_PATH_TO_/);
         // Chromium names an extension by the first 16 bytes of the SHA-256 of its public key, written with the letters a to p.
+        assert.ok(Buffer.from(String(m.key ?? ""), "base64").length > 0, "the manifest holds no public key");
         const digest = createHash("sha256").update(Buffer.from(String(m.key), "base64")).digest("hex");
         const id = [...digest.slice(0, 32)].map((c) => String.fromCharCode(97 + Number.parseInt(c, 16))).join("");
         assert.deepEqual(chromium.allowed_origins, [`chrome-extension://${id}/`]);
         const gecko = (m.browser_specific_settings as { gecko: { id: string } }).gecko;
+        assert.ok(gecko.id, "the manifest names no Firefox id");
         assert.deepEqual(firefox.allowed_extensions, [gecko.id]);
         assert.equal("allowed_extensions" in chromium, false);
         assert.equal("allowed_origins" in firefox, false);

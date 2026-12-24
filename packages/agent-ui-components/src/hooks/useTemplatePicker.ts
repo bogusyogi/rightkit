@@ -5,6 +5,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export type TemplatePickerTab = "built-in" | "my-templates";
 
+/** Only a user's own template can be moved, exported or deleted, so only it has a move menu. */
+export function templateRowState(template: Pick<PromptTemplate, "id" | "builtIn">, moveMenuId: string | null) {
+  const editable = !template.builtIn;
+  return { editable, moveMenuOpen: editable && moveMenuId === template.id };
+}
+
 /** What a search result is filed under: the user's group, else the built-in category. */
 export function templateGroupLabel(template: Pick<PromptTemplate, "group" | "category">): string | undefined {
   return template.group || TEMPLATE_CATEGORIES[template.category]?.label;
@@ -162,6 +168,8 @@ export function useTemplatePicker({
     startRename,
     showPinned,
     noSavedTemplates,
+    /** There is nothing to export without a template of the user's own. */
+    canExportAll: userTemplates.length > 0,
     collapsed,
     toggleCollapsed,
     search,

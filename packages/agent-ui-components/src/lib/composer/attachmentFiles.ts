@@ -1,4 +1,5 @@
 import type { Attachment } from "@rightkit/agent-ui-core/lib/daemon/config-host";
+import { dataUrl } from "@rightkit/agent-ui-core/lib/utils";
 import type { ReferenceObject } from "@rightkit/agent-ui-core/lib/types/references";
 import { useReferenceStore } from "@rightkit/agent-ui-core/state/referenceStore";
 
@@ -81,9 +82,7 @@ export function stagedImageReference(attachment: {
       trust: "user",
     },
     actions: ["remove", "preview"],
-    previewUrl: attachment.data
-      ? `data:${attachment.mimeType};base64,${attachment.data}`
-      : undefined,
+    previewUrl: attachment.data ? dataUrl(attachment.mimeType, attachment.data) : undefined,
   };
 }
 
@@ -128,7 +127,7 @@ export async function addAttachmentFiles(
             trust: "user",
           },
           actions: ["remove", "preview"],
-          previewUrl: `data:${file.type};base64,${base64}`,
+          previewUrl: dataUrl(file.type, base64),
         };
         return { attachment: enriched, ref };
       } catch {
@@ -172,6 +171,16 @@ export function routeComposerPaste<E extends { clipboardData: DataTransfer }>(
   );
   if (hasImage) stageImages(event);
   else otherwise(event);
+}
+
+/** A disabled composer takes no paste. */
+export function pasteIntoComposer<E extends { clipboardData: DataTransfer }>(
+  disabled: boolean,
+  event: E,
+  stageImages: (event: E) => void,
+  otherwise: (event: E) => void,
+) {
+  if (!disabled) routeComposerPaste(event, stageImages, otherwise);
 }
 
 export function isAttachmentUnavailable(state: string): boolean {

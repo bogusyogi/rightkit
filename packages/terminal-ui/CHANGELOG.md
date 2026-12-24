@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- **Breaking:** the `TerminalPane` and `PersistentTerminal` views and the `TerminalSlot` component are removed (`components/TerminalPane`, `components/PersistentTerminal`); the host draws them from the hooks. `hooks/useTerminalPaneLayout` exports `TerminalPaneProps`. Not compiled.
+- `useTerminalPaneLayout` takes `onSendInput` and `onStopProcess` and returns `handleInputKeyDown`, `confirmStop` and `separatorValues`; `useTerminalOverlay` returns `confirmStop` and `busy`, and its `terminal` now needs `stopProcess`. Not compiled.
 
 - Added `terminalOutputText`; `terminalControls` also returns `hasSubmittableInput`. Not compiled.
 - The output pane follows new output and a newly chosen process, and stays where it is after scrolling up; it used to scroll only once, before any output existed. Not compiled.

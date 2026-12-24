@@ -79,6 +79,7 @@ impl SyncHost for Computer {
         Switches {
             sync: self.sync.load(Ordering::SeqCst),
             deadman: true,
+            profile: true,
         }
     }
     fn words(&self) -> HostWords {
@@ -707,4 +708,32 @@ fn only_a_memory_pass_is_told_to_confirm() {
     assert_eq!(MEMORY_SYNCED.load(Ordering::SeqCst), 0);
     host.family_synced(Family::Memory);
     assert_eq!(MEMORY_SYNCED.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn the_profile_family_is_left_out_while_its_switch_is_off() {
+    let switches = |profile| Switches {
+        sync: true,
+        deadman: true,
+        profile,
+    };
+    assert!(!switches(false).includes(Family::Profile));
+    assert!(switches(true).includes(Family::Profile));
+    assert!(switches(false).includes(Family::Memory));
+}
+
+#[test]
+fn a_store_not_open_yet_fails_its_erase_until_it_opens() {
+    let open = Arc::new(AtomicBool::new(false));
+    let seen = open.clone();
+    let copy = LateCopy::new("late", "the store is not open", move || {
+        seen.load(Ordering::SeqCst).then(|| Ok(()))
+    });
+    assert_eq!(copy.name(), "late");
+    assert_eq!(
+        copy.erase().unwrap_err().to_string(),
+        "the store is not open"
+    );
+    open.store(true, Ordering::SeqCst);
+    assert!(copy.erase().is_ok());
 }

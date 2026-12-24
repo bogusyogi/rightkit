@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.3
+- Additive, moved from an app, not compiled: feature `host`, `host_errors::job_error`, an `ApiError` or `ReplayRefusal` as the job error a host answers with. Adds `rightkit-job-queue` with that feature.
 - Moved from a host, not compiled: `owner_api::call` and `host_pass::{replay_signal, ReplayRun, ReplayRefusal, ReplayWords}`. The host supplies the refusal sentences.
 - Changed before its first release: `host_pass::reported_pass` takes `ready` and `duty` first and does nothing unless both allow. Not compiled.
 - Additive, written, not compiled: `methods` (the `assist.*`, `duty.*`, `schedule.*` and `rule.*` names, `changes_things`, `owner_ui_only`) and `rule_runner::{raise_run, FinishedRun}`.

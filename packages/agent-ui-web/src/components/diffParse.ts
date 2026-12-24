@@ -49,3 +49,9 @@ export function visibleDiffLines(lines: DiffLine[], expanded: boolean): { lines:
 export function gutterNumber(line: DiffLine): number | undefined {
   return line.type === 'add' ? line.afterNum : line.beforeNum
 }
+
+/** The mark in front of a line: `+` added, `-` removed, else a space. */
+export function diffLineMarker(type: DiffLine['type']): '+' | '-' | ' ' {
+  if (type === 'add') return '+'
+  return type === 'remove' ? '-' : ' '
+}

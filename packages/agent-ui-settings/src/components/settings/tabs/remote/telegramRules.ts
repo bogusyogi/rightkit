@@ -1,6 +1,15 @@
-import type { TelegramRemoteStatus } from "@rightkit/agent-ui-core/lib/types";
+import type {
+  TelegramRemoteStatus,
+  TelegramRemoteTest,
+  TelegramRemoteUsers,
+} from "@rightkit/agent-ui-core/lib/types";
 
 export type Readiness = "pass" | "warn" | "block";
+
+/** A verdict as reported, read as `warn` when it is missing or not one of the three. */
+export function readinessOrWarn(verdict: string | undefined): Readiness {
+  return verdict === "pass" || verdict === "block" ? verdict : "warn";
+}
 
 export function telegramReadiness(status: TelegramRemoteStatus) {
   const runtime = status.runtime;
@@ -11,6 +20,40 @@ export function telegramReadiness(status: TelegramRemoteStatus) {
     bindings: (status.bindingStoreReadable ? "pass" : "warn") as Readiness,
     pollSuccess: (runtime?.lastSuccessAt ? "pass" : status.longPollRequested ? "warn" : "block") as Readiness,
     activeChats: ((runtime?.activeChatCount ?? 0) > 0 ? "pass" : "warn") as Readiness,
+  };
+}
+
+/**
+ * What a remote status page shows of the three Telegram reads, any of which may be missing. A
+ * value that was not reported counts as none; a text that was not reported stays undefined.
+ */
+export function telegramRemoteFacts(
+  status: TelegramRemoteStatus | null | undefined,
+  test: TelegramRemoteTest | null | undefined,
+  users: TelegramRemoteUsers | null | undefined,
+) {
+  const readiness = status ? telegramReadiness(status) : null;
+  return {
+    state: status?.state ? status.state.replace(/_/g, " ") : undefined,
+    allowedUsers: status?.allowedUserCount ?? 0,
+    longPollRequested: Boolean(status?.longPollRequested),
+    bindings: status?.bindingCount ?? 0,
+    activeChats: status?.runtime?.activeChatCount ?? 0,
+    lastError: status?.runtime?.lastError || undefined,
+    verdict: test?.verdict,
+    checks: test?.checks ?? [],
+    usersVerdict: users?.verdict,
+    userCount: users?.userCount ?? 0,
+    usersNotice: users?.detail || users?.error ? (users.detail ?? users.error ?? undefined) : undefined,
+    recentUsers: users?.users ?? [],
+    tones: {
+      bot: readinessOrWarn(readiness?.bot),
+      allowedUsers: readinessOrWarn(readiness?.allowedUsers),
+      longPoll: readinessOrWarn(readiness?.longPoll),
+      bindings: readinessOrWarn(readiness?.bindings),
+      activeChats: readinessOrWarn(readiness?.activeChats),
+      verdict: readinessOrWarn(test?.verdict),
+    },
   };
 }
 

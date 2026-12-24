@@ -683,8 +683,321 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     return api("GET", "/workspace/file?" + query.toString());
   }
 
+  // New output keeps the reader at the bottom only when they were already near it.
+  function keepAtBottom(view, add) {
+    const pinned = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
+    add();
+    if (pinned) view.scrollTop = view.scrollHeight;
+  }
   function appendMention(text, path) {
     return (text && !text.endsWith(" ") ? text + " " : text) + "@" + path + " ";
+  }
+
+  // The page below is the same object the actions above take, with page.history = pageState() and
+  // the drawing and showing methods each function names. The host draws; these keep the state.
+
+  function pageState() {
+    const state = { token: null, guest: null, sessions: [], current: null, stream: null, busy: false, filesPath: "" };
+    resetTranscript(state);
+    return state;
+  }
+
+  function resetTranscript(state) {
+    Object.assign(state, {
+      lastSeq: 0, live: null, liveReasoning: null, tools: new Map(), approvals: new Map(), questions: new Map(),
+      plan: null, turns: [], turn: null, rewound: [],
+    });
+  }
+
+  // Adds a drawn node to the transcript and to the turn it belongs to, so a rewind can hide it.
+  function appendNode(history, view, node) {
+    keepAtBottom(view, () => {
+      view.append(node);
+      if (history.turn) history.turn.nodes.push(node);
+    });
+    return node;
+  }
+
+  // page.showBusy(busy, { stoppable, writable })
+  function setBusy(page, busy) {
+    const { guest } = page.history;
+    page.history.busy = busy;
+    page.showBusy(busy, { stoppable: canStop(guest, busy), writable: canWrite(guest) });
+  }
+
+  // page.approvalSettled(card, outcome)
+  function settleApproval(page, id, outcome) {
+    const card = page.history.approvals.get(id);
+    if (settleFirst(card)) page.approvalSettled(card, outcome);
+  }
+
+  // page.questionSettled(card)
+  function settleQuestion(page, id) {
+    const card = page.history.questions.get(id);
+    if (settleFirst(card)) page.questionSettled(card);
+  }
+
+  // page.planSettled(card, outcome)
+  function settlePlan(page, outcome) {
+    const card = page.history.plan;
+    if (settleFirst(card)) page.planSettled(card, outcome);
+  }
+
+  // Sends one card's answer: lock(true) holds its controls, settled() runs once the daemon took it,
+  // and a refusal gives the controls back before failed(error).
+  async function answerCard({ lock, send, settled, failed }) {
+    lock(true);
+    try {
+      await send();
+      settled();
+    } catch (error) {
+      lock(false);
+      failed(error);
+    }
+  }
+
+  // One change of streamChanges. page draws: startLive(reasoning) -> node, appendText(node, text),
+  // setText(node, text), answer(content), userMessage(event), tool(call) -> card,
+  // toolOutput(card, text), toolDone(card, failed), toolSummary(text), approval(change) -> card,
+  // question(change) -> card, plan(change) -> card, usageChanged(change), runFailed(reason),
+  // interrupted(), compacted(); planSettled gets the result's first line, or null.
+  function applyChange(page, change) {
+    const state = page.history;
+    switch (change.type) {
+      case "seq":
+        state.lastSeq = change.seq;
+        break;
+      case "endLive":
+        if (change.answer) state.live = null;
+        if (change.reasoning) state.liveReasoning = null;
+        break;
+      case "startLive":
+        if (change.reasoning) state.liveReasoning = page.startLive(true);
+        else state.live = page.startLive(false);
+        break;
+      case "appendLive":
+        page.appendText(change.reasoning ? state.liveReasoning : state.live, change.text);
+        break;
+      case "replaceLive":
+        page.setText(state.live, change.content);
+        break;
+      case "answer":
+        page.answer(change.content);
+        break;
+      case "userMessage":
+        openTurn(state, change.event.createdAt);
+        page.userMessage(change.event);
+        break;
+      case "busy":
+        setBusy(page, change.busy);
+        break;
+      case "sessionsChanged":
+        refreshSessions(page).catch(() => {});
+        break;
+      case "tool":
+        if (!state.tools.has(change.call.id)) state.tools.set(change.call.id, { card: page.tool(change.call), hasOutput: false });
+        break;
+      case "toolOutput":
+        showOutput(page, state.tools.get(change.id), change.text);
+        break;
+      case "toolDone": {
+        const tool = state.tools.get(change.id);
+        page.toolDone(tool.card, change.failed);
+        if (change.output) showOutput(page, tool, change.output);
+        break;
+      }
+      case "toolSummary":
+        page.toolSummary(change.text);
+        break;
+      case "approval":
+        state.approvals.set(change.call.id, page.approval(change));
+        break;
+      case "approvalSettled":
+        settleApproval(page, change.id, change.outcome);
+        break;
+      case "question":
+        state.questions.set(change.questionId, page.question(change));
+        break;
+      case "questionSettled":
+        settleQuestion(page, change.id);
+        break;
+      case "plan":
+        state.plan = page.plan(change);
+        break;
+      case "planSettled":
+        settlePlan(page, change.summary);
+        break;
+      case "usage":
+        page.usageChanged(change);
+        break;
+      case "runFailed":
+        page.runFailed(change.reason);
+        break;
+      case "interrupted":
+        page.interrupted();
+        break;
+      case "marker":
+        applyMarker(state, change.event);
+        break;
+      case "compacted":
+        page.compacted();
+        break;
+      default:
+        break;
+    }
+  }
+
+  function showOutput(page, tool, text) {
+    page.toolOutput(tool.card, text);
+    tool.hasOutput = tool.hasOutput || Boolean(text);
+  }
+
+  function handleEvent(page, event) {
+    const state = page.history;
+    const view = {
+      lastSeq: state.lastSeq,
+      live: state.live,
+      liveReasoning: state.liveReasoning,
+      plan: state.plan,
+      hasApproval: (id) => state.approvals.has(id),
+      hasQuestion: (id) => state.questions.has(id),
+      tool: (id) => state.tools.get(id) || null,
+    };
+    for (const change of streamChanges(view, event)) applyChange(page, change);
+  }
+
+  // What opening a session decides before anything is drawn.
+  function openingOf(history, sessionId) {
+    const current = sessionRow(history.sessions, sessionId);
+    return { current, readOnly: !canWrite(history.guest), busy: Boolean(current.turnActive) };
+  }
+
+  // Leaves the open session's stream and follows this one from its start. page.cleared() empties
+  // the transcript, page.opened(session, { readOnly }) shows the session, page.reconnecting(error),
+  // page.streamEnded(), page.focusPrompt().
+  function openSession(page, sessionId) {
+    const state = page.history;
+    if (state.stream) state.stream.abort();
+    resetTranscript(state);
+    page.cleared();
+    const { current, readOnly, busy } = openingOf(state, sessionId);
+    state.current = current;
+    page.opened(current, { readOnly });
+    setBusy(page, busy);
+    keepSessionAddress(sessionId);
+    const controller = new AbortController();
+    state.stream = controller;
+    follow(sessionId, controller, {
+      cursor: () => state.lastSeq,
+      advance: (seq) => { state.lastSeq = seq; },
+      handle: (event) => handleEvent(page, event),
+      reconnecting: (error) => page.reconnecting(error),
+      ended: () => page.streamEnded(),
+    });
+    if (!readOnly) page.focusPrompt();
+  }
+
+  // page.showSessions(sessions); a guest lists none.
+  async function refreshSessions(page) {
+    const sessions = await listSessions(page.history.guest);
+    if (!sessions) return;
+    page.history.sessions = sessions;
+    page.showSessions(sessions);
+  }
+
+  // Lists the sessions again and opens this one, which may be new to the list.
+  async function showSession(page, sessionId) {
+    await refreshSessions(page);
+    openSession(page, sessionId);
+  }
+
+  // Creates a session from the form's fields, as createSession takes them, and opens it.
+  // page.sessionCreated() puts the form away once the daemon has made it.
+  async function startSession(page, fields) {
+    const created = await createSession(fields);
+    page.sessionCreated();
+    await showSession(page, created.id);
+  }
+
+  // Enter sends what is typed; with Shift it is a new line, and while composing it picks a candidate.
+  const sendsOnKey = (event) => event.key === "Enter" && !event.shiftKey && !event.isComposing;
+
+  // Keeps what a sign-in entry grants and says how to go on: a guest has the one shared session,
+  // anyone else lists their sessions before opening the one the address names.
+  function admit(history, entry) {
+    if (entry.guest) {
+      history.guest = entry.guest;
+      history.sessions = entry.sessions;
+    }
+    return { guest: entry.guest || null, list: !entry.guest, open: entry.open || null };
+  }
+
+  // Signs in and shows what the token may see: a guest the shared session, anyone else their
+  // sessions and the one the address names. page.sharedTitle, page.signedIn(),
+  // page.guestEntered(guest, canApprove).
+  async function enter(page, value) {
+    const state = page.history;
+    state.token = value;
+    const entry = await signIn(value, page.sharedTitle);
+    page.signedIn();
+    const { guest, list, open } = admit(state, entry);
+    if (guest) page.guestEntered(guest, canApprove(guest));
+    if (list) await refreshSessions(page);
+    if (open) openSession(page, open);
+  }
+
+  const signInFailure = (error, kept) => ({ refused: error.status === 401, kept });
+
+  // Signs in with value. page.signInFailed(error, { refused, kept }): refused for a 401, kept for
+  // a token this client read rather than one the person typed.
+  async function signInWith(page, value, kept = false) {
+    try {
+      await enter(page, value);
+    } catch (error) {
+      page.signInFailed(error, signInFailure(error, kept));
+    }
+  }
+
+  // A credential the daemon no longer renews: the token is forgotten.
+  function endSession(page) {
+    page.history.token = null;
+    page.sessionEnded();
+  }
+
+  // Keeps the credential renewed and signs in with the linked or kept token, if there is one.
+  // page.sessionEnded(), page.signInNeeded().
+  function start(page) {
+    const state = page.history;
+    keepRenewed({ stream: () => state.stream, ended: () => endSession(page) });
+    const value = readToken();
+    if (value) signInWith(page, value, true);
+    else page.signInNeeded();
+  }
+
+  async function stopTurn(page) {
+    const session = page.session();
+    if (!session) return;
+    try {
+      await interrupt(session.id);
+    } catch (error) {
+      page.failed("stop", error);
+    }
+  }
+
+  // Where the file browser is at path, or null with no folder to browse. location is what to name
+  // it, parent the path above (null at the top) and tree the listing on its way.
+  function browseAt(history, typed, path) {
+    const root = browseRoot(history.current, typed);
+    if (!root) return null;
+    const at = path || "";
+    history.filesPath = at;
+    return { location: at || root, parent: at ? parentPath(at) : null, tree: workspaceTree(root, at) };
+  }
+
+  // A workspace file as the text a viewer shows. words: { truncated, unreadable(file) }.
+  function fileText(file, words) {
+    if (typeof file.content !== "string") return words.unreadable(file);
+    return file.content + (file.truncated ? words.truncated : "");
   }
 
   return {
@@ -694,6 +1007,9 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     parseSlash, slashMatches, folderName, parentPath, sortEntries, workspaceTree, workspaceFile, appendMention,
     openTurn, signIn, canApprove, decisionOutcome, streamChanges,
     keepRenewed, canWrite, canStop, settleFirst, listSessions, defaultWorkspace, sessionRow, keepSessionAddress, usageParts, runSlash,
-    browseRoot, forkBefore, rewindTo, undoTurn, redoTurn, pickMode,
+    browseRoot, forkBefore, rewindTo, undoTurn, redoTurn, pickMode, keepAtBottom,
+    pageState, resetTranscript, appendNode, setBusy, settleApproval, settleQuestion, settlePlan, answerCard,
+    applyChange, handleEvent, openSession, refreshSessions, enter, signInWith, start, stopTurn, browseAt, fileText,
+    openingOf, admit, signInFailure, endSession, showSession, startSession, sendsOnKey,
   };
 };

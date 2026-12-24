@@ -1,6 +1,8 @@
 import { useState } from "react";
 
-export interface UseBlindCompareOptions<Config, Entry, Judged extends { mapping: { label: string; model: string }[] }> {
+type JudgedComparison = { mapping: { label: string; model: string }[]; winnerLabel?: string | null };
+
+export interface UseBlindCompareOptions<Config, Entry, Judged extends JudgedComparison> {
   config: Config | null;
   models: { id: string; enabled: boolean; displayName?: string | null; modelSlug?: string | null }[];
   runCompare: (config: Config, prompt: string, models: string[]) => Promise<{ id: string; entries: Entry[] }>;
@@ -11,7 +13,7 @@ export interface UseBlindCompareOptions<Config, Entry, Judged extends { mapping:
 }
 
 /** A blind model comparison: pick models, run one prompt, judge a label, reveal. */
-export function useBlindCompare<Config, Entry, Judged extends { mapping: { label: string; model: string }[] }>({
+export function useBlindCompare<Config, Entry, Judged extends JudgedComparison>({
   config,
   models,
   runCompare,
@@ -31,6 +33,8 @@ export function useBlindCompare<Config, Entry, Judged extends { mapping: { label
 
   const modelForLabel = (label: string) =>
     reveal?.mapping.find((m) => m.label === label)?.model ?? null;
+
+  const isWinner = (label: string) => reveal?.winnerLabel === label;
 
   function toggle(id: string) {
     setSelected((s) => (s.includes(id) ? s.filter((m) => m !== id) : [...s, id]));
@@ -86,6 +90,7 @@ export function useBlindCompare<Config, Entry, Judged extends { mapping: { label
     picking,
     enabledModels,
     modelForLabel,
+    isWinner,
     run,
     canRun,
     pick,

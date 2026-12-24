@@ -133,6 +133,16 @@ export function quietProcessMs(quietSeconds: number | undefined): number | null 
   return typeof quietSeconds === "number" && quietSeconds >= 60 ? quietSeconds * 1000 : null;
 }
 
+/** A score, confidence or rate as it is shown: a fixed number of decimals. */
+export function formatScore(value: number, digits = 2): string {
+  return value.toFixed(digits);
+}
+
+/** The latest line a process wrote, under whichever name the engine gave it. */
+export function processOutputLine(process: { lastLine?: string; lastOutputLine?: string }): string | undefined {
+  return process.lastLine || process.lastOutputLine;
+}
+
 /** The first of `brands` named in the workspace path, else the folder name up to its first - or _. */
 export function projectBrandFor(workspaceRoot: string, brands: readonly string[]): string | null {
   const root = workspaceRoot.toLowerCase();
@@ -173,4 +183,14 @@ export function toolListStatus(
 
 export function capitalizeFirst(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+/** The data URL of base64 `data` of the media type `mimeType`. */
+export function dataUrl(mimeType: string, data: string): string {
+  return `data:${mimeType};base64,${data}`;
+}
+
+/** The data URL of an image attachment; nothing for any other kind. */
+export function imageSource(attachment: { type: string; mimeType: string; data: string }): string | undefined {
+  return attachment.type === "image" ? dataUrl(attachment.mimeType, attachment.data) : undefined;
 }

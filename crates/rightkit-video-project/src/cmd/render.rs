@@ -1,24 +1,24 @@
 //! `render`: the project timeline to a delivered file. Every placed source is reverified first,
-//! the finished look is the host's ([`RenderHost`]), a YouTube render that burns captions without a
-//! chosen style places them from the picture and saves the evidence, music is ducked under speech,
-//! and a dry run writes nothing.
+//! the finished look comes from the host's finishing choices and framing ([`RenderHost`]), a
+//! YouTube render that burns captions without a chosen style places them from the picture and saves
+//! the evidence, music is ducked under speech, and a dry run writes nothing.
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
 use rightkit_engine_host::env::Env;
-use rightkit_timeline::{Preset, Timeline};
+use rightkit_timeline::{FaceTracks, Preset, Timeline};
 use serde_json::{json, Value};
 
 use crate::captions;
 use crate::cmd::project::{open_mode, Request};
 use crate::engine::{analysis_dir, bad, media_tools, project_font, write_json};
-use crate::finishing::saved_encoder;
+use crate::finishing::{saved_encoder, FinishRequest, Finishing};
 use crate::loudness::LoudnessSetting;
-use crate::render::{self, EncoderChoice, RenderFinish, RenderOptions, RenderOrigin};
+use crate::render::{self, EncoderChoice, RenderOptions, RenderOrigin};
 use crate::source::verify_placed;
-use crate::{MediaTools, Project, ProjectError};
+use crate::{Project, ProjectError};
 
 /// The parts of a render that live in the host.
 pub trait RenderHost {
@@ -33,16 +33,18 @@ pub trait RenderHost {
         cancel: Option<Arc<AtomicBool>>,
     ) -> Result<(Self::Job, Arc<AtomicBool>), ProjectError>;
 
-    /// The finished look of `timeline` at `preset`. A dry run writes nothing.
-    fn finish(
+    /// The application's finishing choices, which give the render its finished look.
+    fn finishing(&self) -> &Finishing;
+
+    /// The framing of `timeline` at `preset`; `auto` approves it without a reviewer.
+    fn face_tracks(
         &self,
         project: &Project,
-        tools: &MediaTools,
         timeline: &Timeline,
         preset: Preset,
-        dry_run: bool,
+        auto: bool,
         progress: &mut dyn FnMut(&Value),
-    ) -> Result<RenderFinish, ProjectError>;
+    ) -> Result<Option<FaceTracks>, ProjectError>;
 }
 
 /// Runs a [`Request::Render`]. `default_timeout` bounds the encode of a request that names none;
@@ -84,7 +86,17 @@ pub fn m_render<H: RenderHost>(
     };
     // Integrity errors must precede the finishing and framing gates (locked invariant).
     verify_placed(&p, p.timeline())?;
-    let mut finish = host.finish(&p, &tools, p.timeline(), preset, dry_run, progress)?;
+    let mut finish = host.finishing().main_render_finish(
+        env,
+        &p,
+        &tools,
+        FinishRequest {
+            timeline: p.timeline(),
+            preset,
+            write: !dry_run,
+        },
+        |auto| host.face_tracks(&p, p.timeline(), preset, auto, progress),
+    )?;
     let caption_placement = std::mem::take(&mut finish.caption_placement);
     let room_tone = finish.room_tone;
     let mut opts = RenderOptions {

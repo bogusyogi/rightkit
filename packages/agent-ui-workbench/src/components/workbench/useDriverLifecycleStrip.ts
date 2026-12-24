@@ -11,6 +11,12 @@ import { useDriverLifecycle } from "./useDriverLifecycle.js";
 
 export type Tone = "ready" | "active" | "attention" | "failed" | "idle";
 
+/** A recovery action stands in for both Retry and Manage. */
+export function driverStripButtons(recoveryReason: DriverRecoveryReason | null | undefined, showRetry: boolean) {
+  const recovering = Boolean(recoveryReason);
+  return { recovery: recovering, retry: !recovering && showRetry, manage: !recovering };
+}
+
 const lifecyclePresentation: Record<
   DriverLifecycle | "waiting_for_child" | "not_started" | "status_unavailable",
   { label: string; tone: Tone; detail: string }
@@ -219,7 +225,7 @@ export function useDriverLifecycleStrip({
     detail,
     primaryActionLabel,
     primaryAction,
-    showRetry,
+    buttons: driverStripButtons(recoveryReason, showRetry),
     driverLabel,
     metadata,
   };

@@ -34,6 +34,30 @@ export function buildStructuredQuestionAnswers(
   return answers;
 }
 
+/** Every question needs a choice, and the free-text choice needs its text. */
+export function structuredAnswersIncomplete(
+  questions: StructuredQuestion[],
+  state: StructuredQuestionAnswerState[],
+  otherLabel: string,
+): boolean {
+  return questions.some((_, index) => {
+    const current = state[index];
+    if (!current || current.selected.length === 0) return true;
+    return current.selected.includes(otherLabel) && current.otherText.trim() === "";
+  });
+}
+
+/** Hands the answers over only when they are complete, however the submit was asked for. */
+export function submitStructuredAnswers(
+  questions: StructuredQuestion[],
+  state: StructuredQuestionAnswerState[],
+  otherLabel: string,
+  onSubmit: (answers: Record<string, string | string[]>) => void,
+): void {
+  if (structuredAnswersIncomplete(questions, state, otherLabel)) return;
+  onSubmit(buildStructuredQuestionAnswers(questions, state, otherLabel));
+}
+
 /** Selection state for a set of structured questions; `otherLabel` is the free-text choice. */
 export function useStructuredAnswers(questions: StructuredQuestion[], otherLabel: string) {
   const [state, setState] = useState<StructuredQuestionAnswerState[]>(() =>
@@ -51,12 +75,7 @@ export function useStructuredAnswers(questions: StructuredQuestion[], otherLabel
   );
 
   const submitDisabled = useMemo(
-    () =>
-      questions.some((_, index) => {
-        const current = state[index];
-        if (!current || current.selected.length === 0) return true;
-        return current.selected.includes(otherLabel) && current.otherText.trim() === "";
-      }),
+    () => structuredAnswersIncomplete(questions, state, otherLabel),
     [otherLabel, questions, state],
   );
 
@@ -93,7 +112,8 @@ export function useStructuredAnswers(questions: StructuredQuestion[], otherLabel
     submitDisabled,
     handleSelect,
     handleOtherText,
-    answers: () => buildStructuredQuestionAnswers(questions, state, otherLabel),
+    submit: (onSubmit: (answers: Record<string, string | string[]>) => void) =>
+      submitStructuredAnswers(questions, state, otherLabel, onSubmit),
   } as const;
 }
 

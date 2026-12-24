@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { createElement, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { totalTokens } from "@rightkit/agent-ui-web/contexts/usage";
-import { COLLAPSE_THRESHOLD, INITIAL_SHOW, gutterNumber, parseDiff, visibleDiffLines } from "@rightkit/agent-ui-web/components/diffParse";
+import { COLLAPSE_THRESHOLD, INITIAL_SHOW, diffLineMarker, gutterNumber, parseDiff, visibleDiffLines } from "@rightkit/agent-ui-web/components/diffParse";
 import { matchingMessageIds, stepMatch, useTranscriptSearch } from "@rightkit/agent-ui-web/components/useTranscriptWindow";
+import { approvalToolCallId, messageBody } from "@rightkit/agent-ui-web/components/transcriptRules";
 import { answerRows, readSessionStream, streamCursorAfter } from "@rightkit/agent-ui-web/contexts/SessionContext";
 
 const delta = (seq, text) => ({ $kind: "assistantDelta", seq, text, isReasoning: false });
@@ -113,4 +114,22 @@ test("a diff over the threshold shows its first lines until it is expanded", () 
 test("added lines carry the new number and the others the old one", () => {
   const lines = parseDiff("@@ -5,2 +9,2 @@\n same\n-old\n+new");
   assert.deepEqual(lines.map(gutterNumber), [undefined, 5, 6, 10]);
+});
+
+test("only a finished answer is markdown, and a diff is drawn as one", () => {
+  const patch = "@@ -1 +1 @@\n-a\n+b";
+  assert.equal(messageBody({ role: "assistant", text: "hello" }), "markdown");
+  assert.equal(messageBody({ role: "assistant", text: "hello", streaming: true }), "text");
+  assert.equal(messageBody({ role: "assistant", text: patch }), "diff");
+  assert.equal(messageBody({ role: "assistant", text: patch, streaming: true }), "text");
+  assert.equal(messageBody({ role: "tool", text: patch }), "diff");
+  assert.equal(messageBody({ role: "tool", text: "done" }), "text");
+  assert.equal(messageBody({ role: "user", text: patch }), "text");
+});
+
+test("an approval and a diff line say what they are", () => {
+  assert.equal(approvalToolCallId({ role: "approval", toolCallId: "t1" }), "t1");
+  assert.equal(approvalToolCallId({ role: "approval" }), undefined);
+  assert.equal(approvalToolCallId({ role: "tool", toolCallId: "t1" }), undefined);
+  assert.deepEqual(["add", "remove", "context", "header"].map(diffLineMarker), ["+", "-", " ", " "]);
 });

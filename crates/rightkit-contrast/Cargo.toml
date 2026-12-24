@@ -1,16 +1,21 @@
 [package]
 name = "rightkit-contrast"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 license = "MIT OR Apache-2.0"
-description = "Colour contrast owner: WCAG relative luminance, contrast ratio and readable ink on a background for sRGB colours, std only."
+description = "Colour contrast owner: WCAG relative luminance, contrast ratio, readable ink and OKLCH conversion for sRGB colours; std only unless the engine commands are enabled."
 readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
 keywords = ["color", "contrast", "wcag", "luminance"]
 include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
+[features]
+# The `color.*` engine commands (`cmd`), for an app engine that serves them.
+engine-commands = ["dep:serde_json"]
+
 [dependencies]
+serde_json = { version = "1.0", optional = true }
 
 [package.metadata.rightkit]
 continuous = false

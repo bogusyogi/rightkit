@@ -58,3 +58,21 @@ export function childDepthReach(maxDepth: number): "root" | "child" | "deeper" {
   if (maxDepth === 1) return "root";
   return maxDepth > 2 ? "deeper" : "child";
 }
+
+/** The policy editor's changes; a change the rules refuse is not reported. */
+export function childPolicyEditor<Policy extends ChildPolicyShape>(
+  policy: Policy,
+  onChange: (policy: Policy) => void,
+) {
+  const apply = (next: Policy | null) => {
+    if (next) onChange(next);
+  };
+  return {
+    allowedIds: allowedChildProviderIds(policy),
+    toggleAllowed: (id: Parameters<typeof toggleAllowedChild>[1]) => apply(toggleAllowedChild(policy, id)),
+    setDefaultChild: (raw: string) => apply(withDefaultChild(policy, raw)),
+    setMaxDepth: (depth: number) => onChange(withMaxDepth(policy, depth)),
+    setPermitHints: (allowed: boolean) => onChange({ ...policy, permitModelProviderHints: allowed }),
+    reset: () => onChange(defaultChildPolicy() as unknown as Policy),
+  };
+}

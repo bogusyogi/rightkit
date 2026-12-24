@@ -107,6 +107,7 @@ public actor LocalRuntime {
 
     private let engine: LocalAgentEngine
     private var live: Handle?
+    private var turnEnd: LocalTurnEnd?
 
     public init(configuration: Configuration, engine: LocalAgentEngine) throws {
         self.engine = engine
@@ -149,11 +150,15 @@ public actor LocalRuntime {
     public func submit(_ text: String) async throws -> LocalTurnResult {
         guard let turnHandle = live else { throw Failure.turn("runtime has been shut down") }
 
+        let end = LocalTurnEnd()
+        turnEnd = end
+
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async { [turnHandle, engine] in
                 let status = text.withCString {
                     engine.runtimeSubmit(turnHandle.raw, $0)
                 }
+                end.finish()
                 let failure: String? = status == 0
                     ? nil
                     : engine.takeString(
@@ -193,9 +198,15 @@ public actor LocalRuntime {
         engine.runtimeSetCursor(live.raw, cursor)
     }
 
-    public func checkpoint() -> String? {
-        guard let live else { return nil }
-        return engine.takeString(engine.runtimeCheckpoint(live.raw))
+    /// The engine answers only between turns, so the wait is off this actor: a stop or an approval must
+    /// still reach the turn in flight.
+    public func checkpoint() async -> String? {
+        guard let handle = live else { return nil }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { [handle, engine] in
+                continuation.resume(returning: engine.takeString(engine.runtimeCheckpoint(handle.raw)))
+            }
+        }
     }
 
     public func sessionRecap() throws -> String? {
@@ -400,9 +411,38 @@ extension LocalRuntime {
         }
     }
 
-    public func shutDown() {
+    /// Stops the turn in flight for good. The engine lowers its interrupt flag as a turn starts, so a
+    /// stop that arrives first is lost: it is repeated until the turn has returned.
+    public func halt() {
         interrupt()
+        guard let handle = live, let end = turnEnd, !end.isFinished else { return }
+        Task.detached { [engine] in
+            await end.repeatUntilFinished { engine.runtimeInterrupt(handle.raw) }
+        }
+    }
+
+    public func shutDown() {
+        halt()
         live = nil
+    }
+}
+
+/// Set once a submitted turn has returned, from whichever thread ran it.
+final class LocalTurnEnd: @unchecked Sendable {
+    private let lock = NSLock()
+    private var finished = false
+
+    var isFinished: Bool { lock.withLock { finished } }
+
+    func finish() { lock.withLock { finished = true } }
+
+    func repeatUntilFinished(_ stop: @Sendable () -> Void) async {
+        var pause = Duration.milliseconds(5)
+        while !isFinished {
+            try? await Task.sleep(for: pause)
+            if !isFinished { stop() }
+            pause = min(pause * 2, .milliseconds(100))
+        }
     }
 }
 

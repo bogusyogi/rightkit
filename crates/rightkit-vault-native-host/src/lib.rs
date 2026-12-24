@@ -37,6 +37,9 @@ pub mod protocol;
 pub mod register;
 pub mod upstream;
 
+/// The engine method this host calls while an agent is using the browser, for [`register::command_line::LockdownNames`].
+pub use rightkit_password_vault::names::BROWSER_LOCKDOWN as LOCKDOWN;
+
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

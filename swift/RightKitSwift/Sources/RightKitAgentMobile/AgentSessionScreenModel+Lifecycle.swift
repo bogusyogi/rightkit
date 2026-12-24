@@ -26,13 +26,32 @@ extension AgentSessionScreenModel {
     }
 
     public func start(host: AgentSessionScreenHost) async {
-        if model.currentSessionId != nil { await model.shutDown() }
-        startError = nil
-        guard let workspace = workspaceForStart(host.workspaces), let selectedModelId else { return }
-        guard let account = host.providers.accounts.first(where: { $0.id == selectedAccountId }) else { return }
+        _ = await startSession(host: host)
+    }
 
+    @discardableResult
+    func supersedeLaunch() -> Int {
+        launched = nil
+        launchRevision += 1
+        return launchRevision
+    }
+
+    /// Returns the id of the chat it created.
+    func startSession(host: AgentSessionScreenHost) async -> String? {
+        let revision = supersedeLaunch()
+        if model.currentSessionId != nil { await model.shutDown() }
+        guard revision == launchRevision else { return nil }
+        startError = nil
+        guard let workspace = workspaceForStart(host.workspaces), let selectedModelId else { return nil }
+        guard let account = host.providers.accounts.first(where: { $0.id == selectedAccountId }) else { return nil }
+        guard await settleTrust(of: workspace, host: host) else { return nil }
+        // Another chat may have been opened while the question was up.
+        guard revision == launchRevision, model.currentSessionId == nil else { return nil }
+
+        var created: String?
         do {
             let credentials = try await bootstrapCredentials(for: account, host: host)
+            guard revision == launchRevision else { return nil }
             let record = host.sessions.create(
                 workspaceId: workspace.id,
                 providerAccountId: account.id,
@@ -40,12 +59,14 @@ extension AgentSessionScreenModel {
                 permissionMode: permissionMode,
                 reasoningEffort: reasoningEffort == "auto" ? nil : reasoningEffort
             )
+            created = record.id
             activeWorkspace = workspace
             try await launch(record, model: selectedModelId, account: account, workspace: workspace,
-                             credentials: credentials, host: host)
+                             credentials: credentials, revision: revision, host: host)
         } catch {
-            startError = Self.describe(error)
+            if revision == launchRevision { startError = Self.describe(error) }
         }
+        return created
     }
 
     private func workspaceForStart(_ workspaces: LocalWorkspaceStore) -> LocalWorkspace? {
@@ -59,7 +80,8 @@ extension AgentSessionScreenModel {
     }
 
     public func resume(_ record: AgentSessionRecord<TranscriptMessage, UsageState>, host: AgentSessionScreenHost) async {
-        if model.currentSessionId == record.id, model.state == .ready || model.state == .running {
+        if model.currentSessionId == record.id,
+           model.state == .running || (model.state == .ready && holdsRecordedTrust(host)) {
             homeVisible = false
             loadDraft(sessionID: record.id, host: host)
             return
@@ -68,7 +90,9 @@ extension AgentSessionScreenModel {
             startError = labels.chatStillRunning
             return
         }
+        let revision = supersedeLaunch()
         await model.shutDown()
+        guard revision == launchRevision else { return }
         model.showSavedHistory(record)
         loadDraft(sessionID: record.id, host: host)
         homeVisible = false
@@ -82,13 +106,65 @@ extension AgentSessionScreenModel {
         permissionMode = AgentPermissionMode.stored(record.permissionMode).rawValue
         reasoningEffort = record.reasoningEffort ?? "auto"
         activeWorkspace = workspace
+        guard await settleTrust(of: workspace, host: host) else {
+            if revision == launchRevision, model.currentSessionId == record.id { startError = labels.trustUndecided }
+            return
+        }
+        // Another chat may have been opened while the question was up.
+        guard revision == launchRevision, model.currentSessionId == record.id else { return }
         do {
             let credentials = try await bootstrapCredentials(for: account, host: host)
+            guard revision == launchRevision else { return }
             try await launch(record, model: record.model, account: account, workspace: workspace,
-                             credentials: credentials, host: host)
+                             credentials: credentials, revision: revision, host: host)
         } catch {
-            startError = Self.describe(error)
+            if revision == launchRevision { startError = Self.describe(error) }
         }
+    }
+
+    private func settleTrust(of workspace: LocalWorkspace, host: AgentSessionScreenHost) async -> Bool {
+        await trustQuestion.settle(
+            workspace, generalChatSource: labels.generalChatSource, decisions: host.workspaceTrust)
+    }
+
+    private func holdsRecordedTrust(_ host: AgentSessionScreenHost) -> Bool {
+        launched.map { takeRecordedTrust($0, host: host) } ?? true
+    }
+
+    /// Brings the open engine to the recorded decision. A grant waits for the next turn, which reopens the
+    /// engine with it, so no message on its way is lost. False when a trusted engine had its trust taken
+    /// away: it must close now.
+    private func takeRecordedTrust(_ launched: AgentLaunchedTrust, host: AgentSessionScreenHost) -> Bool {
+        let trusted = LocalWorkspaceTrustStore.trusted
+        if AgentSessionTrust.current(for: launched.workspaceID, host.workspaceTrust) == trusted {
+            model.nextTurnTrust = model.engineTrust == trusted ? nil : trusted
+            return true
+        }
+        model.nextTurnTrust = nil
+        return launched.trust != trusted && model.engineTrust != trusted
+    }
+
+    /// A session keeps the trust its engine opened with, so a changed decision reopens the engine: at once
+    /// when trust is taken away, stopping the turn in flight, and at the next turn when it is granted.
+    public func trustChanged(for workspaceID: String, host: AgentSessionScreenHost) async {
+        guard let id = model.currentSessionId else { return }
+        if let launched, launched.sessionID == id {
+            guard launched.workspaceID == workspaceID, !takeRecordedTrust(launched, host: host) else { return }
+            await relaunch(id, host: host)
+        } else if activeWorkspace?.id == workspaceID,
+                  !model.isTurnActive || !host.workspaceTrust.isTrusted(workspaceID) {
+            await relaunch(id, host: host)
+        }
+    }
+
+    private func relaunch(_ id: String, host: AgentSessionScreenHost) async {
+        if !homeVisible { host.drafts.save(composer, scope: host.draftScope(id)) }
+        let stoppedTurn = model.isTurnActive
+        let revision = supersedeLaunch()
+        await model.shutDown()
+        guard revision == launchRevision, !homeVisible, let record = host.sessions.record(id: id) else { return }
+        await resume(record, host: host)
+        if stoppedTurn, model.currentSessionId == id { model.markTurnStopped() }
     }
 
     private func resumeTarget(
@@ -127,24 +203,40 @@ extension AgentSessionScreenModel {
 
     private func launch(
         _ record: AgentSessionRecord<TranscriptMessage, UsageState>, model modelID: String,
-        account: ProviderAccount, workspace: LocalWorkspace, credentials: Credentials, host: AgentSessionScreenHost
+        account: ProviderAccount, workspace: LocalWorkspace, credentials: Credentials, revision: Int,
+        host: AgentSessionScreenHost
     ) async throws {
         let root = host.workspaces.url(for: workspace)
-        let trust = host.workspaceTrust.decision(for: workspace.id) ?? LocalWorkspaceTrustStore.untrusted
-        // A connector that cannot be loaded stops the launch.
-        let mcpServers = try await host.makeConnectors().runtimeConfigurations(gate: host.lockGate)
-        try await host.launch(AgentSessionLaunch(
-            account: account,
-            model: modelID,
-            apiKey: credentials.apiKey,
-            tinyFishAPIKey: credentials.tinyFish,
-            githubToken: credentials.githubToken,
-            cloudflare: credentials.cloudflare,
-            record: record,
-            workspace: root,
-            workspaceTrust: trust,
-            mcpServers: mcpServers
-        ))
+        let decisions = host.workspaceTrust
+        let sessionID = record.id
+        let workspaceID = workspace.id
+        // Records what the engine opens with, or answers nil once a newer launch has taken over.
+        let trustAtOpen: @MainActor @Sendable () -> String? = { [weak self] in
+            guard let self, revision == self.launchRevision else { return nil }
+            let trust = AgentSessionTrust.current(for: workspaceID, decisions)
+            self.launched = AgentLaunchedTrust(sessionID: sessionID, workspaceID: workspaceID, trust: trust)
+            return trust
+        }
+        try await AgentSessionTrust.open(
+            workspace.id, decisions: host.workspaceTrust, isCurrent: { revision == self.launchRevision },
+            // A connector that cannot be loaded stops the launch.
+            prepare: { try await host.makeConnectors().runtimeConfigurations(gate: host.lockGate) },
+            engine: { mcpServers, trust in
+                self.launched = AgentLaunchedTrust(sessionID: record.id, workspaceID: workspace.id, trust: trust)
+                try await host.launch(AgentSessionLaunch(
+                    account: account,
+                    model: modelID,
+                    apiKey: credentials.apiKey,
+                    tinyFishAPIKey: credentials.tinyFish,
+                    githubToken: credentials.githubToken,
+                    cloudflare: credentials.cloudflare,
+                    record: record,
+                    workspace: root,
+                    workspaceTrust: trust,
+                    mcpServers: mcpServers,
+                    trustAtOpen: trustAtOpen
+                ))
+            })
     }
 
     /// Branches the open conversation from its checkpoint. `opening` runs before the branch is resumed.

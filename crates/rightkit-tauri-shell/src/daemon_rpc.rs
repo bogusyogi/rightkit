@@ -165,3 +165,177 @@ impl<E: Send + 'static> DaemonRpc<E> {
         self.decode("compare", value)
     }
 }
+
+/// The daemon methods the command macros below call.
+pub mod methods {
+    pub const DEVICES_LIST: &str = "devices.list";
+    pub const DEVICES_RENAME: &str = "devices.rename";
+    pub const DEVICES_REVOKE: &str = "devices.revoke";
+    pub const DEVICES_PAIRING_BEGIN: &str = "devices.pairing.begin";
+    pub const DEVICES_PAIRING_DECIDE: &str = "devices.pairing.decide";
+    pub const COMPETING_RESULTS: &str = "orchestration.competing.results";
+}
+
+impl<E: Send + 'static> DaemonRpc<E> {
+    /// Let the window `label` run `command`, whose feature the host switches with `enabled`.
+    ///
+    /// # Errors
+    ///
+    /// What [`Self::refusal`] makes of the table's refusal.
+    pub fn gate<C: Copy + fmt::Display>(
+        &self,
+        table: &crate::command_policy::CommandTable<C>,
+        label: &str,
+        command: &str,
+        enabled: bool,
+        switched_off: fn() -> E,
+    ) -> Result<(), E> {
+        table
+            .gate(label, command, enabled)
+            .map_err(|refusal| self.refusal(refusal, switched_off))
+    }
+}
+
+/// Define, in the calling module, the five paired-device commands. Each passes [`DaemonRpc::gate`]
+/// before it calls the daemon. `error` is the failure type, `rpc` the host's [`DaemonRpc`], `table`
+/// its [`CommandTable`](crate::command_policy::CommandTable), `switched_off` the failure of a
+/// feature that is off and `enabled` whether this one is on.
+#[macro_export]
+macro_rules! device_link_commands {
+    (
+        error: $error:ty,
+        rpc: $rpc:expr,
+        table: $table:expr,
+        switched_off: $switched_off:expr,
+        enabled: $enabled:expr $(,)?
+    ) => {
+        fn device_gate(
+            webview: &::tauri::Webview<::tauri::Wry>,
+            command: &str,
+        ) -> ::std::result::Result<(), $error> {
+            $rpc.gate(&$table, webview.label(), command, $enabled, $switched_off)
+        }
+
+        #[::tauri::command]
+        pub async fn devices_list(
+            webview: ::tauri::Webview<::tauri::Wry>,
+        ) -> ::std::result::Result<::std::vec::Vec<$crate::daemon_rpc::DeviceRecord>, $error> {
+            device_gate(&webview, "devices_list")?;
+            $rpc.list_devices($crate::daemon_rpc::methods::DEVICES_LIST)
+                .await
+        }
+
+        #[::tauri::command]
+        pub async fn devices_rename(
+            webview: ::tauri::Webview<::tauri::Wry>,
+            device_id: ::std::string::String,
+            name: ::std::string::String,
+        ) -> ::std::result::Result<$crate::daemon_rpc::DeviceRecord, $error> {
+            device_gate(&webview, "devices_rename")?;
+            $rpc.rename_device($crate::daemon_rpc::methods::DEVICES_RENAME, device_id, name)
+                .await
+        }
+
+        #[::tauri::command]
+        pub async fn devices_revoke(
+            webview: ::tauri::Webview<::tauri::Wry>,
+            device_id: ::std::string::String,
+        ) -> ::std::result::Result<(), $error> {
+            device_gate(&webview, "devices_revoke")?;
+            $rpc.revoke_device($crate::daemon_rpc::methods::DEVICES_REVOKE, device_id)
+                .await
+        }
+
+        #[::tauri::command]
+        pub async fn devices_pairing_begin(
+            webview: ::tauri::Webview<::tauri::Wry>,
+        ) -> ::std::result::Result<$crate::daemon_rpc::PairingInvitation, $error> {
+            device_gate(&webview, "devices_pairing_begin")?;
+            $rpc.begin_pairing($crate::daemon_rpc::methods::DEVICES_PAIRING_BEGIN)
+                .await
+        }
+
+        #[::tauri::command]
+        pub async fn devices_pairing_decide(
+            webview: ::tauri::Webview<::tauri::Wry>,
+            pairing_id: ::std::string::String,
+            approve: bool,
+        ) -> ::std::result::Result<$crate::daemon_rpc::PairingDecision, $error> {
+            device_gate(&webview, "devices_pairing_decide")?;
+            $rpc.decide_pairing(
+                $crate::daemon_rpc::methods::DEVICES_PAIRING_DECIDE,
+                pairing_id,
+                approve,
+            )
+            .await
+        }
+    };
+}
+
+/// Define, in the calling module, the command that reads the results of a competing task. The
+/// arguments are those of [`device_link_commands!`](crate::device_link_commands).
+#[macro_export]
+macro_rules! competing_results_command {
+    (
+        error: $error:ty,
+        rpc: $rpc:expr,
+        table: $table:expr,
+        switched_off: $switched_off:expr,
+        enabled: $enabled:expr $(,)?
+    ) => {
+        #[::tauri::command]
+        pub async fn orchestration_competing_results(
+            webview: ::tauri::Webview<::tauri::Wry>,
+            task_id: ::std::string::String,
+        ) -> ::std::result::Result<$crate::daemon_rpc::CompetingResults, $error> {
+            $rpc.gate(
+                &$table,
+                webview.label(),
+                "orchestration_competing_results",
+                $enabled,
+                $switched_off,
+            )?;
+            $rpc.competing_results($crate::daemon_rpc::methods::COMPETING_RESULTS, task_id)
+                .await
+        }
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command_policy::{CommandRule, CommandTable, WindowScope};
+
+    const TABLE: CommandTable<&str> = CommandTable {
+        rules: &[CommandRule {
+            command: "devices_list",
+            capability: "devices",
+            scope: WindowScope::Main,
+        }],
+        main_window: "main",
+        onboarding_window: "setup",
+    };
+
+    const RPC: DaemonRpc<String> = DaemonRpc {
+        call: |_, _| Ok(Value::Null),
+        fail: |code, message| format!("{code}: {message}"),
+    };
+
+    fn switched_off() -> String {
+        "off".to_string()
+    }
+
+    #[test]
+    fn a_gated_command_says_whether_the_caller_or_the_switch_stopped_it() {
+        let gate =
+            |window, enabled| RPC.gate(&TABLE, window, "devices_list", enabled, switched_off);
+        assert_eq!(gate("main", true), Ok(()));
+        assert_eq!(gate("main", false), Err("off".to_string()));
+        for enabled in [true, false] {
+            assert!(matches!(
+                gate("setup", enabled),
+                Err(refused) if refused.starts_with("not-allowed: ")
+            ));
+        }
+    }
+}

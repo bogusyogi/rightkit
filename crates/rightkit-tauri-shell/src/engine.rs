@@ -83,6 +83,19 @@ impl EngineSpec {
             call_timeout: Some(Duration::from_secs(60)),
         }
     }
+
+    /// The spec of an engine sidecar that serves its protocol on stdio (`rightkit-engine-host`'s convention):
+    /// `program <args> --stdio`, with no console window.
+    pub fn stdio(program: impl Into<std::path::PathBuf>, args: &[&str]) -> Self {
+        let program = program.into();
+        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        Self::new(move || {
+            let mut command = OwnedCommand::new(&program);
+            command.command_mut().args(&args).arg("--stdio");
+            command.windows_hide();
+            command
+        })
+    }
 }
 
 /// Who needs the engine, and when it may leave. See [`EngineHost::hold`].
@@ -168,6 +181,19 @@ impl EnginePolicy {
 
     pub fn method_timeout(mut self, method: impl Into<String>, timeout: Duration) -> Self {
         self.method_timeouts.insert(method.into(), timeout);
+        self
+    }
+
+    /// A deadline class: [`EnginePolicy::method_timeout`] for each of `methods`. A method named
+    /// again, here or later, takes the later deadline.
+    pub fn timeout_class(
+        mut self,
+        timeout: Duration,
+        methods: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        for method in methods {
+            self = self.method_timeout(method, timeout);
+        }
         self
     }
 
@@ -1262,6 +1288,21 @@ mod policy_tests {
             Some(Duration::from_secs(10))
         );
         assert_eq!(policy.timeout_for("other", None), None);
+    }
+
+    #[test]
+    fn a_deadline_class_covers_its_methods_and_a_later_class_wins() {
+        let policy = EnginePolicy::default()
+            .timeout_class(Duration::from_secs(600), ["render", "edit"])
+            .timeout_class(Duration::from_secs(300), ["edit", "undo"]);
+        let fallback = Some(Duration::from_secs(10));
+        for (method, seconds) in [("render", 600), ("edit", 300), ("undo", 300), ("other", 10)] {
+            assert_eq!(
+                policy.timeout_for(method, fallback),
+                Some(Duration::from_secs(seconds)),
+                "{method}"
+            );
+        }
     }
 
     #[test]

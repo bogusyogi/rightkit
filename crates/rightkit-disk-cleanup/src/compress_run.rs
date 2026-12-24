@@ -344,19 +344,26 @@ pub struct CompressDefaults<'a> {
 }
 
 pub enum CompressPathError {
+    /// The owner has not switched compression on.
+    Off,
     NotAbsolute,
     Run(CompressRunError),
 }
 
-/// Compresses the file at `path`. An unset quality takes the default and any is clamped to
-/// 1..=100; `max_dimension` above zero resizes, else the size is kept.
+/// Compresses the file at `path`, refused unless `enabled`: the owner's switch, which is off until it
+/// is set. An unset quality takes the default and any is clamped to 1..=100; `max_dimension` above
+/// zero resizes, else the size is kept.
 pub fn compress_path(
+    enabled: bool,
     path: &str,
     quality: Option<u8>,
     max_dimension: Option<u32>,
     defaults: &CompressDefaults<'_>,
     ffmpeg: impl FnOnce() -> Result<VerifiedFfmpeg, String>,
 ) -> Result<Compressed, CompressPathError> {
+    if !enabled {
+        return Err(CompressPathError::Off);
+    }
     let source = PathBuf::from(path);
     if !source.is_absolute() {
         return Err(CompressPathError::NotAbsolute);
@@ -440,4 +447,30 @@ pub fn ffmpeg_beside_app() -> Result<VerifiedFfmpeg, FfmpegMissing> {
             .map_err(FfmpegMissing::Resolve)?;
     let rightkit_ffmpeg::ToolHandle::Verified(verified) = handle;
     Ok(verified)
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+
+    fn defaults() -> CompressDefaults<'static> {
+        CompressDefaults {
+            quality: DEFAULT_QUALITY,
+            output_folder_name: "Compressed",
+            temp_prefix: ".compress",
+            video_limit: VIDEO_LIMIT,
+        }
+    }
+
+    #[test]
+    fn a_compression_that_is_off_is_refused_before_anything_is_read() {
+        let refused = compress_path(false, "not/absolute", None, None, &defaults(), || {
+            Err("FFmpeg must not be looked for".to_string())
+        });
+        assert!(matches!(refused, Err(CompressPathError::Off)));
+        let on = compress_path(true, "not/absolute", None, None, &defaults(), || {
+            Err("FFmpeg must not be looked for".to_string())
+        });
+        assert!(matches!(on, Err(CompressPathError::NotAbsolute)));
+    }
 }

@@ -164,10 +164,6 @@
       "types": "./dist/components/workbench/useApprovalCardFocus.d.ts",
       "import": "./dist/components/workbench/useApprovalCardFocus.js"
     },
-    "./components/workbench/useCopyState": {
-      "types": "./dist/components/workbench/useCopyState.d.ts",
-      "import": "./dist/components/workbench/useCopyState.js"
-    },
     "./components/workbench/useToolApproval": {
       "types": "./dist/components/workbench/useToolApproval.d.ts",
       "import": "./dist/components/workbench/useToolApproval.js"

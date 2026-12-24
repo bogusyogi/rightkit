@@ -35,5 +35,9 @@ export function useReferenceChip(
     label: reference.filename ?? reference.destination,
     supportsOpen: (reference.actions ?? []).includes("open"),
     supportsPreview: (reference.actions ?? []).includes("preview"),
+    /** A repository or a skill is a one-line tag; every other kind is a card. */
+    isTag: reference.kind === "repository" || reference.kind === "skill",
+    /** A repository tag opens when the host takes actions; a skill tag does not. */
+    tagOpens: reference.kind === "repository" && Boolean(onAction),
   } as const;
 }

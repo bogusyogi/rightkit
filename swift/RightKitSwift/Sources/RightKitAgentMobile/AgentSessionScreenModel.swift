@@ -12,6 +12,7 @@ import RightKitLLM
 public final class AgentSessionScreenModel {
     public let model: AgentConversationModel
     public let labels: AgentSessionScreenLabels
+    public let trustQuestion = WorkspaceTrustQuestion()
 
     public var selectedAccountId: String?
     public var selectedWorkspaceId: String?
@@ -31,6 +32,9 @@ public final class AgentSessionScreenModel {
     public var isLoadingDiffWalkthrough = false
     public var diffWalkthroughError: String?
     var modelCatalogRequestID = UUID()
+    /// What the open engine was launched with, and the count that makes an older start or resume stand down.
+    @ObservationIgnored var launched: AgentLaunchedTrust?
+    @ObservationIgnored var launchRevision = 0
     private var speakRepliesRevision = 0
 
     public init(model: AgentConversationModel, labels: AgentSessionScreenLabels) {
@@ -81,7 +85,10 @@ extension AgentSessionScreenModel {
         message.role == .user && !model.isTurnActive
     }
 
-    public func canPin(_ message: TranscriptMessage) -> Bool { message.role == .user }
+    public func canPin(_ message: TranscriptMessage) -> Bool { Self.pinnable(message) }
+
+    /// Only what the person said can be pinned.
+    static func pinnable(_ message: TranscriptMessage) -> Bool { message.role == .user }
 
     public var latestCompletedAssistantReply: TranscriptMessage? {
         model.messages.last {
@@ -95,6 +102,14 @@ extension AgentSessionScreenModel {
         if let id = model.currentSessionId, let record = sessions.record(id: id) { return record.title }
         guard let activeWorkspace else { return labels.generalChatTitle }
         return activeWorkspace.source == labels.generalChatSource ? labels.generalChatTitle : activeWorkspace.name
+    }
+
+    /// Clears the last start failure and returns the name a fork of the open chat starts with.
+    public func prepareFork(
+        _ sessions: AgentSessionStore<TranscriptMessage, UsageState>, suffix: String
+    ) -> String {
+        startError = nil
+        return conversationTitle(sessions) + suffix
     }
 
     public func runtimeStorageDirectory(_ workspaces: LocalWorkspaceStore) -> String? {
@@ -151,7 +166,13 @@ extension AgentSessionScreenModel {
         )
     }
 
-    /// Saves the open chat's draft and shows the launcher with its own draft.
+    /// Keeps the open turn safe and stops voice when the app leaves the screen.
+    public func didEnterBackground(host: AgentSessionScreenHost) {
+        Task { await model.didEnterBackground() }
+        host.stopVoice()
+    }
+
+    /// Saves the open chat's draft, shows the launcher with its own draft and stops voice.
     public func returnHome(host: AgentSessionScreenHost) {
         if let id = model.currentSessionId, !homeVisible {
             host.drafts.save(composer, scope: host.draftScope(id))
@@ -159,6 +180,7 @@ extension AgentSessionScreenModel {
         }
         homeVisible = true
         Task { await model.checkpointNow() }
+        host.stopVoice()
     }
 
     /// Deletes a chat with its draft, closing it first when it is open, and returns it as last saved so the
@@ -167,11 +189,16 @@ extension AgentSessionScreenModel {
         _ record: AgentSessionRecord<TranscriptMessage, UsageState>,
         host: AgentSessionScreenHost, returnHome: () -> Void
     ) async -> AgentSessionRecord<TranscriptMessage, UsageState> {
+        var unsent: String?
         if model.currentSessionId == record.id {
+            supersedeLaunch()
+            unsent = model.takeUnsent()
             await model.shutDown()
             returnHome()
         }
         host.drafts.remove(scope: host.draftScope(record.id))
+        // A message that had not started stays as the chat's draft, so undoing the delete brings it back.
+        if let unsent { host.drafts.save(unsent, scope: host.draftScope(record.id)) }
         let deleted = host.sessions.record(id: record.id) ?? record
         host.sessions.delete(id: record.id)
         return deleted
@@ -219,19 +246,46 @@ extension AgentSessionScreenModel {
         _ initialMessage: String, host: AgentSessionScreenHost,
         attachments files: () -> [(filename: String, data: Data)], accepted: () -> Void
     ) async {
-        await start(host: host)
-        guard model.state == .ready || model.state == .running else { return }
+        let created = await startSession(host: host)
+        guard let created, model.currentSessionId == created else {
+            // It did not open, or another chat took its place: the words also wait on the launcher.
+            if isLauncherState {
+                composer = Self.keeping(initialMessage, ahead: composer)
+                homeDraft = composer
+            } else {
+                homeDraft = Self.keeping(initialMessage, ahead: homeDraft)
+            }
+            return
+        }
+        /// The words wait in the chat that was created. Whatever was typed meanwhile is newer and follows them.
+        func keep() {
+            let scope = host.draftScope(created)
+            // From the launcher the composer is the launcher's; this chat's newer text is then its draft.
+            let kept = Self.keeping(initialMessage, ahead: homeVisible ? host.drafts.load(scope: scope) : composer)
+            host.drafts.save(kept, scope: scope)
+            if !homeVisible { composer = kept }
+        }
+        guard model.state == .ready || model.state == .running else { return keep() }
         do {
             let attachments = try materialize(files(), host: host)
             let message = AgentComposerText.message(
                 initialMessage, attachments: attachments, heading: labels.attachmentsHeading
             )
-            composer = ""
+            // Text typed while the chat opened stays.
+            if composer == initialMessage { composer = "" }
             accepted()
             await model.send(message, continuedProcessing: host.continuedProcessing)
         } catch {
+            keep()
             startError = labels.attachFailed(error.localizedDescription)
         }
+    }
+
+    /// `old` ahead of what was typed since. Text that is `old`, or goes on from it, is left as it is.
+    private static func keeping(_ old: String, ahead newer: String) -> String {
+        if newer.isEmpty { return old }
+        let goesOn = newer.hasPrefix(old) && newer.dropFirst(old.count).first?.isWhitespace != false
+        return goesOn ? newer : old + "\n" + newer
     }
 
     public func exportTranscript(
@@ -249,6 +303,22 @@ extension AgentSessionScreenModel {
             startError = labels.exportFailed(error.localizedDescription)
             return nil
         }
+    }
+}
+
+extension AgentSessionScreenModel {
+    public var canChooseModel: Bool { selectedAccountId != nil && !isLoadingModels }
+
+    /// What the launcher reports: a failed start first, then a failed model list.
+    public var launcherFailureMessage: String? { failureMessage ?? modelFetchError }
+
+    public func canReadReply(whileReading isReading: Bool) -> Bool {
+        latestCompletedAssistantReply != nil && !isReading
+    }
+
+    /// The open workspace when it is a project, not the folder general chat keeps.
+    public var activeProject: LocalWorkspace? {
+        activeWorkspace.flatMap { $0.source == labels.generalChatSource ? nil : $0 }
     }
 }
 #endif

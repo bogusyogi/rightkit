@@ -110,6 +110,16 @@ public struct RightKitLauncherOptions: Equatable, Sendable {
         self.ask = ask
         self.webEngine = webEngine
     }
+
+    /// From a host's stored settings. `offValue` and `handoffValue` are what its ask setting holds for those
+    /// two; any other value asks here. With web search off there is no engine.
+    public init(currency: Bool, dictionary: Bool, shortcuts: Bool, calculator: Bool,
+                storedAsk: String, offValue: String, handoffValue: String,
+                webSearch: Bool, webEngine: RightKitWebEngine) {
+        let ask: RightKitLauncherAsk = storedAsk == offValue ? .off : storedAsk == handoffValue ? .handoff : .here
+        self.init(currency: currency, dictionary: dictionary, shortcuts: shortcuts, calculator: calculator,
+                  ask: ask, webEngine: webSearch ? webEngine : nil)
+    }
 }
 
 public enum RightKitLauncherAppPlace: Sendable {

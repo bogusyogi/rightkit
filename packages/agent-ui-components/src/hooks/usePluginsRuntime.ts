@@ -23,7 +23,7 @@ interface UsePluginsRuntimeOptions {
   onStatus: (status: string) => void;
 }
 
-const EMPTY_PLUGIN_INSTALL_DRAFT: PluginInstallDraft = {
+export const EMPTY_PLUGIN_INSTALL_DRAFT: PluginInstallDraft = {
   sourcePath: "",
   trustAccepted: false,
   overwrite: false,

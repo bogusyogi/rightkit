@@ -33,6 +33,14 @@ export function middlewareDecisionOutcome(decision: string): "deny" | "allow" | 
   return "neutral";
 }
 
+/** What the engine says decided this approval: the policy's source, else the risk label. */
+export function approvalPolicySource(
+  approval: { policySource?: string | null; riskLabel?: string | null },
+  fallback: string,
+): string {
+  return approval.policySource || approval.riskLabel || fallback;
+}
+
 export function approvalRequestPaths(
   detail: string,
   hunkPaths: Array<string | null | undefined> = [],

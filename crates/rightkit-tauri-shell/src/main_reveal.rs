@@ -23,6 +23,18 @@ pub struct FirstWindow {
     pub report: fn(&AppHandle<Wry>, FirstWindowEvent),
 }
 
+impl FirstWindow {
+    /// The window to show once setup finishes: the main one, none on a launch that shows no window.
+    #[must_use]
+    pub fn reveal_after_setup(&self) -> Option<&'static str> {
+        window_after_setup((self.hidden)(), self.main_label)
+    }
+}
+
+fn window_after_setup(hidden: bool, main_label: &'static str) -> Option<&'static str> {
+    (!hidden).then_some(main_label)
+}
+
 /// What happened to the first window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FirstWindowEvent {
@@ -33,6 +45,41 @@ pub enum FirstWindowEvent {
     SetupFailed,
     /// The setup window was closed with setup still pending.
     SetupDeferred,
+}
+
+#[cfg(feature = "logs")]
+impl FirstWindowEvent {
+    /// The log level, event name and fields that record this outcome. `main` and `setup` are the
+    /// host's two window labels.
+    pub fn log_entry(
+        self,
+        main: &'static str,
+        setup: &'static str,
+    ) -> (
+        rightkit_logs::Level,
+        &'static str,
+        Vec<(&'static str, &'static str)>,
+    ) {
+        use rightkit_logs::Level;
+        match self {
+            Self::MainRevealed(reason) => (
+                Level::Info,
+                "window_created",
+                vec![("window", main), ("reason", reason)],
+            ),
+            Self::SetupOpened => (Level::Info, "window_created", vec![("window", setup)]),
+            Self::SetupFailed => (
+                Level::Error,
+                "window_create_failed",
+                vec![("window", setup), ("code", "build_failed")],
+            ),
+            Self::SetupDeferred => (
+                Level::Info,
+                "onboarding_outcome",
+                vec![("outcome", "deferred")],
+            ),
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -197,6 +244,14 @@ impl MainReveal {
         }
     }
 
+    /// The page of the window `window_label` reports that it is ready: reveal the main window if
+    /// its reveal was waiting for this.
+    pub fn shell_ready(&self, app: &AppHandle<Wry>, window_label: &str, host: &FirstWindow) {
+        if self.page_ready(window_label, host.main_label, (host.hidden)()) {
+            self.reveal_restored(app, host);
+        }
+    }
+
     /// Restore the main window's placement and [`present`](Self::present) it.
     pub fn reveal_restored(&self, app: &AppHandle<Wry>, host: &FirstWindow) {
         let restored = (host.restore)(app, host.main_label, true);
@@ -237,5 +292,54 @@ mod tests {
         assert_eq!(reveal.first_surface(false, || true), FirstSurface::Main);
         reveal.resume_setup();
         assert_eq!(reveal.first_surface(false, || true), FirstSurface::Setup);
+    }
+
+    #[cfg(feature = "logs")]
+    #[test]
+    fn each_first_window_outcome_has_its_log_entry() {
+        use rightkit_logs::Level;
+        assert_eq!(
+            FirstWindowEvent::MainRevealed("fallback").log_entry("main", "setup"),
+            (
+                Level::Info,
+                "window_created",
+                vec![("window", "main"), ("reason", "fallback")]
+            )
+        );
+        assert_eq!(
+            FirstWindowEvent::SetupOpened.log_entry("main", "setup"),
+            (Level::Info, "window_created", vec![("window", "setup")])
+        );
+        assert_eq!(
+            FirstWindowEvent::SetupFailed.log_entry("main", "setup"),
+            (
+                Level::Error,
+                "window_create_failed",
+                vec![("window", "setup"), ("code", "build_failed")]
+            )
+        );
+        assert_eq!(
+            FirstWindowEvent::SetupDeferred.log_entry("main", "setup"),
+            (
+                Level::Info,
+                "onboarding_outcome",
+                vec![("outcome", "deferred")]
+            )
+        );
+    }
+    #[test]
+    fn a_ready_page_reveals_only_a_waiting_main_window_of_a_shown_launch() {
+        let reveal = MainReveal::new();
+        assert!(!reveal.page_ready("main", "main", false));
+        reveal.wanted.store(true, SeqCst);
+        assert!(!reveal.page_ready("setup", "main", false));
+        assert!(!reveal.page_ready("main", "main", true));
+        assert!(reveal.page_ready("main", "main", false));
+    }
+
+    #[test]
+    fn setup_finishes_into_the_main_window_unless_the_launch_is_hidden() {
+        assert_eq!(window_after_setup(false, "main"), Some("main"));
+        assert_eq!(window_after_setup(true, "main"), None);
     }
 }

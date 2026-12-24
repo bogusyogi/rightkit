@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { listen } from "@rightkit/agent-ui-core/host/tauriHost";
+import { invoke, listen } from "@rightkit/agent-ui-core/host/tauriHost";
 import { isCouncilJoinLink, type RoomEvent, type RoomSnapshot } from "./reviewRoom.js";
 
 /** The host's room commands. Pass a stable object: `refresh` follows its identity. */
@@ -9,8 +9,15 @@ export interface ReviewRoomTransport {
   say: (body: string) => Promise<unknown>;
 }
 
+/** The room commands of the shared Tauri shell (`rightkit-tauri-shell` `agent_room`). */
+export const hostReviewRoomTransport: ReviewRoomTransport = {
+  status: () => invoke<RoomSnapshot | null>("agent_room_status"),
+  join: (joinUrl) => invoke<RoomSnapshot | null>("agent_room_join", { joinUrl }),
+  say: (body) => invoke("agent_room_say", { body }),
+};
+
 /** Join, live refresh and speaking state of a review room. */
-export function useReviewRoom(transport: ReviewRoomTransport) {
+export function useReviewRoom(transport: ReviewRoomTransport = hostReviewRoomTransport) {
   const [joinLink, setJoinLink] = useState("");
   const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
   const [draft, setDraft] = useState("");

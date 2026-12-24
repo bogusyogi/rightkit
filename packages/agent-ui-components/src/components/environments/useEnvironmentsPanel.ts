@@ -69,6 +69,12 @@ export function useEnvironmentsPanel(config: DaemonConfig | null, workspaceRoot:
       config && void store.rerunRun(config, workspaceRoot, runId, scriptId),
   };
 
+  type ActionKind = "select" | "test" | "run" | "logs" | "cancel" | "rerun";
+  /** Whether that action on that environment, script or run is in flight. */
+  const isActionPending = (action: ActionKind, id: string) => store.actionPending === `${action}:${id}`;
+  /** An action needs a connection and cannot be started while it is already in flight. */
+  const canAct = (action: ActionKind, id: string) => Boolean(config) && !isActionPending(action, id);
+
   return {
     listPending: store.listPending,
     selectedId,
@@ -87,9 +93,13 @@ export function useEnvironmentsPanel(config: DaemonConfig | null, workspaceRoot:
     fallbackEnvironment,
     fallbackRequired,
     runtimeState: environmentRuntimeState(selectedEnvironment, fallbackRequired),
-    /** Whether that action on that environment, script or run is in flight. */
-    isActionPending: (action: "select" | "test" | "run" | "logs" | "cancel" | "rerun", id: string) =>
-      store.actionPending === `${action}:${id}`,
+    isActionPending,
+    canAct,
+    /** Only an environment with a supported runtime can be selected or tested from its own entry. */
+    canUse: (action: "select" | "test", environment: { id: string; runtimeSupported: boolean }) =>
+      environment.runtimeSupported && canAct(action, environment.id),
+    /** Shows a run's log, or hides it when it is the one shown. */
+    toggleRunLogs: (runId: string) => setExpandedRunId((current) => (current === runId ? null : runId)),
     actions,
   };
 }

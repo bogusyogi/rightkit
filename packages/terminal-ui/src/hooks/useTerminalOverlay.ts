@@ -159,6 +159,7 @@ export interface UseTerminalOverlayOptions {
     actionPending: string | null;
     setInput: (value: string) => void;
     sendInput: () => unknown;
+    stopProcess: (id: string) => unknown;
   };
   /** True once there is a daemon connection and a session to show. */
   ready: boolean;
@@ -256,6 +257,12 @@ export function useTerminalOverlay({
     }
   };
 
+  const confirmStop = () => {
+    if (!stopCandidate) return;
+    void terminal.stopProcess(stopCandidate.id);
+    setStopCandidate(null);
+  };
+
   return {
     ...terminalControls({
       processId: selectedProcess?.id ?? null,
@@ -275,5 +282,8 @@ export function useTerminalOverlay({
     ghostHostRef,
     handleInputKeyDown,
     addSelection,
+    confirmStop,
+    /** Some action is pending; no further stop can be asked for. */
+    busy: Boolean(terminal.actionPending),
   };
 }

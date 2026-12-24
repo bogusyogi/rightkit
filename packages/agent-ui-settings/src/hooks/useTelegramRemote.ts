@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { DaemonApiError } from "@rightkit/agent-ui-core/lib/generated/daemon-openapi";
 import { useTelegramStore } from "@rightkit/agent-ui-core/state/telegramStore";
-import { telegramReadiness } from "../components/settings/tabs/remote/telegramRules.js";
+import { telegramReadiness, telegramRemoteFacts } from "../components/settings/tabs/remote/telegramRules.js";
 
 /** A read that failed: `reason` is the HTTP status when the daemon answered one, else the error's text. */
 export interface TelegramReadFailure {
@@ -48,5 +48,7 @@ export function useTelegramRemote(base: string, token: string) {
     setRefreshing(false);
   }
 
-  return { status, test, users, readiness, failures, refreshing, refresh };
+  const facts = telegramRemoteFacts(status, test, users);
+
+  return { status, test, users, readiness, facts, failures, refreshing, refresh };
 }

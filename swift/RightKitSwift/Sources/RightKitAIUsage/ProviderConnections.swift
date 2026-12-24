@@ -9,13 +9,16 @@ public struct RightKitProviderConnections: Equatable, Sendable {
         let firstList: Set<String>
 
         /// `firstList` is where the stored list starts when the user first switches a gauge.
-        public init(isModelCell: @escaping @Sendable (String) -> Bool,
+        public init(isModelCell: @escaping @Sendable (String) -> Bool = { RightKitProviderConnections.isModelCell($0) },
                     isOnByDefault: @escaping @Sendable (String) -> Bool, firstList: Set<String>) {
             self.isModelCell = isModelCell
             self.isOnByDefault = isOnByDefault
             self.firstList = firstList
         }
     }
+
+    /// Whether `id` names the cell of one model under a gauge, not a gauge of its own.
+    public static func isModelCell(_ id: String) -> Bool { id.contains(":model:") }
 
     public private(set) var connected: Set<String>
     public private(set) var seen: Set<String>
