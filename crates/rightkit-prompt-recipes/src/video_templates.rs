@@ -431,7 +431,14 @@ fn content_root(ctx: &Context, input: &Value) -> RecipeResult<PathBuf> {
         return Ok(rightkit_media_gen::caller_path::caller_path(&p)?);
     }
     if let Some(p) = std::env::var_os(crate::host::content_root_env()).filter(|p| !p.is_empty()) {
-        return Ok(PathBuf::from(p));
+        // The environment is as much the caller's as the input: the same network-path refusal applies.
+        let raw = p.to_str().ok_or_else(|| {
+            bad(
+                "invalid_input",
+                "The content root in the environment is not valid text",
+            )
+        })?;
+        return Ok(rightkit_media_gen::caller_path::caller_path(raw)?);
     }
     Ok(ctx.data_dir.join("Content"))
 }
@@ -1094,9 +1101,10 @@ fn segs_semicolons(contract: &Value) -> String {
         .join("; ")
 }
 
+/// `mm:ss` for a time in seconds; a negative or missing time reads as 00:00.
 fn to_timestamp(v: Option<&Value>) -> String {
-    let secs = v.and_then(Value::as_f64).unwrap_or(0.0).floor() as i64;
-    format!("00:{secs:02}")
+    let secs = v.and_then(Value::as_f64).unwrap_or(0.0).floor().max(0.0) as i64;
+    format!("{:02}:{:02}", secs / 60, secs % 60)
 }
 
 fn segs_timestamp_blocks(contract: &Value) -> String {
@@ -1124,7 +1132,8 @@ fn negatives_no_x(contract: &Value) -> String {
     str_list(contract.get("negative_prompt"))
         .into_iter()
         .map(|n| {
-            if n.len() >= 3 && n[..3].eq_ignore_ascii_case("no ") {
+            // `get` is None where byte 3 is not a character boundary; slicing there would panic.
+            if n.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("no ")) {
                 n
             } else {
                 format!("no {n}")
@@ -1670,7 +1679,7 @@ fn compile_negatives(negatives: &[String], quirks_key: Option<&str>) -> (String,
     let list: Vec<String> = negatives
         .iter()
         .map(|n| {
-            if n.starts_with("NO ") {
+            if n.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("no ")) {
                 n.clone()
             } else {
                 format!("NO {n}")
@@ -2776,5 +2785,36 @@ mod family_renderer_tests {
                 .unwrap_or_else(|| panic!("{model} must be refused"));
             assert_eq!(err.code, "unsupported_model", "{model}");
         }
+    }
+}
+
+#[cfg(test)]
+mod fault_fix_tests {
+    use super::*;
+
+    #[test]
+    fn a_negative_whose_third_byte_is_mid_character_does_not_panic() {
+        // "é" is two bytes: byte 3 of "éé tattoos" falls inside the second "é".
+        let contract = json!({"negative_prompt": ["éé tattoos", "no tattoos"]});
+        assert_eq!(negatives_no_x(&contract), "no éé tattoos, no tattoos");
+    }
+
+    #[test]
+    fn the_no_prefix_is_recognised_in_any_case() {
+        let (lower, _) = compile_negatives(&["no tattoos".to_string()], None);
+        assert!(lower.contains("Constraints: no tattoos."), "{lower}");
+        let (upper, _) = compile_negatives(&["NO tattoos".to_string()], None);
+        assert!(upper.contains("Constraints: NO tattoos."), "{upper}");
+        assert!(!lower.contains("NO no"), "{lower}");
+    }
+
+    #[test]
+    fn timestamps_roll_over_into_minutes() {
+        assert_eq!(to_timestamp(Some(&json!(4))), "00:04");
+        assert_eq!(to_timestamp(Some(&json!(59.9))), "00:59");
+        assert_eq!(to_timestamp(Some(&json!(75))), "01:15");
+        assert_eq!(to_timestamp(Some(&json!(3600))), "60:00");
+        assert_eq!(to_timestamp(Some(&json!(-3))), "00:00");
+        assert_eq!(to_timestamp(None), "00:00");
     }
 }

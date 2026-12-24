@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- `JournalService::resume_answered` hands an answer on again for a task that is `waiting-device` or `cancel-requested`; only `accepted`, `leased`, `running` and `waiting-user` hold it back. Written, not compiled.
 - Additive: `Journal::erase`, for the wipe of a revoked computer: every task, record and event of the open journal, and their traces in its files. Only link requests that have not expired keep their row of ids, so none runs twice. Written, not compiled.
 
 - **Behaviour:** when the paired devices cannot be read, `Carrier::round` ends with `SyncError::Persistence` and moves no cursor past what was not carried; before, records were skipped for good. The same holds when the journal's database fails: `JournalRecordStore::put` answers `MeshError::Store` for it, and `Malformed` only for a refused record. Not compiled, not tested.

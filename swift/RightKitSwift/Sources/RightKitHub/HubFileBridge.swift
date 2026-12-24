@@ -77,17 +77,8 @@ public final class HubFileBridge: HubNotchBridge, Sendable {
     ) -> Data? {
         guard arguments.contains(flag) else { return nil }
         let bytes = FileHandle.standardInput.readData(ofLength: 64)
-        guard bytes.count == 64, let text = String(data: bytes, encoding: .utf8), text.count == 64,
-              text.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
-        var key = Data(capacity: 32)
-        var index = text.startIndex
-        while index < text.endIndex {
-            let next = text.index(index, offsetBy: 2)
-            guard let byte = UInt8(text[index..<next], radix: 16) else { return nil }
-            key.append(byte)
-            index = next
-        }
-        return key.count == 32 ? key : nil
+        guard bytes.count == 64, let text = String(data: bytes, encoding: .utf8) else { return nil }
+        return HubOwnerMessage.bytes(hex: text)
     }
 
     #if !os(Windows)
@@ -248,7 +239,7 @@ private final class OwnerChannel: @unchecked Sendable {
             let stamp = max(HubFileBridge.nanosecondStamp(), lastStamp + 1)
             let next = counter + 1
             let ts = UInt64(Date().timeIntervalSince1970 * 1000)
-            let message = Data("\(domain)\n\(next)\n\(ts)\n".utf8) + Data(text.utf8)
+            let message = HubOwnerMessage.bytes(domain: domain, counter: next, ts: ts, text: text)
             let code = HMAC<SHA256>.authenticationCode(for: message, using: SymmetricKey(data: key))
             let mac = code.map { String(format: "%02x", $0) }.joined()
             let envelope: [String: Any] = ["signed": text, "counter": next, "ts": ts, "mac": mac]
