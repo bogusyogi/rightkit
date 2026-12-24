@@ -675,8 +675,22 @@ pub struct WorkspaceTrustRecord {
     pub updated_at: String,
 }
 
+/// Up to three reads: another process replacing the file can fail one (a Windows sharing error),
+/// and a later one tells. A broken file fails all three.
+fn read_again_on_error<T>(mut read: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    let mut result = read();
+    for pause_ms in [20, 80] {
+        if result.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(pause_ms));
+        result = read();
+    }
+    result
+}
+
 pub(crate) fn load_workspace_trust_store(path: &FsPath) -> WorkspaceTrustStore {
-    match read_json_store::<WorkspaceTrustStore>(path) {
+    match read_again_on_error(|| read_json_store::<WorkspaceTrustStore>(path)) {
         Ok(store) => {
             let mut store = store.unwrap_or_default();
             // A record in the file is never this run's own grant, which would outlive a revoke.
@@ -822,4 +836,25 @@ fn write_team_store(
 ) -> Result<(), String> {
     let raw = serde_json::to_string_pretty(teams).map_err(|e| e.to_string())?;
     write_store_file(path, &raw)
+}
+
+#[cfg(test)]
+mod trust_read_tests {
+    use super::*;
+
+    #[test]
+    fn one_failed_read_is_tried_again_and_a_lasting_one_stays_an_error() {
+        let mut reads = 0;
+        let once = read_again_on_error(|| {
+            reads += 1;
+            (reads > 1).then_some(reads).ok_or_else(String::new)
+        });
+        assert_eq!(once, Ok(2));
+        let mut reads = 0;
+        let always = read_again_on_error::<()>(|| {
+            reads += 1;
+            Err("broken".to_string())
+        });
+        assert_eq!((always, reads), (Err("broken".to_string()), 3));
+    }
 }

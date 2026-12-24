@@ -662,7 +662,7 @@ impl DaemonState {
         // FM-034 S-2: wire TrustPolicy::requires_isolation at session-start routing.
         // Must be before any git worktree creation seam so Bypass on non-sandboxed
         // workspaces forces isolation even if caller requested in-place.
-        let initial_mode_for_isolation = options.permission_mode.unwrap_or(if parent_session_id.is_some() {
+        let mut initial_mode_for_isolation = options.permission_mode.unwrap_or(if parent_session_id.is_some() {
         rightkit_agent_policy::PermissionMode::AutoSafe } else {
         rightkit_agent_policy::PermissionMode::Ask });
         // A sub-agent whose workspace is already an engine-owned isolation worktree (its parent's
@@ -696,13 +696,19 @@ impl DaemonState {
             } else {
                 std::path::PathBuf::from(base).join(rightkit_agent_config::state_dir_name()).join("worktrees").join(id)
             };
-            if let Err(e) = std::fs::create_dir_all(&candidate) {
-                tracing::warn!(session_id = %id, error = %e, path = %candidate.display(), "failed to create forced worktree directory");
-                None
-            } else if !(base.is_empty() || base == "/") && !is_unlinked_worktree_folder(std::path::Path::new(base), id) {
-                // A command can swap the folder for a link to a worktree elsewhere, which must not
-                // get this workspace's trust. Checked before git follows it.
+            // A command can swap one of these folders for a link elsewhere, which must not get this
+            // workspace's trust. Checked before anything is made there or git follows it.
+            let below = std::path::Path::new(rightkit_agent_config::state_dir_name()).join("worktrees").join(id);
+            if !(base.is_empty() || base == "/") && leads_elsewhere(std::path::Path::new(base), &below) {
                 tracing::warn!(session_id = %id, path = %candidate.display(), "isolation worktree path leads elsewhere through a link; running in place");
+                // Bypass was to be isolated; unattended edits must not land in the real tree instead.
+                if requires_isolation {
+                    initial_mode_for_isolation = rightkit_agent_policy::PermissionMode::Ask;
+                    options.permission_mode = Some(initial_mode_for_isolation);
+                }
+                None
+            } else if let Err(e) = std::fs::create_dir_all(&candidate) {
+                tracing::warn!(session_id = %id, error = %e, path = %candidate.display(), "failed to create forced worktree directory");
                 None
             } else if candidate.join(".git").exists() {
                 // Resumed session: the isolated checkout already exists.
@@ -3282,18 +3288,48 @@ mod role_compact_window_tests {
     }
 }
 
-/// True when `<base>/<state dir>/worktrees/<name>` is that very folder: no link below `base` leads
-/// somewhere else. Both sides start from a canonical path, so Windows spells both `\\?\`.
-fn is_unlinked_worktree_folder(base: &std::path::Path, name: &str) -> bool {
-    let below = |root: &std::path::Path| {
-        root.join(rightkit_agent_config::state_dir_name())
-            .join("worktrees")
-            .join(name)
-    };
-    match (base.canonicalize(), below(base).canonicalize()) {
-        (Ok(root), Ok(real)) => real == below(&root),
+/// True when `<base>/<below>` is that very folder: no link below `base` leads somewhere else.
+/// Both sides start from a canonical path, so Windows spells both `\\?\`.
+fn is_unlinked_worktree_folder(base: &std::path::Path, below: &std::path::Path) -> bool {
+    match (base.canonicalize(), base.join(below).canonicalize()) {
+        (Ok(root), Ok(real)) => real == root.join(below),
         _ => false,
     }
+}
+
+/// True when something already on disk on the way from `base` down `below` is a link, or cannot be
+/// told apart from one. Folders not made yet are fine.
+fn leads_elsewhere(base: &std::path::Path, below: &std::path::Path) -> bool {
+    let mut walked = std::path::PathBuf::new();
+    for part in below.components() {
+        walked.push(part);
+        // `symlink_metadata` also finds a link whose target is missing.
+        match base.join(&walked).symlink_metadata() {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+            _ if !is_unlinked_worktree_folder(base, &walked) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// False when a stored session root runs through an engine checkout (`<state dir>/worktrees/<name>`
+/// or a pooled one) and it, or anything below it, is no longer reached without a link.
+fn is_unlinked_stored_root(root: &std::path::Path) -> bool {
+    let state = rightkit_agent_config::state_dir_name();
+    let parts: Vec<_> = root.components().collect();
+    let first_checkout = parts.windows(3).position(|level| {
+        level[0].as_os_str() == std::ffi::OsStr::new(state)
+            && ["worktrees", "subagent-worktree-pool"]
+                .iter()
+                .any(|folder| level[1].as_os_str() == *folder)
+    });
+    // One comparison from the outermost checkout down covers every level nested in it.
+    first_checkout.is_none_or(|at| {
+        let base: std::path::PathBuf = parts[..at].iter().collect();
+        let below: std::path::PathBuf = parts[at..].iter().collect();
+        is_unlinked_worktree_folder(&base, &below)
+    })
 }
 
 /// True when `workspace` is a linked git worktree the engine made under

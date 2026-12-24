@@ -230,6 +230,79 @@ mod resume_state_tests {
         assert_eq!(resumed_root(id, &root), root);
     }
 
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_resumed_child_does_not_follow_a_link_left_in_its_parents_worktrees_place() {
+        install_profile();
+        let scratch = tempfile::tempdir().expect("scratch");
+        let scratch = scratch.path().canonicalize().expect("canonical");
+        let worktrees = scratch
+            .join("workspace")
+            .join(rightkit_agent_config::state_dir_name())
+            .join("worktrees");
+        let outside = scratch.join("outside");
+        std::fs::create_dir_all(worktrees.join("kept-parent")).expect("parent worktree");
+        std::fs::create_dir(&outside).expect("outside folder");
+        std::os::unix::fs::symlink(&outside, worktrees.join("swapped-parent")).expect("link");
+        let storage = SharedStorage::new(
+            rightkit_agent_engine_storage::Storage::open_in_memory().expect("in-memory storage"),
+        );
+        for (id, parent) in [
+            ("child-of-kept", "kept-parent"),
+            ("child-of-swapped", "swapped-parent"),
+        ] {
+            let row = rightkit_agent_engine_storage::SessionRow {
+                id: id.to_string(),
+                title: id.to_string(),
+                workspace_root: worktrees.join(parent).to_string_lossy().into_owned(),
+                created_at: now_iso(),
+                updated_at: now_iso(),
+                parent_session_id: Some(parent.to_string()),
+                role: None,
+                status: "idle".to_string(),
+                config_json: "{}".to_string(),
+                tags: String::new(),
+                recovery_marker: None,
+            };
+            storage.lock().await.create_session(&row).expect("row");
+        }
+        let state = crate::scratch_state::scratch_daemon().with_storage(storage);
+        assert!(state.resume_session("child-of-kept").await.is_some());
+        assert!(state.resume_session("child-of-swapped").await.is_none());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bypass_drops_to_ask_when_the_worktrees_folder_is_a_link() {
+        install_profile();
+        let scratch = tempfile::tempdir().expect("scratch");
+        let scratch = scratch.path().canonicalize().expect("canonical");
+        let (root, outside) = (scratch.join("workspace"), scratch.join("outside"));
+        let state_dir = root.join(rightkit_agent_config::state_dir_name());
+        std::fs::create_dir_all(&state_dir).expect("state folder");
+        std::fs::create_dir(&outside).expect("outside folder");
+        std::os::unix::fs::symlink(&outside, state_dir.join("worktrees")).expect("link");
+        let live = crate::scratch_state::scratch_daemon().create_session_with_options(
+            "bypass-through-link",
+            None,
+            root.to_str().expect("utf-8 path"),
+            "bypass",
+            None,
+            SessionRuntimeOptions {
+                permission_mode: Some(rightkit_agent_policy::PermissionMode::Bypass),
+                ..SessionRuntimeOptions::default()
+            },
+        );
+        let mode = *live.permission_mode_tx.as_ref().expect("mode").borrow();
+        assert_eq!(mode, rightkit_agent_policy::PermissionMode::Ask);
+        assert_eq!(std::path::Path::new(&live.workspace_root), root);
+        // Nothing was made on the far side of the link.
+        assert!(std::fs::read_dir(&outside)
+            .expect("outside")
+            .next()
+            .is_none());
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_sessions_own_tool_limit_is_stored_for_resume() {
         install_profile();

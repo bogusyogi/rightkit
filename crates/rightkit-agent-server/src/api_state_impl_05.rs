@@ -575,6 +575,17 @@ impl DaemonState {
         };
         options.permission_mode = Some(resumed_mode);
         let workspace_root = ws_override.unwrap_or(&ws);
+        // A child stores its parent's checkout as its root, and a command may have swapped a folder
+        // on the way for a link since. Checked before anything is read from there.
+        let session_root = if ws.trim().is_empty() {
+            ws_override.unwrap_or_default()
+        } else {
+            &ws
+        };
+        if !is_unlinked_stored_root(std::path::Path::new(session_root.trim())) {
+            tracing::warn!(session_id = %id, workspace_root = %session_root, "resume refused: the stored workspace is missing or leads elsewhere through a link");
+            return None;
+        }
         if let Some(selection) = options.inference_selection.clone() {
             let route = match crate::inference_runtime::ensure_inference_selection_qualified(
                 self, &selection,
