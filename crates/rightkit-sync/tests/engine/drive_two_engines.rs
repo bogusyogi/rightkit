@@ -198,3 +198,25 @@ fn the_zone_is_rebuilt_from_local_data_after_the_app_data_is_cleared() {
     assert_eq!(d.record_files(), 2, "the local items were republished");
     assert_eq!(x.local.snapshot(), pairs(&[("n1", "v1"), ("n2", "v1")]));
 }
+
+#[test]
+fn a_full_drive_still_receives() {
+    let d = FakeDrive::start(&["t1"]);
+    let mut x = device(drive_backend(&d), false);
+    let mut y = device(drive_backend(&d), false);
+    x.local.put("n1", "v1", 100, 100);
+    settle(&d, &mut [&mut x, &mut y]);
+
+    y.local.put("n2", "from y", 101, 101);
+    y.pass();
+    d.set_full(true);
+    x.local.put("n3", "from x", 102, 102);
+    let refused = x.pass();
+    assert!(matches!(refused.outcome, PassOutcome::Unavailable(_)));
+    let all = pairs(&[("n1", "v1"), ("n2", "from y"), ("n3", "from x")]);
+    assert_eq!(x.local.snapshot(), all);
+
+    d.set_full(false);
+    settle(&d, &mut [&mut x, &mut y]);
+    assert_eq!(y.local.snapshot(), all);
+}
