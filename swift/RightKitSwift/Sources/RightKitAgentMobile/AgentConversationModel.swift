@@ -89,8 +89,9 @@ public final class AgentConversationModel {
     private var runtime: LocalRuntime? { engine.runtime }
     public var currentRuntime: LocalRuntime? { engine.runtime }
     private var generation = 0
-    /// Run once when the turn in flight has ended, before a queued message starts another.
-    @ObservationIgnored var beforeNextTurn: (@MainActor (_ queueContinues: Bool) async -> Void)?
+    /// A granted trust the open engine does not have yet: the next turn reopens the engine with it.
+    @ObservationIgnored var nextTurnTrust: String?
+    var engineTrust: String? { engine.workspaceTrust }
     private var isSending = false
     private var holdSteers = false
     private var stopCount = 0
@@ -127,6 +128,7 @@ public final class AgentConversationModel {
 extension AgentConversationModel {
     private func resetForStart(_ request: AgentConversationStart) {
         activeModelName = request.model
+        nextTurnTrust = nil
         feed.clearTurnFlags()
         state = .starting
         feed.load(request.record.messages)
@@ -201,8 +203,14 @@ extension AgentConversationModel {
         isSending = true
         defer { isSending = false }
         let startedGeneration = generation
+        await takeNextTurnTrust()
+        guard generation == startedGeneration else { return nil }
         if state == .ready, runtime == nil {
-            guard await restartEngine() else { return nil }
+            guard await restartEngine() else {
+                // The words go back to the composer; a queued instruction is still in its queue.
+                if messageID == nil { returnToComposer([QueuedInstruction(text: text)]) }
+                return nil
+            }
         }
         guard let runtime, state == .ready else { return nil }
         host.signal(.messageSent)
@@ -221,6 +229,17 @@ extension AgentConversationModel {
         engine.beginTurn()
         engine.startPolling { [weak self] in await self?.drain(runtime) }
         return (runtime, startedGeneration)
+    }
+
+    private func takeNextTurnTrust() async {
+        guard nextTurnTrust != nil, state == .ready else { return }
+        let old = runtime
+        let checkpoint = await old?.checkpoint()
+        // Read again: the grant can be taken back, or the chat closed, while the checkpoint waits.
+        guard let trust = nextTurnTrust, runtime == nil || runtime === old else { return }
+        nextTurnTrust = nil
+        engine.reopenNextTurn(trust: trust, checkpoint: checkpoint)
+        await old?.shutDown()
     }
 
     private func attachContinuedProcessing(_ continuedProcessing: (any AgentContinuedProcessing)?) {
@@ -302,11 +321,6 @@ extension AgentConversationModel {
         let shouldAdvance = queue.concludeTurn(succeeded: turnSucceeded)
         if holdSteers { returnToComposer(queue.takeSteers()) }
         state = .ready
-        if let change = beforeNextTurn {
-            beforeNextTurn = nil
-            self.continuedProcessing?.complete(success: turnSucceeded)
-            await change(queue.hasSteers || (shouldAdvance && !queue.isPaused && !queue.isEmpty))
-        }
         if turnSucceeded, !feed.interruptionRequested {
             await persistence.notifyTurnCompleted(onScreen: isSessionOnScreen)
         }
@@ -328,7 +342,7 @@ extension AgentConversationModel {
 extension AgentConversationModel {
     public func shutDown() async {
         generation += 1
-        beforeNextTurn = nil
+        nextTurnTrust = nil
         engine.stopPolling()
         // Stopped before the checkpoint, which waits for the turn: its tools must not run on.
         if state == .running { await runtime?.halt() }

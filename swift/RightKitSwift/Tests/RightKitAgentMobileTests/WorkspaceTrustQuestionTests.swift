@@ -74,4 +74,20 @@ private func asked(
     question.close()
     #expect(await start.value)
 }
+
+@MainActor
+@Test func aSecondAskForTheSameProjectJoinsTheOpenQuestion() async throws {
+    let decisions = try emptyDecisions()
+    let question = WorkspaceTrustQuestion()
+    let project = LocalWorkspace(id: "p", name: "p", relativePath: "p")
+    let first = await asked(question, project, decisions)
+    let second = Task { await question.settle(project, generalChatSource: general, decisions: decisions) }
+    for _ in 0..<100 { await Task.yield() }
+    #expect(question.workspace?.id == project.id)
+
+    decisions.record(LocalWorkspaceTrustStore.trusted, for: project.id)
+    question.close()
+    #expect(await first.value)
+    #expect(await second.value)
+}
 #endif

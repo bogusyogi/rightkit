@@ -1,5 +1,5 @@
-// Trust rules of a session: undecided is untrusted, a revoke closes the engine at once, and a grant waits
-// for the next turn.
+// Trust rules of a session: undecided is untrusted, a revoke closes a trusted engine at once, and a grant
+// waits for the next turn.
 #if os(iOS) || os(macOS)
 import Foundation
 import RightKitFS
@@ -13,8 +13,6 @@ struct AgentLaunchedTrust: Equatable {
 
 @MainActor
 enum AgentSessionTrust {
-    enum Change: Equatable { case keep, relaunch, relaunchAfterTurn }
-
     /// Only a recorded "trusted" is trusted.
     static func current(for workspaceID: String, _ decisions: LocalWorkspaceTrustStore) -> String {
         decisions.isTrusted(workspaceID) ? LocalWorkspaceTrustStore.trusted : LocalWorkspaceTrustStore.untrusted
@@ -30,12 +28,6 @@ enum AgentSessionTrust {
         let prepared = try await prepare()
         guard isCurrent() else { return }
         try await engine(prepared, current(for: workspaceID, decisions))
-    }
-
-    /// What an engine launched with `launched` does when the decision becomes `current`.
-    static func change(from launched: String, to current: String, turnActive: Bool) -> Change {
-        if launched == current { return .keep }
-        return turnActive && current == LocalWorkspaceTrustStore.trusted ? .relaunchAfterTurn : .relaunch
     }
 }
 #endif

@@ -26,21 +26,12 @@ private func openedTrust(
 }
 
 @MainActor
-@Test func aRevokeClosesTheEngineAtOnceAndNothingOpensAsTrustedAgain() async throws {
-    #expect(AgentSessionTrust.change(from: trusted, to: untrusted, turnActive: true) == .relaunch)
-    #expect(AgentSessionTrust.change(from: trusted, to: untrusted, turnActive: false) == .relaunch)
+@Test func aDecisionTakenBackWhileTheLaunchWaitsOpensUntrusted() async throws {
     let decisions = try emptyDecisions()
     decisions.record(trusted, for: "p")
     let opened = try await openedTrust(decisions) { decisions.record(untrusted, for: "p") }
     #expect(opened == untrusted)
     #expect(try await openedTrust(decisions, during: {}, isCurrent: false) == nil)
-}
-
-@MainActor
-@Test func aGrantDuringARunningTurnWaitsForTheNextTurn() {
-    #expect(AgentSessionTrust.change(from: untrusted, to: trusted, turnActive: true) == .relaunchAfterTurn)
-    #expect(AgentSessionTrust.change(from: untrusted, to: trusted, turnActive: false) == .relaunch)
-    #expect(AgentSessionTrust.change(from: untrusted, to: untrusted, turnActive: true) == .keep)
 }
 
 @MainActor

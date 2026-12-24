@@ -81,7 +81,7 @@ extension AgentSessionScreenModel {
 
     public func resume(_ record: AgentSessionRecord<TranscriptMessage, UsageState>, host: AgentSessionScreenHost) async {
         if model.currentSessionId == record.id,
-           model.state == .running || (model.state == .ready && trustHolds(host)) {
+           model.state == .running || (model.state == .ready && holdsRecordedTrust(host)) {
             homeVisible = false
             loadDraft(sessionID: record.id, host: host)
             return
@@ -127,32 +127,32 @@ extension AgentSessionScreenModel {
             workspace, generalChatSource: labels.generalChatSource, decisions: host.workspaceTrust)
     }
 
-    /// False when the open engine was launched with another decision than the one now recorded.
-    private func trustHolds(_ host: AgentSessionScreenHost) -> Bool {
-        guard let launched else { return true }
-        return launched.trust == AgentSessionTrust.current(for: launched.workspaceID, host.workspaceTrust)
+    private func holdsRecordedTrust(_ host: AgentSessionScreenHost) -> Bool {
+        launched.map { takeRecordedTrust($0, host: host) } ?? true
     }
 
-    /// A session keeps the trust it started with, so a changed decision reopens it: at once when trust is
-    /// taken away, stopping the turn in flight, and before the next turn when it is granted.
+    /// Brings the open engine to the recorded decision. A grant waits for the next turn, which reopens the
+    /// engine with it, so no message on its way is lost. False when a trusted engine had its trust taken
+    /// away: it must close now.
+    private func takeRecordedTrust(_ launched: AgentLaunchedTrust, host: AgentSessionScreenHost) -> Bool {
+        let trusted = LocalWorkspaceTrustStore.trusted
+        if AgentSessionTrust.current(for: launched.workspaceID, host.workspaceTrust) == trusted {
+            model.nextTurnTrust = model.engineTrust == trusted ? nil : trusted
+            return true
+        }
+        model.nextTurnTrust = nil
+        return launched.trust != trusted && model.engineTrust != trusted
+    }
+
+    /// A session keeps the trust its engine opened with, so a changed decision reopens the engine: at once
+    /// when trust is taken away, stopping the turn in flight, and at the next turn when it is granted.
     public func trustChanged(for workspaceID: String, host: AgentSessionScreenHost) async {
         guard let id = model.currentSessionId else { return }
-        let current = AgentSessionTrust.current(for: workspaceID, host.workspaceTrust)
         if let launched, launched.sessionID == id {
-            guard launched.workspaceID == workspaceID else { return }
-            switch AgentSessionTrust.change(from: launched.trust, to: current, turnActive: model.isTurnActive) {
-            case .keep:
-                model.beforeNextTurn = nil
-            case .relaunchAfterTurn:
-                model.beforeNextTurn = { [weak self] queueContinues in
-                    await self?.relaunch(id, host: host)
-                    if queueContinues { await self?.model.resumeQueue() }
-                }
-            case .relaunch:
-                await relaunch(id, host: host)
-            }
+            guard launched.workspaceID == workspaceID, !takeRecordedTrust(launched, host: host) else { return }
+            await relaunch(id, host: host)
         } else if activeWorkspace?.id == workspaceID,
-                  !model.isTurnActive || current != LocalWorkspaceTrustStore.trusted {
+                  !model.isTurnActive || !host.workspaceTrust.isTrusted(workspaceID) {
             await relaunch(id, host: host)
         }
     }
