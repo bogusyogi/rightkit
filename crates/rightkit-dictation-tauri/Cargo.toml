@@ -33,7 +33,7 @@ rightkit-dictation-command-host = { version = "0.4.0", path = "../rightkit-dicta
 rightkit-transcript-library = { version = "0.1.11", path = "../rightkit-transcript-library" }
 rightkit-text-polish = { version = "0.1.4", path = "../rightkit-text-polish", features = ["store"] }
 rightkit-app-settings = { version = "0.4.7", path = "../rightkit-app-settings", default-features = false }
-rightkit-audio = { version = "0.4.8", default-features = false, features = ["capture"], path = "../rightkit-audio" }
+rightkit-audio = { version = "0.4.9", default-features = false, features = ["capture"], path = "../rightkit-audio" }
 rightkit-hotkeys = { version = "0.1.10", path = "../rightkit-hotkeys" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-dictation-pill = { version = "0.4.0", path = "../rightkit-dictation-pill" }

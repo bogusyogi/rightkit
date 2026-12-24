@@ -147,7 +147,7 @@ pub struct CoreMlParakeetOptions {
     pub pruning: PruningMode,
     /// Reuse the TextDecoder output across blank transitions (production).
     pub predictor_cache: bool,
-    /// Detokenizer policy; `canonical_rust()` includes N0 (drops `uh`/`um`).
+    /// Detokenizer policy; `canonical_rust()` includes N0 (drops `uh`).
     /// Use `DetokPolicy::sentencepiece_only(true)` plus guarded digits for
     /// verbatim transcripts (see [`CoreMlParakeetOptions::verbatim`]).
     pub detok: DetokPolicy,

@@ -14,11 +14,7 @@ pub fn build_router(state: DaemonState) -> Router {
     // `api_workflows::routes` is the defence-in-depth fallback for the case
     // where the gate is on but state was not built.
     let workflow_routes =
-        if state.workflows_feature.is_enabled() && state.workflow_api_state.is_some() {
-            Some(crate::api_workflows::build_router())
-        } else {
-            None
-        };
+        crate::api_contract::mounts_workflows(&state).then(crate::api_workflows::build_router);
     // CORS, the per-class request-rate limit and the Host and Origin checks of the owner
     // listener run in the loopback host (rightkit_daemon::loopback) before this router.
     // The origin allow-list lives in `PRODUCTION_ORIGINS` and `allowed_origins()` below;
