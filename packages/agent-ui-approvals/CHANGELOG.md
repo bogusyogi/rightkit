@@ -2,6 +2,7 @@
 
 ## 0.3.1
 
+- The `@rightkit/mail-ui` peer is `>=0.3.0 <0.6.0`.
 - Added middlewareDecisionOutcome, which reads a middleware decision as deny, allow or neutral.
 - Fix: a second click on "Load more" in the agents audit no longer adds the same page twice. (bogusyogi/mailright#81)
 

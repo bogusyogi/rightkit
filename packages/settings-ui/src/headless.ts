@@ -85,7 +85,7 @@ export type { ValueStore, PatchedSettings, PatchedSettingsClient, PatchedSetting
 export { chordKeys, sameChord, acceleratorFromEvent, useAcceleratorCapture } from "./accelerator.js";
 export type { AcceleratorEvent } from "./accelerator.js";
 export { useMicrophoneAccess, useDownloadProgress, downloadPercent, useKeyRows, useHistoryKey } from "./dictation-host.js";
-export type { HostListen, MicAccessClient, DownloadProgress, KeyNote, KeyRowsClient, HistoryKeyNote, HistoryKeyClient } from "./dictation-host.js";
+export type { HostListen, MicAccessClient, DownloadProgress, KeyNote, KeyRowsClient, HistoryKeyNote, HistoryKeyClient, HistoryRetentionChange } from "./dictation-host.js";
 export { useImportPreview } from "./import-preview.js";
 export type { ImportItem, ImportPreview, ImportClient } from "./import-preview.js";
 export { isMissingCommand } from "./errors.js";

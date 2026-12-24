@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.3.0 (unpublished; 0.2.7 was never published)
+- **Breaking**, fix: a shorter "Keep" asks first, with the number of rows it deletes. `LibraryRetention.set` takes `mayDelete` and resolves a `LibraryRetentionChange`.
+- Fix: when deleting the old rows fails, "Keep" shows the period the host has stored.
+- `useHistoryLibrary`: holding Delete or Backspace no longer confirms its own question and deletes the selected records. Each step needs a press of its own.
 - `useHistoryLibrary`: load, delete and export errors read as text, not as `[object Object]`.
 - "Delete all" leaves the rows of a source that is unchecked. They were hidden, but were deleted with the rest.
 - `./queue`: "Retry all" shows the jobs the backend accepted when it refused the rest. They take the place of their own failed rows; a refused job keeps its row and its reason.

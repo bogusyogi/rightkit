@@ -6,10 +6,9 @@ import type {
   Theme,
   SectionProperties,
   HeaderFooter,
-  BlockContent,
 } from '@eigenpal/docx-editor-core/types/document';
 import type { Comment } from '@eigenpal/docx-editor-core/types/content';
-import type { Plugin } from 'prosemirror-state';
+import type { Plugin, Transaction } from 'prosemirror-state';
 import type { ExtensionManager } from '@eigenpal/docx-editor-core/prosemirror/extensions';
 import type { SelectionState } from '@eigenpal/docx-editor-core/prosemirror';
 import { PagedEditor, type PagedEditorRef } from './PagedEditor';
@@ -54,10 +53,10 @@ export function DocxEditorPagedArea({
   firstPageHeaderContent,
   firstPageFooterContent,
   hfEditPosition,
-  setHfEditPosition,
   hfEditIsFirstPage,
   onHeaderFooterDoubleClick,
-  onHeaderFooterSave,
+  keepCoveredComments,
+  onHeaderFooterEdit,
   onRemoveHeaderFooter,
   onBodyClick,
   getHfTargetElement,
@@ -117,10 +116,10 @@ export function DocxEditorPagedArea({
   firstPageHeaderContent: HeaderFooter | null | undefined;
   firstPageFooterContent: HeaderFooter | null | undefined;
   hfEditPosition: 'header' | 'footer' | null;
-  setHfEditPosition: React.Dispatch<React.SetStateAction<'header' | 'footer' | null>>;
   hfEditIsFirstPage: boolean;
   onHeaderFooterDoubleClick: (position: 'header' | 'footer', pageNumber?: number) => void;
-  onHeaderFooterSave: (content: BlockContent[]) => void;
+  keepCoveredComments: (from: number, to: number) => void;
+  onHeaderFooterEdit: () => void;
   onRemoveHeaderFooter: () => void;
   onBodyClick: () => void;
   getHfTargetElement: (pos: 'header' | 'footer') => HTMLElement | null;
@@ -128,7 +127,7 @@ export function DocxEditorPagedArea({
   readOnly: boolean;
   extensionManager: ExtensionManager;
   externalPlugins: Plugin[];
-  onDocumentChange: (doc: Document) => void;
+  onDocumentChange: (doc: Document, transaction: Transaction) => void;
   onSelectionChange: (state: SelectionState | null) => void;
   onPagedSelectionChange: () => void;
   onReady: (ref: PagedEditorRef) => void;
@@ -268,6 +267,7 @@ export function DocxEditorPagedArea({
                 const { from, to } = view.state.selection;
                 if (from !== to) {
                   setCommentSelectionRange({ from, to });
+                  keepCoveredComments(from, to);
                   const pendingMark = view.state.schema.marks.comment.create({
                     commentId: PENDING_COMMENT_ID,
                   });
@@ -325,14 +325,15 @@ export function DocxEditorPagedArea({
           if (!targetEl || !parentEl) return null;
           return (
             <InlineHeaderFooterEditor
+              key={`${hfEditPosition} ${hfEditIsFirstPage}`}
               ref={hfEditorRef}
               headerFooter={activeHf}
               position={hfEditPosition}
               styles={document?.package.styles}
               targetElement={targetEl}
               parentElement={parentEl}
-              onSave={onHeaderFooterSave}
-              onClose={() => setHfEditPosition(null)}
+              onEdit={onHeaderFooterEdit}
+              onClose={onBodyClick}
               onSelectionChange={onSelectionChange}
               onRemove={onRemoveHeaderFooter}
             />

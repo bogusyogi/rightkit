@@ -1,7 +1,7 @@
 import { invoke } from "./invoke.js";
 import type { OutAttachment } from "../ipc.js";
-import type { CalendarInfo, Attendee, CalEvent, EventInput, TaskListInfo, TaskItem, DriveFile, DriveListing, MeetSpace, BusySlot, FreeBusyResult, StorageQuota, DrivePermission } from "@rightkit/workspace-ui/client";
-export type { CalendarInfo, Attendee, CalEvent, EventInput, TaskListInfo, TaskItem, DriveFile, DriveListing, MeetSpace, BusySlot, FreeBusyResult, StorageQuota, DrivePermission };
+import type { CalendarInfo, Attendee, CalEvent, EventInput, EventPatch, TaskListInfo, TaskItem, DriveFile, DriveListing, MeetSpace, BusySlot, FreeBusyResult, StorageQuota, DrivePermission } from "@rightkit/workspace-ui/client";
+export type { CalendarInfo, Attendee, CalEvent, EventInput, EventPatch, TaskListInfo, TaskItem, DriveFile, DriveListing, MeetSpace, BusySlot, FreeBusyResult, StorageQuota, DrivePermission };
 
 export function listCalendars(accountId: string): Promise<CalendarInfo[]> {
   return invoke<CalendarInfo[]>("list_calendars", { accountId });
@@ -24,7 +24,7 @@ export function updateEvent(
   accountId: string,
   calendarId: string,
   eventId: string,
-  ev: EventInput
+  ev: EventPatch
 ): Promise<void> {
   return invoke<void>("update_event", { accountId, calendarId, eventId, ev });
 }

@@ -478,14 +478,48 @@ pub fn rotate_history_key() -> Result<(), String> {
     runtime_lock()?.rotate_history_key()
 }
 
-/// Persist a new retention choice and prune what it already excludes; returns the pruned count.
-pub fn set_history_retention(retention: HistoryRetention) -> Result<usize, String> {
-    host().set_history_retention(retention)?;
-    let Some(cutoff_ms) = retention.cutoff_ms(rightkit_transcript_library::delivery::now_ms())
-    else {
-        return Ok(0);
+/// The answer to a new retention choice.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum RetentionChange {
+    Saved {
+        deleted: usize,
+    },
+    /// Nothing was saved or deleted. Ask the user, then call again with this number.
+    NeedsConfirm {
+        would_delete: usize,
+    },
+}
+
+/// Persist a new retention choice and prune what it excludes, on this device and in its cloud copies.
+/// The choice is not saved when it would delete more rows than `may_delete`, the number the user
+/// agreed to (0 before they were asked).
+pub fn set_history_retention(
+    retention: HistoryRetention,
+    may_delete: usize,
+) -> Result<RetentionChange, String> {
+    let cutoff_ms = retention.cutoff_ms(rightkit_transcript_library::delivery::now_ms());
+    let would_delete = match cutoff_ms {
+        Some(cutoff_ms) => runtime_lock()?.count_history_before(cutoff_ms)?,
+        None => 0,
     };
-    runtime_lock()?.prune_history_before(cutoff_ms)
+    if let Some(ask) = must_ask(would_delete, may_delete) {
+        return Ok(ask);
+    }
+    host().set_history_retention(retention)?;
+    let deleted = match cutoff_ms {
+        Some(cutoff_ms) => runtime_lock()?.prune_history_before(cutoff_ms)?,
+        None => 0,
+    };
+    Ok(RetentionChange::Saved { deleted })
+}
+
+fn must_ask(would_delete: usize, may_delete: usize) -> Option<RetentionChange> {
+    (would_delete > may_delete).then_some(RetentionChange::NeedsConfirm { would_delete })
 }
 
 /// Export all history rows to `path` (absolute, no `..`, an existing parent, a supported
@@ -1190,5 +1224,27 @@ fn stop_dictation_and_send_for_session(
             show_error_pill(&err);
             Err(err)
         }
+    }
+}
+
+#[cfg(test)]
+mod retention_tests {
+    use super::{must_ask, RetentionChange};
+
+    #[test]
+    fn a_shorter_period_asks_with_the_number_before_it_deletes() {
+        assert_eq!(must_ask(0, 0), None);
+        let ask = must_ask(3, 0).unwrap();
+        assert_eq!(
+            serde_json::to_value(&ask).unwrap(),
+            serde_json::json!({ "state": "needsConfirm", "wouldDelete": 3 })
+        );
+        assert_eq!(must_ask(3, 3), None);
+        // More rows expired while the question was open.
+        assert!(must_ask(4, 3).is_some());
+        assert_eq!(
+            serde_json::to_value(RetentionChange::Saved { deleted: 3 }).unwrap(),
+            serde_json::json!({ "state": "saved", "deleted": 3 })
+        );
     }
 }

@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.4.1
+## 0.5.0
 
+- **Breaking**, fix: `WorkspaceClient.updateEvent` takes an `EventPatch`, only what the user changed. Editing an event emptied its description and location, reset the guests' answers, and, for a whole series, dropped the events before the one that was open. The form's all-day end is the last day; a one-day event used to be sent without a length.
 - Export `useFilePicker` and `useFileDrop`, the file input and drop zone the Drive, Drive nav and Contacts views take files through. Each resets the input after a pick, so the same file can be chosen again.
 - Export `useOpenMenu`, which tracks the one open item menu and the element it hangs from.
 - Export `useOpenLink`, which opens a link in the browser and reports a failure to the host.

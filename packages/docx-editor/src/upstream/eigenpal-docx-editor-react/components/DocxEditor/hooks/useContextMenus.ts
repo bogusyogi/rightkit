@@ -58,6 +58,7 @@ export function useContextMenus({
   scrollContainerRef,
   editorContentRef,
   i18n,
+  keepCoveredComments,
   onAddComment,
 }: {
   getActiveEditorView: () => EditorView | null | undefined;
@@ -66,6 +67,8 @@ export function useContextMenus({
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
   editorContentRef: React.RefObject<HTMLDivElement | null>;
   i18n: Translations | undefined;
+  /** Called before a comment mark is put on a range. */
+  keepCoveredComments: (from: number, to: number) => void;
   onAddComment: (range: { from: number; to: number; yPos: number | null }) => void;
 }) {
   const { t } = useTranslation();
@@ -371,6 +374,7 @@ export function useContextMenus({
             editorContentRef.current,
             from
           );
+          keepCoveredComments(from, to);
           const pendingMark = view.state.schema.marks.comment.create({
             commentId: PENDING_COMMENT_ID,
           });
@@ -389,6 +393,7 @@ export function useContextMenus({
       openSplitCellDialog,
       scrollContainerRef,
       editorContentRef,
+      keepCoveredComments,
       onAddComment,
     ]
   );

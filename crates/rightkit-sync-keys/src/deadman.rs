@@ -3,9 +3,11 @@
 //! readable copy) for a device that is running but cut off. It changes behaviour for a laptop left closed, so a host offers it as an
 //! owner's switch and picks the period.
 //!
-//! * [`Deadman::record_heard`] is called after a pass that reached the store. [`Deadman::due`] is true when the last such pass was
+//! * [`Deadman::record_heard`] is called after a round that reached the store. [`Deadman::due`] is true when the last such round was
 //!   more than the period ago. The clock starts the first time it is asked, so a device is never wiped for a time before it began
-//!   to sync.
+//!   to sync, and [`Deadman::restart`] stops it while the owner has sync turned off.
+//! * [`Deadman::count_failed_round`] decides. A computer that slept through the period fails its first round before the network is
+//!   back, so the wipe waits until it was running for [`FAILED_ROUNDS`] rounds without reaching the store.
 //! * [`Deadman::self_wipe`] writes the intent to a marker file **outside** the folder the wipe erases, so a crash is finished by
 //!   [`Deadman::resume`] at the next start, then erases every [`LocalCopy`], destroys the keys, and clears the marker. Data goes
 //!   before keys so a failure leaves the keys for the retry; every step is safe to repeat.
@@ -18,6 +20,9 @@ use std::path::{Path, PathBuf};
 
 /// Milliseconds in a day.
 const DAY_MS: i64 = 86_400_000;
+
+/// Rounds without the store, after the period, before a device erases itself: six hours of running at one round a minute.
+pub const FAILED_ROUNDS: u32 = 360;
 
 /// The deadman clock and wipe of one device.
 pub struct Deadman {
@@ -43,11 +48,38 @@ impl Deadman {
         self.state_dir.join("last-heard")
     }
 
+    fn failed_path(&self) -> PathBuf {
+        self.state_dir.join("failed-rounds")
+    }
+
     /// Remembers that a pass reached the owner's sync just now (Unix milliseconds).
     pub fn record_heard(&self, now_ms: i64) {
         let _ = rightkit_fs::ensure_private_dir(&self.state_dir);
         let _ =
             rightkit_fs::atomic_write_private(&self.heard_path(), now_ms.to_string().as_bytes());
+        let _ = std::fs::remove_file(self.failed_path());
+    }
+
+    /// Forgets the clock, which starts again the next time it is asked. For a time in which the device was not meant to sync.
+    pub fn restart(&self) {
+        let _ = std::fs::remove_file(self.heard_path());
+        let _ = std::fs::remove_file(self.failed_path());
+    }
+
+    /// Counts a round that did not reach the store. `true` when the period has passed and the device has failed
+    /// [`FAILED_ROUNDS`] rounds since: it must erase itself now.
+    pub fn count_failed_round(&self, now_ms: i64) -> bool {
+        if !self.due(now_ms) {
+            return false;
+        }
+        let failed = std::fs::read_to_string(self.failed_path())
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok())
+            .unwrap_or(0)
+            .saturating_add(1);
+        let _ =
+            rightkit_fs::atomic_write_private(&self.failed_path(), failed.to_string().as_bytes());
+        failed >= FAILED_ROUNDS
     }
 
     /// When a pass last reached the account. The clock starts the first time this is asked.

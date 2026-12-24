@@ -583,6 +583,12 @@ impl RuntimeApp {
         }
     }
 
+    pub fn count_history_before(&mut self, cutoff_ms: u64) -> Result<usize, String> {
+        match self {
+            Self::Engine(runtime) => runtime.count_history_before(cutoff_ms),
+        }
+    }
+
     pub fn prune_history_before(&mut self, cutoff_ms: u64) -> Result<usize, String> {
         match self {
             Self::Engine(runtime) => runtime.prune_history_before(cutoff_ms),

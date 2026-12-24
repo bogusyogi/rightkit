@@ -27,9 +27,14 @@ pub fn apply_article_filters(input: &str, enabled: bool) -> (String, String) {
     }
 }
 
+/// A longer line is text, not boilerplate: a whole article can stand on one line, and one word in
+/// it ("terms", "share") must not remove it.
+const NOISE_LINE_MAX_CHARS: usize = 150;
+/// A menu has a few words between its bars; a text or a table row has more.
+const MENU_CHARS_PER_PIPE: usize = 40;
+
 fn prune(input: &str) -> String {
-    // Basic pruning: drop obvious boilerplate lines/phrases, very short lines,
-    // high "nav density" blocks. Keep structure.
+    // Basic pruning: drop obvious boilerplate lines, very short lines and menus. Keep structure.
     static NOISE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
         Regex::new(r"(?i)\b(subscribe|sign up|newsletter|cookie|privacy|terms|advertis|related|you may also|share|follow us|login|register|read more|table of contents|skip to)\b").unwrap()
     });
@@ -45,13 +50,13 @@ fn prune(input: &str) -> String {
         if trimmed.len() < 15 {
             continue;
         } // short line filter
-        if NOISE.is_match(trimmed) {
+        let chars = trimmed.chars().count();
+        if chars <= NOISE_LINE_MAX_CHARS && NOISE.is_match(trimmed) {
             continue;
         }
 
-        // crude nav check: many | or > or very repetitive short tokens
         let pipes = trimmed.matches('|').count();
-        if pipes > 3 {
+        if pipes > 3 && chars < pipes * MENU_CHARS_PER_PIPE {
             continue;
         }
 
@@ -168,5 +173,13 @@ mod tests {
         assert!((scores[1] - 0.66496).abs() < 1e-4, "{scores:?}");
         assert_eq!(scores[2], 0.0, "{scores:?}");
         assert!(scores[1] > scores[0] && scores[0] > scores[2], "{scores:?}");
+    }
+    #[test]
+    fn boilerplate_lines_and_menus_are_pruned() {
+        let text = "The committee published its report on Monday.";
+        let page = format!(
+            "Subscribe to our newsletter today\n{text}\nHome | News | Sport | Weather | Contact us"
+        );
+        assert_eq!(prune(&page), text);
     }
 }
