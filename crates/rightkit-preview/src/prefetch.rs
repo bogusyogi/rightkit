@@ -95,8 +95,6 @@ const RENDER_WORKERS: usize = 6;
 /// Frames a render must lead the playhead by to be worth starting: GPU
 /// compose+readback takes ~3 frame intervals, so nearer work lands stale.
 const RENDER_LEAD: i64 = 5;
-/// Decode-bus byte budget: ~30 decoded 1080p textures ahead of the playhead.
-const DECODE_BUS_BUDGET: usize = 30 * 1920 * 1080 * 4;
 
 impl Prefetch {
     pub(crate) fn start(
@@ -123,22 +121,23 @@ impl Prefetch {
             queued: std::collections::HashSet::new(),
             failed: std::collections::HashMap::new(),
         }));
+        let context = Worker {
+            snapshot,
+            ffmpeg,
+            sources,
+            titles,
+            shared: Arc::clone(&shared),
+            bus,
+            cache: Arc::clone(&cache),
+            queue,
+        };
         let mut joins = Vec::new();
         // Decode worker: owns the only streaming decoder on the prefetch
         // path; fills the bus and admits frame requests in frame order.
         {
-            let shared = Arc::clone(&shared);
-            let bus = Arc::clone(&bus);
-            let cache = Arc::clone(&cache);
-            let queue = Arc::clone(&queue);
-            let snapshot = snapshot.clone();
-            let ffmpeg = ffmpeg.clone();
-            let sources = sources.clone();
-            let titles = titles.clone();
+            let context = context.clone();
             let builder = thread::Builder::new().name("preview-decode".to_string());
-            match builder.spawn(move || {
-                decode_worker(snapshot, ffmpeg, sources, titles, shared, bus, cache, queue)
-            }) {
+            match builder.spawn(move || decode_worker(context)) {
                 Ok(join) => joins.push(join),
                 Err(e) => eprintln!("decode worker failed to spawn: {e}"),
             }
@@ -146,18 +145,9 @@ impl Prefetch {
         // Render workers: pop scheduled frames, wait on the bus for decoded
         // pixels, composite, publish into the frame cache.
         for w in 0..RENDER_WORKERS {
-            let shared = Arc::clone(&shared);
-            let bus = Arc::clone(&bus);
-            let cache = Arc::clone(&cache);
-            let queue = Arc::clone(&queue);
-            let snapshot = snapshot.clone();
-            let ffmpeg = ffmpeg.clone();
-            let sources = sources.clone();
-            let titles = titles.clone();
+            let context = context.clone();
             let builder = thread::Builder::new().name(format!("preview-render-{w}"));
-            match builder.spawn(move || {
-                render_worker(snapshot, ffmpeg, sources, titles, shared, bus, cache, queue)
-            }) {
+            match builder.spawn(move || render_worker(context)) {
                 Ok(join) => joins.push(join),
                 Err(e) => eprintln!("render worker {w} failed to spawn: {e}"),
             }
@@ -233,14 +223,9 @@ fn head_frame(snapshot: &ComposeSnapshot, shared: &PrefetchShared) -> i64 {
         .clamp(0, (total - 1).max(0))
 }
 
-/// Decode worker: the single owner of streaming source decode. Each loop it
-/// walks `head..head + ahead`, pushes the frame's texture requirements
-/// (source frames off persistent pipes, titles rasterized once) onto the
-/// bus, and admits the frame into the deadline scheduler — the immediate
-/// frame Interactive, near frames Realtime, the far window Background.
-// Worker threads take their whole context by value; a struct would only rename it.
-#[allow(clippy::too_many_arguments)]
-fn decode_worker(
+/// What a decode or render thread works from.
+#[derive(Clone)]
+struct Worker {
     snapshot: ComposeSnapshot,
     ffmpeg: PathBuf,
     sources: Vec<SourceSpec>,
@@ -249,7 +234,24 @@ fn decode_worker(
     bus: Arc<DecodeBus>,
     cache: Arc<Mutex<FrameCache<Arc<Vec<u8>>>>>,
     queue: Arc<Mutex<FrameQueue>>,
-) {
+}
+
+/// Decode worker: the single owner of streaming source decode. Each loop it
+/// walks `head..head + ahead`, pushes the frame's texture requirements
+/// (source frames off persistent pipes, titles rasterized once) onto the
+/// bus, and admits the frame into the deadline scheduler — the immediate
+/// frame Interactive, near frames Realtime, the far window Background.
+fn decode_worker(context: Worker) {
+    let Worker {
+        snapshot,
+        ffmpeg,
+        sources,
+        titles,
+        shared,
+        bus,
+        cache,
+        queue,
+    } = context;
     let mut decoder = FfmpegDecoder::new(
         ffmpeg,
         sources,
@@ -352,18 +354,17 @@ fn decode_worker(
 /// Render worker: pops the most urgent scheduled frame, waits on the bus for
 /// its decoded pixels (the attached decoder falls back to decoding itself
 /// only if the bus misses), composites, and publishes the composed frame.
-// Worker threads take their whole context by value; a struct would only rename it.
-#[allow(clippy::too_many_arguments)]
-fn render_worker(
-    snapshot: ComposeSnapshot,
-    ffmpeg: PathBuf,
-    sources: Vec<SourceSpec>,
-    titles: Vec<(String, Vec<String>)>,
-    shared: Arc<PrefetchShared>,
-    bus: Arc<DecodeBus>,
-    cache: Arc<Mutex<FrameCache<Arc<Vec<u8>>>>>,
-    queue: Arc<Mutex<FrameQueue>>,
-) {
+fn render_worker(context: Worker) {
+    let Worker {
+        snapshot,
+        ffmpeg,
+        sources,
+        titles,
+        shared,
+        bus,
+        cache,
+        queue,
+    } = context;
     let mut compositor = match block_on(NativeCompositor::new()) {
         Ok(c) => c,
         Err(e) => {

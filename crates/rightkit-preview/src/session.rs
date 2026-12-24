@@ -162,18 +162,10 @@ pub fn open_project_with(
         });
         paths.insert(s.id.clone(), path);
     }
-    build_session(
-        timeline,
-        project.meta.id.clone(),
-        cursor,
-        head,
-        output,
-        tools,
-        font,
-        sources,
-        paths,
-        "timeline",
-    )
+    let snapshot =
+        ComposeSnapshot::from_timeline(project.meta.id.clone(), cursor, head, &timeline, output)
+            .map_err(internal)?;
+    build_session(snapshot, tools, font, sources, paths, "timeline")
 }
 
 /// Builds a session that plays one media file as a one-clip timeline.
@@ -218,50 +210,36 @@ pub fn open_file(
     let output = OutputSpec::full(w, h);
     let len = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
     let identity = format!("file:{}:{}", file.display(), len);
-    build_session(
-        tl,
-        identity,
-        0,
-        "file".to_string(),
-        output,
-        tools,
-        font,
-        vec![SourceSpec {
-            source: id.clone(),
-            path: file.to_path_buf(),
-            width: w,
-            height: h,
-            pre_filter: None,
-            pre_signature: None,
-        }],
-        BTreeMap::from([(id, file.to_path_buf())]),
-        "file",
-    )
+    let snapshot = ComposeSnapshot::from_timeline(identity, 0, "file".to_string(), &tl, output)
+        .map_err(internal)?;
+    let source = SourceSpec {
+        source: id.clone(),
+        path: file.to_path_buf(),
+        width: w,
+        height: h,
+        pre_filter: None,
+        pre_signature: None,
+    };
+    let paths = BTreeMap::from([(id, file.to_path_buf())]);
+    build_session(snapshot, tools, font, vec![source], paths, "file")
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_session(
-    timeline: Timeline,
-    project_id: String,
-    revision: u64,
-    head: String,
-    output: OutputSpec,
+    snapshot: ComposeSnapshot,
     tools: &MediaTools,
     font: Option<&Path>,
     sources: Vec<SourceSpec>,
     paths: BTreeMap<SourceId, PathBuf>,
     kind: &'static str,
 ) -> Result<Session, PreviewError> {
-    let snapshot = ComposeSnapshot::from_timeline(project_id, revision, head, &timeline, output)
-        .map_err(internal)?;
-
+    let fps = snapshot.fps();
     let spawns = Arc::new(AtomicU64::new(0));
     let bus = Arc::new(DecodeBus::new(DECODE_BUS_BUDGET));
     let mut decoder = FfmpegDecoder::new(
         tools.ffmpeg.clone(),
         sources.clone(),
         PIXEL_CACHE,
-        timeline.fps,
+        fps,
         Arc::clone(&spawns),
         Some(Arc::clone(&bus)),
     );
@@ -273,8 +251,8 @@ fn build_session(
         let font = font
             .filter(|f| f.is_file())
             .ok_or_else(|| bad("title font is not bundled"))?;
-        let preset =
-            output_preset(output).ok_or_else(|| bad("output size has no title layout preset"))?;
+        let preset = output_preset(snapshot.output)
+            .ok_or_else(|| bad("output size has no title layout preset"))?;
         rightkit_fs::ensure_private_dir(&title_dir.0).map_err(internal)?;
         for item in &snapshot.plan.overlays {
             let assets = TitleAssets {
@@ -323,7 +301,7 @@ fn build_session(
         decoder,
         prefetch,
         snapshot,
-        clock: TimelineClock::new(timeline.fps, total_frames),
+        clock: TimelineClock::new(fps, total_frames),
         audio,
         audio_anchor: std::cell::Cell::new(None),
         sync: AvSync::new(descriptor.sample_rate),
