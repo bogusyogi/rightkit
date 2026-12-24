@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.0
+- `diagnosticsSection` takes `extra` (app rows after the body), and `apiKeys` takes `hideWhenEmpty`, which `standardSections` reads to leave the API keys section out while it has no slots. Both additive; unset, nothing changes. Written, not compiled. `licenseSection` takes `onActivated`.
 - Fix: `createPatchedSettings`: a slow answer from the host no longer puts older settings back on screen. Before, the next edit of a list, such as voice snippets, saved the older list and deleted an entry. A refused change puts back only its own key, to what the host last answered or a later load read, and a later load does not remove its message. A list a load could not replace is read again after the save is answered.
 - Fix: `useSettingsController` / `createRevisionedSettings`: a refused change, such as a folder that is not allowed, no longer stays on the page as if it was saved. An edit made while a conflict is being read again stays on the page once saved.
 - Fix: `useRemoteApprovals`: "wrong PIN" stays until the next decision or until its request leaves the list; reading the list again removed it at once. A failed read of the list is shown before it.
@@ -105,7 +106,6 @@ Additive; `diagnosticsSection` renders as before without the new options.
 - Additive (#1572): `SettingBinding<T>` (`read(ctx)`, `write(ctx, value)`); `AppearanceOptions.binding` for a host that stores the theme under another key or vocabulary, and `UpdatesOptions.autoInstallBinding` for the automatic-install toggle. Defaults are unchanged (`appearance.theme`, `updates.autoInstall`).
 
 ## 0.7.1 — unpublished staging
-- `diagnosticsSection` takes `extra` (app rows after the body), and `apiKeys` takes `hideWhenEmpty`, which `standardSections` reads to leave the API keys section out while it has no slots. Both additive; unset, nothing changes. Written, not compiled.
 
 - Removed (Adrian, 2026-11-03: end-to-end tests only; a built harness page on a dev server is not end to end): the real-browser tests against a harness page, their harness, `vitest.config.ts` and the `test` and `pretest` scripts and the test-only devDependencies (`@rightkit/qa-chrome`, `vite`, `vitest`, `react-dom`, `@types/react-dom`). Nothing shipped changes.
 

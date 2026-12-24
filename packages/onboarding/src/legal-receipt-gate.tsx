@@ -3,13 +3,13 @@
 import type { ReactNode } from "react";
 import { useLegalReceiptGate, type UseLegalReceiptGateOptions } from "./legal-gate.js";
 
-export interface LegalReceiptGateProps extends UseLegalReceiptGateOptions {
+export interface LegalReceiptBoundaryProps extends UseLegalReceiptGateOptions {
   /** Rendered while the receipt is not current. Gets the gate's `accept` (hand it the record `port.create` returned) and `refresh`. */
   required(gate: Pick<ReturnType<typeof useLegalReceiptGate>, "accept" | "refresh">): ReactNode;
   children?: ReactNode;
 }
 
-export function LegalReceiptGate({ port, contract, onError, required, children }: LegalReceiptGateProps) {
+export function LegalReceiptBoundary({ port, contract, onError, required, children }: LegalReceiptBoundaryProps) {
   const gate = useLegalReceiptGate({ port, contract, onError });
   if (gate.status === "checking") return null;
   if (gate.status === "required") return <>{required(gate)}</>;

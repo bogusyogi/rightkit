@@ -385,6 +385,8 @@ export interface LicenseOptions {
   plan?: ReactNode | ((state: LicensePlanState) => ReactNode);
   /** Fired after activate/deactivate so the app can refresh its licence state. */
   onChange?: (view: LicenseView | null) => void;
+  /** Fired after `onChange` when the returned licence is active. */
+  onActivated?: () => void;
   /** Reword every visible string. */
   labels?: LicenseLabels;
   /** Stable element ids. */
@@ -483,7 +485,10 @@ function LicenseLoaded({ client, o }: { client: LicenseClientLike; o: LicenseOpt
   const L = o.labels ?? {};
   const ids = o.ids ?? {};
   const [key, setKey] = useState("");
-  const lic = useLicenseSection({ client, beforeDeactivate: o.beforeDeactivate, confirmDeactivate: o.confirmDeactivate, notAcceptedMessage: L.notAccepted, onChange: o.onChange });
+  const lic = useLicenseSection({ client, beforeDeactivate: o.beforeDeactivate, confirmDeactivate: o.confirmDeactivate, notAcceptedMessage: L.notAccepted, onChange: (view) => {
+    o.onChange?.(view);
+    if (view?.status === "active") o.onActivated?.();
+  } });
   // Until the first read settles a null view means "not read yet", never "Free".
   if (!lic.loaded) return <LicenseStatusRow o={o} text={L.loading ?? "Checking licence…"} />;
   const info = describeLicense(lic.license, L);
