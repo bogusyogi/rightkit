@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Additive, moved from a host, not compiled: `command_capabilities!`, `CommandTable::require` and `command_policy::FORBIDDEN`, `DaemonRpc::refusal`, `daemon_env::apply_agent_environment`, `DaemonLaunch::command`, `DaemonHost::restart`, `host::setup_flag::setup_pending`, `host::pro_bridge::config_state_path` and `host::licensed_start` (the services a licensed app starts with and which failures stop it). (bogusyogi/coderight#567)
 - Fix: saving a protocol consent grant failed when its fixed temp name was taken or a scanner held the file. It is now written through `rightkit-fs`, flushed to disk under a unique temp name, with a short Windows retry. Not compiled.
 - Fix: on macOS, memory could build up on long-lived threads that read or set file associations or published menu bar helper state. Those calls now drain their own autorelease pool. Not compiled.
 - Test (feature `update`): no test showed the shipped updater accepting a TLS connection, only refusing one. `update_transport_tls` now completes the manifest check and the release-status read against a certificate made for the run, trusted through `SSL_CERT_FILE` in the test process (Linux only; no production change). Not compiled.

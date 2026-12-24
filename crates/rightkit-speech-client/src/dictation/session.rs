@@ -120,6 +120,17 @@ impl Dictation {
         ))
     }
 
+    /// The dictation a host command acts on.
+    ///
+    /// # Errors
+    ///
+    /// `Unsupported` when the host has none.
+    pub fn held(dictation: Option<&Arc<Self>>) -> Result<Arc<Self>, VoiceFailure> {
+        dictation
+            .cloned()
+            .ok_or_else(|| VoiceCode::Unsupported.into())
+    }
+
     /// [`Self::availability`], or `Hidden` when there is no dictation.
     pub fn availability_of(dictation: Option<&Self>) -> Availability {
         dictation.map_or(Availability::Hidden, Self::availability)

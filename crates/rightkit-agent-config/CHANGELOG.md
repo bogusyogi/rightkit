@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Additive, moved from a host, not compiled: `fail_start_up`, `remove_inherited_request_dump` and `user_config_json`. (bogusyogi/coderight#567)
+
 ## 0.2.0
 
 - Additive, moved from a host, not compiled: `remove_inherited_provider_hooks` drops the inherited debugging and recording variables that RightKit crates read, so a host no longer keeps its own list. Under the host's own prefix `DUMP_REQUEST_DIR` and the context inspection pair stay, as switches for whoever runs the host. (bogusyogi/coderight#567)

@@ -2,7 +2,7 @@
 //! configuration defaults that may already have been set to the same value, and inherited
 //! environment variables it drops.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::BudgetDefaults;
 
@@ -95,6 +95,27 @@ const HOST_PREFIXED_HOOKS: usize = 4;
 /// Call at start-up, before any other thread exists.
 pub fn remove_inherited_provider_hooks() {
     remove_inherited_env(&PROVIDER_HOOKS, &PROVIDER_HOOKS[..HOST_PREFIXED_HOOKS]);
+}
+
+/// Drop `<PREFIX>_DUMP_REQUEST_DIR`, which writes whole request bodies, unless the host is a debug
+/// build (`debug_build` is the host's `cfg!(debug_assertions)`). Call at start-up, before any other
+/// thread exists.
+pub fn remove_inherited_request_dump(debug_build: bool) {
+    if !debug_build {
+        remove_inherited_env(&[], &["DUMP_REQUEST_DIR"]);
+    }
+}
+
+/// Stop a host whose start-up cannot go on: print why, then abort.
+pub fn fail_start_up(app_name: &str, reason: impl std::fmt::Display) -> ! {
+    eprintln!("{app_name} cannot start: {reason}");
+    std::process::abort()
+}
+
+/// `config.toml` under the state root as a JSON value; `None` when there is no state root or the
+/// file is missing or unreadable.
+pub fn user_config_json(state_root: Option<PathBuf>) -> Option<serde_json::Value> {
+    state_root.and_then(|root| toml_file_as_json(&root.join("config.toml")))
 }
 
 /// The TOML file at `path` as a JSON value; `None` when it is missing or unreadable.

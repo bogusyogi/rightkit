@@ -230,6 +230,16 @@ pub struct DaemonLaunch {
     pub args: Vec<String>,
 }
 
+impl DaemonLaunch {
+    /// The command that runs this launch, its arguments applied.
+    #[must_use]
+    pub fn command(&self) -> Command {
+        let mut command = rightkit_child_process::command_std(&self.executable);
+        command.args(&self.args);
+        command
+    }
+}
+
 /// Where an app's daemon binary is found.
 pub struct DaemonLaunchSpec {
     /// The resource folder holding the bundled binary.
@@ -544,6 +554,25 @@ impl DaemonHost {
         self.set_connection(None)?;
         self.we_spawned.store(false, Ordering::SeqCst);
         Ok(())
+    }
+
+    /// Stop the daemon, then start it again through the host's own `start` (which records the
+    /// outcome its way). A daemon that could not be stopped is not started.
+    ///
+    /// # Errors
+    ///
+    /// The stop failed, or `start` did.
+    pub async fn restart<F, Fut>(
+        &self,
+        app: AppHandle,
+        start: F,
+    ) -> Result<DaemonConnection, String>
+    where
+        F: FnOnce(AppHandle) -> Fut,
+        Fut: std::future::Future<Output = Result<DaemonConnection, String>>,
+    {
+        self.stop_for_restart(&app).await?;
+        start(app).await
     }
 
     fn spawned_still_running(&self) -> bool {

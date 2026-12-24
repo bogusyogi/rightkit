@@ -79,6 +79,8 @@ pub mod license_registration;
 pub mod license_runtime;
 #[cfg(feature = "license")]
 pub mod license_stored_setup;
+#[cfg(all(feature = "license", feature = "app-update"))]
+pub mod licensed_start;
 #[cfg(feature = "models")]
 pub mod models;
 pub mod policy;

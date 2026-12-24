@@ -141,6 +141,25 @@ pub struct VoiceFailure {
     pub code: VoiceCode,
 }
 
+impl VoiceFailure {
+    /// What a caller that may not use dictation is answered: `Unsupported`.
+    pub fn refused_caller() -> Self {
+        VoiceCode::Unsupported.into()
+    }
+
+    /// The result of [`super::Dictation::start`] run on a host's blocking thread. A task that did
+    /// not finish is `MicFailed`.
+    pub fn joined_start<T, E>(joined: Result<Result<T, Self>, E>) -> Result<T, Self> {
+        joined.unwrap_or_else(|_| Err(VoiceCode::MicFailed.into()))
+    }
+
+    /// The result of [`super::Dictation::stop`] run on a host's blocking thread. A task that did
+    /// not finish is `EngineError`.
+    pub fn joined_stop<T, E>(joined: Result<Result<T, Self>, E>) -> Result<T, Self> {
+        joined.unwrap_or_else(|_| Err(VoiceCode::EngineError.into()))
+    }
+}
+
 impl From<VoiceCode> for VoiceFailure {
     fn from(code: VoiceCode) -> Self {
         Self { code }

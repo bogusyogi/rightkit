@@ -440,6 +440,12 @@ pub fn record_helper_exit(
     record_report(&config, "sidecar_crash", &message, None, "supervisor", "")
 }
 
+/// Where an app keeps its reports: `<state root>/crash`, or [`fallback_crash_dir`] when it has no
+/// state root.
+pub fn crash_dir_in(state_root: Option<&Path>, app_name: &str) -> PathBuf {
+    state_root.map_or_else(|| fallback_crash_dir(app_name), |root| root.join("crash"))
+}
+
 /// Where reports go when `crash_dir` cannot be created or written to: a private (`0700` on Unix)
 /// per-app folder in the OS temp directory. An app that uses the fallback lists it at next launch
 /// with `list_pending(&fallback_crash_dir(app_name))`. Reports there are redacted and owner-only
