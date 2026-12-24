@@ -11,14 +11,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 
 use rightkit_db::rusqlite::{
-    params, Connection, OptionalExtension, Transaction, TransactionBehavior,
+    Connection, OptionalExtension, Transaction, TransactionBehavior, params,
 };
 use rightkit_db::{DbOptions, DurabilityProfile, JournalSelect};
 use rightkit_fs::AtomicWriter;
 use serde::Serialize;
 
 use super::{
-    validate, validate_item, StoredItem, StoredRevision, VaultFile, FILE_FORMAT_V2, MAX_VAULT_BYTES,
+    FILE_FORMAT_V2, MAX_VAULT_BYTES, StoredItem, StoredRevision, VaultFile, validate, validate_item,
 };
 use crate::{Error, Result};
 
@@ -253,20 +253,31 @@ pub(super) fn read_candidates(path: &Path, ids: &[&str]) -> Result<VaultFile> {
     }
     let snapshot = conn.transaction().map_err(disk_error)?;
     let (mut file, _) = header(&snapshot)?;
-    let mut remaining = MAX_SEALED_BYTES;
+    let mut size = 0;
     {
-        let mut find = snapshot.prepare(
-            "SELECT CASE WHEN length(envelope) <= ?2 THEN envelope END FROM vault_items WHERE id = ?1",
-        ).map_err(disk_error)?;
-        for id in ids {
-            let entry: Option<Option<Vec<u8>>> = find
-                .query_row(params![id, remaining as i64], |row| row.get(0))
+        let mut find = snapshot
+            .prepare(
+                "SELECT collection, (SELECT coalesce(sum(length(envelope) + 1), 0)
+                                 FROM vault_revisions WHERE item_id = vault_items.id)
+             FROM vault_items WHERE id = ?1",
+            )
+            .map_err(disk_error)?;
+        for &id in ids {
+            let entry: Option<(String, i64)> = find
+                .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
                 .optional()
                 .map_err(disk_error)?;
-            if let Some(bytes) = entry {
-                let bytes = bytes.ok_or(Error::Format("record chooser read budget"))?;
-                remaining -= bytes.len();
-                file.items.push(parse_item(id, Some(bytes))?);
+            if let Some((collection, sealed_size)) = entry {
+                let sealed_size = usize::try_from(sealed_size)
+                    .map_err(|_| Error::Format("record chooser read budget"))?;
+                if sealed_size > MAX_SEALED_BYTES.saturating_sub(size) {
+                    return Err(Error::Format("record chooser read budget"));
+                }
+                let item = read_item(&snapshot, id.into(), collection, &mut size)?;
+                if size > MAX_SEALED_BYTES {
+                    return Err(Error::Format("record chooser read budget"));
+                }
+                file.items.push(item);
             }
         }
     }
@@ -674,12 +685,16 @@ mod tests {
         reader.unlock("synthetic fixture", &kit.secret_key)?;
         assert_eq!(reader.summary()?.title, item.title);
         let header = std::fs::read(&db).map_err(disk_error)?;
-        assert!(!header
-            .windows(b"fabricated-for-store-check".len())
-            .any(|span| span == b"fabricated-for-store-check"));
-        assert!(!header
-            .windows(b"selected fabricated login".len())
-            .any(|span| span == b"selected fabricated login"));
+        assert!(
+            !header
+                .windows(b"fabricated-for-store-check".len())
+                .any(|span| span == b"fabricated-for-store-check")
+        );
+        assert!(
+            !header
+                .windows(b"selected fabricated login".len())
+                .any(|span| span == b"selected fabricated login")
+        );
         Ok(())
     }
 
