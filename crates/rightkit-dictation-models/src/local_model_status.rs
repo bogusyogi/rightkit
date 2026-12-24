@@ -180,6 +180,16 @@ pub fn current_release(label: &str) -> AsrRelease<'_> {
     }
 }
 
+/// The desktop release of the retired model.
+pub fn retired_release(label: &str) -> AsrRelease<'_> {
+    AsrRelease {
+        backend: BACKEND_RETIRED,
+        label,
+        route: "/parakeet/windows/unified.tar.gz",
+        sha_pin: Some("5b2f98080f7855750398433a13d57feed51719cd8e8baefac30fc4ece77d7f14"),
+    }
+}
+
 /// The install of `alias` from the host's releases; `None` when it offers none for that backend.
 pub fn install_spec<'a>(alias: &str, releases: &[AsrRelease<'a>]) -> Option<AsrInstallSpec<'a>> {
     let backend = canonical_local_asr_backend(alias);
@@ -210,6 +220,10 @@ mod tests {
         assert_eq!(spec.archive_top_level, spec.install_subdir);
         assert_eq!(spec.route, ultra_model::ULTRA_ROUTE);
         assert!(install_spec("parakeet-unified", &releases).is_none());
+        let retired = [retired_release("Old")];
+        let spec = install_spec("parakeet-unified", &retired).expect("retired release");
+        assert_eq!(spec.backend, BACKEND_RETIRED);
+        assert_eq!(spec.install_subdir, local_asr_subdir(BACKEND_RETIRED));
     }
 
     #[test]

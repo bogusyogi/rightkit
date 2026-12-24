@@ -8,7 +8,7 @@ public final class RightKitShareBridge {
     public private(set) var state: RightKitShareState?
     public var onState: ((RightKitShareState) -> Void)?
     /// Runs once, after the first read has been applied.
-    public var afterFirstRead: (() -> Void)?
+    public var afterFirstRead: (@MainActor () -> Void)?
 
     private let stateURL: URL
     private let commandsDirectory: URL
@@ -19,6 +19,7 @@ public final class RightKitShareBridge {
     private var reading = false
     private var readAgain = false
     private var launchedAt = Date.distantPast
+    private var supervisor: Timer?
 
     public init(stateURL: URL, commandsDirectory: URL, queueLabel: String, staleAfter: TimeInterval,
                 relaunchAfter: TimeInterval, commandPosted: @escaping () -> Void) {
@@ -71,6 +72,22 @@ public final class RightKitShareBridge {
         if Date().timeIntervalSince(launchedAt) < relaunchAfter { return false }
         launchedAt = Date()
         return true
+    }
+
+    /// Has `launch` start the engine's app when `shouldLaunch` says so while `wanted`: after the first
+    /// read, then every `interval`.
+    public func supervise(every interval: TimeInterval, tolerance: TimeInterval, wanted: @escaping @MainActor () -> Bool,
+                          appRunning: @escaping @MainActor () -> Bool, launch: @escaping @MainActor () -> Void) {
+        let watch: @MainActor () -> Void = { [weak self] in
+            guard wanted(), self?.shouldLaunch(appRunning: appRunning()) == true else { return }
+            launch()
+        }
+        afterFirstRead = watch
+        supervisor?.invalidate()
+        supervisor = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
+            MainActor.assumeIsolated { watch() }
+        }
+        supervisor?.tolerance = tolerance
     }
 
     public func command(_ body: [String: Any]) {

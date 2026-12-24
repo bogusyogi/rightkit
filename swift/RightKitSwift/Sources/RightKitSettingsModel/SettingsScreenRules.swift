@@ -1,11 +1,8 @@
 import Foundation
 import RightKitHub
 import RightKitLLM
-<<<<<<< HEAD
-import RightKitSystem
-=======
 import RightKitPresentation
->>>>>>> c56928f5d (port(prana): hub-ios as it stood on the Dell, half written [skip ci])
+import RightKitSystem
 
 // The pure rules behind the settings pages: reading the notch settings map, ordering and
 // grouping rows, and the status of a permission. Wording, tone and layout stay in the app.

@@ -3,7 +3,7 @@
 import { useMemo, useState, type MouseEvent } from "react";
 import { authBadge } from "../lib/auth.js";
 import { recipientEntries } from "../lib/composeSession.js";
-import { emailDomain, trackerNoteFor } from "../lib/imageTrust.js";
+import { emailDomain, imagesShownFor, trackerNoteFor } from "../lib/imageTrust.js";
 import { relativeTimeFrom } from "@rightkit/platform-ui";
 import { colorFor, initialOf, findMeetLink } from "../lib/mail.js";
 import { htmlToText, rewriteCids, rewriteRemoteImgs } from "../lib/html.js";
@@ -23,7 +23,7 @@ export function useReaderMessage(m: ThreadMessage, index: number) {
   const setMoreOpenIdx = useAppStore((s) => s.setMoreOpenIdx);
   const openStarred = useAppStore((s) => s.openStarred);
   const translated = useAppStore((s) => s.translated);
-  const showImages = useAppStore((s) => s.showImages);
+  const showImages = useAppStore((s) => imagesShownFor(s, m.from_addr));
   const inlineMap = useAppStore((s) => s.inlineMap);
   const remoteImgMap = useAppStore((s) => s.remoteImgMap);
   const remoteImgBlockedCount = useAppStore((s) => s.remoteImgBlockedCount);

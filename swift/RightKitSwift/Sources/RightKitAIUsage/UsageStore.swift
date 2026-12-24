@@ -222,10 +222,7 @@ public final class UsageStore: ObservableObject {
                 return nil
             }
             guard let remembered = lastGood[provider.id] else { return Self.placeholder(provider) }
-            var snapshot = remembered.snapshot
-            snapshot.status = .stale(since: remembered.fetchedAt)
-            snapshot.readAt = remembered.fetchedAt
-            return snapshot
+            return UsageArchive.stale(remembered)
         }
         updateNotchSnapshots()
     }

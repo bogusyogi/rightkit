@@ -324,7 +324,14 @@ public struct CleanupClient: Sendable {
     }
 
     public func cached() async throws -> CleanupAPI.Report? {
-        let data = try await engine.call("cleanup_cached", params: Data("{}".utf8), timeout: .seconds(15))
+        try await Self.cached { [engine] in try await engine.call($0, params: $1, timeout: .seconds(15)) }
+    }
+
+    /// As `cached()`, for a host that reaches the engine through a link of its own.
+    public static func cached(
+        call: @Sendable (_ method: String, _ params: Data) async throws -> Data
+    ) async throws -> CleanupAPI.Report? {
+        let data = try await call("cleanup_cached", Data("{}".utf8))
         if String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "null" {
             return nil
         }

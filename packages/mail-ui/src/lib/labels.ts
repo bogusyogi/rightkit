@@ -14,6 +14,8 @@ export interface MailLabels {
   composeGroupNotAdded(name: string): string;
   composeAttachmentMissed(names: string): string;
   composeAttachmentsTooLarge(name: string, maxMb: number): string;
+  /** A forward opened without files of the original: their names, or null when they could not be listed. */
+  composeForwardFilesLeft(names: string | null): string;
   composeAiNotApplied: string;
   draftNotStored(textKept: boolean): string;
   composeGroupAdded(count: number, name: string): string;
@@ -165,6 +167,10 @@ export const defaultMailLabels: Readonly<MailLabels> = {
   composeGroupNotAdded: (name) => `"${name}" was not added: its draft is no longer open.`,
   composeAttachmentMissed: (names) => `${names} was not attached: its draft was closed before the file was ready.`,
   composeAttachmentsTooLarge: (name, maxMb) => `${name} was not attached: files on one message can total ${maxMb} MB.`,
+  composeForwardFilesLeft: (names) =>
+    names === null
+      ? "The original message's files were not attached: they could not be listed."
+      : `Not attached to this forward: ${names}. Attach these yourself before sending.`,
   composeAiNotApplied: "The rewrite was not applied because the message has changed or another draft is open now.",
   draftNotStored: (textKept) =>
     textKept
