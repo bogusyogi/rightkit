@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.1
+- Fixed, not compiled: a file that takes longer than two minutes is no longer stopped when another device asks to send. A failed transfer no longer blocks the next one for two minutes, and one whose sender went away ends by itself. A text over `Policy::max_message_chars` is refused with 413; before, it was cut and the sender was told that it had arrived.
 - Additive: `trust_request`, the device trust command words read into params; written, not compiled.
 - Added `Service::start_loopback`: a service that listens on 127.0.0.1 only and neither announces itself nor looks for devices, for tests and tools. Not compiled.
 - Compatible number kept on purpose: `send`, `commands`, `transport` and `trust` now need the feature `transport`, which is on by default. prana is the only app that uses the crate and pins 0.5.1 exactly.
