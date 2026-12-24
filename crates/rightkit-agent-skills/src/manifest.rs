@@ -298,9 +298,7 @@ impl SkillManifest {
                 let nested = value.is_empty()
                     && lines[at + 1..]
                         .iter()
-                        .find(|next| {
-                            !next.trim().is_empty() && !next.trim_start().starts_with('#')
-                        })
+                        .find(|next| !next.trim().is_empty() && !next.trim_start().starts_with('#'))
                         .is_some_and(|next| {
                             next.trim_start().starts_with('-')
                                 || next.chars().take_while(|ch| ch.is_whitespace()).count() > indent

@@ -70,9 +70,7 @@ pub(super) fn parse_inline_list(s: &str) -> Vec<String> {
     let s = s.trim();
     // A comment follows the closing bracket of a bracketed list, or a plain value.
     let s = match s.rfind(']') {
-        Some(end) if s.starts_with('[') && s[end + 1..].trim_start().starts_with('#') => {
-            &s[..=end]
-        }
+        Some(end) if s.starts_with('[') && s[end + 1..].trim_start().starts_with('#') => &s[..=end],
         _ if !s.starts_with(['[', '"', '\'']) => strip_comment(s),
         _ => s,
     };
@@ -115,9 +113,7 @@ fn block_list(lines: &[&str], key_indent: usize) -> Option<(String, usize)> {
             continue;
         }
         let indent = line.chars().take_while(|ch| ch.is_whitespace()).count();
-        let item = trimmed
-            .strip_prefix("- ")
-            .filter(|_| indent >= key_indent);
+        let item = trimmed.strip_prefix("- ").filter(|_| indent >= key_indent);
         let Some(item) = item else {
             // A deeper line continues the last item, so the list is not one of plain names.
             if indent > key_indent {

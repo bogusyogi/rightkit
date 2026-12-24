@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (unpublished)
+- Fixed: a `path_affinity` such as `secrets/**` did not match an absolute or `./` path, so the skill's tool limits were skipped. Paths are now matched as the tool spells them and relative to the workspace. Not compiled.
 - Fixed: a `SKILL.md` saved with a byte-order mark was not seen as having frontmatter, so a disabled, quarantined or retired skill could be invoked as active and was missing from discovery. Not compiled.
 - Fixed: a `SKILL.md` list written as `- item` lines, the deny list included, was read as empty. Such lists are read now; a tool or path limit that cannot be read rejects the skill with a message naming the key. Not compiled.
 - Fixed: the `!` ending a macro name in backticks (`` `println!` ``) was read as a shell command marker, so prose was run or replaced. A marker now has to start the text or follow whitespace. Not compiled.
