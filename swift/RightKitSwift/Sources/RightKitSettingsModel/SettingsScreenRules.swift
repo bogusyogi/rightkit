@@ -1,5 +1,6 @@
 import Foundation
 import RightKitLLM
+import RightKitSystem
 
 // The pure rules behind the settings pages: reading the notch settings map, ordering and
 // grouping rows, and the status of a permission. Wording, tone and layout stay in the app.
@@ -222,10 +223,7 @@ public enum SettingsAccountRules {
 
     /// The accounts in provider order; unlisted providers follow in their given order.
     public static func ordered(_ accounts: [SettingsAccount], providerOrder: [String]) -> [SettingsAccount] {
-        func rank(_ id: String) -> Int { providerOrder.firstIndex(of: id) ?? 999 }
-        return accounts.enumerated()
-            .sorted { (rank($0.element.id), $0.offset) < (rank($1.element.id), $1.offset) }
-            .map { $0.element }
+        RightKitSavedOrder.arrange(accounts, by: providerOrder, id: \.id)
     }
 }
 

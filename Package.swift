@@ -196,7 +196,7 @@ let package = Package(
         .target(name: "RightKitDB", path: "swift/RightKitSwift/Sources/RightKitDB", linkerSettings: [.linkedLibrary("sqlite3")]),
         .testTarget(name: "RightKitDBTests", dependencies: ["RightKitDB"], path: "swift/RightKitSwift/Tests/RightKitDBTests"),
         // Content ingestion: extractors, job queue, library and model store (iOS; the portable parts also build on macOS).
-        .target(name: "RightKitIngest", dependencies: ["RightKitFS", "RightKitSpeech"], path: "swift/RightKitSwift/Sources/RightKitIngest", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .target(name: "RightKitIngest", dependencies: ["RightKitFS", "RightKitPresentation", "RightKitSpeech"], path: "swift/RightKitSwift/Sources/RightKitIngest", swiftSettings: [.swiftLanguageMode(.v5)]),
         // Data root (Orthic Labs/<App>), escape-safe dataDir, atomic write, verified copy, append. Foundation/CryptoKit only.
         .target(name: "RightKitFS", path: "swift/RightKitSwift/Sources/RightKitFS"),
         .testTarget(name: "RightKitFSTests", dependencies: ["RightKitFS"], path: "swift/RightKitSwift/Tests/RightKitFSTests"),
@@ -213,7 +213,7 @@ let package = Package(
         .testTarget(name: "RightKitHTTPTests", dependencies: ["RightKitHTTP"], path: "swift/RightKitSwift/Tests/RightKitHTTPTests"),
         .target(name: "RightKitLLM", dependencies: ["RightKitHTTP", "RightKitCredentials"], path: "swift/RightKitSwift/Sources/RightKitLLM"),
         .testTarget(name: "RightKitLLMTests", dependencies: ["RightKitLLM", "RightKitCredentials", "RightKitHTTP"], path: "swift/RightKitSwift/Tests/RightKitLLMTests"),
-        .target(name: "RightKitUpdate", dependencies: ["RightKitHTTP"], path: "swift/RightKitSwift/Sources/RightKitUpdate"),
+        .target(name: "RightKitUpdate", dependencies: ["RightKitHTTP", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitUpdate"),
         .testTarget(name: "RightKitUpdateTests", dependencies: ["RightKitUpdate", "RightKitHTTP"], path: "swift/RightKitSwift/Tests/RightKitUpdateTests"),
         .target(name: "RightKitOAuth", dependencies: ["RightKitHTTP", "RightKitCredentials"], path: "swift/RightKitSwift/Sources/RightKitOAuth"),
         .testTarget(name: "RightKitOAuthTests", dependencies: ["RightKitOAuth", "RightKitHTTP", "RightKitCredentials"], path: "swift/RightKitSwift/Tests/RightKitOAuthTests"),
@@ -285,7 +285,7 @@ let package = Package(
         .target(name: "RightKitInboxClient", dependencies: ["RightKitEngineClient"], path: "swift/RightKitSwift/Sources/RightKitInboxClient"),
         .target(name: "RightKitActivityClient", dependencies: ["RightKitEngineClient", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitActivityClient"),
         .target(name: "RightKitAppsClient", dependencies: ["RightKitEngineClient"], path: "swift/RightKitSwift/Sources/RightKitAppsClient"),
-        .target(name: "RightKitSettingsModel", dependencies: ["RightKitHub", "RightKitEngineClient", "RightKitLLM"], path: "swift/RightKitSwift/Sources/RightKitSettingsModel"),
+        .target(name: "RightKitSettingsModel", dependencies: ["RightKitHub", "RightKitEngineClient", "RightKitLLM", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitSettingsModel"),
         .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals"], path: "swift/RightKitSwift/Sources/RightKitMeshClient"),
         .target(name: "RightKitAssistantClient", dependencies: ["RightKitMeshClient"], path: "swift/RightKitSwift/Sources/RightKitAssistantClient"),
         .target(name: "RightKitAgentLoop", dependencies: ["RightKitAssistantClient", "RightKitLLM", "RightKitMeshClient", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitAgentLoop"),
@@ -293,8 +293,10 @@ let package = Package(
         // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
         .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials", "RightKitLauncher"], path: "swift/RightKitSwift/Sources/RightKitClipboardStore", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitClipboardStoreTests", dependencies: ["RightKitClipboardStore"], path: "swift/RightKitSwift/Tests/RightKitClipboardStoreTests"),
-        // AI subscription usage readings: credential files and response parsing. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
-        .target(name: "RightKitAIUsage", path: "swift/RightKitSwift/Sources/RightKitAIUsage", swiftSettings: [.swiftLanguageMode(.v5)]),
+        // Zstandard's single-file decoder (BSD-3-Clause; provenance in its README), for Claude Desktop's cache.
+        .target(name: "CRightKitZstd", path: "swift/RightKitSwift/Sources/CRightKitZstd", exclude: ["LICENSE", "README.md"]),
+        // AI subscription usage readings: the sources, their credentials, response parsing and the account book. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
+        .target(name: "RightKitAIUsage", dependencies: ["CRightKitZstd", "RightKitAgentSessions", "RightKitAppleCredentials", "RightKitCredentials", "RightKitHTTP", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitAIUsage", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitAIUsageTests", dependencies: ["RightKitAIUsage"], path: "swift/RightKitSwift/Tests/RightKitAIUsageTests"),
     ],
 )
