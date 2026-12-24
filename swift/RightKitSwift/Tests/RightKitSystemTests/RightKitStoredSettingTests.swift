@@ -11,6 +11,7 @@ private final class Settings: ObservableObject {
     @Published var other = 0
     @RightKitStoredSetting("on", true, in: UserDefaults(suiteName: suite)!) var on: Bool
     @RightKitStoredSetting("size", 5, 1...10, in: UserDefaults(suiteName: suite)!) var size: Int
+    @RightKitStoredSetting("age", 5, readWithin: 1...10, in: UserDefaults(suiteName: suite)!) var age: Int
     @RightKitStoredSetting("shade", .light, in: UserDefaults(suiteName: suite)!) var shade: Shade
     @RightKitStoredSetting("mode", "a", oneOf: ["a", "b"], in: UserDefaults(suiteName: suite)!) var mode: String
     @RightKitStoredSetting("version", in: UserDefaults(suiteName: suite)!) var version: String?
@@ -31,6 +32,15 @@ final class RightKitStoredSettingTests: XCTestCase {
         XCTAssertEqual(settings.size, 10)
         XCTAssertEqual(settings.shade, .light)
         XCTAssertEqual(settings.mode, "a")
+    }
+
+    func testAReadOnlyRangeLeavesAWriteAsItIs() {
+        defaults.set(99, forKey: "age")
+        let settings = Settings()
+        XCTAssertEqual(settings.age, 10)
+        settings.age = 40
+        XCTAssertEqual(settings.age, 40)
+        XCTAssertEqual(defaults.integer(forKey: "age"), 40)
     }
 
     func testAWriteIsKeptAndPublishedOnce() {

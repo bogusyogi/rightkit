@@ -24,4 +24,11 @@ final class UsageGaugeNamesTests: XCTestCase {
         XCTAssertNil(warning(blocked: false, current: false, used: 0.95))
         XCTAssertNil(warning(blocked: false, current: true, used: 0.5))
     }
+    func testTheWorstWarningIsTheFullestOne() {
+        let warnings = [("a", 0.92), ("b", 0.97), ("c", 0.95)].compactMap { name, used in
+            RightKitUsageWarning(name: name, isBlocked: false, hasCurrentReading: true, usedFraction: used) { _ in true }
+        }
+        XCTAssertEqual(warnings.worst?.name, "b")
+        XCTAssertEqual(RightKitUsageGaugeNames.role(ofWindow: "daily_pace"), "daily_pace")
+    }
 }

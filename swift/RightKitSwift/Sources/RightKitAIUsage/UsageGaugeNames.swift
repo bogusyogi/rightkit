@@ -26,6 +26,7 @@ public enum RightKitUsageGaugeNames {
         switch id {
         case "session", "primary": return "five_hour"
         case "weekly_all", "secondary": return "weekly"
+        case "daily_pace": return "daily_pace"
         default: return nil
         }
     }
@@ -47,4 +48,9 @@ public struct RightKitUsageWarning: Equatable, Sendable {
         guard hasCurrentReading, isCritical(usedFraction) else { return nil }
         percent = Int((usedFraction * 100).rounded())
     }
+}
+
+extension Sequence where Element == RightKitUsageWarning {
+    /// The fullest one, for a line that has room to name only one.
+    public var worst: RightKitUsageWarning? { self.max { $0.percent < $1.percent } }
 }

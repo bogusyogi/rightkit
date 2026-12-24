@@ -9,6 +9,10 @@ final class HotkeyConflictTests: XCTestCase {
         XCTAssertEqual(answers.choice("mine"), .takeOver)
         XCTAssertEqual(answers.choice("theirs"), .yield)
         XCTAssertEqual(answers.choice(""), .ask)
+        typealias Answer = RightKitHotkeyConflictQuestion<String>.Answer
+        XCTAssertEqual(answers.word(after: Answer.takeOver), "mine")
+        XCTAssertEqual(answers.word(after: Answer.yield(offer: "a")), "theirs")
+        XCTAssertEqual(answers.word(after: Answer.chooseAnother), "theirs")
     }
 
     func testTheOfferIsTheFirstFreeOtherKey() {

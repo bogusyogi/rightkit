@@ -58,6 +58,14 @@ extension RightKitStoredSetting where Value: Comparable {
         self.init(key, in: defaults, allowed: { min(max($0, range.lowerBound), range.upperBound) },
                   read: { $0.object(forKey: $1) as? Value ?? fallback }, encode: { $0 })
     }
+
+    /// A number clamped into `range` when read; a written one is kept as it is.
+    public init(_ key: String, _ fallback: Value, readWithin range: ClosedRange<Value>,
+                in defaults: UserDefaults = .standard) {
+        self.init(key, in: defaults, read: {
+            min(max($0.object(forKey: $1) as? Value ?? fallback, range.lowerBound), range.upperBound)
+        }, encode: { $0 })
+    }
 }
 
 extension RightKitStoredSetting where Value: RawRepresentable, Value.RawValue == String {

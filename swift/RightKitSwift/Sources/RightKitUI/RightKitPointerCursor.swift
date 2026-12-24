@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(AppKit)
+import AppKit
+#endif
 
 /// Sets the pointer shape, for views that do not import AppKit.
 @MainActor
@@ -34,3 +37,12 @@ extension EnvironmentValues {
         set { self[PointerCursorKey.self] = newValue }
     }
 }
+
+#if canImport(AppKit)
+/// The pointer cursor of a Mac host, to register as ``RightKitPointerCursorHost/current``.
+public struct RightKitAppKitPointerCursor: RightKitPointerCursor {
+    public init() {}
+    public func pointingHand() { NSCursor.pointingHand.set() }
+    public func reset() { NSCursor.arrow.set() }
+}
+#endif

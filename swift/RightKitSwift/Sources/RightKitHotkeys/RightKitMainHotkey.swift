@@ -23,6 +23,12 @@ public struct RightKitHotkeyConflictAnswers: Sendable {
 
     public var stored: [String] { [takeOver, yield] }
 
+    /// What an answer keeps: every answer but taking the key over leaves it to the other app.
+    public func word<Key: Equatable>(after answer: RightKitHotkeyConflictQuestion<Key>.Answer) -> String {
+        if case .takeOver = answer { return takeOver }
+        return self.yield
+    }
+
     public func choice(_ stored: String) -> RightKitHotkeyConflictChoice {
         switch stored {
         case takeOver: return .takeOver
