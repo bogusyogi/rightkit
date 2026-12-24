@@ -950,6 +950,7 @@
     "rightkit-media-gen-approvals": "0.2.0",
     "rightkit-media-gen-client": "0.1.2",
     "rightkit-media-gen-models": "0.2.0",
+    "rightkit-media-library": "0.1.0",
     "rightkit-media-pipeline": "0.3.0",
     "rightkit-media-services": "0.1.0",
     "rightkit-memory": "0.4.0",

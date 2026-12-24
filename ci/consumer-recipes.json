@@ -5212,6 +5212,15 @@
         "README.md": "99a9fcd8abe23198ca0359533642c910498f119230a442b1143e5f1503e76082",
         "src/main.rs": "92bb7c9ea7ce04d345d4d02790dfe24c656218b7266a19ff15b68f20ba0d0ac4"
       }
+    },
+    "rightkit-media-library": {
+      "pkId": "PK298",
+      "id": "ci/consumers/rightkit-media-library/src/main.rs",
+      "files": {
+        "Cargo.toml": "57555e78ad2a78cbeae8681b03a197c11b7086917a312ab06dc23a982acdcbcc",
+        "README.md": "2f4d237ec5bf1cffba1b8e3c13868043868c72c9416dbe874e75cee8e80797f0",
+        "src/main.rs": "99a5c16fa161ab0232784bf3229d741233840a47930d5d8158484fbbc97ca1eb"
+      }
     }
   }
 }
