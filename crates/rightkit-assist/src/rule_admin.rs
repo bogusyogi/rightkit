@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use rightkit_agent_engine_attention::inbox::{InboxState, NewInboxItem, RaiseOutcome};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 #[cfg(feature = "journal")]
 use rightkit_agent_task_contract::intent::EngineTrigger;
@@ -17,8 +17,8 @@ use crate::instruction::{
     Action, ApprovalSource, Condition, OwnerApproval, StandingInstruction, Trigger,
 };
 use crate::methods::{RULE_APPROVE, RULE_DISABLE, RULE_LIST, RULE_PROPOSE, RULE_REMOVE};
-use crate::owner_api::{ApiError, ApiResult, bad};
-use crate::rule_runner::{self, BriefMemory, MAX_RULES, RunStart};
+use crate::owner_api::{bad, ApiError, ApiResult};
+use crate::rule_runner::{self, BriefMemory, RunStart, MAX_RULES};
 use crate::state::AssistStore;
 
 const NOTIFY_SCOPE: &str = "notify";

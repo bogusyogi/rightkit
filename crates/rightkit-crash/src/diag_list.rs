@@ -5,10 +5,10 @@
 use std::path::{Path, PathBuf};
 
 use rightkit_time::unix_millis_now;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::hook::parse_report_name;
-use crate::os_reports::{self, OsReport, code};
+use crate::os_reports::{self, code, OsReport};
 
 const FIRST_RUN_DAYS: i64 = 7;
 const FIRST_RUN_MAX: usize = 5;

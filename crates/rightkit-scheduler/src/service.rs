@@ -12,15 +12,15 @@
 
 use std::fmt::Display;
 
-use rightkit_db::rusqlite::{Connection, OptionalExtension, params};
-use serde_json::{Value, json};
+use rightkit_db::rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
 
-use crate::model::{MIN_INTERVAL_SECONDS, ScheduleSpec};
+use crate::model::{ScheduleSpec, MIN_INTERVAL_SECONDS};
 use crate::profile::MisfirePolicy;
 use crate::rows::{
-    ScheduleRow, delete_row, get_row, list_rows, misfire_of, misfire_word, upsert_row,
+    delete_row, get_row, list_rows, misfire_of, misfire_word, upsert_row, ScheduleRow,
 };
-use crate::runner::{RunnerError, RunnerSchedule, TickOutcome, claim_due, start_cursor};
+use crate::runner::{claim_due, start_cursor, RunnerError, RunnerSchedule, TickOutcome};
 use crate::time::next_due_epoch_minute_in_time_zone;
 use crate::timezone::normalize_time_zone;
 
