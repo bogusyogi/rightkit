@@ -3,6 +3,43 @@
 use super::*;
 
 #[test]
+fn a_folder_swapped_for_another_of_the_same_name_is_listed_again() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(temp.path()).unwrap();
+    let root = base.join("root");
+    std::fs::create_dir_all(root.join("app")).unwrap();
+    std::fs::write(root.join("app/before"), b"before").unwrap();
+    let mut cfg = Config::new(vec![root.clone()]);
+    cfg.watch = false;
+    cfg.home_dirs = Some(Vec::new());
+    std::env::set_var("HOME", &base);
+    let index = Index::open(cfg).unwrap();
+    index.wait_ready();
+
+    // Kept beside the root, so the new folder cannot get its file id.
+    std::fs::rename(root.join("app"), base.join("old-app")).unwrap();
+    std::fs::create_dir(root.join("app")).unwrap();
+    std::fs::write(root.join("app/after"), b"after").unwrap();
+    let mut worker = Worker {
+        shared: index.shared.clone(),
+        max_seen: 0,
+        pending: Pending::default(),
+        last_commit: Instant::now(),
+        last_compact: Instant::now(),
+        compaction_requested: None,
+        last_trim: Instant::now(),
+        rescans: RescanGovernor::with_defaults(),
+        relists: RelistBudget::from_config(None, Instant::now()),
+        state_dir: None,
+    };
+    worker.sync_path(&pb(&root), &mut HashSet::new());
+
+    let store = rd(&index.shared);
+    assert!(store.lookup(&pb(&root.join("app/after"))).is_some());
+    assert!(store.lookup(&pb(&root.join("app/before"))).is_none());
+}
+
+#[test]
 fn capped_subtree_and_full_rebuild_preserve_existing_children() {
     let temp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(temp.path()).unwrap();

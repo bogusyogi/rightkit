@@ -2242,7 +2242,10 @@ fn apply_dir_listing(
         let mut add = true;
         if let Some(s) = existing.remove(name) {
             let old = store.entry(s).d;
-            if old.kind == d.kind {
+            // Another folder under the same name (an update swapped it in) has other contents.
+            let other_folder =
+                d.kind == KIND_DIR && old.fileid != 0 && d.fileid != 0 && old.fileid != d.fileid;
+            if old.kind == d.kind && !other_folder {
                 add = false;
                 keep.insert(s);
                 if changed(&old, &d) {
