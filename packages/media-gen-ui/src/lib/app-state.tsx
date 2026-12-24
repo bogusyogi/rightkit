@@ -30,6 +30,8 @@ import {
 import type { LocalImageProfile } from './types.js';
 
 export interface SessionJob {
+  /** Set on a submit's answer when the engine already had this job (see `Submitted`). */
+  deduplicated?: boolean;
   key: string;
   source: 'cloud' | 'local';
   jobId: string;
@@ -118,6 +120,12 @@ export const cancelPatch = (record: JobStatus): Partial<SessionJob> => {
   }
   return status.toLowerCase().startsWith('cancel') ? { status: 'cancelled' } : {};
 };
+
+/**
+ * The job list after a submit. A job the engine already had is not added from this request, which may
+ * differ from the one it was sent with: history lists it from the engine's record.
+ */
+export const withSubmitted = (list: SessionJob[], job: SessionJob): SessionJob[] => (job.deduplicated ? list : [job, ...list]);
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
   const [doctor, setDoctor] = useState<DoctorReport | null>(null);
@@ -329,13 +337,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         errorMessage: null,
         assets: [],
         aspect,
-        createdAt: Date.now()
+        createdAt: Date.now(),
+        deduplicated: Boolean(response.deduplicated)
       };
-      setJobs((list) => [job, ...list]);
+      setJobs((list) => withSubmitted(list, job));
+      if (job.deduplicated) void refreshHistory();
       void refreshSpend();
       return job;
     },
-    [refreshSpend]
+    [refreshSpend, refreshHistory]
   );
 
   const submitLocal = useCallback(async (profile: LocalImageProfile, prompt: string, width: number, height: number) => {

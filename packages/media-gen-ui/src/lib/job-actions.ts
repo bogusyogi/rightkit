@@ -15,14 +15,17 @@ export const STORED_REQUEST_UNREADABLE = 'stored_request_unreadable';
 /** Thrown when the engine does not record the job as failed or cancelled, so sending it again could pay twice. */
 export const JOB_NOT_RETRYABLE = 'job_not_retryable';
 const RETRYABLE_STATES = ['failed', 'error', 'cancelled', 'canceled'];
-// What has been sent again, shared by every view. A failed job, its retry, its fallback and their
-// retries are one line, named by the first job.
+// What has been sent again, shared by every view. A job, its retry, its fallback, a Run repeating it
+// and their retries are one line, named by the first job.
 /** Lines with a resubmission being sent. */
 const sending = new Set<string>();
 /** A job sent again → the first job of its line. */
 const lineOf = new Map<string, string>();
 /** First job of a line → the newest job sent for it. */
 const newestOf = new Map<string, string>();
+/** Request → the id it was first sent under, kept until the engine answers. */
+const unanswered = new Map<string, string>();
+const isDead = (status: string) => RETRYABLE_STATES.includes(status.toLowerCase());
 
 /** The stored engine request, for resubmitting a job as a new one. Null when the record is unreadable. */
 export function storedRequest(status: JobStatus): GenerateRequest | null {
@@ -124,53 +127,99 @@ export interface RetryJob {
   aspect?: string;
 }
 
+/** What a submit answers. `deduplicated`: the engine already had a job under the request id and sent nothing. */
+export interface SentJob {
+  jobId: string;
+  status?: string;
+  deduplicated?: boolean;
+  /** What was asked for, to check a `deduplicated` answer against the job's stored request. */
+  kind?: string;
+  provider?: string;
+  model?: string;
+  prompt?: string;
+}
+
 export interface RetryDeps extends ConsentDeps {
   fetchStatus(jobId: string): Promise<JobStatus>;
-  submit(request: GenerateRequest, label: string, aspect: string | undefined, refusal?: unknown): Promise<{ jobId: string }>;
-  newRequestId(): string;
+  submit(request: GenerateRequest, label: string, aspect: string | undefined, refusal?: unknown): Promise<SentJob>;
 }
 
 /**
- * Send a failed job's work again, as a retry or a fallback. Refused (`JOB_NOT_RETRYABLE`) until the
- * job last sent for it is recorded as failed or cancelled, so a second click cannot pay twice.
- * Resolves false when `send` sent nothing (null) or a resubmission of this job is already being sent.
+ * Send a job's work again: a retry, a fallback, or a Run that repeats it (`jobIds`, newest last).
+ * Refused (`JOB_NOT_RETRYABLE`) unless `mayFollow` accepts the engine's status of the newest job sent
+ * for each, by default failed or cancelled, so a second click cannot pay twice.
+ *
+ * `send` gets a request id made from that newest job. The engine answers a known id with the job it
+ * already has, whatever the request says, so a lost answer or a restart does not send twice; when
+ * that job has since failed or been cancelled, the next id is made from it. A live or finished job
+ * handed back for another kind, provider, model or prompt is refused (`JOB_NOT_RETRYABLE`).
+ * Resolves null when `send` sent nothing (null) or a resubmission of the line is already being sent.
  */
-export async function resendJob(
-  jobId: string,
+export async function resendJob<T extends SentJob>(
+  jobIds: string | readonly string[],
   fetchStatus: RetryDeps['fetchStatus'],
-  send: () => Promise<{ jobId: string } | null>
-): Promise<boolean> {
-  const line = lineOf.get(jobId) ?? jobId;
-  if (sending.has(line)) return false;
-  sending.add(line);
+  send: (requestId: string) => Promise<T | null>,
+  mayFollow: (status: string) => boolean = isDead
+): Promise<T | null> {
+  const ids = typeof jobIds === 'string' ? [jobIds] : jobIds;
+  const lines = [...new Set(ids.map((id) => lineOf.get(id) ?? id))];
+  if (lines.some((line) => sending.has(line))) return null;
+  lines.forEach((line) => sending.add(line));
   try {
-    const newest = newestOf.get(line);
-    if (newest && !RETRYABLE_STATES.includes((await fetchStatus(newest)).status.toLowerCase())) throw new Error(JOB_NOT_RETRYABLE);
-    const sent = await send();
-    if (!sent) return false;
-    lineOf.set(sent.jobId, line);
-    newestOf.set(line, sent.jobId);
-    return true;
+    let newest = '';
+    for (const line of lines) {
+      newest = newestOf.get(line) ?? line;
+      if (!mayFollow((await fetchStatus(newest)).status)) throw new Error(JOB_NOT_RETRYABLE);
+    }
+    const followed = new Set<string>();
+    for (;;) {
+      const sent = await send(`resend-${newest}`);
+      if (!sent) return null;
+      newest = sent.jobId;
+      for (const line of lines) newestOf.set(line, newest);
+      lineOf.set(newest, lines[lines.length - 1]);
+      if (!sent.deduplicated || followed.has(newest)) return sent;
+      if (!isDead(sent.status ?? '')) {
+        const held = storedRequest(await fetchStatus(newest));
+        if (!held || (['kind', 'provider', 'model', 'prompt'] as const).some((k) => held[k] !== sent[k])) throw new Error(JOB_NOT_RETRYABLE);
+        return sent;
+      }
+      followed.add(newest);
+    }
   } finally {
-    sending.delete(line);
+    lines.forEach((line) => sending.delete(line));
   }
+}
+
+/**
+ * Send a request that follows no earlier job. Until the engine answers, the same request is sent
+ * under the same id, so sending it again after a lost answer finds the job instead of paying again.
+ */
+export async function sendOnce<T>(request: GenerateRequest, newRequestId: () => string, send: (request: GenerateRequest) => Promise<T>): Promise<T> {
+  const key = JSON.stringify([request.kind, request.provider, request.model, request.prompt, request.params]);
+  const requestId = unanswered.get(key) ?? newRequestId();
+  unanswered.set(key, requestId);
+  const answer = await send({ ...request, request_id: requestId });
+  unanswered.delete(key);
+  return answer;
 }
 
 /**
  * Resubmit the failed job's stored request, not the model the caller has selected now.
  * The engine's status decides, not the caller's row: a held (`outcome_unknown`), running or finished
- * job is refused, as is a job already sent again (see `resendJob`). Resolves true when the new job was
- * submitted, false when the user declined the upload or a retry of this job is already being sent.
+ * job is refused, as is a job already sent again (see `resendJob`). Resolves true when a job was
+ * submitted or found, false when the user declined the upload or a retry of this job is already being sent.
  */
 export async function retryJob(job: RetryJob, deps: RetryDeps): Promise<boolean> {
-  return resendJob(job.jobId, deps.fetchStatus, async () => {
+  const sent = await resendJob(job.jobId, deps.fetchStatus, async (requestId) => {
     const status = await deps.fetchStatus(job.jobId);
-    if (!RETRYABLE_STATES.includes(status.status.toLowerCase())) throw new Error(JOB_NOT_RETRYABLE);
+    if (!isDead(status.status)) throw new Error(JOB_NOT_RETRYABLE);
     const request = storedRequest(status);
     if (!request) throw new Error(STORED_REQUEST_UNREADABLE);
-    const sent: GenerateRequest = { ...request, request_id: deps.newRequestId() };
-    return submitWithUploadConsent((refusal) => deps.submit(sent, job.label, job.aspect, refusal), deps);
+    const again: GenerateRequest = { ...request, request_id: requestId };
+    return submitWithUploadConsent((refusal) => deps.submit(again, job.label, job.aspect, refusal), deps);
   });
+  return sent !== null;
 }
 
 /**

@@ -166,7 +166,6 @@ export function Jobs() {
         {
           fetchStatus: fetchJobStatus,
           submit: (request, label, aspect, refusal) => app.submitCloud(request, label, aspect, refusal),
-          newRequestId: () => crypto.randomUUID(),
           isConsentRefusal: needsFalUploadConfirmation,
           agree: (refusal) => falUpload.confirm(falUploadNames(refusal), falUploadCount(refusal) ?? undefined)
         }

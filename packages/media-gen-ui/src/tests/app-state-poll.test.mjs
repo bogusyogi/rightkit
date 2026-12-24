@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cancelPatch, cloudPollFailurePatch, jobIsActive } from '../lib/app-state.tsx';
+import { cancelPatch, cloudPollFailurePatch, jobIsActive, withSubmitted } from '../lib/app-state.tsx';
 
 const cloudJob = {
   key: 'cloud:j1', source: 'cloud', jobId: 'j1', kind: 'image', provider: 'p', model: 'm', label: 'm', prompt: '',
@@ -28,3 +28,7 @@ test('a cancel marks the job cancelled only when the engine record says so', () 
   assert.deepEqual(cancelPatch({ job_id: '1' }), {});
 });
 
+test('a job the engine already had is not listed with the new request model and prompt', () => {
+  assert.deepEqual(withSubmitted([], { ...cloudJob, deduplicated: true }), []);
+  assert.deepEqual(withSubmitted([], cloudJob), [cloudJob]);
+});

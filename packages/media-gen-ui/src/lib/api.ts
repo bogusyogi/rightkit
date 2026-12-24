@@ -407,6 +407,8 @@ export interface Submitted {
   job_id: string;
   status: string;
   est_usd: number;
+  /** The engine already had a job under this `request_id`: this is that job and nothing was sent. */
+  deduplicated?: boolean;
 }
 
 /** `refusal` is the engine's refusal of this request that the user has just agreed to. */
