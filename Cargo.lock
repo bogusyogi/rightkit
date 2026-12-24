@@ -10205,6 +10205,11 @@ dependencies = [
 name = "rightkit-agent-alerts"
 version = "0.1.0"
 dependencies = [
+ "rightkit-daemon",
+ "rightkit-file-watch",
+ "rightkit-fs",
+ "rightkit-time",
+ "rightkit-wait",
  "serde_json",
 ]
 
@@ -10876,6 +10881,7 @@ version = "0.1.7"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-app-host",
+ "rightkit-app-settings",
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-env",
@@ -10895,7 +10901,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ai-keys"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rightkit-credentials",
  "rightkit-http",
@@ -10985,8 +10991,11 @@ dependencies = [
  "rightkit-file-watch",
  "rightkit-fs",
  "rightkit-http",
+ "rightkit-launcher",
  "rightkit-system-monitor",
+ "rightkit-time",
  "rightkit-wait",
+ "rightkit-win-ui",
  "serde",
  "serde_json",
  "sysinfo",
@@ -11147,6 +11156,7 @@ dependencies = [
  "objc2-foundation",
  "rightkit-child-process",
  "rightkit-roots",
+ "rightkit-wait",
  "serde_json",
  "windows 0.62.2",
  "windows-sys 0.61.2",
@@ -11234,6 +11244,8 @@ version = "0.2.6"
 dependencies = [
  "rightkit-child-process",
  "rightkit-fs",
+ "serde",
+ "serde_json",
  "sha2 0.11.1",
  "tempfile",
 ]
@@ -11512,7 +11524,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rightkit-context-protocol",
  "serde",
@@ -11844,6 +11856,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-device-link-host"
+version = "0.1.0"
+dependencies = [
+ "rightkit-agent-task-contract",
+ "rightkit-agent-task-journal",
+ "rightkit-chat-bridge",
+ "rightkit-crypto",
+ "rightkit-daemon",
+ "rightkit-engine-host",
+ "rightkit-env",
+ "rightkit-fs",
+ "rightkit-google-identity",
+ "rightkit-job-queue",
+ "rightkit-mesh",
+ "rightkit-owner-approvals",
+ "rightkit-remote-gateway",
+ "rightkit-send",
+ "rightkit-sidecar",
+ "rightkit-wait",
+ "rightkit-web-session",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "rightkit-device-link-types"
 version = "0.1.5"
 dependencies = [
@@ -12075,6 +12112,7 @@ dependencies = [
  "rightkit-tauri-shell",
  "rightkit-text-polish",
  "rightkit-transcript-library",
+ "rightkit-wait",
  "serde",
  "serde_json",
  "tauri",
@@ -13285,6 +13323,7 @@ dependencies = [
  "rightkit-hotkeys",
  "rightkit-overlay",
  "rightkit-theme",
+ "rightkit-wait",
  "rightkit-win-ui",
  "windows 0.62.2",
 ]
@@ -13387,6 +13426,7 @@ dependencies = [
 name = "rightkit-overlay-win"
 version = "0.1.9"
 dependencies = [
+ "rightkit-automation",
  "rightkit-overlay",
  "rightkit-wait",
  "serde_json",
@@ -13406,6 +13446,8 @@ dependencies = [
  "rightkit-device-link-types",
  "rightkit-fs",
  "rightkit-logs",
+ "rightkit-time",
+ "rightkit-wait",
  "ring",
  "serde",
  "serde_json",
@@ -14219,7 +14261,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-text-polish"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "regex",
  "rightkit-fs",
@@ -14238,7 +14280,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-time"
-version = "0.1.5"
+version = "0.1.6"
 
 [[package]]
 name = "rightkit-timeline"
@@ -14571,7 +14613,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-video-project"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "rightkit-app-settings",
@@ -14641,6 +14683,7 @@ version = "0.1.4"
 dependencies = [
  "rightkit-fs",
  "rightkit-overlay",
+ "rightkit-wait",
  "windows 0.62.2",
 ]
 

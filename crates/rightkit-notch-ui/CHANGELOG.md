@@ -27,6 +27,7 @@ Additive.
 - `panels` also has `Slot`, `notch_bounds`, `Placed`, `Placement`, `plan_placements`, `Retry`, `RetryReport`, `desired_hidden` and `interval_ms` (the caller clamps the cadence).
 - Added `wheel`: the radial tool wheel's `Geometry` (segments, side ring, hit testing), `wedge`, `strand`, `petal`, the easing and timing curves and the lengths they use.
 - Added `card_flow::CardFlow::hit_at`: hit testing on the card on show, through a glide in flight.
+- Additive, moved from a host. `status_line` (Windows): `StatusLine` polls a `StatusSource`, shows a line when it changes and gives way to another card. Depends on `rightkit-wait`. Not compiled or run.
 
 ## 0.2.6
 

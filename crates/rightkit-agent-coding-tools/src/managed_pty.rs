@@ -62,23 +62,26 @@ pub(crate) fn spawn(
             reason: "invalid PTY command, environment, working directory or dimensions".into(),
         });
     }
+    // What the child must not inherit, the same on every transport and as on a piped launch.
+    #[cfg(any(unix, windows))]
+    let removed = crate::process_launch::launch_removed_env_names(spec);
     // With `shell::set_managed_pty_streamed` the PTY is `rightkit_sandbox`'s streamed PTY on every
     // platform instead of this crate's own transports below.
     #[cfg(any(unix, windows))]
     if crate::shell::managed_pty_streamed() {
-        return streamed_backend::spawn(spec, size, program, argv, proof, sandbox_tier);
+        return streamed_backend::spawn(spec, size, program, argv, proof, sandbox_tier, &removed);
     }
     #[cfg(windows)]
     {
-        return windows_backend::spawn(spec, size, program, argv, proof, sandbox_tier);
+        return windows_backend::spawn(spec, size, program, argv, proof, sandbox_tier, &removed);
     }
     #[cfg(target_os = "linux")]
     {
-        return linux_backend::spawn(spec, size, program, argv, proof, sandbox_tier);
+        return linux_backend::spawn(spec, size, program, argv, proof, sandbox_tier, &removed);
     }
     #[cfg(all(unix, not(target_os = "linux")))]
     {
-        return spawn_portable(spec, size, program, argv, proof);
+        return spawn_portable(spec, size, program, argv, proof, &removed);
     }
     #[allow(unreachable_code)]
     Err(EffectExecutionError::InvalidRequest {
@@ -103,6 +106,7 @@ fn spawn_portable(
     program: &str,
     argv: &[String],
     proof: SandboxProcessProof,
+    removed: &[std::ffi::OsString],
 ) -> Result<Box<dyn ManagedChild>, EffectExecutionError> {
     let portable_size = portable_pty::PtySize {
         rows: size.rows.max(1),
@@ -120,10 +124,8 @@ fn spawn_portable(
     for (key, value) in &spec.env {
         command.env(key, value);
     }
-    // `CommandBuilder` starts from this process's environment: drop every inherited credential,
-    // daemon token or licence variable the launch did not set itself. Empty unless the host
-    // turned on `shell::set_scrub_inherited_credentials`.
-    for name in crate::process_launch::inherited_scrubbed_env_names(&spec.env) {
+    // `CommandBuilder` starts from this process's environment.
+    for name in removed {
         command.env_remove(name);
     }
     // portable-pty uses this to create the controlling terminal/session on
@@ -653,14 +655,11 @@ mod streamed_backend {
         argv: &[String],
         proof: SandboxProcessProof,
         sandbox_tier: Option<crate::sandbox::SandboxTier>,
+        removed: &[std::ffi::OsString],
     ) -> Result<Box<dyn ManagedChild>, EffectExecutionError> {
         if tokio::runtime::Handle::try_current().is_err() {
             return Err(EffectExecutionError::SpawnFailed);
         }
-        // Names this process's environment must not hand to the child (providers R46). Empty
-        // unless the host turned on `shell::set_scrub_inherited_credentials`.
-        let removed = crate::process_launch::inherited_scrubbed_env_names(&spec.env);
-
         #[cfg(unix)]
         let policy = if cfg!(target_os = "macos") {
             None
@@ -722,7 +721,7 @@ mod streamed_backend {
         #[cfg(unix)]
         let (program, args): (String, Vec<String>) = if policy.is_none() && !removed.is_empty() {
             let mut args = Vec::new();
-            for name in &removed {
+            for name in removed {
                 args.push("-u".to_string());
                 args.push(name.to_string_lossy().into_owned());
             }
@@ -740,6 +739,19 @@ mod streamed_backend {
             .cwd(&spec.cwd);
         for (key, value) in &spec.env {
             command = command.env(key.clone(), value.clone());
+        }
+        // Without a policy the streamed PTY inherits this process's environment and can unset
+        // nothing on Windows: an empty value is what keeps a credential from the child there.
+        #[cfg(windows)]
+        if policy.is_none() {
+            for name in removed {
+                if let Some(name) = name
+                    .to_str()
+                    .filter(|name| std::env::var_os(name).is_some())
+                {
+                    command = command.env(name, "");
+                }
+            }
         }
 
         let mut streamed = pty_sandbox()

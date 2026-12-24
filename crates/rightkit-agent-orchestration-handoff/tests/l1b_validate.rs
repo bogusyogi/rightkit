@@ -140,6 +140,122 @@ fn secret_pattern_is_flagged_outside_template_mode() {
 }
 
 #[test]
+fn a_secret_under_a_joined_or_quoted_name_is_flagged() {
+    for line in [
+        "export AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG",
+        "GITHUB_TOKEN=abcdef123456",
+        "DB_PASSWORD=abcdef123456",
+        "client_secret: abcdef123456",
+        r#"{"token": "abcdef123456"}"#,
+        r#"{\"token\": \"abcdef123456\"}"#,
+        "SECRET_KEY_BASE=abcdef123456",
+        "API_KEY_PROD=abcdef123456",
+        "DB_PASSWD=abcdef123456",
+        "DB_PASSPHRASE=abcdef123456",
+        "password: SuperSecretPassword",
+        "token = myHardcodedKey",
+        r#"token: "MyLiteralToken""#,
+        "cancel_token: CancellationToken, token: abcdef123456",
+    ] {
+        let mut text = template_text();
+        text.push_str(line);
+        text.push('\n');
+        let errors = validate_handoff(&text, false);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("literal secret assignment")),
+            "{line}"
+        );
+    }
+}
+
+/// The rule this crate had first. No line it flags may pass now.
+#[test]
+fn every_line_the_first_rule_flags_is_still_flagged() {
+    let first = regex::Regex::new(
+        r#"(?i)\b(password|api[_-]?key|secret|token)\s*[:=]\s*[`"']?[A-Za-z0-9+/=_-]{12,}"#,
+    )
+    .unwrap();
+    let mut flagged_first = 0;
+    for line in [
+        "api_key: sk-abcdefghijklmnopqrstuvwx",
+        "api_key: abcdefghijklmnop1234",
+        "password: SuperSecretKey!2024",
+        "password: SuperSecretPassword",
+        "token = myHardcodedKey",
+        r#"token: "MyLiteralToken""#,
+        "token: CancellationToken",
+        "api_key: SecretString",
+        "api_key = OPENAI_API_KEY",
+        "cancel_token: CancellationToken, token: abcdef123456",
+        "db_secret:\n  password: hunter2secret",
+        "access_token: password: hunter2secret",
+    ] {
+        if !first.is_match(line) {
+            continue;
+        }
+        flagged_first += 1;
+        let mut text = template_text();
+        text.push_str(line);
+        text.push('\n');
+        let errors = validate_handoff(&text, false);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("possible secret detected")),
+            "{line}"
+        );
+    }
+    assert!(flagged_first >= 8);
+}
+
+#[test]
+fn a_password_or_an_unfinished_value_is_never_taken_for_a_name() {
+    for line in [
+        "db_token: SuperSecretKey!2024",
+        "DB_PASSWORD: SuperSecretKey",
+        "password_secret: SuperSecretKey",
+        "db_password = ADMIN_SECRET_KEY",
+        r#"my_api_key: SecretString = "abcdef123456""#,
+        "cancel_token: child_api_token: abcdef123456",
+    ] {
+        let mut text = template_text();
+        text.push_str(line);
+        text.push('\n');
+        let errors = validate_handoff(&text, false);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("literal secret assignment")),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_type_or_variable_name_is_not_a_secret() {
+    for line in [
+        "cancel_token: CancellationToken,",
+        "client_api_key: SecretString",
+        "cancel_token: cancellation_token",
+        "openai_api_key = OPENAI_API_KEY",
+        r#""api_key": "OPENAI_API_KEY""#,
+    ] {
+        let mut text = template_text();
+        text.push_str(line);
+        text.push('\n');
+        let errors = validate_handoff(&text, false);
+        assert!(
+            !errors
+                .iter()
+                .any(|e| e.contains("possible secret detected")),
+            "{line}"
+        );
+    }
+}
+
+#[test]
 fn secret_pattern_is_not_checked_in_template_mode() {
     let mut text = template_text();
     text.push_str("api_key: sk-abcdefghijklmnopqrstuvwx\n");

@@ -85,9 +85,36 @@ pub struct Item {
     pub detail: Value,
 }
 
+/// A character that would make what an owner reads differ from what is typed or run: a control, a
+/// direction override or isolate, or one that draws nothing.
+pub(crate) fn hides_in_display(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{ad}'
+                | '\u{34f}'
+                | '\u{61c}'
+                | '\u{115f}'..='\u{1160}'
+                | '\u{17b4}'..='\u{17b5}'
+                | '\u{180b}'..='\u{180f}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{3164}'
+                // FE0E and FE0F are left: they choose how an emoji is drawn.
+                | '\u{fe00}'..='\u{fe0d}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff0}'..='\u{fff8}'
+                | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}'
+        )
+}
+
 fn clean_summary(text: &str) -> String {
     text.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| if hides_in_display(c) { ' ' } else { c })
         .take(SUMMARY_MAX)
         .collect()
 }
@@ -381,6 +408,36 @@ pub fn request_digest(kind: &str, scope: &str, origin: &str, bind: &str, summary
         ..Request::default()
     }
     .display_digest(REQUEST_DOMAIN)
+}
+
+/// The request an owner's click is about, exactly as the list showed it to them.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct ShownRequest {
+    pub kind: String,
+    pub scope: String,
+    pub origin: String,
+    pub bind: String,
+    pub summary: String,
+}
+
+impl ShownRequest {
+    /// The parameters of the owner's answer to request `id`, bound to what was shown. The PIN goes
+    /// with an approval only.
+    pub fn answer(&self, id: &str, approve: bool, pin: Option<&str>) -> Value {
+        let digest = request_digest(
+            &self.kind,
+            &self.scope,
+            &self.origin,
+            &self.bind,
+            &self.summary,
+        );
+        let mut params = json!({ "id": id, "approve": approve, "digest": digest });
+        if let Some(pin) = pin.filter(|_| approve) {
+            params["method"] = json!("pin");
+            params["pin"] = json!(pin);
+        }
+        params
+    }
 }
 
 fn is_unlock(r: &Request) -> bool {
@@ -1407,4 +1464,48 @@ pub fn owner_check(params: &Value) -> Result<Value> {
     let scope = scope_param(params)?;
     let granted = act_granted(scope)?;
     Ok(json!({ "scope": scope, "granted": granted }))
+}
+
+#[cfg(test)]
+mod display_tests {
+    #[test]
+    fn a_summary_cannot_be_reordered_or_carry_unseen_characters() {
+        assert_eq!(
+            super::clean_summary("rm a\u{202e}txt\u{2066}b\u{200b}c\nd \u{e9}"),
+            "rm a txt b c d \u{e9}"
+        );
+        assert_eq!(
+            super::clean_summary("a\u{e0041}b\u{3164}c\u{e0100}d \u{2764}\u{fe0f}"),
+            "a b c d \u{2764}\u{fe0f}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_never_carries_the_pin() {
+        let shown = ShownRequest {
+            kind: "act".into(),
+            scope: "files.patch".into(),
+            origin: "door".into(),
+            bind: "b".into(),
+            summary: "s".into(),
+        };
+        let digest = request_digest("act", "files.patch", "door", "b", "s");
+        assert_eq!(
+            shown.answer("7", false, Some("1234")),
+            json!({ "id": "7", "approve": false, "digest": digest })
+        );
+        assert_eq!(
+            shown.answer("7", true, Some("1234")),
+            json!({ "id": "7", "approve": true, "digest": digest, "method": "pin", "pin": "1234" })
+        );
+        assert_eq!(
+            shown.answer("7", true, None),
+            json!({ "id": "7", "approve": true, "digest": digest })
+        );
+    }
 }

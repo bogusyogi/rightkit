@@ -3,11 +3,15 @@
 //! the records it writes. The host names the files, sets the timings and words the states.
 
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rightkit_child_process::{AdoptedIdentity, OwnedChild, ProcessQuery, ReapOutcome};
+use rightkit_child_process::{
+    AdoptedIdentity, JobAssignmentFailure, JobAssignmentMode, OwnedChild, OwnedCommand,
+    ProcessPriority, ProcessQuery, ReapOutcome,
+};
 use serde_json::Value;
 
 use crate::crash_latch;
@@ -128,6 +132,7 @@ pub struct ResidentSupervisor<H: ResidentHost> {
     config: ResidentConfig,
     state: Mutex<State>,
     quitting: AtomicBool,
+    supervising: AtomicBool,
 }
 
 fn unix_ms() -> u64 {
@@ -197,11 +202,35 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
                 restart_requested: None,
             }),
             quitting: AtomicBool::new(false),
+            supervising: AtomicBool::new(false),
         }
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Ticks once now, then every `tick` on a thread called `thread` until [`Self::terminate`].
+    /// Only the first call does anything.
+    pub fn supervise(
+        &'static self,
+        thread: &str,
+        wait: &'static str,
+        tick: Duration,
+    ) -> std::io::Result<()> {
+        if self.supervising.swap(true, Ordering::Relaxed) {
+            return Ok(());
+        }
+        self.tick(Instant::now());
+        std::thread::Builder::new()
+            .name(thread.into())
+            .spawn(move || {
+                while !self.quitting() {
+                    rightkit_wait::named(wait).settle(tick);
+                    self.tick(Instant::now());
+                }
+            })
+            .map(drop)
     }
 
     pub fn quitting(&self) -> bool {
@@ -622,6 +651,43 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
             });
         }
     }
+}
+
+/// The file at `relative` to the folder of the running program, or `None` when it is not there.
+pub fn installed_beside(relative: &Path) -> Option<PathBuf> {
+    let path = std::env::current_exe().ok()?.parent()?.join(relative);
+    path.is_file().then_some(path)
+}
+
+/// Starts an engine as a [`ResidentHost::spawn`] child: stdin piped to tie it to this process,
+/// output discarded, below normal priority, in a job where one can be had. `unassigned` gets the
+/// child's process id and each job that refused it.
+pub fn spawn_engine(
+    engine: &Path,
+    args: &[&str],
+    mut unassigned: impl FnMut(u32, &JobAssignmentFailure),
+) -> std::io::Result<OwnedChild> {
+    let mut command = rightkit_child_process::command_std(engine);
+    command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut owned = OwnedCommand::from_command(command);
+    owned
+        .process_priority(ProcessPriority::BelowNormal)
+        .job_assignment_mode(JobAssignmentMode::BestEffort);
+    let child = owned.spawn()?;
+    for failure in child.job_assignment_failures() {
+        unassigned(child.id(), failure);
+    }
+    Ok(child)
+}
+
+/// The first line of `detail`, trimmed and cut to `most` characters.
+pub fn reason_line(detail: &str, most: usize) -> String {
+    let line = detail.lines().next().unwrap_or("").trim();
+    line.chars().take(most).collect()
 }
 
 fn alive(engine: &AdoptedIdentity) -> bool {

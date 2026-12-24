@@ -53,3 +53,14 @@ export function useListDraft(s: SettingValues, set: SetSetting, k: string) {
   });
   return { ...field, list };
 }
+
+/** A list setting published as an array, else `fallback`. */
+export const listSettingOr = (v: unknown, fallback: string[]): string[] => (Array.isArray(v) ? (v as string[]) : fallback);
+
+/** The items the host offers; all of them when it does not say. */
+export const offeredItems = <T extends { id: string }>(items: readonly T[], offered: unknown): T[] =>
+  items.filter((item) => !Array.isArray(offered) || offered.includes(item.id));
+
+/** Whether the host on `platform` is expected to publish a setting. */
+export const publishedOn = (spec: { publishedBy: string } | undefined, platform: string): boolean =>
+  spec !== undefined && (spec.publishedBy === "both" || spec.publishedBy === platform);

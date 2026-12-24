@@ -4,6 +4,9 @@
 
 - Requires `rightkit-child-process` 0.5.20: an older version has no `run_git_read` and the build failed against it. Not compiled.
 - Security: the commit check could start a program the repository's git config names. Its git reads now start none. Not compiled.
+- `memory review list`, `due`, `decide` and `prepare` run the store's `review-*` commands. Before, every one failed with `unsupported command`.
+- `ledger search` searches only the current repository, so sections of other repositories no longer crowd its matches out of the result.
+- A session with a named memory caller runs only `memory push`, `search`, `get`, `list` and `scopes`; a malformed caller runs nothing; `hook`, `blueprint hook` and `receipts confirm` are refused with exit 0. The rule is `dispatch::caller_refusal`, for a host with its own dispatch. Before, such a session could delete, erase, put and export memories.
 - Every program that opens the graph folder moves to `rightkit-repo-graph` 0.5.0 in the same release; each stored graph is rebuilt once.
 - `blueprint` gains `check` and `hook` (module `blueprint_hook`); `status` carries the hook measures and sensors; a write refused because the resident holds the store is sent to the resident.
 - `memory push`, `search` and `delete` carry the named caller and its scope; `push --owner-key-file` stores as the owner; `delete --purge` removes the copies made from a memory. **Breaking:** `PushArgs` and `DeleteArgs` have new fields.

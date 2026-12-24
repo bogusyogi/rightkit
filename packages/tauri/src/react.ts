@@ -67,11 +67,17 @@ export interface UseHotkeyConflictOptions<Spec, K extends keyof Spec & string> {
   subscribe: TauriSubscribe<Spec>;
   /** The event that announces a registration status; its payload replaces the conflict. */
   event: K;
+  /** Given, a failed retry reports here and leaves the shown conflict, and a successful one reads the conflict again. */
+  onRetryFailed?: (reason: unknown) => void;
 }
 
 export interface HotkeyConflictState<C> {
   /** The conflict last read or announced; `null` before the first read and when there is none. */
   conflict: C | null;
+  /** Why the last read failed; `null` after a good one. */
+  error: unknown;
+  /** Reads the conflict again. Never rejects. */
+  check: () => Promise<void>;
   /** `retry` is in flight. */
   retrying: boolean;
   /** Retries the registration. A failure re-reads the conflict (the shown one stays if that read fails too). Never rejects. */
@@ -88,15 +94,25 @@ export function useHotkeyConflict<Spec, K extends keyof Spec & string>(
 ): HotkeyConflictState<Spec[K]> {
   const [conflict, setConflict] = useState<Spec[K] | null>(null);
   const [retrying, setRetrying] = useState(false);
-  const latest = useRef({ read: options.read, retry: options.retry, conflict });
-  latest.current = { read: options.read, retry: options.retry, conflict };
+  const [error, setError] = useState<unknown>(null);
+  const latest = useRef({ ...options, conflict });
+  latest.current = { ...options, conflict };
+
+  const check = useCallback(
+    () =>
+      latest.current.read().then(
+        (found) => {
+          setConflict(found);
+          setError(null);
+        },
+        (reason: unknown) => setError(reason),
+      ),
+    [],
+  );
 
   useEffect(() => {
-    void latest.current
-      .read()
-      .then(setConflict)
-      .catch(() => undefined);
-  }, []);
+    void check();
+  }, [check]);
 
   useTauriEvent(options.subscribe, options.event, (payload) => setConflict(payload));
 
@@ -104,15 +120,20 @@ export function useHotkeyConflict<Spec, K extends keyof Spec & string>(
     setRetrying(true);
     try {
       await latest.current.retry();
-    } catch {
+      if (latest.current.onRetryFailed) await check();
+    } catch (reason) {
+      if (latest.current.onRetryFailed) {
+        latest.current.onRetryFailed(reason);
+        return;
+      }
       const shown = latest.current.conflict;
       setConflict(await latest.current.read().catch(() => shown));
     } finally {
       setRetrying(false);
     }
-  }, []);
+  }, [check]);
 
-  return { conflict, retrying, retry };
+  return { conflict, error, check, retrying, retry };
 }
 
 export interface UseRefreshedValueOptions<T> {

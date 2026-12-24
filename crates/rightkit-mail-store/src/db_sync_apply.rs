@@ -339,6 +339,7 @@ fn store_sync_work(
     match work {
         rightkit_google_apis::gmail::SyncWork::Full(r) => {
             let _ = apply_labels(conn, account_id, &r.labels);
+            crate::db::drop_deleted_labels(conn, account_id, &r.labels)?;
             let n = store_messages(conn, account_id, &r.outcome.messages)?;
             if let Some(h) = &r.history_id {
                 let _ = set_history_id(conn, account_id, h);
@@ -465,6 +466,41 @@ mod tests {
             labels: Vec::new(),
             history_id: history_id.map(str::to_string),
         })
+    }
+
+    #[test]
+    fn a_full_sync_drops_only_the_user_labels_gmail_no_longer_lists() {
+        let conn = test_conn();
+        upsert_account(&conn, "a@x.com").unwrap();
+        let sync = |ids: &[(&str, &str)]| {
+            let mut work = full(None);
+            if let SyncWork::Full(result) = &mut work {
+                result.labels = ids
+                    .iter()
+                    .map(|(id, kind)| rightkit_google_apis::gmail::LabelInfo {
+                        id: id.to_string(),
+                        name: id.to_string(),
+                        label_type: kind.to_string(),
+                        color: None,
+                    })
+                    .collect();
+            }
+            apply_sync_work(&conn, "a@x.com", work).unwrap();
+            let mut left: Vec<String> = crate::db::list_label_catalog(&conn, "a@x.com")
+                .unwrap()
+                .into_iter()
+                .map(|l| l.id)
+                .collect();
+            left.sort();
+            left
+        };
+        sync(&[
+            ("INBOX", "system"),
+            ("Label_1", "user"),
+            ("Label_2", "user"),
+        ]);
+        assert_eq!(sync(&[]), ["INBOX", "Label_1", "Label_2"]);
+        assert_eq!(sync(&[("Label_2", "user")]), ["INBOX", "Label_2"]);
     }
 
     // The store must persist exactly the cursor captured before listing and fetching.

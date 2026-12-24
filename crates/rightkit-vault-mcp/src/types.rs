@@ -29,6 +29,8 @@ pub enum ToolStatus {
     ResponseRejected,
     /// `cancel_request` withdrew a pending request.
     Cancelled,
+    /// The call never reported back: the service may have acted. Do not repeat it blind.
+    UnknownOutcome,
 }
 
 impl ToolStatus {

@@ -59,3 +59,7 @@ export const switchedShortcut = (action: WindowShortcutState, on: boolean): stri
 
 export const addableApps = (running: AppReference[], listed: AppReference[]): AppReference[] =>
   running.filter((a) => !listed.some((l) => l.id === a.id));
+
+/** A saved list of app ids, for a host that does not report the apps' names. */
+export const savedApps = (raw: unknown): AppReference[] =>
+  Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string").map((id) => ({ id, name: id })) : [];
