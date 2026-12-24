@@ -126,7 +126,7 @@ pub fn http_client() -> Result<&'static AsyncClient, String> {
 }
 
 /// Map a `rightkit-oauth` refresh failure onto the Google error taxonomy.
-fn classify_mint_error(error: rightkit_oauth::OAuthError) -> GoogleError {
+pub fn classify_mint_error(error: rightkit_oauth::OAuthError) -> GoogleError {
     use rightkit_oauth::OAuthError;
     match error {
         OAuthError::NeedsReauth => GoogleError::Auth("invalid_grant".to_string()),

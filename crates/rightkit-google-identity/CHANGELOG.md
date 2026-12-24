@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0
+- Fix: `Home::access_token_for_sync` said "sign in again" for every failure, also when offline or when Google answered an error. Only a missing, revoked or expired grant says that now. Not compiled.
 
 - Additive: `carry`, `CarryStop`, `Home::{status, mail_failure, discover_mail, fetch_mail, calendar_events}`; written, not compiled.
 - Requires `rightkit-google-apis` 0.3.0, which removes `discovery::Fault::Text`.

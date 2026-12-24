@@ -17,8 +17,9 @@
 //! * **No token leaves this module.** Every failure a caller sees is a [`Failure`]; no library
 //!   error text, response body, path or token reaches it.
 
-use rightkit_google_apis::google::{Google, GoogleError};
+use rightkit_google_apis::google::{classify_mint_error, Google, GoogleError};
 use rightkit_google_apis::oauth;
+use rightkit_oauth::OAuthError;
 use std::future::Future;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -225,6 +226,14 @@ impl Home {
             GoogleError::Transient(_) | GoogleError::Uncertain(_) => unavailable(),
             GoogleError::Http { status, .. } => status_failure(*status),
             GoogleError::Parse(_) => bad_response(),
+        }
+    }
+
+    /// Why no access token came. Only a dead grant asks the person to sign in again.
+    fn token_failure(&self, error: OAuthError) -> Failure {
+        match error {
+            OAuthError::Storage(_) => store_unavailable(),
+            other => self.from_google(&classify_mint_error(other)),
         }
     }
 
@@ -443,15 +452,19 @@ impl Home {
             if let Ok(key) = self.store_key(root) {
                 let store = oauth::sealed_file_store(root, key).map_err(|_| store_unavailable())?;
                 let tokens = oauth::AccessTokens::with_store(id, secret, self.account, store)
-                    .map_err(|_| self.sign_in_again())?;
-                let token = tokens.access_token().map_err(|_| self.sign_in_again())?;
+                    .map_err(|error| self.token_failure(error))?;
+                let token = tokens
+                    .access_token()
+                    .map_err(|error| self.token_failure(error))?;
                 return Ok((token, self.account.to_string()));
             }
         }
         let grant = self.pending_grant()?.ok_or_else(|| self.sign_in_again())?;
         let tokens = oauth::AccessTokens::new(id, secret, grant.refresh_token(), self.account)
-            .map_err(|_| self.sign_in_again())?;
-        let token = tokens.access_token().map_err(|_| self.sign_in_again())?;
+            .map_err(|error| self.token_failure(error))?;
+        let token = tokens
+            .access_token()
+            .map_err(|error| self.token_failure(error))?;
         let account = if grant.email().is_empty() {
             self.account.to_string()
         } else {
@@ -477,5 +490,45 @@ impl Home {
         let store = oauth::sealed_file_store(root, key).map_err(|_| store_unavailable())?;
         oauth::provision_refresh_token(&*store, self.account, refresh_token)
             .map_err(|_| store_unavailable())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_dead_grant_asks_for_a_new_sign_in() {
+        let home = Home {
+            client_id: None,
+            client_secret: None,
+            account: "owner",
+            key_credential: "key",
+            store_root: None,
+            desktop_service: "service",
+            desktop_pending: "pending",
+            thread_name: "google",
+            texts: Texts {
+                sign_in_again: "again",
+                not_configured: "",
+                no_refresh_token: "",
+                key_missing: "",
+                desktop_unavailable: "",
+            },
+        };
+        let code = |error| home.token_failure(error).code;
+        assert_eq!(code(OAuthError::NeedsReauth), "google_sign_in_again");
+        assert_eq!(
+            code(OAuthError::Provider {
+                status: 503,
+                error: "backend_error".into(),
+                description: None,
+            }),
+            "google_unavailable"
+        );
+        assert_eq!(
+            code(OAuthError::Storage("locked".into())),
+            "google_store_unavailable"
+        );
     }
 }
