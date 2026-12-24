@@ -1,4 +1,5 @@
 #if os(macOS)
+import CryptoKit
 import RightKitSystem
 import XCTest
 
@@ -85,6 +86,67 @@ final class RightKitHubSupervisorTests: XCTestCase {
             .respawnScheduled(exits: 1, code: -1, delay: 1),
         ])
     }
+
+    func testTheKeyGivenToAHubOpensItsCommandsOnlyWhileItRuns() async throws {
+        let hub = try HubFixture(Self.takeKey + "while [ ! -e \"$OUT.stop\" ]; do /bin/sleep 0.02; done\nexit 79")
+        defer { hub.remove() }
+        hub.supervisor.launchInBackground()
+        let key = try await hub.takenKey()
+        XCTAssertEqual(key.count, 32)
+        let first = hub.supervisor.openOwnerCommand(envelope(counter: 1, key: key))
+        XCTAssertEqual(first?["command"] as? String, "quit")
+        try hub.stop()
+        try await hub.wait { hub.events.count == 2 }
+        XCTAssertEqual(hub.events, [retired, .refusedForGood(code: 79)])
+        XCTAssertNil(hub.supervisor.openOwnerCommand(envelope(counter: 2, key: key)))
+        XCTAssertFalse(hub.supervisor.owner.holdsKey)
+    }
+
+    func testAHubOpenedThroughTheSystemAfterASpawnFailureHasNoUsableKey() async throws {
+        let hub = try HubFixture(Self.takeKey + "printf '#!/nonexistent/interpreter\\n' > \"$0\"; exit 1")
+        defer { hub.remove() }
+        var opened: [[String]] = []
+        hub.supervisor.openThroughSystem = { _, extra in opened.append(extra) }
+        hub.supervisor.launchInBackground()
+        let key = try await hub.takenKey()
+        try await hub.wait { hub.events.count == 2 }
+        XCTAssertTrue(hub.supervisor.open(show: hub.show, arguments: []))
+        try await hub.wait { !opened.isEmpty }
+        XCTAssertEqual(opened, [["--tied"]])
+        XCTAssertFalse(hub.supervisor.owner.holdsPendingKey)
+        XCTAssertFalse(hub.supervisor.owner.holdsKey)
+        XCTAssertNil(hub.supervisor.openOwnerCommand(envelope(counter: 1, key: key)))
+    }
+
+    func testAKeyTheHubDidNotTakeIsReportedAndNotUsed() async throws {
+        let hub = try HubFixture(Self.takeKey + "exec /bin/sleep 30")
+        defer { hub.remove() }
+        let prepare = hub.supervisor.child.prepareProcess
+        hub.supervisor.child.prepareProcess = { process in
+            prepare?(process)
+            guard let input = process.standardInput as? Pipe else { return XCTFail("no owner channel") }
+            let readOnly = open("/dev/null", O_RDONLY)
+            dup2(readOnly, input.fileHandleForWriting.fileDescriptor)
+            close(readOnly)
+        }
+        hub.supervisor.launchInBackground()
+        try await hub.wait { (try? hub.output()) != nil }
+        XCTAssertEqual(try hub.output(), "")
+        XCTAssertEqual(hub.events, [retired, .handOverFailed])
+        XCTAssertFalse(hub.supervisor.owner.holdsKey)
+        XCTAssertFalse(hub.supervisor.owner.holdsPendingKey)
+    }
+
+    /// Writes what the hub got on its standard input to `$OUT`, whole or not at all.
+    private static let takeKey = "/bin/cat > \"$OUT.part\"\n/bin/mv \"$OUT.part\" \"$OUT\"\n"
+
+    private func envelope(counter: UInt64, key: Data) -> [String: Any] {
+        let text = #"{"command":"quit"}"#
+        let ts = UInt64(Date().timeIntervalSince1970 * 1000)
+        let message = HubOwnerMessage.bytes(domain: "test.hub.command", counter: counter, ts: ts, text: text)
+        let mac = HMAC<SHA256>.authenticationCode(for: message, using: SymmetricKey(data: key))
+        return ["signed": text, "counter": counter, "ts": ts, "mac": mac.map { String(format: "%02x", $0) }.joined()]
+    }
 }
 
 /// A supervisor over a shell script in a throwaway app folder, with names no other process has.
@@ -123,6 +185,17 @@ private final class HubFixture {
 
     func output() throws -> String {
         try String(contentsOf: root.appendingPathComponent("out"), encoding: .utf8)
+    }
+
+    /// The key the hub read from its standard input.
+    func takenKey() async throws -> Data {
+        try await wait { (try? output()) != nil }
+        let hex = try output()
+        return try XCTUnwrap(HubOwnerMessage.bytes(hex: hex))
+    }
+
+    func stop() throws {
+        try Data().write(to: root.appendingPathComponent("out.stop"))
     }
 
     func wait(

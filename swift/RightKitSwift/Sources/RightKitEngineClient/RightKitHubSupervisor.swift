@@ -89,9 +89,9 @@ public final class RightKitHubSupervisor {
 
     private var configuration: Configuration
     private let note: @MainActor (RightKitHubSupervisorEvent) -> Void
-    private let child: RightKitSupervisedChild
+    let child: RightKitSupervisedChild
     private var app: RightKitWindowAppSupervisor!
-    private var owner: HubOwnerHost
+    private(set) var owner: HubOwnerHost
 
     /// Called when ``status`` may have changed.
     public var onChange: (@MainActor () -> Void)? {

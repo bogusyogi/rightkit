@@ -31,6 +31,9 @@ public struct HubOwnerHost {
     private var hubPid: pid_t?
     private var counter: UInt64 = 0
 
+    var holdsKey: Bool { key != nil }
+    var holdsPendingKey: Bool { pending != nil }
+
     public init(domain: String, freshMs: UInt64 = 60_000) {
         self.domain = domain
         self.freshMs = freshMs
