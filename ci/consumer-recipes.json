@@ -4931,7 +4931,7 @@
       "files": {
         "Cargo.toml": "8c60adfaecd6f8780bee172aa4b6abddebcace783db93df3a3f6ae4d97e34e40",
         "README.md": "c544bccdacea27cd6ac02a9a3c368410799b80207f17a3d11c4e3725d0405d85",
-        "src/main.rs": "a32a85eb8d0f819a2d57380a6c01d3d4430e6f04546f28f2f94d0e0c61aad95c"
+        "src/main.rs": "5e823f05e54a81f94fe2197d8fbe029230a8a6f7658ce165955755cf3cafb578"
       }
     },
     "rightkit-mail-engine": {
