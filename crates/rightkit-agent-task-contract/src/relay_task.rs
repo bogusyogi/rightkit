@@ -20,15 +20,11 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::IntentSource;
 use crate::act_params::{AcceptError, AcceptResult};
-use crate::device::{DEVICE_REF_SCHEMA_VERSION, DevicePlatform, DeviceRef};
-use crate::intent::{INTENT_SCHEMA_VERSION, Intent};
-use crate::principal::Principal;
-use crate::task::{
-    TASK_ENVELOPE_SCHEMA_VERSION, TaskEnvelope, TaskStatus, UTTERANCE_REF_SCHEMA_VERSION,
-    UtteranceRef,
-};
-use crate::{IntentSource, PrincipalKind};
+use crate::device::{DevicePlatform, DeviceRef};
+use crate::principal::{Principal, PrincipalKind};
+use crate::task::{NewTask, TaskEnvelope};
 
 /// The job kind.
 pub const RELAY_KIND: &str = "agent.relay";
@@ -212,42 +208,22 @@ pub struct DirectAsk<'a> {
 /// A newly accepted task with a direct intent: no context, no authority, no deadline, owner epoch 0.
 #[must_use]
 pub fn direct_envelope(ask: DirectAsk<'_>) -> TaskEnvelope {
-    TaskEnvelope {
-        schema_version: TASK_ENVELOPE_SCHEMA_VERSION,
-        task_id: String::new(),
+    NewTask {
         kind: ask.kind.to_string(),
         conversation_id: ask.conversation_id,
-        utterance: UtteranceRef {
-            schema_version: UTTERANCE_REF_SCHEMA_VERSION,
-            utterance_id: ask.utterance_id,
-            generation: 1,
-        },
+        utterance_id: ask.utterance_id,
         origin: ask.origin,
-        context_refs: Vec::new(),
-        authority: None,
-        intent: Intent {
-            schema_version: INTENT_SCHEMA_VERSION,
-            source: IntentSource::Direct {
-                chat: ask.chat.to_string(),
-                device: ask.from_device,
-                message_id: ask.message_id,
-                quote: ask.quote,
-            },
+        source: IntentSource::Direct {
+            chat: ask.chat.to_string(),
+            device: ask.from_device,
+            message_id: ask.message_id,
+            quote: ask.quote,
         },
-        target_device: DeviceRef {
-            schema_version: DEVICE_REF_SCHEMA_VERSION,
-            device_id: ask.target_device_id,
-            platform: ask.target_platform,
-            display_name: None,
-        },
+        target_device: DeviceRef::unnamed(ask.target_device_id, ask.target_platform),
         idempotency_key: ask.idempotency_key,
-        deadline_ms: None,
         policy_ref: ask.policy_ref.to_string(),
-        owner_epoch: 0,
-        status: TaskStatus::Accepted,
-        checkpoint_ref: None,
-        output_refs: Vec::new(),
     }
+    .envelope()
 }
 
 /// The task body of [`direct_envelope`]: the envelope as JSON with `params` holding only the schema version.

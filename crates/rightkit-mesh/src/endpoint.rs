@@ -1765,6 +1765,16 @@ impl SyncMesh {
         self.mesh.peer_path(peer)
     }
 
+    /// Whether a connection to `peer` is open on a path on the same network, seen within
+    /// `fresh_ms` of `now_ms`.
+    pub fn on_live_nearby_path(&self, peer: &[u8; 32], now_ms: u64, fresh_ms: u64) -> bool {
+        self.peer_path(peer).is_some_and(|path| {
+            path.live
+                && now_ms.saturating_sub(path.seen_ms) <= fresh_ms
+                && path.label == PathLabel::Nearby
+        })
+    }
+
     /// See [`Mesh::close_peer`].
     pub fn close_peer(&self, peer: &[u8; 32]) {
         self.mesh.close_peer(peer);

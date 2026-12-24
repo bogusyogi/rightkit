@@ -1,6 +1,9 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Fixed, not compiled: `TextFileEditorModel.save` no longer replaces a file that an agent, a pull or the Files app changed while it was open. The file stays, the text is saved as "name (edited copy)" beside it, `savedCopyURL` holds that place and `saveError` says so.
+- Fixed, not compiled: `TieredProStoreController` takes `clearAccess` and calls it when the store has answered and no purchase is active. Without it a refunded device kept the offline Pro hint for good. A host that passes `saveAccess` passes `clearAccess` too. (audit 030-1)
+- Fixed, not compiled: `RightKitCalculator` reads `**` as `^`: `2*3**2` is 18, it gave 36. A sign binds looser than a power: `-2^2` is -4, it gave 4. (audit 030-2)
 - Fixed, not compiled: `ToolInteractions.Approval.riskLevel` is the rating the engine sends with the request (`riskLabel`: low, medium or high), and high without one. Before, it guessed from a list of words, and `rm -fr` showed as low risk.
 - Fixed, not compiled: `BackgroundTaskKeeper` ends its task with the last work that shares it. The first of two overlapping calls ended it, so a transcription still running lost its background time.
 - Fixed, not compiled: `WatchCaptureController` kept no recording that reached the duration cap or that an interruption ended: the stopped recorder reports 0 seconds, so the file was deleted as too short. The length comes from the file and the clock now. A recording that was running when the app ended is found and sent at the next launch, if its file can be read. `AudioFileRecorder` reports the length of a recording that ended by itself instead of 0.

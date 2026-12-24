@@ -581,7 +581,8 @@ pub struct SessionSubscription {
 }
 
 /// Minor 5: where an utterance went.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SessionRoute {
     Command,
     Handoff,
