@@ -4,6 +4,7 @@
  */
 import { hostOf, kindLabel, primarySecretField } from "./items.js";
 import type { ViewGuard } from "./records.js";
+import { useVaultSearch, type SearchClient, type SearchRequest } from "./search.js";
 import type { ItemSummary } from "./vault.js";
 
 /** One palette row. The shape of `@rightkit/react-shell`'s `Command`, declared here so no dependency is needed. */
@@ -60,6 +61,18 @@ export function quickAccessCommands(
   }
   return rows;
 }
+
+/** Hits asked of the engine for each palette query. */
+export const QUICK_ACCESS_HITS = 50;
+/** Typing settles this long before the engine is asked, so a fast typist sends one search, not one per key. */
+export const QUICK_ACCESS_SETTLE_MS = 120;
+
+/** The palette searches everything, best match first. */
+export const quickAccessRequest = (text: string): SearchRequest => ({ text, sort: "relevance", favoritesOnly: false, limit: QUICK_ACCESS_HITS });
+
+/** The palette's search for a React view. */
+export const useQuickAccessSearch = ({ search, guard, query }: { search: SearchClient; guard: ViewGuard; query: string }) =>
+  useVaultSearch({ search, guard, request: quickAccessRequest(query), delayMs: QUICK_ACCESS_SETTLE_MS });
 
 /** A palette ranker for hits the engine already ranked and limited: it must not filter them a second time. */
 export const keepRanked = <T>(commands: readonly T[], _query: string, limit: number): readonly T[] => commands.slice(0, limit);

@@ -75,6 +75,19 @@ const OWNER_ACTIONS: ReadonlySet<string> = new Set<OwnerAction>(["read", "run", 
 /** True for an action this client knows. An unknown one can only be refused: the person cannot be told what it does. */
 export const isKnownOwnerAction = (action: string): action is OwnerAction => OWNER_ACTIONS.has(action);
 
+/**
+ * What a request discloses beyond its fields, by action: for a run the program and arguments, which the caller only
+ * claims (say so), and for a fill the page. Every other action discloses neither.
+ */
+export function ownerDisclosure(request: Pick<OwnerRequest, "action" | "program" | "args" | "origin">): {
+  run?: { program: string; args: readonly string[] };
+  page?: string;
+} {
+  if (request.action === "run") return { run: { program: request.program ?? "", args: request.args } };
+  if (request.action === "fill") return { page: request.origin ?? "" };
+  return {};
+}
+
 /** Whole seconds left on a request read at `readAt` (ms), never below zero. */
 export const secondsLeft = (expiresIn: number, readAt: number, now: number): number =>
   Math.max(0, Math.round(expiresIn - (now - readAt) / 1000));

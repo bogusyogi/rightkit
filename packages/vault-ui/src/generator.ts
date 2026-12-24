@@ -12,6 +12,12 @@ import type { VaultClient } from "./vault.js";
 /** The longest passphrase separator the engine takes, in characters. */
 export const MAX_SEPARATOR_CHARS = 4;
 
+/** The password lengths a window offers. The engine also takes longer ones. */
+export const PASSWORD_LENGTH_LIMITS = { min: 8, max: 64 } as const;
+
+/** The passphrase word counts the engine takes. */
+export const PASSPHRASE_WORD_LIMITS = { min: 3, max: 12 } as const;
+
 /** Passwords and passphrases are secrets: masked until shown and copied as secrets. A user name is not one. */
 export const isSecretMode = (mode: GeneratedKind): boolean => mode !== "username";
 
@@ -28,6 +34,14 @@ export interface GeneratorSettings {
   addDigit: boolean;
   style: UsernameStyle;
 }
+
+/** What a generator opens with. */
+export const DEFAULT_GENERATOR_SETTINGS: Readonly<GeneratorSettings> = {
+  mode: "password",
+  length: 24, lower: true, upper: true, digits: true, symbols: true,
+  words: 6, separator: "-", capitalize: false, addDigit: false,
+  style: "words",
+};
 
 export interface GeneratorSources {
   vault: Pick<VaultClient, "generate">;

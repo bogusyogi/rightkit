@@ -8,6 +8,12 @@ import { SEARCH_LIMIT, scopeFor, useVaultSearch, type SearchClient, type SortKey
 import { createStore } from "./requestQueue.js";
 import type { ItemSummary, VaultClient } from "./vault.js";
 
+/** Typing settles this long before the list asks the engine, so a fast typist sends one search, not one per key. */
+export const VAULT_SETTLE_MS = 150;
+
+/** A new vault needs a name. */
+export const vaultNameReady = (name: string): boolean => name.trim() !== "";
+
 export interface VaultListSources {
   addCollection: VaultClient["addCollection"];
   guard: ViewGuard;
@@ -48,6 +54,7 @@ export function createVaultList({ addCollection, guard, onChanged }: VaultListSo
     askVault: () => store.set({ newVault: true }),
     cancelVault: () => store.set({ newVault: false }),
     addVault: async (name: string): Promise<void> => {
+      if (!vaultNameReady(name)) return;
       store.set({ newVault: false });
       await guard(async () => { await addCollection(name.trim()); onChanged(); }, () => store.set({ addFailed: true }));
     },
@@ -78,12 +85,12 @@ export interface VaultListOptions extends VaultListSources {
   destination: string;
   /** The vault's items. A new array means the vault changed, so the search is asked again. */
   items: readonly ItemSummary[];
-  /** How long typing settles before the engine is asked. An empty query is asked at once. */
-  settleMs: number;
+  /** How long typing settles before the engine is asked. An empty query is asked at once. `VAULT_SETTLE_MS` when omitted. */
+  settleMs?: number;
 }
 
 /** `createVaultList` and the search for a React view. `addCollection` and `guard` are read once by the controller. */
-export function useVaultList({ search, destination, items, settleMs, ...sources }: VaultListOptions) {
+export function useVaultList({ search, destination, items, settleMs = VAULT_SETTLE_MS, ...sources }: VaultListOptions) {
   const changed = useRef(sources.onChanged);
   useEffect(() => {
     changed.current = sources.onChanged;
