@@ -39,6 +39,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::PCWSTR;
 
+mod place;
+mod tree;
+
+pub use place::{StripMetrics, geometry, place, preview_pose};
+pub use tree::{StripNames, tree};
+
 const WM_SYNC: u32 = WM_APP + 1;
 const WM_TOGGLE: u32 = WM_APP + 2;
 const WM_OPEN_AT: u32 = WM_APP + 3;

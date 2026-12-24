@@ -16,8 +16,9 @@ use serde_json::Value;
 use crate::groups::{CLIPBOARD, ClipboardSettings, HUB, HubSettings, REMOTE, RemoteSettings};
 use crate::model::{Host, LIMITS, PillSettings};
 use crate::words::{
-    AccentColor, Anchor, ColorTransitionStyle, LauncherHotkey, MonitorSetting, NotchScope,
-    NotchSize, NotchSurfaceStyle, NotificationChannel, PeekDuration, ResetTimeFormat, Word,
+    AccentColor, Anchor, ColorTransitionStyle, FOLLOW_ACTIVE_WINDOW, LauncherHotkey,
+    MonitorSetting, NotchScope, NotchSize, NotchSurfaceStyle, NotificationChannel, PeekDuration,
+    ResetTimeFormat, SCREENSHOT_TIMERS, WEB_SEARCH_ENGINES, WHEEL_CONFLICT_ANSWERS, Word,
     is_display_id,
 };
 use crate::{
@@ -340,7 +341,7 @@ impl<H: Host> PillSettings<H> {
             "screenshot_timer",
             Shape::StoredWord {
                 slot: |s| &mut s.screenshot_timer,
-                allowed: &["off", "3", "5", "10"],
+                allowed: &SCREENSHOT_TIMERS,
                 default: "off",
             },
         ),
@@ -348,7 +349,7 @@ impl<H: Host> PillSettings<H> {
             "wheel_middle_click_conflict",
             Shape::StoredWord {
                 slot: |s| &mut s.wheel_middle_click_conflict,
-                allowed: &["ask", "override", "standDown"],
+                allowed: &WHEEL_CONFLICT_ANSWERS,
                 default: "ask",
             },
         ),
@@ -356,7 +357,7 @@ impl<H: Host> PillSettings<H> {
             "launcher_web_engine",
             Shape::ListedWord {
                 slot: |s| &mut s.launcher_web_engine,
-                allowed: &["google", "bing", "duckduckgo"],
+                allowed: &WEB_SEARCH_ENGINES,
                 omitted: "google",
             },
         ),
@@ -390,7 +391,7 @@ impl<H: Host> PillSettings<H> {
             "display_preference",
             Shape::Choice {
                 read: |s, text| {
-                    if text == "followActiveWindow" {
+                    if text == FOLLOW_ACTIVE_WINDOW {
                         s.display_preference = None;
                         return true;
                     }

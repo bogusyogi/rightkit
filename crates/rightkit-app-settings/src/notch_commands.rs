@@ -129,6 +129,82 @@ impl<'a> NotchCommand<'a> {
     }
 }
 
+/// What a command other than a settings change does in the host.
+pub trait NotchEffects {
+    fn refresh(&self);
+    /// Whether the user has the launcher switched on.
+    fn launcher_enabled(&self) -> bool;
+    fn toggle_launcher(&self);
+    fn clipboard_clear(&self);
+    fn watch_sensors(&self);
+    fn check_updates(&self);
+    fn test_notification(&self);
+    fn voice(&self, notice: VoiceNotice);
+    fn preview_reset(&self);
+    fn preview_session_limit(&self);
+    fn preview_weekly_limit(&self);
+    fn install_update(&self);
+    /// False when what signs `provider` in is not installed.
+    fn sign_in(&self, provider: &str) -> bool;
+    fn forget_reading(&self, provider: &str);
+    fn quit(&self);
+    fn membrane_retry(&self);
+    fn hub_retry(&self);
+    fn engine_restart(&self);
+    fn open_section(&self, section: &str);
+}
+
+impl<'a> NotchCommand<'a> {
+    /// Carries out the command: a settings change through `change`, every other one through
+    /// `effects`. A command that cannot be carried out is rejected.
+    pub fn run(
+        self,
+        effects: &impl NotchEffects,
+        change: impl FnOnce(SettingsChange<'a>) -> Outcome,
+    ) -> Outcome {
+        match self {
+            Self::Change(settings) => return change(settings),
+            Self::Refresh => effects.refresh(),
+            Self::ToggleLauncher => {
+                if effects.launcher_enabled() {
+                    effects.toggle_launcher();
+                }
+            }
+            Self::ClipboardClear => effects.clipboard_clear(),
+            Self::WatchSensors => effects.watch_sensors(),
+            Self::CheckUpdates => effects.check_updates(),
+            Self::TestNotification => effects.test_notification(),
+            Self::Voice(Some(notice)) => effects.voice(notice),
+            Self::Voice(None) => return Outcome::Rejected("invalid"),
+            Self::PreviewReset => effects.preview_reset(),
+            Self::PreviewSessionLimit => effects.preview_session_limit(),
+            Self::PreviewWeeklyLimit => effects.preview_weekly_limit(),
+            Self::InstallUpdate => effects.install_update(),
+            Self::SignIn(provider) => {
+                if provider.is_some_and(|provider| !effects.sign_in(provider)) {
+                    return Outcome::Rejected("not installed");
+                }
+            }
+            Self::ForgetReading(provider) => {
+                if let Some(provider) = provider {
+                    effects.forget_reading(provider);
+                }
+            }
+            Self::Quit => effects.quit(),
+            Self::MembraneRetry => effects.membrane_retry(),
+            Self::HubRetry => effects.hub_retry(),
+            Self::EngineRestart => effects.engine_restart(),
+            Self::OpenSection(section) => {
+                if let Some(section) = section {
+                    effects.open_section(section);
+                }
+            }
+            Self::Unsupported => return Outcome::Rejected("unsupported"),
+        }
+        Outcome::Applied
+    }
+}
+
 /// The switches whose change is carried to the system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SystemSwitches {
@@ -204,4 +280,114 @@ pub fn parse_drive_alert(text: &str) -> Option<(String, String)> {
         .as_str()
         .filter(|message| !message.is_empty())?;
     Some((id.to_string(), message.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct Recorded {
+        launcher: bool,
+        done: RefCell<Vec<String>>,
+    }
+
+    impl Recorded {
+        fn note(&self, what: &str) {
+            self.done.borrow_mut().push(what.to_string());
+        }
+    }
+
+    impl NotchEffects for Recorded {
+        fn refresh(&self) {
+            self.note("refresh");
+        }
+        fn launcher_enabled(&self) -> bool {
+            self.launcher
+        }
+        fn toggle_launcher(&self) {
+            self.note("launcher");
+        }
+        fn clipboard_clear(&self) {
+            self.note("clipboard");
+        }
+        fn watch_sensors(&self) {}
+        fn check_updates(&self) {}
+        fn test_notification(&self) {}
+        fn voice(&self, _: VoiceNotice) {
+            self.note("voice");
+        }
+        fn preview_reset(&self) {}
+        fn preview_session_limit(&self) {}
+        fn preview_weekly_limit(&self) {}
+        fn install_update(&self) {}
+        fn sign_in(&self, provider: &str) -> bool {
+            provider != "absent"
+        }
+        fn forget_reading(&self, provider: &str) {
+            self.note(provider);
+        }
+        fn quit(&self) {}
+        fn membrane_retry(&self) {}
+        fn hub_retry(&self) {}
+        fn engine_restart(&self) {}
+        fn open_section(&self, section: &str) {
+            self.note(section);
+        }
+    }
+
+    fn run(command: NotchCommand<'_>, effects: &Recorded) -> Outcome {
+        command.run(effects, |_| Outcome::Rejected("change"))
+    }
+
+    #[test]
+    fn what_cannot_be_carried_out_is_rejected() {
+        let effects = Recorded::default();
+        assert_eq!(
+            run(NotchCommand::Voice(None), &effects),
+            Outcome::Rejected("invalid")
+        );
+        assert_eq!(
+            run(NotchCommand::SignIn(Some("absent")), &effects),
+            Outcome::Rejected("not installed")
+        );
+        assert_eq!(
+            run(NotchCommand::Unsupported, &effects),
+            Outcome::Rejected("unsupported")
+        );
+        assert!(effects.done.borrow().is_empty());
+    }
+
+    #[test]
+    fn the_launcher_opens_only_while_it_is_switched_on() {
+        let mut effects = Recorded::default();
+        assert_eq!(
+            run(NotchCommand::ToggleLauncher, &effects),
+            Outcome::Applied
+        );
+        assert!(effects.done.borrow().is_empty());
+        effects.launcher = true;
+        run(NotchCommand::ToggleLauncher, &effects);
+        assert_eq!(*effects.done.borrow(), ["launcher"]);
+    }
+
+    #[test]
+    fn clearing_and_forgetting_delete_only_what_is_named() {
+        let effects = Recorded::default();
+        assert_eq!(
+            run(NotchCommand::ForgetReading(None), &effects),
+            Outcome::Applied
+        );
+        assert!(effects.done.borrow().is_empty());
+        assert_eq!(
+            run(NotchCommand::ClipboardClear, &effects),
+            Outcome::Applied
+        );
+        assert_eq!(
+            run(NotchCommand::ForgetReading(Some("claude")), &effects),
+            Outcome::Applied
+        );
+        assert_eq!(*effects.done.borrow(), ["clipboard", "claude"]);
+    }
 }

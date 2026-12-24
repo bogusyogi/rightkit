@@ -36,6 +36,41 @@ pub enum InboxCard<'a> {
     },
 }
 
+/// How long an approval card can allow for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grant {
+    Once,
+    Conversation,
+    AlwaysHere,
+    Deny,
+}
+
+impl Grant {
+    /// The press that answers with this grant.
+    pub fn choice(self) -> Choice {
+        match self {
+            Self::Once => Choice::Accept,
+            Self::Conversation => Choice::Retry,
+            Self::AlwaysHere => Choice::Always,
+            Self::Deny => Choice::Decline,
+        }
+    }
+}
+
+/// What the card of an approval offers: a `narrow` one is never allowed for longer than once.
+pub fn approval_grants(narrow: bool) -> &'static [Grant] {
+    if narrow {
+        &[Grant::Once, Grant::Deny]
+    } else {
+        &[
+            Grant::Once,
+            Grant::Conversation,
+            Grant::AlwaysHere,
+            Grant::Deny,
+        ]
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Needs,
@@ -468,6 +503,12 @@ mod tests {
     }
 
     #[test]
+    fn a_narrow_approval_is_once_or_not_at_all() {
+        assert_eq!(approval_grants(true), [Grant::Once, Grant::Deny]);
+        assert_eq!(approval_grants(false).len(), 4);
+    }
+
+    #[test]
     fn a_press_on_a_replaced_card_leaves_the_current_one() {
         let queue: &'static InboxQueue = Box::leak(Box::default());
         let host = Scripted::new();
@@ -477,5 +518,13 @@ mod tests {
         queue.choose(host, "approval:a:d", Some(Choice::Decline));
         assert!(queue.card_up());
         assert!(!host.called("approval.answer"));
+    }
+
+    #[test]
+    fn each_grant_answers_with_its_own_press() {
+        assert_eq!(Grant::Once.choice(), Choice::Accept);
+        assert_eq!(Grant::Conversation.choice(), Choice::Retry);
+        assert_eq!(Grant::AlwaysHere.choice(), Choice::Always);
+        assert_eq!(Grant::Deny.choice(), Choice::Decline);
     }
 }

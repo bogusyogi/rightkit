@@ -175,6 +175,16 @@ pub fn publish(window: HWND, canvas: &Canvas) -> Result<(), Error> {
     )
 }
 
+/// Puts a panel's frame where this process shows it: kept for the caller's next picture while
+/// [`active`], else drawn on the screen.
+pub fn show(window: HWND, canvas: &Canvas) -> Result<(), Error> {
+    if active() {
+        publish(window, canvas)
+    } else {
+        surface::present(window, canvas, None)
+    }
+}
+
 extern "system" fn window_proc<H: OwnerHost>(
     hwnd: HWND,
     message: u32,

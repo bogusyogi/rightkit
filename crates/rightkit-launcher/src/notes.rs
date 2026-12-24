@@ -264,16 +264,26 @@ pub fn purge(base: &Path, now: u64) {
 pub fn ago(at: u64, now: u64) -> String {
     let seconds = now.saturating_sub(at);
     match seconds {
-        0..=59 => crate::host::t("just now").to_string(),
-        60..=3599 => {
-            let minutes = crate::host::tf("{} min", &[&(seconds / 60).to_string()]);
-            crate::host::tf("{} ago", &[&minutes])
-        }
-        3600..=86_399 => {
-            let hours = crate::host::tf("{} h", &[&(seconds / 3600).to_string()]);
-            crate::host::tf("{} ago", &[&hours])
-        }
+        0..=86_399 => crate::picks::ago_words(crate::picks::age(0.0, seconds as f64)),
         86_400..=172_799 => crate::host::t("1 day ago").to_string(),
         _ => crate::host::tf("{} days ago", &[&(seconds / 86_400).to_string()]),
+    }
+}
+
+#[cfg(test)]
+mod age_tests {
+    use super::ago;
+
+    #[test]
+    fn an_age_is_worded_in_its_largest_whole_unit() {
+        let words = |seconds| ago(100, 100 + seconds);
+        assert_eq!(words(59), "just now");
+        assert_eq!(words(60), "1 min ago");
+        assert_eq!(words(3_599), "59 min ago");
+        assert_eq!(words(3_600), "1 h ago");
+        assert_eq!(words(86_399), "23 h ago");
+        assert_eq!(words(86_400), "1 day ago");
+        assert_eq!(words(172_800), "2 days ago");
+        assert_eq!(ago(100, 50), "just now");
     }
 }

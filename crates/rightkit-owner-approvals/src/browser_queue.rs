@@ -43,7 +43,39 @@ pub enum BrowserCard {
     Request(SignInRequest),
 }
 
+/// An answer a browser card offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// Open the live view of a session.
+    Open,
+    Approve,
+    Deny,
+}
+
+impl Offer {
+    pub fn choice(self) -> Choice {
+        match self {
+            Self::Open | Self::Approve => Choice::Accept,
+            Self::Deny => Choice::Decline,
+        }
+    }
+}
+
 impl BrowserCard {
+    /// The answers the card offers. A computer that cannot sign offers no approval.
+    pub fn offers(&self, signing: bool) -> &'static [Offer] {
+        match self {
+            Self::Session(_) => &[Offer::Open],
+            Self::Request(_) if signing => &[Offer::Approve, Offer::Deny],
+            Self::Request(_) => &[Offer::Deny],
+        }
+    }
+
+    /// Only a session's card can be closed without answering it.
+    pub fn closable(&self) -> bool {
+        matches!(self, Self::Session(_))
+    }
+
     fn key(&self, error: bool) -> String {
         match self {
             Self::Session(session) => format!("session:{}", session.id),
@@ -429,6 +461,39 @@ mod tests {
     }
 
     #[test]
+    fn only_a_computer_that_can_sign_offers_approval() {
+        let card = BrowserCard::Request(SignInRequest {
+            id: "r".to_string(),
+            device: Device {
+                id: "m".to_string(),
+                name: "m".to_string(),
+            },
+            sites: vec!["a.test".to_string()],
+            chat: String::new(),
+            reason: String::new(),
+        });
+        assert_eq!(card.offers(true), [Offer::Approve, Offer::Deny]);
+        assert_eq!(card.offers(false), [Offer::Deny]);
+        assert!(!card.closable());
+    }
+
+    #[test]
+    fn a_session_offers_only_its_live_view_and_can_be_closed() {
+        let card = BrowserCard::Session(SignInSession {
+            id: "s".to_string(),
+            device: Device {
+                id: "m".to_string(),
+                name: "m".to_string(),
+            },
+            sites: vec!["a.test".to_string()],
+            chat: String::new(),
+        });
+        assert_eq!(card.offers(true), [Offer::Open]);
+        assert_eq!(card.offers(false), [Offer::Open]);
+        assert!(card.closable());
+    }
+
+    #[test]
     fn switching_the_feature_off_leaves_another_queues_card() {
         let queue: &'static BrowserQueue = Box::leak(Box::default());
         let host = Scripted::new();
@@ -445,5 +510,12 @@ mod tests {
         queue.clear(host);
         assert!(!queue.holds_card());
         assert_eq!(host.drawn(), Some(unlock));
+    }
+
+    #[test]
+    fn only_deny_declines() {
+        assert_eq!(Offer::Open.choice(), Choice::Accept);
+        assert_eq!(Offer::Approve.choice(), Choice::Accept);
+        assert_eq!(Offer::Deny.choice(), Choice::Decline);
     }
 }

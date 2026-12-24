@@ -222,6 +222,14 @@ impl Gauge {
         Self::from_id(cell.id)
     }
 
+    /// Whether the gauge shows an account's usage.
+    pub fn shows_usage(self) -> bool {
+        matches!(
+            self,
+            Gauge::Claude | Gauge::Codex | Gauge::Profile(_) | Gauge::Account(_)
+        )
+    }
+
     /// The place of the live provider (Claude 0, Codex 1) this gauge shows the activity of.
     pub fn provider_slot(self) -> Option<usize> {
         match self {
@@ -358,5 +366,25 @@ pub fn transfer_severity(band: Option<u32>, problem: bool) -> Option<Severity> {
         Some(_) => Some(Severity::Ample),
         None if problem => Some(Severity::Watch),
         None => None,
+    }
+}
+
+#[cfg(test)]
+mod usage_gauge_tests {
+    use super::Gauge;
+
+    #[test]
+    fn only_account_gauges_show_usage() {
+        for gauge in [
+            Gauge::Claude,
+            Gauge::Codex,
+            Gauge::Profile(0),
+            Gauge::Account(0),
+        ] {
+            assert!(gauge.shows_usage(), "{gauge:?}");
+        }
+        for gauge in [Gauge::Cpu, Gauge::Disk, Gauge::Send, Gauge::Tools] {
+            assert!(!gauge.shows_usage(), "{gauge:?}");
+        }
     }
 }

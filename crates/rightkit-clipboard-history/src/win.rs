@@ -326,6 +326,16 @@ pub enum Offered {
     Other,
 }
 
+impl Offered {
+    /// Whether what is offered is text; `None` when nothing is offered.
+    pub fn is_text(self) -> Option<bool> {
+        match self {
+            Offered::Nothing => None,
+            offered => Some(offered == Offered::Text),
+        }
+    }
+}
+
 pub fn offered() -> Offered {
     if [CF_HDROP, CF_DIB, formats().png].into_iter().any(available) {
         Offered::Other
@@ -568,5 +578,17 @@ mod bmp_tests {
     fn a_short_or_truncated_dib_is_refused() {
         assert!(bmp_file(&[0u8; 8]).is_none());
         assert!(bmp_file(&dib(8)).is_none());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Offered;
+
+    #[test]
+    fn an_empty_clipboard_offers_neither_text_nor_anything_else() {
+        assert_eq!(Offered::Nothing.is_text(), None);
+        assert_eq!(Offered::Text.is_text(), Some(true));
+        assert_eq!(Offered::Other.is_text(), Some(false));
     }
 }
