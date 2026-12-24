@@ -19,8 +19,8 @@ impl CachedAppRoot {
     /// environment variable.
     pub fn resolve(
         &self,
-        app: &str,
-        vendor: &str,
+        app: &'static str,
+        vendor: &'static str,
         env: &dyn Fn(&str) -> Option<OsString>,
     ) -> Option<PathBuf> {
         let dirs = AppDirs::resolve_with(
