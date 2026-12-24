@@ -52,6 +52,28 @@ pub fn current() -> Report {
         .clone()
 }
 
+/// The names of the reachable drives whose last reading warns.
+pub fn warnings() -> Vec<String> {
+    match current() {
+        Report::Drives(drives) => drives
+            .into_iter()
+            .filter(|d| d.reachable && d.last.as_ref().is_some_and(Reading::is_warning))
+            .map(|d| d.name)
+            .collect(),
+        Report::Pending | Report::Missing => Vec::new(),
+    }
+}
+
+/// `name` in at most `max` characters, a longer one cut and ended with an ellipsis.
+pub fn short_name(name: &str, max: usize) -> String {
+    if name.chars().count() <= max {
+        name.to_string()
+    } else {
+        let head: String = name.chars().take(max.saturating_sub(1)).collect();
+        format!("{}\u{2026}", head.trim_end())
+    }
+}
+
 fn publish(report: Report) {
     *REPORT.lock().unwrap_or_else(PoisonError::into_inner) = report;
 }
