@@ -1891,7 +1891,7 @@ async function stageRemote(declared, ctx) {
   const dest = path.resolve(appRoot, entry.dest);
   // keptByMember: the pinned member is what counts, so a dest that already holds it needs no archive.
   if (entry.keptByMember && fs.existsSync(dest) && sha256Of(fs.readFileSync(dest)) === entry.memberSha256) {
-    return [{ kind: "remote", name: entry.name, path: rel(ctx, dest), ...copyInto(ctx, dest, dest, { executable: entry.executable === true }), sourceSha256: entry.memberSha256, url: entry.url, cached: true, externalBin: false, archiveSha256: entry.sha256, member: entry.extract, memberSha256: entry.memberSha256 }];
+    return [{ kind: "remote", name: entry.name, path: rel(ctx, dest), ...copyInto(ctx, dest, dest, { executable: entry.executable === true }), sourceSha256: entry.memberSha256, url: entry.url, cached: true, externalBin: false, member: entry.extract, memberSha256: entry.memberSha256 }];
   }
   const { cached, fromCache, archiveSha256 = entry.sha256 } = await ensureCachedDownload(ctx, entry);
   if (entry.extractTree) return stageRemoteTree(entry, ctx, { cached, fromCache, dest });
