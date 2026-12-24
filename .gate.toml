@@ -450,7 +450,7 @@ features = "app-lock,background-update,companion,crash,daemon-host,host-services
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 [workspace.rightkit-overlay-win]
-features = "interactive-desktop"
+features = "interactive-desktop,uia"
 
 # Registers a product's plugin with the coding harnesses; Go products import it, others build cmd/right-plugin.
 [workspace.ax-go]

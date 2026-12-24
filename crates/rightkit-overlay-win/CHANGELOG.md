@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.9
+
+- Additive, moved from a host, not compiled: `uia::{lease_tree, takeover_tree, TakeoverNames}` behind the new feature `uia`, which adds `rightkit-a11y-win`.
 - `splash::SplashEvent::log_line`: the event name and detail line a host logs. Moved from a host app. Additive. (bogusyogi/heardright#349)
 
 - New Windows modules `takeover_window` and `lease_window`: the popups, system controls and message loops of a takeover and of a lease banner, with class names, titles, words and colours from the host; `show` takes where it sits as a `TakeoverPlace`. Moved from Pulse's `spot_takeover.rs` and `lease_overlay.rs`. Adds `rightkit-wait`. Not compiled.
