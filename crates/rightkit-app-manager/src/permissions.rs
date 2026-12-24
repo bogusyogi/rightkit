@@ -57,6 +57,12 @@ impl PermissionCache {
     pub fn needs_attention(&self) -> bool {
         self.attention.load(Ordering::Relaxed)
     }
+
+    /// Whether [`Self::needs_attention`] differs from `seen`, which takes the new answer.
+    pub fn attention_changed(&self, seen: &mut bool) -> bool {
+        let now = self.needs_attention();
+        std::mem::replace(seen, now) != now
+    }
 }
 
 impl Default for PermissionCache {
