@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.0
+- Changed before its first release, not compiled: `mesh::MeshHost::switches` (`MeshSwitches { send, nearby }`) replaces `enabled`; the router turns sharing on only with both.
 - Additive, moved from a host, not compiled: `transport::{UNREACHABLE, useful_detail, platform_name}`.
 - Additive, moved from a host, not compiled: `hub::state::{IncomingNote, Incoming::notes, Device::named_route}` and `hub::cards::{Ring::face, RingFace, RingWord, close_policy}`.
 - Additive, moved from an app, not compiled: `hub_client::{waiting_event, done_event, SendProgress::event, SendProgress::percent}`, a send's lines for a program.
