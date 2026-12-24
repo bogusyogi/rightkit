@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.8
+- Fixed, not compiled: `cleanup_scan` apply measured an item's size after its liveness checks, so a program that started during a long measure could have its folder moved to Trash while in use. The measure now runs first, and the process list is read right before the checks that use it.
 - Additive, from a host: `drive_list` and additions to `cleanup_runs`, `compress_run`, `storage_index` and `cli::volumes`. Written, not compiled.
 - `cli::volumes::MountedDisk`, in no published version yet, gains `not_responding`; `cli::volumes::is_disk_image_within` is public. Written, not compiled.
 - Additive, moved from a host: `installer_card::ImageCardFlow` (Windows), the card for a mounted installer image. Not compiled or run.

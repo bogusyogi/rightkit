@@ -10,7 +10,12 @@ final class SourceLinesCRLFTests: XCTestCase {
     }
 
     func testJumpToALineInACRLFFileLandsOnThatLine() {
-        XCTAssertEqual(SourceLines.offset(ofLine: 2, in: "a\r\nb"), 2)
+        XCTAssertEqual(SourceLines.offset(ofLine: 2, in: "a\r\nb"), 3)
+    }
+
+    func testJumpOffsetCountsUTF16UnitsSoAnEmojiDoesNotShiftIt() {
+        // An emoji is one Character but two UTF-16 units; the text view jumps by UTF-16 location.
+        XCTAssertEqual(SourceLines.offset(ofLine: 2, in: "😀\nb"), 3)
     }
 
     func testDiffOfACRLFFileChangesOnlyTheChangedLine() {

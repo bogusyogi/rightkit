@@ -139,6 +139,20 @@ extension FileViewerDocument {
         conflict = nil
     }
 
+    /// Use this when the written text is known: text typed while the write ran stays unsaved and keeps editing open.
+    public mutating func saved(etag newEtag: String, content savedContent: String) {
+        isSaving = false
+        etag = newEtag
+        originalContent = savedContent
+        if exitEditingAfterSave, content == savedContent {
+            isEditing = false
+            showDiff = false
+        }
+        exitEditingAfterSave = false
+        errorMessage = nil
+        conflict = nil
+    }
+
     public mutating func saveFailed(_ error: FilePreviewError) {
         isSaving = false
         exitEditingAfterSave = false
