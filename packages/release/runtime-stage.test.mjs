@@ -30,3 +30,19 @@ test("a vendored program is copied only when it matches its pin and passes its c
   write(root, "vendor/tool-bin", `${script} `);
   assert.throws(() => stage([]), /does not match/);
 });
+
+test("ffmpegLgpl holds a vendored ffmpeg to the sidecar licence rule", { skip: process.platform === "win32" }, (t) => {
+  const root = temp(t);
+  const stage = (flags, encoders) => {
+    const script = `#!/bin/sh\ncase "$*" in *-encoders*) echo " V..... ${encoders}";; *) echo "configuration: ${flags}";; esac\n`;
+    write(root, "vendor/ffmpeg-bin", script);
+    write(root, "pins.json", JSON.stringify({ mac: { file: "ffmpeg-bin", sha256: createHash("sha256").update(script).digest("hex") } }));
+    const spec = { pinFile: "pins.json", pinKey: "mac", sourceEnv: "FFMPEG_SRC", source: "vendor/{file}", output: ".cache/ffmpeg", ffmpegLgpl: true };
+    return stageVerifiedBinary({ appRoot: root, name: "ffmpeg", platform: "mac", env: {}, config: { runtimeStage: { binaries: { ffmpeg: { mac: spec } } } } });
+  };
+  const lgpl = "--disable-gpl --disable-nonfree";
+  assert.ok(fs.existsSync(stage(lgpl, "mpeg4")));
+  assert.throws(() => stage("--disable-gpl", "mpeg4"), /not built with --disable-nonfree/);
+  assert.throws(() => stage(`${lgpl} --enable-libx264`, "mpeg4"), /--enable-libx264/);
+  assert.throws(() => stage(lgpl, "libx265"), /libx265 encoder/);
+});
