@@ -59,6 +59,35 @@ final class FileViewerDocumentTests: XCTestCase {
         XCTAssertEqual(recorded, "b")
     }
 
+    func testLateLoadKeepsUnsavedText() {
+        var document = Document()
+        document.content = "b"
+        document.loaded(payload("z", etag: "e2"))
+        XCTAssertEqual(document.content, "b")
+        XCTAssertEqual(document.beginSave(andExit: false)?.expectedEtag, "e1")
+
+        var emptied = Document()
+        emptied.content = ""
+        emptied.received(revisions: [CachedFileRevision(path: "/w/notes.md", etag: "e2", content: "z", fetchedAtMs: 1)])
+        XCTAssertEqual(emptied.content, "")
+        XCTAssertEqual(emptied.etag, "e1")
+
+        var early = Document()
+        early.etag = ""
+        early.originalContent = ""
+        early.content = "typed"
+        early.loaded(payload("file", etag: "e2"))
+        XCTAssertEqual(early.content, "typed")
+        XCTAssertEqual(early.originalContent, "file")
+        XCTAssertEqual(early.conflict?.actualEtag, "e2")
+    }
+
+    private func payload(_ text: String, etag: String) -> FileContentPayload {
+        FileContentPayload(
+            path: "/w/notes.md", language: "text", etag: etag, totalLines: 1, fromLine: 1, toLine: 1,
+            truncated: false, lines: [FileContentLine(line: 1, text: text)])
+    }
+
     func testSimpleDiffMarksRemovedAndInsertedLines() {
         XCTAssertEqual(makeSimpleDiff(oldText: "a\nb", newText: "a\nc"), "  a\n- b\n+ c")
     }

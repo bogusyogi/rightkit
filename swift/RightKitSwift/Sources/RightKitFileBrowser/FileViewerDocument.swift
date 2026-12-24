@@ -63,9 +63,16 @@ extension FileViewerDocument {
 
     public mutating func showCached(_ payload: FileContentPayload) {
         language = payload.language
-        etag = payload.etag
         totalLines = payload.totalLines
-        content = payload.fullText
+        if isDirty {
+            // Unsaved text stays, with the version it was typed on, so saving over a changed file is still refused.
+            guard etag.isEmpty else { return }
+            // Typed before any version arrived: the file becomes that version and the person chooses.
+            conflict = FileSaveConflict(expectedEtag: etag, actualEtag: payload.etag, localContent: content)
+        } else {
+            content = payload.fullText
+        }
+        etag = payload.etag
         originalContent = payload.fullText
     }
 
@@ -73,7 +80,9 @@ extension FileViewerDocument {
         isLoading = false
         showCached(payload)
         errorMessage = nil
-        conflict = nil
+        if !isDirty {
+            conflict = nil
+        }
     }
 
     /// - Parameter keptCache: words the error when cached content stays on screen.
@@ -91,7 +100,7 @@ extension FileViewerDocument {
 
     public mutating func received(revisions newRevisions: [CachedFileRevision]) {
         revisions = newRevisions
-        if content.isEmpty, let revision = newRevisions.first {
+        if content.isEmpty, !isDirty, let revision = newRevisions.first {
             content = revision.content
             originalContent = revision.content
             etag = revision.etag

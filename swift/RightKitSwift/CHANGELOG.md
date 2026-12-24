@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Fixed, not compiled: a late cache read, file read or revision list replaced unsaved text in `FileViewerDocument`. Unsaved text now stays with the version it was typed on; typed before any version arrived, it raises the save conflict.
 - Fixed, not compiled: `FileViewerDocument` marked text typed while a save ran as saved. `saved(etag:written:)` takes the text the write sent, `FileViewerEvent.written` carries it as `sent`, and save-and-exit stays in editing while text is unsaved.
 - Written, not compiled. RightKitAIUsage: `UsageArchive.readings(_:without:nicknames:)`, the readings a launch shows before its first fetch.
 - Fixed, not compiled: `RightKitToolLocator.isInstalled` put the tool name into the login-shell script, so a name from a folder such as `$(…)` ran as a command. It is passed as an argument now.
