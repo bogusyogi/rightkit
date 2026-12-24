@@ -777,7 +777,7 @@
       },
       "files": {
         "ci/consumers/npm/react-shell/README.md": "d51b10ec9fcfceb2f58ad6ec3a9f3f3e902781d00650a5c2f6e66e99c14b0302",
-        "ci/consumers/npm/react-shell/consumer.mjs": "be8b6929cda50ff7e48a3f5c397dd11abb97780a12837db3eb99e6cb28ee8f41",
+        "ci/consumers/npm/react-shell/consumer.mjs": "20f7f217585a64ef97fe2e2219555c9df08548ea8ddc488e2c8c3b8d77ec158b",
         "ci/consumers/npm/react-shell/package.json": "224cfe19f2262b6feedfa5e7e8e31e33cf4fca4f6ef1bb02bdb876433f504192",
         "ci/consumers/npm/react-shell/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"

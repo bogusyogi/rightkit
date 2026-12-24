@@ -15,6 +15,31 @@ export type HistorySort = "newest" | "oldest" | "longest" | "shortest";
 export type SourceFilter = "all" | "local" | "remote";
 export type CategoryFilter = "all" | JobCategory;
 
+// The values of a history list's filter and sort menus, in the order they are offered. The host words them.
+
+// A record, so that a new kind does not compile without its place here.
+const KIND_ORDER: Record<Kind, number> = {
+  youtube: 0,
+  reel: 1,
+  instagram_post: 2,
+  carousel: 3,
+  tiktok: 4,
+  threads: 5,
+  facebook: 6,
+  video_url: 7,
+  media_url: 8,
+  article: 9,
+  local_file: 10,
+  unknown: 11,
+};
+export const HISTORY_KIND_FILTERS: ReadonlyArray<Kind | "all"> = [
+  "all",
+  ...(Object.keys(KIND_ORDER) as Kind[]).sort((a, b) => KIND_ORDER[a] - KIND_ORDER[b]),
+];
+export const HISTORY_CATEGORY_FILTERS: readonly CategoryFilter[] = ["all", "media", "social", "document", "web", "other"];
+export const HISTORY_SOURCE_FILTERS: readonly SourceFilter[] = ["all", "local", "remote"];
+export const HISTORY_SORTS: readonly HistorySort[] = ["newest", "oldest", "longest", "shortest"];
+
 /** Append `incoming` rows, skipping ids already present (newest-first order kept). */
 export function mergeHistoryRows(current: HistoryRow[], incoming: HistoryRow[]): HistoryRow[] {
   if (!incoming.length) return current;

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0 (unpublished)
+- `findLines` (main entry); `./queue`: `HISTORY_KIND_FILTERS`, `HISTORY_CATEGORY_FILTERS`, `HISTORY_SOURCE_FILTERS`, `HISTORY_SORTS`, `SIGN_IN_BROWSERS` and `SignInBrowser`. Rules and values a host's own screens repeated. Additive. Written, not compiled.
 - **Breaking**: no screens, styles or icons are left; each host draws its own. Written, not compiled.
   - Removed from the main entry: `LibraryScreen`, `LibraryRows`, `LibraryToolbar`, `LibraryActionsLine`, `LibraryConfirmDialog`, `LibraryRowView`, `LibraryNotice`, `LibraryContext`, `useLibraryContext`, `useLibraryButton`, `DEFAULT_LIBRARY_LABELS`, `RecoveryBanner`, `OriginIcon`, `LibraryReader`, `DetailShell`, `BackButton`, `TabButton`, `MediaPlayer`, `FindBar`, `TranscriptBody`, `CarouselLayout`, `ImageGrid`, the props and option types of these, and the class strings `rowActionChip`, `filterControl`, `badgeClass`, `emptyClass`, `surfaceClass` and `rowInputClass`.
   - New: `useLibraryActions`, what the removed list did with its rows (copy, correct, delete one, selected or every match, keep-period with its confirmation and rollback, export, origin filter options), with `LibraryActionMessages`, `LibraryOriginFilter` and `LibraryFilterOption`. It holds no words: the host passes every sentence. The text of an exported selection keeps its own headings.
