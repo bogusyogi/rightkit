@@ -168,6 +168,88 @@ pub fn leading(gauges: &[Gauge], count: usize) -> Vec<String> {
     gauges.iter().take(count).map(|g| g.id.clone()).collect()
 }
 
+/// `base` with up to `cap` rows of each group inserted after every row `at` accepts.
+pub fn insert_after<T: Clone>(
+    base: impl IntoIterator<Item = T>,
+    at: impl Fn(&T) -> bool,
+    groups: &[Vec<T>],
+    cap: usize,
+) -> Vec<T> {
+    let mut all = Vec::new();
+    for row in base {
+        let here = at(&row);
+        all.push(row);
+        if here {
+            for group in groups {
+                all.extend(group.iter().take(cap).cloned());
+            }
+        }
+    }
+    all
+}
+
+/// The rows named by `saved` first, in that order, then the rest as they were.
+pub fn in_saved_order<T>(mut rest: Vec<T>, saved: &[String], id: impl Fn(&T) -> &str) -> Vec<T> {
+    let mut arranged = Vec::with_capacity(rest.len());
+    for wanted in saved {
+        if let Some(index) = rest.iter().position(|row| id(row) == wanted) {
+            arranged.push(rest.remove(index));
+        }
+    }
+    arranged.extend(rest);
+    arranged
+}
+
+/// Every id of `known` once: those `saved` names first, then the others.
+pub fn known_order<'a>(saved: &[String], known: &[&'a str]) -> Vec<&'a str> {
+    let mut ids: Vec<&'a str> = Vec::new();
+    for wanted in saved {
+        let found = known.iter().copied().find(|id| *id == wanted.as_str());
+        if let Some(id) = found.filter(|id| !ids.contains(id)) {
+            ids.push(id);
+        }
+    }
+    for id in known {
+        if !ids.contains(id) {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
+/// Shows or hides `wanted` in the hidden list. False for an unknown id, and when hiding it would
+/// leave none shown (the list then already names it: the caller discards it).
+pub fn set_shown(hidden: &mut Vec<String>, known: &[&str], wanted: &str, shown: bool) -> bool {
+    let Some(id) = known.iter().find(|id| **id == wanted) else {
+        return false;
+    };
+    hidden.retain(|held| held != id);
+    if !shown {
+        hidden.push(id.to_string());
+        if known.iter().all(|id| hidden.iter().any(|held| held == id)) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Saves a new order: the known ids of `wanted` once each, then the saved ids it did not name,
+/// which may be for rows that are not there now.
+pub fn save_order(saved: &mut Vec<String>, known: &[&str], wanted: &[String]) {
+    let mut named: Vec<String> = Vec::new();
+    for id in wanted {
+        if known.iter().any(|row| row == id) && !named.contains(id) {
+            named.push(id.clone());
+        }
+    }
+    let kept: Vec<String> = saved
+        .iter()
+        .filter(|id| !named.contains(id))
+        .cloned()
+        .collect();
+    *saved = named.into_iter().chain(kept).collect();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

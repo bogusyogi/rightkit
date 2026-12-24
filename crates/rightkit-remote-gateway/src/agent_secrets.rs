@@ -91,6 +91,8 @@
 //! against a real browser. Same-user limit: another process of the same user can read the secure
 //! box items through the OS credential store as it can read any of its other items.
 
+pub mod entry;
+
 use super::settings::Settings;
 use super::{Origin, Refusal, Result, approvals, audit, unlock};
 use serde_json::{Map, Value, json};

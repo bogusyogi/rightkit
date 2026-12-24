@@ -310,6 +310,19 @@ pub enum WindowsPublisherRefusal {
     Unsupported,
 }
 
+impl WindowsPublisherRefusal {
+    /// The stable reason code a host words for its people.
+    pub fn reason_code(self) -> &'static str {
+        match self {
+            WindowsPublisherRefusal::RevocationUnconfirmed => "trust_unverified",
+            WindowsPublisherRefusal::SignerMismatch => "signer_mismatch",
+            WindowsPublisherRefusal::SignatureInvalid | WindowsPublisherRefusal::Unsupported => {
+                "signature_invalid"
+            }
+        }
+    }
+}
+
 impl std::fmt::Display for WindowsPublisherRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {

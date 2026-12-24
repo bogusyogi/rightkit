@@ -53,6 +53,11 @@ const KNOWN_CODES: &[&str] = &[
     "response_rejected",
     "withheld",
     "unavailable",
+    "unknown_outcome",
+    "too_many_keys",
+    "repair_required",
+    "user_required",
+    "confirmed_per_call",
 ];
 
 /// A refusal is boxed: a `ToolOutcome` is large, and most calls succeed.
@@ -83,6 +88,8 @@ fn engine_outcome(failure: EngineFailure) -> ToolOutcome {
         EngineFailure::HostIdentity => (ToolStatus::Unavailable, "host_identity"),
         EngineFailure::Transport => (ToolStatus::TransportFailure, "transport"),
         EngineFailure::SessionLost => (ToolStatus::Unavailable, "session_lost"),
+        EngineFailure::Halted => (ToolStatus::Denied, "halted"),
+        EngineFailure::RateLimited => (ToolStatus::Unavailable, "rate_limited"),
     };
     ToolOutcome::failure(status, code)
 }
@@ -96,6 +103,7 @@ fn code_for(status: ToolStatus) -> &'static str {
         ToolStatus::UpstreamError => "upstream_error",
         ToolStatus::TransportFailure => "transport",
         ToolStatus::ResponseRejected => "response_rejected",
+        ToolStatus::UnknownOutcome => "unknown_outcome",
         ToolStatus::Ok | ToolStatus::ApprovalRequired | ToolStatus::Cancelled => "none",
     }
 }
@@ -591,5 +599,42 @@ impl ToolProvider for VaultToolProvider {
             Err(outcome) => *outcome,
         };
         Ok(outcome.into_tool_result())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::classify;
+    use rightkit_daemon::ServiceError;
+
+    /// The words `rightkit-vault-agent` publishes reach the agent as they are: none of them reads
+    /// as a network fault, a malformed request or a final denial.
+    #[test]
+    fn the_engines_vocabulary_is_not_rewritten() {
+        for (code, status) in [
+            ("unknown_outcome", ToolStatus::UnknownOutcome),
+            ("confirmed_per_call", ToolStatus::InvalidRequest),
+            ("too_many_keys", ToolStatus::Unavailable),
+            ("repair_required", ToolStatus::Denied),
+            ("user_required", ToolStatus::Denied),
+        ] {
+            let reply = json!({ "status": status, "error_code": code });
+            let outcome = answer_outcome(reply, &[status]);
+            assert_eq!(outcome.status, status, "{code}");
+            assert_eq!(outcome.error_code.as_deref(), Some(code));
+        }
+        assert_eq!(
+            serde_json::from_value::<ToolStatus>(json!("unknown_outcome")).ok(),
+            Some(ToolStatus::UnknownOutcome)
+        );
+        for (code, status) in [
+            ("halted", ToolStatus::Denied),
+            ("rate_limited", ToolStatus::Unavailable),
+        ] {
+            let outcome = engine_outcome(classify(&ServiceError::new(code, "")));
+            assert_eq!(outcome.status, status, "{code}");
+            assert_eq!(outcome.error_code.as_deref(), Some(code));
+        }
     }
 }

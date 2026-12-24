@@ -72,6 +72,17 @@ public enum RightKitProcesses {
 
     public static func dockApps() -> [RightKitRunningApp] { dockApps(from: runningApps()) }
 
+    /// Dock apps with a bundle id, sorted by name as a person reads it, leaving out `excluding`.
+    public static func choosableApps(
+        from apps: [RightKitRunningApp] = runningApps(), excluding bundleIDs: Set<String>
+    ) -> [(id: String, name: String)] {
+        apps.compactMap { app -> (id: String, name: String)? in
+            guard app.isRegular, let id = app.bundleIdentifier, !bundleIDs.contains(id) else { return nil }
+            return (id, app.name ?? id)
+        }
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
     public static func isRunning(bundleIdentifier: String) -> Bool {
         !NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
             .allSatisfy { $0.isTerminated }
