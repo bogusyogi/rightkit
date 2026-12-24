@@ -160,6 +160,31 @@ fn user_request_preserves_whitespace_while_redacting() {
 }
 
 #[test]
+fn secrets_under_joined_or_quoted_names_are_redacted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session-1.jsonl");
+    // One row per name, so no match can cover for another.
+    for (content, value) in [
+        ("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI", "wJalrXUtnFEMI"),
+        ("GITHUB_TOKEN=ghvalue123456", "ghvalue123456"),
+        ("DB_PASSWORD=dbvalue123456", "dbvalue123456"),
+        (r#"{"token": "jsonvalue123456"}"#, "jsonvalue123456"),
+    ] {
+        let row = serde_json::json!({
+            "type": "user",
+            "sessionId": "session-1",
+            "cwd": "/repo",
+            "message": {"content": content},
+        })
+        .to_string();
+        let (cutoff, digest) = write_rows(&path, &[row.as_str()], &[]);
+        let context = normalize(&input(&path, Platform::Claude, cutoff, &digest)).unwrap();
+        let text = &context.user_requests[0].text;
+        assert!(!text.contains(value), "{content}: {text}");
+    }
+}
+
+#[test]
 fn codex_string_user_request_preserves_whitespace_and_omits_notifications() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session-1.jsonl");

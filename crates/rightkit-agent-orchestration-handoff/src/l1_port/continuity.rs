@@ -1071,7 +1071,7 @@ fn redact(value: &str) -> String {
                 false,
             ),
             (
-                Regex::new(r"(?i)\b(password|passphrase|api[_-]?key|secret|token)\s*[:=]\s*\S{6,}")
+                Regex::new(r#"(?i)(password|passphrase|api[_-]?key|secret|token)(?:[_-]?(?:access[_-]?)?key)?["']?\s*[:=]\s*\S{6,}"#)
                     .unwrap(),
                 false,
             ),

@@ -525,7 +525,7 @@ pub(crate) fn secret_patterns() -> &'static [(&'static str, Regex)] {
             ("Slack token", Regex::new(r"\bxox[a-z]-[A-Za-z0-9-]{10,}\b").unwrap()),
             ("AWS access key", Regex::new(r"\bAKIA[0-9A-Z]{16}\b").unwrap()),
             ("private key", Regex::new(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----").unwrap()),
-            ("literal secret assignment", Regex::new(r#"(?i)\b(password|api[_-]?key|secret|token)\s*[:=]\s*[`"']?[A-Za-z0-9+/=_-]{12,}"#).unwrap()),
+            ("literal secret assignment", Regex::new(r#"(?i)(password|api[_-]?key|secret|token)(?:[_-]?(?:access[_-]?)?key)?["']?\s*[:=]\s*[`"']?[A-Za-z0-9+/=_-]{12,}"#).unwrap()),
             ("authorization header", Regex::new(r"(?i)\bAuthorization\s*:\s*(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}").unwrap()),
             ("bearer credential", Regex::new(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{20,}").unwrap()),
         ]

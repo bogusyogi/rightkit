@@ -2,6 +2,7 @@
 
 ## 0.1.4
 
+- Fix (audit rightkit-031-3): the secret rules of `validate-handoff`, the source block and the continuity redaction find a secret under a joined or JSON-quoted name (`GITHUB_TOKEN=`, `DB_PASSWORD=`, `client_secret:`, `AWS_SECRET_ACCESS_KEY=`, `"token": "..."`); they required a word break before the keyword and nothing between it and `:` or `=`. Code that names a long type or variable after such a keyword (`cancel_token: CancellationToken`) is now flagged too. Not compiled or run.
 - Fix (audit rightkit-031-1): the source pointer's workspace is the transcript's first `cwd`, not the last one in the header window. A session that ended in a subfolder is found by `bootstrap --workspace <root>` again, and `continuity --workspace` accepts the rows at the root. Not compiled or run.
 - rightkit#1495: end-to-end test `tests/open_items_ledger.rs`: an empty ledger with no reason is refused, and a removed ledger row or procedure step fails `validate-handoff`.
 

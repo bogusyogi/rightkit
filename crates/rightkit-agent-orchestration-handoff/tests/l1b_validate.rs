@@ -140,6 +140,28 @@ fn secret_pattern_is_flagged_outside_template_mode() {
 }
 
 #[test]
+fn a_secret_under_a_joined_or_quoted_name_is_flagged() {
+    for line in [
+        "export AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG",
+        "GITHUB_TOKEN=abcdef123456",
+        "DB_PASSWORD=abcdef123456",
+        "client_secret: abcdef123456",
+        r#"{"token": "abcdef123456"}"#,
+    ] {
+        let mut text = template_text();
+        text.push_str(line);
+        text.push('\n');
+        let errors = validate_handoff(&text, false);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("literal secret assignment")),
+            "{line}"
+        );
+    }
+}
+
+#[test]
 fn secret_pattern_is_not_checked_in_template_mode() {
     let mut text = template_text();
     text.push_str("api_key: sk-abcdefghijklmnopqrstuvwx\n");
