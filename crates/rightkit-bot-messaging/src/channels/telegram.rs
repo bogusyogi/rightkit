@@ -250,14 +250,12 @@ impl<D: DaemonClient> TelegramBot<D> {
                 match BotCommand::parse(&text) {
                     BotCommand::Status => {
                         let session_id = self.session_for_chat(chat_id);
-                        let latest = self
-                            .latest_assistant_text(&session_id)
-                            .await
-                            .unwrap_or_default();
-                        let body = if latest.is_empty() {
-                            format!("✅ Session `{session_id}` idle.")
-                        } else {
-                            format!("✅ Session `{session_id}` last: {latest}")
+                        let body = match self.latest_assistant_text(&session_id).await {
+                            Ok(latest) if latest.is_empty() => {
+                                format!("✅ Session `{session_id}` idle.")
+                            }
+                            Ok(latest) => format!("✅ Session `{session_id}` last: {latest}"),
+                            Err(e) => format!("⚠️ Session `{session_id}` could not be read: {e}"),
                         };
                         Ok(TelegramReply::text(chat_id, body))
                     }
@@ -470,23 +468,18 @@ impl<D: DaemonClient> TelegramBot<D> {
         }
     }
 
-    /// Assemble streamed assistant text from the daemon's recent events.
+    /// The text of the session's latest finished reply. Streamed deltas are not kept in history.
     async fn latest_assistant_text(&self, session_id: &str) -> Result<String, DaemonError> {
-        let events = self.daemon.events_after(session_id, 0).await?;
-        let mut buf = String::new();
-        let mut ordered = events;
-        ordered.sort_by_key(event_seq);
-        for e in &ordered {
-            if let ProtocolEvent::AssistantDelta {
-                text, is_reasoning, ..
-            } = e
-            {
-                if !is_reasoning {
-                    buf.push_str(text);
-                }
-            }
-        }
-        Ok(buf)
+        let mut events = self.daemon.newest_events(session_id).await?;
+        events.sort_by_key(event_seq);
+        let latest = events.into_iter().rev().find_map(|event| match event {
+            ProtocolEvent::AssistantMessageCompleted {
+                message: TranscriptMessage::Assistant { content, .. },
+                ..
+            } if !content.trim().is_empty() => Some(content),
+            _ => None,
+        });
+        Ok(latest.unwrap_or_default())
     }
 }
 
@@ -790,21 +783,37 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn status_assembles_assistant_text() {
+    async fn status_reports_the_latest_finished_reply() {
         let daemon = StubDaemon::new().with_events(vec![
-            ProtocolEvent::AssistantDelta {
+            ProtocolEvent::AssistantMessageCompleted {
                 session_id: "s1".into(),
                 seq: 1,
                 created_at: "t".into(),
-                text: "Hello ".into(),
-                is_reasoning: false,
+                message: TranscriptMessage::Assistant {
+                    id: "a1".into(),
+                    created_at: "t".into(),
+                    content: "first answer".into(),
+                    reasoning_content: None,
+                    tool_calls: vec![],
+                    pinned: false,
+                    origin: None,
+                },
+                phase: AssistantMessagePhase::Final,
             },
-            ProtocolEvent::AssistantDelta {
+            ProtocolEvent::AssistantMessageCompleted {
                 session_id: "s1".into(),
                 seq: 2,
                 created_at: "t".into(),
-                text: "world".into(),
-                is_reasoning: false,
+                message: TranscriptMessage::Assistant {
+                    id: "a2".into(),
+                    created_at: "t".into(),
+                    content: "Hello world".into(),
+                    reasoning_content: None,
+                    tool_calls: vec![],
+                    pinned: false,
+                    origin: None,
+                },
+                phase: AssistantMessagePhase::Final,
             },
         ]);
         let bot = TelegramBot::new(daemon, &config(vec![1]));
