@@ -2,7 +2,7 @@
 
 ## 0.11.0 (unpublished)
 
-- **Security:** a stored sign-in token is attached, probed and refreshed only at the host the HTTP client would call. `url_origin` read a URL such as `https://evil.example\@good.example/` as `good.example`, so a trusted workspace's `.mcp.json` could have the token for `good.example` sent elsewhere. A URL with a user name or password no longer has an origin and gets no token. Not compiled. (audit 022-1)
+- **Security:** a stored sign-in token is attached, probed and refreshed only at the host the HTTP client would call. `url_origin` read a URL such as `https://evil.example\@good.example/` as `good.example`, so a trusted workspace's `.mcp.json` could have the token for `good.example` sent elsewhere. A URL with a user name or password no longer has an origin and gets no token. New `McpOAuthTokens::{bearer_for_server, revocation_url}`; **breaking:** `revoke_oauth_tokens` sends the token only to an address on the host that issued it and returns whether it did. Not compiled. (audit 022-1)
 - Additive, moved from a host, not compiled: `licence_or_host_daemon_secret_env_name`. (bogusyogi/coderight#567)
 - **Breaking:** requires `rightkit-agent-config` 0.2. The environment prefix, state folder and workspace trust rule are read from that copy; a host that sets them on 0.1 gets the defaults.
 - A stdio frame that is not valid UTF-8 is answered with `-32700` and serving goes on; under `StdioInputMode::FailFast` it still ends serving with `InvalidData`. Not compiled here.

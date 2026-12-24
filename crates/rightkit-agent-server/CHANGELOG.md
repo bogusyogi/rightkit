@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0
+- **Security:** `/mcp` commands send a stored sign-in token only to the server it was issued for. They looked it up by the server's name alone, so a trusted workspace's config that reused the name with another address received it. `/mcp logout` asks for revocation only at the host that issued the token, and says when it did not. Not compiled. (audit 022-1)
 - A CLI sub-agent given an existing branch works on it as it stands; before, the branch was reset to the parent's HEAD and lost its unpushed commits. `cleanup` removes only a checkout made for a sub-agent, after the last sub-agent in it has finished, and only when no work in it would be lost; `worktreeNote` in the answer, or the error of a sub-agent that failed, says when it was kept. Git runs off the async threads, and one that hangs holds up only the CLI sub-agents with a worktree in the same repository.
 - The worktree of a native sub-agent goes through the same check before it is removed. It now also sees new files that `status.showUntrackedFiles=no` hides, unfinished rebases and merges, commits the sub-agent made and left, and another worktree inside.
 - Docs: the start-up steps name `rightkit_agent_config::remove_inherited_provider_hooks` instead of a list of variables. (bogusyogi/coderight#567)

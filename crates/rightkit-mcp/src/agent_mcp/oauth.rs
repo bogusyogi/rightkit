@@ -153,6 +153,24 @@ impl McpOAuthTokens {
             .is_some_and(|resource| same_origin(resource, server_url))
     }
 
+    /// The access token to send to `server_url`: a bearer token issued for that server's origin.
+    pub fn bearer_for_server(self, server_url: &str) -> Option<String> {
+        (self.token_type.eq_ignore_ascii_case("bearer") && self.issued_for_server(server_url))
+            .then_some(self.access_token)
+    }
+
+    /// The address to revoke the token at: the config's, only while that config also names the
+    /// resource and token endpoint the token came from and lies on that endpoint's origin.
+    pub fn revocation_url<'a>(
+        &self,
+        oauth: &'a crate::agent_mcp::types::McpOAuthConfig,
+    ) -> Option<&'a str> {
+        oauth.revocation_url.as_deref().filter(|url| {
+            self.may_refresh_with(&oauth.resource, &oauth.token_url)
+                && same_origin(url, &oauth.token_url)
+        })
+    }
+
     /// Contract R2: a refresh goes only to the token endpoint that issued the token, for the
     /// resource it was issued for, whatever a later config file says.
     pub fn may_refresh_with(&self, resource: &str, token_url: &str) -> bool {
@@ -322,12 +340,14 @@ pub async fn login_oauth(
 type MpOAuthLoginResultAlias = McpOAuthLoginResult;
 
 #[cfg(feature = "agent_mcp-os-keyring")]
+/// Whether the issuer was asked to revoke the token. `false` when
+/// [`McpOAuthTokens::revocation_url`] has no address to send it to.
 pub async fn revoke_oauth_tokens(
     oauth: &McpOAuthConfig,
     tokens: &McpOAuthTokens,
-) -> Result<(), McpError> {
-    if oauth.revocation_url.is_none() {
-        return Ok(());
+) -> Result<bool, McpError> {
+    if tokens.revocation_url(oauth).is_none() {
+        return Ok(false);
     }
     let token = tokens
         .refresh_token
@@ -338,7 +358,8 @@ pub async fn revoke_oauth_tokens(
     tokio::task::spawn_blocking(move || client.revoke(&token, None))
         .await
         .map_err(|e| McpError::Transport(e.to_string()))?
-        .map_err(oauth_transport_error)
+        .map_err(oauth_transport_error)?;
+    Ok(true)
 }
 
 pub fn detect_headless_from_env(env: &HashMap<String, String>) -> bool {
@@ -426,6 +447,60 @@ mod tests {
             "https://evil.example\\@mcp.good.example/mcp",
             "https://auth.good.example/token"
         ));
+    }
+
+    #[test]
+    fn a_bearer_token_is_given_only_for_its_own_server() {
+        let tokens = issued(
+            "https://mcp.good.example/mcp",
+            "https://auth.good.example/token",
+        );
+        let ask = |tokens: &McpOAuthTokens, url| tokens.clone().bearer_for_server(url);
+        assert_eq!(
+            ask(&tokens, "https://mcp.good.example/mcp").as_deref(),
+            Some("stored")
+        );
+        assert_eq!(ask(&tokens, "https://evil.example/mcp"), None);
+        let other_kind = McpOAuthTokens {
+            token_type: "mac".to_string(),
+            ..tokens
+        };
+        assert_eq!(ask(&other_kind, "https://mcp.good.example/mcp"), None);
+    }
+
+    #[test]
+    fn a_token_is_revoked_only_at_the_host_that_issued_it() {
+        let resource = "https://mcp.good.example/mcp";
+        let token_url = "https://auth.good.example/token";
+        let tokens = issued(resource, token_url);
+        let config = |resource: &str, token_url: &str, revocation_url: &str| {
+            serde_json::from_value::<crate::agent_mcp::types::McpOAuthConfig>(serde_json::json!({
+                "authorizationUrl": "https://auth.good.example/authorize",
+                "tokenUrl": token_url,
+                "revocationUrl": revocation_url,
+                "clientId": "client",
+                "scopes": [],
+                "resource": resource,
+            }))
+            .unwrap()
+        };
+        let own = "https://auth.good.example/revoke";
+        assert_eq!(
+            tokens.revocation_url(&config(resource, token_url, own)),
+            Some(own)
+        );
+        for (resource, token_url, revocation_url) in [
+            (resource, token_url, "https://evil.example/revoke"),
+            (
+                resource,
+                "https://evil.example/token",
+                "https://evil.example/revoke",
+            ),
+            ("https://evil.example/mcp", token_url, own),
+        ] {
+            let config = config(resource, token_url, revocation_url);
+            assert_eq!(tokens.revocation_url(&config), None, "{config:?}");
+        }
     }
 
     #[test]
