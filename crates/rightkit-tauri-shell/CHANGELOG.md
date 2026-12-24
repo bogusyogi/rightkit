@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.8.24
+- Additive, moved from a host, not compiled: `first_run::published_done`.
 - Additive, moved from a host, not compiled: `resident_attach::{STANDARD_QUICK, STANDARD_CODED, HANDOVER_RETRY, ENGINE_EXPECTED_ARG, engine_expectation, engine_promised}`, `ResidentAttach::{require_resident, remote_only, hand_over_secret}`, `open_main::MainWindow` (feature `resident-attach`) and `hub_notices::HubNotices` (feature `companion`). **Behaviour:** `ResidentOptions::quick` and `coded` now add to the standard lists.
 - Additive, moved from a host, not compiled: `lifecycle::{SessionKind, LaunchRights, launch_rights}`, what a person's, an owner and a hidden launch may claim, activate and start, and whether a window process standing in for the engine yields when hidden.
 - Additive, moved from a host, not compiled: `LaunchRoute::asked`, the page a launch asks a running copy to show, none for a background launch.

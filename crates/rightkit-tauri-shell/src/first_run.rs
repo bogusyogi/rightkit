@@ -35,6 +35,15 @@ pub struct FirstRunOptions {
     pub open_main: fn(&AppHandle<Wry>, Option<String>),
 }
 
+/// For [`FirstRunOptions::done`]: whether published state holds `true` at the JSON pointer
+/// `flag`; `None` when the state cannot be read or none is published.
+pub fn published_done(
+    state: Result<Option<serde_json::Value>, String>,
+    flag: &str,
+) -> Option<bool> {
+    Some(state.ok()??.pointer(flag) == Some(&serde_json::Value::Bool(true)))
+}
+
 /// Keep it in a `static`.
 pub struct FirstRun {
     options: FirstRunOptions,
@@ -204,6 +213,22 @@ impl FirstRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn published_setup_is_done_only_when_the_flag_is_true() {
+        let at = |value| published_done(Ok(Some(value)), "/settings/done");
+        assert_eq!(
+            at(serde_json::json!({ "settings": { "done": true } })),
+            Some(true)
+        );
+        assert_eq!(
+            at(serde_json::json!({ "settings": { "done": "true" } })),
+            Some(false)
+        );
+        assert_eq!(at(serde_json::json!({})), Some(false));
+        assert_eq!(published_done(Ok(None), "/settings/done"), None);
+        assert_eq!(published_done(Err("unread".into()), "/settings/done"), None);
+    }
 
     #[test]
     fn a_first_run_is_skipped_only_while_the_host_says_so() {
