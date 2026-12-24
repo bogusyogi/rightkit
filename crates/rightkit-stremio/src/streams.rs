@@ -242,16 +242,27 @@ impl Stremio {
     }
 
     /// What a candidate plays: `direct` (a URL for the native player), `torrent` (for the stream server) or
-    /// `external` (for the browser). Unsupported candidates are refused.
+    /// `external` (for the browser). Unsupported candidates are refused, and so is a link whose host name does not
+    /// resolve to public addresses only. That is a check, not a pin: the player and the browser look the name up again.
     pub fn resolve(&self, candidate_id: &str) -> Result<Value> {
-        let table = self.candidates.lock().unwrap_or_else(|p| p.into_inner());
-        let listed = table.get(candidate_id).ok_or_else(|| {
-            StremioError::new(
-                "unknown_candidate",
-                "that stream is no longer listed; open the title again",
-            )
-        })?;
-        Ok(match &listed.candidate {
+        // Cloned so that the table is not locked over the name lookup.
+        let candidate = self
+            .candidates
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(candidate_id)
+            .map(|listed| listed.candidate.clone())
+            .ok_or_else(|| {
+                StremioError::new(
+                    "unknown_candidate",
+                    "that stream is no longer listed; open the title again",
+                )
+            })?;
+        if let Candidate::Direct { url, .. } | Candidate::External { url } = &candidate {
+            rightkit_http::urlguard::ensure_public_and_resolved(url)
+                .map_err(|e| StremioError::new("stream_unsupported", e))?;
+        }
+        Ok(match &candidate {
             Candidate::Direct { url, title } => {
                 json!({ "kind": "direct", "url": url, "title": title })
             }
@@ -291,7 +302,7 @@ mod tests {
     #[test]
     fn concurrent_plays_are_all_remembered_and_keep_the_meta_addon() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let engine = Stremio::open(StremioConfig {
+        let mut engine = Stremio::open(StremioConfig {
             data_dir: dir.path().join("stremio"),
             user_agent: "test/1".into(),
             app_version: "1.0.0".into(),
@@ -359,5 +370,27 @@ mod tests {
             .items
             .values()
             .all(|item| item.meta_transport_url == addon_url));
+
+        // `.invalid` never resolves: the text passes as a public link, so only the lookup can refuse it.
+        let raw = json!({ "url": "https://private.invalid/a.mkv" });
+        let candidate = classify_stream(&raw);
+        assert!(matches!(candidate, Candidate::Direct { .. }));
+        engine.candidates.lock().expect("table").insert(
+            "n".to_owned(),
+            Listed {
+                candidate,
+                raw,
+                addon_url,
+            },
+        );
+        assert_eq!(
+            engine.resolve("n").expect_err("unresolved").code,
+            "stream_unsupported"
+        );
+
+        crate::account::tests::account_faults_are_survived(
+            &mut engine,
+            &dir.path().join("stremio"),
+        );
     }
 }
