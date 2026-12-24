@@ -22,12 +22,13 @@ async function mount(useHook: () => void) {
 }
 const wait = (ms = 0) => act(async () => void (await new Promise((done) => setTimeout(done, ms))));
 
-test("a save that fails says so", async () => {
+test("a save that fails says so, until one works", async () => {
+  let full = true;
   const port = {
     onDragDrop: async () => () => {},
     pickSavePath: async () => "out.txt",
     writeText: async () => {
-      throw new Error("the disk is full");
+      if (full) throw new Error("the disk is full");
     },
   };
   let model!: ReturnType<typeof useFileTranscription>;
@@ -36,4 +37,7 @@ test("a save that fails says so", async () => {
   });
   await act(async () => model.saveAs("txt", "words"));
   assert.match(model.error, /the disk is full/);
+  full = false;
+  await act(async () => model.saveAs("txt", "words"));
+  assert.equal(model.error, "");
 });

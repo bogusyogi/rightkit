@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (unpublished; 0.2.7 was never published)
+- A save that works clears the error of the one that failed before it. Not compiled.
 - A row is listed once when new rows arrive between two pages of the list. Not compiled.
 - `useHistoryLibrary`: the total goes down when records are deleted. Not compiled.
 - A transcript that cannot be saved as a file now shows the error; it used to say nothing. New option `saveFailedMessage`. Not compiled.
