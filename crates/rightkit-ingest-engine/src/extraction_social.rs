@@ -752,11 +752,11 @@ pub(super) fn process_x_post_extract(
         Ok(mut extract) => {
             if let Some(html) = extract.html.as_deref() {
                 if let Some(post) = parse_x_post(html, &extract.metadata.url) {
+                    // A post is its author's words: the web page filters do not apply.
                     let text = compose_text(&post);
-                    let (pruned, fit) = apply_article_filters(&text);
                     extract.title = post.title.clone().or(extract.title);
-                    extract.text = pruned;
-                    extract.fit_text = Some(fit);
+                    extract.text = text.clone();
+                    extract.fit_text = Some(text);
                     return Ok(extract);
                 }
             }
@@ -854,11 +854,10 @@ fn scrape_x_post_with_profile(
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .map(str::to_string);
-    let (pruned, fit) = apply_article_filters(&text);
     Ok(ArticleExtract {
         title,
-        text: pruned,
-        fit_text: Some(fit),
+        text: text.clone(),
+        fit_text: Some(text),
         source: ArticleSource::BrowserFallback,
         metadata: FetchMetadata {
             url: safe_url,
