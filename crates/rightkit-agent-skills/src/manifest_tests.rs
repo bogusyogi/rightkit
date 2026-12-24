@@ -341,6 +341,81 @@ body\n";
     }
 
     #[test]
+    fn a_limit_in_yaml_that_is_not_read_rejects_the_skill() {
+        for limits in [
+            // Keys: quoted, escaped, explicit, tagged, anchored, flow, listed, unread spelling.
+            "\"disallowed_tools\": [shell]",
+            "'disallowed_tools': [shell]",
+            "\"disallowed\\u005ftools\": [shell]",
+            "? disallowed_tools\n: [shell]",
+            "!!str disallowed_tools: [shell]",
+            "&key disallowed_tools: [shell]",
+            "{disallowed_tools: [shell]}",
+            "metadata: {disallowed_tools: [shell]}",
+            "- disallowed_tools: [shell]",
+            "disallowed_tools [shell]",
+            "disallowed-tools: [shell]",
+            // Repeated.
+            "disallowed_tools: [shell]\ndisallowed_tools: []",
+            "disallowed_tools: [shell]\ndeniedTools: []",
+            "path_affinity: [src/**]\nmetadata:\n  pathAffinity: []",
+            // Merges, anchors, aliases and tags.
+            "<<: *deny",
+            "disallowed_tools: *deny",
+            "disallowed_tools: &deny [shell]",
+            "disallowed_tools: !!seq [shell]",
+            "disallowed_tools: [*deny]",
+            "disallowed_tools: [&a shell]",
+            "disallowed_tools: [!!str shell]",
+            "disallowed_tools:\n  - *deny",
+            "disallowed_tools:\n  - &a shell",
+            // Nesting.
+            "disallowed_tools: [shell, [write_file]]",
+            "disallowed_tools: [shell, {name: write_file}]",
+            "disallowed_tools: [name: shell]",
+            "disallowed_tools: {shell: true}",
+            "disallowed_tools:\n  - - shell",
+            // Block scalars, escapes, empty items, stray lines and line breaks.
+            "disallowed_tools: >\n  - shell",
+            "disallowed_tools: |",
+            "disallowed_tools: \"sh\\x65ll\"",
+            "disallowed_tools: ['it''s']",
+            "disallowed_tools: \"shell, Bash(echo #1), write_file\"",
+            "disallowed_tools: [,]",
+            "disallowed_tools: [shell,, write_file]",
+            "disallowed_tools:\n[shell]",
+            "note: x\rdisallowed_tools: [shell]",
+            "note: |\n  a\n  ---\ndisallowed_tools: [shell]",
+        ] {
+            let text = format!("---\nname: s\ndescription: d\n{limits}\n---\nbody");
+            assert!(
+                matches!(
+                    SkillManifest::from_markdown(&text),
+                    Err(SkillError::Frontmatter(_))
+                ),
+                "{limits:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn quoted_globs_and_commands_still_load() {
+        let text = "---\nname: s\ndescription: d\n\
+metadata: {\"other\": {\"emoji\": \"x\"}}\n\
+allowed-tools: \"Bash(git add:*, git commit:*), Read\"\n\
+disallowed_tools: []\n\
+path_affinity: [\"**/*.rs\", \"[ab]/**\", src/{a,b}/**]\n\
+---\nbody";
+        let m = SkillManifest::from_markdown(text).unwrap();
+        assert_eq!(
+            m.effects.allowed_tools,
+            vec!["Bash(git add:*, git commit:*)", "Read"]
+        );
+        assert!(m.effects.disallowed_tools.is_empty());
+        assert_eq!(m.path_affinity, vec!["**/*.rs", "[ab]/**", "src/{a,b}/**"]);
+    }
+
+    #[test]
     fn parses_behavioral_category_and_priority() {
         let native = "+++\n\
 name = \"baseline-behavior\"\n\

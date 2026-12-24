@@ -136,7 +136,15 @@ pub(super) fn is_whole(value: &str) -> bool {
 /// Parse a simple inline YAML list `[a, b, c]` into its elements. A comma inside quotes or
 /// brackets belongs to its element.
 pub(super) fn parse_inline_list(s: &str) -> Vec<String> {
-    let s = strip_comment(s);
+    split_list(strip_comment(s))
+        .into_iter()
+        .map(unquote)
+        .filter(|item| !item.is_empty())
+        .collect()
+}
+
+/// The items of a list as they are written, with or without its brackets.
+fn split_list(s: &str) -> Vec<&str> {
     let inner = s
         .strip_prefix('[')
         .and_then(|rest| rest.strip_suffix(']'))
@@ -151,18 +159,73 @@ pub(super) fn parse_inline_list(s: &str) -> Vec<String> {
             (None, '(' | '{' | '[') => depth += 1,
             (None, ')' | '}' | ']') => depth = depth.saturating_sub(1),
             (None, ',') if depth == 0 => {
-                items.push(&inner[start..at]);
+                items.push(inner[start..at].trim());
                 start = at + 1;
             }
             _ => {}
         }
     }
-    items.push(&inner[start..]);
+    items.push(inner[start..].trim());
     items
-        .into_iter()
-        .map(|item| unquote(item.trim()))
-        .filter(|item| !item.is_empty())
-        .collect()
+}
+
+/// Whether a whole quoted text holds `\` or `''`, which this reader does not decode.
+fn has_escape(quoted: &str) -> bool {
+    let inner = &quoted[1..quoted.len() - 1];
+    if quoted.starts_with('"') {
+        inner.contains('\\')
+    } else {
+        inner.contains('\'')
+    }
+}
+
+/// One name of a limit: quoted text without escapes, or plain text that YAML reads as that text,
+/// so no nesting, anchor, alias, tag, block scalar or mapping.
+fn is_name(item: &str) -> bool {
+    if item.starts_with(['"', '\'']) {
+        return is_whole(item) && !has_escape(item);
+    }
+    !item.starts_with(['[', '{', '&', '*', '!', '|', '>', '%', '@', '`'])
+        && !item.starts_with("- ")
+        && !item.starts_with("? ")
+        && !item.contains(": ")
+        && !item.ends_with(':')
+}
+
+/// Whether every name of a tool or path limit is written in a way this reader takes as YAML means
+/// it. `written` is the value without its comment.
+pub(super) fn is_readable_limit(written: &str) -> bool {
+    if !is_whole(written) {
+        return false;
+    }
+    if written.starts_with(['"', '\'']) {
+        let inner = written[1..written.len() - 1].trim();
+        // A ` #` inside the quotes would be cut as a comment when the names are split.
+        if has_escape(written) || strip_comment(inner) != inner {
+            return false;
+        }
+        if !inner.starts_with('[') {
+            return split_list(inner).into_iter().all(is_whole);
+        }
+        if inner.ends_with(']') {
+            return is_readable_limit(inner);
+        }
+        // A glob such as `[ab]/**`.
+        let mut scan = Scan::default();
+        scan.read(inner);
+        return scan.closed;
+    }
+    let items = split_list(written);
+    let last = items.len() - 1;
+    // `[]` and an empty value name nothing; a comma may trail the last name.
+    items == [""]
+        || items.into_iter().enumerate().all(|(at, item)| {
+            if item.is_empty() {
+                at == last && at > 0
+            } else {
+                is_name(item)
+            }
+        })
 }
 
 /// The `- item` lines under a key, as one inline list, and how many lines they take. `None` when
@@ -185,14 +248,16 @@ fn block_list(lines: &[&str], key_indent: usize) -> Option<(String, usize)> {
             break;
         };
         let item = strip_comment(item);
-        if item.starts_with(['{', '[']) || item.ends_with(':') || !is_whole(item) {
-            return None;
-        }
-        if !item.starts_with(['"', '\'']) && item.contains(": ") {
+        if !is_name(item) {
             return None;
         }
         let item = unquote(item);
-        let quote = if item.contains('"') { '\'' } else { '"' };
+        // Double quotes would read a `\` as an escape.
+        let quote = if item.contains(['"', '\\']) {
+            '\''
+        } else {
+            '"'
+        };
         items.push(format!("{quote}{item}{quote}"));
         used = at + 1;
     }
@@ -205,11 +270,6 @@ fn block_list(lines: &[&str], key_indent: usize) -> Option<(String, usize)> {
 pub(super) fn fold_yaml_multiline(front: &str) -> Vec<String> {
     fn indent_of(line: &str) -> usize {
         line.chars().take_while(|ch| ch.is_whitespace()).count()
-    }
-    // A line that sets a tool or path limit is never taken into the value above it.
-    fn sets_limit(line: &str) -> bool {
-        line.split_once(':')
-            .is_some_and(|(key, _)| super::is_limit_key(key.trim()))
     }
     let lines: Vec<&str> = front.lines().collect();
     let mut out = Vec::new();
@@ -233,7 +293,8 @@ pub(super) fn fold_yaml_multiline(front: &str) -> Vec<String> {
             && value[1..]
                 .chars()
                 .all(|ch| matches!(ch, '+' | '-' | '0'..='9'));
-        if is_block {
+        // A limit is a list of names, so its block scalar stays unread and rejects the skill.
+        if is_block && !super::names_limit(line) {
             let literal = value.starts_with('|');
             let mut body: Vec<&str> = Vec::new();
             while i < lines.len() {
@@ -291,7 +352,8 @@ pub(super) fn fold_yaml_multiline(front: &str) -> Vec<String> {
             let mut scan = Scan::default();
             let mut joined = scan.read(value).trim_end().to_string();
             let mut j = i;
-            while !scan.closed && j < lines.len() && !sets_limit(lines[j]) {
+            // A line that names a limit is never taken into the value above it.
+            while !scan.closed && j < lines.len() && !super::names_limit(lines[j]) {
                 let part = format!(" {}", lines[j].trim());
                 joined.push_str(scan.read(&part).trim_end());
                 j += 1;
@@ -331,6 +393,12 @@ pub(super) fn split_yaml(text: &str) -> Result<(&str, &str), SkillError> {
     let mut offset = 0;
     for line in after_open_line.split_inclusive('\n') {
         if line.trim_end_matches(['\n', '\r']).trim() == "---" {
+            // YAML ends the block only at an unindented `---`; cutting here could drop a limit.
+            if !line.starts_with('-') {
+                return Err(SkillError::Frontmatter(
+                    "an indented '---' line inside the frontmatter".to_string(),
+                ));
+            }
             let front = &after_open_line[..offset];
             let body = &after_open_line[offset + line.len()..];
             return Ok((front, body));

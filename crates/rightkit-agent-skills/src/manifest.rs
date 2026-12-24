@@ -13,9 +13,9 @@ use thiserror::Error;
 
 use crate::trigger::{TriggerBinder, TriggerError};
 use parser::{
-    default_skill_priority, extract_frontmatter, fold_yaml_multiline, is_whole, parse_gate_mode,
-    parse_inline_list, parse_known_lifecycle, parse_skill_category, parse_skill_lifecycle,
-    split_yaml, strip_comment, unquote,
+    default_skill_priority, extract_frontmatter, fold_yaml_multiline, is_readable_limit,
+    parse_gate_mode, parse_inline_list, parse_known_lifecycle, parse_skill_category,
+    parse_skill_lifecycle, split_yaml, strip_comment, unquote,
 };
 
 /// The key under `metadata:` that held this product's fields before the host named itself, still
@@ -221,22 +221,59 @@ pub struct SkillManifest {
     pub body: String,
 }
 
-/// The `SKILL.md` keys that limit what a skill allows or where it applies.
-fn is_limit_key(key: &str) -> bool {
-    matches!(
-        key,
-        "allowed_tools"
-            | "allowedTools"
-            | "allowed-tools"
-            | "disallowed_tools"
-            | "disallowedTools"
-            | "denied_tools"
-            | "deniedTools"
-            | "path_affinity"
-            | "pathAffinity"
-            | "file_patterns"
-            | "filePatterns"
-    )
+/// The limit a `SKILL.md` key sets, under the one name its spellings share.
+fn limit_field(key: &str) -> Option<&'static str> {
+    match key {
+        "allowed_tools" | "allowedTools" | "allowed-tools" => Some("allowed_tools"),
+        "disallowed_tools" | "disallowedTools" | "denied_tools" | "deniedTools" => {
+            Some("disallowed_tools")
+        }
+        "path_affinity" | "pathAffinity" | "file_patterns" | "filePatterns" => {
+            Some("path_affinity")
+        }
+        _ => None,
+    }
+}
+
+/// Whether a line starts by naming a tool or path limit, however it is wrapped or spelled.
+fn names_limit(line: &str) -> bool {
+    let line = line.trim_start();
+    if line.starts_with('#') {
+        return false;
+    }
+    let word = line
+        .split_whitespace()
+        .filter(|word| !word.starts_with(['!', '&']))
+        .map(|word| word.trim_start_matches(|ch: char| !ch.is_alphanumeric()))
+        .find(|word| !word.is_empty())
+        .and_then(|word| {
+            word.split(|ch: char| !ch.is_alphanumeric() && ch != '_' && ch != '-')
+                .next()
+        })
+        .unwrap_or_default();
+    limit_field(word).is_some()
+        || matches!(
+            word,
+            "disallowed-tools" | "denied-tools" | "path-affinity" | "file-patterns"
+        )
+}
+
+/// Whether a frontmatter line could set a limit in a way the line reader would pass over: a merge,
+/// an explicit, flow, anchored, aliased, tagged or escaped key, a limit not written as `key:`, or
+/// one inside a flow mapping. `top` says the line is at the outermost indent.
+fn hides_limit(line: &str, top: bool) -> bool {
+    let (key, value) = line
+        .split_once(':')
+        .map_or((line, ""), |(key, value)| (key.trim(), value.trim()));
+    key == "<<"
+        || (top && line.starts_with(['?', '{', '&', '*', '!']))
+        || (line.starts_with('"') && key.contains('\\'))
+        || (names_limit(line) && !(line.contains(':') && limit_field(key).is_some()))
+        || (value.starts_with(['{', '[', '&', '!'])
+            && value.contains('{')
+            && value
+                .split(|ch: char| ch.is_whitespace() || "{}[],:\"'".contains(ch))
+                .any(names_limit))
 }
 
 impl SkillManifest {
@@ -280,37 +317,64 @@ impl SkillManifest {
         let mut effects = SkillEffects::default();
         let mut section = String::new();
         let lines = fold_yaml_multiline(front);
+        let meaningful =
+            |line: &&String| !line.trim().is_empty() && !line.trim_start().starts_with('#');
+        let indent_of = |line: &str| line.chars().take_while(|ch| ch.is_whitespace()).count();
+        let top = lines
+            .iter()
+            .find(meaningful)
+            .map_or(0, |line| indent_of(line));
+        let mut limits_set = Vec::new();
+        // YAML also breaks a line at a lone carriage return, which would hide what follows it.
+        if front.lines().any(|line| line.contains('\r')) {
+            return Err(SkillError::Frontmatter(
+                "a lone carriage return inside the frontmatter".to_string(),
+            ));
+        }
         for (at, line) in lines.iter().enumerate() {
-            if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            if !meaningful(&line) {
                 continue;
             }
-            let indent = line.chars().take_while(|ch| ch.is_whitespace()).count();
+            let indent = indent_of(line);
             let line = line.trim();
+            if hides_limit(line, indent <= top) {
+                return Err(SkillError::Frontmatter(format!(
+                    "'{line}' is YAML that is not read and could lose a limit, so the skill is \
+                     not loaded"
+                )));
+            }
             let Some((k, v)) = line.split_once(':') else {
                 continue;
             };
             let key = k.trim();
-            let limit = is_limit_key(key);
+            let limit = limit_field(key);
             // A limit loses its comment before its quotes.
-            let written = if limit { strip_comment(v) } else { v.trim() };
+            let written = if limit.is_some() {
+                strip_comment(v)
+            } else {
+                v.trim()
+            };
             let v = unquote(written);
             // A tool or path limit that cannot be read must not become an empty or partial one.
-            if limit {
-                let value = strip_comment(&v);
-                let broken = !is_whole(written) || !is_whole(value) || v.contains('\n');
-                let unread = lines[at + 1..]
-                    .iter()
-                    .find(|next| !next.trim().is_empty() && !next.trim_start().starts_with('#'))
-                    .is_some_and(|next| {
-                        next.trim_start().starts_with('-')
-                            || next.chars().take_while(|ch| ch.is_whitespace()).count() > indent
-                    });
-                if broken || unread {
+            if let Some(field) = limit {
+                if limits_set.contains(&field) {
+                    return Err(SkillError::Frontmatter(format!(
+                        "'{key}' sets a limit that is already set, so the skill is not loaded"
+                    )));
+                }
+                limits_set.push(field);
+                // Only another `key:` line may follow; anything else continues this value.
+                let unread = lines[at + 1..].iter().find(meaningful).is_some_and(|next| {
+                    indent_of(next) > indent
+                        || !next.contains(':')
+                        || next.trim_start().starts_with(['-', '[', '{'])
+                });
+                if unread || !is_readable_limit(written) {
                     return Err(SkillError::Frontmatter(format!(
                         "'{key}' is not a list of names, so the skill is not loaded"
                     )));
                 }
-                if value.is_empty() {
+                if strip_comment(&v).is_empty() {
                     continue;
                 }
             }
