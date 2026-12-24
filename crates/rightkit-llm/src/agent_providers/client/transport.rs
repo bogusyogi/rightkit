@@ -13,16 +13,16 @@ use super::retry::{
     record_stream_establishment_outcome, retry_after_secs,
 };
 use super::wire::{
-    Chunk, StreamAccum, admit_terminal_tool_calls, can_continue_incomplete, continuation_messages,
+    admit_terminal_tool_calls, can_continue_incomplete, continuation_messages,
     incomplete_output_error, is_incomplete_finish_reason, merge_continuation, strip_think_tags,
-    validate_complete_tool_calls,
+    validate_complete_tool_calls, Chunk, StreamAccum,
 };
 use super::{
     CompletedTurn, OpenAiCompatClient, ProviderRequestMetadata, ProviderResponseStream,
     ProviderStreamEvent,
 };
 use crate::agent_providers::transport::{
-    ProtocolFamily, ProviderError, SEMANTIC_PROGRESS_SECS, semantic_progress_error,
+    semantic_progress_error, ProtocolFamily, ProviderError, SEMANTIC_PROGRESS_SECS,
 };
 use crate::reassembler::ToolCallChunkReassembler;
 use futures::StreamExt;
@@ -2113,11 +2113,9 @@ mod parser_effect_tests {
             "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"late failure\"}}}\n\n"
         );
         let events = codex_collect(body).await;
-        assert!(
-            !events
-                .iter()
-                .any(|e| matches!(e, Ok(ProviderStreamEvent::ToolCall(_))))
-        );
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, Ok(ProviderStreamEvent::ToolCall(_)))));
         assert!(matches!(
             events.last(),
             Some(Err(ProviderError::Provider(_)))
@@ -2500,11 +2498,9 @@ mod parser_effect_tests {
             .position(|bytes| bytes == b"\r\n\r\n")
             .unwrap();
         let headers = String::from_utf8_lossy(&request[..headers_end]);
-        assert!(
-            headers
-                .lines()
-                .any(|line| line.eq_ignore_ascii_case("content-type: application/json"))
-        );
+        assert!(headers
+            .lines()
+            .any(|line| line.eq_ignore_ascii_case("content-type: application/json")));
         assert_eq!(&request[headers_end + 4..], expected.as_slice());
     }
 
