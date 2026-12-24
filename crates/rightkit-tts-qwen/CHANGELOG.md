@@ -2,6 +2,7 @@
 
 ## 0.3.1
 
+- Fixed: every double quote and backslash in the text reached the voice model with an extra backslash before it. The byte table now matches GPT-2 for all 256 bytes. Not compiled. (audit viewright-006-2)
 - A text token id outside the model's embedding table is refused with `InvalidInput` before the native lookup. `GgufFile::{get_u32, get_f32, get_arr_str}` treat a key of the wrong type as absent instead of aborting the process.
 
 ## 0.3.0

@@ -46,6 +46,16 @@ public struct NearbySendWording: Sendable {
     }
 }
 
+/// Whether something can be sent now, and if not, why.
+public enum NearbySendAvailability: Sendable, Equatable {
+    case checking
+    case unreadable
+    /// Sharing is off, with the engine's reason when it gave one.
+    case off(String?)
+    case noDevices
+    case ready
+}
+
 @MainActor
 @Observable
 public final class NearbySendModel {
@@ -67,6 +77,14 @@ public final class NearbySendModel {
     }
 
     public var devices: [NearbySendDevice] { share?.devices ?? [] }
+
+    public var availability: NearbySendAvailability {
+        guard let share else { return checked ? .unreadable : .checking }
+        if !share.running { return .off(EngineWire.text(share.error)) }
+        return devices.isEmpty ? .noDevices : .ready
+    }
+
+    public var canSend: Bool { ready && !busy }
 
     public var ready: Bool {
         devices.contains { $0.fingerprint == target }
@@ -105,7 +123,7 @@ public final class NearbySendModel {
     }
 
     public func send() async {
-        guard ready, !busy else { return }
+        guard canSend else { return }
         busy = true
         defer { busy = false }
         error = nil

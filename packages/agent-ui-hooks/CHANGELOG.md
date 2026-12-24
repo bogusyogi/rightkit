@@ -14,6 +14,8 @@
 - Sending a message rewrote the session's permission mode, turning Plan into Ask; only the mode picker writes it now. Not compiled.
 - A refused browser open, navigate, reload, back or forward showed nothing; the error is now reported. Not compiled.
 - `useAttachmentStaging` takes `imagesOnly`, and `onStatus` says which files were refused. Not compiled.
+- A session that can no longer be saved ends the turn and says why; it stayed working for ever. Not compiled.
+- An interim answer (after a steer, a Stop hook or a goal step) no longer ends the turn: working stops on `sessionTurnFinished`, so a queued message is not sent into a running turn. The transcript poll after a send is removed. Not compiled.
 - `useAppInteractionActions` runs slash commands through the shared `runCommand`; behaviour is unchanged.
 - Added useHunkDecisions, settleHunkDecision and hunkBodyRows for reviewing a diff hunk by hunk.
 - New `engineState`, `preferClaudeUsage`, `toolResultCount`, `latestTurnTests`, `resultForGroup`, `isSessionEmpty`, `isLearningProposalLocked` and `newestAuditEntriesFirst`.

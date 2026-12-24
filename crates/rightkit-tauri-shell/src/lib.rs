@@ -33,6 +33,7 @@ pub mod background_update;
 pub mod boot;
 pub mod broker;
 pub mod caller_gate;
+pub mod carry_on;
 #[cfg(feature = "cli-accounts")]
 pub mod cli_accounts;
 pub mod clipboard;
@@ -66,6 +67,8 @@ pub mod entitlement_backend;
 mod entropy;
 pub mod error;
 pub mod external_link;
+#[cfg(feature = "resident-attach")]
+pub mod first_run;
 pub mod frameless;
 pub mod harden;
 #[cfg(feature = "host-services")]
@@ -161,6 +164,8 @@ pub(crate) mod winapi {
     pub use ::{webview2_com_039 as webview2_com, windows_062 as windows};
 }
 pub mod windows;
+#[cfg(all(feature = "companion", windows))]
+pub mod windows_notices;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -1010,6 +1015,8 @@ impl Shell {
     /// Install single-instance arbitration only. Add this plugin FIRST.
     /// Only the builder's app_id is used; arbitration is always enabled.
     /// The callback receives forwarded argv & cwd and owns all second-launch behavior.
+    /// Launches are not parked: the callback can run while the app is still starting, before its
+    /// windows exist.
     /// No script, navigation policy, window state, presence loop or ShellState is installed.
     /// Keep using the app's own invoke handler; `handler!` requires the full shell.
     pub fn single_instance_plugin(
@@ -1423,6 +1430,9 @@ fn setup(
     }
     // 1. Single-instance arbitration, before anything heavy.
     let mut single = String::from("disabled");
+    // A forwarded launch needs `ShellState`, the open-paths queue and the windows: it waits until the
+    // app is ready.
+    let parked = Arc::new(lifecycle::LaunchPark::new());
     let mode = lifecycle::instance_mode(
         cfg.single_instance,
         cfg.qa_instance_exempt,
@@ -1433,6 +1443,7 @@ fn setup(
     }
     if mode == lifecycle::InstanceMode::Arbitrate {
         let for_cb = app.clone();
+        let park = Arc::clone(&parked);
         let custom = cfg.on_second_instance.clone();
         let decider = cfg.on_second_instance_reveal.clone();
         let version = app.package_info().version.to_string();
@@ -1442,13 +1453,15 @@ fn setup(
             &version,
             Some(identifier.as_str()),
             Arc::new(move |s| {
-                lifecycle::on_second_launch(
-                    &for_cb,
-                    custom.as_ref(),
-                    &s.argv,
-                    &s.cwd,
-                    decider.as_ref(),
-                )
+                if let Some((argv, cwd)) = park.offer((s.argv.clone(), s.cwd.clone())) {
+                    lifecycle::on_second_launch(
+                        &for_cb,
+                        custom.as_ref(),
+                        &argv,
+                        &cwd,
+                        decider.as_ref(),
+                    )
+                }
             }),
         ) {
             instance::Arbitration::Primary(h) => {
@@ -1785,6 +1798,13 @@ fn setup(
         .push_all(argv.iter().map(String::as_str), &state.schemes);
     notify::set_default_app_id(&app.config().identifier);
     open_url::deliver(&argv);
+    // Answered at `RunEvent::Ready` (see `lifecycle::run_event`): Tauri creates the configured windows
+    // only after plugin setup.
+    app.manage(lifecycle::ParkedLaunches {
+        park: parked,
+        custom: cfg.on_second_instance.clone(),
+        decider: cfg.on_second_instance_reveal.clone(),
+    });
     Ok(())
 }
 

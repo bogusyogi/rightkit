@@ -23,6 +23,74 @@ public enum InboxSnoozeRules {
     }
 }
 
+/// How long a finding can sleep. The host words each choice.
+public enum InboxSnoozeChoice: CaseIterable, Identifiable, Sendable {
+    case hour
+    case tomorrow
+    case nextWeek
+
+    public var id: Self { self }
+
+    public func seconds(now: Date = Date()) -> Int {
+        switch self {
+        case .hour: return 3600
+        case .tomorrow: return InboxSnoozeRules.untilTomorrowMorning(now: now)
+        case .nextWeek: return 7 * 86_400
+        }
+    }
+}
+
+/// Why the engine refused an inbox call, for the codes that need their own words.
+public enum InboxRefusal: Sendable, Equatable {
+    case actionsOff
+    case notAcceptedHere
+    case notOpen
+    case alreadyDone
+
+    public init?(code: String) {
+        switch code {
+        case "agent_actions_off": self = .actionsOff
+        case "chat_locked", "chat_unidentified": self = .notAcceptedHere
+        case "not_open": self = .notOpen
+        case "already_done": self = .alreadyDone
+        default: return nil
+        }
+    }
+}
+
+/// What the assistant's mail loop is doing, the first cause that stops it before its last result.
+public enum InboxLoopState: Sendable, Equatable {
+    case notBuilt
+    case off
+    case notReady
+    case signInAgain
+    case mailNotBuilt
+    case agentOff
+    case agentNotSignedIn
+    case dailyLimit(Int)
+    case failed(String)
+    case waitingForFirstLook
+    case looked(at: Int64)
+}
+
+extension AssistStatus {
+    /// - Parameter defaultDailyLimit: The daily model calls an engine that sends no limit allows.
+    public func loopState(defaultDailyLimit: Int) -> InboxLoopState {
+        if !built { return .notBuilt }
+        if !enabled { return .off }
+        if !ready { return .notReady }
+        switch lastError {
+        case "google_sign_in_again"?: return .signInAgain
+        case "google_not_built"?: return .mailNotBuilt
+        case "agent_off"?: return .agentOff
+        case "agent_not_signed_in"?: return .agentNotSignedIn
+        case "daily_cap"?: return .dailyLimit(modelCallsMax ?? defaultDailyLimit)
+        case nil: return lastOkAt > 0 ? .looked(at: lastOkAt) : .waitingForFirstLook
+        case let other?: return .failed(other)
+        }
+    }
+}
+
 /// The sentences the inbox model hands the host. The host owns the wording and the mapping of
 /// engine codes to words; the model only decides when each one is needed.
 public struct InboxWording: Sendable {
@@ -232,8 +300,12 @@ public final class InboxModel {
         }
     }
 
+    private var trimmedAddress: String { typedAddress.trimmingCharacters(in: .whitespaces) }
+
+    public var canAddOwnerAddress: Bool { standingBusy == nil && !trimmedAddress.isEmpty }
+
     public func addOwnerAddress() async {
-        let address = typedAddress.trimmingCharacters(in: .whitespaces)
+        let address = trimmedAddress
         guard !address.isEmpty else { return }
         let engine = engine
         await standing("owner-add") {

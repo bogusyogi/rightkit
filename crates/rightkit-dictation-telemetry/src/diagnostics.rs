@@ -14,6 +14,7 @@ use rightkit_crash::export::{
 use rightkit_logs::{
     BundleMetadata, CollectionPolicy, DiagnosticsBundle, LogSource, RedactionPolicy,
 };
+use rightkit_transcript_library::file_store::AtomicWrite;
 use serde_json::{json, Value};
 
 use crate::telemetry;
@@ -136,16 +137,79 @@ pub fn redaction() -> RedactionPolicy {
     policy
 }
 
-/// The logs next to the application's own.
-pub fn extra_sources() -> Vec<LogSource> {
+/// The engine's two logs.
+pub fn engine_sources() -> Vec<LogSource> {
     vec![
         LogSource::new("engine", telemetry::engine_log_path()),
         LogSource::new("engine-command", telemetry::engine_command_log_path()),
-        LogSource::new(
-            "onboarding-recognition-setup",
-            telemetry::onboarding_calibration_log_path(),
-        ),
     ]
+}
+
+/// The logs next to the application's own.
+pub fn extra_sources() -> Vec<LogSource> {
+    let mut sources = engine_sources();
+    sources.push(LogSource::new(
+        "onboarding-recognition-setup",
+        telemetry::onboarding_calibration_log_path(),
+    ));
+    sources
+}
+
+/// A redacted bundle of the dictation logs, without crash reports.
+#[derive(Clone, Copy)]
+pub struct BundleSpec {
+    pub app_name: &'static str,
+    pub app_version: &'static str,
+    /// The settings that are safe to share.
+    pub settings: fn() -> Value,
+    /// The logs next to the application's own: [`engine_sources`] or [`extra_sources`].
+    pub sources: fn() -> Vec<LogSource>,
+}
+
+impl BundleSpec {
+    fn collect(&self) -> DiagnosticsBundle {
+        let mut sources = vec![LogSource::new("app", telemetry::log_path())];
+        sources.extend((self.sources)());
+        rightkit_logs::collect_diagnostics(
+            &sources,
+            BundleMetadata {
+                app_name: self.app_name.to_string(),
+                app_version: self.app_version.to_string(),
+                build: "release".to_string(),
+                os: format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH),
+                settings: (self.settings)(),
+            },
+            &CollectionPolicy {
+                redaction: redaction(),
+                ..CollectionPolicy::default()
+            },
+        )
+    }
+
+    /// The bundle as readable JSON.
+    pub fn read(&self) -> Result<String, String> {
+        telemetry::flush_pending_logs()?;
+        serde_json::to_string_pretty(&self.collect())
+            .map_err(|_| "serialize diagnostics failed".to_string())
+    }
+
+    /// Write [`BundleSpec::read`] to `<folder>/<file_prefix>-<unix ms>.json`, show it in the
+    /// system's file manager and answer with its path.
+    pub fn export_and_reveal(
+        &self,
+        folder: &Path,
+        file_prefix: &str,
+        write: AtomicWrite,
+    ) -> Result<String, String> {
+        let text = self.read()?;
+        let path = folder.join(format!("{file_prefix}-{}.json", now_ms()));
+        write(&path, text.as_bytes())
+            .map_err(|error| format!("write diagnostics export: {error}"))?;
+        open_scope(folder)
+            .and_then(|scope| reveal::reveal(&path, &scope).map_err(|error| error.to_string()))
+            .map_err(|error| format!("reveal diagnostics export: {error}"))?;
+        Ok(path.to_string_lossy().into_owned())
+    }
 }
 
 /// Writes the renderer's records through the telemetry writer, in its order.
@@ -172,23 +236,13 @@ impl rightkit_logs::LogSink for TelemetrySink {
 }
 
 impl Diagnostics {
-    fn bundle(&self) -> DiagnosticsBundle {
-        let mut sources = vec![LogSource::new("app", telemetry::log_path())];
-        sources.extend(extra_sources());
-        rightkit_logs::collect_diagnostics(
-            &sources,
-            BundleMetadata {
-                app_name: self.0.app_name.to_string(),
-                app_version: self.0.app_version.to_string(),
-                build: "release".to_string(),
-                os: format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH),
-                settings: (self.0.settings)(),
-            },
-            &CollectionPolicy {
-                redaction: redaction(),
-                ..CollectionPolicy::default()
-            },
-        )
+    fn bundle(&self) -> BundleSpec {
+        BundleSpec {
+            app_name: self.0.app_name,
+            app_version: self.0.app_version,
+            settings: self.0.settings,
+            sources: extra_sources,
+        }
     }
 
     fn names(&self) -> ExportNames {
@@ -231,7 +285,7 @@ impl Diagnostics {
 
     fn archive(&self, mode: ExportMode, native: bool) -> Result<PathBuf, String> {
         telemetry::flush_pending_logs()?;
-        let summary = serde_json::to_value(self.bundle())
+        let summary = serde_json::to_value(self.bundle().collect())
             .map_err(|_| "serialize diagnostics summary failed".to_string())?;
         let logs: Vec<LogFile> = [
             telemetry::log_path(),
@@ -311,9 +365,7 @@ impl Diagnostics {
 
     /// The bundle as readable JSON.
     pub fn read(&self) -> Result<String, String> {
-        telemetry::flush_pending_logs()?;
-        serde_json::to_string_pretty(&self.bundle())
-            .map_err(|_| "serialize diagnostics failed".to_string())
+        self.bundle().read()
     }
 }
 
@@ -350,6 +402,18 @@ pub fn settings_projection(
     })
 }
 
+/// [`settings_projection`] without the top-level keys in `omit`.
+pub fn settings_projection_without(
+    settings: &rightkit_dictation_core::settings::SettingsBlob,
+    omit: &[&str],
+) -> Value {
+    let mut report = settings_projection(settings);
+    if let Some(fields) = report.as_object_mut() {
+        fields.retain(|key, _| !omit.contains(&key.as_str()));
+    }
+    report
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,6 +432,12 @@ mod tests {
         assert_eq!(report["replacements_count"], 1);
         assert_eq!(report["snippets_count"], 0);
         assert!(!report.to_string().contains("secret"));
+        let shorter = settings_projection_without(&settings, &["onboarding_version"]);
+        assert!(shorter.get("onboarding_version").is_none());
+        assert_eq!(
+            shorter.as_object().map(|fields| fields.len() + 1),
+            report.as_object().map(|fields| fields.len())
+        );
     }
 
     const EXAMPLE: Diagnostics = Diagnostics(DiagnosticsSpec {

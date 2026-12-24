@@ -57,6 +57,30 @@ public enum RightKitHotkeyHolders {
         return found
     }
 
+    /// The launchers and macOS shortcuts that answer a Space key out of the box.
+    @MainActor
+    public static func launcherHolders(of combo: RightKitHotkeyCombo) -> [RightKitHotkeyHolder] {
+        holders(of: combo, knownApps: launchers.filter { $0.combo == combo }.map(\.app), systemShortcuts: spaceShortcuts)
+    }
+
+    private static let launchers: [(app: RightKitHotkeyKnownApp, combo: RightKitHotkeyCombo)] = {
+        let option = RightKitHotkeyCombo(keyCode: UInt32(kVK_Space), modifiers: .option)
+        let command = RightKitHotkeyCombo(keyCode: UInt32(kVK_Space), modifiers: .command)
+        return [
+            (RightKitHotkeyKnownApp(name: "ChatGPT", bundleIDs: ["com.openai.chat", "com.openai.codex"]), option),
+            (RightKitHotkeyKnownApp(name: "Raycast", bundleIDs: ["com.raycast.macos"]), option),
+            (RightKitHotkeyKnownApp(name: "Alfred", bundleIDs: ["com.runningwithcrayons.Alfred"]), option),
+            (RightKitHotkeyKnownApp(name: "LaunchBar", bundleIDs: ["at.obdev.LaunchBar"]), command),
+        ]
+    }()
+
+    private static let spaceShortcuts = [
+        RightKitSymbolicHotkey(id: "60", name: "macOS (previous input source)"),
+        RightKitSymbolicHotkey(id: "61", name: "macOS (next input source)"),
+        RightKitSymbolicHotkey(id: "64", name: "macOS (Spotlight)"),
+        RightKitSymbolicHotkey(id: "65", name: "macOS (Finder search)"),
+    ]
+
     private static func systemHolders(
         of combo: RightKitHotkeyCombo, systemShortcuts: [RightKitSymbolicHotkey]
     ) -> [RightKitHotkeyHolder] {

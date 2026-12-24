@@ -65,6 +65,11 @@ public struct AssistantConfiguration: Sendable {
     }
 }
 
+/// A failure of the approval key with the signer's words. Not a `ChatError`: the computer was never asked.
+private struct KeyFailure: LocalizedError {
+    let errorDescription: String?
+}
+
 /// The phone's assistant: which computer answers, its questions, actions, Inbox, approvals and profile questions.
 @MainActor @Observable
 public final class AssistantModel {
@@ -288,7 +293,7 @@ public final class AssistantModel {
         } catch let error as ChatError {
             return .failed(friendly(error, host: peer).message)
         } catch {
-            return .failed(error.localizedDescription)
+            return .failed(signer.words(for: error))
         }
     }
 
@@ -327,7 +332,7 @@ public final class AssistantModel {
 
     private func ownerFailure(_ error: Error, peer: Peer) -> OwnerResult {
         if let error = error as? ChatError { return .failed(friendly(error, host: peer).message) }
-        return .failed(error.localizedDescription)
+        return .failed(signer.words(for: error))
     }
 
     public func approveHeld(_ item: HeldApproval) async -> OwnerResult {
@@ -435,6 +440,9 @@ public final class AssistantModel {
             return (task, peer)
         } catch let error as ChatError {
             throw friendly(error, host: peer)
+        } catch {
+            guard let words = signer.failureMessage(for: error) else { throw error }
+            throw KeyFailure(errorDescription: words)
         }
     }
 

@@ -53,6 +53,8 @@ export interface UseFileTranscriptionOptions {
   copiedMs?: number;
   /** The error shown when a copy fails; receives the failure text. */
   copyFailedMessage(detail: string): string;
+  /** The sentence for a failed save. Default: the error itself. */
+  saveFailedMessage?(error: string): string;
   /** The default stem of a saved file when no file was chosen. Default `transcript`. */
   fallbackStem?: string;
   /**
@@ -112,6 +114,7 @@ export function useFileTranscription<R extends FileTranscriptLike>(
   const [dragging, setDragging] = useState(false);
   const [copied, setCopied] = useState("");
   const runId = useRef(0);
+  const saveError = useRef("");
   const copiedTimer = useRef<number | undefined>(undefined);
   const portRef = useRef(port);
   portRef.current = port;
@@ -186,8 +189,16 @@ export function useFileTranscription<R extends FileTranscriptLike>(
   const saveAs = useCallback(
     async (ext: string, contents: string) => {
       const stem = path ? baseName(path).replace(/\.[^.]+$/, "") : (optionsRef.current.fallbackStem ?? "transcript");
-      const dest = await portRef.current.pickSavePath(`${stem}.${ext}`, ext);
-      if (dest) await portRef.current.writeText(dest, contents);
+      try {
+        const dest = await portRef.current.pickSavePath(`${stem}.${ext}`, ext);
+        if (!dest) return;
+        await portRef.current.writeText(dest, contents);
+        setError((shown) => (shown === saveError.current ? "" : shown));
+      } catch (nextError) {
+        const message = String(nextError);
+        saveError.current = optionsRef.current.saveFailedMessage?.(message) ?? message;
+        setError(saveError.current);
+      }
     },
     [path],
   );

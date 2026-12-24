@@ -599,6 +599,7 @@ pub(crate) struct FtsHitRow {
 pub(crate) fn recall_fts(
     db: &LedgerDb,
     query: &str,
+    root: Option<&str>,
     k: usize,
 ) -> Result<(String, Vec<FtsHitRow>), String> {
     let normalized = normalize_query(query);
@@ -625,13 +626,14 @@ pub(crate) fn recall_fts(
                AND artifact.sensitivity='normal'
                AND node.ledger_generation=artifact.index_generation
                AND node.source_revision=artifact.revision
+               AND (?3 IS NULL OR artifact.repository_root=?3)
              ORDER BY score DESC, artifact.doc_id, node.ordinal
              LIMIT ?2",
         )
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map(
-            rusqlite::params![match_query, (k.saturating_mul(8)).max(k) as i64],
+            rusqlite::params![match_query, (k.saturating_mul(8)).max(k) as i64, root],
             |row| {
                 Ok(FtsHitRow {
                     doc_id: row.get(0)?,

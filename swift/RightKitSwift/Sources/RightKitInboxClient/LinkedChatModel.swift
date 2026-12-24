@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import RightKitEngineClient
+import RightKitPresentation
 
 public struct LinkedChatLink: Decodable, Sendable, Hashable {
     public let device: String
@@ -151,11 +152,8 @@ public struct LinkedChatFormat: Sendable {
     }
 
     public func age(_ ms: Double) -> String {
-        let secs = max(0, Int((Date().timeIntervalSince1970 * 1000 - ms) / 1000))
-        if secs < 60 { return "\(secs)\(words.secondsUnit)" }
-        if secs < 3600 { return "\(secs / 60)\(words.minutesUnit)" }
-        if secs < 86400 { return "\(secs / 3600)\(words.hoursUnit)" }
-        return "\(secs / 86400)\(words.daysUnit)"
+        RightKitCompactAge.text(ms: ms, seconds: words.secondsUnit, minutes: words.minutesUnit,
+                                hours: words.hoursUnit, days: words.daysUnit)
     }
 
     public func lastSeen(_ ms: Double?) -> String {

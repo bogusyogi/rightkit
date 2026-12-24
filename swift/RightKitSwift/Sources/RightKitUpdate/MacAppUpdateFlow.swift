@@ -48,6 +48,16 @@ public struct MacUpdatePrompt: Equatable, Sendable {
         case extracting(Double)
         case installing
         case restart
+
+        /// One bar over the whole install: the download up to 85%, the unpacking the next 10%. Nil when nothing runs.
+        public var progress: Double? {
+            switch self {
+            case .available, .restart: nil
+            case .downloading(let share): (share ?? 0) * 0.85
+            case .extracting(let share): 0.85 + min(max(share, 0), 1) * 0.1
+            case .installing: 1
+            }
+        }
     }
 
     public var version: String
@@ -193,6 +203,37 @@ public final class MacAppUpdateFlow: ObservableObject {
     }
 
     public var currentVersion: String { host.currentVersion }
+
+    /// The state as a JSON object for a settings window in another process.
+    public func snapshot(build: String?, previousVersion: String?) -> [String: Any] {
+        var state: [String: Any] = [
+            "current": currentVersion,
+            "build": build ?? NSNull(),
+            "available": pending ?? NSNull(),
+            "previous": previousVersion ?? NSNull(),
+            "lastChecked": lastChecked.map { ISO8601DateFormatter().string(from: $0) } ?? NSNull(),
+        ]
+        switch status {
+        case .idle:
+            state["status"] = "idle"
+        case .checking:
+            state["status"] = "checking"
+        case .upToDate:
+            state["status"] = "upToDate"
+        case .available(let version):
+            state["status"] = "available"
+            state["available"] = version
+        case .downloading(let share):
+            state["status"] = "downloading"
+            if let share { state["progress"] = share }
+        case .installing:
+            state["status"] = "installing"
+        case .failed(let reason):
+            state["status"] = "failed"
+            state["message"] = reason
+        }
+        return state
+    }
 
     public func start() {
         if host.isFixedInstall() {

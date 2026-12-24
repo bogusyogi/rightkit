@@ -291,7 +291,7 @@ export const DEFAULT_WORKSPACE_LABELS: WorkspaceLabels = {
   contactConfirmImport: (n, account) => `Import ${n} contact(s) into ${account}?`,
   contactImported: (done, total) => `Imported ${done} of ${total} contacts`,
   contactNoDuplicates: "No duplicate contacts found",
-  contactConfirmMerge: (n, name) => `Merge ${n} duplicate(s) into "${name}"?`,
+  contactConfirmMerge: (n, name) => `Merge ${n} duplicate(s) into "${name}"? Pictures of the duplicates are not kept.`,
   contactMerged: "Merged duplicates",
 
   meetNew: "New meeting",

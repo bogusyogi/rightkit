@@ -56,6 +56,9 @@ function mark(c: ComposeState): string {
   return `${text.length}.${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
 }
 
+/** The files on one message can total this much. */
+export const ATTACHMENTS_MAX_MB = 25;
+
 /** The editor of `c` exists and holds `html`. */
 export function editorReady(c: ComposeState, html: string): void {
   editorNonce = c.nonce;

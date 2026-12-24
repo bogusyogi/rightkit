@@ -38,6 +38,10 @@ public protocol HubSection: Sendable {
     var group: String? { get }
     /// Builds the section's view.
     @MainActor func makeView(_ ctx: HubContext) -> AnyView
+    /// The section's view with its data already loaded, for a render that does not wait on `.task`.
+    @MainActor func preparedView(_ ctx: HubContext) async -> AnyView
+    /// Each named state of the section, loaded, for renders of more than the first view.
+    @MainActor func preparedStates(_ ctx: HubContext) async -> [HubSectionState]
     /// The section's settings, grouped. They feed global search and `HubSettingsView`.
     var settings: [HubSettingsGroup] { get }
     /// Extra entries for global search.
@@ -47,10 +51,25 @@ public protocol HubSection: Sendable {
 public extension HubSection {
     /// A section in no named group.
     var group: String? { nil }
+    /// A section with nothing to load first.
+    @MainActor func preparedView(_ ctx: HubContext) async -> AnyView { makeView(ctx) }
+    /// A section with no named states.
+    @MainActor func preparedStates(_ ctx: HubContext) async -> [HubSectionState] { [] }
     /// A section with no settings of its own.
     var settings: [HubSettingsGroup] { [] }
     /// A section with no extra search entries.
     var searchEntries: [HubSearchEntry] { [] }
+}
+
+/// One named state of a section, ready to draw.
+public struct HubSectionState {
+    public let name: String
+    public let view: AnyView
+
+    public init(name: String, view: AnyView) {
+        self.name = name
+        self.view = view
+    }
 }
 
 /// What a section's view is given. The same context is passed to every section.
@@ -75,4 +94,34 @@ public struct HubContext: Sendable {
         self.theme = theme
         self.toasts = toasts
     }
+}
+
+/// Makes a section's model at its first use and keeps it, so the model outlives the views.
+@MainActor
+public final class HubSectionModel<Model: Sendable> {
+    private var created: Model?
+    private let make: @MainActor @Sendable (HubContext) -> Model
+
+    public nonisolated init(_ make: @escaping @MainActor @Sendable (HubContext) -> Model) {
+        self.make = make
+    }
+
+    public func model(_ ctx: HubContext) -> Model {
+        if let created { return created }
+        let model = make(ctx)
+        created = model
+        return model
+    }
+}
+
+/// A binding over a main-actor value, for a model that SwiftUI cannot bind to directly.
+@MainActor
+public func hubBinding<Value: Sendable>(
+    get: @escaping @MainActor @Sendable () -> Value,
+    set: @escaping @MainActor @Sendable (Value) -> Void
+) -> Binding<Value> {
+    Binding(
+        get: { MainActor.assumeIsolated { get() } },
+        set: { value in MainActor.assumeIsolated { set(value) } }
+    )
 }
