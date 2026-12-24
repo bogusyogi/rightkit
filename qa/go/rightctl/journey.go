@@ -168,7 +168,8 @@ func (s *Session) ClickShown(selector, what string, ok func(string) bool) {
 // Retype replaces what the field holds with text and waits until it is all there.
 func (s *Session) Retype(selector, text string) {
 	s.t.Helper()
-	s.Click(selector)
+	s.See(selector)
+	s.ClickNow(selector)
 	if old, _ := s.Value(selector); old != "" {
 		// Three clicks select the whole line; an app's Edit menu, which owns the chord on macOS, is not reached by a
 		// key sent to the page.
