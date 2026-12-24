@@ -7,6 +7,10 @@
 - `host::save_flow`: staged PDF saves checked against the base file.
 - `font::system_font_families` and `font::warm_shared_catalog`.
 - `inspect::text::PdfTextReader`: page count and each page's shown text, forms included, under one content budget per document; an encrypted document is refused as such.
+- Fixed (`redact`): an image under a mark was no longer drawn, but the page's resources still named it, so the original image stayed in the redacted file. A removed image, or a form XObject removed whole with what it drew, now leaves every resource list that does not use it, and so the file. `RedactReport` counts those that something else still uses in the new `objects_kept`. Images, forms and patterns that a marked page lists and nothing uses go too, and so does the page's thumbnail, with or without `sanitize`.
+- Fixed (`redact`): the value, default value and appearance of a form field whose last widget was under a mark stayed in the file, as did a note that its popup still named. The field and the form's XFA copy, and the note with its popup, now go.
+- Fixed (`redact`): an image whose `/Subtype` is an indirect object was neither removed nor refused.
+- `verify_redacted` (and so `verify_saved`) refuses a file that still holds such an image, form, pattern, annotation, field or thumbnail. **Files redacted with an earlier version can still hold them.** To check one, run `verify_redacted` on it with the same areas: it is refused. Redacting it again with the same areas removes what was left. Two cases cannot be seen this way: a field value whose widget is no longer in the file at all, and an entry that content which cannot be read may still use.
 
 ## 0.3.9
 
