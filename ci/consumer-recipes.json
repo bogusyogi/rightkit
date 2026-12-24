@@ -1870,14 +1870,12 @@
         "./host",
         "./package.json",
         "./queue",
-        "./styles.css",
         "./tauri"
       ],
       "closure": {
         "install": {
           "react": "19.3.1",
           "react-dom": "19.3.1",
-          "@rightkit/doc-render": "0.2.3",
           "@rightkit/media-ui": "0.3.13",
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.4",
@@ -1885,16 +1883,14 @@
           "@rightkit/theme": "0.3.6"
         },
         "declaredOnly": [
-          "@phosphor-icons/react",
           "@tauri-apps/api",
-          "@tauri-apps/plugin-dialog",
-          "lucide-react"
+          "@tauri-apps/plugin-dialog"
         ]
       },
       "files": {
-        "ci/consumers/npm/library-ui/README.md": "3ba58ef3d084af9c401a1cf333eaa8cb84bf6fe7bbb672b2dfa4f94c7eaa24f9",
-        "ci/consumers/npm/library-ui/consumer.mjs": "1da8d594ef515244433b2ec24ffd70f534e2816544e048a4fe56bedf2021d65f",
-        "ci/consumers/npm/library-ui/package.json": "1191ee62a6a6347db0ae333a3ee7907d847beee726ad1ed562d5f08348a10f00",
+        "ci/consumers/npm/library-ui/README.md": "b2993cf7bc4c4761aaca75598276ba94f339e0d7020657ff021b95f1d0c7a59b",
+        "ci/consumers/npm/library-ui/consumer.mjs": "e99c3e9ab204a2241c28c24846f4b9bfcc463fb275f5b00847406a8aae1d01ab",
+        "ci/consumers/npm/library-ui/package.json": "62f46e6a10fb8cc0fc31dd74e7284c5c0e3f340fae87d6e09777cc8bcd39e680",
         "ci/consumers/npm/library-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
