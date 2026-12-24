@@ -14091,6 +14091,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "rcgen",
  "reqwest",
  "rightkit-agents",
  "rightkit-app-settings",

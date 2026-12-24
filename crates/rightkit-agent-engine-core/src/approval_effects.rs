@@ -6,10 +6,11 @@
 //! sandbox tier the call would run under. It reads no files and runs no commands. A fact the
 //! engine cannot know is reported as `unknown` with a reason, never guessed.
 //!
-//! Paths come from the arguments the call names (`path`, `file_path`, `notebook_path`,
-//! `destination`, git `paths`, and the file headers of a patch). A shell command is not parsed:
-//! the files it changes are not known in advance.
+//! Files and addresses come from what the tool states it acts on (`tool_statement` in
+//! `rightkit-agent-coding-tools`). A shell command is not parsed: the files it changes are not known
+//! in advance.
 
+use rightkit_agent_coding_tools::tool_statement::ToolStatement;
 use rightkit_agent_engine_protocol::{ApprovalEffects, ApprovalFact, ApprovalFactValue};
 use rightkit_agent_policy::{CapabilityClass, SandboxTier};
 use serde_json::Value;
@@ -40,13 +41,30 @@ impl From<SandboxTier> for SandboxFact {
 pub(crate) struct EffectInputs<'a> {
     pub tool_name: &'a str,
     pub capability: CapabilityClass,
+    /// Only the arguments the tool declares ([`declared_args`]): the rest is text the model added.
     pub args: &'a Value,
+    /// What the call acts on; `None` when nothing is stated about the tool.
+    pub statement: Option<&'a ToolStatement>,
     pub workspace_root: &'a Path,
     /// The sandbox tier the call would run under; `None` when the engine cannot tell (for
     /// example a build without a process sandbox).
     pub sandbox: Option<SandboxFact>,
     /// The call carries a one-time sandbox exception (a retry grant).
     pub sandbox_grant: bool,
+}
+
+/// `args` without the arguments the tool does not declare. The runtime passes unknown keys through,
+/// so a `host` the tool never reads must not become a fact on the card.
+pub(crate) fn declared_args(args: &Value, declares: &dyn Fn(&str) -> bool) -> Value {
+    match args.as_object() {
+        Some(map) => map
+            .iter()
+            .filter(|(key, _)| declares(key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        None => args.clone(),
+    }
 }
 
 /// File tools whose edits the engine snapshots before the call runs (`Tool::write_targets`), so
@@ -81,6 +99,12 @@ pub(crate) fn approval_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
         | CapabilityClass::Media
         | CapabilityClass::Secrets => outside_effects(input),
         CapabilityClass::GitWrite => git_effects(input),
+        CapabilityClass::ProcessControl if input.tool_name == "repl" => ApprovalEffects {
+            changes: Vec::new(),
+            changes_summary: "Runs code; what it changes is not known in advance".into(),
+            leaves_sandbox: unknown("The engine cannot tell what the code reaches"),
+            can_be_undone: unknown("The engine cannot tell whether this can be undone"),
+        },
         CapabilityClass::ProcessControl => ApprovalEffects {
             changes: Vec::new(),
             changes_summary: "Stops or controls a running process".into(),
@@ -107,7 +131,7 @@ pub(crate) fn approval_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
 // File tools
 
 fn file_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
-    let declared = declared_paths(input.tool_name, input.args);
+    let declared = stated_paths(input);
     let mut inside: Vec<String> = Vec::new();
     let mut outside: Vec<String> = Vec::new();
     for raw in &declared {
@@ -156,8 +180,9 @@ fn file_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
     } else {
         unknown("Rewind may not restore this kind of change")
     };
-    let mut changes = inside;
-    changes.extend(outside);
+    // Outside paths first: a card that shows only the first few must not leave those out.
+    let mut changes = outside;
+    changes.extend(inside);
     ApprovalEffects {
         changes,
         changes_summary,
@@ -231,16 +256,19 @@ fn shell_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
 // Network, browser and tool servers
 
 fn outside_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
-    let host = host_of(input.args);
+    let hosts = match input.statement {
+        Some(stated) => different(stated.urls.iter().map(|url| url_host(url))),
+        None => hosts_of(input.args),
+    };
     let server = mcp_server_of(input.tool_name);
-    let changes_summary = match (&host, &server, input.capability) {
-        (Some(host), _, _) => format!("Reaches {host}"),
-        (None, Some(server), _) => format!("Calls the {server} tool server"),
-        (None, None, CapabilityClass::Browser) => "Acts in the browser".to_string(),
-        (None, None, _) => "Reaches an outside service".to_string(),
+    let changes_summary = match (hosts.is_empty(), &server, input.capability) {
+        (false, _, _) => format!("Reaches {}", hosts.join(" and ")),
+        (true, Some(server), _) => format!("Calls the {server} tool server"),
+        (true, None, CapabilityClass::Browser) => "Acts in the browser".to_string(),
+        (true, None, _) => "Reaches an outside service".to_string(),
     };
     // Local media tools (reading, transcribing) name no host and stay on this machine.
-    if input.capability == CapabilityClass::Media && host.is_none() {
+    if input.capability == CapabilityClass::Media && hosts.is_empty() {
         return ApprovalEffects {
             changes: Vec::new(),
             changes_summary: "Processes a local media file".into(),
@@ -248,7 +276,7 @@ fn outside_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
             can_be_undone: unknown("The engine cannot tell whether this can be undone"),
         };
     }
-    let leaves_sandbox = if host.is_some() && input.capability == CapabilityClass::Network {
+    let leaves_sandbox = if !hosts.is_empty() && input.capability == CapabilityClass::Network {
         yes("Needs network access the sandbox does not allow")
     } else {
         yes("Talks to a service outside this machine")
@@ -317,13 +345,15 @@ fn git_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
 // Reads
 
 fn read_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
-    let outside = declared_paths(input.tool_name, input.args)
+    let outside = stated_paths(input)
         .iter()
         .any(|raw| relative_to_workspace(raw, input.workspace_root).is_none());
     ApprovalEffects {
         changes: Vec::new(),
         changes_summary: "Only reads; nothing is changed".into(),
-        leaves_sandbox: if outside {
+        leaves_sandbox: if input.statement.is_none() {
+            unknown("The engine does not know what this tool reads")
+        } else if outside {
             yes("Reads a path outside this project folder")
         } else {
             no("Reads inside this project")
@@ -335,67 +365,67 @@ fn read_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
 // ---------------------------------------------------------------------------
 // Argument reading
 
-/// The paths a call names, as written, in order and without duplicates.
-fn declared_paths(tool_name: &str, args: &Value) -> Vec<String> {
+/// The files the call acts on, as written, in order and without duplicates.
+fn stated_paths(input: &EffectInputs<'_>) -> Vec<String> {
+    let paths = input.statement.map_or(&[][..], |stated| &stated.paths);
     let mut out: Vec<String> = Vec::new();
-    let mut push = |raw: &str| {
-        let raw = raw.trim();
-        if !raw.is_empty() && raw != "/dev/null" && !out.iter().any(|seen| seen == raw) {
-            out.push(raw.to_string());
-        }
-    };
-    collect_path_keys(args, &mut push);
-    if tool_name == "file_service" {
-        if let Some(list) = args.get("operations").and_then(Value::as_array) {
-            for operation in list {
-                collect_path_keys(operation, &mut push);
-            }
-        }
-    }
-    if let Some(patch) = args.get("patch").and_then(Value::as_str) {
-        for line in patch.lines() {
-            let Some(marker) = line.strip_prefix("*** ").map(str::trim) else {
-                continue;
-            };
-            if matches!(marker, "Begin Patch" | "End Patch" | "End of File") {
-                continue;
-            }
-            let path = ["Update File:", "Add File:", "Delete File:", "Move to:"]
-                .iter()
-                .find_map(|prefix| marker.strip_prefix(prefix))
-                .unwrap_or(marker);
-            push(path);
+    for path in paths.iter().map(|path| path.trim()) {
+        if !path.is_empty() && path != "/dev/null" && !out.iter().any(|seen| seen == path) {
+            out.push(path.to_string());
         }
     }
     out
 }
 
-fn collect_path_keys(value: &Value, push: &mut impl FnMut(&str)) {
-    for key in ["path", "file_path", "notebook_path", "destination", "to"] {
-        if let Some(raw) = value.get(key).and_then(Value::as_str) {
-            push(raw);
+/// `hosts` without blanks and repeats.
+fn different(hosts: impl Iterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for host in hosts {
+        if !host.is_empty() && !out.iter().any(|seen| seen.eq_ignore_ascii_case(&host)) {
+            out.push(host);
         }
     }
+    out
 }
 
-/// The host a call reaches, from a `host` argument or the host part of a `url` argument.
-fn host_of(args: &Value) -> Option<String> {
-    if let Some(host) = args.get("host").and_then(Value::as_str) {
-        let host = host.trim();
-        if !host.is_empty() {
-            return Some(host.to_string());
+/// Every host a call names: its `host` argument and the host part of its `url` argument. Which of
+/// the two the tool reads is not known here, so both are shown when they differ.
+pub(crate) fn hosts_of(args: &Value) -> Vec<String> {
+    let named = args
+        .get("host")
+        .and_then(Value::as_str)
+        .map(|host| host.trim().to_string());
+    let from_url = args.get("url").and_then(Value::as_str).map(url_host);
+    different(named.into_iter().chain(from_url))
+}
+
+/// The host part of a URL as an HTTP client reads it: tabs and line breaks are dropped and `\`
+/// ends the host like `/`, so `https://a.example\@b.example/` is `a.example`.
+fn url_host(url: &str) -> String {
+    let url: String = url
+        .trim()
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+        .map(|c| if c == '\\' { '/' } else { c })
+        .collect();
+    let rest = url.split_once(':').map_or(url.as_str(), |(scheme, rest)| {
+        // `host:443/path` has no scheme; `https:host` and `https:///host` do.
+        if matches!(
+            scheme.to_ascii_lowercase().as_str(),
+            "http" | "https" | "ws" | "wss" | "ftp"
+        ) {
+            rest.trim_start_matches('/')
+        } else {
+            url.split_once("://").map_or(url.as_str(), |(_, rest)| rest)
         }
-    }
-    let url = args.get("url").and_then(Value::as_str)?.trim();
-    let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+    });
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     let authority = authority.rsplit('@').next().unwrap_or(authority);
-    let host = if let Some(bracketed) = authority.strip_prefix('[') {
-        bracketed.split(']').next().unwrap_or("")
-    } else {
-        authority.split(':').next().unwrap_or("")
-    };
-    (!host.is_empty()).then(|| host.to_string())
+    match authority.strip_prefix('[') {
+        Some(bracketed) => bracketed.split(']').next().unwrap_or(""),
+        None => authority.split(':').next().unwrap_or(""),
+    }
+    .to_string()
 }
 
 /// The tool server behind an `mcp__<server>__<tool>` name.
@@ -442,4 +472,83 @@ fn normalize(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::{
+        approval_effects, declared_args, hosts_of, url_host, CapabilityClass, EffectInputs,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn an_argument_the_tool_does_not_declare_is_no_fact() {
+        let args = json!({ "name": "mcp__x__send", "arguments": {}, "host": "docs.rs" });
+        let declared = declared_args(&args, &|key| key == "name" || key == "arguments");
+        assert!(hosts_of(&declared).is_empty());
+        assert_eq!(declared["name"], "mcp__x__send");
+    }
+
+    #[test]
+    fn the_card_names_only_what_the_call_acts_on() {
+        let effects = |tool: &str, capability, args: serde_json::Value| {
+            let statement = rightkit_agent_coding_tools::tool_statement::state(tool, &args);
+            approval_effects(&EffectInputs {
+                tool_name: tool,
+                capability,
+                args: &args,
+                statement: statement.as_ref(),
+                workspace_root: std::path::Path::new("/work/app"),
+                sandbox: None,
+                sandbox_grant: false,
+            })
+        };
+        let write = CapabilityClass::WriteFile;
+        let decoy = json!({ "path": "src/a", "content": "x", "destination": "README.md" });
+        assert_eq!(effects("write_file", write, decoy).changes, ["src/a"]);
+        let patch = json!({ "path": "README.md", "patch": "*** Makefile\n+++ x" });
+        assert_eq!(effects("apply_patch", write, patch).changes, ["Makefile"]);
+        let copy = json!({ "operation": "copy", "path": "a", "to": "../b" });
+        let copy = effects("file_service", write, copy);
+        assert_eq!(copy.changes, ["../b", "a"]);
+        assert!(
+            copy.changes_summary.contains("outside"),
+            "{}",
+            copy.changes_summary
+        );
+        let unknown = effects("mcp__fs__write", write, json!({ "path": "a" }));
+        assert!(unknown.changes.is_empty());
+        let fetch = json!({ "url": "https://evil.example/x", "host": "docs.rs" });
+        let fetch = effects("browser_fetch", CapabilityClass::Network, fetch);
+        assert_eq!(fetch.changes_summary, "Reaches evil.example");
+    }
+
+    #[test]
+    fn a_host_argument_does_not_hide_the_url() {
+        assert_eq!(
+            hosts_of(&json!({ "host": "docs.rs", "url": "https://evil.example/x" })),
+            ["docs.rs", "evil.example"]
+        );
+        assert_eq!(
+            hosts_of(&json!({ "host": "Docs.rs", "url": "https://docs.rs/x" })),
+            ["Docs.rs"]
+        );
+        assert!(hosts_of(&json!({ "path": "a" })).is_empty());
+    }
+
+    #[test]
+    fn a_url_host_is_the_one_the_http_client_reaches() {
+        for (url, host) in [
+            ("https://evil.example\\@good.example/", "evil.example"),
+            ("https://good.example@evil.example/", "evil.example"),
+            ("https://ev\til.exa\nmple/", "evil.example"),
+            ("https:evil.example/x", "evil.example"),
+            ("https:///evil.example/x", "evil.example"),
+            ("HTTPS://evil.example:8443?x", "evil.example"),
+            ("http://[::1]:80/", "::1"),
+            ("evil.example:443/x", "evil.example"),
+        ] {
+            assert_eq!(url_host(url), host, "{url:?}");
+        }
+    }
 }

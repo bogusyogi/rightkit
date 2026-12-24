@@ -237,6 +237,13 @@ pub fn event_kind(event: &Value) -> Option<&str> {
     event.get("$kind").and_then(Value::as_str)
 }
 
+/// The arguments of a call for the client's own card. The wire carries them as JSON text; text that
+/// is not JSON is passed on as it is.
+pub(crate) fn call_arguments(call: &Value) -> Option<Value> {
+    let text = call.get("argumentsJson")?.as_str()?;
+    Some(serde_json::from_str(text).unwrap_or_else(|_| Value::from(text)))
+}
+
 /// Translates one raw `ProtocolEvent` JSON row from the daemon's event
 /// history into zero-or-one ACP `session/update` payloads. Returns `None`
 /// for event kinds that don't have an ACP-visible projection yet (task
@@ -289,7 +296,7 @@ pub fn protocol_event_to_session_update(event: &Value) -> Option<acp::SessionUpd
                 tool_call_id,
                 title,
                 status: acp::ToolCallStatus::InProgress,
-                raw_input: call.get("input").cloned(),
+                raw_input: call_arguments(call),
             }))
         }
         "toolResultAdded" => {

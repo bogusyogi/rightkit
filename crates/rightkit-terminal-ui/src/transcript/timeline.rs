@@ -95,6 +95,11 @@ pub enum DaemonEvent {
         /// The policy source that raised the prompt (`mode:ask`,
         /// `abac:<rule>`, ...), when the runtime reported one.
         policy_source: Option<String>,
+        /// The diff the tool itself computed for this call, when it can.
+        proposed_change: Option<String>,
+        /// What the runtime says the call does (what it changes, whether it leaves the sandbox,
+        /// whether it can be undone), one line each. Never the model's words.
+        facts: Vec<String>,
     },
     McpElicitationRequested {
         server_name: String,

@@ -878,7 +878,8 @@ async fn execute_shell_unguarded(
                 return ToolResult::ok(format!(
                     "Started background shell '{id}'. Poll get_shell_output(shell_id='{id}') \
                          for output; stop it with kill_shell(shell_id='{id}')."
-                ));
+                ))
+                .with_process_id(Some(id));
             }
             None => {
                 return ToolResult::error(

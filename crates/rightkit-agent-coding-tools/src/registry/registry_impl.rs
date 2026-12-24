@@ -1470,6 +1470,67 @@ mod mobile_capability_gate_tests {
     }
 
     #[test]
+    fn every_built_in_tool_states_what_it_acts_on() {
+        let missing: Vec<String> = ToolRegistry::builtin_tool_factories()
+            .into_iter()
+            .flat_map(|(name, _, factory)| {
+                let schema = factory()
+                    .map(|tool| tool.input_schema())
+                    .unwrap_or_default();
+                crate::tool_statement::unstated(name, &schema)
+            })
+            .collect();
+        assert!(missing.is_empty(), "add to tool_statement.rs: {missing:?}");
+    }
+
+    /// Auto-safe mode allows a call whose class is not known, so a tool that runs what the model
+    /// wrote must have a class for such a call.
+    #[test]
+    fn every_built_in_tool_that_runs_a_command_has_a_class_that_is_judged() {
+        use rightkit_agent_policy::CapabilityClass::{Media, ProcessControl, Shell};
+        let calls = [
+            ("shell", serde_json::json!({"command": "x"})),
+            ("powershell", serde_json::json!({"command": "x"})),
+            ("task_create", serde_json::json!({"command": "x"})),
+            (
+                "schedule_cron",
+                serde_json::json!({"operation": "register", "mode": "scriptOnly", "prompt": "x"}),
+            ),
+            (
+                "repl",
+                serde_json::json!({"operation": "eval", "code": "x"}),
+            ),
+            (
+                "process",
+                serde_json::json!({"operation": "input", "input": "x"}),
+            ),
+            ("ocr", serde_json::json!({"binary": "x"})),
+            ("web_extract", serde_json::json!({"binary": "x"})),
+            ("media_fetch", serde_json::json!({"binary": "x"})),
+            ("ffmpeg_extract", serde_json::json!({"binary": "x"})),
+        ];
+        // The engine judges each call that a program makes, not the program.
+        let programs = ["exec", "run_program"];
+        for (name, _, factory) in ToolRegistry::builtin_tool_factories() {
+            let Some(tool) = factory() else { continue };
+            let Some((_, args)) = calls.iter().find(|(known, _)| *known == name) else {
+                assert!(
+                    programs.contains(&name) || !crate::tool_statement::runs_commands(name),
+                    "{name}: add a call that runs a command to this test"
+                );
+                continue;
+            };
+            let stated = crate::tool_statement::state(name, args).unwrap();
+            assert_eq!(stated.commands, ["x"], "{name}");
+            let class = tool.capability_class_for(args).or(tool.capability_class());
+            assert!(
+                matches!(class, Some(Shell | ProcessControl | Media)),
+                "{name}: {class:?}"
+            );
+        }
+    }
+
+    #[test]
     fn all_flags_on_admits_every_gated_tool() {
         let caps = MobileToolCapabilities {
             allow_ask_user_mobile: true,
