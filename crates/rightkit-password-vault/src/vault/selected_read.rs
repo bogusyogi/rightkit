@@ -137,6 +137,16 @@ pub fn read_login_candidates(
     ids: &[&str],
     key: crate::RootKey,
 ) -> Result<Vec<ItemSummary>> {
+    read_bound_login_candidates(path, ids, key, None)
+}
+
+#[cfg(all(feature = "record-store", feature = "root-key"))]
+pub(super) fn read_bound_login_candidates(
+    path: &Path,
+    ids: &[&str],
+    key: crate::RootKey,
+    expected: Option<(&str, i64)>,
+) -> Result<Vec<ItemSummary>> {
     const MAX_IDS: usize = 32;
     if ids.len() > MAX_IDS || ids.iter().any(|id| id.is_empty() || id.len() > 128) {
         return Err(Error::Invalid {
@@ -146,13 +156,13 @@ pub fn read_login_candidates(
     }
     let mut seen = std::collections::BTreeSet::new();
     let ids: Vec<_> = ids.iter().copied().filter(|id| seen.insert(*id)).collect();
-    if ids.is_empty() {
+    if ids.is_empty() && expected.is_none() {
         return Ok(Vec::new());
     }
     if !super::record_store::is_record_store(path)? {
         return Err(Error::Format("record store required for bounded lookup"));
     }
-    let file = super::record_store::read_candidates(path, &ids)?;
+    let file = super::record_store::read_candidates(path, &ids, expected)?;
     let mut reader = VaultItemReader::from_file(file, "");
     reader.unlock_with_root_key(key)?;
     let hidden: std::collections::BTreeSet<_> = reader

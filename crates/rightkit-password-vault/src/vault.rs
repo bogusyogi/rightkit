@@ -50,6 +50,18 @@ use crate::keys::{
 use crate::origin::{fills_on, Origin};
 use crate::secret::{hex_encode, random_id, Key, SecretString};
 
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    feature = "record-store",
+    feature = "root-key"
+))]
+mod chooser_index;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    feature = "record-store",
+    feature = "root-key"
+))]
+pub use chooser_index::{read_indexed_web_login_candidates, stage_web_chooser_index};
 mod history;
 mod meta;
 #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]

@@ -276,6 +276,40 @@ pub fn list_nominated_logins(
     Ok(json!({ "logins": found }))
 }
 
+/// Cold exact-web-origin chooser, enabled only by a trusted native owner after
+/// provisioning an independent local SQLCipher index key. Not a browser/JNI/FFI entrypoint.
+#[cfg(feature = "record-store")]
+pub fn list_indexed_web_logins(
+    vault_path: &Path,
+    index_path: &Path,
+    independent_key: &Zeroizing<[u8; 32]>,
+    layout: &Layout,
+    root_key: &[u8],
+    target_json: &str,
+) -> Result<Value, Failure> {
+    layout.validate()?;
+    let target = Target::parse(target_json)?;
+    let scope = logins::scope(&target)?;
+    let logins::Scope::Web { origin } = &scope else {
+        return Err(Failure::unsupported("web chooser only"));
+    };
+    let origin = rightkit_password_vault::Origin::parse(origin)
+        .map_err(|_| Failure::caller_refused("verified HTTPS origin required"))?;
+    let key = crate::session::root_key_from(root_key)?;
+    let found: Vec<Value> = rightkit_password_vault::read_indexed_web_login_candidates(
+        vault_path,
+        index_path,
+        independent_key,
+        &origin,
+        key,
+    )?
+    .iter()
+    .filter(|item| logins::item_matches(&scope, item, layout))
+    .map(logins::identity)
+    .collect();
+    Ok(json!({ "logins": found }))
+}
+
 /// One login's username and password, after the target is decided again: `{username, password}`, as JSON bytes in a buffer
 /// that zeroes itself. The caller must have verified the person for this fill before it released the root key.
 pub fn reveal_login(
@@ -1054,6 +1088,67 @@ mod tests {
                 &[&chosen],
             )),
             Some("unlock_failed")
+        );
+        Ok(())
+    }
+
+    #[cfg(feature = "record-store")]
+    #[test]
+    fn encrypted_web_chooser_finds_candidates_and_refuses_a_stale_snapshot() -> TestResult {
+        let layout = synthetic();
+        let dir = temp_files_dir("encrypted-chooser");
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("vault.sqlite");
+        let index = dir.join("chooser.sqlite");
+        let index_key = Zeroizing::new([17; 32]); // Synthetic only; real keys are generated and held by the owner.
+        let (mut vault, _) =
+            Vault::create_record_store(&path, &password(), "Personal", KdfParams::minimum())?;
+        let root = vault.export_root_key()?;
+        let page = json!({
+            "package": "com.example.browser", "signer_cert_sha256": [CERT],
+            "web_origin": "https://candidate.invalid", "origin_framework_verified": true
+        })
+        .to_string();
+        let target = Target::parse(&page)?;
+        let item = logins::new_login_draft(
+            &vault,
+            &layout,
+            &target,
+            "Synthetic chooser login",
+            "person",
+            &saved_password(),
+        )?;
+        let id = vault.save(item, NOW)?.id;
+        rightkit_password_vault::stage_web_chooser_index(&vault, &index, &index_key)?;
+        let bytes = std::fs::read(&index)?;
+        assert!(!bytes.starts_with(b"SQLite format 3"));
+        assert!(!bytes
+            .windows("candidate.invalid".len())
+            .any(|part| part == b"candidate.invalid"));
+        let result =
+            list_indexed_web_logins(&path, &index, &index_key, &layout, root.expose(), &page)?;
+        assert_eq!(at(&result, "/logins/0/id"), &json!(id));
+        assert!(!result.to_string().contains(&saved_password()));
+        assert!(list_indexed_web_logins(
+            &path,
+            &index,
+            &Zeroizing::new([18; 32]),
+            &layout,
+            root.expose(),
+            &page
+        )
+        .is_err());
+        vault.trash(&id, NOW + 1)?;
+        assert_eq!(
+            code_of(list_indexed_web_logins(
+                &path,
+                &index,
+                &index_key,
+                &layout,
+                root.expose(),
+                &page
+            )),
+            Some("vault_format")
         );
         Ok(())
     }

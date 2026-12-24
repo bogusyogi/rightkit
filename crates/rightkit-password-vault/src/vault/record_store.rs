@@ -11,14 +11,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 
 use rightkit_db::rusqlite::{
-    Connection, OptionalExtension, Transaction, TransactionBehavior, params,
+    params, Connection, OptionalExtension, Transaction, TransactionBehavior,
 };
 use rightkit_db::{DbOptions, DurabilityProfile, JournalSelect};
 use rightkit_fs::AtomicWriter;
 use serde::Serialize;
 
 use super::{
-    FILE_FORMAT_V2, MAX_VAULT_BYTES, StoredItem, StoredRevision, VaultFile, validate, validate_item,
+    validate, validate_item, StoredItem, StoredRevision, VaultFile, FILE_FORMAT_V2, MAX_VAULT_BYTES,
 };
 use crate::{Error, Result};
 
@@ -244,15 +244,32 @@ pub(super) fn read(path: &Path, id: Option<&str>) -> Result<(VaultFile, Stamp)> 
     read_connected(conn, id)
 }
 
+#[cfg(all(feature = "root-key", feature = "record-store-libtomcrypt"))]
+pub(super) fn identity(stamp: &Stamp) -> Result<(&str, i64)> {
+    if stamp.invalidated.load(Ordering::Acquire) {
+        return Err(Error::Format("chooser snapshot no longer current"));
+    }
+    Ok((&stamp.id, stamp.generation.load(Ordering::Acquire)))
+}
+
 /// One consistent snapshot and one indexed point lookup per supplied id. Never enumerate rows.
-pub(super) fn read_candidates(path: &Path, ids: &[&str]) -> Result<VaultFile> {
+#[cfg(feature = "root-key")]
+pub(super) fn read_candidates(
+    path: &Path,
+    ids: &[&str],
+    expected: Option<(&str, i64)>,
+) -> Result<VaultFile> {
     const MAX_SEALED_BYTES: usize = 2 * 1024 * 1024;
     let mut conn = DbOptions::new(path).open_read_only().map_err(disk_error)?;
     if rightkit_db::journal_mode(&conn).map_err(disk_error)? != "delete" {
         return Err(Error::Format("record store rollback journal required"));
     }
     let snapshot = conn.transaction().map_err(disk_error)?;
-    let (mut file, _) = header(&snapshot)?;
+    let (mut file, stamp) = header(&snapshot)?;
+    if expected.is_some_and(|value| value != (&*stamp.id, stamp.generation.load(Ordering::Acquire)))
+    {
+        return Err(Error::Format("chooser index stale generation"));
+    }
     let mut size = 0;
     {
         let mut find = snapshot
@@ -685,16 +702,12 @@ mod tests {
         reader.unlock("synthetic fixture", &kit.secret_key)?;
         assert_eq!(reader.summary()?.title, item.title);
         let header = std::fs::read(&db).map_err(disk_error)?;
-        assert!(
-            !header
-                .windows(b"fabricated-for-store-check".len())
-                .any(|span| span == b"fabricated-for-store-check")
-        );
-        assert!(
-            !header
-                .windows(b"selected fabricated login".len())
-                .any(|span| span == b"selected fabricated login")
-        );
+        assert!(!header
+            .windows(b"fabricated-for-store-check".len())
+            .any(|span| span == b"fabricated-for-store-check"));
+        assert!(!header
+            .windows(b"selected fabricated login".len())
+            .any(|span| span == b"selected fabricated login"));
         Ok(())
     }
 

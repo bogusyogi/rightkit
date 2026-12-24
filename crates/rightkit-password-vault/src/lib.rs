@@ -76,14 +76,16 @@ pub use origin::{fills_on, Origin};
 pub use secret::RootKey;
 pub use secret::SecretString;
 pub use totp::TotpCode;
+#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "selected-read")))]
+pub use vault::VaultItemReader;
 #[cfg(all(
     not(target_arch = "wasm32"),
     feature = "record-store",
     feature = "root-key"
 ))]
-pub use vault::read_login_candidates;
-#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "selected-read")))]
-pub use vault::VaultItemReader;
+pub use vault::{
+    read_indexed_web_login_candidates, read_login_candidates, stage_web_chooser_index,
+};
 pub use vault::{
     Collection, CollectionKeyExport, Conflict, CustomField, EmergencyKit, FieldKind, HeadInfo,
     ImportOutcome, ImportReport, ItemDraft, ItemKind, ItemMeta, ItemPatch, ItemSummary,

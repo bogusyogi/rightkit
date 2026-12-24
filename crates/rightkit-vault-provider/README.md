@@ -96,3 +96,23 @@ full chooser and identity-store refresh therefore remain unbounded in vault size
 An origin-only cold chooser requires a separate reviewed local index with an
 explicit privacy/staleness budget, or a native source of candidate IDs. No
 plaintext shadow index or new cryptographic format is introduced here.
+
+### Owner-staged encrypted web chooser
+
+The experimental exact-web-origin path uses a separate SQLCipher index containing
+only canonical HTTPS origins and record IDs. It is not a new vault format or a sync
+artifact. The index is built offline by an already unlocked owner from a pinned
+record-store snapshot; callers must provide their own independent random 256-bit
+index key via native OS-keystore custody. Keep the index in the device's private,
+backup-excluded storage. Never reuse the vault root key or export the index/key to
+an agent, browser extension, logging system, backup or server.
+
+Whole-index staging may visit all items once in the owner process. Cold reads after
+owner provisioning are indexed, bounded and read-only. The selected record lookup
+rechecks the index's record-store incarnation and generation inside the same
+transaction that reads the items. Stale/oversized results fail rather than
+falling back; the trusted native owner may rebuild or present the full vault UI.
+The index does not authorize fill, does not implement passkey discovery and is
+not automatically wired into an OS credential provider. Release requires native
+key enrolment/rotation, atomic publication with the matching read-only snapshot,
+and signed-device latency/memory/security validation.
