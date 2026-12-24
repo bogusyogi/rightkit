@@ -32,6 +32,7 @@ pub mod fsutil;
 pub mod ingest;
 pub mod lock;
 pub mod loudness;
+pub mod place;
 pub mod probe;
 pub mod project;
 pub mod reframe_track;
