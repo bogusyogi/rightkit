@@ -12,6 +12,7 @@
   "exports": {
     "./bin/rightkit-gate.mjs": "./bin/rightkit-gate.mjs",
     "./bin/rightkit-linux-setup.mjs": "./bin/rightkit-linux-setup.mjs",
+    "./pinned-asset.mjs": "./pinned-asset.mjs",
     "./build-stamp.mjs": "./build-stamp.mjs",
     "./cargo-contract.mjs": "./cargo-contract.mjs",
     "./cargo-target.mjs": "./cargo-target.mjs",
