@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.1
+- Fixed: `sync.key.create` no longer makes a second key for an account that has one. Where this computer holds no key it asks Drive first, answers `sync_key_elsewhere` if a sync zone holds a record, and makes nothing while Drive cannot be asked (signed out or unreachable). Written, not compiled.
 - Fixed: after a mistyped code, `sync.key.accept` can be tried again. The approving computer gives the wrapped key once; it is now kept until a code matches. Written, not compiled.
 - Fixed: a computer with sync turned off obeys `sync.wipe` from a paired computer. It answered `sync_off` and kept the key and the synced copy. Written, not compiled.
 - Fixed: a wipe stops the pass in progress and waits for it before it erases anything, and no round runs while a wipe is unfinished; each round tries to finish it. A round over half-erased stores could carry the missing rows to the other computers as deletions. `RevokeWipe::handle_notice_with` takes the host's step for this. New `lastError` word `wipe_unfinished`. Written, not compiled.

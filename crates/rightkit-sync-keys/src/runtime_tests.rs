@@ -325,6 +325,64 @@ fn a_mistyped_code_can_be_typed_again() {
     clean(&[owner, target]);
 }
 
+/// A zone's first listing: missing, empty, or one record behind an empty page.
+struct Listing(Option<usize>);
+
+impl Backend for Listing {
+    fn prepare(&self) -> SyncResult<()> {
+        Ok(())
+    }
+    fn fetch_changes(&self, since: Option<&[u8]>) -> SyncResult<ChangePage> {
+        let Some(records) = self.0 else {
+            return Err(SyncError::ZoneMissing);
+        };
+        let first = since.is_none();
+        let record = (!first && records > 0).then(|| RawRecord {
+            record_type: "item".into(),
+            record_name: "one".into(),
+            fields: Default::default(),
+            modified_ms: None,
+            created_ms: None,
+            change_tag: None,
+        });
+        Ok(ChangePage {
+            records: record.into_iter().collect(),
+            deleted_record_names: Vec::new(),
+            new_token: Some(b"next".to_vec()),
+            more_coming: first,
+        })
+    }
+    fn fetch_record(&self, _: &str) -> SyncResult<Option<RawRecord>> {
+        unreachable!("only the listing is read")
+    }
+    fn save_records(&self, _: &[RawRecord], _: SavePolicy) -> SyncResult<Vec<RecordOutcome>> {
+        unreachable!("only the listing is read")
+    }
+}
+
+#[test]
+fn a_record_in_any_zone_means_the_account_has_a_key() {
+    let holds = |zones: &[Option<usize>]| {
+        let zones = zones
+            .iter()
+            .map(|z| Arc::new(Listing(*z)) as Arc<dyn Backend>);
+        holds_records(zones).unwrap()
+    };
+    assert!(!holds(&[None, Some(0)]));
+    assert!(holds(&[None, Some(0), Some(1)]));
+}
+
+#[test]
+fn no_key_is_made_while_drive_cannot_say_whether_one_exists() {
+    let (host, runtime) = computer("second-key");
+    assert_eq!(
+        runtime.call("sync.key.create", &json!({})).unwrap_err().0,
+        SIGN_IN_AGAIN
+    );
+    assert!(!host.keys.enrolled());
+    clean(&[host]);
+}
+
 #[test]
 fn the_deadman_does_not_count_the_time_sync_was_off() {
     let (host, runtime) = computer("off");

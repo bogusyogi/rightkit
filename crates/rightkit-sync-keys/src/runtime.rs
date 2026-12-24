@@ -653,10 +653,7 @@ impl SyncRuntime {
         let keys = self.keys();
         match method {
             "sync.consent" => self.consent(params),
-            "sync.key.create" => keys
-                .create()
-                .map(|created| json!({ "created": created }))
-                .map_err(|e| fail("sync_key_unavailable", e)),
+            "sync.key.create" => self.key_create(),
             "sync.key.request" => self.key_request(params),
             "sync.key.accept" => self.key_accept(params),
             "sync.key.show" => keys
@@ -741,6 +738,37 @@ impl SyncRuntime {
         } else {
             Err(fail(DIRECT_REQUIRED, DIRECT_REQUIRED_TEXT))
         }
+    }
+
+    /// A second key for an account that has one cannot be opened by the first computer, and nothing of either arrives. So a key is
+    /// made only where Drive was reached and holds no record.
+    fn key_create(&self) -> Result<Value, Failure> {
+        let keys = self.keys();
+        if !keys.enrolled() {
+            // Says why when this computer is not signed in.
+            self.host.access_token()?;
+            let (client, tokens) = (drive_client(), Arc::new(CachedTokens::new(self.host)));
+            let zones = self
+                .host
+                .families()
+                .iter()
+                .map(|family| family.zone())
+                .chain([self.host.words().journal_zone, REVOKED_ZONE])
+                .map(|zone| {
+                    let drive =
+                        DriveBackend::new(client.clone(), tokens.clone(), DriveConfig::new(zone));
+                    Arc::new(drive) as Arc<dyn Backend>
+                });
+            if holds_records(zones).map_err(|e| fail("drive_unreachable", e.to_string()))? {
+                return Err(fail(
+                    "sync_key_elsewhere",
+                    "another of your computers already made the sync key: ask it to approve this one",
+                ));
+            }
+        }
+        keys.create()
+            .map(|created| json!({ "created": created }))
+            .map_err(|e| fail("sync_key_unavailable", e))
     }
 
     fn key_request(&self, params: &Value) -> Result<Value, Failure> {
@@ -936,6 +964,28 @@ impl SyncRuntime {
             )),
         }
     }
+}
+
+/// Whether any of the zones holds a record. A zone that was never made holds none.
+fn holds_records(zones: impl Iterator<Item = Arc<dyn Backend>>) -> SyncResult<bool> {
+    for zone in zones {
+        let mut cursor = None;
+        loop {
+            let page = match zone.fetch_changes(cursor.as_deref()) {
+                Ok(page) => page,
+                Err(SyncError::ZoneMissing) => break,
+                Err(error) => return Err(error),
+            };
+            if !page.records.is_empty() {
+                return Ok(true);
+            }
+            if !page.more_coming || page.new_token.is_none() {
+                break;
+            }
+            cursor = page.new_token;
+        }
+    }
+    Ok(false)
 }
 
 fn grant_consent(run: &mut Running, family: &str, to: &str) -> Result<(), ConsentError> {
