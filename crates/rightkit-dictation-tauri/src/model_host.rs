@@ -58,8 +58,13 @@ impl EngineGuard for RuntimeEngine {
 
 impl LockedEngine for RuntimeEngine {
     fn dictation_active(&self) -> bool {
-        session_busy(&self.0.app_state())
+        engine_in_use(&self.0)
     }
+}
+
+/// A dictation in progress, or a file job that runs without the runtime lock.
+fn engine_in_use(runtime: &RuntimeLockGuard) -> bool {
+    session_busy(&runtime.app_state()) || crate::runtime::file_job_running()
 }
 
 impl ActivationHost for ModelHost {
@@ -72,7 +77,7 @@ impl ActivationHost for ModelHost {
         if runtime.engine_supervisor_handle().is_none() {
             return Ok(None);
         }
-        if session_busy(&runtime.app_state()) {
+        if engine_in_use(&runtime) {
             return Err(self.0.busy.to_string());
         }
         Ok(Some(Box::new(RuntimeEngine(runtime))))
@@ -268,6 +273,9 @@ impl ModelHost {
         self.ensure_active()
             .map_err(|error| RestartFailure::Model(error.0))?;
         let mut runtime = runtime_lock_for_commands().map_err(RestartFailure::Engine)?;
+        if crate::runtime::file_job_running() {
+            return Err(RestartFailure::Engine(self.0.busy.to_string()));
+        }
         runtime.shutdown_resident_backend();
         runtime.prewarm().map_err(RestartFailure::Engine)
     }

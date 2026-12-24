@@ -219,7 +219,10 @@ fn apply_sidecar_change(context: &str, full_restart: bool) {
     let result = with_backend_transition(|| {
         let mut runtime = runtime_lock_for_commands()?;
         let mut restart = RESTART.lock().unwrap_or_else(|p| p.into_inner());
-        if crate::state_decisions::session_busy(&runtime.app_state()) {
+        // A file job runs without the runtime lock; a restart would kill it.
+        if crate::state_decisions::session_busy(&runtime.app_state())
+            || crate::runtime::file_job_running()
+        {
             restart.pending = true;
             restart.full_required |= full_restart;
             telemetry::log_message(
@@ -256,8 +259,12 @@ fn spawn_l3_restart_watcher_if_needed() {
     let spawned = std::thread::Builder::new()
         .name("sidecar-restart".into())
         .spawn(move || {
-            let started = Instant::now();
+            let mut started = Instant::now();
             loop {
+                // A file job can outlast the deadline; the change must not be dropped for it.
+                if crate::runtime::file_job_running() {
+                    started = Instant::now();
+                }
                 let remaining = timing.give_up_after.saturating_sub(started.elapsed());
                 if remaining.is_zero() {
                     let mut restart = RESTART.lock().unwrap_or_else(|p| p.into_inner());
@@ -295,7 +302,9 @@ fn spawn_l3_restart_watcher_if_needed() {
                     restart.watcher_running = false;
                     return;
                 }
-                if !crate::state_decisions::session_busy(&runtime.app_state()) {
+                if !crate::state_decisions::session_busy(&runtime.app_state())
+                    && !crate::runtime::file_job_running()
+                {
                     let full = restart.full_required;
                     restart.pending = false;
                     restart.full_required = false;

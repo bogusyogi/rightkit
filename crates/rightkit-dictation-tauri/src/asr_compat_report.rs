@@ -201,8 +201,7 @@ pub fn run_on_runtime(
         labels,
         current_profile,
         |path| {
-            let transcript =
-                crate::runtime_lock::runtime_lock_for_commands()?.transcribe_file(path)?;
+            let transcript = crate::runtime::transcribe_file(path, false)?;
             Ok(SampleTranscript {
                 words: transcript
                     .words

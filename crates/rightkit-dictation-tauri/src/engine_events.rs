@@ -28,6 +28,7 @@ use crate::runtime_lock::{
 use crate::shell::{PillCue, Shell, ShellEvent};
 use crate::start_sequence::{note_capture_failed, note_capture_live};
 use crate::state::AppState;
+use crate::state_decisions::delivered_target;
 use crate::telemetry;
 
 type EngineEventReceiver = std::sync::mpsc::Receiver<EngineEvent>;
@@ -225,7 +226,7 @@ fn handle_delivery_completed(
     telemetry::utterance_timeline::final_received(&session_id, timeline);
     let timeline_session = session_id.clone();
     let mut observed = Vec::new();
-    let outcome = {
+    let (outcome, target) = {
         let mut runtime = match runtime_lock() {
             Ok(r) => r,
             Err(e) => {
@@ -246,9 +247,15 @@ fn handle_delivery_completed(
         {
             host().set_recording_active_hook(false);
         }
-        runtime.accept_sidecar_delivery(session_id, record, send_enter, |state| {
+        let outcome = runtime.accept_sidecar_delivery(session_id, record, send_enter, |state| {
             observe_state(&mut observed, state)
-        })
+        });
+        // Read under the same lock as the accept, before another delivery can replace it.
+        let target = outcome
+            .as_ref()
+            .ok()
+            .and_then(|state| delivered_target(state, runtime.last_delivery()));
+        (outcome, target)
     };
     // Processing may bridge Recording -> Transcribing -> Pasting. Emit it after runtime_lock drops,
     // but hold terminal Pasted/Sent until history notification has been published below.
@@ -257,7 +264,7 @@ fn handle_delivery_completed(
     let surfaces = host().onboarding_surfaces_enabled();
     match outcome {
         Ok(state) => {
-            emit_delivery_recorded(shell.as_ref(), &state);
+            emit_delivery_recorded(shell.as_ref(), &state, target.as_ref());
             if surfaces {
                 emit_pill_state(&state);
                 shell.note_completed_transcript();
@@ -299,7 +306,7 @@ fn handle_transcript_final(
     telemetry::log_transcript_final(&session_id, &text, raw_text.as_deref(), recording_ms);
     let mut observed = Vec::new();
     let mut delivery_inserted = false;
-    let outcome = {
+    let (outcome, target) = {
         let mut runtime = match runtime_lock() {
             Ok(r) => r,
             Err(e) => {
@@ -318,7 +325,7 @@ fn handle_transcript_final(
         {
             host().set_recording_active_hook(false);
         }
-        runtime.accept_sidecar_transcript(
+        let outcome = runtime.accept_sidecar_transcript(
             session_id,
             text,
             send_enter,
@@ -333,7 +340,12 @@ fn handle_transcript_final(
                 telemetry::utterance_timeline::mark(|t| &mut t.paste_confirmed_ms);
             },
             |state| observe_state(&mut observed, state),
-        )
+        );
+        let target = outcome
+            .as_ref()
+            .ok()
+            .and_then(|state| delivered_target(state, runtime.last_delivery()));
+        (outcome, target)
     };
     let host = host();
     if delivery_inserted {
@@ -349,7 +361,7 @@ fn handle_transcript_final(
     let terminal_pill_state = emit_sidecar_observed_states(shell.as_ref(), &observed);
     match outcome {
         Ok(state) => {
-            emit_delivery_recorded(shell.as_ref(), &state);
+            emit_delivery_recorded(shell.as_ref(), &state, target.as_ref());
             if host.onboarding_surfaces_enabled() {
                 emit_pill_state(&state);
             }

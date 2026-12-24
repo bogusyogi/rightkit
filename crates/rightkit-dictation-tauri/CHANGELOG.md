@@ -1,6 +1,12 @@
 # Changelog
 
 ## 0.5.0
+- Fix: transcribing a long file held the runtime lock, so Quit froze the app and no dictation could start until it ended. `runtime::transcribe_file(path, verbatim)` holds the lock only to ready the engine and save the row; a host switches to it. A model switch or engine restart waits or is refused while `runtime::file_job_running()`. Not compiled.
+- Fix: Retry for a taken second send chord hid the warning and left the chord dead. It now registers the shortcuts again and keeps the warning if the chord is still taken. Not compiled.
+- **Breaking**, fix: the delivery tip never received the destination of an ordinary dictation. It now does; `lifecycle::emit_delivery_recorded` takes the target. Not compiled.
+- Fix: voice key commands showed the wrong word ("copy" showed Done, redo showed Saved). `command_outcome::classify` compares whole chords from the `chords=` field of `rightkit-dictation-command-host`; an older engine's detail classifies as `Other`. Not compiled.
+- Fix: starting a dictation from the menu froze the app until the microphone was live. The toggle now runs on its own thread. Not compiled.
+- Fix: releasing or cancelling push-to-talk with nothing recording left the pill on Processing. Processing now shows only when something is transcribing. Not compiled.
 
 - **Breaking**, fix: `dictation_control::set_history_retention` takes the number of rows the user agreed to lose and returns `RetentionChange`. A shorter period deleted older dictations and their cloud copies at once; it now answers `needsConfirm` with the number and changes nothing. Not compiled.
 - Breaking fix: `splash::retry` returns the error when the relaunch helper cannot start, and the application stays open for the host to tell the user. It used to fall back to `DictationShell::restart_app`, which quits first and could end with no application open. `restart_app` is removed from the trait; a host deletes its implementation.

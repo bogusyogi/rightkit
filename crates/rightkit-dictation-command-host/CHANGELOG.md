@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0 (unpublished)
+- Fix: voice key commands were labelled wrongly, because the result carried only the command's description. The `key_sequence` detail now lists the chords as `chords=a|b`. Not compiled.
 
 - **Breaking:** requires `rightkit-dictation-core` 0.4; its `RecordingContext` and `LastPasteCase` are in the public API.
 - Dependency requirements raised to the versions published with this release.
