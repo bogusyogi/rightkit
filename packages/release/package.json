@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/release",
-  "version": "0.6.120-rc.37",
+  "version": "0.6.120-rc.38",
   "description": "Portable release CLI/SDK with fail-closed public GitHub Releases and private R2 + RightApps distribution.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -42,6 +42,7 @@
     "./publication-gate.mjs": "./publication-gate.mjs",
     "./qa-build-features.mjs": "./qa-build-features.mjs",
     "./release-dependencies.mjs": "./release-dependencies.mjs",
+    "./release-truth.mjs": "./release-truth.mjs",
     "./required-files.mjs": "./required-files.mjs",
     "./sign-windows.mjs": "./sign-windows.mjs",
     "./signing-agent-client.mjs": "./signing-agent-client.mjs",

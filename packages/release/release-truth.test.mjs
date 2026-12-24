@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { releaseChannelProblems, releaseVersionProblems } from "./release-truth.mjs";
+
+const facts = (over = {}) => ({
+  product: "Example",
+  app: "example",
+  version: "1.2.3",
+  releaseConfig: { app: "example", version: "1.2.3" },
+  tauriVersion: "../package.json",
+  cargoManifests: { "src-tauri/Cargo.toml": '[package]\nname = "example"\nversion = "1.2.3"\n' },
+  ...over,
+});
+
+test("one version everywhere passes, and each disagreement is named", () => {
+  assert.deepEqual(releaseVersionProblems(facts()), []);
+  assert.deepEqual(releaseVersionProblems(facts({ tauriVersion: "1.2.3" })), []);
+  assert.deepEqual(releaseVersionProblems(facts({ releaseConfig: { app: "example", version: "1.2.2" } })), ["Release identity disagrees with package.json"]);
+  assert.deepEqual(releaseVersionProblems(facts({ releaseConfig: { app: "other", version: "1.2.3" } })), ["Release identity disagrees with package.json"]);
+  assert.deepEqual(releaseVersionProblems(facts({ tauriVersion: "1.2.2" })), ["Tauri must use the package version"]);
+  assert.deepEqual(
+    releaseVersionProblems(facts({ cargoManifests: { "src-tauri/cli/Cargo.toml": '[package]\nversion = "1.2.2"\n' } })),
+    ["src-tauri/cli/Cargo.toml must use the package version 1.2.3, not 1.2.2"],
+  );
+});
+
+test("a dependency's version is not taken for the crate's, and a missing one is a problem", () => {
+  const cargoManifests = { "Cargo.toml": '[package]\nname = "example"\n\n[dependencies.serde]\nversion = "1.2.3"\n' };
+  assert.deepEqual(releaseVersionProblems(facts({ cargoManifests })), ["Cargo.toml must use the package version 1.2.3, not undefined"]);
+});
+
+const channels = {
+  mac: { installer: "Example.dmg", installerPrefix: "example/installers/mac/", updatePrefix: "example/updates/mac/" },
+  win: { installer: "Example-setup.exe", installerPrefix: "example/installers/windows/", updatePrefix: "example/updates/windows/" },
+};
+const targets = () => ({
+  mac: {
+    artifacts: ["Example.dmg"],
+    installer: { artifacts: [{ file: "Example.dmg", key: "example/installers/mac/Example.dmg" }] },
+    updater: { artifacts: [{ file: "Example.tar.gz", signature: "Example.tar.gz.sig", key: "example/updates/mac/Example.tar.gz" }] },
+  },
+  win: {
+    sign: { files: ["out/Example-setup.exe"] },
+    installer: { artifacts: [{ file: "out/Example-setup.exe", key: "example/installers/windows/Example-setup.exe" }] },
+    updater: { artifacts: [{ file: "out/Example-setup.exe", signature: "out/Example-setup.exe.sig", key: "example/updates/windows/Example-setup.exe" }] },
+  },
+});
+const problemsAfter = (change) => {
+  const changed = targets();
+  change(changed);
+  return releaseChannelProblems({ product: "Example", targets: changed, channels });
+};
+
+test("installer and updater keys on their channels pass, and each fault is named", () => {
+  assert.deepEqual(problemsAfter(() => {}), []);
+  assert.deepEqual(problemsAfter((t) => { t.mac.installer.artifacts[0].file = "Other.dmg"; }), ["Expected the mac installer Example.dmg"]);
+  assert.deepEqual(problemsAfter((t) => { t.win.installer.artifacts[0].key = "example/updates/windows/x.exe"; }), ["Unexpected Example win installer channel"]);
+  assert.deepEqual(problemsAfter((t) => { t.mac.updater.artifacts[0].key = "example/installers/mac/x"; }), ["Invalid Example mac update channel or signature"]);
+  assert.deepEqual(problemsAfter((t) => { t.win.updater.artifacts[0].signature = "other.sig"; }), ["Invalid Example win update channel or signature"]);
+  assert.deepEqual(problemsAfter((t) => { t.win.updater.artifacts = []; }), ["Invalid Example win update channel or signature"]);
+  assert.deepEqual(problemsAfter((t) => { t.mac.artifacts = []; }), ["The Mac DMG must be a release artifact"]);
+  assert.deepEqual(problemsAfter((t) => { t.win.sign.files = []; }), ["Windows signing must include the Example installer"]);
+});
+
+test("a check with no channel is refused, never passed", () => {
+  assert.throws(() => releaseChannelProblems({ product: "Example", targets: targets(), channels: {} }), /needs a mac or win channel/);
+});
