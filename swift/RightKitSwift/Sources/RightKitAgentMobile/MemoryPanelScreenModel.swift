@@ -38,14 +38,21 @@ public final class MemoryPanelScreenModel {
         await store.load()
     }
 
-    /// Keeps the draft and the form open when the store refuses it.
-    public func save() async {
+    /// Keeps the draft and the form open when the store refuses it. Nil when there is nothing to save or a
+    /// save is already running; the flag is set before this returns, so a second tap starts nothing.
+    @discardableResult
+    public func save() -> Task<Void, Never>? {
+        guard canSave else { return nil }
         isSaving = true
-        if await store.add(draft) {
-            draft = ""
-            isAdding = false
+        let fact = draft
+        let target = store
+        return Task {
+            if await target.add(fact) {
+                draft = ""
+                isAdding = false
+            }
+            isSaving = false
         }
-        isSaving = false
     }
 
     public func cancelAdding() {

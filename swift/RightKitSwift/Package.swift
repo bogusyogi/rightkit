@@ -118,7 +118,7 @@ let package = Package(
         .target(name: "RightKitPurchases", dependencies: ["RightKitAppleCredentials", "RightKitLicense"]),
         .testTarget(
             name: "RightKitPurchasesTests",
-            dependencies: ["RightKitPurchases", "RightKitLicense"],
+            dependencies: ["RightKitPurchases", "RightKitLicense", "RightKitAppleCredentials"],
             resources: [.copy("StoreKit/RightKitPurchasesTests.storekit")],
         ),
         // Generic CloudKit record sync plus the transcript history adapter; Foundation/CloudKit/Network only.
@@ -282,7 +282,7 @@ let package = Package(
         .testTarget(name: "RightKitGitHubTests", dependencies: ["RightKitGitHub"]),
         // On-device agent services over a host-supplied engine; the runtime client, session journal, deferred inbox, team fleet and git service.
         .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitAppleCredentials", "RightKitCloudProviders", "RightKitCredentials", "RightKitDiagnostics", "RightKitFS", "RightKitGitHub", "RightKitIntents", "RightKitLLM", "RightKitLiveActivity", "RightKitNotifications", "RightKitStore", "RightKitTranscriptContent", .target(name: "RightKitSpeech", condition: .when(platforms: [.iOS]))]),
-        .testTarget(name: "RightKitAgentMobileTests", dependencies: ["RightKitAgentClient", "RightKitAgentMobile", "RightKitFS", "RightKitGitHub"]),
+        .testTarget(name: "RightKitAgentMobileTests", dependencies: ["RightKitAgentClient", "RightKitAgentMobile", "RightKitCredentials", "RightKitFS", "RightKitGitHub", .target(name: "RightKitSpeech", condition: .when(platforms: [.iOS]))]),
         // Client halves of rightkit-daemon: cross-process wake and Darwin notify observer (rightkit#404), SSE parser
         // and Last-Event-ID replay stream (rightkit#1120). Foundation/Darwin only.
         .target(name: "CRightKitDarwinNotify"),
