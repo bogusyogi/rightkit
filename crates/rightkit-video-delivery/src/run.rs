@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use rightkit_contracts::types::content_brief::ContentBrief;
-use rightkit_contracts::Contract;
+use rightkit_contracts::types::content_brief::{ContentBrief, ReviewMode};
+use rightkit_contracts::{eyes_gate, Contract, EYES_APPROVAL_REQUIRED};
 use rightkit_review::render_qa::{QaReport, QaTools};
 use rightkit_video_project::batch::{keep_image, rel, verify_render};
 use rightkit_video_project::engine::write_json;
@@ -154,6 +154,19 @@ impl Loudness {
     }
 }
 
+/// What a render may be delivered as. Only a person opens a `manual` gate and no approval reaches
+/// this crate, so `manual` never delivers; a passed render QA is the automated review
+/// `auto_when_clean` asks for.
+fn delivery_status(mode: ReviewMode, qa_passed: bool) -> &'static str {
+    if !qa_passed {
+        "failed_qa"
+    } else if eyes_gate(mode, false, qa_passed).is_err() {
+        "awaiting_approval"
+    } else {
+        "delivered"
+    }
+}
+
 pub(crate) struct Run<'a> {
     pub config: &'a DeliveryConfig,
     host: &'a dyn DeliveryHost,
@@ -161,6 +174,7 @@ pub(crate) struct Run<'a> {
     dir: &'a Path,
     pub tools: QaTools,
     pub policy_revision: u64,
+    review_mode: ReviewMode,
     pub fps: u32,
     pub project_name: String,
     captions: CaptionsPlan,
@@ -297,10 +311,11 @@ impl Run<'_> {
             ));
         }
 
-        // 4. The envelope, validated before it is written; only after a QA pass.
+        // 4. The envelope, validated before it is written; only when the review gate allows it.
+        let status = delivery_status(self.review_mode, passed);
         let loudness = Loudness::measured(&report, &record);
         let mut envelope_path: Option<PathBuf> = None;
-        if passed {
+        if status == "delivered" {
             let document = self.envelope(&Delivered {
                 platforms: &group.platforms,
                 aspect: aspect(parse_preset(group.preset)?),
@@ -329,12 +344,15 @@ impl Run<'_> {
                 "envelope",
                 "rightkit_contracts::validate",
                 "skipped",
-                json!("QA failed"),
+                json!(if passed {
+                    EYES_APPROVAL_REQUIRED
+                } else {
+                    "QA failed"
+                }),
             ));
         }
 
         // 5. The manifest, always.
-        let status = if passed { "delivered" } else { "failed_qa" };
         let verdicts: Vec<Value> = report
             .checks
             .iter()
@@ -558,10 +576,10 @@ pub(crate) fn run(
     } = request;
     let brief = load_brief(input)?;
     let plan = plan_brief(config, &brief)?;
-    let policy_revision = brief
+    let (review_mode, policy_revision) = brief
         .review
         .as_ref()
-        .and_then(|r| r.policy_revision)
+        .and_then(|r| r.policy_revision.map(|revision| (r.mode, revision)))
         .ok_or_else(|| {
             BatchError::bad(
                 "brief has no review.policyRevision; the delivery envelope requires one",
@@ -646,6 +664,7 @@ pub(crate) fn run(
         dir,
         tools: host.qa_tools()?,
         policy_revision,
+        review_mode,
         fps,
         project_name: shown["project"]["name"]
             .as_str()
@@ -669,6 +688,18 @@ pub(crate) fn run(
         }
         deliverables.push(row);
     }
+    if deliverables
+        .iter()
+        .any(|row| row["status"] == "awaiting_approval")
+    {
+        return Err(BatchError::new(
+            EYES_APPROVAL_REQUIRED,
+            format!(
+                "review.mode needs a person to approve these renders, so no envelope was written; see the manifests under {}",
+                dir.join("exports").join("manifests").display()
+            ),
+        ));
+    }
     Ok(json!({
         "status": if delivered == plan.groups.len() { "done" } else { "partial" },
         "brief_id": brief.brief_id,
@@ -677,4 +708,26 @@ pub(crate) fn run(
         "deliverables": deliverables,
         "skipped": skipped_json(&plan),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{delivery_status, ReviewMode};
+
+    #[test]
+    fn a_manual_review_brief_is_never_enveloped_without_a_person() {
+        assert_eq!(
+            delivery_status(ReviewMode::Manual, true),
+            "awaiting_approval"
+        );
+        assert_eq!(
+            delivery_status(ReviewMode::AutoWhenClean, true),
+            "delivered"
+        );
+        assert_eq!(delivery_status(ReviewMode::None, true), "delivered");
+        assert_eq!(
+            delivery_status(ReviewMode::AutoWhenClean, false),
+            "failed_qa"
+        );
+    }
 }

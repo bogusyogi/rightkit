@@ -10,8 +10,9 @@
 //! * `brief.run {dir, input, dry_run?, job?, timeout_secs?}`: renders the project's existing edit
 //!   once per (render preset, QA preset) group, runs QA on each render, exports SRT captions when
 //!   exactly one timeline source has a transcript, extracts a thumbnail, and writes a delivery
-//!   envelope only for a render whose QA passed. An export manifest is written for every render,
-//!   pass or fail. A project with sources but no edit gets one first: `recipe.run` runs for the
+//!   envelope only for a render whose QA passed and whose brief's `review.mode` allows it: a
+//!   `manual` brief ends with `eyes_approval_required`. An export manifest is written for every
+//!   render, pass or fail. A project with sources but no edit gets one first: `recipe.run` runs for the
 //!   brief's formats (job `<job>-edit`), and a failure there (framing approval, no speech model)
 //!   ends the run with that message. Without sources it is refused. With several groups, `job` is
 //!   suffixed `-1`, `-2`, ... per group so each render can be cancelled through `render.cancel`.
