@@ -29,6 +29,34 @@ fn refuse_skill_folder(dir: &FsPath, slug: &str) -> Result<(), StatusCode> {
     }
 }
 
+/// Create, change and delete skills and their governance store one request at a time, across the
+/// host's processes. Not reentrant: a handler takes it once, before it reads what it will change.
+fn lock_skill_changes(dirs: &[PathBuf]) -> Result<rightkit_fs::lock::FileLock, StatusCode> {
+    let path = skill_governance_store_path(dirs)?;
+    crate::store_write::lock_store(&path, "skills").map_err(|error| {
+        tracing::error!(%error, "skill request refused");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })
+}
+
+/// A new skill in `dir` would hide one of the user's own that another skill folder has under the
+/// same name. A skill the host bundles may be replaced by the user's.
+fn refuse_hiding_a_skill(dirs: &[PathBuf], dir: &FsPath, slug: &str) -> Result<(), StatusCode> {
+    if dir.join(format!("{slug}.md")).exists() {
+        return Ok(());
+    }
+    let bundled = bundled_skills_dir();
+    let others: Vec<PathBuf> = dirs
+        .iter()
+        .filter(|other| other.as_path() != dir && Some(*other) != bundled.as_ref())
+        .cloned()
+        .collect();
+    match find_skill_item(&others, slug) {
+        Some(_) => Err(StatusCode::CONFLICT),
+        None => Ok(()),
+    }
+}
+
 /// The text a quarantine of `slug` would replace: `None` when there is none, 409 when the store did
 /// not write it (or it cannot be read), so a skill the user made or edited is never replaced.
 fn replaceable_skill_text(
@@ -67,7 +95,8 @@ fn skill_content_hash(content: &str) -> String {
 }
 
 /// Materialize proposal `index` as a quarantined skill in `dir`. The replaced text goes into the
-/// version record, and the record is on disk before the file changes.
+/// version record, and the record is on disk before the file changes. The caller holds
+/// [`lock_skill_changes`].
 fn quarantine_proposal(
     dir: &FsPath,
     store_path: &FsPath,
@@ -110,18 +139,38 @@ fn quarantine_proposal(
         false,
     ));
     write_skill_governance_store(store_path, store)?;
-    let written = if previous.is_none() {
-        create_skill_file(dir, &proposal.slug, &content).map(|_| ())
-    } else {
-        let path = dir.join(format!("{}.md", proposal.slug));
-        crate::store_write::write_store_file(&path, content.as_bytes())
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
-    };
-    if let Err(status) = written {
-        write_skill_governance_store(store_path, &before)?;
+    if let Err(status) = replace_skill_text(dir, &proposal.slug, previous.as_deref(), &content) {
+        // A write can fail after it replaced or cut off the old text, which only the record then has.
+        let now = rightkit_agent_skills::manifest::read_bounded_skill_source(
+            &dir.join(format!("{}.md", proposal.slug)),
+        );
+        if status == StatusCode::CONFLICT || now == previous {
+            write_skill_governance_store(store_path, &before)?;
+            *store = before;
+        }
         return Err(status);
     }
     Ok(version)
+}
+
+/// Write `content` where the skill's text is still `previous`, else 409. An editor does not take
+/// [`lock_skill_changes`], so the text is read again right before it is replaced.
+fn replace_skill_text(
+    dir: &FsPath,
+    slug: &str,
+    previous: Option<&str>,
+    content: &str,
+) -> Result<(), StatusCode> {
+    if previous.is_none() {
+        return create_skill_file(dir, slug, content).map(|_| ());
+    }
+    let path = dir.join(format!("{slug}.md"));
+    let now = rightkit_agent_skills::manifest::read_bounded_skill_source(&path);
+    if now.as_deref() != previous {
+        return Err(StatusCode::CONFLICT);
+    }
+    crate::store_write::write_store_file(&path, content.as_bytes())
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 #[cfg(test)]
@@ -198,6 +247,100 @@ mod skill_write_tests {
         let refused = quarantine_proposal(dir.path(), &store_path, &mut store, 0, None);
         assert_eq!(refused.err(), Some(StatusCode::CONFLICT));
         assert_eq!(std::fs::read_to_string(&skill).unwrap(), edited);
+    }
+
+    #[test]
+    fn a_text_edited_after_the_check_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let skill = dir.path().join("notes.md");
+        std::fs::write(&skill, USER_TEXT).unwrap();
+        for checked in [None, Some("the text at the check")] {
+            assert_eq!(
+                replace_skill_text(dir.path(), "notes", checked, "new"),
+                Err(StatusCode::CONFLICT)
+            );
+            assert_eq!(std::fs::read_to_string(&skill).unwrap(), USER_TEXT);
+        }
+        assert_eq!(
+            replace_skill_text(dir.path(), "notes", Some(USER_TEXT), "new"),
+            Ok(())
+        );
+        assert_eq!(std::fs::read_to_string(&skill).unwrap(), "new");
+    }
+
+    #[test]
+    fn a_damaged_store_is_kept_aside_and_not_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let store_path = dir.path().join("governance.json");
+        std::fs::write(&store_path, "{\"versions\": [").unwrap();
+        assert!(load_skill_governance_store(&store_path).versions.is_empty());
+        write_skill_governance_store(&store_path, &store_with("notes", &["first"])).unwrap();
+        let kept = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".damaged-"))
+            .count();
+        assert_eq!(kept, 1);
+    }
+
+    async fn post(state: &DaemonState, path: &str, body: serde_json::Value) -> StatusCode {
+        use tower::ServiceExt;
+        let request = axum::http::Request::post(path)
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap();
+        let answer = skills_routes()
+            .with_state(state.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        answer.status()
+    }
+
+    #[tokio::test]
+    async fn the_routes_answer_409_and_leave_the_users_skills_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, shared) = (dir.path().join("own"), dir.path().join("shared"));
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::create_dir_all(shared.join("plans")).unwrap();
+        std::fs::write(own.join("notes.md"), USER_TEXT).unwrap();
+        std::fs::write(shared.join("plans/SKILL.md"), USER_TEXT).unwrap();
+        let mut state = crate::scratch_state::scratch_daemon();
+        state.skill_dirs = vec![own.clone(), shared.clone()];
+
+        for slug in ["notes", "plans"] {
+            let install = serde_json::json!({"slug": slug, "content": "other"});
+            assert_eq!(
+                post(&state, "/skills/install", install).await,
+                StatusCode::CONFLICT,
+                "{slug}"
+            );
+            let proposal =
+                serde_json::json!({"id": slug, "slug": slug, "summary": "s", "content": "other"});
+            assert_eq!(
+                post(&state, "/skills/proposals", proposal).await,
+                StatusCode::OK
+            );
+            let quarantine = format!("/skills/proposals/{slug}/quarantine");
+            assert_eq!(
+                post(&state, &quarantine, serde_json::json!({})).await,
+                StatusCode::CONFLICT,
+                "{slug}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(own.join("notes.md")).unwrap(),
+            USER_TEXT
+        );
+        assert!(!own.join("plans.md").exists());
+        let store = load_skill_governance_store(&skill_governance_store_path(&[own]).unwrap());
+        assert!(store.versions.is_empty());
+
+        let install = serde_json::json!({"slug": "new", "content": "steps"});
+        assert_eq!(
+            post(&state, "/skills/install", install).await,
+            StatusCode::OK
+        );
     }
 
     #[test]
