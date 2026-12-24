@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.9
+- Changed, moved from a host, not compiled: `lease_runner::LeaseHost` and `takeover_runner::TakeoverHost` replace `current` and `end` with `ask` and `tell`; the runners build the requests. rightkit-automation is no longer optional.
 - Moved from a host, not compiled. Additive: `splash_card::{CardActions, CardHooks, CardPress, NoteWork}` and `splash_progress::local_taskbar_clock` (Windows; adds the `Win32_System_SystemInformation` feature of `windows-sys`).
 
 - Additive, moved from a host, not compiled: `uia::{lease_tree, takeover_tree, TakeoverNames}` behind the new feature `uia`, which adds `rightkit-a11y-win`.

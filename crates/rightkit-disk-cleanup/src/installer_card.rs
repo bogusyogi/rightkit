@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::eject_windows::InstallerImage;
 
@@ -50,6 +50,24 @@ impl InstallerCard {
     /// The drive without its trailing separator, like `E:`.
     pub fn drive(&self) -> &str {
         self.image.mount.trim_end_matches(['\\', '/'])
+    }
+}
+
+/// What a person can answer the card with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageChoice {
+    Eject,
+    Dismiss,
+}
+
+impl InstallerCard {
+    /// The answers on offer: none while an eject runs.
+    pub fn choices(&self, busy: bool) -> &'static [ImageChoice] {
+        if busy {
+            &[]
+        } else {
+            &[ImageChoice::Eject, ImageChoice::Dismiss]
+        }
     }
 }
 
@@ -265,5 +283,27 @@ impl<H: ImageCardHost + 'static> ImageCardFlow<H> {
             self.model().busy = false;
             self.host.changed();
         }
+    }
+}
+
+#[cfg(test)]
+mod choice_tests {
+    use super::{ImageChoice, InstallerCard};
+    use crate::eject_windows::InstallerImage;
+
+    #[test]
+    fn a_running_eject_offers_no_answer() {
+        let card = InstallerCard {
+            image: InstallerImage {
+                mount: "E:\\".into(),
+                installer: "setup.exe".into(),
+            },
+            problem: None,
+        };
+        assert_eq!(card.choices(true), &[] as &[ImageChoice]);
+        assert_eq!(
+            card.choices(false),
+            &[ImageChoice::Eject, ImageChoice::Dismiss]
+        );
     }
 }

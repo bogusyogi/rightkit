@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.2
+- Changed, moved from a host, not compiled: `window_shortcuts::Host::allow_extra` is replaced by `extra_conflict_answer`, the stored answer.
 - Additive, moved from a host, not compiled: `WindowShortcuts::clear_windows`.
 - Additive, moved from a host, not compiled: `key_router` (Windows) and `tasklist::Contest::{of_setting, wanted, answer_setting}`.
 - Windows `keys::alt_chord` for a host's own Alt shortcuts, and `keys::foreground_class` is public. Not compiled.

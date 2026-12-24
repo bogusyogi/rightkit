@@ -4,7 +4,8 @@
 
 use crate::lease_banner::{self, BannerCopy, LeaseStage};
 use crate::lease_window::{self, LeaseEnd, LeaseLook, LeaseParts, LeaseTick, LeaseView};
-use serde_json::Value;
+use rightkit_automation::screen_methods::{SCREEN_LEASE_CURRENT, SCREEN_LEASE_END};
+use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -12,10 +13,10 @@ use std::time::Duration;
 pub trait LeaseHost: Send + 'static {
     /// The person allows it and the service that holds the lease runs.
     fn allowed(&self) -> bool;
-    /// The service's lease state; `None` when it could not be asked.
-    fn current(&self) -> Option<Value>;
-    /// Ends the lease.
-    fn end(&self);
+    /// Asks the service; `None` when it did not answer.
+    fn ask(&self, method: &'static str, params: Value) -> Option<Value>;
+    /// Tells the service; the host logs a failure.
+    fn tell(&self, method: &'static str, params: Value);
     fn translate(&self, text: &'static str) -> String;
     /// Fills a template's `{}` slots in order, translated.
     fn format(&self, template: &str, args: &[&str]) -> String;
@@ -46,7 +47,10 @@ fn run<H: LeaseHost>(
     if !lease_window::register(&look, &report) {
         return;
     }
-    let current = || host.current().map(|reply| LeaseStage::from_reply(&reply));
+    let current = || {
+        host.ask(SCREEN_LEASE_CURRENT, json!({}))
+            .map(|reply| LeaseStage::from_reply(&reply))
+    };
     loop {
         let asked = if host.allowed() {
             current().flatten()
@@ -62,7 +66,7 @@ fn run<H: LeaseHost>(
                 |view, parts| host.shown(view, parts),
                 || {
                     if !host.allowed() {
-                        host.end();
+                        host.tell(SCREEN_LEASE_END, json!({}));
                         return LeaseTick::Over;
                     }
                     match current() {
@@ -78,7 +82,7 @@ fn run<H: LeaseHost>(
             );
             host.gone();
             if ended == LeaseEnd::Pressed {
-                host.end();
+                host.tell(SCREEN_LEASE_END, json!({}));
             }
             continue;
         }

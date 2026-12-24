@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.12
+- Changed, moved from a host, not compiled: `host_link::HostLink::new` no longer takes the unready codes (starting and shutting down are built in), and `HostLink::poll` polls with a 10 s deadline.
 - Additive, moved from a host, not compiled: `resident_supervisor::ResidentStatus::published` and `ResidentSupervisor::{owns_engine, undecided}`.
 - Additive, moved from a host, not compiled: `resident_run::ResidentSignals::health`, the doctor's ready and reason while a request stalls; the host words the reason.
 - Additive, moved from a host: `host_link::Failure::message`, a refusal's words without its code. Not compiled.

@@ -65,6 +65,7 @@ pub mod policy;
 pub mod proof;
 pub mod redact;
 pub mod screen;
+pub mod screen_methods;
 pub mod secret;
 pub mod sensitive;
 pub mod text_select;

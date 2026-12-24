@@ -8,8 +8,9 @@ use crate::takeover_request::{self, TakeoverRequest, TargetSource};
 use crate::takeover_window::{
     self, TakeoverCopy, TakeoverEnd, TakeoverLook, TakeoverParts, TakeoverPlace, TakeoverTick,
 };
+use rightkit_automation::screen_methods::{SCREEN_SPOT_CURRENT, SCREEN_SPOT_END};
 use rightkit_automation::win::spot_target::{focused_control_rect, front_window_rect};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -47,10 +48,10 @@ pub struct TakeoverPlan {
 pub trait TakeoverHost: Send + 'static {
     /// The service that makes the requests runs.
     fn running(&self) -> bool;
-    /// The service's current request; `None` when it could not be asked.
-    fn current(&self) -> Option<Value>;
-    /// Reports the request over with `done` or `cancelled`.
-    fn end(&self, id: &str, outcome: &str);
+    /// Asks the service; `None` when it did not answer.
+    fn ask(&self, method: &'static str, params: Value) -> Option<Value>;
+    /// Tells the service; the host logs a failure.
+    fn tell(&self, method: &'static str, params: Value);
     fn translate(&self, text: &'static str) -> String;
     /// Fills a template's `{}` slots in order, translated.
     fn format(&self, template: &str, args: &[&str]) -> String;
@@ -80,7 +81,7 @@ fn px(l: i32, t: i32, r: i32, b: i32) -> Px {
 }
 
 fn current<H: TakeoverHost>(plan: &TakeoverPlan, host: &H) -> Option<Option<TakeoverRequest>> {
-    let reply = host.current()?;
+    let reply = host.ask(SCREEN_SPOT_CURRENT, json!({}))?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(u64::MAX, |elapsed| elapsed.as_secs());
@@ -100,6 +101,15 @@ fn current<H: TakeoverHost>(plan: &TakeoverPlan, host: &H) -> Option<Option<Take
         },
         takeover_window::primary_screen,
     ))
+}
+
+/// The request shape that reports a takeover over, `done` or `cancelled`.
+fn end_params(id: &str, outcome: &str) -> Value {
+    json!({ "id": id, "outcome": outcome })
+}
+
+fn end<H: TakeoverHost>(host: &H, id: &str, outcome: &str) {
+    host.tell(SCREEN_SPOT_END, end_params(id, outcome));
 }
 
 fn waiting_line<H: TakeoverHost>(
@@ -162,7 +172,7 @@ fn show<H: TakeoverHost>(
         |parts| host.shown(spot, hole, &heading, parts, &toggle_name),
         || {
             if !host.running() {
-                host.end(&spot.id, "cancelled");
+                end(host, &spot.id, "cancelled");
                 return TakeoverTick::Gone;
             }
             match current(plan, host) {
@@ -182,11 +192,11 @@ fn show<H: TakeoverHost>(
     host.gone();
     match ended {
         TakeoverEnd::Done => {
-            host.end(&spot.id, "done");
+            end(host, &spot.id, "done");
             Ended::Answered
         }
         TakeoverEnd::Stopped => {
-            host.end(&spot.id, "cancelled");
+            end(host, &spot.id, "cancelled");
             Ended::Answered
         }
         TakeoverEnd::Toggled => {
@@ -242,4 +252,15 @@ pub fn start<H: TakeoverHost>(
         .name(thread_name.into())
         .spawn(move || run(plan, host))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod request_tests {
+    #[test]
+    fn an_ended_takeover_names_the_request_and_outcome() {
+        assert_eq!(
+            super::end_params("7", "done"),
+            serde_json::json!({"id": "7", "outcome": "done"})
+        );
+    }
 }

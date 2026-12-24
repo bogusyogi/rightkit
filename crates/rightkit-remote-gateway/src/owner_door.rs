@@ -3,15 +3,15 @@
 //! surfaces and its sentences and verifies which program is calling; the refusal of a program that
 //! is not an owner surface, and of a read-only engine, are made here.
 
-use crate::engine_door::{RecoverySurfaces, take_settings};
+use crate::engine_door::{take_settings, RecoverySurfaces};
 use crate::{
-    Origin, Refusal, agent_secrets, approval_sig, approvals, owner_settings, protected_store,
-    screen, unlock,
+    agent_secrets, approval_sig, approvals, owner_settings, protected_store, screen, unlock,
+    Origin, Refusal,
 };
 use rightkit_engine_host::gate::Gate;
-use rightkit_engine_host::params::{Failure, Reply, opt, req};
+use rightkit_engine_host::params::{opt, req, Failure, Reply};
 use rightkit_job_queue::{JobError, JobResult};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 pub const APPROVALS_PENDING: &str = "remote.approvals.pending";
 pub const APPROVALS_DECIDE: &str = "remote.approvals.decide";
@@ -34,10 +34,9 @@ pub const SECURE_LIST: &str = "remote.secure.list";
 pub const SECURE_REMOVE: &str = "remote.secure.remove";
 pub const SCREEN_PERMISSIONS_STATUS: &str = "screen.permissions.status";
 pub const SCREEN_PERMISSIONS_REQUEST: &str = "screen.permissions.request";
-pub const SCREEN_SPOT_CURRENT: &str = "screen.spot.current";
-pub const SCREEN_SPOT_END: &str = "screen.spot.end";
-pub const SCREEN_LEASE_CURRENT: &str = "screen.lease.current";
-pub const SCREEN_LEASE_END: &str = "screen.lease.end";
+pub use rightkit_automation::screen_methods::{
+    SCREEN_LEASE_CURRENT, SCREEN_LEASE_END, SCREEN_SPOT_CURRENT, SCREEN_SPOT_END,
+};
 
 /// The methods [`approval`] serves.
 pub const APPROVAL_QUERY_METHODS: &[&str] = &[
@@ -408,10 +407,9 @@ mod tests {
     #[test]
     fn other_methods_are_not_the_gateways() {
         let params = json!({});
-        assert!(
-            DOOR.owner(&OWNING, "shell", "profile.list", &params)
-                .is_none()
-        );
+        assert!(DOOR
+            .owner(&OWNING, "shell", "profile.list", &params)
+            .is_none());
         assert!(approval(&OWNING, "shell", Origin::Local, "profile.list", &params).is_none());
     }
 }
