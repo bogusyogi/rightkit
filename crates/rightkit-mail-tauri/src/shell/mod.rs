@@ -20,6 +20,16 @@ pub use legal::LegalConfig;
 pub use plugin::MenuConfig;
 /// The hosts an update check may go to; an app's `plugins.updater.endpoints` must name one.
 pub use rightkit_license::suite_api::update_check_hosts;
+
+/// The hosts the shared mail and workspace screens load images from (contact photos, Drive thumbnails). An app's
+/// content security policy lists them under `img-src`.
+pub const IMAGE_HOSTS: [&str; 5] = [
+    "lh3.googleusercontent.com",
+    "lh4.googleusercontent.com",
+    "lh5.googleusercontent.com",
+    "lh6.googleusercontent.com",
+    "drive.google.com",
+];
 pub use run::run;
 pub use services::UpdateConfig;
 pub use settings::SettingsConfig;

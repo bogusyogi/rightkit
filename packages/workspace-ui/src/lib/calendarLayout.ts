@@ -9,6 +9,8 @@ export interface MonthCell {
   date: Date;
   inMonth: boolean;
   isToday: boolean;
+  /** The day in words, for the control that stands for it. */
+  label: string;
   /** Every event of the day; the host decides how many to show. */
   events: CalEvent[];
 }
@@ -27,7 +29,7 @@ export function monthGridCells(cursor: number, events: CalEvent[], today: number
   return Array.from({ length: 42 }, (_, i) => {
     const ms = addDays(gridStart, i);
     const date = new Date(ms);
-    return { ms, date, inMonth: date.getMonth() === month, isToday: ms === today, events: byDay.get(ms) ?? [] };
+    return { ms, date, inMonth: date.getMonth() === month, isToday: ms === today, label: date.toDateString(), events: byDay.get(ms) ?? [] };
   });
 }
 
