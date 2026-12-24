@@ -11221,6 +11221,21 @@ impl MemoryStore {
             "proposal-{}",
             &crate::digest::digest_str(proposal_id)[7..39]
         );
+        let own = format!("{scope}/{name}");
+        let admitted: Option<String> = self
+            .db
+            .lock()
+            .query_row("SELECT id FROM memories WHERE id = ?1", [&own], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(|error| {
+                StoreError::Admission(format!("proposal memory lookup failed: {error}"))
+            })?;
+        // Admitted before: writing it again would undo what was changed in it since.
+        if let Some(existing_id) = admitted {
+            return Ok(ApprovedProposalAdmissionV1::Duplicate { existing_id });
+        }
         self.try_admit_with_record_metadata_observed(
             PutRecord {
                 name: &name,

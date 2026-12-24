@@ -468,3 +468,30 @@ fn a_restore_never_replaces_another_text_of_the_same_name() {
     assert_eq!(count(&store, "memories"), 2);
     assert_eq!(count(&store, "memory_quarantine"), 1);
 }
+
+#[test]
+fn an_approved_proposal_admitted_twice_leaves_its_memory_as_it_is() {
+    let (_dir, store) = hash_store();
+    let admit = || {
+        store
+            .admit_approved_proposal(
+                "proposal",
+                &json!({"text":ORIGINAL,"scopeId":SCOPE}).to_string(),
+            )
+            .unwrap()
+    };
+    let ApprovedProposalAdmissionV1::Admitted { memory_id } = admit() else {
+        panic!("admitted");
+    };
+    let name = memory_id.rsplit('/').next().unwrap();
+    assert_eq!(put(&store, name, PARAPHRASE, SCOPE, &[]), memory_id);
+    assert!(matches!(
+        admit(), ApprovedProposalAdmissionV1::Duplicate { existing_id } if existing_id == memory_id
+    ));
+    let text: String = store
+        .db()
+        .lock()
+        .query_row("SELECT content FROM memories", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(text, PARAPHRASE);
+}
