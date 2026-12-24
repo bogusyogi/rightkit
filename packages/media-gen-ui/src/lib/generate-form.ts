@@ -36,7 +36,7 @@ export function promptProblem(input: { kind: MediaKind; prompt: string; audioUrl
   return input.kind === 'voice' ? 'Type the script to speak first.' : 'Describe what to generate first.';
 }
 
-export type RunStep = 'install' | 'chat' | 'settings' | 'submit-local' | 'submit-cloud';
+export type GenerateRunStep ='install' | 'chat' | 'settings' | 'submit-local' | 'submit-cloud';
 
 /** The step a Run takes, in order: install a local model, hand off to the local chat, ask for a key, then submit. */
 export function runStep(s: {
@@ -45,7 +45,7 @@ export function runStep(s: {
   hasProfile: boolean;
   localChatMode: boolean;
   keyReady: boolean;
-}): RunStep {
+}): GenerateRunStep {
   if (s.needsInstall && s.hasProfile) return 'install';
   if (s.localChatMode) return 'chat';
   if (!s.keyReady) return 'settings';

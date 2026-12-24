@@ -97,7 +97,7 @@ export function ImageQualityPanel({ provider, model, prompt, setPrompt, setParam
   // no prompt contract, so they pass through.
   const applies = provider !== null && provider !== 'local';
   const form: QualityForm = { brand, intent, contract, aspect, projectSlug, recipes, seed, steps, guidance, negative };
-  const settings = settingsKey(form, basePrompt.current);
+  const settings = settingsKey(form, basePrompt.current, { provider, model });
   const reason = useMemo(
     () => (applies ? guardReason({ enabled, draft, approved, prompt, settings, draftSettings }) : null),
     [applies, enabled, draft, approved, prompt, settings, draftSettings]

@@ -114,10 +114,11 @@ export function buildPreflightInput(f: QualityForm, prompt: string): Record<stri
 
 /**
  * The settings a preflight covers, as one comparable string: everything the preflight input is built
- * from, including the typed prompt. Two equal keys mean the same preflight would be run.
+ * from, the typed prompt, and the model route the draft is for. Two equal keys mean the same
+ * preflight would be run against the same model.
  */
-export function settingsKey(f: QualityForm, prompt: string): string {
-  return JSON.stringify(buildPreflightInput(f, prompt));
+export function settingsKey(f: QualityForm, prompt: string, route: { provider: string | null; model: string | null }): string {
+  return JSON.stringify({ input: buildPreflightInput(f, prompt), provider: route.provider, model: route.model });
 }
 
 export interface ImageGuardInput {

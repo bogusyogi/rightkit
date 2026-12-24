@@ -4,6 +4,8 @@ import { STALE_SETTINGS_MESSAGE, isSettingsCurrent } from '../views/panels/appro
 import { guardReason as imageGuard, settingsKey as imageKey } from '../views/panels/image-quality.ts';
 import { guardReason as videoGuard, settingsKey as videoKey } from '../views/panels/video-quality.ts';
 
+const route = { provider: 'fal', model: 'model-cheap' };
+
 const imageForm = (over = {}) => ({
   brand: 'NA',
   intent: 'mid',
@@ -33,7 +35,7 @@ test('approval freshness: equal settings are current, any difference is not', ()
 
 test('image: changing any approved setting after approval blocks Generate', () => {
   const base = imageForm();
-  const draftSettings = imageKey(base, 'a fox');
+  const draftSettings = imageKey(base, 'a fox', route);
   const changes = [
     { intent: 'high' },
     { brand: 'OTHER' },
@@ -47,21 +49,39 @@ test('image: changing any approved setting after approval blocks Generate', () =
     { negative: 'blurry' }
   ];
   for (const change of changes) {
-    const settings = imageKey(imageForm(change), 'a fox');
+    const settings = imageKey(imageForm(change), 'a fox', route);
     const reason = imageGuard({ enabled: true, draft: {}, approved: approvedImage, prompt: approvedImage.generate.prompt, settings, draftSettings });
     assert.equal(reason, STALE_SETTINGS_MESSAGE, JSON.stringify(change));
   }
 });
 
 test('image: an approval with unchanged settings still unlocks Generate', () => {
-  const settings = imageKey(imageForm(), 'a fox');
+  const settings = imageKey(imageForm(), 'a fox', route);
   assert.equal(imageGuard({ enabled: true, draft: {}, approved: approvedImage, prompt: approvedImage.generate.prompt, settings, draftSettings: settings }), null);
 });
 
 test('image: a typed prompt change before approval makes the draft stale, not approvable', () => {
-  const draftSettings = imageKey(imageForm(), 'a fox');
-  const settings = imageKey(imageForm(), 'a dog');
+  const draftSettings = imageKey(imageForm(), 'a fox', route);
+  const settings = imageKey(imageForm(), 'a dog', route);
   assert.equal(imageGuard({ enabled: true, draft: {}, approved: null, prompt: 'a dog', settings, draftSettings }), STALE_SETTINGS_MESSAGE);
+});
+
+test('image: switching to a dearer model after approval blocks Generate', () => {
+  const draftSettings = imageKey(imageForm(), 'a fox', route);
+  const settings = imageKey(imageForm(), 'a fox', { provider: 'fal', model: 'model-dear' });
+  assert.equal(imageGuard({ enabled: true, draft: {}, approved: approvedImage, prompt: approvedImage.generate.prompt, settings, draftSettings }), STALE_SETTINGS_MESSAGE);
+  const providerSettings = imageKey(imageForm(), 'a fox', { provider: 'other', model: 'model-cheap' });
+  assert.notEqual(providerSettings, draftSettings);
+});
+
+test('video: switching provider or model after approval blocks Generate', () => {
+  const shot = (over = {}) => ({ venture: 'v', projectSlug: 's', provider: 'fal', model: 'cheap', prompt: 'a car', template: '', overrides: null, cameraMove: '', adPattern: '', recipes: {}, continuityLocks: [], startFrame: '', endFrame: '', aspect: '9:16', duration: '4', resolution: '', cinemaStudio: false, ...over });
+  const draftSettings = videoKey(shot(), '');
+  const draft = { engine_request: { provider: 'fal', model: 'dear', prompt: 'a car' }, approval: { required: true, approved: true } };
+  const dearModel = videoKey(shot({ model: 'dear' }), '');
+  assert.equal(videoGuard({ enabled: true, draft, provider: 'fal', model: 'dear', prompt: 'a car', settings: dearModel, draftSettings }), STALE_SETTINGS_MESSAGE);
+  const otherProvider = videoKey(shot({ provider: 'other' }), '');
+  assert.notEqual(otherProvider, draftSettings);
 });
 
 test('image: the gate off never blocks', () => {

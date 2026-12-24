@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StudioPanels } from './panels/StudioPanels.js';
-import { assetUrl, errorCode, errorMessage, estimateGeneration, fetchModelPriceFacts, installLocalImageProfile, isTauri, type GenerateRequest, type MediaKind, type ModelEntry, type ModelPriceFacts, saveReferencePng } from '../lib/api.js';
+import { assetUrl, errorCode, errorMessage, estimateGeneration, fetchJobStatus, fetchModelPriceFacts, installLocalImageProfile, isTauri, type GenerateRequest, type MediaKind, type ModelEntry, type ModelPriceFacts, saveReferencePng } from '../lib/api.js';
 import { ASSUMED_ROUNDING_SENTENCE, UNCONFIRMED_PRICE_LABEL, UNCONFIRMED_PRICE_SENTENCE, UPSCALE_SCALES, addReference, avatarCaps, buildMediaParams, buildParams, durationChoices, durationSpec, imageCaps, isAssumedRounding, isKeyless, isUnconfirmedPrice, isValidDuration, lipsyncCaps, musicCaps, preferredProvider, priceFactNotes, reconcileDuration, referenceCaps, sfxCaps, upscaleCaps, videoCaps, voiceIdSpec, withReferenceParams, type ReferenceCaps } from '../lib/gen-params.js';
-import { noModelMessage, pickOtherProviderModel, priceCaption } from '../lib/model-select.js';
+import { noModelMessage, priceCaption } from '../lib/model-select.js';
+import { cloudRequest, displayName, isMediaKind, jobInputsFor, localImageSize, promptProblem, runStep, submitErrorText, voiceFallback } from '../lib/generate-form.js';
+import { STORED_REQUEST_UNREADABLE, retryJob, submitWithUploadConsent } from '../lib/job-actions.js';
 import { handoffFormValues, onHandoff, takeHandoff, type Handoff, type HandoffView } from '../lib/handoff.js';
 import { jobIsActive, useApp, type SessionJob } from '../lib/app-state.js';
 import type { SettingsSectionId, ViewId } from '../lib/nav.js';
@@ -37,7 +39,6 @@ interface Option {
 
 const UNIT: Record<MediaKind, string> = { image: 'image', video: 'clip', voice: 'request', avatar: 'video', music: 'track', sfx: 'sound', upscale: 'file', lipsync: 'video' };
 const LOCAL_ASPECTS = ['1:1', '16:9', '9:16', '4:3'];
-const LOCAL_SIZE: Record<string, [number, number]> = { '1:1': [1024, 1024], '16:9': [1344, 768], '9:16': [768, 1344], '4:3': [1152, 864] };
 
 const COPY: Record<MediaKind, { title: string; eyebrow: string; picker: string; placeholder: string; cta: string }> = {
   image: { title: 'Image', eyebrow: 'Create', picker: 'Provider', placeholder: 'Describe the image. Enter to generate, Shift+Enter for a new line.', cta: 'Generate' },
@@ -92,12 +93,13 @@ const EMPTY_HINT: Record<MediaKind, string> = {
 };
 
 /** Strip catalog parentheticals ("(image, ~$0.006/MP)") for display; full label stays on tooltips. */
-const displayName = (n: string) => n.replace(/\s*\([^()]*\)\s*$/, '').trim() || n;
 
 /** The voice fallback offers another route than the ElevenLabs voice that refused the job (voice_unavailable). */
-const VOICE_FALLBACK_AWAY_FROM = 'elevenlabs';
 
 const URL_RE = /^https?:\/\/\S+$/i;
+
+/** The view's own wording for a job whose stored request the engine cannot read. */
+const UNREADABLE_COPY = 'The stored request for this job is not readable; regenerate it from the Create view.';
 
 export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNavigate: (view: ViewId, section?: SettingsSectionId) => void }) {
   const app = useApp();
@@ -236,7 +238,7 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
   const estimateRequest = useMemo<GenerateRequest | null>(() => {
     if (!current || current.source !== 'cloud' || !current.entry) return null;
     const text = prompt.trim();
-    const mediaKind = kind === 'music' || kind === 'sfx' || kind === 'upscale' || kind === 'lipsync';
+    const mediaKind = isMediaKind(kind);
     const built = mediaKind
       ? buildMediaParams(current.entry, { prompt: text, secs, imageUrl, videoUrl, audioUrl, scale, syncMode, loop })
       : buildParams(current.entry as ModelEntry, { aspect: effAspect, resolution: effResolution, duration: effDuration, seed, imageUrl, endImageUrl, voiceId, avatarId, audioUrl, prompt: text });
@@ -350,11 +352,14 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
   const installing = current?.profile?.install_state === 'installing';
 
   async function run(overridePrompt?: string) {
+    // Enter and Retry reach here as well as the button: a blocked or busy composer submits nothing.
+    if (busy || studioBlocked) return;
     const text = (overridePrompt ?? prompt).trim();
     if (!current) return;
     setError(null);
     setHandoffNote(null);
-    if (needsInstall && current.profile) {
+    const step = runStep({ source: current.source, needsInstall, hasProfile: Boolean(current.profile), localChatMode, keyReady });
+    if (step === 'install' && current.profile) {
       try {
         await installLocalImageProfile(current.profile.id);
         await app.refreshLocalProfiles();
@@ -363,27 +368,26 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
       }
       return;
     }
-    if (localChatMode) {
+    if (step === 'chat') {
       localChat.current?.submit();
       return;
     }
-    if (!keyReady) {
+    if (step === 'settings') {
       onNavigate('settings');
       return;
     }
-    const mediaKind = kind === 'music' || kind === 'sfx' || kind === 'upscale' || kind === 'lipsync';
-    // The engine requires a non-empty prompt on every request; upscale,
-    // lipsync and video-to-sfx are driven by their input URLs, not the text.
-    if (!text && !mediaKind && !(kind === 'avatar' && audioUrl.trim())) {
-      setError({ code: null, message: kind === 'voice' ? 'Type the script to speak first.' : 'Describe what to generate first.' });
+    const problem = promptProblem({ kind, prompt: text, audioUrl });
+    if (problem) {
+      setError({ code: null, message: problem });
       return;
     }
     setBusy(true);
     try {
-      if (current.source === 'local' && current.profile) {
-        const [w, h] = LOCAL_SIZE[effAspect] ?? [current.profile.defaults.width, current.profile.defaults.height];
+      if (step === 'submit-local' && current.profile) {
+        const [w, h] = localImageSize(effAspect, current.profile.defaults);
         await app.submitLocal(current.profile, text, w, h);
       } else {
+        const mediaKind = isMediaKind(kind);
         const built = mediaKind && current.entry
           ? buildMediaParams(current.entry, { prompt: text, secs, imageUrl, videoUrl, audioUrl, scale, syncMode, loop })
           : buildParams(current.entry as ModelEntry, { aspect: effAspect, resolution: effResolution, duration: effDuration, seed, imageUrl, endImageUrl, voiceId, avatarId, audioUrl, prompt: text });
@@ -392,30 +396,30 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
           return;
         }
         const params = { ...withMaskParam(withStartParam(withReferenceParams(built.params, references, refCaps), startInput, references, Boolean(refCaps)), maskInput, maskPath), ...Object.assign({}, ...Object.values(studioParams)) };
-        const request: GenerateRequest = { kind, provider: current.provider, model: current.model, prompt: text || kind, params };
-        let job: SessionJob;
-        try {
-          job = await app.submitCloud(request, displayName(current.name), effAspect || undefined);
-        } catch (e) {
-          // A local reference image goes to the person's own fal storage so NanoBanana can read it;
-          // the engine refuses until this run is approved. The approval covers this one submit.
-          if (!needsFalUploadConfirmation(e)) throw e;
-          const startRef = startInput ? (params as Record<string, unknown>)[startInput.param] : undefined;
-          const maskRef = maskInput ? (params as Record<string, unknown>)[maskInput.param] : undefined;
-          const refs = Array.isArray(params.image_urls) ? (params.image_urls as unknown[]) : [startRef, maskRef];
-          const names = refs.filter((r): r is string => typeof r === 'string' && !/^https?:\/\//i.test(r)).map((r) => baseName(r, 'image'));
-          // The engine's details.paths and details.count name what would be uploaded; the request's own names are the fallback.
-          if (!(await falUpload.confirm(falUploadNames(e, names), falUploadCount(e) ?? undefined))) return;
-          job = await app.submitCloud(request, displayName(current.name), effAspect || undefined, e);
-        }
-        if (kind === 'upscale' || kind === 'lipsync') {
-          const ins = kind === 'upscale' ? [imageUrl.trim()] : [videoUrl.trim(), audioUrl.trim()];
-          setJobInputs((all) => ({ ...all, [job.key]: ins.filter(Boolean) }));
-        }
+        const request = cloudRequest({ kind, provider: current.provider, model: current.model, prompt: text, params });
+        // A local reference image goes to the person's own fal storage so NanoBanana can read it;
+        // the engine refuses until this run is approved. The approval covers this one submit.
+        const job = await submitWithUploadConsent(
+          (refusal) => app.submitCloud(request, displayName(current.name), effAspect || undefined, refusal),
+          {
+            isConsentRefusal: needsFalUploadConfirmation,
+            agree: (e) => {
+              const startRef = startInput ? (params as Record<string, unknown>)[startInput.param] : undefined;
+              const maskRef = maskInput ? (params as Record<string, unknown>)[maskInput.param] : undefined;
+              const refs = Array.isArray(params.image_urls) ? (params.image_urls as unknown[]) : [startRef, maskRef];
+              const names = refs.filter((r): r is string => typeof r === 'string' && !/^https?:\/\//i.test(r)).map((r) => baseName(r, 'image'));
+              // The engine's details.paths and details.count name what would be uploaded; the request's own names are the fallback.
+              return falUpload.confirm(falUploadNames(e, names), falUploadCount(e) ?? undefined);
+            }
+          }
+        );
+        if (!job) return;
+        const ins = jobInputsFor(kind, { imageUrl, videoUrl, audioUrl });
+        if (ins) setJobInputs((all) => ({ ...all, [job.key]: ins }));
       }
       setPrompt('');
     } catch (e) {
-      setError({ code: errorCode(e), message: errorMessage(e).replace(/^[a-z][a-z0-9_]*:\s*/, '') });
+      setError({ code: errorCode(e), message: submitErrorText(errorMessage(e)) });
     } finally {
       setBusy(false);
     }
@@ -424,16 +428,16 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
   async function useFallback(text: string) {
     setError(null);
     // The fallback offers the first other voice route the engine lists, in its list order.
-    const voice = pickOtherProviderModel(app.models, { kind: 'voice', excludeProvider: VOICE_FALLBACK_AWAY_FROM });
-    if (!voice) {
-      setError({ code: null, message: noModelMessage('voice') });
+    const fb = voiceFallback(app.models, text);
+    if (!fb.ok) {
+      setError({ code: null, message: fb.message });
       return;
     }
     setBusy(true);
     try {
-      await app.submitCloud({ kind: 'voice', provider: voice.provider, model: voice.model, prompt: text, params: {} }, displayName(voice.label));
+      await app.submitCloud(fb.request, fb.label);
     } catch (e) {
-      setError({ code: errorCode(e), message: errorMessage(e).replace(/^[a-z][a-z0-9_]*:\s*/, '') });
+      setError({ code: errorCode(e), message: submitErrorText(errorMessage(e)) });
     } finally {
       setBusy(false);
     }
@@ -441,8 +445,26 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
   const fallbackFor = kind === 'voice' ? (job: SessionJob) => void useFallback(job.prompt) : undefined;
 
   const reuse = (job: SessionJob) => setPrompt(job.prompt);
+  // Resubmits the failed job's stored model and params, not the model selected now.
   const retry = (job: SessionJob) => {
-    void run(job.prompt);
+    if (busy || studioBlocked) return;
+    setError(null);
+    setBusy(true);
+    retryJob(
+      { jobId: job.jobId, label: job.label, aspect: job.aspect },
+      {
+        fetchStatus: fetchJobStatus,
+        submit: (request, label, aspect, refusal) => app.submitCloud(request, label, aspect, refusal),
+        newRequestId: () => crypto.randomUUID(),
+        isConsentRefusal: needsFalUploadConfirmation,
+        agree: (e) => falUpload.confirm(falUploadNames(e), falUploadCount(e) ?? undefined)
+      }
+    )
+      .catch((e) => {
+        const text = errorMessage(e);
+        setError({ code: errorCode(e), message: text === STORED_REQUEST_UNREADABLE ? UNREADABLE_COPY : submitErrorText(text) });
+      })
+      .finally(() => setBusy(false));
   };
 
   const cta = needsInstall
