@@ -91,6 +91,19 @@ pub fn m_shorts_propose(
     key_service: &str,
     dry_run: bool,
 ) -> Result<Value, ProjectError> {
+    m_shorts_propose_with(dir, params, count, dry_run, || {
+        AnthropicProvider::from_secret_store(key_service, None)
+    })
+}
+
+/// `shorts.propose` with the model key behind `key_provider`, so a test can watch it being read.
+fn m_shorts_propose_with<M: MomentProvider>(
+    dir: &Path,
+    params: &Value,
+    count: usize,
+    dry_run: bool,
+    key_provider: impl FnOnce() -> Result<M, ProviderError>,
+) -> Result<Value, ProjectError> {
     #[derive(Deserialize)]
     struct P {
         source: String,
@@ -103,10 +116,9 @@ pub fn m_shorts_propose(
     let t = load_transcript(&p, record.id.as_str())?;
     let input = ProposeInput::new(&t);
     let profile = ShortsProfile::default();
-    let proposals = rank(&input, &profile, q.count.unwrap_or(count), dry_run, || {
-        AnthropicProvider::from_secret_store(key_service, None)
-    })
-    .map_err(|e| bad(e.to_string()))?;
+    let count = q.count.unwrap_or(count);
+    let proposals = rank(&input, &profile, count, dry_run, key_provider)
+        .map_err(|e| bad(e.to_string()))?;
     if dry_run {
         return Ok(json!({
             "dry_run": true,
@@ -473,15 +485,17 @@ fn render_and_qa(
 
 #[cfg(test)]
 mod tests {
+    use rightkit_timeline::{Fps, SourceId};
     use rightkit_transcript::{
         EndSource, ModelRef, Span, Transcript, Word, LEGACY_SCHEMA as SCHEMA,
     };
+    use rightkit_video_project::engine::transcript_path;
+    use rightkit_video_project::{SourceMode, SourceRecord};
 
     use super::*;
 
-    #[test]
-    fn a_dry_run_never_reads_the_key_or_calls_the_model() {
-        let transcript = Transcript {
+    fn transcript() -> Transcript {
+        Transcript {
             schema: SCHEMA.into(),
             source_blake3: "ab".repeat(32),
             language: "en".into(),
@@ -502,7 +516,12 @@ mod tests {
                 revision: "1".into(),
                 backend: "synthetic".into(),
             },
-        };
+        }
+    }
+
+    #[test]
+    fn a_dry_run_never_reads_the_key_or_calls_the_model() {
+        let transcript = transcript();
         let proposals = rank::<AnthropicProvider>(
             &ProposeInput::new(&transcript),
             &ShortsProfile::default(),
@@ -512,5 +531,38 @@ mod tests {
         )
         .unwrap();
         assert_eq!(proposals.ranking.method, "heuristic");
+    }
+
+    #[test]
+    fn a_dry_run_propose_command_never_reads_the_key_or_writes_proposals() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("project");
+        Project::init(&dir, None, Fps::new(30, 1).unwrap()).unwrap();
+        let transcript = transcript();
+        let id = transcript.source_blake3.clone();
+        let mut project = Project::open(&dir, Access::Write).unwrap();
+        project.meta.sources.push(SourceRecord {
+            id: SourceId::new(id.clone()).unwrap(),
+            name: "talk.mov".into(),
+            mode: SourceMode::Copy,
+            path: "media/talk.mov".into(),
+            size: 1,
+            added: "2026-01-01T00:00:00Z".into(),
+        });
+        project.save_meta().unwrap();
+        drop(project);
+        write_json(&transcript_path(&dir, &id), &transcript).unwrap();
+
+        let reply = m_shorts_propose_with::<AnthropicProvider>(
+            &dir,
+            &json!({"source": "talk.mov"}),
+            3,
+            true,
+            || panic!("a dry run read the model key"),
+        )
+        .unwrap();
+        assert_eq!(reply["dry_run"], true);
+        assert_eq!(reply["ranking"]["method"], "heuristic");
+        assert!(!shorts_path(&dir, &id).exists());
     }
 }

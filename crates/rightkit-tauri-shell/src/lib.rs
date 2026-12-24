@@ -1469,6 +1469,15 @@ fn webview_text(_: &str) -> String {
     String::new()
 }
 
+/// A failed engine call as the webview may see it: its message is scrubbed, or left out when this
+/// build has no scrubber. `details` is protocol data a host may need intact (a sign-in address, a
+/// revision to compare), so it passes through.
+#[cfg(feature = "engine")]
+fn webview_call_error(mut error: engine::EngineCallError) -> engine::EngineCallError {
+    error.message = webview_text(&error.message);
+    error
+}
+
 /// The supervisor's lifecycle event as the webview may see it.
 #[cfg(feature = "engine")]
 fn webview_lifecycle_event(mut event: engine::LifecycleEvent) -> engine::LifecycleEvent {
@@ -2295,6 +2304,23 @@ macro_rules! __rk_handler_pdf {
 
 #[cfg(all(test, feature = "engine"))]
 mod webview_lifecycle_tests {
+    #[test]
+    fn a_failed_call_is_scrubbed_before_it_reaches_the_webview() {
+        let raw = "GET https://h.example/o?sig=S1 by ada@example.com";
+        let error = super::webview_call_error(crate::engine::EngineCallError {
+            code: "failed".into(),
+            message: raw.into(),
+            origin: "engine",
+            details: Some(serde_json::json!({"login_url": raw})),
+        });
+        assert!(
+            !error.message.contains("S1") && !error.message.contains("ada@"),
+            "{}",
+            error.message
+        );
+        assert_eq!(error.details, Some(serde_json::json!({"login_url": raw})));
+    }
+
     #[test]
     fn engine_text_is_scrubbed_before_it_reaches_the_webview() {
         let raw = "GET https://h.example/o?fields=a,b&sig=S1 by ada@example.com";

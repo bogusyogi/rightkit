@@ -41,6 +41,21 @@ describe('scrubLogText', () => {
   });
 });
 
+describe('scrubLogText signed and escaped URLs', () => {
+  it('redacts signed query values on a bare path', () => {
+    const out = scrubLogText('url: /o?X-Amz-Credential=AKID%2F1&X-Amz-Signature=ab,S1&x=1 (GET /p?sig=S2).');
+    assert.equal(out, 'url: /o?X-Amz-Credential=[redacted]&X-Amz-Signature=[redacted]&x=1 (GET /p?sig=[redacted]).');
+    assert.equal(scrubLogText(out), out);
+  });
+
+  it('redacts a URL whose slashes are escaped', () => {
+    assert.equal(
+      scrubLogText(String.raw`GET https:\/\/u:pw@h.example\/o?d=S1 failed`),
+      String.raw`GET https:\/\/h.example\/o?[redacted] failed`,
+    );
+  });
+});
+
 describe('createLogsClient', () => {
   it('flushes bounded structured events through the standard local command', async () => {
     const { invoke, calls } = recordingInvoke();

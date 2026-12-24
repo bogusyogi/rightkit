@@ -1,3 +1,5 @@
+import { redactSignedQueryValues, redactUrlTokens } from './urls.js';
+
 export const RIGHTKIT_LOGS_WRITE_COMMAND = 'rightkit_logs_write';
 export const RIGHTKIT_LOGS_COLLECT_COMMAND = 'rightkit_logs_collect';
 export const RIGHTKIT_LOGS_CLEAR_COMMAND = 'rightkit_logs_clear';
@@ -73,62 +75,8 @@ const CREDENTIAL_PREFIXES = [
   'sk-', 'sk_', 'gsk_', 'csk-', 'ghp_', 'gho_', 'github_pat_', 'xoxb-', 'xoxp-', 'AKIA', 'AIza', 'nvapi-', 'eyJ',
 ];
 
-function redactUrlToken(token: string): string {
-  const beforeFragment = token.split('#')[0] ?? token;
-  const queryAt = beforeFragment.indexOf('?');
-  const head = queryAt >= 0 ? beforeFragment.slice(0, queryAt) : beforeFragment;
-  const slashAt = head.indexOf('/');
-  const authority = slashAt >= 0 ? head.slice(0, slashAt) : head;
-  const path = slashAt >= 0 ? head.slice(slashAt) : '';
-  const hostPort = authority.split('@').at(-1) ?? authority;
-  return `${hostPort}${path}${queryAt >= 0 ? '?[redacted]' : ''}`;
-}
-
-// Characters that end a URL wherever they are, and those that also end one without a query.
-const URL_HARD_END = /[\s"<>`]/;
-const URL_END = /[\s"<>`)\]},']/;
-
-function searchFrom(text: string, pattern: RegExp, from: number): number {
-  const at = text.slice(from).search(pattern);
-  return at < 0 ? text.length : from + at;
-}
-
-/**
- * Length of the URL at the start of `after`, the text following `://`, as Rust `url_token_end`:
- * a comma, bracket or apostrophe does not end a URL inside its userinfo, nor one that goes on to
- * a query or fragment. Where prose and URL cannot be told apart, more is redacted.
- */
-function urlTokenEnd(after: string): number {
-  const run = after.slice(0, searchFrom(after, URL_HARD_END, 0));
-  const authority = run.slice(0, searchFrom(run, /[/?#]/, 0));
-  let from = authority.lastIndexOf('@') + 1;
-  if (after[from] === '[') {
-    // A bracketed IPv6 host: its `]` does not end the URL.
-    const close = after.indexOf(']', from);
-    if (close >= 0 && !URL_END.test(after.slice(from + 1, close))) from = close + 1;
-  }
-  const end = searchFrom(after, URL_END, from);
-  const mark = searchFrom(run, /[?#]/, from);
-  if (mark === run.length) return end;
-  // A second URL before the `?` is redacted on its own, so that it loses its userinfo too.
-  if (mark > end && run.slice(end, mark).includes('://')) return end;
-  const core = run.replace(/[)\]},'.;:]+$/, '').length;
-  return searchFrom(run, /[)\]},']/, core);
-}
-
 function redactUrls(text: string): string {
-  const scheme = /[A-Za-z][A-Za-z0-9+.-]*:\/\//g;
-  let withUrls = '';
-  let copied = 0;
-  for (let match = scheme.exec(text); match; match = scheme.exec(text)) {
-    const start = match.index + match[0].length;
-    const end = start + urlTokenEnd(text.slice(start));
-    withUrls += text.slice(copied, start) + redactUrlToken(text.slice(start, end));
-    copied = end;
-    scheme.lastIndex = end;
-  }
-  withUrls += text.slice(copied);
-  return withUrls.replace(
+  return redactSignedQueryValues(redactUrlTokens(text)).replace(
     /(^|[?&\s;,"'({])([A-Za-z0-9_-]+)=([^\s&"';,)}]+)/g,
     (match, boundary: string, name: string) =>
       SECRET_PARAM_NAMES.has(name.toLowerCase()) ? `${boundary}${name}=[redacted]` : match,

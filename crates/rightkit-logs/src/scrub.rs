@@ -953,9 +953,9 @@ fn redact_url_text_counted(text: &str) -> (String, u64, u64) {
     let mut out = String::with_capacity(text.len());
     let mut urls = 0u64;
     let mut rest = text;
-    while let Some(idx) = rest.find("://") {
-        out.push_str(&rest[..idx + 3]);
-        let after = &rest[idx + 3..];
+    while let Some((idx, len)) = find_scheme_marker(rest) {
+        out.push_str(&rest[..idx + len]);
+        let after = &rest[idx + len..];
         let end = url_token_end(after);
         let token = &after[..end];
         let redacted = redact_url_token(token);
@@ -968,6 +968,14 @@ fn redact_url_text_counted(text: &str) -> (String, u64, u64) {
     out.push_str(rest);
     let (out, params) = redact_secret_params(&out);
     (out, urls, params)
+}
+
+/// Offset and length of the next `://`, or `:\/\/` as JSON may escape it.
+fn find_scheme_marker(text: &str) -> Option<(usize, usize)> {
+    ["://", r":\/\/"]
+        .iter()
+        .filter_map(|marker| text.find(marker).map(|at| (at, marker.len())))
+        .min()
 }
 
 /// Byte length of the URL token at the start of `after` (the text following `://`). A bracketed
@@ -997,7 +1005,7 @@ fn url_token_end(after: &str) -> usize {
         return end;
     };
     // A second URL before the `?` is redacted on its own, so that it loses its userinfo too.
-    if mark > end && run[end..mark].contains("://") {
+    if mark > end && find_scheme_marker(&run[end..mark]).is_some() {
         return end;
     }
     let core = run
@@ -1034,8 +1042,17 @@ fn redact_url_token(token: &str) -> String {
     out
 }
 
-/// Replace the value of each `name=value` pair whose name is in [`SECRET_PARAM_NAMES`]. Returns
-/// the text and the number of values replaced.
+/// Whether a lowercased query parameter name carries a signature, token or credential.
+fn is_signed_query_name(name: &str) -> bool {
+    name == "sig"
+        || ["signature", "token", "credential"]
+            .iter()
+            .any(|part| name.contains(part))
+}
+
+/// Replace the value of each `name=value` pair whose name is in [`SECRET_PARAM_NAMES`], or is a
+/// query parameter that [`is_signed_query_name`] accepts. Returns the text and the number of values
+/// replaced.
 fn redact_secret_params(text: &str) -> (String, u64) {
     let mut replaced = 0u64;
     let lower = text.to_ascii_lowercase();
@@ -1062,17 +1079,33 @@ fn redact_secret_params(text: &str) -> (String, u64) {
                 bytes[name_start - 1],
                 b'?' | b'&' | b';' | b',' | b' ' | b'\t' | b'\n' | b'"' | b'\'' | b'(' | b'{'
             );
-        if !boundary_ok || !SECRET_PARAM_NAMES.contains(&name) {
+        // In a query, also on a bare path that no `scheme://` marks as a URL.
+        let signed = name_start > 0
+            && matches!(bytes[name_start - 1], b'?' | b'&')
+            && is_signed_query_name(name);
+        if !boundary_ok || !(signed || SECRET_PARAM_NAMES.contains(&name)) {
             continue;
         }
         let value_start = eq + 1;
-        let value_end = bytes[value_start..]
-            .iter()
-            .position(|&b| {
-                b.is_ascii_whitespace()
-                    || matches!(b, b'&' | b'"' | b'\'' | b';' | b',' | b')' | b'}')
-            })
-            .map_or(bytes.len(), |p| value_start + p);
+        let value_end = if signed {
+            // A comma or bracket inside the value does not end it; closing punctuation stays.
+            let run = &lower[value_start..];
+            let stop = run.find(|c: char| c == '&' || is_url_hard_terminator(c));
+            let value = run[..stop.unwrap_or(run.len())]
+                .trim_end_matches([')', ']', '}', ',', '\'', '.', ';', ':']);
+            if value == "[redacted" {
+                continue;
+            }
+            value_start + value.len()
+        } else {
+            bytes[value_start..]
+                .iter()
+                .position(|&b| {
+                    b.is_ascii_whitespace()
+                        || matches!(b, b'&' | b'"' | b'\'' | b';' | b',' | b')' | b'}')
+                })
+                .map_or(bytes.len(), |p| value_start + p)
+        };
         if value_end == value_start {
             continue;
         }
@@ -1193,6 +1226,26 @@ mod url_text_tests {
         ] {
             assert_eq!(redact_url_text(input), expected);
         }
+    }
+
+    #[test]
+    fn signed_query_values_are_redacted_on_a_bare_path() {
+        let out = redact_url_text(
+            "url: /o?X-Amz-Credential=AKID%2F1&X-Amz-Signature=ab,S1&x=1 (GET /p?sig=S2).",
+        );
+        assert_eq!(
+            out,
+            "url: /o?X-Amz-Credential=[redacted]&X-Amz-Signature=[redacted]&x=1 (GET /p?sig=[redacted])."
+        );
+        assert_eq!(redact_url_text(&out), out);
+    }
+
+    #[test]
+    fn a_url_with_escaped_slashes_is_redacted() {
+        assert_eq!(
+            redact_url_text(r"GET https:\/\/u:pw@h.example\/o?d=S1 failed"),
+            r"GET https:\/\/h.example\/o?[redacted] failed"
+        );
     }
 
     #[test]
