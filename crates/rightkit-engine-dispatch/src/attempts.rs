@@ -222,7 +222,7 @@ fn read_dead_attempts(
             sweep_action,
             sweep_detail,
         } = row;
-        let ours_and_live = owner_pid == owner_pid()
+        let ours_and_live = owner_pid == crate::attempts::owner_pid()
             && own_request != Some(request_id.as_str())
             && in_flight(scope, &request_id);
         if !ours_and_live && attempt_is_dead(owner_pid, &started_at, now_secs)? {

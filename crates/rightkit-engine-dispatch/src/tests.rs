@@ -160,6 +160,7 @@ fn delivery_between_check_and_write_spawns_nothing() {
         "scope": { "venture": "made-up-venture", "channel": "made-up-channel", "account": "made-up-account" },
         "request_id": "req-delivered-race",
         "engine": "made-up-engine",
+        "project_dir": std::env::temp_dir(),
         "now": "2026-12-24T10:00:00Z",
     });
 
