@@ -41,7 +41,8 @@ export interface RevisionedSettings<S> {
 
 /**
  * Save-on-change over a revisioned store. Saves run one after another. On a conflict the edits queued behind it
- * are dropped, the saved settings are read again and the user redoes the change.
+ * are dropped, the saved settings are read again and the user redoes the change. After any other failure the page
+ * shows the saved value of the refused keys again.
  */
 export function createRevisionedSettings<S extends object>(io: RevisionedSettingsIo<S>): RevisionedSettings<S> {
   // The last committed settings and their revision are one value, so a save is always based on values and a
@@ -49,6 +50,9 @@ export function createRevisionedSettings<S extends object>(io: RevisionedSetting
   let committed: RevisionedSnapshot<S> | null = null;
   let chain: Promise<void> = Promise.resolve();
   let generation = 0;
+  // Per key, the newest edit: a refused edit is taken off the screen unless a later one already replaced it.
+  const newest = new Map<keyof S, number>();
+  let edits = 0;
 
   const load = async (): Promise<S> => {
     const snapshot = await io.load();
@@ -62,6 +66,9 @@ export function createRevisionedSettings<S extends object>(io: RevisionedSetting
     io.show((current) => (current ? { ...current, ...patch } : current));
     io.saveError(null);
     const queuedAt = generation;
+    const edit = ++edits;
+    const keys = Object.keys(patch) as (keyof S)[];
+    for (const key of keys) newest.set(key, edit);
     chain = chain.then(async () => {
       const base = committed;
       if (!base || queuedAt !== generation) return;
@@ -76,6 +83,16 @@ export function createRevisionedSettings<S extends object>(io: RevisionedSetting
           await load().catch(() => undefined);
           io.saveError(io.conflictMessage);
         } else {
+          io.show((current) => {
+            if (!current) return current;
+            const shown = { ...current };
+            for (const key of keys) {
+              if (newest.get(key) !== edit) continue;
+              if (key in base.settings) shown[key] = base.settings[key];
+              else delete shown[key];
+            }
+            return shown;
+          });
           io.saveError(message);
         }
       }

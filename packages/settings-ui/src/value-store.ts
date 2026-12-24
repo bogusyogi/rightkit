@@ -40,27 +40,91 @@ export interface PatchedSettingsState<S> {
   error: string;
 }
 
+/**
+ * Each reply carries the whole document as the host held it when it answered, so a slow reply can be older than an edit
+ * that is already on screen. A reply therefore never replaces a key that was edited after its request was sent, and a
+ * refusal puts back only the refused key.
+ */
 export function createPatchedSettings<S extends object>(client: PatchedSettingsClient<S>) {
+  type Key = keyof S;
+  interface Edit {
+    /** Requests for this key that have no answer yet. */
+    pending: number;
+    /** The request whose value is on screen; 0 when the screen shows `held`. */
+    shown: number;
+    /** When the last answer for this key arrived. */
+    answered: number;
+    /** The value the host last confirmed, and the request that confirmed it. */
+    held: S[Key] | undefined;
+    heldFrom: number;
+  }
   const store = createValueStore<PatchedSettingsState<S>>({ values: null, error: "" });
+  const edits = new Map<Key, Edit>();
+  let clock = 0;
+  let newestReply = 0;
   let loading: Promise<void> | null = null;
+
+  /** What is on screen and may not be replaced by the reply to the request sent at `sent`. */
+  const newerThan = (sent: number): Partial<S> => {
+    const { values } = store.get();
+    if (sent < newestReply) return values ?? {};
+    newestReply = sent;
+    return Object.fromEntries(
+      Object.entries(values ?? {}).filter(([key]) => {
+        const edit = edits.get(key as Key);
+        return edit !== undefined && (edit.pending > 0 || edit.answered > sent);
+      }),
+    ) as Partial<S>;
+  };
+
   const load = (): Promise<void> => {
+    const sent = ++clock;
     loading ??= client.load().then(
-      (values) => store.set({ values, error: "" }),
+      (reply) => store.set({ values: { ...reply, ...newerThan(sent) }, error: "" }),
       (error: unknown) => store.set((s) => ({ ...s, error: errText(error) })),
     ).finally(() => {
       loading = null;
     });
     return loading;
   };
+
   const patch = async <K extends keyof S>(key: K, value: S[K]): Promise<void> => {
-    const before = store.get().values;
+    const sent = ++clock;
+    const edit: Edit = edits.get(key) ?? { pending: 0, shown: 0, answered: 0, held: undefined, heldFrom: 0 };
+    edits.set(key, edit);
+    if (edit.pending === 0) edit.held = store.get().values?.[key];
+    edit.pending += 1;
+    edit.shown = sent;
     store.set((s) => ({ values: { ...(s.values ?? {}), [key]: value } as S, error: "" }));
+    let reply: S;
     try {
-      const next = await client.apply({ [key]: value } as unknown as S);
-      store.set((s) => ({ values: { ...(s.values ?? {}), ...next } as S, error: "" }));
+      reply = await client.apply({ [key]: value } as unknown as S);
     } catch (error) {
-      store.set({ values: before, error: errText(error) });
+      edit.pending -= 1;
+      edit.answered = ++clock;
+      store.set((s) => {
+        if (edit.shown !== sent) return { ...s, error: errText(error) };
+        edit.shown = 0;
+        const values = { ...s.values } as S;
+        if (edit.held === undefined) delete values[key];
+        else values[key] = edit.held as S[K];
+        const nothingRead = newestReply === 0 && Object.keys(values).length === 0;
+        return { values: nothingRead ? null : values, error: errText(error) };
+      });
+      return;
     }
+    edit.pending -= 1;
+    edit.answered = ++clock;
+    if (sent > edit.heldFrom) {
+      edit.held = key in reply ? reply[key] : value;
+      edit.heldFrom = sent;
+    }
+    const newer = newerThan(sent);
+    store.set((s) => {
+      const values = { ...(s.values ?? {}), ...reply, ...newer } as S;
+      if (edit.shown === sent || edit.shown === 0) values[key] = edit.held as S[K];
+      return { ...s, values };
+    });
   };
   const reload = (): Promise<void> => {
     store.set((s) => ({ ...s, error: "" }));
