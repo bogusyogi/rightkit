@@ -67,7 +67,13 @@ pub trait DispatchHost {
     fn check_brief(&self, document: &Value) -> Result<Value, Fail>;
     /// The text gate's disposition for the hook text (`pass`, `block`, ...); `None` when the gate gives none.
     /// The gate records nothing.
-    fn gate_hook(&self, scope: &Scope, request_id: &str, hook: &str, now: &str) -> Result<Option<String>, Fail>;
+    fn gate_hook(
+        &self,
+        scope: &Scope,
+        request_id: &str,
+        hook: &str,
+        now: &str,
+    ) -> Result<Option<String>, Fail>;
     /// Accepts every envelope in one all-or-nothing write. Returns the stored delivery records, in envelope order.
     /// `is_done` is true for an engine status `done`, false for `partial`.
     fn accept_batch(
@@ -107,7 +113,11 @@ pub trait AttemptRead {
     /// The outcome of the newest attempt of a request.
     fn latest_outcome(&self, scope: &Scope, request_id: &str) -> Result<Option<String>, Fail>;
     /// The newest attempt of a request whose outcome is `delivered`.
-    fn last_delivered(&self, scope: &Scope, request_id: &str) -> Result<Option<DispatchAttempt>, Fail>;
+    fn last_delivered(
+        &self,
+        scope: &Scope,
+        request_id: &str,
+    ) -> Result<Option<DispatchAttempt>, Fail>;
 }
 
 /// A write transaction over the attempt rows. Every read in it sees the write lock's view.
@@ -137,7 +147,13 @@ pub trait AttemptTxn: AttemptRead {
     /// Writes the engine identity of a `running` attempt. Returns whether a row changed.
     fn record_engine(&mut self, attempt_id: i64, record: &EngineRecord) -> Result<bool, Fail>;
     /// Writes what the leftover sweep did, once: a row whose sweep action is already set is left alone.
-    fn record_sweep(&mut self, attempt_id: i64, action: &str, at: &str, detail: &str) -> Result<(), Fail>;
+    fn record_sweep(
+        &mut self,
+        attempt_id: i64,
+        action: &str,
+        at: &str,
+        detail: &str,
+    ) -> Result<(), Fail>;
     /// Commits the transaction and releases the write lock.
     fn commit(self: Box<Self>) -> Result<(), Fail>;
 }
