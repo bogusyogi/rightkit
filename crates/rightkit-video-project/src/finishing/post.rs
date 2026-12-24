@@ -43,6 +43,9 @@ pub struct FinishRequest<'a> {
     pub preset: Preset,
     /// As in [`Finishing::filters`].
     pub write: bool,
+    /// Choose a caption style from the picture when captions burn and none is set, before the
+    /// filters are built.
+    pub place_captions: bool,
 }
 
 /// Finishing filters for one timeline.
@@ -353,7 +356,7 @@ impl Finishing {
 
     /// The finished look of `request.timeline` at `request.preset`, from the project's settings in
     /// force: its captions, its filters and the room-tone choice, with the encoder left automatic.
-    /// `face_tracks` is the host's framing and runs after the filters are built.
+    /// `face_tracks` is the host's framing and runs first, so a refused one writes nothing.
     pub fn render_finish(
         &self,
         env: &Env,
@@ -366,9 +369,16 @@ impl Finishing {
             timeline: tl,
             preset,
             write,
+            place_captions,
         } = request;
+        let face_tracks = face_tracks()?;
         let settings = self.settings(env, &p.dir)?;
         let track = captions::burn_track(&p.dir, tl, preset, captions_burn(&settings))?;
+        let mut caption_style = caption_style_in_force(&settings);
+        let mut caption_placement = Value::Null;
+        if place_captions && !track.cues.is_empty() && caption_style.is_none() {
+            (caption_style, caption_placement) = captions::placement::choose(p, tools, preset)?;
+        }
         let color_dir = p.dir.join(RENDERS_DIR).join(".color");
         let out = BuildEnv {
             work_dir: &color_dir,
@@ -378,8 +388,9 @@ impl Finishing {
         Ok(RenderFinish {
             captions: track.cues,
             caption_words: track.words,
-            caption_style: caption_style_in_force(&settings),
-            face_tracks: face_tracks()?,
+            caption_style,
+            caption_placement,
+            face_tracks,
             video_pre: post.video_pre,
             video_post: post.video_post,
             audio_post: post.audio_post,

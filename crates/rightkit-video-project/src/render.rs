@@ -224,6 +224,8 @@ pub struct RenderFinish {
     pub captions: Vec<rightkit_captions::Cue>,
     pub caption_words: Vec<rightkit_captions::TimedWord>,
     pub caption_style: Option<String>,
+    /// The evidence of an automatic caption placement; null when none ran.
+    pub caption_placement: serde_json::Value,
     /// Approved face tracks for this timeline and preset.
     pub face_tracks: Option<FaceTracks>,
     pub video_pre: BTreeMap<SourceId, Vec<String>>,

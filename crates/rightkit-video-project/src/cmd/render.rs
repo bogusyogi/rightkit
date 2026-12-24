@@ -85,14 +85,7 @@ pub fn m_render<H: RenderHost>(
     // Integrity errors must precede the finishing and framing gates (locked invariant).
     verify_placed(&p, p.timeline())?;
     let mut finish = host.finish(&p, &tools, p.timeline(), preset, dry_run, progress)?;
-    // Automatic placement runs only when captions burn and no style was chosen.
-    let caption_placement = if !finish.captions.is_empty() && finish.caption_style.is_none() {
-        let (style, evidence) = captions::placement::choose(&p, &tools, preset)?;
-        finish.caption_style = style;
-        evidence
-    } else {
-        Value::Null
-    };
+    let caption_placement = std::mem::take(&mut finish.caption_placement);
     let room_tone = finish.room_tone;
     let mut opts = RenderOptions {
         preset,
