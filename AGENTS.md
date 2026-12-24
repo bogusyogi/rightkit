@@ -61,6 +61,7 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Treat another agent's objection as a claim to check: fix it if it holds, or cite the line that disproves it & finish. Required gates, owner rulings & Adrian's limits still bind.
 - Read files and repo state before asking; message peer chats only through Pulse chat (`/Applications/Pulse.app/Contents/Helpers/pulse chat peers|send|reply`), never native agent lists.
 - Create chats or file GitHub issues only when part of the requested work.
+- Give each commit a body stating the problem, change & checks (typo fixes excepted), & name any repository plan, ADR, architecture doc, contract or decision it follows.
 - ETA: agentic critical-path wall clock only; forbid human/engineer days, ranges, & serial lane sums.
 - Base ETAs on measured comparable runs without padding, or state "unmeasured" with the first critical-path step.
 
