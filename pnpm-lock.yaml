@@ -313,9 +313,6 @@ importers:
 
   packages/agent-ui-core:
     dependencies:
-      '@phosphor-icons/react':
-        specifier: 2.1.10
-        version: 2.1.10(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@rightkit/app-update':
         specifier: workspace:^
         version: link:../app-update
