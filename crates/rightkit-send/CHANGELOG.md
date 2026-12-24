@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.0
+- Additive, moved from an app, not compiled: `hub_client::{waiting_event, done_event, SendProgress::event, SendProgress::percent}`, a send's lines for a program.
 - Additive, written, not compiled: `mesh::confirm_wait_for_size`.
 - Fixed, not compiled: a paste to a device that had left the list, or could not take it, went to the default device. It now asks which device, and a paste held while the service starts keeps the device that was named. (audit mailright-012-4)
 - Additive, moved from a host, not compiled: `hub_client::{parse_send, sendable_target, UNCERTAIN, Hub::send_for_agent}`.

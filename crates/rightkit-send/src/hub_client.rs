@@ -58,6 +58,37 @@ pub enum SendProgress<'a> {
     },
 }
 
+impl SendProgress<'_> {
+    /// The `progress` line of a send told to a program.
+    pub fn event(&self) -> Value {
+        let Self::Moving {
+            done,
+            total,
+            files_done,
+            files,
+            file,
+        } = self;
+        json!({"event": "progress", "bytes": done, "total": total,
+               "filesDone": files_done, "files": files, "file": file})
+    }
+
+    /// Whole percent of the bytes sent; 100 when there are none to send.
+    pub fn percent(&self) -> u64 {
+        let Self::Moving { done, total, .. } = self;
+        done.saturating_mul(100).checked_div(*total).unwrap_or(100)
+    }
+}
+
+/// The `waiting` line told to a program before the other device has accepted.
+pub fn waiting_event(to: &str, files: usize, bytes: u64) -> Value {
+    json!({"event": "waiting", "to": to, "files": files, "bytes": bytes})
+}
+
+/// The `done` line told to a program.
+pub fn done_event(to: &str, files: usize, bytes: u64) -> Value {
+    json!({"event": "done", "to": to, "files": files, "bytes": bytes})
+}
+
 fn now_ms() -> Option<u64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -572,4 +603,27 @@ pub fn send_command(to: &str, paths: &[String], request_id: &str, extra: Value) 
         base.extend(more);
     }
     command
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+
+    #[test]
+    fn each_step_of_a_send_is_one_event_with_a_whole_percent() {
+        let (files_done, files, file) = (json!(1), json!(2), json!("a.txt"));
+        let step = |done, total| SendProgress::Moving {
+            done,
+            total,
+            files_done: &files_done,
+            files: &files,
+            file: &file,
+        };
+        assert_eq!(step(1, 3).percent(), 33);
+        assert_eq!(step(0, 0).percent(), 100);
+        assert_eq!(step(1, 3).event()["event"], "progress");
+        assert_eq!(step(1, 3).event()["filesDone"], 1);
+        assert_eq!(waiting_event("box", 2, 3)["event"], "waiting");
+        assert_eq!(done_event("box", 2, 3)["bytes"], 3);
+    }
 }
