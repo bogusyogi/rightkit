@@ -14085,12 +14085,14 @@ dependencies = [
  "rightkit-fs",
  "rightkit-llm",
  "rightkit-ocr",
+ "rightkit-review",
  "rightkit-search",
  "rightkit-timeline",
  "rightkit-transcript",
  "rightkit-video-project",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
