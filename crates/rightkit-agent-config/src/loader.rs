@@ -324,7 +324,7 @@ fn merge_override_layer(merged: HostConfig, text: &str) -> HostConfig {
 /// The scalar settings a later layer may restate at their default value (`temperature = 0.0`,
 /// `theme = ""`). They are plain values with a default, so a merge cannot tell "set to the
 /// default" from "not set"; the raw file can.
-const RESTATABLE: [(&str, &str); 10] = [
+const RESTATABLE: [(&str, &str); 22] = [
     ("model", "default-model"),
     ("model", "max-tokens"),
     ("model", "temperature"),
@@ -335,7 +335,26 @@ const RESTATABLE: [(&str, &str); 10] = [
     ("orchestration", "boss-model"),
     ("orchestration", "role-model-mode"),
     ("compaction", "builtin-summarizer-routes"),
+    ("orchestration.budget", "per-task-max-usd"),
+    ("orchestration.budget", "per-goal-max-usd"),
+    ("orchestration.budget", "per-session-max-usd"),
+    ("orchestration.budget", "per-agent-call-max-usd"),
+    ("orchestration.budget", "global-monthly-max-usd"),
+    ("orchestration.budget", "warning-at"),
+    ("orchestration.budget", "max-jury-calls-per-run"),
+    ("orchestration.budget", "max-escalation-depth"),
+    ("orchestration.budget", "max-retries-per-role"),
+    ("orchestration.budget", "max-wall-clock-minutes"),
+    ("orchestration.budget", "max-iterations"),
+    ("orchestration.budget", "max-workers"),
 ];
+
+/// The table a dotted name such as `orchestration.budget` names in a parsed file.
+fn table_at<'a>(raw: &'a toml::Table, dotted: &str) -> Option<&'a toml::Table> {
+    dotted
+        .split('.')
+        .try_fold(raw, |table, part| table.get(part)?.as_table())
+}
 
 fn explicit_restatable_keys(content: &str) -> Vec<(&'static str, &'static str)> {
     let Ok(raw) = content.parse::<toml::Table>() else {
@@ -344,16 +363,39 @@ fn explicit_restatable_keys(content: &str) -> Vec<(&'static str, &'static str)> 
     RESTATABLE
         .iter()
         .copied()
-        .filter(|(table, key)| {
-            raw.get(*table)
-                .and_then(toml::Value::as_table)
-                .is_some_and(|t| t.contains_key(*key))
-        })
+        .filter(|(table, key)| table_at(&raw, table).is_some_and(|t| t.contains_key(*key)))
         .collect()
 }
 
 /// Copy the settings `layer` named explicitly onto `merged` (see [`RESTATABLE`]).
 fn restate(merged: &mut HostConfig, layer: &HostConfig, keys: &[(&str, &str)]) {
+    // A budget table that holds nothing but default values is what a full save writes for a budget
+    // nobody set, so it restates nothing.
+    let budget_set = layer.orchestration.budget != crate::types::BudgetConfig::default();
+    let (to, from) = (
+        &mut merged.orchestration.budget,
+        &layer.orchestration.budget,
+    );
+    for (table, key) in keys {
+        if *table != "orchestration.budget" || !budget_set {
+            continue;
+        }
+        match *key {
+            "per-task-max-usd" => to.per_task_max_usd = from.per_task_max_usd,
+            "per-goal-max-usd" => to.per_goal_max_usd = from.per_goal_max_usd,
+            "per-session-max-usd" => to.per_session_max_usd = from.per_session_max_usd,
+            "per-agent-call-max-usd" => to.per_agent_call_max_usd = from.per_agent_call_max_usd,
+            "global-monthly-max-usd" => to.global_monthly_max_usd = from.global_monthly_max_usd,
+            "warning-at" => to.warning_at = from.warning_at,
+            "max-jury-calls-per-run" => to.max_jury_calls_per_run = from.max_jury_calls_per_run,
+            "max-escalation-depth" => to.max_escalation_depth = from.max_escalation_depth,
+            "max-retries-per-role" => to.max_retries_per_role = from.max_retries_per_role,
+            "max-wall-clock-minutes" => to.max_wall_clock_minutes = from.max_wall_clock_minutes,
+            "max-iterations" => to.max_iterations = from.max_iterations,
+            "max-workers" => to.max_workers = from.max_workers,
+            _ => {}
+        }
+    }
     for (table, key) in keys {
         match (*table, *key) {
             ("model", "default-model") => {
@@ -1024,5 +1066,43 @@ fn parse_bool(value: &str) -> Option<bool> {
         "1" | "true" | "yes" | "on" => Some(true),
         "0" | "false" | "no" | "off" => Some(false),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod layer_tests {
+    use super::*;
+
+    /// The user file, then one workspace file, folded as the hardened loader folds them.
+    fn stack(user: &str, workspace: &str) -> HostConfig {
+        let loader = ConfigLoader::new();
+        let mut merged = HostConfig::default();
+        for text in [user, workspace] {
+            let layer = loader.load_str(text).expect("layer");
+            merged = merge(merged, layer.clone());
+            restate(&mut merged, &layer, &explicit_restatable_keys(text));
+        }
+        merged
+    }
+
+    const USER_BUDGET: &str =
+        "[orchestration.budget]\nper-task-max-usd = 7.0\nper-session-max-usd = 9.0\n";
+
+    #[test]
+    fn one_budget_key_in_a_later_layer_keeps_the_other_limits() {
+        let merged = stack(USER_BUDGET, "[orchestration.budget]\nmax-workers = 9\n");
+        assert_eq!(merged.orchestration.budget.max_workers, 9);
+        assert_eq!(merged.orchestration.budget.per_task_max_usd, 7.0);
+        assert_eq!(merged.orchestration.budget.per_session_max_usd, 9.0);
+    }
+
+    #[test]
+    fn a_limit_written_at_its_default_beside_another_key_still_applies() {
+        let default = crate::types::BudgetConfig::default().per_task_max_usd;
+        let workspace =
+            format!("[orchestration.budget]\nper-task-max-usd = {default:?}\nmax-workers = 9\n");
+        let merged = stack(USER_BUDGET, &workspace);
+        assert_eq!(merged.orchestration.budget.per_task_max_usd, default);
+        assert_eq!(merged.orchestration.budget.per_session_max_usd, 9.0);
     }
 }
