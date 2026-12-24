@@ -1438,7 +1438,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-web/README.md": "e7ccef104d806482bf6b7c7e066db05e161b8401fa04a4fdc395cc5bd089385a",
         "ci/consumers/npm/agent-ui-web/consumer.mjs": "ce251100aeff8a653666b71783cc9cf6d8c698a5e4a8f01d1b54e10dc5641847",
-        "ci/consumers/npm/agent-ui-web/entries.mjs": "ce690f0e980024de38d399c0e8717f39709cc6a461df06ba4e891d8ee2b0e3f3",
+        "ci/consumers/npm/agent-ui-web/entries.mjs": "2c2e5a40a3aab8af277a9567bd67478ebb8f9d0b730b860fcad010529a27258d",
         "ci/consumers/npm/agent-ui-web/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-web/package.json": "71b56ead0cf5a039306132c03e3af3337ba7d35b1516a7a7a34ccec8738660bd",
         "ci/consumers/npm/agent-ui-web/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",

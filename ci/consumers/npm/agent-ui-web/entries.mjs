@@ -4,7 +4,7 @@ export const entries = {
   "./appName": {"values":["hostAppName","setHostAppName"]},
   "./offlineShell.js": {"file":[".","/","d","i","s","t","/","o","f","f","l","i","n","e","S","h","e","l","l",".","j","s"]},
   "./package.json": {"file":[".","/","p","a","c","k","a","g","e",".","j","s","o","n"]},
-  "./markdownSecurity": {"values":["escapeHtml","safeLinkHref"]},
+  "./markdownSecurity": {"values":["safeLinkHref"]},
   "./contexts/SessionContext": {"values":["SessionProvider","UnconfirmedMessageError","useSession"],"types":["Attachment","CreateSessionRequest","Msg","Role","SessionContextValue","SessionEffort"]},
   "./contexts/DaemonContext": {"values":["DAEMON_CALL_TIMEOUT_MS","DaemonProvider","daemonFetch","daemonHeaders","eventStreamUrl","useDaemon"],"types":["DaemonConfig","DaemonContextValue","DaemonDefaults"]},
   "./components/diffUtils": {"values":["looksLikeDiff"]},

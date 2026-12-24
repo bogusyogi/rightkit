@@ -35,9 +35,3 @@ export function safeLinkHref(href?: string): string | undefined {
   }
   return undefined;
 }
-
-/** Text made safe to put into HTML, in content or in a quoted attribute. */
-export function escapeHtml(text: string): string {
-  const map: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' };
-  return text.replace(/[&<>"']/g, (c) => map[c]);
-}
