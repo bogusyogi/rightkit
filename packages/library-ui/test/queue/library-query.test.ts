@@ -51,6 +51,7 @@ async function openList() {
   await wait(400);
   return {
     list: () => list,
+    arrive: () => void all.unshift({ id: "new" }),
     refresh: async () => {
       await act(async () => changed());
       await wait();
@@ -81,4 +82,13 @@ test("a refresh keeps the rows that were loaded", async () => {
   await refresh();
   assert.equal(list().rows.length, 100);
   assert.equal(list().hasMore, true);
+});
+
+test("a row that moved to the next page is listed once", async () => {
+  const { list, arrive } = await openList();
+  arrive();
+  await act(async () => void list().loadMore());
+  await wait();
+  const ids = list().rows.map((row) => row.id);
+  assert.equal(new Set(ids).size, ids.length);
 });

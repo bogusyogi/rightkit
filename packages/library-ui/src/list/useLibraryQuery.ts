@@ -6,6 +6,12 @@ export const LIBRARY_PAGE_SIZE = 50;
 /** A query without its page window. */
 export type LibraryFilter = Omit<LibraryQuery, "offset" | "limit">;
 
+/** `rows` followed by those of `more` it does not hold: rows that arrived meanwhile shift the pages. */
+function mergeRows(rows: LibraryRow[], more: LibraryRow[]): LibraryRow[] {
+  const seen = new Set(rows.map((row) => row.id));
+  return [...rows, ...more.filter((row) => !seen.has(row.id))];
+}
+
 /** Every page matching `filter`, in order. */
 export async function collectAllRows(source: LibrarySource, filter: LibraryFilter): Promise<LibraryRow[]> {
   const collected: LibraryRow[] = [];
@@ -68,11 +74,13 @@ export function useLibraryQuery({
       let page = await fetchPage(0);
       if (generation !== queryGeneration.current) return;
 
-      const all = [...page.rows];
+      let all = [...page.rows];
+      let read = all.length;
       while ((exhaustive || all.length < wanted) && page.hasMore && page.rows.length > 0) {
-        page = await fetchPage(all.length);
+        page = await fetchPage(read);
         if (generation !== queryGeneration.current) return;
-        all.push(...page.rows);
+        read += page.rows.length;
+        all = mergeRows(all, page.rows);
       }
 
       shown.current = { fetchPage, count: all.length };
@@ -95,7 +103,7 @@ export function useLibraryQuery({
       const page = await fetchPage(rows.length);
       if (generation !== queryGeneration.current) return;
       shown.current = { fetchPage, count: rows.length + page.rows.length };
-      setRows((current) => [...current, ...page.rows]);
+      setRows((current) => mergeRows(current, page.rows));
       setTotal(page.total);
       setHasMore(page.hasMore);
     } catch (e) {
