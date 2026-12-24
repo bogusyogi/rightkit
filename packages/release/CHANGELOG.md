@@ -1,5 +1,7 @@
 # Changelog
 ## 0.6.120-rc.39
+- Moved from an app (bogusyogi/rightkit#2960): `templates/nsis-app-hooks.nsh` also serves a plain per-user NSIS installer (no Tauri template): stop only this install's processes, one installer at a time, downgrade refusal, stage, verify, swap and roll back, a settings switch before a CLI step, one user PATH entry removal, install-folder ACL, shortcut ownership and AppUserModelID, and an uninstall that keeps user data. Not run.
+- Moved from an app (bogusyogi/rightkit#2960): a `remote` sidecar takes `keptByMember`: a `dest` already holding the pinned member is kept without a download, and a changed archive whose member still matches warns instead of failing. Not run.
 - Additive, moved from an app (bogusyogi/prana#774): the `relay` set writes `admission-setup.sh <binary> <sha256>` (admission user and group, grant folder, bearer token, endpoint list, engine drop-in, admission unit, probes). The set's `name` may no longer be `root`. Not run.
 - Additive, moved from an app (bogusyogi/prana#774): the `relay` set of `server-scripts.mjs` also writes the nginx limits, `relay.toml.example` and the relay, admission, mailbox, revoke and cutoff units, and takes seven more values. Not run.
 
