@@ -20,7 +20,8 @@ fn main() {
         parse_finishing(&serde_json::json!({})).is_err(),
     );
     let record = std::env::temp_dir().join(format!("rightkit-preview-pk-{}", std::process::id()));
-    let grants = MediaGrants::new(record, &[]);
+    let home = std::env::temp_dir().join("rightkit-preview-pk-projects");
+    let grants = MediaGrants::new(record, &[], home, Box::new(|_| false));
     check(
         "a relative path is never admitted",
         grants.is_ok_and(|grants| !grants.admits(Path::new("relative"), true)),

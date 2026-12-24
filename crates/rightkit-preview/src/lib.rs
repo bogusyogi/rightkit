@@ -18,11 +18,13 @@ mod finishing;
 mod grants;
 mod playback;
 mod prefetch;
+mod preview;
 mod session;
 
 pub use audio::set_gain;
 pub use error::PreviewError;
 pub use finishing::{parse_finishing, Finishing, SourceFinishing};
-pub use grants::MediaGrants;
+pub use grants::{Ask, MediaGrants};
 pub use playback::Playback;
+pub use preview::{ColourChains, OpenRequest, Preview, PreviewConfig};
 pub use session::{open_file, open_project, open_project_with, Session};
