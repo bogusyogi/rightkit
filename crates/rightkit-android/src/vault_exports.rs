@@ -365,6 +365,16 @@ mod tests {
         crate::export_vault_jni!(layout);
     }
 
+    #[test]
+    fn the_vault_expansion_reexports_the_shared_android_initializer() {
+        let exported =
+            expansion::Java_com_orthiclabs_rightkit_android_RightKitNative_nativeInit as *const ();
+        let original =
+            crate::jni_entry::Java_com_orthiclabs_rightkit_android_RightKitNative_nativeInit
+                as *const ();
+        assert_eq!(exported, original);
+    }
+
     const EXPORTS: &str = include_str!("vault_exports.rs");
     const KOTLIN: &str = include_str!(
         "../android/src/main/kotlin/com/orthiclabs/rightkit/android/vault/NativeVault.kt"
