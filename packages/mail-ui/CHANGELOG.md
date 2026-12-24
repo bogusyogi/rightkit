@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.0
+- Leaving the search field without changing the search keeps the open conversation. Not compiled.
 - A Drive link put into a new message is a link; it used to appear and send as its HTML source. Not compiled.
 - Forward takes the message's files along, inline pictures included; files over the limit of one message are named, and if a file cannot be read the forward is not opened and the error is shown. Forwards used to leave with the text alone. Not compiled.
 - The `@rightkit/workspace-ui` peer is `>=0.5.0`.
