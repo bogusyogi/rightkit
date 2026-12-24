@@ -95,9 +95,12 @@ export interface LibraryGroup {
 export interface LibraryRetention {
   options: { value: string; label: string }[];
   get(): Promise<string>;
-  /** Stores the policy and returns how many rows it removed. */
-  set(value: string): Promise<number>;
+  /** Stores the policy and removes the rows it excludes. When that is more than `mayDelete`, the number the user
+   *  agreed to (0 before they were asked), nothing is stored or removed and the answer says how many it would be. */
+  set(value: string, mayDelete: number): Promise<LibraryRetentionChange>;
 }
+
+export type LibraryRetentionChange = { state: "saved"; deleted: number } | { state: "needsConfirm"; wouldDelete: number };
 
 /** A store the source had to set aside (kept, not deleted). Dismissing hides it until a newer one. */
 export interface LibraryRecoveryStatus {

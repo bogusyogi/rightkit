@@ -224,3 +224,20 @@ pub fn run(args: Vec<String>, machine: bool, app: &Cli<'_>) -> Result<(), Budget
         ))),
     }
 }
+
+/// An engine refusal's code as a budget error code; `approve_refused` for any other.
+pub fn engine_code(code: &str) -> &'static str {
+    match code {
+        "budgets_off" => "budgets_off",
+        "unknown_budget" => "unknown_budget",
+        "budget_changed" => "budget_changed",
+        "seal_unavailable" => "seal_unavailable",
+        "storage" => "storage",
+        "store_unsupported" => "store_unsupported",
+        "approval_pending" => "approval_pending",
+        "approval_invalid" => "approval_invalid",
+        "approval_busy" => "approval_busy",
+        "approval_unavailable" => "approval_unavailable",
+        _ => "approve_refused",
+    }
+}

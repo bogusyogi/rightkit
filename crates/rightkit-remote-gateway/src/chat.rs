@@ -12,7 +12,7 @@ use serde_json::Value;
 pub const CHAT_KINDS: &[&str] = &["claude", "codex", "muse"];
 
 /// The chat named as `<id>` or `<kind>:<id>` for a kind in `CHAT_KINDS`, split.
-fn parse(chat: &str) -> Result<(Option<&str>, &str)> {
+pub(crate) fn parse(chat: &str) -> Result<(Option<&str>, &str)> {
     match chat.split_once(':') {
         Some((kind, id)) if CHAT_KINDS.contains(&kind) => Ok((Some(kind), id)),
         // `<device>:<session>` names a chat on a linked computer. Remote tools reach this
@@ -39,6 +39,53 @@ pub fn selected(settings: &Settings, kind: Option<&str>, id: &str) -> bool {
                 _ => true,
             }
     })
+}
+
+/// The newest turns that fit in a byte budget, each passed through `redact`.
+pub(crate) struct Newest {
+    /// Newest first.
+    pub kept: Vec<Value>,
+    pub used: usize,
+    pub redactions: usize,
+    pub truncated: bool,
+}
+
+/// Takes `turns` newest first, so `byte_cap` drops the oldest.
+pub(crate) fn newest_within(
+    turns: &[&rightkit_chat_bridge::chat::read::Turn],
+    byte_cap: usize,
+    entry: impl Fn(&rightkit_chat_bridge::chat::read::Turn, String, bool) -> Value,
+) -> Newest {
+    let mut redactions = 0usize;
+    let mut truncated = false;
+    let mut used = 0usize;
+    let mut kept: Vec<Value> = Vec::new();
+    for turn in turns.iter().rev() {
+        let (mut text, count) = super::redact::redact(&turn.text);
+        redactions += count;
+        let mut cut = turn.truncated;
+        if used + text.len() > byte_cap {
+            truncated = true;
+            if !kept.is_empty() {
+                break;
+            }
+            // Even the newest turn is over the cap: keep its start.
+            let mut end = byte_cap.min(text.len());
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.truncate(end);
+            cut = true;
+        }
+        used += text.len();
+        kept.push(entry(turn, text, cut));
+    }
+    Newest {
+        kept,
+        used,
+        redactions,
+        truncated,
+    }
 }
 
 pub fn read(settings: &Settings, chat: &str, limit: Option<u64>) -> Result<Value> {
@@ -104,37 +151,24 @@ pub fn read(settings: &Settings, chat: &str, limit: Option<u64>) -> Result<Value
         ReadError::Failed(why) => Refusal::new("read_failed", why),
     })?;
 
-    let byte_cap = settings.chat_read_max_bytes as usize;
-    let mut redactions = 0usize;
-    let mut truncated = false;
-    let mut used = 0usize;
-    // Newest first, so the byte cap drops the oldest turns.
-    let mut kept: Vec<Value> = Vec::new();
-    for turn in read.turns.iter().rev() {
-        let (mut text, count) = super::redact::redact(&turn.text);
-        redactions += count;
-        let mut cut = turn.truncated;
-        if used + text.len() > byte_cap {
-            truncated = true;
-            if !kept.is_empty() {
-                break;
-            }
-            // Even the newest turn is over the cap: keep its start.
-            let mut end = byte_cap.min(text.len());
-            while !text.is_char_boundary(end) {
-                end -= 1;
-            }
-            text.truncate(end);
-            cut = true;
-        }
-        used += text.len();
-        kept.push(json!({
-            "role": turn.role.as_str(),
-            "ts": turn.ts,
-            "text": text,
-            "truncated": cut,
-        }));
-    }
+    let turns: Vec<&rightkit_chat_bridge::chat::read::Turn> = read.turns.iter().collect();
+    let Newest {
+        mut kept,
+        used,
+        redactions,
+        truncated,
+    } = newest_within(
+        &turns,
+        settings.chat_read_max_bytes as usize,
+        |turn, text, cut| {
+            json!({
+                "role": turn.role.as_str(),
+                "ts": turn.ts,
+                "text": text,
+                "truncated": cut,
+            })
+        },
+    );
     kept.reverse();
     let returned = kept.len();
     Ok(json!({

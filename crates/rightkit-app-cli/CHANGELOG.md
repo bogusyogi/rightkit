@@ -2,6 +2,11 @@
 
 ## 0.1.0 (unpublished)
 
+- Moved from an app, written, not compiled:
+  - `args`: `sole`, `none_left`, `whole_number`, `take_paging`, `parse_options`, `named_options`, `split_literal`, `take_machine_flag` and `CliFailure`. `take_long_value` now refuses with `BadArgument`, which names the option.
+  - `engine`: `print_answer`, `print_said`, `print_receipt`, `refused`, `failed`, `dry_run`, `act`, `Failure::engine_body` and `StepFailure::report`; `out::error_body`; `devices::active_device`.
+  - `request::{OwnerCommand, owner_command, report_step, approval}`, `owner_run` (run and sign command lines, the codesign list) and `peer_job` (remote job client).
+  - `contract`, `stamp::version_value`, `health::add_health` and `text::elapsed_since`.
 - `paths::canonical_nearest_existing` is public, for a command line that compares the paths it was given.
 - `request::wait_until` and `request::follow_job`; `health::resident_service` and `health::health_summary`. Not compiled.
 - `report` (values that may be missing, from a JSON report), `health` (fresh state files), `out` (stdout that ends quietly on a closed pipe) and `stamp` (the build stamp), taken over from the app. Not compiled here.

@@ -26,3 +26,11 @@ pub fn write(program: &str, args: std::fmt::Arguments<'_>, newline: bool) {
         std::process::exit(1);
     }
 }
+
+/// `{"error": …}`, with `code` when there is one.
+pub fn error_body(message: &str, code: Option<&str>) -> serde_json::Value {
+    match code {
+        Some(code) => serde_json::json!({"error": message, "code": code}),
+        None => serde_json::json!({"error": message}),
+    }
+}

@@ -79,9 +79,6 @@ pub struct EngineRuntime {
     pub(crate) stop_started_at: Option<Instant>,
     /// Set once this host starts handing the speech service over: no new recording starts.
     pub(crate) yielding: bool,
-    /// Set when the takeover itself stopped the recording: its finalize runs no command and sends
-    /// no keystroke. Consumed in `finalize_phase1_capture`, like `pending_local_only`.
-    pub(crate) pending_takeover: bool,
     /// Session whose terminal frame the event pump has committed but not yet written.
     pub(crate) unsent_final: Option<String>,
 }
