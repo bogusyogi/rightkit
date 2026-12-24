@@ -105,11 +105,17 @@ extension ToolInteractions.ApprovalState {
         return Array(repeating: "", count: max(request.questions.count, 1))
     }
 
-    /// The typed answers to carry into `updated`: kept while the same request is still pending, blank otherwise.
+    /// The typed answers to carry into `updated`: kept while the same request still asks the same questions and can
+    /// still take them (waiting, being sent, or failed and open to a retry), blank otherwise.
     public func answerDrafts(_ typed: [String], carriedInto updated: Self) -> [String] {
         let blank = updated.blankAnswers
-        guard updated.status == .pending, current?.id == updated.current?.id else { return blank }
-        return blank.indices.map { typed.indices.contains($0) ? typed[$0] : blank[$0] }
+        guard let request = currentQuestion, request == updated.currentQuestion else { return blank }
+        switch updated.status {
+        case .pending, .submitting, .failed:
+            return blank.indices.map { typed.indices.contains($0) ? typed[$0] : blank[$0] }
+        case .submitted, .resolved, .stale:
+            return blank
+        }
     }
 }
 

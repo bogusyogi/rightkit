@@ -20,11 +20,13 @@ final class TypedAnswerRuleTests: XCTestCase {
         XCTAssertFalse(request.keepsAnswerDraft)
     }
 
-    func testTypedAnswersSurviveAChangeToTheSamePendingRequestOnly() {
-        func state(_ id: String, _ status: ToolInteractions.InteractionStatus = .pending) -> ToolInteractions.ApprovalState {
+    func testTypedAnswersSurviveAChangeToTheSameQuestionsOnly() {
+        func state(
+            _ id: String, _ status: ToolInteractions.InteractionStatus = .pending, first: String = "A"
+        ) -> ToolInteractions.ApprovalState {
             var state = ToolInteractions.ApprovalState()
             state.current = .question(ToolInteractions.QuestionRequest(id: id, questions: [
-                ToolInteractions.QuestionItem(id: "a", header: nil, question: "A"),
+                ToolInteractions.QuestionItem(id: "a", header: nil, question: first),
                 ToolInteractions.QuestionItem(id: "b", header: nil, question: "B"),
             ]))
             state.status = status
@@ -35,7 +37,12 @@ final class TypedAnswerRuleTests: XCTestCase {
         XCTAssertEqual(state("q1").answerDrafts(["yes", "no"], carriedInto: noticed), ["yes", "no"])
         XCTAssertEqual(state("q1").answerDrafts(["yes"], carriedInto: noticed), ["yes", ""])
         XCTAssertEqual(state("q1").answerDrafts(["yes", "no"], carriedInto: state("q2")), ["", ""])
-        XCTAssertEqual(state("q1").answerDrafts(["yes", "no"], carriedInto: state("q1", .submitting)), ["", ""])
+        XCTAssertEqual(state("q1").answerDrafts(["yes", "no"], carriedInto: state("q1", first: "C")), ["", ""])
+        XCTAssertEqual(state("q1").answerDrafts(["yes", "no"], carriedInto: state("q1", .submitting)), ["yes", "no"])
+        XCTAssertEqual(state("q1", .submitting).answerDrafts(["yes", "no"], carriedInto: state("q1", .failed("x"))), ["yes", "no"])
+        for done: ToolInteractions.InteractionStatus in [.submitted, .resolved(approved: true), .stale] {
+            XCTAssertEqual(state("q1").answerDrafts(["yes", "no"], carriedInto: state("q1", done)), ["", ""])
+        }
         XCTAssertEqual(state("q1").answerDrafts(["yes"], carriedInto: ToolInteractions.ApprovalState()), [])
     }
 }
