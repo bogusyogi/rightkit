@@ -64,9 +64,11 @@ ${StrLoc}
 !define RK_SEMVER
 ; An app that moves or replaces files inside its install folder defines RK_WRITABLE_INSTALL_FOLDER: a moved file would
 ; keep the closed folder's read-only permission. RK_VERIFIED_INSTALL, which such an app already defines, asks the same.
+; >>> rk-writable (nsis-update-over-current.test.mjs builds an installer from this block)
 !ifdef RK_VERIFIED_INSTALL
   !define /ifndef RK_WRITABLE_INSTALL_FOLDER
 !endif
+; <<< rk-writable
 
 !define WEBVIEW2APPGUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
@@ -719,6 +721,7 @@ Section WebView2
   ${EndIf}
 SectionEnd
 
+; >>> rk-failure-functions (nsis-update-over-current.test.mjs builds an installer from this block)
 !insertmacro RK_DEFINE_RESTART_STOPPED "${MAINBINARYNAME}.exe"
 
 ; NSIS raises some failures itself (a damaged payload, a full disk), and a user can cancel.
@@ -755,6 +758,7 @@ Function RkRefuse
   SetErrorLevel 2
   Abort
 FunctionEnd
+; <<< rk-failure-functions
 
 Section Install
   ; >>> rk-install-files (nsis-update-over-current.test.mjs builds an installer from this block)
@@ -918,11 +922,13 @@ rk_installed:
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
+; >>> rk-close-folder (nsis-update-over-current.test.mjs builds an installer from this block)
   !if "${INSTALLMODE}" == "currentUser"
     !ifndef RK_WRITABLE_INSTALL_FOLDER
       !insertmacro RK_HARDEN_INSTALL_ACL
     !endif
   !endif
+; <<< rk-close-folder
   !insertmacro RkLog "register ok"
   !insertmacro RkLog "install ${VERSION} complete"
 
@@ -934,6 +940,7 @@ rk_installed:
   !endif
 SectionEnd
 
+; >>> rk-restart (nsis-update-over-current.test.mjs builds an installer from this block)
 Function .onInstSuccess
   ; Silent and passive runs have no finish page: start the app when asked (/R), after an in-app update, or when this
   ; install stopped it. A GUI installer has a toggle for that.
@@ -956,6 +963,7 @@ Function .onInstSuccess
     ${EndIf}
   ${EndIf}
 FunctionEnd
+; <<< rk-restart
 
 Function un.onInit
   !insertmacro SetContext

@@ -153,11 +153,15 @@ test("a program still running from the folder refuses the uninstall of an app th
   const app = installed(t, { switches: ["RK_KEEP_APP_DATA", "RK_NEVER_STOP_APP"] });
   const engine = path.join(app.target, "engine", "engine.exe");
   fs.copyFileSync(path.join(process.env.SystemRoot, "System32", "PING.EXE"), engine);
-  const holder = spawn(engine, ["-n", "90", "127.0.0.1"], { stdio: ["ignore", "pipe", "inherit"] });
+  const holder = spawn(engine, ["-n", "90", "127.0.0.1"], { stdio: "ignore" });
+  // Listened for from the start: an exit that already happened is not announced again.
+  const gone = new Promise((resolve) => holder.once("exit", resolve));
   try {
-    await new Promise((resolve, reject) => { holder.stdout.once("data", resolve); holder.once("error", reject); holder.once("exit", () => reject(new Error("the running program ended"))); });
+    // Running once spawned. It prints nothing: a copied system program has no message file beside it.
+    await new Promise((resolve, reject) => { holder.once("spawn", resolve); holder.once("error", reject); });
+    assert.equal(holder.exitCode, null, "the program runs");
     assert.equal(app.uninstall(), 2);
-  } finally { const gone = new Promise((resolve) => holder.once("exit", resolve)); holder.kill(); await gone; }
+  } finally { holder.kill(); await gone; }
   assert.ok(fs.existsSync(path.join(app.target, "demo.exe")));
   assert.ok(fs.existsSync(path.join(app.target, "uninstall.exe")));
   assert.equal(app.registered(), true);
