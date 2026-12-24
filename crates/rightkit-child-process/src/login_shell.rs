@@ -66,13 +66,9 @@ pub fn env_values(names: &[String], timeout: Duration) -> Vec<(String, String)> 
         if wanted.is_empty() {
             return Vec::new();
         }
-        let mut script = format!("printf '%s' '{ENV_BEGIN}'");
-        for name in &wanted {
-            // Each value is followed by a NUL, so an empty value keeps its place in the list.
-            script.push_str(&format!("; printf '%s\\0' \"${{{name}-}}\""));
-        }
-        script.push_str(&format!("; printf '%s' '{ENV_END}'"));
-        let Ok(output) = run(shell(), ["-lic", script.as_str()], &capped(timeout)) else {
+        let shell = shell();
+        let script = env_script(&shell, &wanted);
+        let Ok(output) = run(shell, ["-lic", script.as_str()], &capped(timeout)) else {
             return Vec::new();
         };
         if output.timed_out || output.stdout.truncated {
@@ -96,6 +92,24 @@ pub fn env_values(names: &[String], timeout: Duration) -> Vec<(String, String)> 
         let _ = (names, timeout);
         Vec::new()
     }
+}
+
+#[cfg(unix)]
+fn env_script(shell: &std::path::Path, names: &[&str]) -> String {
+    // fish rejects `${`, and one rejected word loses the whole script.
+    let fish = shell.file_name().is_some_and(|file| file == "fish");
+    let mut script = format!("printf '%s' '{ENV_BEGIN}'");
+    for name in names {
+        let value = if fish {
+            format!("${name}")
+        } else {
+            format!("${{{name}-}}")
+        };
+        // Each value is followed by a NUL, so an empty value keeps its place in the list.
+        script.push_str(&format!("; printf '%s\\0' \"{value}\""));
+    }
+    script.push_str(&format!("; printf '%s' '{ENV_END}'"));
+    script
 }
 
 #[cfg(unix)]
@@ -159,6 +173,16 @@ mod tests {
         let shell = shell();
         assert!(shell.is_absolute());
         assert!(shell.is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fish_script_uses_no_braced_expansion() {
+        let fish = env_script(std::path::Path::new("/opt/homebrew/bin/fish"), &["A_KEY"]);
+        assert!(fish.contains("\"$A_KEY\""));
+        assert!(!fish.contains("${"));
+        let zsh = env_script(std::path::Path::new("/bin/zsh"), &["A_KEY"]);
+        assert!(zsh.contains("\"${A_KEY-}\""));
     }
 
     #[test]

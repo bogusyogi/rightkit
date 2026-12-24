@@ -391,6 +391,8 @@ struct Refs {
     param_fields: Map<String, Value>,
     used: usize,
     key: Option<&'static str>,
+    /// Set when the caller gave more references than the model takes; the extra ones are cut.
+    warning: Option<String>,
 }
 
 fn compile_references(refs: Option<&Value>, model: &str) -> Result<Refs, ComposeError> {
@@ -401,6 +403,7 @@ fn compile_references(refs: Option<&Value>, model: &str) -> Result<Refs, Compose
             param_fields: Map::new(),
             used: 0,
             key: None,
+            warning: None,
         });
     }
     let spec = model_spec(model)?;
@@ -411,6 +414,29 @@ fn compile_references(refs: Option<&Value>, model: &str) -> Result<Refs, Compose
     let max = get(spec, "reference_max")
         .and_then(Value::as_u64)
         .unwrap_or(4) as usize;
+    // The cut stays (the model takes no more), but the caller is told: the request still lists them all.
+    let dropped = list.len().saturating_sub(max);
+    let warning = (dropped > 0).then(|| {
+        format!(
+            "{model} takes at most {max} reference{}: {dropped} of {} {} not sent.",
+            if max == 1 { "" } else { "s" },
+            list.len(),
+            if dropped == 1 {
+                "reference was"
+            } else {
+                "references were"
+            },
+        )
+    });
+    if max == 0 {
+        return Ok(Refs {
+            prompt_clause: String::new(),
+            param_fields: Map::new(),
+            used: 0,
+            key: None,
+            warning,
+        });
+    }
     let normalized: Vec<(String, String)> = list
         .iter()
         .take(max)
@@ -453,6 +479,7 @@ fn compile_references(refs: Option<&Value>, model: &str) -> Result<Refs, Compose
         param_fields,
         used: urls.len(),
         key: Some(key),
+        warning,
     })
 }
 
@@ -668,6 +695,7 @@ pub fn compose(opts: &Value) -> Result<Composed, ComposeError> {
         .and_then(Value::as_array)
         .map(|a| {
             a.iter()
+                .take(refs.used)
                 .map(|r| match r {
                     Value::String(_) => json!("style"),
                     other => json!(get(other, "type")
@@ -697,6 +725,9 @@ pub fn compose(opts: &Value) -> Result<Composed, ComposeError> {
     });
     if let Some(w) = neg.warning {
         meta["composer_warning"] = json!(w);
+    }
+    if let Some(w) = refs.warning.as_ref() {
+        meta["reference_warning"] = json!(w);
     }
 
     // Defence in depth: validate the composed payload against the contract.
@@ -783,7 +814,7 @@ pub fn compose_edit(opts: &Value) -> Result<Composed, ComposeError> {
                 .unwrap_or(json!("medium")),
         );
     }
-    let meta = json!({
+    let mut meta = json!({
         "schema_version": SCHEMA_VERSION,
         "brand": brand,
         "model": model,
@@ -793,6 +824,9 @@ pub fn compose_edit(opts: &Value) -> Result<Composed, ComposeError> {
         "references": if refs.used > 0 { json!({"count": refs.used, "key": refs.key}) } else { Value::Null },
         "composed_at": now_iso(),
     });
+    if let Some(w) = refs.warning.as_ref() {
+        meta["reference_warning"] = json!(w);
+    }
     Ok(Composed {
         prompt,
         params,
@@ -1466,6 +1500,9 @@ fn make_draft(ctx: &Context, input: &Value, persist: bool) -> RecipeResult<Value
                 "The selected model ({m}) has no prompt contract; params are not sent to it."
             )),
         }
+    }
+    if let Some(w) = built.meta.get("reference_warning").and_then(Value::as_str) {
+        warnings.push(w.to_string());
     }
     let created = now_iso();
     let stamp: String = created
@@ -2865,19 +2902,93 @@ fn batch_review(ctx: &Context, input: &Value) -> RecipeResult<Value> {
             gate,
         ));
     }
+    // Decisions are written one by one, so a later failure leaves the earlier ones written. Say
+    // which ones, so the caller does not guess from the batch view it did not get.
+    let mut applied: Vec<String> = Vec::new();
     for (draft_id, decision, asset, gate) in plan {
-        if let Some(gate) = gate.as_ref() {
-            approve_template_draft(ctx, &draft_id, gate)?;
+        if let Err(e) = apply_batch_decision(ctx, &draft_id, &decision, asset, gate.as_ref()) {
+            let cause = e.details.clone();
+            let details = json!({
+                "batch_id": id,
+                "applied_draft_ids": applied,
+                "failed_draft_id": draft_id,
+                "failed_decision": decision,
+                "note": "Decisions listed in applied_draft_ids were written before this failure and stay written. The failed draft may already read approved: read it again. Later ones were not written.",
+                "cause": cause,
+            });
+            return Err(e.with_details(details));
         }
-        let mut doc = tpl_read(ctx, &draft_id)?;
-        if decision == "reject" {
-            doc["status"] = json!("rejected");
-            doc["rejected_at"] = json!(now_iso());
-        }
-        if let Some(a) = asset {
-            doc["asset"] = json!(a);
-        }
-        tpl_write(ctx, &doc)?;
+        applied.push(draft_id);
     }
     batch_view(ctx, &manifest)
+}
+
+/// Write one reviewed decision: approve through its gate when it has one, then the decision and asset.
+#[cfg(feature = "commands")]
+fn apply_batch_decision(
+    ctx: &Context,
+    draft_id: &str,
+    decision: &str,
+    asset: Option<String>,
+    gate: Option<&rightkit_media_gen_approvals::Gate>,
+) -> RecipeResult<()> {
+    if let Some(gate) = gate {
+        approve_template_draft(ctx, draft_id, gate)?;
+    }
+    let mut doc = tpl_read(ctx, draft_id)?;
+    if decision == "reject" {
+        doc["status"] = json!("rejected");
+        doc["rejected_at"] = json!(now_iso());
+    }
+    if let Some(a) = asset {
+        doc["asset"] = json!(a);
+    }
+    tpl_write(ctx, &doc)
+}
+
+#[cfg(test)]
+mod reference_cut_tests {
+    use super::*;
+
+    fn compose_with_refs(model: &str, refs: Value) -> Composed {
+        let opts = json!({
+            "model": model,
+            "subject": "a ceramic mug on a table",
+            "references": refs,
+            "skip_contract": true,
+        });
+        match compose(&opts) {
+            Ok(c) => c,
+            Err(e) => panic!("compose failed: {e}"),
+        }
+    }
+
+    #[test]
+    fn references_over_the_model_limit_are_cut_and_the_cut_is_reported() {
+        // recraft-v4-raster takes one reference.
+        let refs = json!([
+            {"type": "style", "url": "a.png"},
+            {"type": "style", "url": "b.png"},
+            {"type": "style", "url": "c.png"},
+        ]);
+        let c = compose_with_refs("recraft-v4-raster", refs);
+        assert_eq!(c.params["image_urls"], json!(["a.png"]));
+        assert_eq!(c.meta["references"]["count"], json!(1));
+        assert_eq!(
+            c.meta["references"]["types"].as_array().map(Vec::len),
+            Some(1)
+        );
+        let warning = c.meta["reference_warning"].as_str().unwrap_or_default();
+        assert!(
+            warning.contains("2 of 3 references were not sent"),
+            "{warning}"
+        );
+    }
+
+    #[test]
+    fn references_within_the_limit_carry_no_warning() {
+        let refs = json!([{"type": "style", "url": "a.png"}]);
+        let c = compose_with_refs("recraft-v4-raster", refs);
+        assert!(c.meta.get("reference_warning").is_none());
+    }
 }
