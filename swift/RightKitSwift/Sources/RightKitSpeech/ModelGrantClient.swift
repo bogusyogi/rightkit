@@ -1,5 +1,8 @@
 #if !os(watchOS) // RightKitSpeech is iOS/macOS; the watch recorder is RightKitAudio
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// The one HTTP call the model-download owner makes besides the archive download itself. Internal on
 /// purpose: RightKitHTTP owns general HTTP, and this seam is what the grant client and tests use until
@@ -215,6 +218,24 @@ public struct ModelGrantClient: Sendable {
         else { return false }
         return id.unicodeScalars.allSatisfy { scalar in
             scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || ".:_-".unicodeScalars.contains(scalar))
+        }
+    }
+
+    /// ``stableDeviceID(prefix:vendorIdentifier:defaults:key:)`` for this device, as the id source of a
+    /// ``ModelSetupConfiguration``. A generated id is kept in `suiteName`'s defaults.
+    @MainActor
+    public static func deviceIDProvider(
+        prefix: String = "ios-", suiteName: String, key: String
+    ) -> @Sendable () -> String {
+        #if canImport(UIKit)
+        let vendorIdentifier = UIDevice.current.identifierForVendor
+        #else
+        let vendorIdentifier: UUID? = nil
+        #endif
+        return {
+            ModelGrantClient.stableDeviceID(
+                prefix: prefix, vendorIdentifier: vendorIdentifier,
+                defaults: UserDefaults(suiteName: suiteName) ?? .standard, key: key)
         }
     }
 
