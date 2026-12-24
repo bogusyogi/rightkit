@@ -7,10 +7,13 @@ actor RecordingComputerClient: ComputerClient {
     private let paired: [Peer]
     private let queue: AdminQueue?
     private let takeover: SpotTakeover?
-    init(paired: [Peer] = [], queue: AdminQueue? = nil, takeover: SpotTakeover? = nil) {
+    private let step: PairingStep?
+
+    init(paired: [Peer] = [], queue: AdminQueue? = nil, takeover: SpotTakeover? = nil, step: PairingStep? = nil) {
         self.paired = paired
         self.queue = queue
         self.takeover = takeover
+        self.step = step
     }
 
     func peers() async -> [Peer] { calls.append("peers"); return paired }
@@ -23,7 +26,10 @@ actor RecordingComputerClient: ComputerClient {
     func messages(peer: Peer, chat: String, limit: Int) async throws -> [ChatMessage] { [] }
     func receivedItems(peer: Peer) async throws -> [ReceivedItem] { calls.append("received"); return [] }
 
-    func beginPairing(qr: String) async throws -> PairingStep { throw CancellationError() }
+    func beginPairing(qr: String) async throws -> PairingStep {
+        guard let step else { throw CancellationError() }
+        return step
+    }
     func completePairing(id: String, code: String) async throws -> Peer { throw CancellationError() }
     func cancelPairing(id: String) async {}
     func unpair(peer: Peer) async {}
@@ -115,6 +121,20 @@ final class ComputerStartTests: XCTestCase {
         let calls = await client.calls
         XCTAssertEqual(calls, ["peers", "sync"])
         XCTAssertEqual(setUp, 1)
+    }
+
+    func testAViewGoingAwayClearsOnlyAFinishedPairing() async {
+        let waiting = PairingStep(id: "s", hostName: "Desk", fingerprint: "f")
+        let pending = list(RecordingComputerClient(step: waiting))
+        await pending.beginPairing(code: "code")
+        pending.resetCompletedPairing()
+        XCTAssertEqual(pending.pairing, .confirm(waiting))
+
+        let joined = list(RecordingComputerClient(step: PairingStep(id: "s", hostName: "Desk", fingerprint: "f", joined: true)))
+        await joined.beginPairing(code: "code")
+        XCTAssertEqual(joined.pairing, .paired(name: "Desk"))
+        joined.resetCompletedPairing()
+        XCTAssertEqual(joined.pairing, .idle)
     }
 
     func testNoComputerLeavesSetupOpen() async {

@@ -93,6 +93,8 @@ public final class ChatThread {
     public var busyUnknown: Bool { busyStale || !feed.path.mayReach }
     public var isReplying: Bool { replying != nil }
     public var trimmed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    public var canSend: Bool { !trimmed.isEmpty && feed.path.mayReach }
+    public var isEmpty: Bool { loaded && turns.isEmpty && outgoing.isEmpty }
     private var computerName: String { feed.peer.name }
 
     private struct Replying {
@@ -182,7 +184,7 @@ public final class ChatThread {
 
     public func send() async {
         let text = trimmed
-        guard !text.isEmpty else { return }
+        guard canSend else { return }
         let item = ChatOutgoing(text: text)
         outgoing.append(item)
         draft = ""

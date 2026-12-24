@@ -55,6 +55,17 @@ public final class SpotSession<Picture> {
         self.decode = decode
     }
 
+    /// Runs `opened` only once the owner passes `confirmOwner`, the host's app lock. A host with no lock to ask
+    /// answers false, so the takeover stays shut.
+    public static func open(
+        reason: String, confirmOwner: @MainActor (_ reason: String) async -> Bool, opened: @MainActor () -> Void
+    ) async {
+        guard await confirmOwner(reason) else { return }
+        opened()
+    }
+
+    public var canSendText: Bool { !text.isEmpty }
+
     /// Drops typed text when the app or the view goes away.
     public func sceneChanged(active: Bool) {
         if !active { text = "" }
@@ -66,6 +77,7 @@ public final class SpotSession<Picture> {
     }
 
     public func sendText() {
+        guard canSendText else { return }
         push([.text(text)])
         text = ""
     }
