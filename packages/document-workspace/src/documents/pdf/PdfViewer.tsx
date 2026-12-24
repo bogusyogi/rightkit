@@ -2108,7 +2108,9 @@ export function PdfViewer({
             {sidePanel === "notes" && <PdfNotesPanel state={notes} onJump={goToPage} />}
             {sidePanel !== "notes" && pendingEdits && (
               <p role="alert" className="pt-2 text-sm">
-                Save or discard your unsaved edits first, then open this tool again.
+                {formDirty
+                  ? FORM_AND_EDITS
+                  : "Save or discard your unsaved edits first, then open this tool again."}
               </p>
             )}
             {sidePanel !== "notes" && !pendingEdits && panelSha === null && (
