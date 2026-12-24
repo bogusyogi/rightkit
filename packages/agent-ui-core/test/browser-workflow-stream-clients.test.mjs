@@ -186,10 +186,10 @@ test("a resync request replays the gap, then reconnects after the replayed curso
   const done = new Promise((resolve) => (reconnected = resolve));
   let streams = 0;
   const calls = answer((call) => {
-    if (new URL(call.url).pathname.endsWith("/events/replay")) return json({ events: [event(6), event(7)], next: 7, complete: true });
+    if (new URL(call.url).pathname.endsWith("/events/replay")) return json({ events: [event(6, "toolCallStarted"), event(7, "toolCallStarted")], next: 7, complete: true });
     streams += 1;
     if (streams === 1) {
-      const frames = [event(5), event(999, "streamResyncRequired")];
+      const frames = [event(5, "toolCallStarted"), event(999, "streamResyncRequired")];
       return new Response(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""), { status: 200 });
     }
     reconnected();

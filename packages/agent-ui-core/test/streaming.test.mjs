@@ -42,20 +42,20 @@ test("only new frames of the active session and generation are accepted", () => 
   const reconciler = createStreamReconciler();
   const scope = reconciler.openSession("s1", 4);
   assert.equal(reconciler.accept(event("sessionStarted", 4), scope), false);
-  assert.equal(reconciler.accept(event("assistantDelta", 5), scope), true);
-  assert.equal(reconciler.accept(event("assistantDelta", 5), scope), false);
-  assert.equal(reconciler.accept(event("assistantDelta", 6, "s2"), scope), false);
+  assert.equal(reconciler.accept(event("toolCallStarted", 5), scope), true);
+  assert.equal(reconciler.accept(event("toolCallStarted", 5), scope), false);
+  assert.equal(reconciler.accept(event("toolCallStarted", 6, "s2"), scope), false);
   assert.equal(reconciler.snapshot().lastSeq, 5);
   const reopened = reconciler.openSession("s1");
-  assert.equal(reconciler.accept(event("assistantDelta", 1), scope), false);
-  assert.equal(reconciler.accept(event("assistantDelta", 1), reopened), true);
+  assert.equal(reconciler.accept(event("toolCallStarted", 1), scope), false);
+  assert.equal(reconciler.accept(event("toolCallStarted", 1), reopened), true);
 });
 
 test("a catch-up page is sorted and each event admitted once", () => {
   const reconciler = createStreamReconciler();
   const scope = reconciler.seedFromTranscript("s1", [user("message-3")]);
   const seen = [];
-  const page = [event("assistantDelta", 5), event("assistantDelta", 4), event("assistantDelta", 5)];
+  const page = [event("toolCallStarted", 5), event("toolCallStarted", 4), event("toolCallStarted", 5)];
   assert.equal(reconciler.acceptHistory(page, (frame) => seen.push(frame.seq), scope).length, 2);
   assert.deepEqual(seen, [4, 5]);
 });
