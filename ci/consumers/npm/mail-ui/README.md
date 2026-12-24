@@ -1,6 +1,6 @@
 # @rightkit/mail-ui npm consumer (npm.@rightkit/mail-ui)
 
-Packed-archive consumer for `@rightkit/mail-ui` (the workspace version, from `RIGHTKIT_CONSUMER_EXPECTED_VERSION`). The unit is installed only from the sealed `file:` archive; the reviewed closure is pinned in `package.json` (`@rightkit/workspace-ui` 0.4.0 must be on npm; until then the run overrides it with the packed archive). Declared-only dependencies: `@tanstack/react-virtual`, `@tauri-apps/api`, `@tiptap/core`, `@tiptap/extension-color`, `@tiptap/extension-font-family`, `@tiptap/extension-image`, `@tiptap/extension-text-style`, `@tiptap/react`, `@tiptap/starter-kit`, `dompurify`, `zustand`.
+Packed-archive consumer for `@rightkit/mail-ui` (the workspace version, from `RIGHTKIT_CONSUMER_EXPECTED_VERSION`). The unit is installed only from the sealed `file:` archive; the reviewed closure is pinned in `package.json` (`@rightkit/workspace-ui` 0.5.0 must be on npm; until then the run overrides it with the packed archive). Declared-only dependencies: `@tanstack/react-virtual`, `@tauri-apps/api`, `@tiptap/core`, `@tiptap/extension-color`, `@tiptap/extension-font-family`, `@tiptap/extension-image`, `@tiptap/extension-text-style`, `@tiptap/react`, `@tiptap/starter-kit`, `dompurify`, `zustand`.
 
 Surface (exact `exports` keys): `.`, `./compose-settings`, `./hooks/dialog`, `./lib/ipc`, `./lib/ipc/agentApprovals`, `./lib/mail`, `./lib/preferences`, `./lib/visibleText`, `./package.json`, `./sidebar`, `./storage-settings`, `./store/index`, `./store/types`, `./styles.css`.
 
