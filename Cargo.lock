@@ -13610,6 +13610,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-preview"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rightkit-audio",
+ "rightkit-child-process",
+ "rightkit-compose",
+ "rightkit-fs",
+ "rightkit-playback",
+ "rightkit-timeline",
+ "rightkit-video-project",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tempfile",
+]
+
+[[package]]
 name = "rightkit-privileged-helper"
 version = "0.3.0"
 dependencies = [

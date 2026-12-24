@@ -3,6 +3,7 @@
 ## 0.1.5 (unpublished)
 
 - Security: a batch state file, which an imported project can carry, could name a cover or output key outside the batch, so choosing a new cover deleted or wrote that file. Such a state file is now refused. Not compiled.
+- `source::VerifiedSources` re-checks a source without re-hashing an unchanged file (moved from CutRight's preview). `tools::bundled_title_font(resource_dir)` and `tools::TITLE_FONT_RELATIVE_PATH` are available without `engine-commands`.
 
 ## 0.1.4 (unpublished)
 
