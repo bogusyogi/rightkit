@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.2
+- `windows::snip::SnipSlot`: holds a captured file until the screen that asks for it takes it. Moved from a host. Not compiled.
 
 Additive.
 

@@ -1404,6 +1404,36 @@ extern "system" fn plain_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: 
     }
 }
 
+/// A one-place store for the last captured file until the screen that asks for it takes it.
+pub struct SnipSlot(std::sync::Mutex<Option<PathBuf>>);
+
+impl SnipSlot {
+    pub const fn new() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+
+    /// Keeps `file`, replacing one nobody took.
+    pub fn put(&self, file: PathBuf) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(file);
+    }
+
+    pub fn take(&self) -> Option<PathBuf> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+}
+
+impl Default for SnipSlot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub struct ShotThread {
     thread_id: u32,
     join: Option<JoinHandle<()>>,
