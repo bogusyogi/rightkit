@@ -11,6 +11,7 @@ mod event;
 mod host;
 pub mod identity;
 mod known;
+pub mod kv;
 #[cfg(feature = "log-bridge")]
 mod log_bridge;
 mod outbox;

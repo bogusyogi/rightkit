@@ -2,6 +2,7 @@
 
 ## 0.4.6
 
+- Additive, moved from a host, not compiled: `panic_location`, `run_off_thread` and `dump_helper::run_if_requested`. (bogusyogi/prana#774)
 - Additive, moved from a host, not compiled: `WindowErrorReport::kind_name`. (bogusyogi/coderight#567)
 
 ## 0.4.5

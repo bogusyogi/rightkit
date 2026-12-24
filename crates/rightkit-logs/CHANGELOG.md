@@ -2,6 +2,7 @@
 
 ## 0.4.8
 
+- Additive, moved from a host: `kv`, `key=value` event lines and a note when a log rotation fails. Not compiled or run.
 - Additive, moved from a host: `ChangedLines`, which writes a line only when it differs from the last one under its key. Not compiled or run.
 - Additive, moved from a host: `read_last_lines`, the last lines of a log, each cut to a length, and `read_capped_text`, a size-limited read of a file or of its end. Not compiled or run.
 
