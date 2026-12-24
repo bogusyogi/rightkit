@@ -5496,23 +5496,15 @@ mod interactive_session {
         }
 
         async fn new_session(&self) -> Result<rightkit_terminal_ui::nav::SessionId, String> {
-            // A brand-new durable root session under the currently selected
-            // repository root (else the launch workspace); the old session
-            // keeps running.
-            let root = {
-                let selected = self
-                    .selected_repository
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .as_ref()
-                    .map(|scope| scope.root.clone());
-                match selected {
-                    Some(root) => root,
-                    None => std::env::current_dir()
-                        .map_err(|e| format!("workspace root unavailable: {e}"))?
-                        .to_string_lossy()
-                        .to_string(),
-                }
+            // A brand-new durable root session in the folder of the chat in view (the selected
+            // repository, its recorded folder, else the launch workspace); the old session keeps
+            // running.
+            let root = match self.active_workspace_root() {
+                Some(root) => root,
+                None => std::env::current_dir()
+                    .map_err(|e| format!("workspace root unavailable: {e}"))?
+                    .to_string_lossy()
+                    .to_string(),
             };
             let id = match resolve_repository_selection(&root) {
                 Ok(scope) => self.start_session_in_scope(scope).await?.1,
