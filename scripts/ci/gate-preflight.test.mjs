@@ -74,6 +74,8 @@ test("uncommitted files are checked as their exact tree without creating a commi
   const index = fs.readFileSync(path.join(dir, ".git", "index"));
   const range = selectedRange(dir, tree);
   assert.deepEqual(range, { commit: tree, parent: commit });
+  assert.deepEqual(selectedRange(dir, tree, commit), range);
+  assert.throws(() => selectedRange(dir, tree, git("HEAD^1")), /HEAD moved/);
   assert.equal(git("cat-file", "-t", range.commit), "tree");
   assert.deepEqual(commits(), before, "including unreachable commits");
   assert.deepEqual(fs.readFileSync(path.join(dir, ".git", "index")), index);
