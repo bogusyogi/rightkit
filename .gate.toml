@@ -183,6 +183,9 @@ features = "client"
 features = "commands"
 
 # The same for these: preflight refuses a crate whose tests sit behind a feature no step turns on (scripts/ci/unrun-tests.mjs).
+[workspace.rightkit-stream-server]
+features = "server"
+
 [workspace.rightkit-sync-keys]
 features = "runtime"
 
