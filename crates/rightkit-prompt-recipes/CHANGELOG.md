@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Fixed: a refused `templates.save` (wrong `kind`, `slots` or `default_model`) had already replaced the base file of the stored template. The file is now copied last. Not compiled.
 - **Breaking**: requires `rightkit-media-gen` 0.3.0, whose types are in this crate's API.
 - **Breaking**, security: locking a character with `upload: true` needs the user's one-time approval of its images (`character_upload`; `register_approval_kinds` registers the kind). `confirm_fal_upload` grants nothing.
 - The swap preflight names the approval kind (`approval_kind`) in place of `confirm_field`.

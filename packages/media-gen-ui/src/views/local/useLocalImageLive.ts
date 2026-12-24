@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import {
   cancelLocalImage,
   errorMessage,
@@ -17,11 +16,12 @@ import type {
   LocalImageJobEventPayload,
   LocalImageRuntimeStatus
 } from '../../lib/types.js';
+import { listenEngineTopic } from '../../lib/shell.js';
 import { buildRetryRequest, isActiveJob } from './logic.js';
 
 /**
  * Live state for the local image chat: conversations, runtime status, install
- * progress. Tauri events refresh immediately; a poll covers browser mode and
+ * progress. Engine events refresh immediately; a poll covers browser mode and
  * missed events. Only active while `enabled`.
  */
 export function useLocalImageLive(enabled: boolean, onProfilesChanged: () => void, onArtifactCommitted?: () => void) {
@@ -103,14 +103,14 @@ export function useLocalImageLive(enabled: boolean, onProfilesChanged: () => voi
   useEffect(() => {
     if (!enabled || !isTauri()) return;
     let cancelled = false;
-    const offs: UnlistenFn[] = [];
-    const reg = (p: Promise<UnlistenFn>) => void p.then((off) => (cancelled ? off() : offs.push(off))).catch(() => undefined);
-    reg(listen<LocalImageJobEventPayload>('local-image://job', (ev) => {
-      void refreshJob(ev.payload.job_id);
+    const offs: Array<() => void> = [];
+    const reg = (p: Promise<() => void>) => void p.then((off) => (cancelled ? off() : offs.push(off))).catch(() => undefined);
+    reg(listenEngineTopic<LocalImageJobEventPayload>('local-image://job', (event) => {
+      void refreshJob(event.job_id);
       void refreshRuntime();
     }));
-    reg(listen<LocalImageInstallProgress>('local-image://install', (ev) => {
-      setInstallProgress((cur) => ({ ...cur, [ev.payload.profile_id]: ev.payload }));
+    reg(listenEngineTopic<LocalImageInstallProgress>('local-image://install', (event) => {
+      setInstallProgress((cur) => ({ ...cur, [event.profile_id]: event }));
       profilesChangedRef.current();
     }));
     return () => {

@@ -109,7 +109,7 @@ export function SpendReconcile() {
     <div style={{ marginTop: 22 }}>
       <h3 style={{ margin: '0 0 2px', fontSize: 15, fontWeight: 600, letterSpacing: '-.01em' }}>Match a provider invoice</h3>
       <p style={{ margin: '4px 0 0', fontSize: 12.5, color: 'var(--ink-2)' }}>
-        Record a provider`s invoice next to ${hostAppName()}`s own amounts. {NEVER_CHANGES}
+        Record a provider's invoice next to {hostAppName()}'s own amounts. {NEVER_CHANGES}
       </p>
 
       {providersError ? <div style={{ marginTop: 12 }}><Notice tone="bad">{providersError}</Notice></div> : null}
