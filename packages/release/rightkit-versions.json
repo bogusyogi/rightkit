@@ -893,6 +893,7 @@
     "rightkit-dictation-telemetry": "0.3.0",
     "rightkit-dictation-text-pipeline": "0.3.0",
     "rightkit-disk-cleanup": "0.2.8",
+    "rightkit-edit-plan": "0.1.0",
     "rightkit-docs": "0.1.9",
     "rightkit-doctor": "0.2.0",
     "rightkit-document-workspace": "0.4.0",

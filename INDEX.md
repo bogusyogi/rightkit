@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (274)
+## Rust crates (275)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -137,6 +137,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-docs` | crates.io | 0.1.9 | 0.1.8 | 0.1.9 | staged, not yet published | document, document-io, docx, spreadsheet, xlsx | Product-neutral DOCX, XLSX and PDF read and write: format detection from content, typed reads with caps, typed write ops through an atomic writer, honest loss receipts, hardened against hostile files |
 | `rightkit-doctor` | crates.io | 0.2.0 | 0.2.0 | 0.2.0 | ok | doctor | Doctor framework for RightKit engines and CLIs: check rows, verdicts and exit codes, host-supplied checks, the engine doctor report, and neutral probes (toolchains, writable folders, bounded child processes, clipboard) |
 | `rightkit-document-workspace` | crates.io | 0.4.0 | 0.3.3 | 0.4.0 | staged, not yet published | document-workspace | Document workspace store: recent files, pinned files and folders, per-document view state and tab session in one SQLite file, with corruption quarantine and path purge. |
+| `rightkit-edit-plan` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | Edit plans for video projects: a hash-chained decision ledger, an edit plan applied as one revision group with crash recovery, and the plan commands over them. |
 | `rightkit-elevated-service` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | elevated-runner-service | Windows elevated runner service: runs one owner-approved, pinned command at a time under the owner's elevated token. |
 | `rightkit-email-alias` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | email-alias | Create and remove email aliases at SimpleLogin, Addy.io and Fastmail (masked email) through typed calls: one fixed host per provider, an owner approval for every change, checked inputs, strict replies and fixed-text errors. |
 | `rightkit-embed` | crates.io | 0.7.2 | 0.7.2 | 0.7.2 | ok | embeddings | Product-neutral local text embeddings and persistent cosine vector store. |
