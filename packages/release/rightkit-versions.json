@@ -1414,7 +1414,8 @@
       "0.2.0"
     ],
     "rightkit-agent-demo": [
-      "0.2.0"
+      "0.2.0",
+      "0.2.1"
     ],
     "rightkit-agent-engine": [
       "0.2.0"
