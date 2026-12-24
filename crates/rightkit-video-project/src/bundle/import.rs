@@ -1,10 +1,10 @@
 //! `bundle.import`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rightkit_fs::digest::sha256_file;
+use rightkit_fs::digest::{blake3_bytes, sha256_file};
 use rightkit_fs::{copy_verified_with_digest, AtomicWriteOptions, DigestAlgorithm};
 use rightkit_media_gen_client::generated_source::{
     rebind_source, validate_generated_source_manifest, verify_generated_source_binding,
@@ -13,8 +13,9 @@ use rightkit_media_gen_client::generated_source::{
 use serde_json::{json, Value};
 
 use super::rules::{
-    check_sources, checked_member_path, on_network, project_relative, validate_manifest, External,
-    GeneratedSourceEntry, Manifest, GENERATED_KIND, PROJECT_JSON, SCHEMA_VERSION, SETTINGS_JSON,
+    check_record, check_settings, check_sources, checked_member_path, is_generated_record,
+    on_network, project_relative, stage_once, validate_manifest, External, GeneratedSourceEntry,
+    Manifest, GENERATED_KIND, PROJECT_JSON, SCHEMA_VERSION, SETTINGS_JSON,
 };
 use super::staging::{check_target, Staging};
 use super::{io, write_bytes, BundleError, BundleHost, MANIFEST};
@@ -176,6 +177,36 @@ fn check_project_sources(bundle: &Path, m: &Manifest) -> Result<(), BundleError>
     check_sources(&meta, m)
 }
 
+/// Refuses, before anything is written, a network or device path the imported project would
+/// keep in its settings or in a generated-source record. Every record member is judged, listed
+/// or not (schema 1 lists none), except one import rebinds to its own copy of the source.
+fn check_kept_paths(bundle: &Path, m: &Manifest) -> Result<(), BundleError> {
+    let replaced: BTreeSet<&str> = m
+        .settings_assets
+        .iter()
+        .map(|a| a.original.as_str())
+        .collect();
+    for member in &m.members {
+        let settings = member.path == SETTINGS_JSON;
+        let kept_record = is_generated_record(&member.path)
+            && !m
+                .generated_sources
+                .iter()
+                .any(|g| g.member == member.path && g.binding.member.is_some());
+        if !settings && !kept_record {
+            continue;
+        }
+        let src = plain_file(bundle, &member.path)?;
+        let bytes = fs::read(&src).map_err(|e| io(format!("reading {}", src.display()), e))?;
+        if settings {
+            check_settings(&bytes, &replaced)?;
+        } else {
+            check_record(&member.path, &bytes)?;
+        }
+    }
+    Ok(())
+}
+
 /// What this machine holds for a bundle's external dependencies.
 struct Unresolved {
     /// Referenced sources that are absent, changed, unreadable or not checked.
@@ -321,6 +352,7 @@ pub(super) fn import(
     let total_bytes = validate_manifest(&manifest, &host.limits)?;
     verify_members(&bundle, &manifest, progress)?;
     check_project_sources(&bundle, &manifest)?;
+    check_kept_paths(&bundle, &manifest)?;
     let generated = read_generated_records(&bundle, &manifest)?;
     let Unresolved {
         media: missing_media,
@@ -378,14 +410,15 @@ pub(super) fn import(
             rightkit_fs::contain_lenient(&stage, project_relative(&member.path)).map_err(|e| {
                 BundleError::bad(format!("unsafe bundle member path {:?}: {e}", member.path))
             })?;
-        if member.path == SETTINGS_JSON && !rewrite.is_empty() {
+        // What import writes itself in place of the member's bytes.
+        let rewritten = if member.path == SETTINGS_JSON && !rewrite.is_empty() {
             let bytes = fs::read(&src).map_err(|e| io(format!("reading {}", src.display()), e))?;
             let mut doc: Value = serde_json::from_slice(&bytes)
                 .map_err(|e| BundleError::bad(format!("{SETTINGS_JSON}: {e}")))?;
             rewrite_paths(&mut doc, &rewrite);
             let mut out = serde_json::to_vec_pretty(&doc).expect("settings serialize");
             out.push(b'\n');
-            write_bytes(&target, &out)?;
+            Some(out)
         } else if let Some(g) = by_member.get(member.path.as_str()) {
             // Rebinds the record to the imported copy of its source (an external source keeps
             // its original path, which is what this machine can check).
@@ -395,8 +428,18 @@ pub(super) fn import(
             }
             let mut out = serde_json::to_vec_pretty(&record).expect("generated record serializes");
             out.push(b'\n');
-            write_bytes(&target, &out)?;
+            Some(out)
         } else {
+            None
+        };
+        let blake3 = match &rewritten {
+            Some(out) => blake3_bytes(out),
+            None => member.blake3.clone(),
+        };
+        stage_once(&target, &blake3, &member.path, || {
+            if let Some(out) = &rewritten {
+                return write_bytes(&target, out);
+            }
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)
                     .map_err(|e| io(format!("creating {}", parent.display()), e))?;
@@ -409,13 +452,14 @@ pub(super) fn import(
                 Some(&member.blake3),
                 |_, _| {},
             )
+            .map(|_| ())
             .map_err(|e| {
                 BundleError::bad(format!(
                     "bundle member {} changed while it was being imported: {e}",
                     member.path
                 ))
-            })?;
-        }
+            })
+        })?;
         progress(&json!({
             "event": "bundle.progress", "stage": "write", "completed": i + 1, "total": total,
         }));

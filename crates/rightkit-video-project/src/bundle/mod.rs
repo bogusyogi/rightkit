@@ -50,7 +50,9 @@
 //! member before the destination is created, so a tampered bundle writes nothing; a failure
 //! while writing removes what was written. The destination must not exist or be empty. A file
 //! the manifest names by a network path is never opened, because looking at it would hand the
-//! person's sign-in to that server; it is reported as not checked. The report lists
+//! person's sign-in to that server; it is reported as not checked. A bundle that would put such
+//! a path into the imported project's source records, settings or generated-source records is
+//! refused, and no staged file is ever replaced by a later member. The report lists
 //! `missing_media`: referenced sources whose original file is absent or no longer hashes to its
 //! BLAKE3 on this machine. Settings assets are copied into the bundle in both media modes
 //! (verified as members). An `external` asset entry exists only for a file that was absent at

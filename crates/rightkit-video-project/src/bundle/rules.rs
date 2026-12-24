@@ -1,14 +1,17 @@
-//! The bundle manifest and every refusal that can be judged from the manifest, the project
-//! record and the path text, with nothing opened.
+//! The bundle manifest and the refusals: judged from the manifest, the project record, the
+//! text of a document the import keeps and the path text, with nothing the bundle names opened;
+//! and the one write rule of the staging folder ([`stage_once`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
 use rightkit_fs::{fold_path_text, is_network_text};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::{BundleError, BundleLimits};
 use crate::project::{ProjectMeta, SourceMode};
+use crate::source::hash_file;
 
 /// Schema written. Schema 1 (no `generated_sources`) is still read.
 pub(super) const SCHEMA_VERSION: u64 = 2;
@@ -232,7 +235,77 @@ fn never_written(member: &str) -> bool {
         || (lands == "settings.json" && member != SETTINGS_JSON)
 }
 
-fn is_generated_record(member: &str) -> bool {
+/// Runs `write` only when nothing is at `target`, a file of the private staging folder. That
+/// folder starts empty, so something already there was written for an earlier member under a
+/// name this file system reads as the same one: another case, a Windows 8.3 short name
+/// (`PROJEC~1.JSO` for `project.json`), another Unicode form. A file that already holds the
+/// bytes hashing to `blake3` needs no second write; anything else is refused, never replaced.
+pub(super) fn stage_once(
+    target: &Path,
+    blake3: &str,
+    member: &str,
+    write: impl FnOnce() -> Result<(), BundleError>,
+) -> Result<(), BundleError> {
+    match std::fs::symlink_metadata(target) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => write(),
+        Err(e) => Err(BundleError::new(
+            "io_error",
+            format!("inspecting {}: {e}", target.display()),
+        )),
+        Ok(md) if md.is_file() && hash_file(target)?.0.as_str() == blake3 => Ok(()),
+        Ok(_) => Err(BundleError::bad(format!(
+            "bundle member {member} would overwrite another member"
+        ))),
+    }
+}
+
+/// Whether a string or key anywhere in `doc` is a network or device path. A string value in
+/// `replaced` is not kept: import writes its own copy's path there.
+fn keeps_network_path(doc: &Value, replaced: &BTreeSet<&str>) -> bool {
+    match doc {
+        Value::String(s) => !replaced.contains(s.as_str()) && on_network(s),
+        Value::Array(items) => items.iter().any(|x| keeps_network_path(x, replaced)),
+        Value::Object(map) => map
+            .iter()
+            .any(|(key, x)| on_network(key) || keeps_network_path(x, replaced)),
+        _ => false,
+    }
+}
+
+/// Refuses a `settings.json` that would leave a network or device path in the imported
+/// project's settings, where a later render or export opens it. `replaced` holds the originals
+/// of the bundle's settings assets. A leading BOM is skipped, as the settings store skips it;
+/// text that is not JSON cannot be judged and is refused.
+pub(super) fn check_settings(bytes: &[u8], replaced: &BTreeSet<&str>) -> Result<(), BundleError> {
+    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let doc: Value = serde_json::from_slice(text)
+        .map_err(|e| BundleError::bad(format!("{SETTINGS_JSON}: {e}")))?;
+    if keeps_network_path(&doc, replaced) {
+        return Err(BundleError::bad(format!(
+            "{SETTINGS_JSON} names a network or device path"
+        )));
+    }
+    Ok(())
+}
+
+/// Refuses a generated-source record, kept with the path it was written with, whose bound source
+/// is a network or device path: the next export opens it. Anything but an object with that path
+/// as text is refused too (the typed record would also read an array).
+pub(super) fn check_record(member: &str, bytes: &[u8]) -> Result<(), BundleError> {
+    let doc: Value = serde_json::from_slice(bytes)
+        .map_err(|e| BundleError::bad(format!("{member} is not a generated-source record: {e}")))?;
+    match doc.get("source_binding_path").and_then(Value::as_str) {
+        Some(path) if !on_network(path) => Ok(()),
+        Some(_) => Err(BundleError::bad(format!(
+            "{member} names a network or device path"
+        ))),
+        None => Err(BundleError::bad(format!(
+            "{member} is not a generated-source record"
+        ))),
+    }
+}
+
+pub(super) fn is_generated_record(member: &str) -> bool {
     member.starts_with(PROJECT_PREFIX)
         && destination(member)
             .strip_prefix("imports/")
@@ -459,7 +532,8 @@ fn check_generated(m: &Manifest, seen: &BTreeSet<&str>) -> Result<(), BundleErro
 
 /// The source records must be what export writes for the bundle's media mode: `collected` has
 /// every source as an owned copy under `media/` with a member whose BLAKE3 is the source id,
-/// `referenced` has every source as a reference. No other `media/` member is allowed.
+/// `referenced` has every source as a reference. No other `media/` member is allowed, and no
+/// record may name a network or device path: a later verify or export would open it.
 pub(super) fn check_sources(meta: &ProjectMeta, m: &Manifest) -> Result<(), BundleError> {
     let hashes: BTreeMap<&str, &str> = m
         .members
@@ -468,6 +542,12 @@ pub(super) fn check_sources(meta: &ProjectMeta, m: &Manifest) -> Result<(), Bund
         .collect();
     let mut media = BTreeSet::new();
     for record in &meta.sources {
+        if on_network(&record.path) {
+            return Err(BundleError::bad(format!(
+                "source {} names a network or device path",
+                record.id
+            )));
+        }
         if m.media == "referenced" {
             if record.mode != SourceMode::Reference {
                 return Err(BundleError::bad(format!(
@@ -632,6 +712,65 @@ mod tests {
         assert!(check_sources(&meta("copy", "../a.mp4"), &referenced).is_err());
         let planted = manifest("referenced", media);
         assert!(check_sources(&meta("reference", "/a.mp4"), &planted).is_err());
+    }
+
+    #[test]
+    fn a_staged_file_is_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("project.json");
+        // A second member resolving to the same file, as `PROJEC~1.JSO` does on NTFS.
+        let stage = |bytes: &[u8]| {
+            stage_once(
+                &target,
+                &rightkit_fs::digest::blake3_bytes(bytes),
+                "project/PROJEC~1.JSO",
+                || {
+                    std::fs::write(&target, bytes).unwrap();
+                    Ok(())
+                },
+            )
+        };
+        assert!(stage(b"checked").is_ok());
+        assert!(stage(b"checked").is_ok());
+        assert!(stage(b"unchecked").is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"checked");
+    }
+
+    #[test]
+    fn an_imported_project_keeps_no_network_path() {
+        let referenced = manifest("referenced", Vec::new());
+        let meta: ProjectMeta = serde_json::from_value(json!({
+            "schema_version": 1, "kind": "k", "id": "p", "name": "p",
+            "fps": { "num": 30, "den": 1 }, "created": "",
+            "sources": [{
+                "id": hash('c'), "name": "a.mp4", "mode": "reference",
+                "path": r"\\host\share\a.mp4", "size": 1, "added": "",
+            }],
+        }))
+        .unwrap();
+        assert!(check_sources(&meta, &referenced).is_err());
+
+        let none = BTreeSet::new();
+        for doc in [
+            json!({ "font": r"\\host\share\a.ttf" }),
+            json!({ "recent": ["//host/share"] }),
+            json!({ "by_path": { r"\\?\UNC\h\s": 1 } }),
+        ] {
+            assert!(
+                check_settings(doc.to_string().as_bytes(), &none).is_err(),
+                "{doc}"
+            );
+        }
+        let font = json!({ "font": r"\\host\share\a.ttf" }).to_string();
+        let copied = BTreeSet::from([r"\\host\share\a.ttf"]);
+        assert!(check_settings(font.as_bytes(), &copied).is_ok());
+        assert!(check_settings(br#"{"font":"/fonts/a.ttf"}"#, &none).is_ok());
+
+        let member = "project/imports/generated-source-j.json";
+        let record = |path: &str| json!({ "source_binding_path": path }).to_string();
+        assert!(check_record(member, record("//host/share/a.blend").as_bytes()).is_err());
+        assert!(check_record(member, br#"["x","//host/share/a.blend"]"#).is_err());
+        assert!(check_record(member, record("/a.blend").as_bytes()).is_ok());
     }
 
     #[test]
