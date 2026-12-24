@@ -1,0 +1,32 @@
+[package]
+name = "rightkit-social-store"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "The social channel store: its numbered schema migrations and open path, and verified backup and restore of the store."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_social_store"
+path = "src/lib.rs"
+
+[dependencies]
+# No SQLite backend feature here: the application picks it, as for every rightkit-db consumer.
+rightkit-db = { version = "0.5.13", path = "../rightkit-db", default-features = false }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "digest"] }
+rightkit-spend = { version = "0.2.5", path = "../rightkit-spend" }
+rightkit-social-publish = { version = "0.2.0", path = "../rightkit-social-publish" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }
+
+[dev-dependencies]
+tempfile = "3"
+# The test build links its own SQLite, so it links on a host with no system SQLite.
+rightkit-db = { version = "0.5.13", path = "../rightkit-db", features = ["bundled"] }
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "SQLite store opened, backed up and restored per command; no network, no background work, spawns no continuous work"
