@@ -94,10 +94,18 @@ Step (b), not written: `models/**` and `credentials/**` with the generated Kotli
 * The secret passes through Java byte arrays that Rust cannot zero.
 * minSdk 28 and the pinned NDK, cargo-ndk, AGP and Kotlin versions.
 
-## Password provider and Autofill (0.3.9)
+## Password provider and Autofill (0.3.10)
 
-The app subclasses the base classes, names its subclasses in its manifest, and supplies its strings, layouts, theme,
-allowlist asset and a `provider.VaultEngine` over its own JNI exports.
+The app subclasses the base classes, names its subclasses in its manifest, and supplies its strings, layouts, theme and
+allowlist asset. Its `Application` extends `RightKitApplication` and implements `provider.VaultBound`, which says the
+device unlock values, the asset, the shared strings and the Autofill row once. Its cdylib invokes
+`rightkit_android::export_vault_jni!(layout)` (feature `vault-jni`), which exports the functions behind
+`vault.NativeVaultEngine`. An app may still supply its own `provider.VaultEngine`.
+
+The library's activities keep their windows out of screenshots. A dialog the app draws has a window of its own: show it
+with `unlock.ScreenProtection.show`.
+
+- Launcher screen, package `launcher`, built only with `-Prightkit.launcher=true`: `VaultLauncherActivity`.
 
 - Autofill: `autofill.LoginAutofillService`, `LoginAutofillAuthActivity`, `ConfirmSaveLoginActivity`.
 - Credential Manager (Android 14+), package `credentials`, built only with `-Prightkit.credentials=true`:
