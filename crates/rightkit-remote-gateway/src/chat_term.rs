@@ -332,13 +332,15 @@ mod imp {
         let target = target(settings, origin, args)?;
         let text = match &args["text"] {
             Value::String(t)
-                if !t.is_empty() && t.len() <= WRITE_MAX && !t.chars().any(char::is_control) =>
+                if !t.is_empty()
+                    && t.len() <= WRITE_MAX
+                    && !t.chars().any(approvals::hides_in_display) =>
             {
                 t.as_str()
             }
             _ => {
                 return Err(invalid(format!(
-                    "text is 1 to {WRITE_MAX} bytes with no control characters (no Escape, line breaks or Ctrl keys); use enter to press Return"
+                    "text is 1 to {WRITE_MAX} bytes with no control, invisible or direction-changing characters (no Escape, line breaks or Ctrl keys); use enter to press Return"
                 )));
             }
         };

@@ -1662,7 +1662,13 @@ fn claim(value: &Value, key: &str, max: usize) -> Option<String> {
         .as_str()
         .map(|s| {
             s.chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
+                .map(|c| {
+                    if approvals::hides_in_display(c) {
+                        ' '
+                    } else {
+                        c
+                    }
+                })
                 .take(max)
                 .collect::<String>()
                 .trim()

@@ -84,11 +84,39 @@ pub struct Item {
     pub detail: Value,
 }
 
+/// A character that would make what an owner reads differ from what is typed or run: a control, a
+/// direction override or isolate, or one that draws nothing.
+pub(crate) fn hides_in_display(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{ad}'
+                | '\u{61c}'
+                | '\u{180e}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{206f}'
+                | '\u{feff}'
+        )
+}
+
 fn clean_summary(text: &str) -> String {
     text.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| if hides_in_display(c) { ' ' } else { c })
         .take(SUMMARY_MAX)
         .collect()
+}
+
+#[cfg(test)]
+mod display_tests {
+    #[test]
+    fn a_summary_cannot_be_reordered_or_carry_unseen_characters() {
+        assert_eq!(
+            super::clean_summary("rm a\u{202e}txt\u{2066}b\u{200b}c\nd \u{e9}"),
+            "rm a txt b c d \u{e9}"
+        );
+    }
 }
 
 fn origin_name(origin: Origin) -> &'static str {
