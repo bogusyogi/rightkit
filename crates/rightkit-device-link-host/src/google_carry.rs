@@ -10,6 +10,7 @@ use crate::shared::Shared;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn google_install_here(p: &Ports, request: &Value) -> Result<Value, HostError> {
+    p.owner.google_allowed()?;
     let token = request
         .get("params")
         .and_then(|params| params.get("refreshToken"))
@@ -38,14 +39,13 @@ impl Shared {
         use serde_json::json;
 
         use crate::error::str_param;
-        use crate::peer_calls::peer_call;
+        use crate::peer_calls::{paired_computers, peer_call, state_unavailable};
         use crate::util::{audit, now_ms, short};
 
         let device_id = str_param(params, "deviceId")?;
-        let computer: String = self
-            .p
-            .live
-            .history_peers()
+        let computer: String = paired_computers(&self.p)
+            .transpose()
+            .map_err(state_unavailable)?
             .unwrap_or_default()
             .into_iter()
             .find(|(id, _)| id == device_id)

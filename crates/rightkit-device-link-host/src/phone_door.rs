@@ -50,11 +50,12 @@ impl PhoneService {
     ) -> Result<Value, HostError> {
         let mut send = || self.handle(caller, request);
         match self.p.live.own_id() {
-            Some(computer) => {
-                self.p
-                    .owner
-                    .chat_send(&computer, &caller.device_id, &request["params"], &mut send)
-            }
+            Some(computer) => self.p.owner.chat_send(
+                Some(&computer),
+                &caller.device_id,
+                &request["params"],
+                &mut send,
+            ),
             None => send(),
         }
     }

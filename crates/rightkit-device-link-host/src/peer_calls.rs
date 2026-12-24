@@ -250,7 +250,7 @@ fn known_peer(p: &Ports, device_id: &str) -> Option<PeerInfo> {
 }
 
 /// The paired computers as `(id, name)`; `None` while the device link is off.
-fn paired_computers(p: &Ports) -> Option<Result<Vec<(String, String)>, MeshError>> {
+pub(crate) fn paired_computers(p: &Ports) -> Option<Result<Vec<(String, String)>, MeshError>> {
     let trust = p.live.trust()?;
     Some(trust.members().map(|members| {
         members
@@ -264,7 +264,7 @@ fn paired_computers(p: &Ports) -> Option<Result<Vec<(String, String)>, MeshError
     }))
 }
 
-fn state_unavailable(error: MeshError) -> HostError {
+pub(crate) fn state_unavailable(error: MeshError) -> HostError {
     HostError::retry("state_unavailable", error.to_string())
 }
 

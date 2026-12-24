@@ -216,14 +216,17 @@ pub trait OwnerServices: Send + Sync + 'static {
     fn chat_was_read(&self, phone: &str, answer: &Value);
     fn push_forget(&self, device: &str);
     fn push_key_digest(&self, key: &str, team: &str, p8: &str) -> String;
+    /// Also tells the alert sender that the key changed.
     fn push_key_set(&self, key: &str, team: &str, p8: &str) -> Result<(), HostError>;
-    /// Whether there was a key.
+    /// Whether there was a key. Also tells the alert sender that the key changed.
     fn push_key_clear(&self) -> Result<bool, HostError>;
     fn push_key_status(&self) -> Result<Value, HostError>;
     /// The Google sign-in made here and not carried yet.
     fn google_pending(&self) -> Result<Option<PendingGrant>, HostError>;
     fn google_forget(&self) -> bool;
-    /// Keep a carried Google sign-in, if this computer may hold one.
+    /// An error while this computer may not hold a Google sign-in. Asked before the token is read.
+    fn google_allowed(&self) -> Result<(), HostError>;
+    /// Keep a carried Google sign-in.
     fn google_install(&self, token: &str) -> Result<(), HostError>;
 }
 

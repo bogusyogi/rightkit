@@ -11,7 +11,6 @@ use rightkit_mesh::circle_ledger::{self, LedgerFile};
 use rightkit_mesh::circle_pull::Puller;
 use rightkit_mesh::devicelink::wire::unhex;
 use rightkit_mesh::{MeshError, RecordStore, RegistryTrust};
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::error::HostError;
@@ -40,16 +39,6 @@ pub(crate) const LEASE_WINDOW: Window = Window {
 static LEDGER_IO: Mutex<()> = Mutex::new(());
 static HOUSEHOLD_IO: Mutex<()> = Mutex::new(());
 pub(crate) static PULLS: Puller = Puller::new(PULL_GAP);
-
-pub(crate) fn read_json<T: DeserializeOwned + Default>(path: &Path) -> T {
-    match std::fs::read(path) {
-        Ok(raw) => serde_json::from_slice(&raw).unwrap_or_else(|_| {
-            unreadable(path);
-            T::default()
-        }),
-        Err(_) => T::default(),
-    }
-}
 
 pub(crate) fn unreadable(path: &Path) {
     log::error(
