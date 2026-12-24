@@ -271,6 +271,8 @@ extension AgentConversationModel {
         } else {
             queue.settleInFlight(succeeded: false)
         }
+        // An empty queue is left running: what is queued from now on is sent as usual.
+        guard !queue.isEmpty else { return }
         queue.pauseForInterrupt()
         queueGoesFirst = true
     }
