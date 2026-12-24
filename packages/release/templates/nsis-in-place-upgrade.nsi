@@ -885,7 +885,8 @@ Function RkRestore
 FunctionEnd
 
 ; NSIS raises some failures itself (a damaged payload, a full disk), and a user can cancel. An app that has something to do then, such as
-; starting itself again, defines NSIS_HOOK_INSTALLFAILED: by then the previous files are back. It keeps no backup of its own.
+; starting itself again, defines NSIS_HOOK_INSTALLFAILED: by then the previous files are back, unless $RkRestoreFailed
+; names one that is still in use. It keeps no backup of its own.
 Function .onInstFailed
   ${If} $RkArmed = 1
     Call RkRestore
