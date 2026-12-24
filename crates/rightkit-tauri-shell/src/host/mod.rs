@@ -709,6 +709,19 @@ mod host_services_tests {
         snapshot.values.as_object().unwrap()
     }
 
+    #[cfg(feature = "license")]
+    #[test]
+    fn a_licence_client_that_did_not_start_registers_nothing_and_is_reported() {
+        let mut said = None;
+        let builder = crate::host::HostServices::builder().license_client_or_free(
+            crate::host::ServiceTrust::for_labels(["main"]),
+            Err("no store".to_string()),
+            |error| said = Some(error),
+        );
+        assert_eq!(said.as_deref(), Some("no store"));
+        assert!(!builder.slots.contains_key(&crate::host::ServiceId::LICENSE));
+    }
+
     // ---- settings bridge ----------------------------------------------------------------------
 
     #[test]
