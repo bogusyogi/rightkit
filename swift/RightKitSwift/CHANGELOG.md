@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## Unreleased
+- Added, not compiled: `RightKitHubSupervisor` and `RightKitHubSupervisorEvent` (`RightKitEngineClient`, macOS): a host's supervision of its hub app, with the owner channel, crash latch, spawn-failure fallback and stall restarts. `RightKitEngineClient` now depends on `RightKitSystem` on macOS.
 - Added, not compiled: `RightKitViewerWatch`, `RightKitLoginItemMonitor` and `RightKitSettingAccess.idOr(_:get:set:)` (`RightKitSystem`), `UsageStore.publishedChanges` (`RightKitAIUsage`), and `RightKitMiddleButtonConflict.Choice` is `CaseIterable` (`RightKitHotkeys`): state publishing rules a notch host held itself.
 - Added, not compiled: `UsageSignInInstruction` with `UsageSignInRoute.instruction(mustRun:isInstalled:)`, `ClaudeUsageWording.unnamedRow(_:weekly:)` and `RightKitCodexProfile.signInRoute(name:)` (`RightKitAIUsage`), and `RightKitClaudeProfile.labelledName(_:)` (`RightKitAgentSessions`): sign-in and naming rules a host held itself.
 - Added, not compiled: `HostNotchState.Account(source:snapshot:…)` and `HostClaudeLogin` (`RightKitAIUsage`, macOS): a usage source's row of the notch state, built from its readings and the Claude account book. `RightKitAIUsage` now depends on `RightKitApprovals` on macOS.

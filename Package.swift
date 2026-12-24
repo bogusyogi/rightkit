@@ -230,7 +230,7 @@ let package = Package(
         .target(name: "RightKitSystem", path: "swift/RightKitSwift/Sources/RightKitSystem"),
         .testTarget(name: "RightKitSystemTests", dependencies: ["RightKitSystem"], path: "swift/RightKitSwift/Tests/RightKitSystemTests"),
         .target(name: "CRightKitEngine", path: "swift/RightKitSwift/Sources/CRightKitEngine"),
-        .target(name: "RightKitEngineClient", path: "swift/RightKitSwift/Sources/RightKitEngineClient"),
+        .target(name: "RightKitEngineClient", dependencies: [.target(name: "RightKitSystem", condition: .when(platforms: [.macOS]))], path: "swift/RightKitSwift/Sources/RightKitEngineClient"),
         .target(name: "RightKitEngine", dependencies: ["CRightKitEngine", "RightKitEngineClient"], path: "swift/RightKitSwift/Sources/RightKitEngine"),
         .target(name: "RightKitHub", dependencies: ["RightKitEngineClient"], path: "swift/RightKitSwift/Sources/RightKitHub"),
         .target(name: "RightKitHubQA", dependencies: ["RightKitHub"], path: "swift/RightKitSwift/Sources/RightKitHubQA"),
