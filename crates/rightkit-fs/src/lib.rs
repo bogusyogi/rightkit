@@ -212,7 +212,7 @@ pub use names::{
 #[cfg(feature = "fs")]
 pub use netfs::is_network_filesystem;
 #[cfg(feature = "fs")]
-pub use owned_temp::{sweep_owned_temps, OwnedTemp};
+pub use owned_temp::{sweep_owned_temps, sweep_owned_temps_in_local_only_dir, OwnedTemp};
 pub use plain::{canonicalize_plain, plain_path};
 #[cfg(feature = "fs")]
 pub use private::{

@@ -138,6 +138,8 @@ mod tests {
             &format!("pid={}\n", std::process::id()),
             &format!("pid={dead}\n"),
         );
+        // Removal needs both; a Linux container without a machine id records no identity.
+        let removable = text.contains("\nhost=") && text.contains("\nmachine=");
         fs::write(&record, text).unwrap();
         let unrecorded = d.path().join(format!(".still.mp4.rktmp-{dead}-0-0"));
         fs::write(&unrecorded, b"x").unwrap();
@@ -156,9 +158,11 @@ mod tests {
         )
         .is_err());
 
-        assert!(!leftover.exists());
+        assert_eq!(leftover.exists(), !removable);
         assert!(unrecorded.exists());
-        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
+        // A kept temp keeps its record.
+        let files = if removable { 1 } else { 3 };
+        assert_eq!(fs::read_dir(d.path()).unwrap().count(), files);
     }
 
     #[test]
