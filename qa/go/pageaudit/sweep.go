@@ -1,7 +1,8 @@
 package pageaudit
 
 // The walks of a visual audit over a shell app's pages. The app names the pages and sizes, and judges what it gets. A
-// walk fails when it has nothing to look at or a picture it took is missing.
+// walk fails when it has nothing to look at or a picture it took is missing. A page that fails does not stop a size
+// sweep: the rest is walked and the run fails at its end.
 
 import (
 	"fmt"
@@ -59,7 +60,8 @@ func (a ThemeSweep) Run(t testing.TB, s Camera, osName string, width, height uin
 }
 
 // SizeSweep takes a picture of the top and the bottom of every page at each window size. It fails on a control that
-// leaves the window sideways, and on a page where it finds no control and that is not declared to have none.
+// leaves the window sideways, on a page where it finds no control it can check and that is not declared to have none,
+// and on a page declared to have none that has one.
 type SizeSweep struct {
 	Shell appdriver.Shell
 	// Area, when set, stands between the size and the page in each picture's name.
@@ -81,6 +83,8 @@ func (a SizeSweep) checkDeclared(t testing.TB) {
 	}
 }
 
+// outsideWidth returns the controls of page that leave the window sideways, after judging whether the page had the
+// controls it should: only those a person can see are checked, so only those count.
 func (a SizeSweep) outsideWidth(t testing.TB, s appdriver.Screen, page string, width uint32) []string {
 	t.Helper()
 	controls := fmt.Sprintf("[data-page=%[1]s] button, [data-page=%[1]s] a, [data-page=%[1]s] input, [data-page=%[1]s] select", page)
@@ -88,12 +92,20 @@ func (a SizeSweep) outsideWidth(t testing.TB, s appdriver.Screen, page string, w
 	if err != nil {
 		t.Fatalf("page controls: %v", err)
 	}
-	if len(found) == 0 {
-		if reason, declared := a.NoControls[page]; declared {
-			t.Logf("the page %s has no control, as declared: %s", page, reason)
-			return nil
+	checked := 0
+	for _, control := range found {
+		if control.Visible && appdriver.Rect(control) != nil {
+			checked++
 		}
-		t.Fatalf("the page %s: %s matches no control, so nothing would be looked at", page, controls)
+	}
+	reason, declared := a.NoControls[page]
+	switch {
+	case declared && checked != 0:
+		t.Errorf("the page %s is declared to have no control and has %d", page, checked)
+	case declared:
+		t.Logf("the page %s has no control, as declared: %s", page, reason)
+	case checked == 0:
+		t.Errorf("the page %s: %s matches no control a person can see, so nothing was looked at", page, controls)
 	}
 	clipped, err := appdriver.OutsideWidth(s, controls, width)
 	if err != nil {
@@ -102,8 +114,8 @@ func (a SizeSweep) outsideWidth(t testing.TB, s appdriver.Screen, page string, w
 	return clipped
 }
 
-// Run walks the sizes; seen gets each picture's name and the controls outside the window in it, before the walk fails on
-// them.
+// Run walks the sizes; seen gets each picture's name and the controls outside the window in it, before the walk marks
+// the run as failed for them.
 func (a SizeSweep) Run(t testing.TB, s Camera, seen func(name string, clipped []string)) {
 	t.Helper()
 	if len(a.Pages) == 0 || len(a.Sizes) == 0 {
@@ -117,7 +129,7 @@ func (a SizeSweep) Run(t testing.TB, s Camera, seen func(name string, clipped []
 		clipped := a.outsideWidth(t, s, page, width)
 		seen(name, clipped)
 		if len(clipped) != 0 {
-			t.Fatalf("%s: controls leave the window sideways: %q", name, clipped)
+			t.Errorf("%s: controls leave the window sideways: %q", name, clipped)
 		}
 	}
 	for _, size := range a.Sizes {

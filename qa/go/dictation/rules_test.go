@@ -167,6 +167,13 @@ func TestNothingIsRecordedWithoutAHistoryToCleanUp(t *testing.T) {
 	}
 }
 
+func TestAHistoryWithNoTabIsNotTracked(t *testing.T) {
+	r, returned := record(func(r testing.TB) { TrackHistory(r, "no-tab", nil, HistoryPage{}, "", 1) })
+	if returned || !strings.Contains(r.failure, "names no tab") {
+		t.Errorf("went on %v, failure %q", returned, r.failure)
+	}
+}
+
 func TestASealThatFailedCannotBePassedByTheHost(t *testing.T) {
 	for want, seal := range map[string]Seal{
 		"discarded the recording": {Events: 1, Discarded: true},

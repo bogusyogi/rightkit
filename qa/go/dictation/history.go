@@ -242,6 +242,9 @@ func Tracked(key any) *History {
 // end of the test it deletes the rows those recordings added and no other; log is the app's event log.
 func TrackHistory(t testing.TB, key any, page Page, at HistoryPage, log string, most int) *History {
 	t.Helper()
+	if len(at.Tabs) == 0 {
+		t.Fatalf("the history page names no tab, so this journey's recordings could not be removed")
+	}
 	track := &History{page: page, at: at, log: log, most: most}
 	for _, tab := range at.Tabs {
 		rows, err := readTab(page, at, tab)

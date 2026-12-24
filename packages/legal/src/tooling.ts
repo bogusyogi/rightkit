@@ -305,6 +305,8 @@ export interface LegalGateContractConfig {
   agreementStatement: string;
   /** Document roles the gate lists, in manifest order. The manifest must hold exactly one document per role. */
   roles: readonly string[];
+  /** Roles the manifest may hold that the gate does not list. Default `third_party_notices`. */
+  unlistedRoles?: readonly string[];
 }
 
 export interface LegalGateContract {
@@ -340,6 +342,11 @@ export function planLegalGateContract(config: LegalGateContractConfig, appRoot =
     .map((document) => ({ title: document.title, url: document.publicUrl }));
   if (documents.length !== roles.size) {
     throw new Error(`legal manifest must contain exactly the ${roles.size} checkout-role documents`);
+  }
+  const unlisted = new Set<string>(config.unlistedRoles ?? ["third_party_notices"]);
+  const unknown = manifest.documents.filter((document) => !roles.has(document.role) && !unlisted.has(document.role));
+  if (unknown.length > 0) {
+    throw new Error(`legal manifest holds documents the gate does not know: ${unknown.map((document) => document.role).join(", ")}`);
   }
   const contract: LegalGateContract = {
     acceptanceVersion: manifest.acceptanceVersion,

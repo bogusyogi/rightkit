@@ -58,8 +58,11 @@ type recorder struct {
 func (r *recorder) Helper()             {}
 func (r *recorder) Logf(string, ...any) {}
 func (r *recorder) Failed() bool        { return r.failure != "" }
+func (r *recorder) Errorf(format string, args ...any) {
+	r.failure += fmt.Sprintf(format, args...) + "\n"
+}
 func (r *recorder) Fatalf(format string, args ...any) {
-	r.failure = fmt.Sprintf(format, args...)
+	r.failure += fmt.Sprintf(format, args...)
 	runtime.Goexit()
 }
 
@@ -101,8 +104,8 @@ func TestASizeSweepRefusesWhatItCannotPass(t *testing.T) {
 		t.Errorf("no page: %q", failure)
 	}
 	failure, names := sizes(pages, "", camera{dir: t.TempDir(), controls: clipped, picture: "png"})
-	if !strings.Contains(failure, "leave the window sideways") || len(names) != 1 {
-		t.Errorf("a clipped control: %q after %q", failure, names)
+	if !strings.Contains(failure, "leave the window sideways") || len(names) != 2 {
+		t.Errorf("a clipped control fails the run and the walk goes on: %q after %q", failure, names)
 	}
 	if failure, _ := sizes(pages, "", camera{dir: t.TempDir(), controls: inside}); !strings.Contains(failure, "is empty") {
 		t.Errorf("a missing picture: %q", failure)
@@ -110,6 +113,15 @@ func TestASizeSweepRefusesWhatItCannotPass(t *testing.T) {
 	none := camera{dir: t.TempDir(), controls: `{"count":0,"matches":[]}`, picture: "png"}
 	if failure, _ := sizes(pages, "", none); !strings.Contains(failure, "the page home") || !strings.Contains(failure, "matches no control") {
 		t.Errorf("no control: %q", failure)
+	}
+	hidden := camera{dir: t.TempDir(), controls: `{"count":1,"matches":[{"text":"Save","visible":false,"box":[10,0,100,20]}]}`, picture: "png"}
+	if failure, _ := sizes(pages, "", hidden); !strings.Contains(failure, "matches no control") {
+		t.Errorf("only a hidden control: %q", failure)
+	}
+	stale := SizeSweep{Shell: appdriver.Shell{Ready: "#shell"}, Pages: pages, NoControls: map[string]string{"home": "text"}, Sizes: [][2]uint32{{900, 560}}, Reach: 100}
+	shown := camera{dir: t.TempDir(), controls: inside, picture: "png"}
+	if failure := record(func(t testing.TB) { stale.Run(t, shown, func(string, []string) {}) }); !strings.Contains(failure, "declared to have no control and has") {
+		t.Errorf("a declared page with a control: %q", failure)
 	}
 	for want, declared := range map[string]map[string]string{
 		"":              {"home": "a page of text"},

@@ -67,7 +67,7 @@ test("the suite notice rules rebind a CRLF notice, keep its line ends and then p
 
 test("the gate contract is planned from the manifest, and a missing or stale one is refused", (t) => {
   const { root, write, manifest } = app(t);
-  const config = { agreementStatement: "I agree", roles: ["license", "eula"] };
+  const config = { agreementStatement: "I agree", roles: ["license", "eula"], unlistedRoles: ROLES.slice(2) };
   const expected = {
     acceptanceVersion: "example-v1",
     materialSha256: materialAcceptanceDigest(manifest),
@@ -81,4 +81,7 @@ test("the gate contract is planned from the manifest, and a missing or stale one
   write("src/generated/legal-contract.json", JSON.stringify({ ...expected, agreementStatement: "old" }));
   assert.throws(() => assertLegalGateContract(config, root), /out of date/);
   assert.throws(() => planLegalGateContract({ ...config, roles: ["license", "absent"] }, root), /exactly the 2 checkout-role documents/);
+  const listed = ROLES.filter((role) => role !== "third_party_notices");
+  assert.equal(planLegalGateContract({ agreementStatement: "I agree", roles: listed }, root).contract.documents.length, 5);
+  assert.throws(() => planLegalGateContract({ agreementStatement: "I agree", roles: listed.slice(0, 4) }, root), /does not know: privacy_notice/);
 });
