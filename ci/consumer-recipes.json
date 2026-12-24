@@ -5203,6 +5203,16 @@
         "README.md": "dc58e116c0bbae8481e3866ede790db147cd20aa4155619cfe42872ea9f3531d",
         "src/main.rs": "27437b51c3ea9627018c9194fce3739e1dfe28d1b782b282b2fdb4c8b3bb2fa5"
       }
+    },
+    "rightkit-content-views": {
+      "pkId": "PK299",
+      "id": "ci/consumers/rightkit-content-views/src/main.rs",
+      "files": {
+        "Cargo.toml": "ac4e8a21c330cb28b0bf44535df019c2e2d9fe5a6d4136daffdd65c9dbac4388",
+        "README.md": "a2c25cb8f609dc050da8c95443ff8005b7188db6aa326db411ec3e3f9e3e9820",
+        "build.rs": "a15dcd4d69ec26853c55178a58c86519d147c9a5cf9e809d3e190d9ef59e390d",
+        "src/main.rs": "012c9dcc819c1f337468dc01513b76065fd2c1676f61183bbc262149805c6f79"
+      }
     }
   }
 }
