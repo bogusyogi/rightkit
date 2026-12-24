@@ -309,8 +309,11 @@ mod interactive_session {
         pub(super) effort: Option<String>,
     }
 
+    /// The session `--resume` or `--continue` names. With `within`, `--continue` takes the newest
+    /// session of that workspace only.
     pub(super) async fn resolve_launch_session(
         launch: &super::LaunchCli,
+        within: Option<&str>,
     ) -> Result<Option<LaunchSession>, String> {
         if launch.resume.is_none() && !launch.continue_last {
             return Ok(None);
@@ -339,6 +342,7 @@ mod interactive_session {
                         Some("archived" | "deleted")
                     )
                 })
+                .filter(|row| within.is_none_or(|workspace| row_is_in_workspace(row, workspace)))
                 .max_by_key(|row| {
                     row.get("updatedAt")
                         .or_else(|| row.get("updated_at"))
@@ -364,6 +368,13 @@ mod interactive_session {
             model: string("model"),
             effort: string("effort"),
         }))
+    }
+
+    fn row_is_in_workspace(row: &serde_json::Value, workspace: &str) -> bool {
+        row.get("workspaceRoot")
+            .or_else(|| row.get("workspace"))
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|root| crate::api::same_path(root, std::path::Path::new(workspace)))
     }
 
     pub(super) async fn resolve_launch_route_state(
@@ -1766,7 +1777,7 @@ mod interactive_session {
     /// guessing, and this function falls back to the line-oriented loop when
     /// it does.
     pub(crate) async fn run(launch: super::LaunchCli) -> i32 {
-        let requested_session = match resolve_launch_session(&launch).await {
+        let requested_session = match resolve_launch_session(&launch, None).await {
             Ok(session) => session,
             Err(error) => {
                 eprintln!("{error}");
@@ -8461,6 +8472,15 @@ fn hook_error_notice(event: &serde_json::Value) -> String {
     #[cfg(test)]
     mod session_view_tests {
         use super::*;
+
+        #[test]
+        fn continue_in_a_workspace_passes_over_sessions_of_another() {
+            let here = tempfile::tempdir().unwrap();
+            let there = tempfile::tempdir().unwrap();
+            let row = serde_json::json!({"workspaceRoot": there.path().to_str().unwrap()});
+            assert!(!row_is_in_workspace(&row, here.path().to_str().unwrap()));
+            assert!(row_is_in_workspace(&row, there.path().to_str().unwrap()));
+        }
 
         #[test]
         fn a_delta_of_another_chat_is_not_shown_in_this_one() {

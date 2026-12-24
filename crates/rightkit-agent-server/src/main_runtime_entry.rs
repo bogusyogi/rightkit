@@ -651,7 +651,7 @@ fn print_launch_run_argv(
 /// the process with the run's exit code). Returns only on a launch error.
 async fn run_print_launch(launch: LaunchCli, prompt: String) {
     let mut launch = launch;
-    let session = match interactive_session::resolve_launch_session(&launch).await {
+    let session = match interactive_session::resolve_launch_session(&launch, None).await {
         Ok(session) => session,
         Err(error) => {
             eprintln!("{error}");
@@ -1039,6 +1039,8 @@ async fn async_main(mut cli: Cli) {
                     &reason,
                 ));
             }
+            // `--continue` looks in the folder the run was started for, not in a new worktree.
+            let continue_within = gate_workspace.clone();
             // `--worktree`: the run's workspace is a new git worktree of this repository,
             // made only now that the workspace is known to be trusted (and never for a dry run).
             if let Some(given) = args.worktree.clone() {
@@ -1094,7 +1096,8 @@ async fn async_main(mut cli: Cli) {
                     provider: args.provider.clone(),
                     ..LaunchCli::default()
                 };
-                match interactive_session::resolve_launch_session(&launch).await {
+                let within = Some(continue_within.as_str());
+                match interactive_session::resolve_launch_session(&launch, within).await {
                     Ok(Some(session)) => run_session_id = Some(session.id),
                     Ok(None) => {}
                     Err(error) => {

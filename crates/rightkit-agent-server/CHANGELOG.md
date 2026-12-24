@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0
+- Fixed: `run --continue` continued the newest session of any workspace, running it against this one. It now takes the newest session of the run's workspace. Not compiled.
 - Fixed: in a sub-agent chat an approval or question was never shown, so the turn waited forever and stopping it left the agent running. It is now refused at once and the chat says so; stopping the turn stops the agent. Not compiled.
 - Fixed: `/new` in a chat whose folder has no repository entry started the new chat in the launch directory. It now starts in that chat's folder. Not compiled.
 - Fixed: after switching chats during a turn, typed text was pushed into the old chat's turn and its streamed reply appeared in the new chat. Such text is now queued and the reply stays with its own chat. Not compiled.
