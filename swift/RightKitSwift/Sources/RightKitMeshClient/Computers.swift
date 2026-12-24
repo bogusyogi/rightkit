@@ -379,6 +379,15 @@ public final class ComputerFeed {
         } catch {}
     }
 
+    /// The requests to offer the owner: something waits and the computer may be reached.
+    public var offeredAdmin: AdminQueue? {
+        guard path.mayReach, let admin, admin.waitingCount > 0 else { return nil }
+        return admin
+    }
+
+    /// The takeover to offer the owner, only while the computer may be reached.
+    public var offeredSpot: SpotTakeover? { path.mayReach ? spot : nil }
+
     public private(set) var browserRequests: [BrowserRequest] = []
     public private(set) var browserSessions: [BrowserSession] = []
     /// The sessions that need the owner to sign in.
