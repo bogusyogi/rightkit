@@ -193,14 +193,18 @@ pub fn seal_plaintext_store(store: &Path, key: &[u8; 32]) -> Result<SealReport, 
         }
     };
     // Windows cannot replace an open file, and refuses when another program has just opened it.
-    // Elsewhere the store stays locked until it is replaced; SQLite refuses to write a database
-    // file that was moved away, so a program that waited for the lock gets an error.
+    // Elsewhere a program that opened the old file and waits for its lock would go on with it and,
+    // finding the log of the new store by its name, damage that one. The lock is kept until every
+    // such wait has run out.
     #[cfg(windows)]
     drop(plain);
     rightkit_fs::publish_file(&sealing, store)
         .map_err(|error| format!("swap in the encrypted store: {error}"))?;
     #[cfg(not(windows))]
-    drop(plain);
+    {
+        std::thread::sleep(Duration::from_millis(rightkit_db::BUSY_TIMEOUT_MS + 1_000));
+        drop(plain);
+    }
     settle_interrupted_seal(store, Some(key))?;
     Ok(SealReport { tables, rows })
 }
@@ -216,7 +220,12 @@ fn write_checked_copy(
     let before =
         table_digest(plain).map_err(|error| format!("read the plaintext store: {error}"))?;
     let backup = plaintext_backup_path(store);
-    rightkit_db::online_backup_to(&DbOptions::new(store), plain, &backup, None)
+    let options = DbOptions {
+        // The time the whole backup may take.
+        busy_timeout: Duration::from_secs(600),
+        ..DbOptions::new(store)
+    };
+    rightkit_db::online_backup_to(&options, plain, &backup, None)
         .map_err(|error| format!("back up {}: {error}", store.display()))?;
     export_encrypted_from(plain, sealing, key)
         .map_err(|error| format!("export the encrypted copy: {error}"))?;
