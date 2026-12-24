@@ -162,6 +162,27 @@ impl ConnectFailed {
     }
 }
 
+/// The command line in front of [`connect`]: help, or `connect <device> <port>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeshCommand<'a> {
+    Help,
+    Connect { device: &'a str, port: &'a str },
+}
+
+impl<'a> MeshCommand<'a> {
+    /// `None` when the words are neither; the host prints its usage.
+    pub fn parse(arguments: &'a [String]) -> Option<Self> {
+        let help = |word: &String| matches!(word.as_str(), "help" | "--help" | "-h");
+        if arguments.is_empty() || arguments.iter().any(help) {
+            return Some(Self::Help);
+        }
+        match arguments {
+            [command, device, port] if command == "connect" => Some(Self::Connect { device, port }),
+            _ => None,
+        }
+    }
+}
+
 /// The ssh proxy command: asks `call` for a local door to port 22 of `device`, then carries
 /// `input` and `output` through it.
 pub fn connect(
@@ -194,6 +215,28 @@ mod tests {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         listener
+    }
+
+    #[test]
+    fn the_mesh_command_takes_connect_a_device_and_a_port() {
+        let words = |line: &str| {
+            line.split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            MeshCommand::parse(&words("connect box 22")),
+            Some(MeshCommand::Connect {
+                device: "box",
+                port: "22"
+            })
+        );
+        for help in ["", "connect -h", "help"] {
+            assert_eq!(MeshCommand::parse(&words(help)), Some(MeshCommand::Help));
+        }
+        for bad in ["connect box", "open box 22"] {
+            assert_eq!(MeshCommand::parse(&words(bad)), None, "{bad}");
+        }
     }
 
     #[test]

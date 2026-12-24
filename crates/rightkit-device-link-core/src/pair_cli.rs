@@ -193,8 +193,6 @@ pub enum Why {
     Lost,
     /// What was given to `join` is not an endpoint id.
     NotAnEndpointId,
-    /// The engine did not return a pairing id.
-    NoPairingId,
     /// The code is not the right digits.
     BadCode,
 }
@@ -371,7 +369,10 @@ impl Pairing<'_> {
         };
         let joined = self.ask(pair_join, json!({ "host": host }))?;
         let Some(pairing_id) = joined.get("pairingId").and_then(Value::as_str) else {
-            return Err(refused(pair_join, Why::NoPairingId));
+            // The session may have been opened, so this is not a refusal.
+            return Err(engine(pair_join)(Failure::Unknown(
+                "the engine did not return a pairing id".to_string(),
+            )));
         };
         let host_name = joined.get("hostName").and_then(Value::as_str);
         say(Said::Connected {
