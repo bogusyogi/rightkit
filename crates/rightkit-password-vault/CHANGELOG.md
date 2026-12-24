@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.4
+- Fixed, not compiled: an item moved to another collection on one device never moved on the others, and its later changes were refused there. `import_revision` now takes a revision of another collection when it follows the item's one head, and moves the item. Edits made on both sides of a move before they sync are still refused. (audit rightkit-039-1)
 - Fixed, not compiled: a new HOTP seed or new recovery codes saved over old ones start unused. They kept the old counter and the old used marks, so codes were refused or never handed out. A code that was spent stays spent when the list is reordered, extended or put back, and a key keeps its counter in any spelling.
 
 - Additive. `client::VaultClient::list_query` lists and searches in one call.

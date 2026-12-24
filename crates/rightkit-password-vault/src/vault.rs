@@ -1862,9 +1862,10 @@ impl Vault {
     ///
     /// It is stored as a head if its parents are known (or it starts a new item), otherwise as a detached head: a
     /// second head if the item already has one, which then shows in `conflicts`. Refused: another vault's revision,
-    /// an unknown collection, an item that lives in another collection, a revision id already held with different
-    /// content, a loop in the parent links, and a live revision whose parents are all tombstones (no resurrection).
-    /// A parent that was already replaced loses its sealed content; a re-import of a known revision is a no-op.
+    /// an unknown collection, an item that lives in another collection (unless the revision is live and follows the
+    /// item's one head: a move made on another device, which the item then follows), a revision id already held with
+    /// different content, a loop in the parent links, and a live revision whose parents are all tombstones (no
+    /// resurrection). A parent that was already replaced loses its sealed content; a re-import of a known revision is a no-op.
     pub fn import_revision(
         &mut self,
         envelope: &RevisionEnvelope,
@@ -1884,12 +1885,6 @@ impl Vault {
         let existing = self.file.items.iter().position(|i| i.id == envelope.item);
         if let Some(at) = existing {
             let item = self.file.items.get(at).ok_or(Error::Unknown("item"))?;
-            if item.collection != envelope.collection {
-                return Err(Error::Invalid {
-                    what: "revision",
-                    reason: "its item is in another collection",
-                });
-            }
             if let Some(known) = item.revisions.iter().find(|r| r.id == envelope.revision) {
                 let same = known.parents == envelope.parents
                     && known.epoch == envelope.epoch
@@ -1912,6 +1907,18 @@ impl Vault {
                         reason: "that revision id already holds different content",
                     })
                 };
+            }
+            // A move: a live revision of another collection that follows the item's one head.
+            let moves = !envelope.tombstone
+                && matches!(
+                    heads_of(item).as_slice(),
+                    [head] if envelope.parents.contains(&head.id)
+                );
+            if item.collection != envelope.collection && !moves {
+                return Err(Error::Invalid {
+                    what: "revision",
+                    reason: "its item is in another collection",
+                });
             }
         }
         if !envelope.tombstone {
@@ -1969,6 +1976,7 @@ impl Vault {
         let heads = match existing {
             Some(at) => {
                 let item = self.file.items.get_mut(at).ok_or(Error::Unknown("item"))?;
+                item.collection = envelope.collection.clone();
                 item.revisions.push(revision);
                 prune(item);
                 heads_of(item).len()
@@ -2295,6 +2303,47 @@ mod tests {
 
     fn as_bytes(map: serde_json::Map<String, serde_json::Value>) -> Result<Vec<u8>> {
         serde_json::to_vec(&map).map_err(|_| Error::Format("test envelope"))
+    }
+
+    #[test]
+    fn an_item_moved_on_another_device_moves_here_and_takes_later_changes() -> Result<()> {
+        let (mut here, kit) =
+            Vault::create_in_memory("correct horse", "Personal", KdfParams::minimum())?;
+        let personal = here.collections()?.remove(0).id;
+        let work = here.add_collection("Work")?.id;
+        let mut there = Vault::open_from_bytes(&here.to_bytes()?)?;
+        there.unlock("correct horse", &kit.secret_key)?;
+        let item = here.save(draft(&personal, None), 1)?.id;
+        let mut sent = Vec::new();
+        for (at, collection, password) in [
+            (2, &personal, "synthetic-password-1"),
+            (3, &work, "synthetic-password-1"),
+            (4, &work, "synthetic-password-2"),
+        ] {
+            let mut next = draft(collection, Some(item.clone()));
+            next.secrets.insert(
+                "password".to_string(),
+                SecretString::new(password.to_string()),
+            );
+            here.save(next, at)?;
+            let head = here.primary_revision(&item)?;
+            sent.push(here.export_revision(&item, &head)?);
+        }
+        let [before, moved, after] = sent.as_slice() else {
+            return Err(Error::Format("test envelopes"));
+        };
+        there.import_revision(before, 5)?;
+        // Not following the head held there, so not a move it can place.
+        assert!(there.import_revision(after, 5).is_err());
+        there.import_revision(moved, 5)?;
+        there.import_revision(after, 5)?;
+        assert_eq!(there.collection_of(&item)?, work);
+        assert!(there.conflicts()?.is_empty());
+        assert!(there.reveal(&item, "password")?.expose() == "synthetic-password-2");
+        // A revision from before the move changes nothing when it comes again.
+        there.import_revision(before, 6)?;
+        assert_eq!(there.collection_of(&item)?, work);
+        Ok(())
     }
 
     #[test]
