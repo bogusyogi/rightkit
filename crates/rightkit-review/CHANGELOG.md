@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.2
+- Additive (feature `engine-commands`): `render_qa::cmd`, the engine methods `qa.run`, `qa.list` and `package.build`, moved from CutRight; the application passes `QaHost` (its `QaTools`, speech engine, default preset and no-render words). `render_qa::files` (feature `render-qa`) finds the newest render and caption sidecar and lists stored reports. Not compiled.
+
 ## 0.6.1
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.6.0 requires 0.4.9. The 0.6.0 manifest on crates.io stays as published; this version carries the new requirements.

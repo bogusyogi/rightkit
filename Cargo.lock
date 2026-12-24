@@ -13892,7 +13892,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-review"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "chrono",
  "hex",
@@ -13902,10 +13902,12 @@ dependencies = [
  "rightkit-code-audit-provider-sdk",
  "rightkit-daemon",
  "rightkit-daemon-remote",
+ "rightkit-engine-host",
  "rightkit-evidence-contracts",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-timeline",
+ "rightkit-transcript",
  "rightkit-video-project",
  "ring",
  "serde",
