@@ -425,11 +425,13 @@ export async function reviewSkillProvenance(
   );
 }
 
+/** Answers 409 and writes nothing when the skill on disk is not the one with `expectedFingerprint`. */
 export async function saveSkill(
   config: DaemonConfig,
   slug: string,
   body: {
     content: string;
+    expectedFingerprint: string;
     enabled?: boolean;
   },
 ): Promise<SkillSaveResponse> {

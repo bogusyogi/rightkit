@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- Additive: `carry`, `CarryStop`, `Home::{status, mail_failure, discover_mail, fetch_mail, calendar_events}`; written, not compiled.
 - Requires `rightkit-google-apis` 0.3.0, which removes `discovery::Fault::Text`.
 
 ## 0.3.0 (unpublished, `publish = false`)

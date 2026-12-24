@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useTranslation } from '../../i18n';
+import { enterConfirms } from './enterConfirms';
 
 export interface SplitCellDialogProps {
   isOpen: boolean;
@@ -135,7 +136,7 @@ export function SplitCellDialog({
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
-      if (event.key === 'Enter') handleApply();
+      if (enterConfirms(event)) handleApply();
     },
     [handleApply, onClose]
   );

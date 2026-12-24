@@ -2,6 +2,9 @@
 
 ## 0.3.0
 
+- Data loss fixed: `schedule_cron` erased every other schedule's bot profile, recipe and unknown fields when it registered or cancelled one, and wrote back schedules deleted elsewhere. It uses `rightkit_scheduler::store` now. A trigger that names a time zone keeps it when the call names none. `schedule_cron_tool::ScheduleLifecycleState` is `rightkit-scheduler`'s. Not compiled.
+- Fix: `workspace_checkpoint` keeps files that git tracks although `.gitignore` names them. A checkpoint left them out, and a restore then deleted them, with the edits. A restore leaves what is staged as it was, and does not start when the workspace as it is now cannot be saved first. Each checkpoint has a ref (`refs/<slug>/checkpoints/<id>`), so `git gc` no longer deletes it. Not compiled.
+- Fixed: `invoke_skill` no longer finds a skill in a later folder that is retired in the first. Not compiled.
 - Fix, not compiled: `ocr_onnx` uses tesseract when the operating system has no text recogniser. Before, the missing recogniser was reported as a failed read. (bogusyogi/coderight#567)
 - **Security:** `image_generate` masks secrets in the prompt it sends. Not compiled.
 - `read_file` reads a PDF's text from its page structure through `rightkit-pdf` instead of scanning the raw bytes for text-like tokens. An encrypted PDF is an error that says `unsupported`; pages whose text cannot be decoded or read are named (bogusyogi/coderight#567).

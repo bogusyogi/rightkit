@@ -1,5 +1,5 @@
-//! Background SMART watch for every drive smartctl lists, identified by model name, merged with the readings the
-//! resident engine saved in the same folder. `drive_health_windows` is the per-mount view; this is the per-drive one.
+//! Background SMART watch for every drive smartctl lists, identified by model and serial number, merged with the
+//! readings the resident engine saved in the same folder. `drive_health_windows` is the per-mount view; this is the per-drive one.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -42,6 +42,19 @@ pub enum Report {
     Missing,
     Drives(Vec<Drive>),
 }
+
+/// What tells one drive from another. Model names are compared as [`smartctl::model_key`] gives them.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Key {
+    /// Only the model is known: the drive gave no serial, or the engine or an older file named it.
+    Model(String),
+    Serial(String, String),
+    /// One of several drives of a model without a serial, by its device name. That name can belong
+    /// to another drive after a restart, so this one is not saved.
+    Device(String, String),
+}
+
+type Known = BTreeMap<Key, Drive>;
 
 static REPORT: Mutex<Report> = Mutex::new(Report::Pending);
 
@@ -138,7 +151,7 @@ fn worker(policy: &Policy) {
     }
 }
 
-fn sample(tool: &Path, known: &mut BTreeMap<String, Drive>) {
+fn sample(tool: &Path, known: &mut Known) {
     let at = now_secs();
     for drive in known.values_mut() {
         drive.reachable = false;
@@ -146,22 +159,107 @@ fn sample(tool: &Path, known: &mut BTreeMap<String, Drive>) {
     let Some(devices) = smartctl::scan(tool) else {
         return;
     };
-    for device in devices {
-        let read = smartctl::read_device(tool, &device, at);
-        let name = read.name;
-        let entry = known.entry(name.clone()).or_insert(Drive {
-            name,
+    let reads = devices
+        .into_iter()
+        .map(|device| {
+            let (read, serial) = smartctl::read_device_and_serial(tool, &device, at);
+            Pass {
+                device: device.name,
+                read,
+                serial,
+            }
+        })
+        .collect();
+    take_pass(known, reads);
+}
+
+/// One device read in a pass.
+struct Pass {
+    device: String,
+    read: smartctl::DeviceRead,
+    serial: Option<String>,
+}
+
+/// Puts the readings of one pass into `known`, whose drives are all marked unreachable.
+fn take_pass(known: &mut Known, reads: Vec<Pass>) {
+    let mut listed = BTreeMap::<String, usize>::new();
+    let mut silent = BTreeMap::<String, usize>::new();
+    for pass in &reads {
+        let model = smartctl::model_key(&pass.read.name);
+        *silent.entry(model.clone()).or_default() += usize::from(pass.read.reading.is_none());
+        *listed.entry(model).or_default() += 1;
+    }
+    let all_gave_serials = reads.iter().all(|pass| pass.serial.is_some());
+    let mut seen = Vec::new();
+    let mut new_of_model = Vec::new();
+    for Pass {
+        device,
+        read,
+        serial,
+    } in reads
+    {
+        let model = smartctl::model_key(&read.name);
+        let alone = listed.get(&model) == Some(&1);
+        let key = match serial {
+            Some(serial) => Key::Serial(model.clone(), serial),
+            None if alone => {
+                only_of_model(known, &model).unwrap_or_else(|| Key::Model(model.clone()))
+            }
+            None => Key::Device(model.clone(), device),
+        };
+        // A row that knew only the model becomes this drive's. With a twin, whose reading it holds is
+        // unknown: it goes once every drive of the model has a new one.
+        let answered = silent.get(&model) == Some(&0);
+        if matches!(key, Key::Serial(..)) && !known.contains_key(&key) {
+            new_of_model.push(model.clone());
+        }
+        let plain = Key::Model(model);
+        let earlier = (key != plain && (alone || answered))
+            .then(|| known.remove(&plain))
+            .flatten()
+            .filter(|_| alone)
+            .and_then(|drive| drive.last);
+        seen.push(key.clone());
+        let entry = known.entry(key).or_insert(Drive {
+            name: read.name,
             last: None,
             reachable: false,
         });
-        if let Some(reading) = read.reading {
+        if entry.last.is_none() {
+            entry.last = earlier;
+        }
+        // Two devices can give one serial (a drive listed twice, a USB case's own number): the
+        // warning is the one to show.
+        let warned = entry.reachable && entry.last.as_ref().is_some_and(Reading::is_warning);
+        if let Some(reading) = read.reading.filter(|_| !warned) {
             entry.last = Some(reading);
             entry.reachable = true;
         }
     }
+    // A drive that is gone in the pass that brings a new one of its model was replaced: its row would
+    // stay for good, and keep the engine's readings from the new one. A failing drive can stop telling
+    // its serial and even its model, so that is no replacement while any drive listed gave no serial.
+    known.retain(|key, drive| {
+        seen.contains(key)
+            || match key {
+                Key::Model(_) => true,
+                Key::Serial(model, _) => !(all_gave_serials && new_of_model.contains(model)),
+                Key::Device(..) => drive.last.as_ref().is_some_and(Reading::is_warning),
+            }
+    });
 }
 
-fn merge_engine(policy: &Policy, known: &mut BTreeMap<String, Drive>, quiet: &mut Option<Quiet>) {
+/// The key of the drive of `model` when `known` holds exactly one.
+fn only_of_model(known: &Known, model: &str) -> Option<Key> {
+    let mut found = known
+        .iter()
+        .filter(|(_, drive)| smartctl::model_key(&drive.name) == model)
+        .map(|(key, _)| key);
+    let first = found.next()?.clone();
+    found.next().is_none().then_some(first)
+}
+
+fn merge_engine(policy: &Policy, known: &mut Known, quiet: &mut Option<Quiet>) {
     let Some(dir) = (policy.dir)() else {
         return;
     };
@@ -186,10 +284,15 @@ fn merge_engine(policy: &Policy, known: &mut BTreeMap<String, Drive>, quiet: &mu
     let now = now_secs();
     for (name, reading) in smartctl::engine_readings(&dir) {
         let wanted = smartctl::model_key(&name);
-        if let Some(drive) = known
-            .values_mut()
-            .find(|d| smartctl::model_key(&d.name) == wanted)
+        if known
+            .values()
+            .any(|drive| smartctl::model_key(&drive.name) == wanted)
         {
+            // The history has no serial: with two drives of the model, whose reading it is is unknown.
+            let Some(drive) = only_of_model(known, &wanted).and_then(|key| known.get_mut(&key))
+            else {
+                continue;
+            };
             if let Some(reachable) = smartctl::engine_merge(
                 drive.reachable,
                 drive.last.as_ref().map(|last| last.at),
@@ -205,7 +308,7 @@ fn merge_engine(policy: &Policy, known: &mut BTreeMap<String, Drive>, quiet: &mu
         let reachable = smartctl::engine_fresh(reading.at, now);
         current |= reachable;
         known.insert(
-            name.clone(),
+            Key::Model(wanted),
             Drive {
                 name,
                 reachable,
@@ -231,6 +334,8 @@ struct Saved {
 #[serde(rename_all = "camelCase")]
 struct SavedDisk {
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    serial: Option<String>,
     at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     passed: Option<u8>,
@@ -250,7 +355,7 @@ fn store_path(policy: &Policy) -> Option<PathBuf> {
     (policy.dir)().map(|dir| dir.join("drive-health.json"))
 }
 
-fn load(policy: &Policy) -> BTreeMap<String, Drive> {
+fn load(policy: &Policy) -> Known {
     let saved: Saved = store_path(policy)
         .and_then(|path| std::fs::read(path).ok())
         .filter(|bytes| bytes.len() <= FILE_MAX)
@@ -272,26 +377,37 @@ fn load(policy: &Policy) -> BTreeMap<String, Drive> {
                 media_errors: disk.media_errors,
                 self_tests: Vec::new(),
             };
+            let model = smartctl::model_key(&disk.name);
+            let key = match disk.serial {
+                Some(serial) => Key::Serial(model, serial),
+                None => Key::Model(model),
+            };
             let drive = Drive {
-                name: disk.name.clone(),
+                name: disk.name,
                 last: Some(last),
                 reachable: false,
             };
-            (disk.name, drive)
+            (key, drive)
         })
         .collect()
 }
 
-fn save(policy: &Policy, known: &BTreeMap<String, Drive>) {
+fn save(policy: &Policy, known: &Known) {
     let Some(path) = store_path(policy) else {
         return;
     };
     let disks = known
-        .values()
-        .filter_map(|drive| {
+        .iter()
+        .filter_map(|(key, drive)| {
             let last = drive.last.as_ref()?;
+            let serial = match key {
+                Key::Model(_) => None,
+                Key::Serial(_, serial) => Some(serial.clone()),
+                Key::Device(..) => return None,
+            };
             Some(SavedDisk {
                 name: drive.name.clone(),
+                serial,
                 at: last.at,
                 passed: last.passed.map(u8::from),
                 temperature_c: last.temperature_c.filter(|t| t.is_finite()),
@@ -357,16 +473,168 @@ mod tests {
         };
         save(
             &policy,
-            &BTreeMap::from([("disk".to_string(), drive.clone())]),
+            &Known::from([
+                (Key::Model("disk".into()), drive.clone()),
+                (Key::Serial("disk".into(), "A1".into()), drive.clone()),
+                (Key::Device("disk".into(), "/dev/sda".into()), drive.clone()),
+            ]),
         );
         let loaded = load(&policy);
         std::fs::remove_dir_all(dir().unwrap()).unwrap();
+        let loaded_drive = Drive {
+            reachable: false,
+            ..drive
+        };
         assert_eq!(
-            loaded.get("disk"),
-            Some(&Drive {
-                reachable: false,
-                ..drive
-            })
+            loaded,
+            Known::from([
+                (Key::Model("disk".into()), loaded_drive.clone()),
+                (Key::Serial("disk".into(), "A1".into()), loaded_drive),
+            ])
         );
+    }
+
+    fn reading(at: u64, passed: bool) -> Reading {
+        Reading {
+            at,
+            passed: Some(passed),
+            temperature_c: None,
+            wear_percent: None,
+            written_bytes: None,
+            power_on_hours: None,
+            critical_warning: None,
+            media_errors: None,
+            self_tests: Vec::new(),
+        }
+    }
+
+    fn pass(device: &str, serial: Option<&str>, reading: Option<Reading>) -> Pass {
+        Pass {
+            device: device.into(),
+            read: smartctl::DeviceRead {
+                name: "SSD 1".into(),
+                reading,
+            },
+            serial: serial.map(str::to_string),
+        }
+    }
+
+    fn warnings(known: &Known) -> Vec<bool> {
+        known
+            .values()
+            .map(|drive| drive.last.as_ref().is_some_and(Reading::is_warning))
+            .collect()
+    }
+
+    #[test]
+    fn a_healthy_drive_never_hides_a_failing_one_of_its_model() {
+        for serials in [[Some("A"), Some("B")], [None, None]] {
+            let mut known = Known::new();
+            take_pass(
+                &mut known,
+                vec![
+                    pass("/dev/sda", serials[0], Some(reading(1, false))),
+                    pass("/dev/sdb", serials[1], Some(reading(1, true))),
+                ],
+            );
+            assert_eq!(warnings(&known), [true, false], "{serials:?}");
+        }
+        // One serial for both: one row, and it warns.
+        let mut known = Known::new();
+        take_pass(
+            &mut known,
+            vec![
+                pass("/dev/sda", Some("A"), Some(reading(1, false))),
+                pass("/dev/sdb", Some("A"), Some(reading(1, true))),
+            ],
+        );
+        assert_eq!(warnings(&known), [true]);
+    }
+
+    #[test]
+    fn a_drive_known_by_model_only_keeps_one_row_when_its_serial_is_read() {
+        let old = Drive {
+            name: "SSD 1".into(),
+            last: Some(reading(1, true)),
+            reachable: false,
+        };
+        let mut known = Known::from([(Key::Model("ssd 1".into()), old.clone())]);
+        take_pass(&mut known, vec![pass("/dev/sda", Some("A"), None)]);
+        let row = Known::from([(Key::Serial("ssd 1".into(), "A".into()), old)]);
+        assert_eq!(known, row);
+        // A pass in which the drive gives no serial is still about that drive.
+        take_pass(&mut known, vec![pass("/dev/sda", None, None)]);
+        assert_eq!(known, row);
+        // Replaced by another of its model: one row, the new drive's.
+        take_pass(&mut known, vec![pass("/dev/sda", Some("B"), None)]);
+        let keys: Vec<_> = known.keys().cloned().collect();
+        assert_eq!(keys, [Key::Serial("ssd 1".into(), "B".into())]);
+    }
+
+    #[test]
+    fn a_warning_stays_until_a_new_reading_replaces_it() {
+        let warned = Drive {
+            name: "SSD 1".into(),
+            last: Some(reading(1, false)),
+            reachable: false,
+        };
+        let mut known = Known::from([(Key::Model("ssd 1".into()), warned)]);
+        let silent = || vec![pass("/dev/sda", None, None), pass("/dev/sdb", None, None)];
+        take_pass(&mut known, silent());
+        assert!(warnings(&known).contains(&true));
+
+        let mut known = Known::new();
+        take_pass(
+            &mut known,
+            vec![
+                pass("/dev/sda", None, Some(reading(1, false))),
+                pass("/dev/sdb", None, Some(reading(1, true))),
+            ],
+        );
+        take_pass(&mut known, silent());
+        assert_eq!(warnings(&known), [true, false]);
+
+        // A failing drive that no longer says what it is, or is not listed for a while.
+        let mute = || Pass {
+            device: "/dev/sda".into(),
+            read: smartctl::DeviceRead {
+                name: "/dev/sda".into(),
+                reading: None,
+            },
+            serial: None,
+        };
+        for serials in [[Some("A"), Some("B")], [None, None]] {
+            let mut known = Known::new();
+            let healthy = || pass("/dev/sdb", serials[1], Some(reading(2, true)));
+            take_pass(
+                &mut known,
+                vec![
+                    pass("/dev/sda", serials[0], Some(reading(1, false))),
+                    healthy(),
+                ],
+            );
+            take_pass(&mut known, vec![mute(), healthy()]);
+            assert!(warnings(&known).contains(&true), "{serials:?}");
+            take_pass(&mut known, vec![healthy()]);
+            assert!(warnings(&known).contains(&true), "{serials:?}");
+        }
+
+        // One twin answers: the old warning may be the other's.
+        let mut known = Known::from([(
+            Key::Model("ssd 1".into()),
+            Drive {
+                name: "SSD 1".into(),
+                last: Some(reading(1, false)),
+                reachable: false,
+            },
+        )]);
+        take_pass(
+            &mut known,
+            vec![
+                pass("/dev/sda", Some("A"), None),
+                pass("/dev/sdb", Some("B"), Some(reading(2, true))),
+            ],
+        );
+        assert!(warnings(&known).contains(&true));
     }
 }

@@ -10760,6 +10760,7 @@ dependencies = [
 name = "rightkit-agent-task-contract"
 version = "0.1.6"
 dependencies = [
+ "rightkit-app-cli",
  "rightkit-approvals",
  "rightkit-crypto",
  "serde",
@@ -10866,6 +10867,7 @@ dependencies = [
 name = "rightkit-ai-accounts"
 version = "0.1.7"
 dependencies = [
+ "rightkit-app-cli",
  "rightkit-app-host",
  "rightkit-child-process",
  "rightkit-crypto",
@@ -10967,6 +10969,7 @@ name = "rightkit-app-manager"
 version = "0.3.0"
 dependencies = [
  "libc 0.2.191",
+ "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-db",
  "rightkit-disk-cleanup",
@@ -10986,6 +10989,7 @@ dependencies = [
 name = "rightkit-app-settings"
 version = "0.4.7"
 dependencies = [
+ "rightkit-app-cli",
  "rightkit-credentials",
  "rightkit-db",
  "rightkit-fs",
@@ -11070,6 +11074,7 @@ version = "0.1.3"
 dependencies = [
  "rightkit-agent-engine-attention",
  "rightkit-agent-task-contract",
+ "rightkit-app-cli",
  "rightkit-fs",
  "rightkit-sync",
  "rightkit-time",
@@ -12103,6 +12108,7 @@ name = "rightkit-disk-cleanup"
 version = "0.2.8"
 dependencies = [
  "libc 0.2.191",
+ "rightkit-app-cli",
  "rightkit-app-settings",
  "rightkit-child-process",
  "rightkit-ffmpeg",
@@ -12465,6 +12471,7 @@ dependencies = [
 name = "rightkit-google-identity"
 version = "0.4.0"
 dependencies = [
+ "rightkit-app-cli",
  "rightkit-credentials",
  "rightkit-google-apis",
  "rightkit-oauth",
@@ -12663,6 +12670,7 @@ dependencies = [
 name = "rightkit-job-queue"
 version = "0.6.5"
 dependencies = [
+ "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-crash",
  "rightkit-daemon",
@@ -13678,6 +13686,7 @@ dependencies = [
  "portable-pty",
  "rightkit-agent-gateway",
  "rightkit-agent-tools",
+ "rightkit-app-cli",
  "rightkit-app-host",
  "rightkit-approvals",
  "rightkit-automation",
@@ -13867,6 +13876,7 @@ dependencies = [
  "rightkit-wait",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -14059,6 +14069,7 @@ name = "rightkit-system-monitor"
 version = "0.3.6"
 dependencies = [
  "libc 0.2.191",
+ "rightkit-app-cli",
  "rightkit-app-settings",
  "rightkit-child-process",
  "rightkit-fs",

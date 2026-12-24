@@ -338,6 +338,8 @@ fn search_skills(dirs: &[PathBuf], query: &str) -> String {
     };
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let mut hits: Vec<(String, String)> = Vec::new();
+    // The first folder that has a skill decides about it, also when it is not active there.
+    let mut known = std::collections::HashSet::new();
     for dir in dirs {
         let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
@@ -346,7 +348,9 @@ fn search_skills(dirs: &[PathBuf], query: &str) -> String {
             let (slug, file) = if path.is_dir() {
                 let file = path.join("SKILL.md");
                 match path.file_name().and_then(|n| n.to_str()) {
-                    Some(name) if file.is_file() => (name.to_string(), file),
+                    Some(name) if file.is_file() && !dir.join(format!("{name}.md")).is_file() => {
+                        (name.to_string(), file)
+                    }
                     _ => continue,
                 }
             } else if path.extension().is_some_and(|e| e == "md") {
@@ -358,13 +362,14 @@ fn search_skills(dirs: &[PathBuf], query: &str) -> String {
                 continue;
             };
             if normalize_skill_slug(&slug).as_deref() != Some(slug.as_str())
-                || hits.iter().any(|(seen, _)| *seen == slug)
+                || known.contains(&slug)
             {
                 continue;
             }
             let Some(raw) = read_bounded_skill_source(&file) else {
                 continue;
             };
+            known.insert(slug.clone());
             let Some(manifest) = catalog.parse_manifest(&raw) else {
                 continue;
             };

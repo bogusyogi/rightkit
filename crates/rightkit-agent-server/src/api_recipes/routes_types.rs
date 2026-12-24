@@ -128,7 +128,7 @@ struct ScheduleRecipeRequest {
     #[serde(default)]
     execution_backend: Option<String>,
     #[serde(default)]
-    delivery: Vec<crate::api_schedules::StoredDeliveryTarget>,
+    delivery: Vec<crate::scheduler::DeliveryTarget>,
     #[serde(default)]
     paused: bool,
 }

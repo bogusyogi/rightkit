@@ -20,6 +20,7 @@ export interface MarketplaceSkillInstallRequest {
 
 export interface MarketplaceSkillUpdateRequest {
   content: string;
+  expectedFingerprint: string;
   enabled?: boolean;
 }
 

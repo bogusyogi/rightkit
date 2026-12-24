@@ -50,7 +50,7 @@ impl Exhaustion {
 }
 
 /// A restart the record says is pending.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Pause {
     /// The crash latch holds, as opposed to the short pause after one exhausted budget.
     pub latched: bool,

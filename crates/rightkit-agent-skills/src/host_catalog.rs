@@ -115,8 +115,11 @@ fn skill_matches_path_affinity(skill: &TriggeredSkill, file_path: &str) -> bool 
         .any(|slug| slug == &skill.slug)
 }
 
+/// The first folder that has a skill decides about it: a skill the user edited or retired there does
+/// not fire from a later folder.
 fn discover_triggered_skills(skill_dirs: &[PathBuf]) -> Vec<TriggeredSkill> {
     let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for dir in skill_dirs {
         let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
@@ -127,6 +130,9 @@ fn discover_triggered_skills(skill_dirs: &[PathBuf]) -> Vec<TriggeredSkill> {
                 let Some(slug) = path.file_name().and_then(|name| name.to_str()) else {
                     continue;
                 };
+                if dir.join(format!("{slug}.md")).is_file() {
+                    continue;
+                }
                 (slug.to_string(), path.join("SKILL.md"))
             } else if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
                 let Some(slug) = path.file_stem().and_then(|name| name.to_str()) else {
@@ -136,12 +142,13 @@ fn discover_triggered_skills(skill_dirs: &[PathBuf]) -> Vec<TriggeredSkill> {
             } else {
                 continue;
             };
-            if !is_valid_skill_slug(&slug) {
+            if !is_valid_skill_slug(&slug) || seen.contains(&slug) {
                 continue;
             }
             let Ok(raw) = std::fs::read_to_string(&skill_path) else {
                 continue;
             };
+            seen.insert(slug.clone());
             let Ok(manifest) = crate::SkillManifest::from_markdown(&raw) else {
                 continue;
             };
@@ -183,4 +190,25 @@ fn is_valid_skill_slug(slug: &str) -> bool {
         && slug
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_skill_retired_in_the_first_folder_does_not_fire_from_a_later_one() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (own, bundled) = (scratch.path().join("own"), scratch.path().join("bundled"));
+        let text = |lifecycle: &str| {
+            format!("+++\nname = \"review\"\ndescription = \"d\"\nenabled = true\npath_affinity = [\"*.rs\"]\nlifecycle = \"{lifecycle}\"\n+++\n\nSteps.")
+        };
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::create_dir_all(bundled.join("review")).unwrap();
+        std::fs::write(bundled.join("review/SKILL.md"), text("active")).unwrap();
+        let dirs = [own.clone(), bundled];
+        assert_eq!(discover_triggered_skills(&dirs).len(), 1);
+        std::fs::write(own.join("review.md"), text("retired")).unwrap();
+        assert!(discover_triggered_skills(&dirs).is_empty());
+    }
 }

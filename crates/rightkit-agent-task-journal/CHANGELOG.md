@@ -3,6 +3,7 @@
 ## 0.2.0 (unpublished)
 - Additive: `Journal::erase`, for the wipe of a revoked computer: every task, record and event of the open journal, and their traces in its files. Only link requests that have not expired keep their row of ids, so none runs twice. Written, not compiled.
 
+- **Behaviour:** when the paired devices cannot be read, `Carrier::round` ends with `SyncError::Persistence` and moves no cursor past what was not carried; before, records were skipped for good. The same holds when the journal's database fails: `JournalRecordStore::put` answers `MeshError::Store` for it, and `Malformed` only for a refused record. Not compiled, not tested.
 - **Breaking:** requires `rightkit-device-link-core` 0.2; with `link-replay`, its `ReplayStore` is in the public API. `tool-broker` requires `rightkit-mcp` 0.11.
 - Additive, from Prana: `effect_ledger::EffectLedger` over the host's `EffectRules`. Written, not compiled.
 - Additive, from Prana: feature `cli-run`, module `agent_cli` (`resolve_claude`, `resolve_codex`, `answer_only_spec`, `codex_no_tools_spec`, `tool_server_spec`, `RunScratch`, `PreparedRun`, `run_once`, `map_cli` over the host's `CliWords`). Module `run_gate` (`RunGate`, `Refusal`, `Watch`, `WaitBounds`) under `tool-broker`; `receipts::append_audit` and `audit_files`; `owner_thread::derived_message_id` and `is_uuid`. Written, not compiled.

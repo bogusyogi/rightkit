@@ -2,6 +2,7 @@
 
 ## 0.3.0
 - `claude_watch` (Windows), moved from a host, not compiled: which Claude folder change remembers, mirrors or handles an account switch. Adds `rightkit-file-watch`.
+- Additive: `chat::saved_device_id`; written, not compiled.
 - `chat::asking`: the chat a command line runs in (`session_chat`, `with_from_chat`, `verified_label`), from the app; written, not compiled.
 
 - Fix: a chat store file that cannot be read is no longer replaced by an empty one (state files, inbox and receipt cursors, inbox and receipt lists, refused messages). The call fails instead. Not compiled here.

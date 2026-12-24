@@ -11,26 +11,22 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use rightkit_agent_engine_protocol::{
-    default_job_mode, ScheduleRunState as StoredScheduleRunState,
-};
+use rightkit_agent_engine_protocol::ScheduleRunState as StoredScheduleRunState;
+use rightkit_scheduler::store::{entry_of, set_entry, set_paused, ScheduleStore};
 
 use crate::api::{require_license_feature, DaemonState};
 use crate::api_permissions::enforce_trusted_source_authority;
+use crate::scheduler::{DeliveryTarget, ScheduleEntry};
 
 pub use super::{
     BotProfileV1, BotTriggerBinding, BrowserPolicy, MisfirePolicy, ScheduleKind,
     ScheduleLifecycleState,
 };
 
-static TRANSIENT_BOT_RUNS: OnceLock<
-    Mutex<HashMap<String, (crate::scheduler::ScheduleEntry, BotProfileV1)>>,
-> = OnceLock::new();
+static TRANSIENT_BOT_RUNS: OnceLock<Mutex<HashMap<String, (ScheduleEntry, BotProfileV1)>>> =
+    OnceLock::new();
 
-pub(crate) fn register_transient_bot_run(
-    entry: crate::scheduler::ScheduleEntry,
-    profile: BotProfileV1,
-) {
+pub(crate) fn register_transient_bot_run(entry: ScheduleEntry, profile: BotProfileV1) {
     TRANSIENT_BOT_RUNS
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
@@ -38,9 +34,7 @@ pub(crate) fn register_transient_bot_run(
         .insert(entry.id.clone(), (entry, profile));
 }
 
-pub(crate) fn take_transient_bot_run(
-    id: &str,
-) -> Option<(crate::scheduler::ScheduleEntry, BotProfileV1)> {
+pub(crate) fn take_transient_bot_run(id: &str) -> Option<(ScheduleEntry, BotProfileV1)> {
     TRANSIENT_BOT_RUNS
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
@@ -119,10 +113,10 @@ async fn admit_schedule_event_handler(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .ok_or(StatusCode::BAD_REQUEST)?;
-    let raw_record = std::fs::read_to_string(schedules_store_path(&root))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| value.get(&id).cloned())
+    let raw_record = schedule_store(&root)
+        .records()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .remove(&id)
         .unwrap_or(Value::Null);
     if raw_record
         .get("lifecycle")
@@ -200,82 +194,6 @@ async fn admit_schedule_event_handler(
 pub struct ScheduleWorkspaceQuery {
     #[serde(default)]
     pub workspace_root: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct StoredScheduleEntry {
-    pub id: String,
-    pub cron_expr: String,
-    pub prompt: String,
-    #[serde(default = "default_schedule_time_zone")]
-    pub time_zone: String,
-    #[serde(default)]
-    pub skills: Vec<String>,
-    #[serde(default)]
-    pub workdir: Option<String>,
-    #[serde(default)]
-    pub toolset: Option<String>,
-    #[serde(default)]
-    pub execution_backend: Option<String>,
-    #[serde(default)]
-    pub delivery: Vec<StoredDeliveryTarget>,
-    #[serde(default)]
-    pub script_allowlist: Vec<String>,
-    #[serde(default = "default_job_mode")]
-    pub mode: String,
-    #[serde(default)]
-    pub paused: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_recipe_id: Option<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub recipe_params: BTreeMap<String, String>,
-    /// Maximum runtime in seconds for scriptOnly schedules.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_runtime_seconds: Option<u64>,
-}
-
-impl StoredScheduleEntry {
-    pub(super) fn scheduler_entry(&self) -> crate::scheduler::ScheduleEntry {
-        crate::scheduler::ScheduleEntry {
-            id: self.id.clone(),
-            cron_expr: self.cron_expr.clone(),
-            prompt: self.prompt.clone(),
-            time_zone: self.time_zone.clone(),
-            skills: self.skills.clone(),
-            workdir: self.workdir.clone(),
-            toolset: self.toolset.clone(),
-            execution_backend: self.execution_backend.clone(),
-            delivery: self
-                .delivery
-                .iter()
-                .map(|target| crate::scheduler::DeliveryTarget {
-                    kind: target.kind.clone(),
-                    target: target.target.clone(),
-                    allow_private_network: target.allow_private_network,
-                })
-                .collect(),
-            script_allowlist: self.script_allowlist.clone(),
-            mode: self.mode.clone(),
-            paused: self.paused,
-            source_recipe_id: self.source_recipe_id.clone(),
-            recipe_params: self.recipe_params.clone(),
-            max_runtime_seconds: self.max_runtime_seconds,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StoredDeliveryTarget {
-    pub kind: String,
-    #[serde(default)]
-    pub target: Option<String>,
-    #[serde(default)]
-    pub allow_private_network: bool,
-}
-
-fn default_schedule_time_zone() -> String {
-    "UTC".to_string()
 }
 
 fn preview_schedule(expr: &str, time_zone: &str, now_minute: i64) -> Result<Option<i64>, String> {
@@ -498,36 +416,36 @@ async fn remove_bot_trigger_schedules(
     root: &FsPath,
     bot_id: &str,
 ) -> Result<(), StatusCode> {
-    let path = schedules_store_path(root);
-    let mut raw = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Map<String, Value>>(&text).ok())
-        .unwrap_or_default();
-    let removed = raw
-        .iter()
-        .filter(|&(_id, record)| {
-            record.pointer("/botProfile/id").and_then(Value::as_str) == Some(bot_id)
+    let records = schedule_store(root)
+        .records()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if bot_schedule_ids(&records, bot_id).is_empty() {
+        return Ok(());
+    }
+    let removed = schedule_store(root)
+        .update(|records| {
+            let ids = bot_schedule_ids(records, bot_id);
+            for id in &ids {
+                records.remove(id);
+            }
+            Ok::<_, StatusCode>(ids)
         })
-        .map(|(id, _record)| id.clone())
-        .collect::<Vec<_>>();
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
     for id in &removed {
-        raw.remove(id);
         crate::scheduler::disable_workflow_schedule_compat(state, root, id);
     }
-    if !removed.is_empty() {
-        let text =
-            serde_json::to_string_pretty(&raw).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        rightkit_fs::atomic_write_with(
-            &path,
-            rightkit_fs::AtomicOptions {
-                create_parents: true,
-                ..rightkit_fs::AtomicOptions::default()
-            },
-            |f| std::io::Write::write_all(f, text.as_bytes()),
-        )
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    }
     Ok(())
+}
+
+/// The schedules made from the triggers of bot `bot_id`.
+fn bot_schedule_ids(records: &Map<String, Value>, bot_id: &str) -> Vec<String> {
+    records
+        .iter()
+        .filter(|(_, record)| {
+            record.pointer("/botProfile/id").and_then(Value::as_str) == Some(bot_id)
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 async fn sync_bot_trigger_schedules(
@@ -535,20 +453,17 @@ async fn sync_bot_trigger_schedules(
     root: &FsPath,
     profile: &BotProfileV1,
 ) -> Result<(), StatusCode> {
-    remove_bot_trigger_schedules(state, root, &profile.id).await?;
     if profile.triggers.is_empty() {
-        return Ok(());
+        return remove_bot_trigger_schedules(state, root, &profile.id).await;
     }
-    let path = schedules_store_path(root);
-    let mut raw = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Map<String, Value>>(&text).ok())
-        .unwrap_or_default();
+    let profile_value =
+        serde_json::to_value(profile).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut bindings = Vec::with_capacity(profile.triggers.len());
     for trigger in &profile.triggers {
         let spec = bot_trigger_spec(trigger)?;
         let id = bot_trigger_schedule_id(profile, trigger);
-        let entry = StoredScheduleEntry {
-            id: id.clone(),
+        let entry = ScheduleEntry {
+            id,
             cron_expr: match &spec {
                 crate::scheduler::ScheduleSpec::Once { at_unix_ms } => format!("once:{at_unix_ms}"),
                 crate::scheduler::ScheduleSpec::Cron { expression, .. } => expression.clone(),
@@ -593,35 +508,33 @@ async fn sync_bot_trigger_schedules(
             idempotency_key: Some(format!("bot:{}:trigger:{}", profile.id, trigger.id)),
             retry_limit: trigger.retry_limit,
         };
-        let mut record =
-            serde_json::to_value(&entry).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let object = record
-            .as_object_mut()
-            .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
-        object.insert(
-            "botProfile".into(),
-            serde_json::to_value(profile).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        );
-        object.insert(
-            "trigger".into(),
+        bindings.push((
+            entry,
             serde_json::to_value(spec).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        );
-        object.insert(
-            "lifecycle".into(),
             serde_json::to_value(lifecycle).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        );
-        raw.insert(id, record);
+        ));
     }
-    let text = serde_json::to_string_pretty(&raw).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    rightkit_fs::atomic_write_with(
-        &path,
-        rightkit_fs::AtomicOptions {
-            create_parents: true,
-            ..rightkit_fs::AtomicOptions::default()
-        },
-        |f| std::io::Write::write_all(f, text.as_bytes()),
-    )
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let replaced = schedule_store(root)
+        .update(|records| {
+            let mut old: Map<String, Value> = bot_schedule_ids(records, &profile.id)
+                .into_iter()
+                .filter_map(|id| records.remove(&id).map(|record| (id, record)))
+                .collect();
+            let ids: Vec<String> = old.keys().cloned().collect();
+            for (entry, trigger, lifecycle) in bindings {
+                let mut record = old.remove(&entry.id).unwrap_or_else(|| json!({}));
+                set_entry(&mut record, &entry);
+                record["botProfile"] = profile_value.clone();
+                record["trigger"] = trigger;
+                record["lifecycle"] = lifecycle;
+                records.insert(entry.id, record);
+            }
+            Ok::<_, StatusCode>(ids)
+        })
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
+    for id in &replaced {
+        crate::scheduler::disable_workflow_schedule_compat(state, root, id);
+    }
     Ok(())
 }
 
@@ -752,7 +665,7 @@ async fn run_bot_handler(
         return Err(StatusCode::CONFLICT);
     }
     let schedule_id = format!("bot-run-{id}-{}", rightkit_agent_engine_protocol::uuid_v7());
-    let stored = StoredScheduleEntry {
+    let stored = ScheduleEntry {
         id: schedule_id.clone(),
         cron_expr: profile
             .triggers
@@ -778,7 +691,7 @@ async fn run_bot_handler(
         max_runtime_seconds: profile.budget.max_seconds,
     };
     let root = schedule_workspace_root(&q);
-    crate::api_schedules::register_transient_bot_run(stored.scheduler_entry(), profile.clone());
+    crate::api_schedules::register_transient_bot_run(stored, profile.clone());
     crate::scheduler::fire_schedule_by_id(&state, &root, &schedule_id)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;

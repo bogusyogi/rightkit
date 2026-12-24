@@ -19,6 +19,7 @@ encode = ["dep:rightkit-ffmpeg"]
 
 [dependencies]
 rightkit-ffmpeg = { version = "0.3.6", default-features = false, optional = true, path = "../rightkit-ffmpeg" }
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
 rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "digest"], path = "../rightkit-fs" }
 rightkit-search = { version = "0.4.1", default-features = false, features = ["filename-index"], path = "../rightkit-search" }
