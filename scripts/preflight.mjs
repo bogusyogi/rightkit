@@ -721,6 +721,15 @@ function feedLegacy({ root, files = [] }) {
 export function pushRange({ repo, commit, trunk = "origin/main", env = process.env, parentFallback = false }) {
   const run = (args, input) => spawnSync("git", args, { cwd: repo, env: gitEnv(), input, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   const one = (args) => { const r = run(args); return r.status === 0 ? r.stdout.trim() : null; };
+  // A git path listing, NUL-split so git never quotes a path. A failed listing must not read as "nothing changed", and a path with a
+  // line break would shift the line-based batch reads below onto the wrong file, so both refuse.
+  const list = (args) => {
+    const r = run([args[0], "-z", ...args.slice(1)]); // before any "--", after which -z would be a path
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed`);
+    const paths = r.stdout.split("\0").filter(Boolean);
+    if (paths.some((file) => /[\n\r\u2028\u2029]/.test(file))) throw new Error(`git ${args[0]}: a path under ${args.at(-1)} has a line break in its name`);
+    return paths;
+  };
   const head = one(["rev-parse", "--verify", `${commit}^{commit}`]);
   if (!head) return null;
   const named = String(env.RK_PUSH_BEFORE ?? "").trim();
@@ -760,7 +769,7 @@ export function pushRange({ repo, commit, trunk = "origin/main", env = process.e
   };
   let published = {};
   try { published = JSON.parse(one(["show", `${head}:packages/release/rightkit-versions.json`]) ?? "{}").registry?.cargo ?? {}; } catch { published = {}; }
-  return { run, one, head, base: from, readAll, published };
+  return { run, one, list, head, base: from, readAll, published };
 }
 
 function publishedManifestFrozen({ repo = REPO, commit = "HEAD" }) {
@@ -770,11 +779,11 @@ function publishedManifestFrozen({ repo = REPO, commit = "HEAD" }) {
     if (!Object.keys(range.published).length) return [];
     return [{ subject: "published-manifest-frozen", problem: "no base to compare: neither RK_PUSH_BEFORE, origin/main nor a parent commit exists, so a published crate's manifest could not be compared", fix: "set RK_PUSH_BEFORE to the push's previous tip, or run it in a checkout that has origin/main or history" }];
   }
-  const { one, head, base, readAll, published } = range;
-  const changed = (one(["diff", "--name-only", base, head, "--", "Cargo.toml", "crates/*/Cargo.toml"]) ?? "").split("\n").filter(Boolean);
+  const { list, head, base, readAll, published } = range;
+  const changed = list(["diff", "--name-only", base, head, "--", "Cargo.toml", "crates/*/Cargo.toml"]);
   if (!changed.length) return [];
   const rootChanged = changed.includes("Cargo.toml");
-  const dirsAt = (rev) => (one(["ls-tree", "-d", "--name-only", `${rev}:crates`]) ?? "").split("\n").filter(Boolean).map((d) => `crates/${d}`);
+  const dirsAt = (rev) => list(["ls-tree", "-d", "--full-tree", "--name-only", rev, "--", "crates/"]);
   const dirs = rootChanged ? dirsAt(head) : changed.filter((f) => f !== "Cargo.toml").map((f) => f.slice(0, -"/Cargo.toml".length));
   const files = ["Cargo.toml", ...dirs.map((d) => `${d}/Cargo.toml`)];
   const before = readAll(base, files); const after = readAll(head, files);
@@ -788,9 +797,9 @@ function publishedManifestFrozen({ repo = REPO, commit = "HEAD" }) {
 function publishedContentsFrozen({ repo = REPO, commit = "HEAD" }) {
   const range = pushRange({ repo, commit });
   if (!range) return [];
-  const { one, head, base, readAll } = range;
+  const { list, head, base, readAll } = range;
   const changes = new Map();
-  for (const f of (one(["diff", "--no-renames", "--name-only", base, head, "--", "crates/"]) ?? "").split("\n").filter(Boolean)) {
+  for (const f of list(["diff", "--no-renames", "--name-only", base, head, "--", "crates/"])) {
     const m = /^(crates\/[^/]+)\/(.+)$/.exec(f); if (!m) continue;
     if (!changes.has(m[1])) changes.set(m[1], []);
     changes.get(m[1]).push(m[2]);
@@ -816,7 +825,7 @@ function publishedContentsFrozen({ repo = REPO, commit = "HEAD" }) {
   for (const pair of byName.values()) {
     if (pair.before === undefined || pair.after === undefined) continue;
     const files = pair.beforeDir === pair.afterDir ? changes.get(pair.afterDir)
-      : (one(["diff", "--no-renames", "--name-only", `${base}:${pair.beforeDir}`, `${head}:${pair.afterDir}`]) ?? "").split("\n").filter(Boolean);
+      : list(["diff", "--no-renames", "--name-only", `${base}:${pair.beforeDir}`, `${head}:${pair.afterDir}`]);
     pairs.push({ ...pair, files });
   }
   // Test-only changes need no version: the rule compares each changed Rust file and Cargo.toml with its test code taken out, and reads
@@ -824,8 +833,8 @@ function publishedContentsFrozen({ repo = REPO, commit = "HEAD" }) {
   // (a few per crate cost minutes on Windows).
   // A changed Rust file under tests/ is test code unless src or build.rs pulls it in: read those only when such a file changed.
   const sourced = pairs.some((pair) => pair.files.some(isOwnTestFile));
-  const listed = new Map((sourced ? [base, head] : []).map((rev) => [rev, (one(["ls-tree", "-r", "--full-tree", "--name-only", rev, "--", "crates/"]) ?? "").split("\n")]));
-  // A crate's build.rs and src files at `rev`, as <dir>/<name>. git quotes a path with unusual characters; it matches no folder here.
+  const listed = new Map((sourced ? [base, head] : []).map((rev) => [rev, list(["ls-tree", "-r", "--full-tree", "--name-only", rev, "--", "crates/"])]));
+  // A crate's build.rs and src files at `rev`, as <dir>/<name>.
   const sourcesAt = (rev, dir) => listed.get(rev).filter((path) => path.startsWith(`${dir}/`)).filter((path) => { const f = path.slice(dir.length + 1); return f === "build.rs" || (f.startsWith("src/") && f.endsWith(".rs")); });
   const plans = pairs.map((pair) => {
     const wanted = new Set();

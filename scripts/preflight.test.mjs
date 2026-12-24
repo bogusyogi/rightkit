@@ -486,6 +486,33 @@ test("scripts/retire-rightkit-alias.mjs still finds what it takes from preflight
   assert.match(dry.stdout, /invocation\(s\) in \d+ file\(s\) would move to rustright/);
 });
 
+// git quotes a non-ASCII path unless the listing is NUL-split; a quoted path matched no crate folder and was never judged.
+test("published-contents-frozen judges a changed file whose path git would quote", (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preflight-frozen-"));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const save = (file, text) => { fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true }); fs.writeFileSync(path.join(repo, file), text); };
+  const commit = (message) => { git(repo, "add", "-A"); git(repo, "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message); };
+  git(repo, "init", "-q", "-b", "main");
+  save("Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
+  save("packages/release/rightkit-versions.json", '{"registry":{"cargo":{"rightkit-a":"0.1.0"}}}\n');
+  save("crates/rightkit-a/Cargo.toml", '[package]\nname = "rightkit-a"\nversion = "0.1.0"\n');
+  save("crates/rightkit-a/src/é.rs", "pub fn one() {}\n");
+  commit("start");
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  git(repo, "checkout", "-q", "--detach");
+  save("crates/rightkit-a/src/é.rs", "pub fn two() {}\n");
+  commit("change");
+  const saved = process.env.RK_PUSH_BEFORE;
+  t.after(() => { if (saved === undefined) delete process.env.RK_PUSH_BEFORE; else process.env.RK_PUSH_BEFORE = saved; });
+  delete process.env.RK_PUSH_BEFORE;
+  const rule = RULES.find((r) => r.id === "published-contents-frozen");
+  assert.deepEqual(rule.run({ repo, commit: "HEAD" }).map((f) => f.subject), ["rightkit-a"]);
+  if (process.platform === "win32") return; // NTFS has no line breaks in names
+  save("crates/rightkit-a/src/a\nb.rs", "\n");
+  commit("line break in a name");
+  assert.throws(() => rule.run({ repo, commit: "HEAD" }), /line break/);
+});
+
 // The batched readers must answer what one git process per name answered: a lost object or path is a finding lost.
 test("batched git reads: names with spaces, non-ASCII, a folder, a missing or outside path, and each commit's own message and files", (t) => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preflight-batch-"));
