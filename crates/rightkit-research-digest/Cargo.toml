@@ -1,0 +1,21 @@
+[package]
+name = "rightkit-research-digest"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Research digests: dated findings the caller supplies, planned onto free posting slots and applied as draft calendar entries over a host-implemented store port. Fetches nothing."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE", "rightkit-ownership.json"]
+
+[lib]
+name = "rightkit_research_digest"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-content-plan = { version = "0.2.2", path = "../rightkit-content-plan" }
+rightkit-social-publish = { version = "0.2.0", path = "../rightkit-social-publish" }
+rightkit-time = { version = "0.1.0", path = "../rightkit-time" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }
