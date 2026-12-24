@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.3
+- Additive, moved from a host, not compiled: `host::{Service, start_by_ownership}`, which services a process starts by whether it owns the single-instance claim.
 - Additive, moved from a host, not compiled: `sync_methods::through_profile_deletion`.
 - Additive, written, not compiled: `access` (`Apps`, `Methods`, `Family`, `may_call`, `owner_ui_required`, `ChatStart`), who may call what on a resident engine and the chat start gate (bogusyogi/prana#774).
 - Additive, written, not compiled: `sync_methods` (the `sync.*` method sets and `profile_call_deletes`).

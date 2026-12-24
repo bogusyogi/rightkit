@@ -126,6 +126,49 @@ pub fn peer_gone<L: LogSink>(result: std::io::Result<()>) {
     }
 }
 
+/// One background service of a host, for [`start_by_ownership`].
+pub struct Service {
+    name: &'static str,
+    every_process: bool,
+    start: Box<dyn FnOnce(bool)>,
+}
+
+impl Service {
+    /// Started only by the process that owns the single-instance claim.
+    pub fn owned(name: &'static str, start: impl FnOnce() + 'static) -> Self {
+        Self {
+            name,
+            every_process: false,
+            start: Box::new(move |_| start()),
+        }
+    }
+
+    /// Started by every process, and told whether it is the owner.
+    pub fn shared(name: &'static str, start: impl FnOnce(bool) + 'static) -> Self {
+        Self {
+            name,
+            every_process: true,
+            start: Box::new(start),
+        }
+    }
+}
+
+/// Starts, in the given order, the services this process may run, and logs `service.started` for
+/// each; a process that is not the owner says so in that line.
+pub fn start_by_ownership<L: LogSink>(owner: bool, services: Vec<Service>) {
+    for service in services {
+        if !owner && !service.every_process {
+            continue;
+        }
+        (service.start)(owner);
+        let mut fields = json!({ "service": service.name });
+        if !owner {
+            fields["owner"] = Value::Bool(false);
+        }
+        L::info("service.started", fields);
+    }
+}
+
 /// Starts a thread named `name`; a failure to start is logged.
 pub fn spawn_named<L: LogSink, T: Send + 'static>(
     name: &str,
@@ -143,5 +186,57 @@ pub fn spawn_named<L: LogSink, T: Send + 'static>(
             );
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    thread_local! {
+        static LOGGED: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
+    }
+
+    struct Recorded;
+
+    impl LogSink for Recorded {
+        fn info(_: &str, fields: Value) {
+            LOGGED.with(|logged| logged.borrow_mut().push(fields));
+        }
+        fn warn(_: &str, _: Value) {}
+        fn error(_: &str, _: Value) {}
+    }
+
+    fn services(ran: &Rc<RefCell<Vec<&'static str>>>) -> Vec<Service> {
+        let (first, second) = (ran.clone(), ran.clone());
+        vec![
+            Service::owned("chat", move || first.borrow_mut().push("chat")),
+            Service::shared("index", move |owner| {
+                second
+                    .borrow_mut()
+                    .push(if owner { "writer" } else { "reader" })
+            }),
+        ]
+    }
+
+    #[test]
+    fn only_the_owner_starts_the_owned_services() {
+        let ran = Rc::default();
+        start_by_ownership::<Recorded>(false, services(&ran));
+        assert_eq!(*ran.borrow(), ["reader"]);
+        start_by_ownership::<Recorded>(true, services(&ran));
+        assert_eq!(*ran.borrow(), ["reader", "chat", "writer"]);
+        LOGGED.with(|logged| {
+            assert_eq!(
+                *logged.borrow(),
+                [
+                    json!({ "service": "index", "owner": false }),
+                    json!({ "service": "chat" }),
+                    json!({ "service": "index" }),
+                ]
+            )
+        });
     }
 }
