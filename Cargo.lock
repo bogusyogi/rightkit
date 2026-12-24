@@ -10554,7 +10554,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-local-models"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "rightkit-models",
  "rightkit-sandbox",
