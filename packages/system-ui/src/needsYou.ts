@@ -1,6 +1,7 @@
 // What the agent is waiting for: requests to answer, effect and permission approvals, mandates and the stopped state.
 // The wire types, the answer rules and the state of each card and of the list. The host draws every card and owns every word.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { getPlatform, type Platform } from "@rightkit/platform-ui";
 import { errText } from "@rightkit/settings-ui/core";
 import { signOwnerChallenge, type OwnerSign } from "@rightkit/settings-ui/owner-pin-logic";
 import { clearVisibleInterval, visibleInterval } from "./visible.js";
@@ -183,6 +184,19 @@ export const isStatusOnlyKind = (kind: RequestKind): boolean =>
   kind === "payment-method-setup" ||
   kind === "credential-setup";
 
+/** What an opened request shows: its mandate to confirm, the four answers, one "done" button, its fields, or nothing to do. */
+export type NeedsShape = "mandate" | "answers" | "done" | "form" | "none";
+
+export function needsShape(kind: RequestKind, view: Pick<NeedsView, "mandate" | "fields">): NeedsShape {
+  if (view.mandate) return "mandate";
+  if (isApprovalKind(kind)) return "answers";
+  if (view.fields.length > 0) return "form";
+  return isStatusOnlyKind(kind) ? "done" : "none";
+}
+
+/** The fields still to be filled; an answered one is not asked again. */
+export const unansweredFields = (view: Pick<NeedsView, "fields" | "answered">): NeedsField[] => view.fields.filter((f) => !view.answered.includes(f.name));
+
 export function toResponse(field: NeedsField, raw: string): ResponseField {
   if (field.field_type === "file") return { name: field.name, value: { form: "reference", reference: raw } };
   if (field.field_type === "number") return { name: field.name, value: { form: "inline", value: Number(raw) } };
@@ -195,8 +209,10 @@ export type ApprovalProof = { method: "pin"; pin?: string } | { method: "os" } |
 
 export interface ApprovalAnswersHost<T> {
   answer(id: string, digest: string, answer: Answer, proof: ApprovalProof): Promise<T>;
-  /** The platform's check that signs a challenge; null where the host asks the owner itself. */
-  signer(): OwnerSign | null;
+  /** The companion's check that signs a challenge. Only macOS has it; elsewhere the host asks the owner itself. */
+  sign: OwnerSign;
+  /** The platform this runs on, when not the detected one. */
+  platform?: Platform;
   /** The remote requests waiting, with the client each belongs to. */
   waiting(): Promise<{ items?: { id?: string; client?: string }[] }>;
 }
@@ -206,7 +222,7 @@ export const approvalAnswers = <T>(host: ApprovalAnswersHost<T>, words: { gone: 
   approve: (id: string, digest: string, answer: Answer, pin?: string): Promise<T> =>
     host.answer(id, digest, answer, answer === "deny" ? {} : { method: "pin", pin }),
   approveOwner: async (id: string, digest: string, answer: Answer): Promise<T> => {
-    const sign = host.signer();
+    const sign = (host.platform ?? getPlatform()) === "macos" ? host.sign : null;
     if (!sign) return host.answer(id, digest, answer, { method: "os" });
     const client = (await host.waiting()).items?.find((row) => row.id === id)?.client;
     if (client === undefined) throw new Error(words.gone);
@@ -354,6 +370,8 @@ export function useNeedsCard(pending: NeedsPending, client: NeedsClient, onDone:
     error,
     approvalLike: isApprovalKind(pending.kind),
     statusOnly: isStatusOnlyKind(pending.kind),
+    shape: view ? needsShape(pending.kind, view) : "none",
+    fields: view ? unansweredFields(view) : [],
     valueOf: (name: string): string => values[name] ?? "",
     setValue: (name: string, value: string) => setValues((prev) => ({ ...prev, [name]: value })),
     expand,
@@ -399,5 +417,8 @@ export function useApprovalCard(item: ApprovalItem, client: NeedsClient, owner: 
       .finally(() => setBusy(false));
   };
 
-  return { pin, setPin, busy, error, pinShown, osAllowed, answer };
+  /** A scope wider than this once is offered only when the request allows one for the conversation. */
+  const wide = item.answers.includes("conversation");
+
+  return { pin, setPin, busy, error, pinShown, osAllowed, wide, answer };
 }

@@ -42,6 +42,13 @@ export function useChordRecorder<T>(modifiers: ShortcutModifiers, onRecord: (sho
   return { target, setTarget };
 }
 
+/** How a window-management group stands: its shortcuts show while it is on or a search runs, and it warns when it is on
+ * without the accessibility permission. */
+export function windowManagementView(setting: unknown, accessibility: boolean, searching: boolean): { on: boolean; shown: boolean; needsAccessibility: boolean } {
+  const on = Boolean(setting);
+  return { on, shown: on || searching, needsAccessibility: on && !accessibility };
+}
+
 /** The actions under their groups, in the order the host lists them. */
 export function groupWindowActions(actions: WindowShortcutState[]): [string, { title: string; items: WindowShortcutState[] }][] {
   const groups = new Map<string, { title: string; items: WindowShortcutState[] }>();

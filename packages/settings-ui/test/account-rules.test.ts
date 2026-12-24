@@ -1,8 +1,9 @@
 import { expect, it } from "vitest";
-import { accountActions, cachedAt, canForget, type Account, type ClaudeAccount } from "../src/account-logins-logic.js";
+import { accountActions, cachedAt, canForget, claudeColumns, durationStep, standardWindow, type Account, type ClaudeAccount } from "../src/account-logins-logic.js";
 import { needsInputMonitoring } from "../src/host-settings.js";
 import { rowPresence } from "../src/rows-logic.js";
 import { updatesView, type ServiceUpdateLabels, type ServiceUpdateState } from "../src/service-updates-logic.js";
+import { windowManagementView } from "../src/window-shortcuts-logic.js";
 
 const account = { id: "p", usesKeychain: true, refusedAccess: true, signInTitle: "Sign in" } as Account;
 const claude = { active: false, capturedAt: 5, onDisk: false } as ClaudeAccount;
@@ -43,4 +44,24 @@ it("offers the previous version except while one installs", () => {
   const state: ServiceUpdateState = { current: "2", previous: "1", available: null, lastChecked: null, status: "idle" };
   expect(updatesView(state, words).restore).toBe("1");
   expect(updatesView({ ...state, status: "installing" }, words).restore).toBeNull();
+});
+
+it("tells a time left in its two largest units", () => {
+  expect(durationStep({ days: 2, hours: 3, minutes: 4 })).toEqual({ unit: "days", days: 2, hours: 3 });
+  expect(durationStep({ days: 0, hours: 3, minutes: 4 })).toEqual({ unit: "hours", hours: 3, minutes: 4 });
+  expect(durationStep({ days: 0, hours: 0, minutes: 4 })).toEqual({ unit: "minutes", minutes: 4 });
+});
+
+it("names its own two columns and picks the weekly window over all models", () => {
+  const week = 7 * 24 * 3600;
+  const windows = [{ label: "One model", usedFraction: 0.1, resetsAt: 0, seconds: week }, { label: "All models", usedFraction: 0.2, resetsAt: 0, seconds: week }];
+  const columns = claudeColumns(windows);
+  expect(columns.map((c) => [standardWindow(c.title), c.window?.label])).toEqual([["session", undefined], ["weekly", "All models"]]);
+  expect(standardWindow("One model")).toBeNull();
+});
+
+it("warns when window management is on without accessibility", () => {
+  expect(windowManagementView(true, false, false)).toEqual({ on: true, shown: true, needsAccessibility: true });
+  expect(windowManagementView(undefined, false, true)).toEqual({ on: false, shown: true, needsAccessibility: false });
+  expect(windowManagementView(false, true, false)).toEqual({ on: false, shown: false, needsAccessibility: false });
 });

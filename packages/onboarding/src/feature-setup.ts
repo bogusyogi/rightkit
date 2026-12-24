@@ -95,6 +95,24 @@ export interface SetupFeature {
   needs?: readonly string[];
 }
 
+/** The permissions the standard features need, by the setting that turns each on. */
+export const STANDARD_FEATURE_NEEDS: Readonly<Record<string, readonly string[]>> = {
+  hubAutoScan: ["fullDiskAccess"],
+  hubFileIndex: ["fullDiskAccess"],
+  launcherEnabled: ["accessibility"],
+  launcherClipboard: ["accessibility"],
+  windowManagementEnabled: ["accessibility"],
+  hubDriveHealth: ["notifications"],
+  nearbyEnabled: ["localNetwork"],
+};
+
+/** The features with what each standard one needs; another keeps its own. */
+export const withStandardNeeds = <F extends SetupFeature>(features: readonly F[]): F[] =>
+  features.map((feature) => {
+    const needs = STANDARD_FEATURE_NEEDS[feature.key];
+    return needs ? { ...feature, needs } : feature;
+  });
+
 export interface SetupPermission {
   id: string;
   title: string;

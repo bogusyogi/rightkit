@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.3.1
+- `./needsYou` `needsShape`, `NeedsShape`, `unansweredFields`; `shape` and `fields` from `useNeedsCard`, `wide` from `useApprovalCard`. Moved from an app; additive. Not compiled.
+- **Breaking**: `ApprovalAnswersHost.signer()` is replaced by `sign`, which `approvalAnswers` offers on macOS only (`platform` overrides the detected one). Not compiled.
 - `./labels` `mergeSystemLabels`; `./devicesPage` `createPairingRequests`. Moved from an app; additive. Not compiled.
 - `./needsYou` `answerChoices`, `fieldControl`, `FieldControl`, `checkedValue`, `isChecked`; `./phonePairingPage` `phoneModes`, and `chooseAdmin`, `keepAdmin` from `usePhonePairing`; `./alwaysOnState` `canStop`. Moved from an app; additive. Not compiled.
 - `./overview` `connectedAccounts`, `shownNetwork`; `./browserLogins` `needsOwner`, `deviceLoginsSummary`; `./chatState` `linkReading`, `chatStatusReading`; `./healthReadings` `driveLine`, `drivePanelNotes`, `DriveLine`; `./duplicateReview` `movedSummary`, `reviewProblem`, and `moved`, `problem` from `useDuplicateReview`; `./guestsPage` `guestStanding`; `./standing` `canAdd`; `./memoryEngine` `countList`, `uptimeShown`. Moved from an app; additive. Not compiled.

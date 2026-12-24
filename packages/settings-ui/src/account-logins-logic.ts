@@ -105,8 +105,26 @@ export function timeLeft(secs: number): { days: number; hours: number; minutes: 
   return { days: Math.floor(total / 1440), hours: Math.floor((total % 1440) / 60), minutes: total % 60 };
 }
 
+/** The label a reading gives the weekly window over all models. */
+export const ALL_MODELS_WINDOW = "All models";
+
+/** A column title the logic gives itself, for the host to word; null for a window the reading named. */
+export function standardWindow(title: string): "session" | "weekly" | null {
+  return title === "Session" ? "session" : title === "Weekly" ? "weekly" : null;
+}
+
+/** The two units a time left is told in: days and hours, hours and minutes, or minutes alone. */
+export function durationStep({ days, hours, minutes }: { days: number; hours: number; minutes: number }):
+  | { unit: "days"; days: number; hours: number }
+  | { unit: "hours"; hours: number; minutes: number }
+  | { unit: "minutes"; minutes: number } {
+  if (days > 0) return { unit: "days", days, hours };
+  if (hours > 0) return { unit: "hours", hours, minutes };
+  return { unit: "minutes", minutes };
+}
+
 /** The five-hour and weekly windows of a reading; the first two windows when it has neither. */
-export function claudeWindows(windows: ClaudeWindow[], overallWindowLabel: string): { title: string; window: ClaudeWindow }[] {
+export function claudeWindows(windows: ClaudeWindow[], overallWindowLabel: string = ALL_MODELS_WINDOW): { title: string; window: ClaudeWindow }[] {
   const HOUR = 3600;
   const session = windows.find((w) => w.seconds != null && Math.abs(w.seconds - 5 * HOUR) < 60);
   const weeklies = windows.filter((w) => w.seconds != null && w.seconds >= 6 * 24 * HOUR && w.seconds <= 8 * 24 * HOUR);
@@ -118,7 +136,7 @@ export function claudeWindows(windows: ClaudeWindow[], overallWindowLabel: strin
 }
 
 /** The columns an account shows: "Session" and "Weekly" even when one has no reading, else the windows it has. */
-export function claudeColumns(windows: ClaudeWindow[], overallWindowLabel: string): { title: string; window?: ClaudeWindow }[] {
+export function claudeColumns(windows: ClaudeWindow[], overallWindowLabel: string = ALL_MODELS_WINDOW): { title: string; window?: ClaudeWindow }[] {
   const found = claudeWindows(windows, overallWindowLabel);
   if (found.length > 0 && !found.every((r) => r.title === "Session" || r.title === "Weekly")) return found;
   return ["Session", "Weekly"].map((title) => ({ title, window: found.find((r) => r.title === title)?.window }));
