@@ -6,10 +6,11 @@
 //! rebinding), or a request that bypassed page interception (workers), can
 //! therefore never reach a blocked address. With a per-request callback or a
 //! destination filter set, every plain-HTTP request, and a CONNECT to a pair
-//! no page check of the session allowed, gets the page check here first
+//! no page check of the session opened, gets the page check here first
 //! (resource type `Connect`), so traffic page interception never sees cannot
-//! pass a callback `Deny` (#925). A CONNECT to a pair a page check allowed is
-//! not decided again, whoever opens it: see the gap named in the changelog.
+//! pass a callback `Deny` (#925). Passive loads never open a pair. A CONNECT to
+//! a pair a document, script or page request opened is not decided again,
+//! whoever makes it: see the gap named in the changelog.
 use crate::policy::BlockReason;
 use crate::policy::Guard;
 use std::collections::HashSet;

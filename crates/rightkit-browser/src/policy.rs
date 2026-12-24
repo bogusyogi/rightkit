@@ -35,7 +35,9 @@
 //! Traffic page interception never sees (WebSocket handshakes, requests from
 //! dedicated/shared/service workers, Chrome's own fetchers) still reaches the
 //! pinning proxy. When a per-request callback is set, the proxy runs the same
-//! check for every `host:port` no page check of this session allowed, with
+//! check for every `host:port` no page check of this session opened (only a
+//! document, a script, `XHR`, `Fetch`, a socket or an event stream opens one;
+//! an image or other passive load never does), with
 //! resource type `Connect` and URL `https://host:port/` (a plain-HTTP proxy
 //! request is checked with its full URL); a refusal is a typed `Denied` event
 //! with `what = "Connect"` and nothing is connected (#925).
@@ -52,8 +54,10 @@
 //!   only; path-level decisions apply only to intercepted requests. A closed
 //!   allowlist must return `Deny` for everything else: `Default` (or `false`)
 //!   leaves public destinations allowed, as for any request.
-//! * Once a page check allows a `host:port`, later non-intercepted traffic to
-//!   the same pair is not decided again.
+//! * Once a page check opens a `host:port` (see above), later non-intercepted
+//!   traffic to the same pair is not decided again. So a policy that lets a
+//!   script load from a host, but not a `Connect` to it, is not enforced against
+//!   a worker on that pair.
 //! * [`crate::BrowserSession::pinned_connections`] also records failed
 //!   connection attempts, so it is not an egress audit on its own.
 //! * WebRTC UDP is restricted to proxied routes by Chrome flag; this is not
@@ -555,9 +559,11 @@ impl DestinationRule {
 /// port and class. An empty filter denies every networked request.
 ///
 /// Gap: page interception does not see a worker's requests, and a CONNECT to a `(host, port)` the
-/// page check already allowed, for any class, is not decided again. So a worker can reach such a
-/// pair with a class the rules leave out: an allowed image from evil:443 records the host and port
-/// as allowed, and a worker can then POST page data there.
+/// page check opened is not decided again. Passive loads never open one, so over `https` they
+/// load only from a pair that is also permitted as [`ResourceClass::Connect`] or was opened by a
+/// document, a script or a request of the page. A rule that lists a host for
+/// [`ResourceClass::Document`] or [`ResourceClass::Script`] and not `Connect` still lets a worker
+/// reach it once the page has loaded one from there.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DestinationFilter {
     rules: Vec<DestinationRule>,
@@ -962,8 +968,9 @@ pub(crate) struct Guard {
     pub admission: Option<AdmissionHook>,
     pub network: NetworkPolicy,
     pub events: Option<EventSink>,
-    /// This session's `(host, port)` pairs a page request check allowed; the proxy does not
-    /// decide those CONNECTs again (#925). Plain-`http` proxy requests are always decided.
+    /// This session's `(host, port)` pairs a page request check opened ([`opens_tunnel`]); the
+    /// proxy does not decide those CONNECTs again (#925). Plain-`http` proxy requests are always
+    /// decided.
     pub page_allowed: Mutex<HashSet<(String, u16)>>,
     /// Set for a consented real-profile session: typing into a password field is refused.
     pub consented: std::sync::atomic::AtomicBool,
@@ -977,6 +984,28 @@ fn networked_pair(url: &str) -> Option<(String, u16)> {
     }
     let host = normalize_host(parsed.host_str()?);
     Some((host, parsed.port_or_known_default()?))
+}
+
+/// Whether an allowed page request of this resource type also lets the proxy open its
+/// `(host, port)` without a new decision. Only a document, a script and a request a page's script
+/// sends for itself do. A passive load (image, stylesheet, font, media, track, manifest), a ping,
+/// a report, a prefetch and any type not named here do not: a tunnel carries anything, so an
+/// image address must not become permission to send.
+fn opens_tunnel(resource_type: &str) -> bool {
+    matches!(
+        resource_type,
+        "Navigation"
+            | "Document"
+            | "Script"
+            | "Worker"
+            | "SharedWorker"
+            | "ServiceWorker"
+            | "XHR"
+            | "Xhr"
+            | "Fetch"
+            | "EventSource"
+            | "WebSocket"
+    )
 }
 
 /// The URL a CONNECT `host:port` is checked as; CONNECT has no path.
@@ -1031,10 +1060,10 @@ impl Guard {
     }
 
     /// [`NetworkPolicy::check`] for a request page interception saw. An allowed networked
-    /// request records its `(host, port)` for this session.
+    /// request records its `(host, port)` for this session when its kind [`opens_tunnel`].
     pub async fn check_request(&self, url: &str, kind: &str) -> Result<(), BlockReason> {
         self.network.check(url, kind).await?;
-        if let Some(pair) = networked_pair(url) {
+        if let Some(pair) = networked_pair(url).filter(|_| opens_tunnel(kind)) {
             self.page_allowed.lock().unwrap().insert(pair);
         }
         Ok(())
@@ -1042,7 +1071,7 @@ impl Guard {
 
     /// The proxy's decision for one connection: CONNECT `host:port`, or a plain-HTTP `url`.
     /// With a per-request callback or destination filter set, every plain-HTTP request, and a
-    /// CONNECT to a pair this session has not recorded, gets the same check page requests get, as
+    /// CONNECT to a pair no page check of this session opened, gets the same check page requests get, as
     /// resource type `Connect`; then the address is pinned.
     /// Without a callback the decision is the pin alone, as before.
     pub(crate) async fn admit_proxied(
@@ -1412,6 +1441,55 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn only_a_document_script_or_page_request_opens_the_proxy_to_its_pair() {
+        let network = offline().allow_with(|r: &BrowserRequest| {
+            if r.resource_type == "Connect" {
+                PolicyDecision::Deny("not listed".into())
+            } else {
+                PolicyDecision::Default
+            }
+        });
+        let g = Guard {
+            session_id: "bs-test".into(),
+            admission: None,
+            network,
+            events: None,
+            page_allowed: Mutex::default(),
+            consented: Default::default(),
+        };
+        let connect = || block_on(g.admit_proxied("public.example", 443, None)).is_ok();
+        for kind in [
+            "Image",
+            "Stylesheet",
+            "Font",
+            "Media",
+            "TextTrack",
+            "Manifest",
+            "Ping",
+            "CspViolationReport",
+            "Prefetch",
+            "Other",
+            "SomethingNew",
+        ] {
+            block_on(g.check_request("https://public.example/a", kind)).unwrap();
+            assert!(!connect(), "{kind} opened a tunnel");
+        }
+        for kind in [
+            "Navigation",
+            "Document",
+            "Script",
+            "Xhr",
+            "Fetch",
+            "EventSource",
+            "WebSocket",
+        ] {
+            g.page_allowed.lock().unwrap().clear();
+            block_on(g.check_request("https://public.example/a", kind)).unwrap();
+            assert!(connect(), "{kind} did not open a tunnel");
+        }
     }
 
     #[test]

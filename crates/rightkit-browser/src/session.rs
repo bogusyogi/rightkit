@@ -1837,6 +1837,25 @@ mod tests {
             page.eval(focus).await.unwrap();
             page.type_text("j").await.expect(focus);
         }
+        // The page's own `keydown` handler moves the focus between the check and the text.
+        page.eval(
+            "const u=document.getElementById('u'),pw=document.getElementById('pw');\
+             u.value='';pw.value='';u.focus();\
+             u.addEventListener('keydown',()=>pw.focus(),{once:true})",
+        )
+        .await
+        .unwrap();
+        assert!(page.type_text("x").await.is_err());
+        // A cancelled `keydown` still writes nothing, though the text goes as its own event.
+        page.eval("u.focus();u.addEventListener('keydown',e=>e.preventDefault(),{once:true})")
+            .await
+            .unwrap();
+        page.type_text("z").await.unwrap();
+        let values = page
+            .eval("[document.getElementById('u').value,document.getElementById('pw').value]")
+            .await
+            .unwrap();
+        assert_eq!(values, serde_json::json!(["", ""]));
         session.close().await.unwrap();
     }
 }
