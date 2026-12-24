@@ -183,7 +183,8 @@ fn parse_slots(kind: &str, input: &Value) -> RecipeResult<Vec<Value>> {
     Ok(out)
 }
 
-/// `templates.save`: create or replace a template. A local base file is copied into the store.
+/// `templates.save`: create or replace a template. A local base file is copied into the store, once
+/// everything else is accepted: a refused save leaves the stored template as it was.
 fn save(ctx: &Context, input: &Value) -> RecipeResult<Value> {
     let name = text(input, "name").ok_or_else(|| bad("name is required"))?;
     let id = text(input, "id").unwrap_or_else(|| slug(&name));
@@ -194,13 +195,13 @@ fn save(ctx: &Context, input: &Value) -> RecipeResult<Value> {
         .get("base")
         .ok_or_else(|| bad("base ({path} or {url}) is required"))?;
     let prompt = text(input, "prompt").ok_or_else(|| bad("prompt is required"))?;
-    let (base_ref, base_type) = if let Some(url) = text(base, "url") {
+    let (mut base_ref, kind, local) = if let Some(url) = text(base, "url") {
         if !is_url(&url) {
             return Err(bad("base.url must be an http(s) URL"));
         }
         let t = media_type(&url)
             .ok_or_else(|| bad("base.url must end in an image or video extension"))?;
-        (json!({"url": url}), t)
+        (json!({"url": url}), t, None)
     } else if let Some(path) = text(base, "path") {
         let src = rightkit_media_gen::caller_path::caller_or_own(ctx, &path)?;
         if !src.is_file() {
@@ -216,26 +217,10 @@ fn save(ctx: &Context, input: &Value) -> RecipeResult<Value> {
             .rsplit_once('.')
             .map(|x| x.1.to_ascii_lowercase())
             .unwrap_or_default();
-        let dir = root(ctx).join(&id);
-        rightkit_fs::ensure_private_dir(&dir)
-            .map_err(|e| RecipeError::new("template_write", format!("{}: {e}", dir.display())))?;
-        let dest = dir.join(format!("base.{ext}"));
-        // The base file is user-chosen and may be a symlink: resolve it with the owner's `canonicalize_plain`, then copy
-        // it verified and atomically (rightkit-fs `copy_verified`) so a half-copied base never sits in the template.
-        let canonical = rightkit_fs::canonicalize_plain(&src)
-            .map_err(|e| RecipeError::new("template_write", format!("{}: {e}", src.display())))?;
-        rightkit_fs::copy_verified(
-            &canonical,
-            &dest,
-            rightkit_fs::AtomicWriteOptions::default(),
-            None,
-        )
-        .map_err(|e| RecipeError::new("template_write", format!("{}: {e}", dest.display())))?;
-        (json!({"path": dest.to_string_lossy()}), t)
+        (Value::Null, t, Some((src, format!("base.{ext}"))))
     } else {
         return Err(bad("base needs a path or a url"));
     };
-    let kind = base_type;
     if let Some(k) = text(input, "kind") {
         if k != kind {
             return Err(bad(format!(
@@ -251,6 +236,24 @@ fn save(ctx: &Context, input: &Value) -> RecipeResult<Value> {
             _ => return Err(bad("default_model needs provider and model")),
         },
     };
+    let dir = root(ctx).join(&id);
+    rightkit_fs::ensure_private_dir(&dir)
+        .map_err(|e| RecipeError::new("template_write", format!("{}: {e}", dir.display())))?;
+    if let Some((src, name)) = local {
+        let dest = dir.join(name);
+        // The base file is user-chosen and may be a symlink: resolve it with the owner's `canonicalize_plain`, then copy
+        // it verified and atomically (rightkit-fs `copy_verified`) so a half-copied base never sits in the template.
+        let canonical = rightkit_fs::canonicalize_plain(&src)
+            .map_err(|e| RecipeError::new("template_write", format!("{}: {e}", src.display())))?;
+        rightkit_fs::copy_verified(
+            &canonical,
+            &dest,
+            rightkit_fs::AtomicWriteOptions::default(),
+            None,
+        )
+        .map_err(|e| RecipeError::new("template_write", format!("{}: {e}", dest.display())))?;
+        base_ref = json!({"path": dest.to_string_lossy()});
+    }
     let created = load(ctx, &id)
         .ok()
         .and_then(|t| t["created_at"].as_str().map(String::from))
@@ -260,9 +263,7 @@ fn save(ctx: &Context, input: &Value) -> RecipeResult<Value> {
         "default_model": default_model, "slots": slots, "source": input.get("source").cloned().unwrap_or(Value::Null),
         "created_at": created, "updated_at": now(),
     });
-    rightkit_fs::ensure_private_dir(&root(ctx).join(&id))
-        .map_err(|e| RecipeError::new("template_write", e.to_string()))?;
-    write(&root(ctx).join(&id).join("template.json"), &doc)?;
+    write(&dir.join("template.json"), &doc)?;
     Ok(json!({"ok": true, "template": doc}))
 }
 
@@ -668,6 +669,28 @@ mod tests {
             &json!({"name": "x", "prompt": "p", "base": {"url": "https://x.test/a.txt"}})
         )
         .is_err());
+    }
+
+    #[test]
+    fn a_refused_save_leaves_the_stored_base_as_it_was() {
+        let c = ctx("refused");
+        let base = file(&c, "scene.png");
+        let good = json!({"name": "Beach", "base": {"path": base}, "prompt": "p"});
+        let saved = save(&c, &good).unwrap();
+        let stored = saved["template"]["base"]["path"].as_str().unwrap();
+        fs::write(&base, b"other picture").unwrap();
+        for (field, value) in [
+            ("kind", json!("video")),
+            ("slots", json!([])),
+            ("default_model", json!({"provider": "fal"})),
+        ] {
+            let mut refused = good.clone();
+            refused[field] = value;
+            assert!(save(&c, &refused).is_err(), "{field}");
+            assert_eq!(fs::read(stored).unwrap(), b"x", "{field}");
+        }
+        save(&c, &good).unwrap();
+        assert_eq!(fs::read(stored).unwrap(), b"other picture");
     }
 
     #[test]
