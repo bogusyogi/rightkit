@@ -21,6 +21,7 @@ use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub mod appx;
+pub mod github_update;
 pub mod icons;
 /// Installing a downloaded MSI/MSIX: staging, signature and package facts, install and undo.
 pub mod installer;
@@ -33,6 +34,7 @@ pub mod native;
 pub mod pinned_update;
 pub mod rollback;
 pub mod running;
+pub mod signed_parent;
 pub mod updates;
 pub mod usage;
 

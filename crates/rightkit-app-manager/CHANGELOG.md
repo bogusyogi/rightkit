@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- Additive, moved from a host, written, not compiled: `apps_windows::github_update::GithubUpdate` (the feed request and the verify-then-start of the pinned installer), `apps_windows::signed_parent::signed_sibling_parent`, `self_update::Snapshot::to_json`, `Phase::download_percent` and `Phase::progress`, `permissions::PermissionCache` and `local_network_state`. Adds `rightkit-time`, `rightkit-launcher` and, on Windows, `rightkit-win-ui`.
 
 - Moved from a host, written, not compiled: `cli::apps` (`apps list|updates|detail|uninstall`). **Breaking:** `cli::uninstall::now` takes only the arguments and `UninstallCli` no longer asks the host for `resolve_app` and `resolve_path`.
 - Additive, moved from a host. `apps_windows::installer_flow::InstallerFlow` (Windows): from a package arriving in a watched folder to its install, replacement, undo or recycle; the host implements `InstallerHost` and words each `Prompt`. Not compiled or run.
