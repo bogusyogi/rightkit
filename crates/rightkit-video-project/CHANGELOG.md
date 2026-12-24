@@ -2,6 +2,10 @@
 
 ## 0.1.5 (unpublished)
 
+- `batch`: a cover chosen by another process during a long QA was overwritten, image and record. The cover is read again after QA and checked under the state lock before anything is written. Not compiled.
+- Security, `batch`: a `lut_path` in a project's settings naming a network share made `batch.status` contact that server with the person's sign-in. It is refused before the disk is asked, unless it lies in the project folder. Needs rightkit-fs 0.5.6. Not compiled.
+- `batch`: on a network-share project spelled with `..`, a render was saved by its `\\server` path and the batch then refused to load. It is saved relative to the project, and a state file that would not load is not written. Not compiled.
+- `batch`: two engine processes writing one batch state file could drop each other's change (a chosen cover, an output's state). Writes now take a lock file beside the state files. Not compiled.
 - Requires `rightkit-fs` 0.5.6: the sweep of 0.5.3 to 0.5.5 does not check the computer, so it could remove a temp another computer on a shared folder was still writing.
 - A render, ingest or still render killed midway left its temp file, which can be very large, in the project for good. The next run into that folder now removes it, unless the computer was restarted in between: then it stays. Temps left by earlier versions stay. A project copy or bundle that skips temp files must also skip names with `.rkowned-`. Not compiled.
 - Security: a batch state file, which an imported project can carry, could name a cover or output key outside the batch, so choosing a new cover deleted or wrote that file. Such a state file is now refused. Not compiled.
