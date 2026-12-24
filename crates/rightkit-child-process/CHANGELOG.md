@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.5.20
+- Fixed: `output_detached_within` no longer waits for ever when something the command left running keeps its output open; the caller gets what was printed until then. Not compiled or run.
+- Additive, moved from a host, written, not compiled: `ArgLimit`, `limit_for`, `status_detached_within`, `output_detached_within` and `sibling::find_beside`; `Cooldown::new` is now `const`.
 - `UsageSampler`: this process's usage once per interval, with the CPU percent since the sample before. Moved from a host.
 
 - Additive, from a host: `show`. Written, not compiled.

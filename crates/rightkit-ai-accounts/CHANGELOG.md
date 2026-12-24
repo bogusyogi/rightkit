@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.7
+- Additive, moved from a host, written, not compiled: `published_usage::account_email`, `ProviderRow`, `ErrorWords` and `push_provider_row`, the publisher side of the account rows. Adds `rightkit-app-settings`.
 - Added, moved from a host: `usage_live::Usage::brief`, the first three plain readings with whole percentages. Not compiled.
 
 - Additive, from a host: `profile_watch`. Written, not compiled.
