@@ -202,10 +202,10 @@ pub fn preview_bytes(
 /// The largest preview one engine reply carries; past it the encoded text is too long to send.
 pub const PREVIEW_REPLY_BYTES: usize = 11 * 1024 * 1024;
 
-/// A preview's bytes when they fit one engine reply, else the reason.
-pub fn fits_reply(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+/// A preview's bytes when they fit one engine reply, else the host's refusal, `too_large`.
+pub fn fits_reply(bytes: Vec<u8>, too_large: &str) -> Result<Vec<u8>, String> {
     if bytes.len() > PREVIEW_REPLY_BYTES {
-        return Err("This image is over 11 MB, too large to send, so it has no preview.".into());
+        return Err(too_large.to_string());
     }
     Ok(bytes)
 }
@@ -583,8 +583,11 @@ mod tests {
 
     #[test]
     fn a_preview_past_the_reply_limit_is_refused() {
-        assert!(fits_reply(vec![0; PREVIEW_REPLY_BYTES]).is_ok());
-        assert!(fits_reply(vec![0; PREVIEW_REPLY_BYTES + 1]).is_err());
+        assert!(fits_reply(vec![0; PREVIEW_REPLY_BYTES], "too large").is_ok());
+        assert_eq!(
+            fits_reply(vec![0; PREVIEW_REPLY_BYTES + 1], "too large"),
+            Err("too large".to_string())
+        );
     }
 
     #[test]

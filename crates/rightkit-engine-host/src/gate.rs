@@ -124,6 +124,14 @@ pub fn no_device_link() -> JobError {
     )
 }
 
+/// `journal_unavailable`: this engine started no task journal.
+pub fn no_task_journal() -> JobError {
+    JobError::new(
+        "journal_unavailable",
+        "the task journal is not running in this engine",
+    )
+}
+
 /// The `unknown_method` refusal.
 pub fn unknown_method(method: &str) -> JobError {
     JobError::new("unknown_method", format!("unknown method: {method}"))

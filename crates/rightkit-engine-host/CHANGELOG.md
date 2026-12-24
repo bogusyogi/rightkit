@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.2.3
-- Additive, from a host, written, not compiled: `access::ChatStart::ready` (the chat start refusal as text), `gate::Gate::family` (a resident-only method and no preview of a change in one method family), `gate::no_device_link`, and `owner_run` (`OwnerRunLink`, `serve`): an owner run naming a device goes over the link, one naming none runs here (bogusyogi/prana#774).
+- Additive, from a host, written, not compiled: `access::ChatStart::ready` (the chat start refusal as text), `gate::Gate::family` (a resident-only method and no preview of a change in one method family), `gate::no_device_link`, `gate::no_task_journal`, and `owner_run` (`OwnerRunLink`, `serve`): an owner run naming a device goes over the link, one naming none runs here (bogusyogi/prana#774).
 - Additive, written, not compiled: `access` (`Apps`, `Methods`, `Family`, `may_call`, `owner_ui_required`, `ChatStart`), who may call what on a resident engine and the chat start gate (bogusyogi/prana#774).
 - Additive, written, not compiled: `sync_methods` (the `sync.*` method sets and `profile_call_deletes`).
 - Additive, from a host: `env::Env::for_app_or_exit`, the running engine's environment for an app id and data folder. Adds `rightkit-fs` (`app-dirs`). Written, not compiled.
