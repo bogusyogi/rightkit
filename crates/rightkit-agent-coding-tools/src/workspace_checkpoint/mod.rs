@@ -257,12 +257,13 @@ fn seed_with_tracked(
             ) => {}
         Err(error) => return Err(error),
     }
+    let seeded: HashSet<PathBuf> = file_paths(index).into_iter().collect();
     // libgit2 cannot read a split or a sparse index. A restore then does not
     // see the staged files either, so it does not remove them.
     match Index::open(&repo.path().join("index")) {
         Ok(staged) => {
-            for path in missing_paths(&staged, index)? {
-                if is_file(&workdir.join(&path)) {
+            for path in file_paths(&staged) {
+                if !seeded.contains(&path) && is_file(&workdir.join(&path)) {
                     index.add_path(&path)?;
                 }
             }
@@ -273,64 +274,74 @@ fn seed_with_tracked(
         let mut target = Index::new()?;
         target.read_tree(tree)?;
         let mut in_the_way = Vec::new();
-        for path in missing_paths(&target, index)? {
+        for path in file_paths(&target) {
             files_in_the_way(workdir, &path, &mut in_the_way)?;
         }
         for path in in_the_way {
-            index.add_path(&path)?;
+            if !seeded.contains(&path) {
+                index.add_path(&path)?;
+            }
         }
     }
     Ok(())
 }
 
-/// The file paths `listed` has and `index` has not.
-fn missing_paths(listed: &Index, index: &Index) -> Result<Vec<PathBuf>, git2::Error> {
-    let present: HashSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
-    listed
+/// The paths of `index` without its submodules.
+fn file_paths(index: &Index) -> Vec<PathBuf> {
+    index
         .iter()
         .filter(|entry| entry.mode != u32::from(git2::FileMode::Commit))
-        .filter(|entry| !present.contains(&entry.path))
-        .map(|entry| {
-            String::from_utf8(entry.path)
-                .map(PathBuf::from)
-                .map_err(|_| {
-                    git2::Error::from_str("a tracked file has a name that is not valid UTF-8")
-                })
-        })
+        .map(|entry| path_from_git(entry.path))
         .collect()
 }
 
+#[cfg(unix)]
+fn path_from_git(path: Vec<u8>) -> PathBuf {
+    use std::os::unix::ffi::OsStringExt;
+    std::ffi::OsString::from_vec(path).into()
+}
+
+#[cfg(not(unix))]
+fn path_from_git(path: Vec<u8>) -> PathBuf {
+    String::from_utf8_lossy(&path).into_owned().into()
+}
+
+/// Whether `path` is there and is not a directory. A link counts as a file.
 fn is_file(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_dir())
 }
 
-/// Every file on disk that goes when `path` is written: the file itself, all
-/// files of a directory of that name, or a file where a parent directory of
-/// `path` must be.
+/// Every file on disk that goes when `path` is written: the file itself, a
+/// file or link where a parent directory of `path` must be, or all files of a
+/// directory of that name.
 fn files_in_the_way(
     workdir: &Path,
     path: &Path,
     found: &mut Vec<PathBuf>,
 ) -> Result<(), git2::Error> {
-    let on_disk = workdir.join(path);
-    if on_disk.is_dir() && !on_disk.is_symlink() {
-        let unreadable = |error: std::io::Error| {
-            git2::Error::from_str(&format!("cannot read {}: {error}", on_disk.display()))
-        };
-        for entry in std::fs::read_dir(&on_disk).map_err(unreadable)? {
-            let name = entry.map_err(unreadable)?.file_name();
-            if name != ".git" {
-                files_in_the_way(workdir, &path.join(name), found)?;
-            }
-        }
-    } else if let Some(file) = path
+    // The last one is the topmost: nothing below a link belongs to the workspace.
+    let file = path
         .ancestors()
         .filter(|part| !part.as_os_str().is_empty())
         .filter(|part| is_file(&workdir.join(part)))
-        .last()
-    {
+        .last();
+    if let Some(file) = file {
         if found.last().is_none_or(|known| known != file) {
             found.push(file.to_path_buf());
+        }
+        return Ok(());
+    }
+    let on_disk = workdir.join(path);
+    if !on_disk.is_dir() {
+        return Ok(());
+    }
+    let unreadable = |error: std::io::Error| {
+        git2::Error::from_str(&format!("cannot read {}: {error}", on_disk.display()))
+    };
+    for entry in std::fs::read_dir(&on_disk).map_err(unreadable)? {
+        let name = entry.map_err(unreadable)?.file_name();
+        if name != ".git" {
+            files_in_the_way(workdir, &path.join(name), found)?;
         }
     }
     Ok(())
@@ -1119,6 +1130,40 @@ mod turn_checkpoint_tests {
         assert_eq!(
             std::fs::read_to_string(ws.join("committed.settings")).unwrap(),
             "edited later"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_restore_can_be_undone_where_ignored_files_took_the_place_of_a_tracked_one() {
+        let temp = TempDir::new().unwrap();
+        let ws = temp.path();
+        let repo = init_repo_with_head(ws);
+        track_ignored_files(&repo, ws);
+        snapshot_turn(ws, "sess", 1).unwrap().expect("snapshot");
+        std::fs::remove_file(ws.join("a.txt")).unwrap();
+        std::fs::create_dir(ws.join("a.txt")).unwrap();
+        std::fs::write(ws.join("a.txt/local.settings"), "mine").unwrap();
+
+        let ctx = ctx_for(ws);
+        let restored = WorkspaceCheckpointTool
+            .execute(
+                json!({"operation": "restore_turn", "session_id": "sess"}),
+                &ctx,
+            )
+            .await;
+        assert!(!restored.is_error, "{}", restored.content);
+        assert_eq!(std::fs::read_to_string(ws.join("a.txt")).unwrap(), "v0");
+        let payload: Value = serde_json::from_str(&restored.content).unwrap();
+        let undone = WorkspaceCheckpointTool
+            .execute(
+                json!({"operation": "restore", "checkpoint_id": payload["safetyCheckpoint"]}),
+                &ctx,
+            )
+            .await;
+        assert!(!undone.is_error, "{}", undone.content);
+        assert_eq!(
+            std::fs::read_to_string(ws.join("a.txt/local.settings")).unwrap(),
+            "mine"
         );
     }
 
