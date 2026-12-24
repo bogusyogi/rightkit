@@ -523,9 +523,7 @@ impl SyncRuntime {
         if wiping {
             *running = None;
             self.status.reset();
-            if self.finish_wipe() {
-                self.wipe_done();
-            } else {
+            if !self.finish_wipe() {
                 self.status.set_error("wipe_unfinished");
             }
             return;
@@ -630,6 +628,7 @@ impl SyncRuntime {
 
     /// Finishes a wipe that was started and not finished. `false` when one is still unfinished: no round runs until it is.
     fn finish_wipe(&self) -> bool {
+        let marked = matches!(self.wipe_marked(), Ok(true));
         if let (Ok(manager), Some(device)) = (self.keys().manager(), self.host.device_id()) {
             if let Ok(wipe) = RevokeWipe::new(manager, device, self.host.copies()) {
                 if let Err(error) = wipe.resume() {
@@ -642,6 +641,9 @@ impl SyncRuntime {
             .resume(&self.host.copies(), || self.keys().manager());
         let unfinished = matches!(self.wipe_marked(), Ok(true));
         self.wiping().store(unfinished, Ordering::SeqCst);
+        if marked && !unfinished {
+            self.wipe_done();
+        }
         !unfinished
     }
 
