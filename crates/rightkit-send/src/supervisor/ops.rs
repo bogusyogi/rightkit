@@ -99,8 +99,12 @@ impl<H: ShareHost> Supervisor<H> {
         });
     }
 
-    pub fn knows_transfer(&'static self, id: &str) -> bool {
-        self.mesh().knows_transfer(id)
+    /// [`retry`](Self::retry) for a caller that is told of an unknown transfer: refused with the
+    /// error code, and nothing is queued.
+    pub fn retry_known(&'static self, id: String) -> Result<(), &'static str> {
+        self.mesh().require_known(&id)?;
+        self.retry(id);
+        Ok(())
     }
 
     pub fn dismiss(&'static self, id: String) {

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Additive, moved from an app, not compiled: `answer_run::answer_kept`, `answer_once` that keeps the exchange and words `no_provider` with the host's setup text.
 - Moved from a host, not compiled: `suite::{check_submit, Submit}`, with `Runs::{check_request, check_act, check_ask, check_engine, check_relay}` (every `Runs` implementer adds them), and `SwitchedWork::{record_wait, record_answered}`.
 - Additive, moved from a host, not compiled: `require_on` (the `agent_off` refusal) and `text_result`.
 - Additive, moved from a host, not compiled: `SwitchedWork`, the work store behind the host's switch and path.

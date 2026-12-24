@@ -66,6 +66,14 @@ pub fn absolute(path: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Shows the item at the absolute `path` in the file manager: a folder as a folder, anything else
+/// as a file.
+pub fn reveal_item(path: &str) -> Result<(), String> {
+    let path = absolute(path)?;
+    let metadata = stat(&path)?;
+    rightkit_child_process::reveal::show(&path, metadata.is_dir()).map_err(|e| e.to_string())
+}
+
 /// A link is judged as the link itself, never its target.
 pub fn stat(path: &Path) -> Result<std::fs::Metadata, String> {
     std::fs::symlink_metadata(path).map_err(|_| "That item is no longer there.".to_string())
@@ -566,6 +574,19 @@ fn pick_folder(prompt: &str) -> Result<Option<String>, String> {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn a_relative_or_missing_item_is_not_revealed() {
+        assert_eq!(
+            reveal_item("notes.txt"),
+            Err("Paths must be absolute.".into())
+        );
+        let missing = std::env::temp_dir().join("rightkit-reveal-item-missing");
+        assert_eq!(
+            reveal_item(&missing.to_string_lossy()),
+            Err("That item is no longer there.".into())
+        );
+    }
 
     fn fixture(name: &str) -> PathBuf {
         let stamp = SystemTime::now()

@@ -72,6 +72,17 @@ pub enum Restart<'a> {
     Guest(GuestService<'a>),
 }
 
+impl<'a> Restart<'a> {
+    /// This platform's restart: the guest service on Linux, the parent elsewhere.
+    pub fn here(guest: GuestService<'a>, parent: ParentRestart<'a>) -> Self {
+        if cfg!(target_os = "linux") {
+            Restart::Guest(guest)
+        } else {
+            Restart::Parent(parent)
+        }
+    }
+}
+
 pub struct ParentRestart<'a> {
     /// What the parent is called; also the reported route and the `<name>Running` key.
     pub name: &'static str,
@@ -1007,5 +1018,32 @@ mod shutdown_reply_tests {
             message: String::new(),
         };
         assert_eq!(said(Err(refused)), "refused busy");
+    }
+}
+
+#[cfg(test)]
+mod restart_here_tests {
+    use super::*;
+
+    #[test]
+    fn linux_restarts_the_guest_service_and_the_rest_ask_the_parent() {
+        let guest = GuestService {
+            unit: "u",
+            unit_mark: "m",
+            program: "p",
+            data_dir: "d",
+            log_file: "l",
+            pid_file: "i",
+        };
+        let parent = ParentRestart {
+            name: "shell",
+            running: &|| true,
+            ask: &|| Ok(()),
+        };
+        let restart = Restart::here(guest, parent);
+        assert_eq!(
+            matches!(restart, Restart::Guest(_)),
+            cfg!(target_os = "linux")
+        );
     }
 }

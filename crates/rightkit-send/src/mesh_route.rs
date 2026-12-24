@@ -896,7 +896,7 @@ mod tests {
             unreachable!()
         }
         fn state_dir(&self) -> PathBuf {
-            unreachable!()
+            std::env::temp_dir().join("rightkit-send-no-records")
         }
         fn log(&self, _: bool, _: &str, _: Value) {}
         fn removed(&self, _: &str, _: io::Result<()>) {}
@@ -1014,6 +1014,12 @@ mod tests {
                 progress: "progress",
             },
         }
+    }
+
+    #[test]
+    fn a_transfer_nobody_knows_is_refused() {
+        let mesh: &'static Mesh<NoThreads> = Box::leak(Box::new(Mesh::new(NoThreads, rules())));
+        assert_eq!(mesh.require_known("never-sent"), Err("not_found"));
     }
 
     #[test]

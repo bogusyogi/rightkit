@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.3
+- Additive, moved from an app, not compiled: `params::init`, the answer to `engine.init`.
 - Additive, moved from a host, not compiled: `door` (`Door`, `DoorWords`, `UNVERIFIED`), the order of the checks in front of a resident engine's requests. Requires `rightkit-daemon` 0.9.12.
 - Additive, moved from a host, not compiled: `host::{Service, start_by_ownership}`, which services a process starts by whether it owns the single-instance claim.
 - Additive, moved from a host, not compiled: `sync_methods::through_profile_deletion`.
