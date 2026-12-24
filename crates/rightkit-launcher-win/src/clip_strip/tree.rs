@@ -23,17 +23,6 @@ pub struct StripNames {
     pub preview: &'static str,
 }
 
-impl Default for StripNames {
-    fn default() -> Self {
-        StripNames {
-            id: "clipboard",
-            strip: "Clipboard",
-            concealed: "Concealed",
-            preview: "Preview",
-        }
-    }
-}
-
 fn view_name(view: &View) -> String {
     match view {
         View::History => "history".to_string(),
