@@ -5,6 +5,7 @@ import { systemHost } from "./host.js";
 import { api, bytes, isStale, isWindows, ago, type CleanupFinding, type CleanupReport, type FileIdentity, type Folder, type Growth, type HealthReport, type Inspect, type ChangedRange, type InterruptedScan, type Row, type Volume } from "./api.js";
 import { readKept, writeKept } from "./kept.js";
 import { dateLocale, useSystemLabels } from "./labels.js";
+import { baseName, parentPath } from "./paths.js";
 import { upTo } from "./views/storageEstimate.js";
 import { clearVisibleInterval, visibleInterval } from "./visible.js";
 
@@ -607,9 +608,12 @@ export function useStorageScreen({ autoScan = true, scanOn = true }: { autoScan?
     const parts: { name: string; path: string }[] = [];
     let path = folder.path;
     while (path && path.length >= folder.root.length) {
-      parts.unshift({ name: path === folder.root ? folder.root_label : path.split("/").pop() || path, path });
-      if (path === folder.root) break;
-      path = path.slice(0, path.lastIndexOf("/")) || "/";
+      parts.unshift({ name: path === folder.root ? folder.root_label : baseName(path) || path, path });
+      let parent = parentPath(path);
+      // A share's root is written with its closing backslash.
+      if (`${parent}\\` === folder.root) parent = folder.root;
+      if (path === folder.root || parent === path) break;
+      path = parent;
     }
     return parts;
   }, [folder]);
@@ -656,8 +660,9 @@ export function useStorageScreen({ autoScan = true, scanOn = true }: { autoScan?
   const undoMove = () =>
     run(async () => {
       if (!undo) return;
-      await api.cleanupRestore(undo.id);
+      const result = await api.cleanupRestore(undo.id);
       setUndo(null);
+      if (result.skipped.length) setError(result.skipped.map((s) => `${shortPath(s.path)}: ${s.reason}`).join("\n"));
       loadFindings(true);
     });
 

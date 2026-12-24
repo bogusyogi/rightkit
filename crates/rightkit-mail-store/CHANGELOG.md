@@ -14,6 +14,7 @@
 - **Fixed:** that label also stayed listed between full syncs. New `db::replace_labels` and `db::forget_label` for the engine to call. Not compiled. (audit viewright-004-7)
 - **Fixed:** a contact whose name has non-ASCII capitals was not found by name; search now folds both sides the same way. Not compiled. (audit viewright-004-8)
 - **Fixed:** adding a connected account again replaced its custom name; the name is now kept. Not compiled. (audit viewright-004-9)
+- `db::MessageView` has `sent` (Gmail's SENT label), so a mail that only claims the account's address is told apart from one the account sent. Not compiled.
 - **Breaking:** `db::audit` returns `Result<(), String>`; it used to drop a failed insert. `db::apply_sync_work` stores a sync result, its audit record and its cursor in one transaction, and `safety::guard` refuses an action it cannot record. (bogusyogi/mailright#81)
 - `db::semantic::model_install::metered()`: whether an automatic model download should wait because the connection is metered. Requires `rightkit-models` 0.7.10.
 - **Fixed: the search index counts each message once.** Two workers that held the same batch both added it to `indexed_count`, so "indexed of total" went past the total.
