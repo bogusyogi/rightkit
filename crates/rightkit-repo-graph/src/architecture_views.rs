@@ -620,9 +620,9 @@ mod tests {
                           "target": "sym:a:target", "generationId": "g"}),
         );
         serde_json::from_value(json!({
-            "schemaVersion": 1, "provider": "test", "providerVersion": "1", "generationId": "g",
-            "sourceHash": "h", "repoRoot": "/", "complete": true, "nodes": nodes, "edges": edges,
-            "files": [], "truncationReasons": [],
+            "schema_version": 1, "provider": "test", "provider_version": "1", "generation_id": "g",
+            "source_hash": "h", "repo_root": "/", "complete": true, "nodes": nodes, "edges": edges,
+            "files": [], "truncation_reasons": [],
         }))
         .expect("generation fixture")
     }
