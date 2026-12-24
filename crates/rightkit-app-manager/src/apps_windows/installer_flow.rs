@@ -1232,6 +1232,67 @@ mod tests {
     }
 
     #[test]
+    fn each_card_offers_only_what_was_checked() {
+        use Choice::*;
+        let item = Item {
+            path: PathBuf::from("app.msi"),
+            kind: PackageKind::Msi,
+            trust: Trust::Unsigned,
+            name: "App".into(),
+            version: "2".into(),
+            installed: None,
+            id: "app".into(),
+            location: None,
+            running: false,
+            uncertain: false,
+            same_signer: false,
+            relaunch: Vec::new(),
+            staged: None,
+        };
+        let name = || String::from("App");
+        let cases: Vec<(Prompt, &[Choice])> = vec![
+            (Prompt::Ask(item.clone()), &[Install]),
+            (Prompt::Untrusted(item.clone()), &[Install]),
+            (Prompt::Replace(item.clone()), &[Replace]),
+            (Prompt::QuitAndUpdate(item.clone()), &[QuitAndUpdate]),
+            (Prompt::StillOpen(name()), &[QuitAndUpdate]),
+            (Prompt::Unverifiable(item.clone()), &[ShowFile]),
+            (Prompt::Several(2), &[ShowFile]),
+            (
+                Prompt::Failed {
+                    name: name(),
+                    why: Failure::Remove,
+                },
+                &[ShowFile],
+            ),
+            (Prompt::Installer(item), &[OpenInstaller]),
+            (
+                Prompt::Installed {
+                    name: name(),
+                    version: "2".into(),
+                    previous: None,
+                    reopened: false,
+                },
+                &[Open, Undo, Recycle],
+            ),
+            (Prompt::Closing(name()), &[]),
+            (Prompt::Undoing(name()), &[]),
+            (
+                Prompt::Undone {
+                    name: name(),
+                    updated: false,
+                },
+                &[],
+            ),
+            (Prompt::Cancelled(name()), &[]),
+            (Prompt::Recycling(name()), &[]),
+        ];
+        for (prompt, offered) in cases {
+            assert_eq!(prompt.choices(), offered, "{prompt:?}");
+        }
+    }
+
+    #[test]
     fn open_and_undo_are_offered_only_while_an_install_can_be_undone() {
         let recycled = |undoable| Prompt::Recycled {
             name: "App".into(),
