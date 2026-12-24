@@ -394,10 +394,7 @@ fn inspect(
 }
 
 fn args_match(query: &ProcessQuery, args: &[OsString]) -> bool {
-    query
-        .args_exact
-        .iter()
-        .all(|token| args.iter().any(|arg| arg == token))
+    query.args_exact.iter().all(|token| args.contains(token))
         && query.args_containing.iter().all(|needle| {
             args.iter()
                 .any(|arg| arg.to_string_lossy().contains(needle.as_str()))

@@ -104,13 +104,13 @@ fn held_unchanged<L: ApprovalLists>(
     params: &Value,
 ) -> Result<String, L::Error> {
     let digest = item.digest.clone();
-    if let Some(signed) = params.get("digest").and_then(Value::as_str) {
-        if signed != digest {
-            return Err(lists.refuse(
-                "digest_changed",
-                "the draft changed after it was shown, so the approval is void; review it again",
-            ));
-        }
+    if let Some(signed) = params.get("digest").and_then(Value::as_str)
+        && signed != digest
+    {
+        return Err(lists.refuse(
+            "digest_changed",
+            "the draft changed after it was shown, so the approval is void; review it again",
+        ));
     }
     Ok(digest)
 }
