@@ -37,6 +37,7 @@ async fn save_skill_handler(
     } else {
         body.content
     };
+    refuse_oversized_skill(&content)?;
     crate::store_write::write_store_file(&item.path, content.as_bytes())
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let (item, content) = load_skill_item(&slug, &item.path, &item.directory, &item.kind)
