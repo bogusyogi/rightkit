@@ -30,8 +30,10 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
+use std::time::Duration;
 
+use rightkit_fs::FileLock;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -150,12 +152,14 @@ const COVER_WIDTH: u32 = 1280;
 /// characters: 6 + id + 1 + 48 (longest variant name) + 2 + 6 (longest preset) leaves 37.
 const MAX_ID_LEN: usize = 32;
 
-/// Serialises state-file read-modify-write cycles inside this process, so `batch.cover`
-/// during a `batch.run` of the same batch cannot lose either write.
-static STATE_LOCK: Mutex<()> = Mutex::new(());
+/// How long a state-file write waits for another writer before it fails.
+const STATE_LOCK_WAIT: Duration = Duration::from_secs(30);
 
-fn lock() -> MutexGuard<'static, ()> {
-    STATE_LOCK.lock().unwrap_or_else(|p| p.into_inner())
+fn lock(dir: &Path) -> Result<FileLock, BatchError> {
+    Ok(crate::fsutil::lock_batch_state(
+        &batches_dir(dir),
+        STATE_LOCK_WAIT,
+    )?)
 }
 
 // ------------------------------------------------------------------ state
@@ -393,7 +397,7 @@ fn mutate(
     key: &str,
     change: impl FnOnce(&mut Output),
 ) -> Result<(), BatchError> {
-    let _guard = lock();
+    let _guard = lock(dir)?;
     let mut batch = load(schema, dir, id)?;
     let output = batch
         .outputs
@@ -628,7 +632,8 @@ fn create(
     });
     valid_id(&id)?;
 
-    let _guard = lock();
+    // A dry run writes nothing, the lock file included.
+    let _guard = if dry_run { None } else { Some(lock(dir)?) };
     let path = state_path(dir, &id);
     if path.is_file() {
         let existing = read_batch(schema, &path, &id)?;
@@ -821,7 +826,7 @@ fn run(
     let (_guard, cancel) = host.register_job(&run_job)?;
     // Record the pin before any render, so an interruption resumes under the same look.
     if matches!(pin, Pin::First | Pin::Repin(_)) {
-        let _guard = lock();
+        let _guard = lock(dir)?;
         let mut fresh = load(schema, dir, id)?;
         fresh.finishing = Some(now_snapshot.clone());
         fresh.finishing_blake3 = Some(now_hash.clone());
