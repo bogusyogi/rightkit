@@ -21,6 +21,9 @@
 //! - [`machine`]: the publish phase machine (`step_once`, `reconcile_once`) over a [`machine::MachineStore`].
 //! - [`lookup`]: reads the platform for the post a lost answer may have created.
 //! - [`resolve`]: a person closes an `outcome_unknown` job by hand.
+//! - [`queue`]: `publish.enqueue` (behind the text gate and claim check), `get`, `list` and `cancel`.
+//! - [`drive`]: `publish.run` and the drive setup the step and reconcile commands share.
+//! - [`check`]: one payload check for every platform.
 //! - [`calendar_time`]: UTC instants and local-time conversion for the supported zones.
 //! - [`util`]: error constructors, input checks and the channel lookup the store-bound modules share.
 //!
@@ -30,8 +33,10 @@
 pub mod accounts;
 pub mod api_versions;
 pub mod calendar_time;
+pub mod check;
 pub mod comment;
 pub mod deletion;
+pub mod drive;
 pub mod http;
 pub mod jobs;
 pub mod lookup;
@@ -40,6 +45,7 @@ pub mod media;
 pub mod platform;
 pub mod platforms;
 pub mod protocol;
+pub mod queue;
 pub mod quota;
 pub mod redact;
 pub mod refresh;

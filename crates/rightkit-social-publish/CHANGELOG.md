@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added: `queue` (`publish.enqueue`, `publish.get`, `publish.list`, `publish.cancel` over the host ports `PublishQueueStore`, `CalendarReader` and `PublishGate`), `drive` (`prepare_drive`, `publish.run`) and `check::check_post`, moved from PostRight. Changed from the PostRight code: `enqueue` runs the host's text gate and claim check and writes nothing without a pass from both; the calendar entry's `first_comment` is frozen into the job (PostRight dropped it), so a first comment on a platform that cannot take one now refuses the enqueue (`comment_unsupported`). Not compiled.
+
 ## 0.2.2
 
 - Security: error text goes through `rightkit_logs::redact_json_pairs_with_marker` instead of an own copy, which missed a token after a quote that opened nothing. Not compiled.
