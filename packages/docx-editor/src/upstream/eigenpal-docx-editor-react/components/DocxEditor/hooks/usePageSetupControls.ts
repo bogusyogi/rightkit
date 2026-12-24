@@ -11,19 +11,19 @@ import type { EditorView } from 'prosemirror-view';
 /**
  * Page setup + ruler controls: page-level margin handlers (header/footer
  * page setup dialog + drag in the rulers), paragraph indent handlers, and
- * tab-stop removal. Margin changes go through `handleDocumentChange` so
+ * tab-stop removal. Margin changes go through `pushDocument` so
  * they land in the undo/redo history; indent and tab-stop changes
  * dispatch through the active editor view.
  */
 export function usePageSetupControls({
   document,
   readOnly,
-  handleDocumentChange,
+  pushDocument,
   getActiveEditorView,
 }: {
   document: Document | null;
   readOnly: boolean;
-  handleDocumentChange: (doc: Document) => void;
+  pushDocument: (doc: Document) => void;
   getActiveEditorView: () => EditorView | null | undefined;
 }) {
   const [showPageSetup, setShowPageSetup] = useState(false);
@@ -46,9 +46,9 @@ export function usePageSetupControls({
             },
           },
         };
-        handleDocumentChange(newDoc);
+        pushDocument(newDoc);
       },
-    [document, readOnly, handleDocumentChange]
+    [document, readOnly, pushDocument]
   );
 
   const handleLeftMarginChange = useMemo(
@@ -84,9 +84,9 @@ export function usePageSetupControls({
           },
         },
       };
-      handleDocumentChange(newDoc);
+      pushDocument(newDoc);
     },
-    [document, readOnly, handleDocumentChange]
+    [document, readOnly, pushDocument]
   );
 
   const handleIndentLeftChange = useCallback(
