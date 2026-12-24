@@ -5,6 +5,7 @@ version is `0.x`, a minor bump may carry breaking changes.
 
 ## 0.4.2 (unpublished)
 
+- Added `seconds::check_seconds_timing` (re-exported at the crate root): the float-seconds word check for engines whose words may overlap. Starts must be non-decreasing, each word needs a start, an end and text, and nothing ends past the duration (plus 1 microsecond). The millisecond `Transcript::validate` contract is unchanged. Moved from PostRight's creator acquisition import (`acquisition.rs` transcript timing) with the same rule and the same reason text.
 - Added `export::subtitle_timestamp(ms, separator)`, re-exported at the crate root (#1095). It is the one `HH:MM:SS<sep>mmm` formatter that `to_srt` (`,`) and `to_vtt` (`.`) use; consumers can drop their own copies for whisper-compatible `timestamps` JSON.
 
 ## 0.4.1 (unpublished)
