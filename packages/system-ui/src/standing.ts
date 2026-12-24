@@ -95,6 +95,7 @@ export function useStanding(client: StandingClient) {
     busy,
     typed,
     setTyped,
+    canAdd: busy === null && typed.trim() !== "",
     waitingRules: rules.filter((r) => !r.active),
     activeRules: rules.filter((r) => r.active),
     addOwner: () => run("owner-add", () => client.addOwnerAddress(typed.trim()).then(() => setTyped(""))),

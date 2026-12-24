@@ -25,6 +25,22 @@ export interface HostConveniences {
   settingsHotkey?: { shortcut: string; display: string; error: string };
 }
 
+/** One switch of a host's snapshot: whether the host has published it, and whether it is on. */
+export const publishedSwitch = (settings: object | undefined | null, key: string): { published: boolean; on: boolean } => ({
+  published: !!settings && key in settings,
+  on: (settings as Record<string, unknown> | undefined | null)?.[key] === true,
+});
+
+/** A text setting of a host's snapshot, else null. */
+export const publishedText = (settings: object | undefined | null, key: string): string | null => {
+  const value = (settings as Record<string, unknown> | undefined | null)?.[key];
+  return typeof value === "string" ? value : null;
+};
+
+/** A habit that reads the keyboard is on and accessibility is granted, but input monitoring is still missing. */
+export const needsInputMonitoring = (on: unknown, host: Pick<HostConveniences, "accessibility" | "inputMonitoring">): boolean =>
+  Boolean(on) && host.accessibility && !host.inputMonitoring;
+
 /** The snapshot a desktop host publishes for its settings pages. */
 export interface DesktopHostState {
   platform?: string;
@@ -158,6 +174,10 @@ export interface SettingAnswer {
   status?: string;
   reason?: string;
 }
+
+/** Why a setting was not saved: no answer yet, or the host's own reason. */
+export const notSavedText = (answer: SettingAnswer | null | undefined, words: { noAnswer: string; notSaved: (why: string | undefined) => string }): string =>
+  !answer || answer.status === "pending" ? words.noAnswer : words.notSaved(answer.reason ?? answer.status);
 
 export interface ProtectedSettingsHost {
   isProtected(key: string): boolean;

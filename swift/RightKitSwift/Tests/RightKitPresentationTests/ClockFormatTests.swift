@@ -16,4 +16,10 @@ final class ClockFormatTests: XCTestCase {
         XCTAssertEqual(ValueFormat.hourMinute(ms: 0), ValueFormat.hourMinute(ms: 59_000))
         XCTAssertNotEqual(ValueFormat.hourMinute(ms: 0), ValueFormat.hourMinute(ms: 60_000))
     }
+
+    func testAbbreviatedDateAndTimeReadsSecondsToTheMinute() {
+        XCTAssertEqual(ValueFormat.abbreviatedDateTime(0), ValueFormat.abbreviatedDateTime(59))
+        XCTAssertNotEqual(ValueFormat.abbreviatedDateTime(0), ValueFormat.abbreviatedDateTime(60))
+        XCTAssertNotEqual(ValueFormat.abbreviatedDateTime(0), ValueFormat.abbreviatedDateTime(86_400))
+    }
 }

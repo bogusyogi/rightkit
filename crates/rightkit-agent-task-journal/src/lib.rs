@@ -73,8 +73,8 @@ pub use records::{
 };
 pub use relay::{relay_body, relay_expired, run_relay, run_relay_task, verify_relay, RelayRequest};
 pub use request::{
-    ask_queue_full, check_request, parse_request_params, request_result, with_routing,
-    RequestParams,
+    ask_queue_full, check_request, parse_request_params, request_result, require_on, text_result,
+    with_routing, RequestParams,
 };
 #[cfg(feature = "link-replay")]
 pub use request::{check_ask, verify_ask_origin};
@@ -93,4 +93,4 @@ pub use schema::{
     COLLECTION_TASK, COLLECTION_THREAD, JOURNAL_SCHEMA_VERSION, MAX_RECORD_BODY_BYTES,
     MAX_RECORD_ID_BYTES, SYNC_COLLECTIONS,
 };
-pub use work_store::{WaitRecord, WorkJournal, WorkStore};
+pub use work_store::{SwitchedWork, WaitRecord, WorkJournal, WorkStore};

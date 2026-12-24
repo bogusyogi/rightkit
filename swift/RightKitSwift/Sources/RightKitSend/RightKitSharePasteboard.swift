@@ -60,11 +60,23 @@ public enum RightKitSharePasteboard {
         }
     }
 
+    /// The files among `paths` that are still on disk.
+    public static func existing(_ paths: [String]) -> [URL] {
+        paths.map { URL(fileURLWithPath: $0) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    /// Shows in Finder the files that are still on disk.
+    @MainActor
+    public static func reveal(_ paths: [String]) {
+        let urls = existing(paths)
+        if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
+    }
+
     /// Writes the files that still exist; false when none do and the pasteboard is left alone.
     @discardableResult
     public static func write(existing paths: [String]) -> Bool {
-        let urls = paths.map { URL(fileURLWithPath: $0) }
-            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        let urls = existing(paths)
         guard !urls.isEmpty else { return false }
         let board = NSPasteboard.general
         board.clearContents()

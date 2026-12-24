@@ -69,6 +69,16 @@ impl Failure {
     pub fn body(self) -> (Value, u8) {
         self.coded("")
     }
+
+    /// The reason, led by the engine's code for a refusal, and the exit code.
+    pub fn coded_line(self) -> (String, u8) {
+        let parts = self.parts();
+        let line = match parts.code {
+            Some(code) => format!("{code}: {}", parts.reason),
+            None => parts.reason,
+        };
+        (line, parts.exit)
+    }
 }
 
 impl From<Failure> for CliFailure {
@@ -247,6 +257,20 @@ mod tests {
         let (body, exit) = Failure::Unknown("late".into()).body();
         assert_eq!(body, json!({ "error": "late", "code": "unknown" }));
         assert_eq!(exit, UNKNOWN_EXIT);
+    }
+
+    #[test]
+    fn a_line_names_the_code_only_for_a_refusal() {
+        let refused = Failure::Refused {
+            code: "denied".into(),
+            message: "no".into(),
+        };
+        assert_eq!(
+            refused.coded_line(),
+            ("denied: no".to_string(), REFUSED_EXIT)
+        );
+        let lost = Failure::Unknown("late".into());
+        assert_eq!(lost.coded_line(), ("late".to_string(), UNKNOWN_EXIT));
     }
 
     #[test]

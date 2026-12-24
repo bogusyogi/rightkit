@@ -58,8 +58,8 @@ pub use hub_commands::{
 pub use hub_commands::{is_hidden_char, CommandQueue, QueueHost, QueueRefusal, Safer};
 pub use manifest::{Kind, Manifest, ManifestError, Mismatch, Setting, Target};
 pub use notch_commands::{
-    apply_switches, parse_drive_alert, NotchCommand, SettingsChange, SwitchEffects, SystemSwitches,
-    VoiceNotice, NOTCH_OWNER_COMMANDS,
+    apply_switches, parse_drive_alert, NotchCommand, NotchEffects, SettingsChange, SwitchEffects,
+    SystemSwitches, VoiceNotice, NOTCH_OWNER_COMMANDS,
 };
 pub use notch_state::{GaugeRow, Members, NotchState, PermissionRow, NOTCH_STATE_LIVE_MARKER};
 pub use options::{
@@ -68,9 +68,9 @@ pub use options::{
     StoreOptions, Validator, WriteSecurity,
 };
 pub use owner_change::{
-    check_order, handed_from_reply, in_saved_order, insert_after, known_order, leading,
-    published_gauges, save_order, set_shown, settle_shown, settle_value, BadOrder, ChangeOutcome,
-    Gauge, Handed,
+    check_order, handed_from_reply, in_saved_order, insert_after, is_hidden, known_order, leading,
+    published_gauges, quoted_value, save_order, set_shown, settle_shown, settle_value,
+    shown_in_saved_order, BadOrder, ChangeOutcome, Gauge, Handed,
 };
 pub use published::{
     document_snapshot, load_frontend_document, needs_confirmation, open_frontend_document,

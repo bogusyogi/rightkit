@@ -65,5 +65,15 @@ export const offeredItems = <T extends { id: string }>(items: readonly T[], offe
 export const publishedOn = (spec: { publishedBy: string } | undefined, platform: string): boolean =>
   spec !== undefined && (spec.publishedBy === "both" || spec.publishedBy === platform);
 
+/** A setting's row: shown once published, "unpublished" where this platform's host should publish it and has not, else hidden. */
+export const rowPresence = (values: object, key: string, spec: { publishedBy: string } | undefined, platform: string): "shown" | "unpublished" | "hidden" =>
+  key in values ? "shown" : publishedOn(spec, platform) ? "unpublished" : "hidden";
+
 /** A switch that reads its declared default until the host publishes a value: anything but `false` is on. */
 export const switchOn = (published: unknown, declared: unknown): boolean => (published ?? declared) !== false;
+
+/** A choice that depends on a switch: it reads its declared default while the host publishes none or an empty one, and cannot be changed while the switch is off. */
+export const dependentChoice = (published: unknown, declared: unknown, on: boolean): { value: string; disabled: boolean } => ({
+  value: String(published || declared || ""),
+  disabled: !on,
+});

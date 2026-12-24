@@ -102,6 +102,35 @@ pub fn qa_background() -> bool {
     OWNER_REVEAL.get().is_some_and(|f| f().1)
 }
 
+/// The policy of a host that puts a window on screen: a hidden session stays out of the Dock.
+pub fn activation_in_session(hidden: bool) -> Activation {
+    if hidden {
+        Activation::Accessory
+    } else {
+        Activation::Regular
+    }
+}
+
+/// Whether a window takes a notice now: it is visible, or the session is hidden and no window of
+/// it ever will be.
+pub fn takes_notices(hidden: bool, visible: Option<bool>) -> bool {
+    hidden || visible.unwrap_or(false)
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+
+    #[test]
+    fn a_hidden_session_stays_out_of_the_dock_and_takes_every_notice() {
+        assert_eq!(activation_in_session(true), Activation::Accessory);
+        assert_eq!(activation_in_session(false), Activation::Regular);
+        assert!(takes_notices(true, Some(false)) && takes_notices(true, None));
+        assert!(takes_notices(false, Some(true)));
+        assert!(!takes_notices(false, Some(false)) && !takes_notices(false, None));
+    }
+}
+
 /// Why the shell is bringing a window up. Every source asks the same guard ([`reveal_mode`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RevealSource {

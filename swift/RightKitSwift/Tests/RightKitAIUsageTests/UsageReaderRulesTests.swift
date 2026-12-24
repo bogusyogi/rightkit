@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import RightKitAgentSessions
 import XCTest
 @testable import RightKitAIUsage
 
@@ -71,6 +72,53 @@ final class UsageReaderRulesTests: XCTestCase {
         XCTAssertEqual(stopped.since, now)
         health.noteSuccess(.oauth)
         XCTAssertNil(health.stopped(now: now.addingTimeInterval(90_000)))
+    }
+
+    @MainActor
+    func testAClaudeAccountSwitchDropsTheOldReadingAndAsksAgain() async throws {
+        let suite = "usage-switch-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let wording = self.wording
+        let log = self.log
+        let archive = UsageArchive(defaults: defaults, key: "k", backoffKey: "b", primaryID: "claude",
+                                   isKnownGlyph: { _ in true }, isCodex: { _ in false })
+        archive.save(["claude": (UsageSnapshot(id: "claude", displayName: "claude", glyphName: "claude",
+                                               fidelity: .official, status: .ok,
+                                               windows: [window("session", resetsIn: nil)]), Date())])
+        // Holds the reader off the keychain and the network.
+        archive.saveBackoffUntil(Date().addingTimeInterval(3600), providerID: "claude")
+        let reader = ClaudeUsageReader(
+            profile: RightKitClaudeProfile(slug: "switch", configDirectory: folder),
+            host: ClaudeUsageHost(
+                id: "claude", displayName: "claude", glyphName: "claude", signInRoute: .modal(name: ""),
+                sourceName: "", manageURL: nil, desktopFolder: folder, keychainQueueLabel: suite,
+                rescueAgreed: { false }, loginCount: { 1 }, archive: archive,
+                health: UsageSourceHealth(defaults: defaults, key: "failures", log: log),
+                stoppedNotice: { nil }, wording: { wording }, log: log),
+            cli: nil)
+        let store = UsageStore(
+            providers: [reader],
+            host: UsageStoreHost(
+                claudeID: "claude", firstID: "claude", livelySystemIDs: [],
+                languageDidChange: Notification.Name(suite), failure: { "\($0)" }, liveAccountName: { $0 },
+                isCommandInstalled: { _ in false }, runInTerminal: { _, _ in }, isDetailWanted: { false },
+                setDetailWanted: { _, _ in }, onTick: { _ in }, log: log),
+            archive: archive)
+        XCTAssertEqual(store.snapshots.map(\.hasReading), [true])
+
+        await store.claudeAccountSwitched(reader)
+        XCTAssertTrue(store.snapshots.isEmpty)
+        XCTAssertNil(archive.load()["claude"])
+        XCTAssertTrue(store.refreshing.contains("claude"), "asked again")
+
+        await store.refresh(providerID: "claude")?.value
+        XCTAssertEqual(store.snapshots.map(\.hasReading), [false])
     }
 
     @MainActor

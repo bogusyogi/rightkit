@@ -337,6 +337,10 @@ pub struct ClipboardDefaults {
     pub screenshot_hours: u32,
 }
 
+pub const CLIPBOARD_CARD_SIZES: [&str; 3] = ["small", "medium", "large"];
+pub const CLIPBOARD_PLACEMENTS: [&str; 2] = ["notch", "bottom"];
+pub const CLIPBOARD_PASTE_MODES: [&str; 2] = ["paste", "copy"];
+
 /// The password managers whose copies are not kept unless the user says otherwise.
 const EXCLUDED_APPS: [&str; 9] = [
     "1password.exe",
@@ -454,7 +458,7 @@ pub(crate) const CLIPBOARD: &[Entry<ClipboardSettings>] = &[
         "clipboardCardSize",
         Rule::StoredWord {
             slot: |s| &mut s.card_size,
-            allowed: &["small", "medium", "large"],
+            allowed: &CLIPBOARD_CARD_SIZES,
             default: "medium",
         },
     ),
@@ -462,7 +466,7 @@ pub(crate) const CLIPBOARD: &[Entry<ClipboardSettings>] = &[
         "clipboardStripPlacement",
         Rule::StoredWord {
             slot: |s| &mut s.placement,
-            allowed: &["notch", "bottom"],
+            allowed: &CLIPBOARD_PLACEMENTS,
             default: "notch",
         },
     ),
@@ -470,7 +474,7 @@ pub(crate) const CLIPBOARD: &[Entry<ClipboardSettings>] = &[
         "clipboardPasteMode",
         Rule::StoredWord {
             slot: |s| &mut s.paste_mode,
-            allowed: &["paste", "copy"],
+            allowed: &CLIPBOARD_PASTE_MODES,
             default: "paste",
         },
     ),

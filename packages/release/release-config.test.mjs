@@ -209,6 +209,16 @@ test("{{localAppData}} loads on every host: %LOCALAPPDATA% when set, the Windows
   assert.equal(installPath({ LOCALAPPDATA: "C:\\Users\\a\\AppData\\Local" }), "C:\\Users\\a\\AppData\\Local/Demo/demo.exe");
 });
 
+test("requiredPins is refused on a target whose recipe does not read it", () => {
+  const pins = { manifest: "pins.json", values: [{ at: "/api", equals: 1 }] };
+  const check = (os, target) => validateReleaseConfigShape({ schema: 1, app: "demo", targets: { [os]: target } });
+  check("win", { winPackage: {}, requiredPins: pins });
+  check("mac", { macPackage: {}, requiredPins: pins });
+  for (const [os, target] of [["win", { requiredPins: pins }], ["mac", { prePackage: { cmd: "node", args: [] }, requiredPins: pins }]]) {
+    assert.throws(() => check(os, target), (error) => error.code === "RELEASE_CONFIG_SCHEMA" && error.message.includes(`targets.${os}.requiredPins is read only with winPackage or macPackage`));
+  }
+});
+
 test("a template token inside $comment is expanded like any other string, so a comment must not name one", () => {
   const file = writeConfig({ schema: 1, app: "demo", $comment: "use {{version}} here", version: "1.2.3" });
   assert.equal(loadReleaseConfigSync(file, { validatePipeline: false }).config.$comment, "use 1.2.3 here");

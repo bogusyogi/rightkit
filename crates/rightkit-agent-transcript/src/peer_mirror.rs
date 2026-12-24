@@ -222,6 +222,26 @@ fn write_chunk(
     writeln!(file, "{line}")
 }
 
+/// [`mirror`] only when both are known: `switch`, the host's held value of the lane's switch (off
+/// unless `true`), and `pairings`, the paired computers and the revoked device ids. With either
+/// unknown nothing is removed or pulled.
+pub fn mirror_known(
+    host: &dyn MirrorHost,
+    root: &Path,
+    switch: Option<&Value>,
+    pairings: impl FnOnce() -> Option<(Vec<(String, String)>, Vec<String>)>,
+    rounds: usize,
+) {
+    let Some(switch) = switch else {
+        return;
+    };
+    let Some((peers, ended)) = pairings() else {
+        return;
+    };
+    let on = switch.as_bool().unwrap_or(false);
+    mirror(host, root, &peers, &ended, on, rounds);
+}
+
 /// Brings the mirror under `root` up to date with `peers` (device id and name). Mirrors of
 /// `ended`, the ids of devices whose pairing was revoked, are removed even when `on` is false;
 /// nothing is pulled then. A mirror that belongs to neither is kept. One call takes at most
@@ -366,6 +386,24 @@ mod tests {
 
     fn ended() -> Vec<String> {
         vec!["dev_abcdef99".to_string()]
+    }
+
+    #[test]
+    fn an_unknown_switch_or_registry_removes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        mirrored(dir.path(), "dell-abcdef");
+        let host = Host::default();
+        mirror_known(&host, dir.path(), None, || Some((Vec::new(), ended())), 1);
+        mirror_known(&host, dir.path(), Some(&Value::Bool(true)), || None, 1);
+        assert!(dir.path().join("dell-abcdef").is_dir());
+        mirror_known(
+            &host,
+            dir.path(),
+            Some(&Value::Bool(false)),
+            || Some((Vec::new(), ended())),
+            1,
+        );
+        assert!(!dir.path().join("dell-abcdef").exists());
     }
 
     #[test]

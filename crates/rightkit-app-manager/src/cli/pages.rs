@@ -50,6 +50,16 @@ pub fn handles(command: &str, arguments: &[String]) -> bool {
         || (command == "apps" && arguments.first().is_some_and(|a| a == "update"))
 }
 
+/// The command to run for what was typed: `inspect <page>` is that page, taken off `arguments`.
+/// `also` names the pages the host serves outside this router.
+pub fn inspect_page(command: String, arguments: &mut Vec<String>, also: &[&str]) -> String {
+    let page = command == "inspect"
+        && arguments.first().is_some_and(|page| {
+            page != "inspect" && (NAMES.contains(&page.as_str()) || also.contains(&page.as_str()))
+        });
+    if page { arguments.remove(0) } else { command }
+}
+
 pub fn run(
     cli: &PagesCli<'_>,
     command: String,
@@ -60,14 +70,7 @@ pub fn run(
         out::write(cli.label, format_args!("{}", cli.help), true);
         return Ok(());
     }
-    if command == "inspect"
-        && let Some(page) = arguments.first().cloned()
-        && page != "inspect"
-        && NAMES.contains(&page.as_str())
-    {
-        arguments.remove(0);
-        return run(cli, page, arguments, machine);
-    }
+    let command = inspect_page(command, &mut arguments, &[]);
     let yes = take_flag(&mut arguments, "--yes");
     let method = command.clone();
     let name = cli.command;
@@ -340,5 +343,24 @@ impl PagesCli<'_> {
 
     fn refuse(&self, machine: bool, method: &str, reason: &str) -> CliFailure {
         exit(engine::refused(self.label, machine, method, reason))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inspect_names_a_page_and_keeps_a_process_id() {
+        for (typed, command, left) in [
+            ("growth", "growth", 0),
+            ("apps", "apps", 0),
+            ("4242", "inspect", 1),
+            ("inspect", "inspect", 1),
+        ] {
+            let mut arguments = vec![typed.to_string()];
+            let run = inspect_page("inspect".to_string(), &mut arguments, &["apps"]);
+            assert_eq!((run.as_str(), arguments.len()), (command, left), "{typed}");
+        }
     }
 }

@@ -1,6 +1,21 @@
+import RightKitEngineClient
 import XCTest
 
 @testable import RightKitStorageClient
+
+private final class ReportEngine: EngineClient, @unchecked Sendable {
+    var report = Data()
+
+    func call(
+        _ method: String, params: Data, timeout: Duration?, onEvent: (@Sendable (Data) -> Void)?
+    ) async throws -> Data { method == "cleanup_scan" ? report : Data("{}".utf8) }
+
+    func subscribe(_ topics: [String]) -> AsyncThrowingStream<EngineEvent, Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+
+    var lifecycle: AsyncStream<EngineLifecycle> { AsyncStream { $0.finish() } }
+}
 
 final class StorageViewRulesTests: XCTestCase {
     private func card(disk: String?, status: String) -> StorageDriveCard {
@@ -72,5 +87,72 @@ final class StorageViewRulesTests: XCTestCase {
         XCTAssertEqual(StorageHeadline(hasReport: false, freeable: 5), .looking)
         XCTAssertEqual(StorageHeadline(hasReport: true, freeable: 5), .eligible(bytes: 5))
         XCTAssertEqual(StorageHeadline(hasReport: true, freeable: 0), .nothing)
+    }
+
+    @MainActor
+    private func storageModel(_ engine: ReportEngine) -> StorageModel {
+        StorageModel(
+            engine: engine,
+            host: StorageModelHost(
+                switches: { nil }, writeClipboardText: { _ in }, chooseFolder: { _, _ in .cancelled },
+                preloadImage: { _, _ in false }),
+            copy: StorageModelCopy(
+                compressed: { _ in "" }, previewUnreadable: "", previewUnsupported: "", copyFailed: { $0 },
+                chooseDestination: { $0 }, movedToTrash: { _, _ in "" }, duplicatesMoved: { _, _, _ in "" }))
+    }
+
+    @MainActor
+    func testClearingInBulkIsOfferedOnlyAboveOneSafeEligibleItem() async throws {
+        func finding(_ id: String, risk: String, eligible: Bool = true) -> StorageFinding {
+            StorageFinding(
+                id: id, rule_id: "r", rule_name: nil, category: nil, name: id, path: "/\(id)", bytes: 1,
+                apparent_bytes: nil, partial: false, risk: risk, eligible: eligible, preselected: nil, reason: "",
+                action: "", dev: "1", ino: id)
+        }
+        let engine = ReportEngine()
+        let model = storageModel(engine)
+        func offered(_ findings: [StorageFinding]) async throws -> Bool {
+            engine.report = try JSONEncoder().encode(
+                StorageCleanupReport(
+                    chrome_snapshots: nil, findings: findings, safe_bytes: 0, review_bytes: 0, scanned_at: 1))
+            await model.refreshFindings()
+            XCTAssertNil(model.findingsError)
+            return model.offersClearSafe
+        }
+        let none = try await offered([])
+        XCTAssertFalse(none)
+        let one = try await offered([
+            finding("a", risk: "safe"), finding("b", risk: "review"), finding("c", risk: "safe", eligible: false),
+        ])
+        XCTAssertFalse(one)
+        let two = try await offered([finding("a", risk: "safe"), finding("b", risk: "safe")])
+        XCTAssertTrue(two)
+    }
+
+    @MainActor
+    func testOnlyOneMenuIsOpenAtATime() {
+        let model = storageModel(ReportEngine())
+        model.toggleVolumeMenu()
+        XCTAssertTrue(model.volumeMenu)
+        model.toggleFilterMenu(.kind)
+        XCTAssertFalse(model.volumeMenu)
+        XCTAssertEqual(model.filterMenu, .kind)
+        model.toggleFilterMenu(.size)
+        XCTAssertEqual(model.filterMenu, .size)
+        model.toggleFilterMenu(.size)
+        XCTAssertNil(model.filterMenu)
+        model.toggleFilterMenu(.changed)
+        model.toggleVolumeMenu()
+        XCTAssertNil(model.filterMenu)
+        XCTAssertTrue(model.volumeMenu)
+        model.toggleVolumeMenu()
+        XCTAssertFalse(model.volumeMenu)
+    }
+
+    func testAnUnreadDriveWithoutTheToolSaysOnlyThatItIsMissing() {
+        let unread = card(disk: "d", status: "unknown")
+        XCTAssertEqual(unread.state(toolAvailable: false), .toolMissing)
+        XCTAssertEqual(unread.notices(toolAvailable: false, onWindows: false), [.toolMissing])
+        XCTAssertEqual(unread.notices(toolAvailable: true, onWindows: false), [])
     }
 }

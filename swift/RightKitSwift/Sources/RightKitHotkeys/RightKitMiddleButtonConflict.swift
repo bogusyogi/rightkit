@@ -28,7 +28,7 @@ public final class RightKitMiddleButtonConflict {
     public init() {}
 
     /// What the person chose, as hosts save it.
-    public enum Choice: String, Sendable {
+    public enum Choice: String, CaseIterable, Sendable {
         case ask, override, standDown
 
         /// Any other saved text takes the button.
@@ -40,6 +40,16 @@ public final class RightKitMiddleButtonConflict {
             case .standDown: .standDown
             case .override: .takeButton
             }
+        }
+
+        /// Whether a feature on the middle button listens at all.
+        public func listens(enabled: Bool) -> Bool { enabled && self != .standDown }
+
+        /// Puts the question only while the feature is on and the person has not answered; nil means it was
+        /// not put.
+        public func asking(enabled: Bool, keepsButton: () -> Bool) -> Choice? {
+            guard enabled, self == .ask else { return nil }
+            return Self.answered(keepsButton: keepsButton())
         }
 
         /// The answer to "which program keeps the middle button".

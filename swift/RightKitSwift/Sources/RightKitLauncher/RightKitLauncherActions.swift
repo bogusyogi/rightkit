@@ -31,6 +31,14 @@ public enum RightKitLauncherTemplate {
         return output
     }
 
+    /// What typing a snippet's `keyword` inserts where it was typed: the argument left empty, the clipboard
+    /// and date filled in. Nil when no snippet expands there.
+    public static func typed(forKeyword keyword: String, in snippets: [RightKitLauncherSnippet],
+                             clipboard: @autoclosure () -> String, date: @autoclosure () -> String) -> String? {
+        guard let body = RightKitSnippetNesting.inPlaceBody(forKeyword: keyword, in: snippets) else { return nil }
+        return fill(body, ["argument": "", "clipboard": clipboard(), "date": date()])
+    }
+
     public static func today() -> String {
         Date().formatted(date: .abbreviated, time: .omitted)
     }

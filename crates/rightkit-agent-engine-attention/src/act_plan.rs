@@ -324,6 +324,20 @@ pub struct ActPlan {
     pub action_id: String,
 }
 
+/// `inbox.act` in its order: the plan, the submitter's stamp on its task body, the submit of the
+/// task naming the item, and the record of what the submit returned.
+pub fn submit_act<E>(
+    plan: impl FnOnce() -> Result<ActPlan, E>,
+    stamp: impl FnOnce(&Value) -> Result<Value, E>,
+    submit: impl FnOnce(&Value) -> Result<Value, E>,
+    acted: impl FnOnce(&ActPlan, Value) -> Value,
+) -> Result<Value, E> {
+    let plan = plan()?;
+    let stamped = plan.carry(stamp(&plan.body)?);
+    let receipt = submit(&stamped)?;
+    Ok(acted(&plan, receipt))
+}
+
 impl ActPlan {
     /// Names the item and action in a stamped body's `params`.
     pub fn carry(&self, mut stamped: Value) -> Value {
@@ -408,4 +422,38 @@ pub fn plan_signed_act<S: InboxStore>(
     let digest = act_digest(digest_scheme, &item, &plan.action_id, retry)?;
     let request_id = signed_request_id(request_prefix, &plan.item_id, &plan.action_id, retry);
     Ok((plan, request_id, digest))
+}
+
+#[cfg(test)]
+mod submit_act_tests {
+    use super::*;
+
+    #[test]
+    fn the_submitted_task_is_stamped_and_names_the_item() {
+        let plan = ActPlan {
+            body: json!({ "params": {} }),
+            item_id: "item".into(),
+            action_id: "action".into(),
+        };
+        let receipt: Result<Value, ()> = submit_act(
+            || Ok(plan),
+            |body| {
+                let mut body = body.clone();
+                body["params"]["by"] = json!("owner");
+                Ok(body)
+            },
+            |task| Ok(task.clone()),
+            |plan, mut receipt| {
+                receipt["itemId"] = json!(plan.item_id);
+                receipt
+            },
+        );
+        assert_eq!(
+            receipt,
+            Ok(json!({
+                "params": { "by": "owner", "inbox": { "item": "item", "action": "action" } },
+                "itemId": "item",
+            }))
+        );
+    }
 }

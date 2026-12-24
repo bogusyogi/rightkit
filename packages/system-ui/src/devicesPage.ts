@@ -241,6 +241,18 @@ export function pendingLeft(pending: PendingPairing, now: number): string | null
   return pending.expiresAtMs ? countdown(pending.expiresAtMs, now) : null;
 }
 
+/** False only while the host reports the link to a device as down. */
+export const linkUsable = (d: Pick<DeviceView, "linkUp">): boolean => d.linkUp !== false;
+
+/** What can be done with a device in the list; nothing once it is revoked. */
+export function deviceActions(d: DeviceView): { admitted: boolean; mayAdmit: boolean; access: "allow" | "deny" } | null {
+  if (d.revoked) return null;
+  return { admitted: d.admit, mayAdmit: canAdmitDevices(d.platform), access: isAllowed(d) ? "allow" : "deny" };
+}
+
+/** A pairing request waits for the code to be typed on the other device, then for the approval here. */
+export const canApprovePairing = (pending: Pick<PendingPairing, "stage">): boolean => pending.stage !== "code";
+
 export interface DevicesPageOptions {
   client: DevicesClient;
   owner: DevicesOwner;
@@ -490,7 +502,7 @@ export function useDevicesPage({ client, owner, labels: t, keyKinds, joinToken, 
   const cancelAddGate = () => (waiting ? useTypedPin() : setGate(false));
 
   return {
-    devices, pending, joinCmd, gate, waiting, problem, copied, pasted, setPasted, error: actionError ?? error, listenOff, notice, busy,
+    devices, pending, joinCmd, gate, waiting, problem, copied, pasted, setPasted, canJoin: pasted.trim() !== "", error: actionError ?? error, listenOff, notice, busy,
     revoking, setRevoking, now, ownerGate, ownerNote, ownerWaiting, ownerKeys, bindNote, ownerWeaker,
     run, confirmAdd, cancelAddGate, cancelAdd, copyCommand, joinPasted, turnOn, confirmKey, removeKey,
     cancelOwnerGate, approve, reject, setAdmit, setAccess, confirmRevoke,
@@ -498,11 +510,32 @@ export function useDevicesPage({ client, owner, labels: t, keyKinds, joinToken, 
 }
 
 /** The peer-run grants, read once; `reload` reads again. */
-export function usePeerRunGrants(client: DevicesClient): { grants: PeerRunGrant[]; reload: () => void } {
+export function usePeerRunGrants(client: DevicesClient): { grants: PeerRunGrant[]; reload: () => void; revoke: (deviceId: string, run: DevicesRun) => void } {
   const [grants, setGrants] = useState<PeerRunGrant[]>([]);
   const load = () => {
     client.peerRunGrants().then((a) => setGrants(Array.isArray(a?.grants) ? a.grants : [])).catch(() => setGrants([]));
   };
   useEffect(load, []);
-  return { grants, reload: load };
+  const revoke = (deviceId: string, run: DevicesRun) =>
+    void run(async () => {
+      await client.peerRunRevoke(deviceId);
+      load();
+    });
+  return { grants, reload: load, revoke };
+}
+
+/** How one part of a window asks another to start pairing: `request` calls every listener; `onRequest` returns its stop. */
+export function createPairingRequests() {
+  const listeners = new Set<() => void>();
+  return {
+    request: (): void => {
+      listeners.forEach((listener) => listener());
+    },
+    onRequest: (listener: () => void): (() => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
 }

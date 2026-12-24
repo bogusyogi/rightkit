@@ -137,3 +137,20 @@ fn only_a_single_http_token_is_a_link() {
     assert_eq!(link_in("https://a.example/x y"), None);
     assert_eq!(link_in("file://c/x"), None);
 }
+
+#[test]
+fn closing_a_card_that_can_decline_declines() {
+    let asked = [("Yes".to_string(), 'y'), ("No".to_string(), 'n')];
+    let (pills, closes) = close_policy(&asked, 'n', 'c');
+    assert_eq!((pills.len(), closes), (2, 'n'));
+    let told = [("Show".to_string(), 's'), ("Close".to_string(), 'c')];
+    let (pills, closes) = close_policy(&told, 'n', 'c');
+    assert_eq!((pills.len(), closes), (1, 'c'));
+}
+
+#[test]
+fn a_held_chat_message_is_not_complete() {
+    let face = Ring::Chat { held: true }.face();
+    assert!(face.held && !face.complete && face.active);
+    assert_eq!(Ring::Idle { problem: true }.face().fraction, None);
+}

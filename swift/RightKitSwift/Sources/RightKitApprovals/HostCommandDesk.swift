@@ -38,14 +38,22 @@ public struct HostCommandRules: Sendable {
         protectedKeys.contains(key) || protectedPrefixes.contains { key.hasPrefix($0) }
     }
 
+    fileprivate static let needsOwnerReason = "owner_channel_required"
+    private static let protectedReason = "protected_setting"
+
+    /// True when `reason` says a command was refused because only the owner may give it.
+    public static func isProtectedRefusal(_ reason: String) -> Bool {
+        reason == needsOwnerReason || reason == protectedReason
+    }
+
     /// Why the command may not run, or nil.
     public func refusal(_ command: [String: Any], verified: Bool) -> [String: String]? {
-        if !verified, needsOwner(command) { return ["status": "rejected", "reason": "owner_channel_required"] }
+        if !verified, needsOwner(command) { return ["status": "rejected", "reason": Self.needsOwnerReason] }
         guard command["command"] as? String == "set" else { return nil }
         guard let key = command["key"] as? String else { return ["status": "rejected", "reason": "invalid"] }
-        if isProtected(key) { return ["status": "rejected", "reason": "protected_setting"] }
+        if isProtected(key) { return ["status": "rejected", "reason": Self.protectedReason] }
         if !verified, !userSettable.contains(key), !userSettablePrefixes.contains(where: { key.hasPrefix($0) }) {
-            return ["status": "rejected", "reason": "protected_setting"]
+            return ["status": "rejected", "reason": Self.protectedReason]
         }
         return nil
     }
@@ -113,7 +121,7 @@ public final class HostCommandDesk {
                     }
                     result = run(inner, verified: rules.needsOwner(inner), handler)
                 } else {
-                    result = ["status": "rejected", "reason": "owner_channel_required"]
+                    result = ["status": "rejected", "reason": HostCommandRules.needsOwnerReason]
                 }
                 handler.answered(command, result)
             } else {

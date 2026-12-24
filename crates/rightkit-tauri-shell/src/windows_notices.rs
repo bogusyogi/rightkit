@@ -76,6 +76,32 @@ impl Notices {
         );
     }
 
+    /// [`Notices::on_while_visible`] for the window `label`. A hidden session has no visible
+    /// window and takes every notice at once.
+    pub fn on_while_window_visible<R: tauri::Runtime>(
+        self,
+        thread: &str,
+        name: &str,
+        held_poll_ms: u32,
+        app: &tauri::AppHandle<R>,
+        label: &'static str,
+        notice: impl Fn() + Send + 'static,
+    ) {
+        let handle = app.clone();
+        let hidden = crate::lifecycle::qa_hidden();
+        self.on_while_visible(
+            thread,
+            name,
+            held_poll_ms,
+            move || {
+                let visible = tauri::Manager::get_webview_window(&handle, label)
+                    .and_then(|window| window.is_visible().ok());
+                crate::lifecycle::takes_notices(hidden, visible)
+            },
+            notice,
+        );
+    }
+
     /// Like [`Notices::on`], but a signal is held until `visible`, asked every `held_poll_ms`, and
     /// several held signals are one notice.
     pub fn on_while_visible(

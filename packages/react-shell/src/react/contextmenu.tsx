@@ -389,13 +389,19 @@ export function useContextMenu<T = undefined>(
 ) {
   const [menu, setMenu] = useState<OpenMenu<T> | null>(null);
   const opens = useRef(0);
+  const point = useRef({ x: 0, y: 0 });
   const close = useCallback(() => setMenu(null), []);
   const open = useCallback((event: ReactMouseEvent | MouseEvent, context?: T) => {
     event.preventDefault();
     event.stopPropagation();
-    setMenu({ n: ++opens.current, x: event.clientX, y: event.clientY, context: context as T });
+    point.current = { x: event.clientX, y: event.clientY };
+    setMenu({ n: ++opens.current, ...point.current, context: context as T });
+  }, []);
+  /** Opens again where the menu last opened, once the current one has closed: a second step such as a confirmation. */
+  const reopen = useCallback((context: T) => {
+    window.setTimeout(() => setMenu({ n: ++opens.current, ...point.current, context }));
   }, []);
   const items = useMemo(() => (menu ? buildItems(menu.context) : []), [menu, buildItems]);
   const element = menu && items.length ? <ContextMenu key={menu.n} {...menuProps} x={menu.x} y={menu.y} items={items} label={label} onClose={close} /> : null;
-  return { open, close, isOpen: menu !== null, element };
+  return { open, reopen, close, isOpen: menu !== null, element };
 }

@@ -67,6 +67,17 @@ export const dictationChoices = (s: DictationSettingsBlob) => ({
   screenshots: s.screenshot_destination === "disk" || s.screenshot_destination === "both" ? ("disk" as const) : ("clipboard" as const),
 });
 
+/** How long history is kept while nothing is stored. */
+export const DEFAULT_HISTORY_RETENTION = "forever";
+
+/** What the language picker shows: only the multilingual engine takes a choice; the other one detects. */
+export const dictationLanguagePick = (choices: { usesWhisper: boolean; language: string }) => ({
+  value: choices.usesWhisper ? choices.language : "auto",
+  fixed: !choices.usesWhisper,
+  /** The value of the "detect the language" entry. */
+  detect: choices.usesWhisper ? "multi" : "auto",
+});
+
 /** The cleanup mode to save for an advanced-cleanup switch. */
 export const transcriptCleanupFor = (aggressive: boolean) => (aggressive ? "aggressive" : "clean");
 

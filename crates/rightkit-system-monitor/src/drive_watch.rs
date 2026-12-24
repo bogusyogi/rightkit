@@ -103,6 +103,72 @@ pub fn warnings() -> Vec<String> {
     }
 }
 
+/// One line of a list of drives.
+#[derive(Debug, PartialEq)]
+pub enum Line<'a> {
+    /// A reachable drive's last reading.
+    Health(&'a str, &'a Reading),
+    /// The drive cannot be asked now.
+    Unavailable(&'a str),
+    /// What an unreachable drive said last, which may be out of date.
+    Stale(&'a Reading),
+}
+
+/// One part of what a line says about a reading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The drive passed, or is a warning.
+    Verdict {
+        warning: bool,
+    },
+    /// Whole degrees Celsius.
+    Celsius(i64),
+    WearPercent(u32),
+    /// Bytes written in all.
+    Written(u64),
+}
+
+impl Line<'_> {
+    /// The parts of a line about a reading, in order: what the drive did not report is left out,
+    /// and a stale reading leaves out the written total. None for [`Line::Unavailable`].
+    pub fn parts(&self) -> Vec<Part> {
+        let (reading, current) = match *self {
+            Line::Health(_, reading) => (reading, true),
+            Line::Stale(reading) => (reading, false),
+            Line::Unavailable(_) => return Vec::new(),
+        };
+        [
+            reading.has_verdict().then(|| Part::Verdict {
+                warning: reading.is_warning(),
+            }),
+            reading
+                .temperature_c
+                .map(|degrees| Part::Celsius(degrees.round() as i64)),
+            reading.wear_percent.map(Part::WearPercent),
+            reading.written_bytes.filter(|_| current).map(Part::Written),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+}
+
+/// What a list of `drives` shows: a reachable drive with a reading gives its health, an
+/// unreachable one says so and then what it said last.
+pub fn lines(drives: &[Drive]) -> Vec<Line<'_>> {
+    let mut lines = Vec::new();
+    for drive in drives {
+        let last = drive.last.as_ref();
+        if drive.reachable {
+            lines.extend(last.map(|last| Line::Health(&drive.name, last)));
+        } else {
+            lines.push(Line::Unavailable(&drive.name));
+            lines.extend(last.map(Line::Stale));
+        }
+    }
+    lines
+}
+
 /// `name` in at most `max` characters, a longer one cut and ended with an ellipsis.
 pub fn short_name(name: &str, max: usize) -> String {
     if name.chars().count() <= max {
@@ -662,5 +728,85 @@ mod tests {
             ],
         );
         assert!(warnings(&known).contains(&true));
+    }
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+
+    #[test]
+    fn an_unreachable_drive_says_so_before_its_old_reading() {
+        let reading = Reading {
+            at: 1,
+            passed: Some(true),
+            temperature_c: None,
+            wear_percent: None,
+            written_bytes: None,
+            power_on_hours: None,
+            critical_warning: None,
+            media_errors: None,
+            self_tests: Vec::new(),
+        };
+        let drive = |name: &str, last: Option<&Reading>, reachable| Drive {
+            name: name.into(),
+            last: last.cloned(),
+            reachable,
+        };
+        let drives = [
+            drive("a", Some(&reading), true),
+            drive("b", None, true),
+            drive("c", Some(&reading), false),
+        ];
+        assert_eq!(
+            lines(&drives),
+            [
+                Line::Health("a", &reading),
+                Line::Unavailable("c"),
+                Line::Stale(&reading)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_leaves_out_what_was_not_reported_and_a_stale_one_the_written_total() {
+        let silent = Reading {
+            at: 1,
+            passed: None,
+            temperature_c: None,
+            wear_percent: None,
+            written_bytes: None,
+            power_on_hours: None,
+            critical_warning: None,
+            media_errors: None,
+            self_tests: Vec::new(),
+        };
+        assert_eq!(Line::Health("a", &silent).parts(), []);
+        let full = Reading {
+            passed: Some(true),
+            temperature_c: Some(30.6),
+            wear_percent: Some(4),
+            written_bytes: Some(9),
+            ..silent.clone()
+        };
+        let told = [
+            Part::Verdict { warning: false },
+            Part::Celsius(31),
+            Part::WearPercent(4),
+        ];
+        assert_eq!(
+            Line::Health("a", &full).parts(),
+            [told[0], told[1], told[2], Part::Written(9)]
+        );
+        assert_eq!(Line::Stale(&full).parts(), told);
+        assert_eq!(Line::Unavailable("a").parts(), []);
+        let failing = Reading {
+            media_errors: Some(1),
+            ..silent
+        };
+        assert_eq!(
+            Line::Stale(&failing).parts(),
+            [Part::Verdict { warning: true }]
+        );
     }
 }

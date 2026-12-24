@@ -192,6 +192,17 @@ pub enum Reclaim {
     Unknown,
 }
 
+/// The lower and upper bytes of a scan's `accounting.reclaim`, only when the scan bounded them:
+/// no other state claims a range.
+pub fn bounded_reclaim(reclaim: &serde_json::Value) -> Option<(Option<u64>, Option<u64>)> {
+    (reclaim["state"].as_str() == Some("Bounded")).then(|| {
+        (
+            reclaim["lower_bytes"].as_u64(),
+            reclaim["upper_bytes"].as_u64(),
+        )
+    })
+}
+
 /// Reads a serialized finding's deletion estimate.
 pub fn reclaim_estimate(finding: &serde_json::Value) -> Reclaim {
     match (
@@ -201,5 +212,18 @@ pub fn reclaim_estimate(finding: &serde_json::Value) -> Reclaim {
         (Some(l), Some(u)) => Reclaim::Between(l, u),
         (Some(l), None) => Reclaim::AtLeast(l),
         (None, _) => Reclaim::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod reclaim_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_bounded_reclaim_claims_a_range() {
+        let bounded = serde_json::json!({"state": "Bounded", "lower_bytes": 1, "upper_bytes": 9});
+        assert_eq!(bounded_reclaim(&bounded), Some((Some(1), Some(9))));
+        let unknown = serde_json::json!({"state": "Unknown", "lower_bytes": 1, "upper_bytes": 9});
+        assert_eq!(bounded_reclaim(&unknown), None);
     }
 }

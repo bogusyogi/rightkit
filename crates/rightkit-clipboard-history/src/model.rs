@@ -167,6 +167,12 @@ impl Item {
             .unwrap_or_default()
     }
 
+    /// The title and preview words something may name or read the item out by. `None` for a
+    /// concealed item, which gives neither.
+    pub fn spoken(&self) -> Option<(Option<&str>, &str)> {
+        (!self.concealed).then_some((self.title.as_deref(), self.preview.as_str()))
+    }
+
     /// Pinned items and items on a board are never evicted (spec 4).
     pub fn protected(&self) -> bool {
         self.pinned || !self.boards.is_empty()
@@ -1934,5 +1940,22 @@ impl Hotkey {
             &self.key
         });
         text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_concealed_item_gives_no_title_or_preview() {
+        let item = |concealed: bool| {
+            let row = format!(
+                r#"{{"id":"0123abcd","kind":"text","title":"pin","preview":"1234","concealed":{concealed}}}"#
+            );
+            parse_item(&json::parse(row.as_bytes(), 1024).expect("json")).expect("an item")
+        };
+        assert_eq!(item(true).spoken(), None);
+        assert_eq!(item(false).spoken(), Some((Some("pin"), "1234")));
     }
 }

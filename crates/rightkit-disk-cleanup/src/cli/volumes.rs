@@ -36,6 +36,24 @@ pub fn is_disk_image_within(mount: &str, limit: std::time::Duration) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether `mount` has no drive of its own to read: a network share on Windows, a disk image
+/// elsewhere.
+pub fn has_no_drive(mount: &str) -> bool {
+    #[cfg(windows)]
+    {
+        crate::volumes::share_of(mount).is_some()
+    }
+    #[cfg(unix)]
+    {
+        is_disk_image(mount)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = mount;
+        false
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn startup_name() -> String {
     std::fs::read_dir("/Volumes")
@@ -136,4 +154,38 @@ pub fn rows(disks: Vec<MountedDisk>) -> Vec<Value> {
         }
         Some(entry)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_startup_disk_has_a_drive_of_its_own() {
+        let startup = if cfg!(windows) { "C:\\" } else { "/" };
+        assert!(!has_no_drive(startup));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mounted_disk_image_has_no_drive() {
+        let root = std::env::temp_dir().join(format!("rk-volumes-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("mount")).unwrap();
+        let image = root.join("image.dmg").to_string_lossy().into_owned();
+        let mount = root.join("mount").to_string_lossy().into_owned();
+        let hdiutil = |args: &[&str]| {
+            let options =
+                rightkit_child_process::RunOptions::new(std::time::Duration::from_secs(60));
+            let done = rightkit_child_process::run("/usr/bin/hdiutil", args, &options).unwrap();
+            assert!(!done.timed_out && done.status.success(), "hdiutil {args:?}");
+        };
+        hdiutil(&[
+            "create", "-size", "1m", "-fs", "HFS+", "-volname", "rk", &image,
+        ]);
+        hdiutil(&["attach", "-nobrowse", "-mountpoint", &mount, &image]);
+        let found = has_no_drive(&mount);
+        hdiutil(&["detach", "-force", &mount]);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(found);
+    }
 }

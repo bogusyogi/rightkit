@@ -535,6 +535,13 @@ public final class UsageStore: ObservableObject {
         refresh(providerID: providerID, freshness: .fromSource)
     }
 
+    /// The signed-in account behind `reader` changed: what it kept of the old one is dropped before the
+    /// store forgets its readings and asks again.
+    public func claudeAccountSwitched(_ reader: ClaudeUsageReader) async {
+        await reader.forgetAccountState()
+        accountSwitched(providerID: reader.id)
+    }
+
     @discardableResult
     public func signIn(providerID: String) -> Bool {
         guard let provider = providers.first(where: { $0.id == providerID }) else { return false }

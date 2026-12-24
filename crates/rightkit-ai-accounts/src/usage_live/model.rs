@@ -123,6 +123,16 @@ impl LimitWindow {
         self.length
     }
 
+    /// The used fraction; `None` for a window whose figure is not known.
+    pub fn known_fraction(&self) -> Option<f32> {
+        (!self.unknown).then_some(self.fraction)
+    }
+
+    /// [`Self::pace`] of a window whose figure is known.
+    pub fn known_pace(&self, now: u64) -> Option<f64> {
+        self.known_fraction().and_then(|_| self.pace(now))
+    }
+
     pub fn pace(&self, now: u64) -> Option<f64> {
         let used = f64::from(self.fraction);
         if !used.is_finite() || used < 0.0 {
@@ -213,6 +223,19 @@ pub enum Summary<'a> {
     Status(Status),
 }
 
+/// What a short line about a reading can show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineState {
+    NotConnected,
+    NoReading,
+    /// The figures, which are current.
+    Current,
+    /// Nothing to show, and the status says why.
+    Failed,
+    /// The figures of an earlier reading, with when it was taken if that is known.
+    Last(Option<u64>),
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Extras {
     pub credits: Option<String>,
@@ -280,6 +303,17 @@ impl Usage {
                 (window.label.as_str(), percent)
             })
             .collect()
+    }
+
+    pub fn line_state(&self) -> LineState {
+        let empty = self.brief().is_empty();
+        match self.status {
+            Status::SignIn => LineState::NotConnected,
+            Status::Ok | Status::Waiting if empty => LineState::NoReading,
+            Status::Ok => LineState::Current,
+            _ if empty => LineState::Failed,
+            _ => LineState::Last(self.updated),
+        }
     }
 
     pub const fn waiting() -> Self {
@@ -423,4 +457,42 @@ pub fn unknown_past_reset(mut windows: Vec<LimitWindow>, now: u64) -> Vec<LimitW
         window.unknown = true;
     }
     windows
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+
+    fn window(unknown: bool) -> LimitWindow {
+        LimitWindow {
+            key: "session".to_string(),
+            group: None,
+            label: "Session".to_string(),
+            fraction: 0.5,
+            resets_at: Some(3_600),
+            unknown,
+            length: None,
+        }
+    }
+
+    #[test]
+    fn an_unknown_window_has_no_figure_and_no_pace() {
+        assert_eq!(window(true).known_fraction(), None);
+        assert_eq!(window(true).known_pace(0), None);
+        assert_eq!(window(false).known_fraction(), Some(0.5));
+        assert!(window(false).known_pace(0).is_some());
+    }
+
+    #[test]
+    fn a_line_shows_old_figures_as_old() {
+        let mut usage = Usage::waiting();
+        assert_eq!(usage.line_state(), LineState::NoReading);
+        usage.status = Status::Offline;
+        assert_eq!(usage.line_state(), LineState::Failed);
+        usage.windows.push(window(false));
+        usage.updated = Some(7);
+        assert_eq!(usage.line_state(), LineState::Last(Some(7)));
+        usage.status = Status::Ok;
+        assert_eq!(usage.line_state(), LineState::Current);
+    }
 }

@@ -63,6 +63,17 @@ export function useMicrophoneAccess(client: MicAccessClient) {
   return { access, error, busy, level, request };
 }
 
+export type MicAccessReason = "loading" | "notAsked" | "blocked" | "noDevice" | "captureFailed" | "other";
+
+/** What a microphone status means for its permission row, and what its button does; null when nothing needs saying. */
+export function micAccessRow(access: string | null, failed: boolean): { reason: MicAccessReason; action: "allow" | "openSettings" | "retry" | null } | null {
+  if (access === "authorized") return null;
+  if (access === null) return { reason: "loading", action: failed ? "retry" : null };
+  if (access === "not_determined") return { reason: "notAsked", action: "allow" };
+  if (access === "denied_by_user" || access === "denied_by_system") return { reason: "blocked", action: "openSettings" };
+  return { reason: access === "device_unavailable" ? "noDevice" : access === "capture_failed" ? "captureFailed" : "other", action: "retry" };
+}
+
 export interface DownloadProgress {
   phase: string;
   received: number;
@@ -123,7 +134,15 @@ export function useKeyRows<S>(client: KeyRowsClient<S>, onStatus: (status: S) =>
       .finally(() => setBusy(null));
   };
 
+  /** One provider's row: whether its key is saved, the typed key without spaces around it, and what can be done. */
+  const row = (id: string, saved: Record<string, boolean> | null) => {
+    const isSaved = saved?.[`${id}_saved`] === true;
+    const draft = (drafts[id] ?? "").trim();
+    return { isSaved, draft, canSend: busy === null && draft !== "", canClear: busy === null && isSaved };
+  };
+
   return {
+    row,
     drafts,
     setDraft,
     busy,

@@ -72,6 +72,27 @@ pub trait TaskHost {
     fn texts(&self) -> TaskTexts {
         TaskTexts::default()
     }
+    /// Refuses a command whose tool ([`tool_name`]) the application has switched off. The
+    /// default admits every command.
+    fn admit(&self, _tool: &str) -> Result<(), CliError> {
+        Ok(())
+    }
+}
+
+/// The agent tool each task command is, for an application that switches tools on and off.
+pub fn tool_name(command: &str) -> Option<&'static str> {
+    match command {
+        "submit" => Some("task_submit"),
+        "ask" => Some("task_ask"),
+        "act" => Some("task_act"),
+        "status" => Some("task_status"),
+        "result" => Some("task_result"),
+        "cancel" => Some("task_cancel"),
+        "events" => Some("task_events"),
+        "list" => Some("task_list"),
+        "journal" => Some("task_journal"),
+        _ => None,
+    }
 }
 
 use std::io::Read;
@@ -150,6 +171,9 @@ pub fn run(host: &dyn TaskHost, arguments: Vec<String>) -> Result<(), CliError> 
         return Ok(());
     }
     let command = arguments.remove(0);
+    if let Some(tool) = tool_name(&command) {
+        host.admit(tool)?;
+    }
     match command.as_str() {
         "submit" => submit(host, arguments),
         "ask" => send_request(host, arguments, AGENT_REQUEST_KIND),
@@ -690,14 +714,24 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    /// An application that keeps what it was asked to send.
+    /// An application that keeps what it was asked to send, and may have its tools switched off.
     #[derive(Default)]
-    struct Recorded(RefCell<Vec<Value>>);
+    struct Recorded(RefCell<Vec<Value>>, bool, RefCell<Vec<String>>);
 
     impl TaskHost for Recorded {
         fn call(&self, _: &str, params: Value) -> Result<Value, Failure> {
             self.0.borrow_mut().push(params);
             Ok(json!({}))
+        }
+        fn admit(&self, tool: &str) -> Result<(), CliError> {
+            self.2.borrow_mut().push(tool.to_string());
+            if self.1 {
+                return Err(CliError {
+                    body: None,
+                    exit: 7,
+                });
+            }
+            Ok(())
         }
         fn agent_actions_on(&self) -> bool {
             false
@@ -720,6 +754,41 @@ mod tests {
         fn submitter_chat(&self) -> Option<String> {
             None
         }
+    }
+
+    #[test]
+    fn every_task_command_is_a_tool_and_nothing_else_is() {
+        assert_eq!(tool_name("ask"), Some("task_ask"));
+        assert_eq!(tool_name("journal"), Some("task_journal"));
+        assert_eq!(tool_name("help"), None);
+        assert_eq!(tool_name("--help"), None);
+    }
+
+    #[test]
+    fn a_switched_off_tool_is_refused_before_anything_reaches_the_engine() {
+        let host = Recorded(RefCell::default(), true, RefCell::default());
+        for line in [
+            &["submit", "{}"][..],
+            &["ask", "x"],
+            &["act", "x"],
+            &["cancel", "id"],
+            &["ask", "--help"],
+        ] {
+            let arguments = line.iter().map(|word| word.to_string()).collect();
+            let refused = run(&host, arguments);
+            assert!(matches!(refused, Err(CliError { exit: 7, .. })), "{line:?}");
+        }
+        assert!(host.0.borrow().is_empty());
+        assert_eq!(
+            *host.2.borrow(),
+            [
+                "task_submit",
+                "task_ask",
+                "task_act",
+                "task_cancel",
+                "task_ask"
+            ]
+        );
     }
 
     #[test]

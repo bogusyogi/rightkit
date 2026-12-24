@@ -57,6 +57,12 @@ impl PermissionCache {
     pub fn needs_attention(&self) -> bool {
         self.attention.load(Ordering::Relaxed)
     }
+
+    /// Whether [`Self::needs_attention`] differs from `seen`, which takes the new answer.
+    pub fn attention_changed(&self, seen: &mut bool) -> bool {
+        let now = self.needs_attention();
+        std::mem::replace(seen, now) != now
+    }
 }
 
 impl Default for PermissionCache {
@@ -583,5 +589,25 @@ pub fn open_local_network_settings() -> Result<(), String> {
     #[cfg(not(any(target_os = "macos", windows)))]
     {
         Err("Not needed on this system.".to_string())
+    }
+}
+
+#[cfg(test)]
+mod attention_tests {
+    use super::PermissionCache;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn a_change_of_attention_is_reported_once() {
+        let cache = PermissionCache::new();
+        let mut seen = false;
+        assert!(!cache.attention_changed(&mut seen));
+        cache.attention.store(true, Ordering::Relaxed);
+        assert!(cache.attention_changed(&mut seen));
+        assert!(seen);
+        assert!(!cache.attention_changed(&mut seen));
+        cache.attention.store(false, Ordering::Relaxed);
+        assert!(cache.attention_changed(&mut seen));
+        assert!(!seen);
     }
 }

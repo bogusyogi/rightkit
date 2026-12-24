@@ -39,6 +39,14 @@ pub fn panic_log_line(report: &Value) -> String {
     )
 }
 
+/// The thread and location of a panic report, for a host's structured log; no message text.
+pub fn report_place(report: &Value) -> Value {
+    serde_json::json!({
+        "thread": report["thread"],
+        "location": report["location"],
+    })
+}
+
 /// `kind=window_error` or `kind=window_rejection` for a renderer report; any other kind reads as
 /// `window_error`.
 pub fn window_error_log_line(report: &Value) -> String {
@@ -49,16 +57,51 @@ pub fn window_error_log_line(report: &Value) -> String {
     format!("kind={kind}")
 }
 
+/// The event and fields a host logs for a renderer report: `web.unhandled_rejection` for a
+/// rejected promise, else `web.uncaught_error`. `surface` names the host's window.
+pub fn window_log_entry(report: &Value, surface: &str) -> (&'static str, Value) {
+    let name = match report["kind"].as_str() {
+        Some("window_rejection") => "web.unhandled_rejection",
+        _ => "web.uncaught_error",
+    };
+    let fields = serde_json::json!({
+        "surface": surface,
+        "kind": report["kind"],
+        "location": report["location"],
+    });
+    (name, fields)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
     #[test]
+    fn a_renderer_report_is_logged_by_kind_without_its_message() {
+        let report = json!({"kind": "window_rejection", "location": "a.js:1", "message": "secret"});
+        assert_eq!(
+            window_log_entry(&report, "main"),
+            (
+                "web.unhandled_rejection",
+                json!({"surface": "main", "kind": "window_rejection", "location": "a.js:1"})
+            )
+        );
+        assert_eq!(
+            window_log_entry(&json!({"kind": "window_error"}), "main").0,
+            "web.uncaught_error"
+        );
+    }
+
+    #[test]
     fn lines_carry_no_message_text() {
         let report =
             json!({"thread": "main", "location": "a.rs:1", "message": "secret", "kind": "x"});
         assert_eq!(panic_log_line(&report), "thread=main loc=a.rs:1 msg_len=6");
+        assert_eq!(
+            report_place(&report),
+            json!({"thread": "main", "location": "a.rs:1"})
+        );
         assert_eq!(window_error_log_line(&report), "kind=window_error");
         assert_eq!(
             window_error_log_line(&json!({"kind": "window_rejection"})),

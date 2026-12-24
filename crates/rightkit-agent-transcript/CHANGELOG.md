@@ -2,6 +2,7 @@
 
 ## 0.1.5
 
+- Additive, moved from a host, not compiled: `peer_mirror::mirror_known`, the mirror pass that does nothing while the switch or the pairings are unknown.
 - Additive, written, not compiled: `peer_mirror::PullFailure::from_code`.
 - Changed before its first release: `peer_mirror` tells `MirrorHost::revoked` of a refusing device also when no mirror of it is left on disk, on every pull it refuses, so that what a host read from it before is revoked too. Not compiled.
 - Fixed before its first release: a Claude Code user row that carries `toolUseResult` produced no events, so its `tool_result` blocks, failures included, never reached the miner. Now its `tool_result` blocks are kept and only its text is dropped, since that text is not something the user typed. Not compiled. (audit viewright-008-2)

@@ -20,6 +20,13 @@ final class RadialPointerTests: XCTestCase {
         XCTAssertEqual(second.wedge, 2)
     }
 
+    func testATapOnAWedgeThatCannotBeChosenAnswersNothing() {
+        let wheel = pointer(ringWedge: nil)
+        XCTAssertEqual(wheel.tap(at: geometry.anchor(1), ringOpen: false) { _ in true }, .wedge(1))
+        XCTAssertEqual(wheel.tap(at: geometry.anchor(1), ringOpen: false) { $0 != 1 }, .nothing)
+        XCTAssertEqual(wheel.tap(at: geometry.centre, ringOpen: false) { _ in false }, .centre)
+    }
+
     func testTapOnTheCentreAndOutside() {
         XCTAssertEqual(pointer(ringWedge: nil).tap(at: geometry.centre, ringOpen: false), .centre)
         XCTAssertEqual(pointer(ringWedge: nil).tap(at: .zero, ringOpen: false), .nothing)

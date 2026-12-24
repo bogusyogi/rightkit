@@ -86,6 +86,13 @@ public final class RightKitSearchPanel<Host: RightKitSearchPanelHost> {
         toggle()
     }
 
+    /// Shows the panel when the feature is on, then hands `query`, if any, to its field.
+    public func open(enabled: Bool, query: String, fill: (String) -> Void) {
+        guard enabled else { return }
+        show()
+        if !query.isEmpty { fill(query) }
+    }
+
     public func show() {
         guard let host else { return }
         let shown = host.searchPanelShowStarted()

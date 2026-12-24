@@ -20,6 +20,14 @@ public enum RightKitFSError: Error, Equatable, Sendable {
 public struct RightKitAppRoot: Sendable {
     public static let maxNameLength = 64
     public static let suiteDirectory = "Orthic Labs"
+
+    /// Where the root of `app` under `base` is: the one `init(app:baseOverride:)` makes, and the same path
+    /// when it cannot make it.
+    public static func location(app: String, in base: URL) -> URL {
+        if let made = try? RightKitAppRoot(app: app, baseOverride: base) { return made.root }
+        return base.appendingPathComponent(suiteDirectory, isDirectory: true)
+            .appendingPathComponent(app, isDirectory: true)
+    }
     private static let reserved: Set<String> = [
         "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
         "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",

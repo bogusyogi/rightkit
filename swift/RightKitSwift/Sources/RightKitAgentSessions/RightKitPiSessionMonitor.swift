@@ -7,6 +7,22 @@ public struct RightKitPiActivity: Sendable {
     public let id: String
     public let model: String
     public let since: Date
+
+    public init(id: String, model: String, since: Date) {
+        self.id = id
+        self.model = model
+        self.since = since
+    }
+
+    /// The turns in flight as busy sessions named after their model; none while watching is off.
+    public static func sessions(_ activity: [RightKitPiActivity], detail: String,
+                                watching: Bool = true) -> [RightKitAgentSession] {
+        guard watching else { return [] }
+        return activity.map {
+            RightKitAgentSession(id: $0.id, name: $0.model, detail: detail, state: .busy,
+                                 waitingFor: nil, since: $0.since)
+        }
+    }
 }
 
 /// Watches Pi's session files. Completed turns are reported once per provider after a short quiet

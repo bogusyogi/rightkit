@@ -17,6 +17,10 @@ public struct RightKitSessionCompletionWatcher<Session: RightKitWatchedSession> 
     public enum Reason: Equatable, Sendable {
         case finished
         case blocked
+
+        public func pick<Value>(finished: Value, blocked: Value) -> Value {
+            self == .blocked ? blocked : finished
+        }
     }
 
     public struct Event {
@@ -47,6 +51,12 @@ public struct RightKitSessionCompletionWatcher<Session: RightKitWatchedSession> 
         previous = current
         hasSeeded = true
         return events.sorted { $0.session.since > $1.session.since }
+    }
+
+    /// The one completion to announce when several land together: that of the newest session. Every
+    /// reading is still recorded.
+    public mutating func newest(_ sessions: [String: [Session]]) -> Event? {
+        absorb(sessions).first
     }
 
     public static func reason(from was: RightKitSessionRunState, to now: RightKitSessionRunState) -> Reason? {

@@ -12,7 +12,8 @@ use crate::process_window::{self, Window};
 const TICK: Duration = Duration::from_secs(60);
 const METRICS_LOG_EVERY: u32 = 5;
 const KEEP: usize = 61;
-const MB: f64 = 1024.0 * 1024.0;
+/// The bytes in one MB of a budget.
+pub const MB: f64 = 1024.0 * 1024.0;
 
 pub struct Budgets {
     pub cpu_percent: f64,
@@ -62,6 +63,25 @@ pub trait WatchHost {
     /// The watch is off: the health file must not outlive it.
     fn remove_file(&self);
     fn log(&self, level: Level, event: &str, fields: Value);
+}
+
+/// A budget's number as a person reads it: whole when it is within 0.05 of a whole, else one decimal.
+pub fn shown(value: f64) -> String {
+    if (value - value.round()).abs() < 0.05 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.1}")
+    }
+}
+
+/// A byte count in whole MB, or in GB with one decimal from 1024 MB.
+pub fn size(bytes: u64) -> String {
+    let mb = bytes as f64 / MB;
+    if mb >= 1024.0 {
+        format!("{:.1} GB", mb / 1024.0)
+    } else {
+        format!("{mb:.0} MB")
+    }
 }
 
 pub fn breaches(window: &Window, budgets: &Budgets) -> Vec<Breach> {
@@ -215,5 +235,24 @@ impl Budgets {
             threads: number(keys.threads, 200.0),
             write_mb_per_hour: number(keys.write_mb_per_hour, 500.0),
         }
+    }
+}
+
+#[cfg(test)]
+mod reading_tests {
+    use super::*;
+
+    #[test]
+    fn a_budget_keeps_one_decimal_only_when_it_has_one() {
+        assert_eq!(shown(12.5), "12.5");
+        assert_eq!(shown(200.0), "200");
+        assert_eq!(shown(299.96), "300");
+    }
+
+    #[test]
+    fn a_byte_count_turns_to_gb_at_1024_mb() {
+        assert_eq!(size(300 * 1024 * 1024), "300 MB");
+        assert_eq!(size(1024 * 1024 * 1024), "1.0 GB");
+        assert_eq!(size(2 * 1024 * 1024 * 1024), "2.0 GB");
     }
 }

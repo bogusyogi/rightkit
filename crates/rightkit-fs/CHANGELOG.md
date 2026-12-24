@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.6
+- Add `app_dirs::user_dirs::profile_downloads` (feature `app-dirs`), moved from a host: `Downloads` under an absolute `USERPROFILE`, not the known folder, with no fallback. `downloads` is unchanged. Additive. Not compiled or run.
 
 - Additive, moved from a host with its Windows test, not compiled: `atomic::atomic_write_creating_parents`.
 - Additive: `trash::list_for`, the trash that holds what was at a path; on Windows only that drive's Recycle Bin is read. Written, not compiled.

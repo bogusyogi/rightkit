@@ -125,4 +125,18 @@ final class InboxRulesTests: XCTestCase {
         await model.refresh()
         XCTAssertTrue(model.isEmptyThread)
     }
+
+    func testProposedRulesWaitApartFromActiveOnes() async {
+        let engine = StubEngine()
+        engine.replies["rule.list"] = """
+            {"rules":[{"id":"on","revision":1,"sentence":"s","enabled":true,"active":true},
+              {"id":"proposed","revision":1,"sentence":"s","enabled":true,"active":false}]}
+            """
+        let model = InboxModel(
+            engine: engine,
+            wording: InboxWording(friendlyError: { "\($0)" }, describe: { "\($0)" }, startedNotice: { $0 }))
+        await model.refresh()
+        XCTAssertEqual(model.waitingRules.map(\.id), ["proposed"])
+        XCTAssertEqual(model.activeRules.map(\.id), ["on"])
+    }
 }

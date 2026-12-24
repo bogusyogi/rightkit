@@ -136,10 +136,13 @@ pub mod run_support;
 pub mod save_pdf;
 pub mod script_actions;
 pub mod self_test;
+pub mod session_launch;
 pub mod shortcut_routing;
 pub mod single_instance_host;
 #[cfg(feature = "viewer")]
 pub mod site;
+#[cfg(feature = "start-refusal")]
+pub mod start_refusal;
 pub mod startup;
 pub mod startup_cache;
 pub mod startup_error;
@@ -432,6 +435,7 @@ pub struct ShellBuilder {
     destroy_on_close: bool,
     webview_lifecycle: WebviewLifecycle,
     on_visibility: Option<VisibilityCallback>,
+    owner_session: bool,
     close_hook: Option<CloseHook>,
     new_window_router: Option<NewWindowRouter>,
     protocol_consent: Option<Arc<consent::ProtocolConsent>>,
@@ -509,6 +513,7 @@ impl Shell {
             destroy_on_close: false,
             webview_lifecycle: WebviewLifecycle::KeepAlive,
             on_visibility: None,
+            owner_session: false,
             close_hook: None,
             new_window_router: None,
             protocol_consent: None,
@@ -683,6 +688,13 @@ impl ShellBuilder {
         f: impl Fn(&AppHandle<Wry>, lifecycle::Visibility) + Send + Sync + 'static,
     ) -> Self {
         self.on_visibility = Some(Arc::new(f));
+        self
+    }
+    /// A tester drives this process: the main webview stays whole for it. Whatever else the builder
+    /// says, the webview is not destroyed on hide or suspended when idle, and `on_visibility` is not
+    /// called.
+    pub fn owner_session(mut self, on: bool) -> Self {
+        self.owner_session = on;
         self
     }
     /// Host-declared "never show": the shell shows, unminimises and focuses no window under any
@@ -1038,7 +1050,13 @@ impl ShellBuilder {
         self.engine_policy = policy;
         self
     }
-    pub fn build(self) -> Shell {
+    pub fn build(mut self) -> Shell {
+        if self.owner_session {
+            self.webview_lifecycle = WebviewLifecycle::KeepAlive;
+            self.idle_after = None;
+            self.idle_options = None;
+            self.on_visibility = None;
+        }
         assert!(
             !self.app_id.is_empty()
                 && self.app_id.len() <= 40
@@ -2377,6 +2395,26 @@ mod platform_init_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_owner_session_keeps_the_main_webview_whole() {
+        let build = |owner| {
+            super::Shell::builder("app")
+                .owner_session(owner)
+                .webview_lifecycle(super::WebviewLifecycle::DestroyOnHide)
+                .webview_idle(std::time::Duration::from_secs(60))
+                .on_visibility(|_, _| {})
+                .build()
+                .cfg
+        };
+        let owner = build(true);
+        assert!(owner.webview_lifecycle == super::WebviewLifecycle::KeepAlive);
+        assert!(owner.idle_after.is_none() && owner.idle_options.is_none());
+        assert!(owner.on_visibility.is_none());
+        let person = build(false);
+        assert!(person.webview_lifecycle == super::WebviewLifecycle::DestroyOnHide);
+        assert!(person.idle_after.is_some() && person.on_visibility.is_some());
+    }
+
     use super::*;
     use tauri::plugin::Plugin;
 

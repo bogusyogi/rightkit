@@ -118,7 +118,9 @@ impl SyncHost for Computer {
     fn store(&self, _: Family, _: &str) -> Arc<dyn LocalStore<FamilyItem>> {
         unreachable!("no family syncs in these tests")
     }
-    fn family_synced(&self, _: Family) {}
+    fn memory_synced(&self) {
+        MEMORY_SYNCED.fetch_add(1, Ordering::SeqCst);
+    }
     fn journal_carrier(
         &self,
         _: Arc<dyn Backend>,
@@ -694,4 +696,15 @@ fn a_record_sealed_with_a_newer_key_marks_this_computer_out_of_date() {
     assert!(!keys.seen.load(Ordering::SeqCst));
     assert!(keys.key_for_version(3).unwrap().is_none());
     assert!(keys.seen.load(Ordering::SeqCst));
+}
+
+static MEMORY_SYNCED: AtomicU32 = AtomicU32::new(0);
+
+#[test]
+fn only_a_memory_pass_is_told_to_confirm() {
+    let (host, _) = computer("confirm-memory");
+    host.family_synced(Family::Profile);
+    assert_eq!(MEMORY_SYNCED.load(Ordering::SeqCst), 0);
+    host.family_synced(Family::Memory);
+    assert_eq!(MEMORY_SYNCED.load(Ordering::SeqCst), 1);
 }

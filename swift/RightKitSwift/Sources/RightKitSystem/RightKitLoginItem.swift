@@ -64,10 +64,14 @@ public struct RightKitLoginItem: Sendable {
     /// re-point the one registration at a path that goes away. When set, `setEnabled` refuses unless
     /// the running bundle is exactly here.
     public let requiredInstallPath: String?
+    /// False compares the running bundle with `requiredInstallPath` as written, so a link at that path
+    /// does not admit the copy it points to.
+    public let followsInstallPathLinks: Bool
 
-    public init(kind: Kind = .mainApp, requiredInstallPath: String? = nil) {
+    public init(kind: Kind = .mainApp, requiredInstallPath: String? = nil, followsInstallPathLinks: Bool = true) {
         self.kind = kind
         self.requiredInstallPath = requiredInstallPath
+        self.followsInstallPathLinks = followsInstallPathLinks
     }
 
     private var service: SMAppService {
@@ -81,15 +85,18 @@ public struct RightKitLoginItem: Sendable {
     public var status: RightKitLoginItemStatus { RightKitLoginItemStatus(service.status) }
     public var isEnabled: Bool { status == .enabled }
 
-    /// Whether `bundleURL` (symlinks resolved) is exactly `expectedPath`. Pure.
-    public static func isInstalled(bundleURL: URL, at expectedPath: String) -> Bool {
-        bundleURL.resolvingSymlinksInPath().path == URL(fileURLWithPath: expectedPath).resolvingSymlinksInPath().path
+    /// Whether `bundleURL` (symlinks resolved) is exactly `expectedPath`, itself resolved only with
+    /// `followingLinks`. Pure.
+    public static func isInstalled(bundleURL: URL, at expectedPath: String, followingLinks: Bool = true) -> Bool {
+        let expected = followingLinks ? URL(fileURLWithPath: expectedPath).resolvingSymlinksInPath().path : expectedPath
+        return bundleURL.resolvingSymlinksInPath().path == expected
     }
 
     /// True when this process may own the login item: no required path, or running from it.
     public var isAtRequiredInstallPath: Bool {
         guard let requiredInstallPath else { return true }
-        return Self.isInstalled(bundleURL: Bundle.main.bundleURL, at: requiredInstallPath)
+        return Self.isInstalled(
+            bundleURL: Bundle.main.bundleURL, at: requiredInstallPath, followingLinks: followsInstallPathLinks)
     }
 
     /// Registers or unregisters, then reads the status back. Throws `notAtExpectedInstallPath` before
@@ -151,6 +158,29 @@ public struct RightKitLoginItem: Sendable {
         }
         if enabled { try register() } else { try unregister() }
     }
+
+    /// Why `set` did not go through.
+    public struct Refusal {
+        /// What a switch should show now.
+        public let isEnabled: Bool
+        /// The system's error; nil when the app is not running from the required path.
+        public let systemError: (any Error)?
+
+        init(_ error: any Error, isEnabled: Bool) {
+            self.isEnabled = isEnabled
+            systemError = error is RightKitLoginItemError ? nil : error
+        }
+    }
+
+    /// `set`, answering nil when it went through.
+    public static func refusal(setting enabled: Bool, onlyFrom path: String) -> Refusal? {
+        do {
+            try set(enabled, onlyFrom: path)
+            return nil
+        } catch {
+            return Refusal(error, isEnabled: isEnabled)
+        }
+    }
 }
 
 /// What happened while retiring an agent an earlier build registered.
@@ -186,12 +216,16 @@ extension RightKitLoginItem {
 /// Follows a login item that waits for the person's approval until it is settled.
 @MainActor
 public final class RightKitLoginItemWatch {
-    private let item: RightKitLoginItem
+    private let read: @Sendable () -> RightKitLoginItemStatus
     private let lasting: TimeInterval
     private let loop: RightKitPollLoop
 
-    public init(_ item: RightKitLoginItem, every interval: TimeInterval = 3, lasting: TimeInterval = 600) {
-        self.item = item
+    public convenience init(_ item: RightKitLoginItem, every interval: TimeInterval = 3, lasting: TimeInterval = 600) {
+        self.init(every: interval, lasting: lasting, read: { item.status })
+    }
+
+    init(every interval: TimeInterval, lasting: TimeInterval, read: @escaping @Sendable () -> RightKitLoginItemStatus) {
+        self.read = read
         self.lasting = lasting
         loop = RightKitPollLoop(every: interval, tolerance: 0)
     }
@@ -202,8 +236,8 @@ public final class RightKitLoginItemWatch {
         loop.stop()
         loop.start { [weak self] in
             self?.loop.run { [weak self] in
-                guard let item = self?.item else { return }
-                let status = await Task.detached(priority: .utility) { item.status }.value
+                guard let read = self?.read else { return }
+                let status = await Task.detached(priority: .utility) { read() }.value
                 seen(status)
                 if status != .requiresApproval || Date() > until { self?.loop.stop() }
             }

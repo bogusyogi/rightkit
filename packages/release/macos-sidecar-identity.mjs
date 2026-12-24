@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { macBundleAppPath } from "./cargo-target.mjs";
 
 export class SidecarIdentityError extends Error {}
 const fail = (message) => { throw new SidecarIdentityError(message); };
@@ -133,5 +134,32 @@ export function checkSidecarIdentity({
     return { current, previous, result, receiptPath };
   } finally {
     for (const root of scratch) rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The guard as a release config's `preSeal` command: `--app` names the bundle to check (default: the release build of
+ * `target`) and `--previous-sealed` the sealed release to compare with. Prints one line under `label`; a refused change
+ * sets exit code 1.
+ */
+export function runSidecarIdentityGuard({ label, manifestPath, target, ...identity }, {
+  argv = process.argv, check = checkSidecarIdentity, log = console.log, error = console.error,
+} = {}) {
+  const valueAfter = (flag) => {
+    const index = argv.indexOf(flag);
+    return index >= 0 ? argv[index + 1] : null;
+  };
+  try {
+    const outcome = check({
+      ...identity,
+      appPath: valueAfter("--app")
+        ?? macBundleAppPath(path.join(identity.appRoot, manifestPath), { profile: "release", target, product: identity.appName }),
+      previousSealed: valueAfter("--previous-sealed"),
+    });
+    log(`${label}: ${outcome.previous ? "unchanged" : "baseline"} unsigned=${outcome.current}`);
+  } catch (problem) {
+    if (!(problem instanceof SidecarIdentityError)) throw problem;
+    error(`${label}: ${problem.message}`);
+    process.exitCode = 1;
   }
 }

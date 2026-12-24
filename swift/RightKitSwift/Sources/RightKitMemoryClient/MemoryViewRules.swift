@@ -36,6 +36,28 @@ extension MemoryModel {
     }
 }
 
+/// Whether the memory service can be used, as it words it.
+public enum MemoryAvailabilityState: Equatable, Sendable {
+    case ok
+    case temporary
+    case fault
+    /// A word this client does not know.
+    case other(String)
+
+    public init(wire: String) {
+        switch wire {
+        case "ok": self = .ok
+        case "temporary": self = .temporary
+        case "fault": self = .fault
+        default: self = .other(wire)
+        }
+    }
+}
+
+extension MemoryAvailability {
+    public var kind: MemoryAvailabilityState { MemoryAvailabilityState(wire: state) }
+}
+
 extension MemorySyncLease {
     /// This computer holds the duty; in any other state another one does.
     public var holdsDuty: Bool { state == "holding" }

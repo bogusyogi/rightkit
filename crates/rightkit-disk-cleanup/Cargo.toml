@@ -31,9 +31,11 @@ sysinfo = { version = "0.40" }
 rightkit-file-watch = { version = "0.4.5", default-features = false, path = "../rightkit-file-watch" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
+rightkit-sys = { version = "0.1.0", path = "../rightkit-sys" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rightkit-fsindex = { version = "0.6.6", default-features = false, path = "../rightkit-fsindex" }
+rightkit-sysmem = { version = "0.1.0", path = "../rightkit-sysmem" }
 
 [target.'cfg(windows)'.dependencies]
 # Win32_Storage_IndexServer, Win32_System_Search and Win32_System_Services are not called from this crate. They are the part of

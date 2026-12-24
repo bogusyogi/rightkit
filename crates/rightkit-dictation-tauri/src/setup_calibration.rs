@@ -126,6 +126,16 @@ impl CalibrationHost {
         ))
     }
 
+    /// [`CalibrationHost::start`] after the level meter has let go of the microphone.
+    pub fn start_after_meter(
+        &self,
+        meter: &MicMeter,
+        emit: &EmitProgress<'_>,
+    ) -> Result<SetupStarted, String> {
+        meter.stop();
+        self.start(emit)
+    }
+
     /// Cancel the recording of `session_id`. An idle recorder is not an error.
     pub fn cancel(&self, session_id: &str) -> Result<(), String> {
         if cancel_accepted(&self.recorder.cancel(session_id, "capture_cancelled")) {
@@ -264,6 +274,39 @@ mod tests {
         },
         sink: |_, _| {},
     };
+
+    #[test]
+    fn the_meter_stops_before_a_capture_asks_for_the_device() {
+        static STEPS: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
+        fn note(step: &'static str) {
+            STEPS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(step);
+        }
+        static OWN_RECORDER: Recorder = Recorder::new(|_, _| {});
+        let host = CalibrationHost {
+            recorder: &OWN_RECORDER,
+            select_device: || {
+                note("device");
+                Err("no device".to_string())
+            },
+            ..HOST
+        };
+        let meter = MicMeter::new(|event, _| {
+            if event == "onboarding_mic_meter_stopping" {
+                note("meter stopped");
+            }
+        });
+        meter.begin();
+        assert!(host.start_after_meter(&meter, &|_, _| Ok(())).is_err());
+        assert_eq!(
+            *STEPS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            ["meter stopped", "device"]
+        );
+    }
 
     #[test]
     fn stopping_an_idle_recorder_is_refused_without_a_progress_event() {

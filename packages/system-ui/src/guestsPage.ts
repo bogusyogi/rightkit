@@ -89,6 +89,10 @@ export function describeGuest(g: GuestRecord, t: GuestsLabels, locale: string | 
   return parts.join(" · ");
 }
 
+/** Where a guest stands: let in, waiting for the owner's approval, or past its lease. */
+export const guestStanding = (g: Pick<GuestRecord, "status">): "active" | "waiting" | "lapsed" =>
+  g.status === "approved" ? "active" : g.status === "pending" ? "waiting" : "lapsed";
+
 export interface GuestsPageOptions {
   client: GuestsClient;
   owner: GuestsOwner;

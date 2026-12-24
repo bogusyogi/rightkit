@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
+use crate::methods::{
+    FACTS, OWNER_ADD, OWNER_LIST, OWNER_REMOVE, SENDERS, SENDER_REMOVE, SENDER_SET, SIGNALS,
+};
 use crate::poll::{category_of, category_word, state_word};
 use crate::signal::{SettledBy, Signal};
 use crate::state::{AssistState, AssistStore};
@@ -34,6 +37,37 @@ fn plain_id(id: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+/// The owner's reads and edits by method name: signals, facts, the sender lists and the owner's
+/// addresses. `None` for any other method. A change is told to `log`.
+pub fn call<S: AssistStore>(
+    store: &S,
+    method: &str,
+    params: &Value,
+    log: impl FnOnce(&str, Value),
+) -> Option<ApiResult<Value>> {
+    Some(match method {
+        SIGNALS => signals(store, params),
+        FACTS => facts(store, params),
+        SENDERS => senders(store),
+        SENDER_SET => sender_set(store, params).inspect(|reply| {
+            log(
+                "assist.sender_set",
+                json!({ "category": reply["category"] }),
+            )
+        }),
+        SENDER_REMOVE => sender_remove(store, params).inspect(|reply| {
+            log(
+                "assist.sender_removed",
+                json!({ "removed": reply["removed"] }),
+            )
+        }),
+        OWNER_LIST => owner_list(store),
+        OWNER_ADD => owner_add(store, params).inspect(|_| log("assist.owner_added", json!({}))),
+        OWNER_REMOVE => owner_remove(store, params),
+        _ => return None,
+    })
 }
 
 pub fn id_param(params: &Value, key: &str) -> ApiResult<String> {
@@ -259,6 +293,19 @@ mod tests {
         assert!(owner_add(&store, &json!({ "address": "me@home.example" })).is_ok());
         assert!(matches!(owner_list(&store), Ok(reply)
             if reply["addresses"] == json!(["me@home.example"])));
+    }
+
+    #[test]
+    fn a_call_answers_the_owners_methods_and_tells_a_change() {
+        let store = MemoryAssistStore::default();
+        let mut told = Vec::new();
+        let params = json!({ "address": "me@home.example" });
+        let added = call(&store, OWNER_ADD, &params, |event, _| {
+            told.push(event.to_string())
+        });
+        assert!(matches!(added, Some(Ok(_))));
+        assert_eq!(told, ["assist.owner_added"]);
+        assert!(call(&store, "assist.status", &params, |_, _| unreachable!()).is_none());
     }
 
     #[test]

@@ -200,6 +200,69 @@ impl Prompt {
     }
 }
 
+/// The mark a prompt's card leads with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// Something went wrong.
+    Problem,
+    /// Finished, with nothing left to do about it.
+    Finished,
+    /// The package itself.
+    Package,
+}
+
+impl Prompt {
+    /// The buttons it offers, in order. Closing the card is always offered besides.
+    pub fn choices(&self) -> Vec<Choice> {
+        match self {
+            Self::Ask(_) | Self::Untrusted(_) => vec![Choice::Install],
+            Self::Replace(_) => vec![Choice::Replace],
+            Self::QuitAndUpdate(_) | Self::StillOpen(_) => vec![Choice::QuitAndUpdate],
+            Self::Unverifiable(_) | Self::Several(_) | Self::Failed { .. } => {
+                vec![Choice::ShowFile]
+            }
+            Self::Installer(_) => vec![Choice::OpenInstaller],
+            Self::Installing { cancel: true, .. } => vec![Choice::Cancel],
+            Self::Installed { .. } => vec![Choice::Open, Choice::Undo, Choice::Recycle],
+            Self::Recycled { undoable: true, .. } => vec![Choice::Open, Choice::Undo],
+            Self::Installing { .. }
+            | Self::Closing(_)
+            | Self::Undoing(_)
+            | Self::Undone { .. }
+            | Self::Cancelled(_)
+            | Self::Recycling(_)
+            | Self::Recycled { .. } => Vec::new(),
+        }
+    }
+
+    /// Whether `choice` on this card acts on a package that could not be verified: the host words
+    /// that button as such.
+    pub fn acts_unverified(&self, choice: Choice) -> bool {
+        matches!(
+            (self, choice),
+            (Self::Untrusted(_), Choice::Install) | (Self::Unverifiable(_), Choice::ShowFile)
+        )
+    }
+
+    /// Whether the card has a button row: work that cannot be stopped has none.
+    pub fn has_buttons(&self) -> bool {
+        self.stage() != Stage::Working || !self.choices().is_empty()
+    }
+
+    pub fn mark(&self) -> Mark {
+        match self.stage() {
+            Stage::Problem => Mark::Problem,
+            Stage::Done if self.choices().is_empty() => Mark::Finished,
+            _ => Mark::Package,
+        }
+    }
+
+    /// The package asked about, for its icon.
+    pub fn package_path(&self) -> Option<&Path> {
+        self.item().map(|item| item.path.as_path())
+    }
+}
+
 /// Timings and thread names.
 #[derive(Clone, Copy, Debug)]
 pub struct FlowConfig {
@@ -1178,6 +1241,131 @@ mod tests {
     }
 
     #[test]
+    fn each_card_offers_only_what_was_checked() {
+        use Choice::*;
+        let item = Item {
+            path: PathBuf::from("app.msi"),
+            kind: PackageKind::Msi,
+            trust: Trust::Unsigned,
+            name: "App".into(),
+            version: "2".into(),
+            installed: None,
+            id: "app".into(),
+            location: None,
+            running: false,
+            uncertain: false,
+            same_signer: false,
+            relaunch: Vec::new(),
+            staged: None,
+        };
+        let name = || String::from("App");
+        let cases: Vec<(Prompt, &[Choice])> = vec![
+            (Prompt::Ask(item.clone()), &[Install]),
+            (Prompt::Untrusted(item.clone()), &[Install]),
+            (Prompt::Replace(item.clone()), &[Replace]),
+            (Prompt::QuitAndUpdate(item.clone()), &[QuitAndUpdate]),
+            (Prompt::StillOpen(name()), &[QuitAndUpdate]),
+            (Prompt::Unverifiable(item.clone()), &[ShowFile]),
+            (Prompt::Several(2), &[ShowFile]),
+            (
+                Prompt::Failed {
+                    name: name(),
+                    why: Failure::Remove,
+                },
+                &[ShowFile],
+            ),
+            (Prompt::Installer(item), &[OpenInstaller]),
+            (
+                Prompt::Installed {
+                    name: name(),
+                    version: "2".into(),
+                    previous: None,
+                    reopened: false,
+                },
+                &[Open, Undo, Recycle],
+            ),
+            (
+                Prompt::Installing {
+                    name: name(),
+                    cancel: true,
+                },
+                &[Cancel],
+            ),
+            (
+                Prompt::Installing {
+                    name: name(),
+                    cancel: false,
+                },
+                &[],
+            ),
+            (Prompt::Closing(name()), &[]),
+            (Prompt::Undoing(name()), &[]),
+            (
+                Prompt::Undone {
+                    name: name(),
+                    updated: false,
+                },
+                &[],
+            ),
+            (Prompt::Cancelled(name()), &[]),
+            (Prompt::Recycling(name()), &[]),
+        ];
+        for (prompt, offered) in cases {
+            assert_eq!(prompt.choices(), offered, "{prompt:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_button_on_an_unverified_package_is_worded_as_such() {
+        let item = Item {
+            path: PathBuf::from("app.msi"),
+            kind: PackageKind::Msi,
+            trust: Trust::Unsigned,
+            name: "App".into(),
+            version: "2".into(),
+            installed: None,
+            id: "app".into(),
+            location: None,
+            running: false,
+            uncertain: false,
+            same_signer: false,
+            relaunch: Vec::new(),
+            staged: None,
+        };
+        let untrusted = Prompt::Untrusted(item.clone());
+        let unverifiable = Prompt::Unverifiable(item.clone());
+        assert!(untrusted.acts_unverified(Choice::Install));
+        assert!(unverifiable.acts_unverified(Choice::ShowFile));
+        assert!(!Prompt::Ask(item).acts_unverified(Choice::Install));
+        assert!(!Prompt::Several(2).acts_unverified(Choice::ShowFile));
+        assert!(!untrusted.acts_unverified(Choice::Dismiss));
+    }
+
+    #[test]
+    fn open_and_undo_are_offered_only_while_an_install_can_be_undone() {
+        let recycled = |undoable| Prompt::Recycled {
+            name: "App".into(),
+            undoable,
+        };
+        assert_eq!(recycled(true).choices(), [Choice::Open, Choice::Undo]);
+        assert_eq!(recycled(false).choices(), []);
+        assert_eq!(recycled(false).mark(), Mark::Finished);
+        assert_eq!(recycled(true).mark(), Mark::Package);
+    }
+
+    #[test]
+    fn only_work_that_can_be_stopped_has_buttons() {
+        let installing = |cancel| Prompt::Installing {
+            name: "App".into(),
+            cancel,
+        };
+        assert!(installing(true).has_buttons());
+        assert!(!installing(false).has_buttons());
+        assert!(Prompt::Cancelled("App".into()).has_buttons());
+        assert_eq!(Prompt::StillOpen("App".into()).mark(), Mark::Problem);
+    }
+
+    #[test]
     fn nothing_unchecked_or_unsigned_installs_unasked() {
         let msi = facts(PackageKind::Msi);
         assert_eq!(route(msi), Route::AutoInstall);
@@ -1204,6 +1392,67 @@ mod tests {
                 ..facts(PackageKind::Exe)
             }),
             Route::Untrusted
+        );
+    }
+
+    #[test]
+    fn each_refusal_alone_stops_an_unasked_install() {
+        let msi = facts(PackageKind::Msi);
+        let refusals = [
+            (
+                Facts {
+                    signed: false,
+                    ..msi
+                },
+                Route::Untrusted,
+            ),
+            (
+                Facts {
+                    staged: false,
+                    ..msi
+                },
+                Route::Unverifiable,
+            ),
+            (Facts { auto: false, ..msi }, Route::Ask),
+            (facts(PackageKind::Exe), Route::Installer),
+            (
+                Facts {
+                    installed: true,
+                    ..msi
+                },
+                Route::AskReplace,
+            ),
+            (
+                Facts {
+                    installed: true,
+                    running: true,
+                    ..msi
+                },
+                Route::QuitAndUpdate,
+            ),
+        ];
+        for (refused, expected) in refusals {
+            assert_eq!(route(refused), expected, "{expected:?}");
+        }
+        let replacing = Facts {
+            installed: true,
+            replaces: true,
+            ..msi
+        };
+        assert_eq!(route(replacing), Route::AutoReplace);
+        assert_eq!(
+            route(Facts {
+                signed: false,
+                ..replacing
+            }),
+            Route::Untrusted
+        );
+        assert_eq!(
+            route(Facts {
+                staged: false,
+                ..replacing
+            }),
+            Route::Unverifiable
         );
     }
 

@@ -193,10 +193,10 @@ pub enum Why {
     Lost,
     /// What was given to `join` is not an endpoint id.
     NotAnEndpointId,
-    /// The engine did not return a pairing id.
-    NoPairingId,
     /// The code is not the right digits.
     BadCode,
+    /// The engine returned no pairing id for the join.
+    NoPairingId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,6 +213,8 @@ pub enum Stopped {
     Engine { method: String, failure: Failure },
     /// Refused before or after an engine call to `method`.
     Refused { method: String, why: Why },
+    /// The answer to `method` does not say what happened: the engine may have acted.
+    Unknown { method: String, why: Why },
     /// Standard input could not be read.
     Unread { input: Input, error: String },
     /// The system could not make a random request id.
@@ -371,7 +373,11 @@ impl Pairing<'_> {
         };
         let joined = self.ask(pair_join, json!({ "host": host }))?;
         let Some(pairing_id) = joined.get("pairingId").and_then(Value::as_str) else {
-            return Err(refused(pair_join, Why::NoPairingId));
+            // The session may have been opened, so this is not a refusal.
+            return Err(Stopped::Unknown {
+                method: pair_join.to_string(),
+                why: Why::NoPairingId,
+            });
         };
         let host_name = joined.get("hostName").and_then(Value::as_str);
         say(Said::Connected {
@@ -415,5 +421,35 @@ impl Pairing<'_> {
             answer = (self.call)(method, params, None);
         }
         answer.map_err(engine(method))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_join_answered_without_a_pairing_id_is_unknown_and_asks_for_no_code() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let call = |method: &str, _: Value, _: Option<Duration>| {
+            asked.borrow_mut().push(method.to_string());
+            Ok::<Value, Failure>(json!({}))
+        };
+        let pairing = Pairing {
+            methods: DEVICE_METHODS,
+            token_prefix: "join:",
+            unseen_after: Duration::ZERO,
+            join_wait: Duration::ZERO,
+            call: &call,
+        };
+        let stopped = pairing.join(&"a".repeat(64), |_| panic!("nothing to show"));
+        assert!(matches!(
+            stopped,
+            Err(Stopped::Unknown {
+                why: Why::NoPairingId,
+                ..
+            })
+        ));
+        assert_eq!(asked.into_inner(), [DEVICE_METHODS.pair_join]);
     }
 }

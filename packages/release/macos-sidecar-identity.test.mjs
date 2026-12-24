@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { SidecarIdentityError, checkSidecarIdentity, findPreviousSealed } from "./macos-sidecar-identity.mjs";
+import { SidecarIdentityError, checkSidecarIdentity, findPreviousSealed, runSidecarIdentityGuard } from "./macos-sidecar-identity.mjs";
 
 const sidecarPath = path.join("Contents", "MacOS", "engine");
 
@@ -58,6 +58,36 @@ test("wrong identifiers and hosts fail closed", (t) => {
   assert.throws(() => checkSidecarIdentity({ ...input, appId: "app.other" }), /candidate app identifier must be app\.other/);
   assert.throws(() => checkSidecarIdentity({ ...input, sidecarId: "app.other" }), /identifier must be app\.other/);
   assert.throws(() => checkSidecarIdentity({ ...input, platform: "linux" }), /must run on macOS/);
+});
+
+test("the preSeal command checks the named app, prints one line, and a refused change sets exit code 1", (t) => {
+  const before = process.exitCode;
+  t.after(() => { process.exitCode = before; });
+  const run = (options) => {
+    const identity = fixture(t, options);
+    const lines = { log: [], error: [] };
+    process.exitCode = 0;
+    runSidecarIdentityGuard(
+      { label: "guard", manifestPath: "Cargo.toml", target: "aarch64-apple-darwin", ...identity },
+      { argv: ["node", "guard.mjs", "--app", "Demo.app"], log: (line) => lines.log.push(line), error: (line) => lines.error.push(line) },
+    );
+    const exitCode = process.exitCode;
+    process.exitCode = before;
+    return { ...lines, exitCode };
+  };
+  const first = run({});
+  assert.equal(first.exitCode, 0);
+  assert.match(first.log.join(), /^guard: baseline unsigned=[0-9a-f]{64}$/);
+  assert.match(run({ prior: "engine-v1" }).log.join(), /^guard: unchanged unsigned=/);
+  const changed = run({ candidate: "engine-v2", prior: "engine-v1" });
+  assert.equal(changed.exitCode, 1);
+  assert.deepEqual(changed.log, []);
+  assert.match(changed.error.join(), /^guard: unexpected unsigned .*digest change before seal/);
+});
+
+test("the preSeal command does not swallow an error that is not a refusal", () => {
+  const broken = () => { throw new TypeError("broken"); };
+  assert.throws(() => runSidecarIdentityGuard({ label: "guard", appRoot: ".", appName: "Demo" }, { argv: ["--app", "Demo.app"], check: broken }), /broken/);
 });
 
 test("previous sealed release is the newest other release with a manifest", (t) => {

@@ -138,7 +138,7 @@ public final class RightKitBorderDrag {
 
     private func startFollowing() {
         guard link == nil, let screen = host?.borderScreen else { return }
-        let tick = RightKitDisplayTick { [weak self] link in self?.step(link) }
+        let tick = RightKitDisplayTick { [weak self] link in self?.step(at: link.timestamp, duration: link.duration) }
         let next = screen.displayLink(target: tick, selector: #selector(RightKitDisplayTick.tick(_:)))
         next.add(to: .main, forMode: .common)
         link = next
@@ -153,11 +153,12 @@ public final class RightKitBorderDrag {
         lastTick = nil
     }
 
-    private func step(_ link: CADisplayLink) {
+    /// One frame of the travel, at the display link's time.
+    func step(at timestamp: CFTimeInterval, duration: CFTimeInterval) {
         guard let target, let screen = host?.borderScreen else { return }
         let track = Self.track(screen)
-        let elapsed = CGFloat(min(max(link.timestamp - (lastTick ?? link.timestamp - link.duration), 0), 1.0 / 30))
-        lastTick = link.timestamp
+        let elapsed = CGFloat(min(max(timestamp - (lastTick ?? timestamp - duration), 0), 1.0 / 30))
+        lastTick = timestamp
         guard let shown else {
             self.shown = target
             velocity = 0

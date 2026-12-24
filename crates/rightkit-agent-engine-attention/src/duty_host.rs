@@ -45,6 +45,26 @@ pub struct CapabilitySwitches {
     pub typed_fill: bool,
 }
 
+impl CapabilitySwitches {
+    /// The switches as a host's settings hold them: typed fill is on when saved logins or saved
+    /// payments are.
+    #[must_use]
+    pub fn from_switches(
+        screen_observe: bool,
+        screen_act: bool,
+        browser: bool,
+        logins: bool,
+        payments: bool,
+    ) -> Self {
+        Self {
+            screen_observe,
+            screen_act,
+            browser,
+            typed_fill: logins || payments,
+        }
+    }
+}
+
 /// The host's product name and refusal words.
 #[derive(Debug, Clone, Copy)]
 pub struct DutyWords {
@@ -486,5 +506,18 @@ impl DutyService {
 
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::*;
+
+    #[test]
+    fn typed_fill_follows_either_saved_thing() {
+        let off = CapabilitySwitches::from_switches(true, false, true, false, false);
+        assert!(off.screen_observe && !off.screen_act && off.browser && !off.typed_fill);
+        assert!(CapabilitySwitches::from_switches(false, false, false, true, false).typed_fill);
+        assert!(CapabilitySwitches::from_switches(false, false, false, false, true).typed_fill);
     }
 }

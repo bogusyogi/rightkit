@@ -1,4 +1,5 @@
 #if os(macOS)
+import Combine
 import RightKitSystem
 import XCTest
 @testable import RightKitAIUsage
@@ -149,6 +150,34 @@ final class UsageRulesTests: XCTestCase {
         await store.refresh(providerID: "b")?.value
         XCTAssertEqual(store.snapshots.first { $0.id == "b" }?.hasReading, false)
     }
+
+    func testPublishedChangesFireForAStatusAndNotForTheSameStatusReadAgain() async throws {
+        let suite = "usage-changes-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = StubSource(id: "b")
+        let store = UsageStore(
+            providers: [source],
+            host: UsageStoreHost(
+                claudeID: "claude", firstID: "b", livelySystemIDs: [],
+                languageDidChange: Notification.Name("usage-changes-tests"), failure: { "\($0)" },
+                liveAccountName: { $0 }, isCommandInstalled: { _ in false }, runInTerminal: { _, _ in },
+                isDetailWanted: { false }, setDetailWanted: { _, _ in }, onTick: { _ in },
+                log: UsageLog(write: { _, _ in }, record: { _, _ in })),
+            archive: UsageArchive(defaults: defaults, key: "k", backoffKey: "b", primaryID: "p",
+                                  isKnownGlyph: { _ in true }, isCodex: { _ in false }))
+        var fired = 0
+        let watch = store.publishedChanges.sink { fired += 1 }
+        defer { watch.cancel() }
+        XCTAssertEqual(fired, 1)
+        await store.refresh(providerID: "b")?.value
+        let read = fired
+        await store.refresh(providerID: "b")?.value
+        XCTAssertEqual(fired, read)
+        source.error = .needsAuth
+        await store.refresh(providerID: "b")?.value
+        XCTAssertGreaterThan(fired, read)
+    }
 }
 
 final class UsageRememberedReadingTests: XCTestCase {
@@ -163,6 +192,25 @@ final class UsageRememberedReadingTests: XCTestCase {
         XCTAssertEqual(shown.map(\.displayName), ["a", "Work"])
         XCTAssertEqual(shown.map(\.status), [.stale(since: read), .stale(since: read)])
         XCTAssertEqual(shown.map(\.readAt), [read, read])
+    }
+
+    @MainActor
+    func testLaunchReadingsFillInUnreadSourcesInTheSavedOrder() throws {
+        let suite = "usage-launch-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let archive = UsageArchive(defaults: defaults, key: "k", backoffKey: "b", primaryID: "p",
+                                   isKnownGlyph: { _ in true }, isCodex: { _ in false })
+        archive.save(["a": (UsageSnapshot(id: "a", displayName: "a", glyphName: "a", fidelity: .official,
+                                          status: .ok, windows: []), Date())])
+        var asked: [String] = []
+        let shown = UsageStore.launchReadings(
+            archive: archive, sources: [StubSource(id: "a"), StubSource(id: "b"), StubSource(id: "gone")],
+            order: ["b"], nicknames: ["a": "Work"],
+            disconnected: { asked = $0; return ["gone"] })
+        XCTAssertEqual(asked, ["a", "b", "gone"])
+        XCTAssertEqual(shown.map(\.id), ["b", "a"])
+        XCTAssertEqual(shown.map(\.displayName), ["b", "Work"])
     }
 }
 

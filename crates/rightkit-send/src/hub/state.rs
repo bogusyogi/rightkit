@@ -87,12 +87,18 @@ impl Device {
     pub fn route(&self) -> Route {
         if self.is_offline() {
             Route::Offline
-        } else if self.path.as_deref() == Some("relay") {
-            Route::Relay
-        } else if self.path.as_deref() == Some("direct") {
-            Route::Direct
         } else {
-            Route::Nearby
+            self.named_route().unwrap_or(Route::Nearby)
+        }
+    }
+
+    /// The route the service named for it; `None` when it named none.
+    pub fn named_route(&self) -> Option<Route> {
+        match self.path.as_deref() {
+            Some("nearby") => Some(Route::Nearby),
+            Some("direct") => Some(Route::Direct),
+            Some("relay") => Some(Route::Relay),
+            _ => None,
         }
     }
 
@@ -137,6 +143,42 @@ pub struct Incoming {
     pub preview: Option<String>,
     pub first_file: Option<String>,
     pub verified: bool,
+}
+
+/// What a card says under an incoming request's title, one part at a time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IncomingNote {
+    /// The first file's name.
+    File(String),
+    /// The sender could not be confirmed.
+    Unconfirmed,
+    /// Its files go to the folder for unconfirmed senders.
+    SavesUnverified,
+    /// Its files go to the folder of this name; `None` is the service's own, the downloads.
+    SavesTo(Option<String>),
+}
+
+impl Incoming {
+    /// The parts to say, in order, with `save_dir` the folder the service saves to.
+    pub fn notes(&self, save_dir: Option<&str>) -> Vec<IncomingNote> {
+        let mut notes = Vec::new();
+        if !self.is_message
+            && let Some(file) = self.first_file.as_ref().filter(|file| !file.is_empty())
+        {
+            notes.push(IncomingNote::File(file.clone()));
+        }
+        if !self.verified {
+            notes.push(IncomingNote::Unconfirmed);
+            if !self.is_message {
+                notes.push(IncomingNote::SavesUnverified);
+            }
+        } else if !self.is_message {
+            notes.push(IncomingNote::SavesTo(
+                save_dir.map(super::files::folder_name),
+            ));
+        }
+        notes
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -466,6 +508,55 @@ mod tests {
             path: path.map(Into::into),
             protocol: protocol.map(Into::into),
         }
+    }
+
+    fn incoming(verified: bool, is_message: bool) -> Incoming {
+        Incoming {
+            id: "i".into(),
+            from: "Phone".into(),
+            file_count: 1,
+            total_bytes: 2,
+            is_message,
+            preview: None,
+            first_file: Some("a.txt".into()),
+            verified,
+        }
+    }
+
+    #[test]
+    fn an_unconfirmed_senders_files_are_said_to_go_apart() {
+        use IncomingNote::{File, SavesTo, SavesUnverified, Unconfirmed};
+        let notes = |verified, message| incoming(verified, message).notes(Some("/home/u/In"));
+        assert_eq!(
+            notes(false, false),
+            [File("a.txt".into()), Unconfirmed, SavesUnverified]
+        );
+        assert_eq!(notes(false, true), [Unconfirmed]);
+        assert_eq!(
+            notes(true, false),
+            [File("a.txt".into()), SavesTo(Some("In".into()))]
+        );
+        assert_eq!(notes(true, true), []);
+    }
+
+    #[test]
+    fn only_a_named_route_is_given_as_named() {
+        let route = |path| device("macOS", path, None).named_route();
+        assert_eq!(route(Some("relay")), Some(Route::Relay));
+        assert_eq!(route(Some("direct")), Some(Route::Direct));
+        assert_eq!(route(Some("nearby")), Some(Route::Nearby));
+        assert_eq!(route(None), None);
+        assert_eq!(route(Some("other")), None);
+    }
+
+    #[test]
+    fn a_reachable_device_with_no_named_route_is_nearby() {
+        let route = |path, protocol| device("macOS", path, protocol).route();
+        assert_eq!(route(Some("relay"), Some("mesh")), Route::Relay);
+        assert_eq!(route(Some("direct"), Some("mesh")), Route::Direct);
+        assert_eq!(route(Some("other"), Some("mesh")), Route::Nearby);
+        assert_eq!(route(None, None), Route::Nearby);
+        assert_eq!(route(Some(""), Some("mesh")), Route::Offline);
     }
 
     #[test]

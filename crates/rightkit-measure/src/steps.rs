@@ -29,6 +29,16 @@ impl<const N: usize> StepTimers<N> {
         }
     }
 
+    /// Switches on when the file `marker` is there, so a study can be asked for on one
+    /// computer; says whether it did.
+    pub fn switch_on_if_marked(&self, marker: Option<&std::path::Path>) -> bool {
+        let marked = marker.is_some_and(std::path::Path::is_file);
+        if marked {
+            self.switch_on();
+        }
+        marked
+    }
+
     pub fn switch_on(&self) {
         *self.since.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
         self.on.store(true, Ordering::Relaxed);
@@ -77,5 +87,21 @@ impl<const N: usize> StepTimers<N> {
             fields.push((format!("{name}_calls"), calls.to_string()));
         }
         Some(fields)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_are_timed_only_where_the_marker_file_is() {
+        let steps: StepTimers<1> = StepTimers::new(["a"], Duration::from_secs(1));
+        assert!(!steps.switch_on_if_marked(None));
+        assert!(!steps.switch_on_if_marked(Some(std::path::Path::new("no-such-marker"))));
+        assert!(steps.begin().is_none());
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert!(steps.switch_on_if_marked(Some(&here)));
+        assert!(steps.begin().is_some());
     }
 }
