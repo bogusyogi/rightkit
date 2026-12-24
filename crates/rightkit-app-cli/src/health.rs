@@ -94,6 +94,41 @@ pub fn standing(record: &Value) -> Standing {
     }
 }
 
+/// What a record that is not healthy gives as its cause.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cause {
+    /// The record's `details`, when it has any.
+    Details(Vec<String>),
+    /// Otherwise its `reasons`, which may be none.
+    Reasons(Vec<String>),
+}
+
+/// How a health record whose `details` stand in for its `reasons` reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CauseStanding {
+    Healthy,
+    Unhealthy(Cause),
+    /// The record has no state.
+    Unreported,
+}
+
+/// The standing of `record` with one cause to say; its words come escaped for a terminal. Unlike
+/// [`standing`], `mode` is not read and `details` replace `reasons`.
+pub fn cause_standing(record: &Value) -> CauseStanding {
+    match record["state"].as_str() {
+        Some("healthy") => CauseStanding::Healthy,
+        Some(_) => {
+            let details = strings(&record["details"]);
+            CauseStanding::Unhealthy(if details.is_empty() {
+                Cause::Reasons(strings(&record["reasons"]))
+            } else {
+                Cause::Details(details)
+            })
+        }
+        None => CauseStanding::Unreported,
+    }
+}
+
 /// How one health record of the status answer is read from the state folder.
 pub enum HealthRead<'a> {
     /// [`fresh_state`] of `file`, cut to [`health_summary`] with `more`.
@@ -204,5 +239,28 @@ mod tests {
             Standing::Unhealthy(vec!["a".into(), "b".into()])
         );
         assert_eq!(standing(&Value::Null), Standing::Unreported);
+    }
+
+    #[test]
+    fn details_replace_reasons_as_the_cause() {
+        let both =
+            serde_json::json!({"state": "degraded", "reasons": ["a"], "details": ["b", "c"]});
+        assert_eq!(
+            cause_standing(&both),
+            CauseStanding::Unhealthy(Cause::Details(vec!["b".into(), "c".into()]))
+        );
+        let reasons = serde_json::json!({"state": "unhealthy", "reasons": ["a"], "details": []});
+        assert_eq!(
+            cause_standing(&reasons),
+            CauseStanding::Unhealthy(Cause::Reasons(vec!["a".into()]))
+        );
+        let neither = serde_json::json!({"state": "unhealthy"});
+        assert_eq!(
+            cause_standing(&neither),
+            CauseStanding::Unhealthy(Cause::Reasons(Vec::new()))
+        );
+        let off = serde_json::json!({"state": "healthy", "mode": "disabled"});
+        assert_eq!(cause_standing(&off), CauseStanding::Healthy);
+        assert_eq!(cause_standing(&Value::Null), CauseStanding::Unreported);
     }
 }

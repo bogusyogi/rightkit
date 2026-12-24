@@ -165,4 +165,27 @@ mod tests {
         let startup = if cfg!(windows) { "C:\\" } else { "/" };
         assert!(!has_no_drive(startup));
     }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mounted_disk_image_has_no_drive() {
+        let root = std::env::temp_dir().join(format!("rk-volumes-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("mount")).unwrap();
+        let image = root.join("image.dmg").to_string_lossy().into_owned();
+        let mount = root.join("mount").to_string_lossy().into_owned();
+        let hdiutil = |args: &[&str]| {
+            let options =
+                rightkit_child_process::RunOptions::new(std::time::Duration::from_secs(60));
+            let done = rightkit_child_process::run("/usr/bin/hdiutil", args, &options).unwrap();
+            assert!(!done.timed_out && done.status.success(), "hdiutil {args:?}");
+        };
+        hdiutil(&[
+            "create", "-size", "1m", "-fs", "HFS+", "-volname", "rk", &image,
+        ]);
+        hdiutil(&["attach", "-nobrowse", "-mountpoint", &mount, &image]);
+        let found = has_no_drive(&mount);
+        hdiutil(&["detach", "-force", &mount]);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(found);
+    }
 }
