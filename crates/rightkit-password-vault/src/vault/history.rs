@@ -10,6 +10,7 @@
 use zeroize::Zeroize;
 
 use super::*;
+use crate::{hotp, recovery_codes};
 
 /// Most earlier versions an item keeps.
 pub const MAX_VERSIONS: usize = 10;
@@ -112,7 +113,8 @@ fn carry_forward(
     secrets: &mut BTreeMap<String, String>,
     body: &Body,
 ) {
-    carry_spent(fields, secrets, body);
+    carry_counter(fields, secrets, body);
+    carry_used(fields, secrets, body);
     for (name, value) in &body.secrets {
         if name.starts_with(crate::attachment::FIELD_PREFIX) {
             secrets.entry(name.clone()).or_insert_with(|| value.clone());
@@ -120,60 +122,69 @@ fn carry_forward(
     }
 }
 
-/// The HOTP counter and the used marks belong to the seed and the codes they were counted for. When
-/// `next` has another seed or other codes than `old`, they do not go along; what an earlier version
-/// says about the same seed or codes comes back.
-pub(super) fn drop_marks_of_replaced_secrets(next: &mut Body, old: &Body) {
-    let marks = [
-        (crate::hotp::SEED_FIELD, crate::hotp::COUNTER_FIELD),
-        (
-            crate::recovery_codes::SECRET_FIELD,
-            crate::recovery_codes::USED_FIELD,
-        ),
-    ];
-    let mut replaced = false;
-    for (secret, mark) in marks {
-        let new = next.secrets.get(secret).map(|text| text.trim());
-        let kept = new == old.secrets.get(secret).map(|text| text.trim());
-        if !kept && next.fields.get(mark) == old.fields.get(mark) {
-            replaced |= next.fields.remove(mark).is_some();
-        }
+/// The HOTP counter and the used marks belong to the key and the codes they were counted for. When
+/// `next` has another seed text or code list than `old`, they are worked out anew from every version
+/// there is, unless the caller set them itself.
+pub(super) fn renew_marks_of_changed_secrets(next: &mut Body, old: &Body) {
+    let set_by_caller = |next: &Body, mark: &str| next.fields.get(mark) != old.fields.get(mark);
+    let changed = |next: &Body, secret: &str| next.secrets.get(secret) != old.secrets.get(secret);
+    if changed(next, hotp::SEED_FIELD) && !set_by_caller(next, hotp::COUNTER_FIELD) {
+        next.fields.remove(hotp::COUNTER_FIELD);
+        carry_counter(&mut next.fields, &next.secrets, old);
     }
-    if replaced {
-        carry_spent(&mut next.fields, &next.secrets, old);
+    if changed(next, recovery_codes::SECRET_FIELD)
+        && !set_by_caller(next, recovery_codes::USED_FIELD)
+    {
+        next.fields.remove(recovery_codes::USED_FIELD);
+        carry_used(&mut next.fields, &next.secrets, old);
     }
 }
 
-fn carry_spent(
+/// `secret` and `mark` of the item and of each earlier version that has both.
+fn marked<'a>(
+    body: &'a Body,
+    secret: &'a str,
+    mark: &'a str,
+) -> impl Iterator<Item = (&'a str, &'a str)> {
+    body.history
+        .iter()
+        .map(|v| (&v.secrets, &v.fields))
+        .chain([(&body.secrets, &body.fields)])
+        .filter_map(move |(secrets, fields)| {
+            Some((secrets.get(secret)?.as_str(), fields.get(mark)?.as_str()))
+        })
+}
+
+fn carry_counter(
     fields: &mut BTreeMap<String, String>,
     secrets: &BTreeMap<String, String>,
     body: &Body,
 ) {
-    let states = || {
-        body.history
-            .iter()
-            .map(|v| (&v.secrets, &v.fields))
-            .chain([(&body.secrets, &body.fields)])
+    let Some(seed) = secrets.get(hotp::SEED_FIELD) else {
+        return;
     };
-    if let Some(seed) = secrets.get(crate::hotp::SEED_FIELD) {
-        let highest = states()
-            .filter(|(s, _)| s.get(crate::hotp::SEED_FIELD) == Some(seed))
-            .filter_map(|(_, f)| f.get(crate::hotp::COUNTER_FIELD)?.parse::<u64>().ok())
-            .max();
-        if let Some(counter) = highest {
-            fields.insert(crate::hotp::COUNTER_FIELD.into(), counter.to_string());
-        }
+    let states = marked(body, hotp::SEED_FIELD, hotp::COUNTER_FIELD);
+    if let Some(counter) = hotp::highest_counter(seed, states) {
+        fields.insert(hotp::COUNTER_FIELD.into(), counter.to_string());
     }
-    if let Some(codes) = secrets.get(crate::recovery_codes::SECRET_FIELD) {
-        let spent: BTreeSet<usize> = states()
-            .filter(|(s, _)| s.get(crate::recovery_codes::SECRET_FIELD) == Some(codes))
-            .filter_map(|(_, f)| f.get(crate::recovery_codes::USED_FIELD))
-            .flat_map(|used| used.split(',').filter_map(|n| n.trim().parse().ok()))
-            .collect();
-        if !spent.is_empty() {
-            let used: Vec<String> = spent.iter().map(usize::to_string).collect();
-            fields.insert(crate::recovery_codes::USED_FIELD.into(), used.join(","));
-        }
+}
+
+fn carry_used(
+    fields: &mut BTreeMap<String, String>,
+    secrets: &BTreeMap<String, String>,
+    body: &Body,
+) {
+    let Some(codes) = secrets.get(recovery_codes::SECRET_FIELD) else {
+        return;
+    };
+    let states = marked(
+        body,
+        recovery_codes::SECRET_FIELD,
+        recovery_codes::USED_FIELD,
+    );
+    let used = recovery_codes::used_among(codes, states);
+    if !used.is_empty() {
+        fields.insert(recovery_codes::USED_FIELD.into(), used);
     }
 }
 
@@ -599,7 +610,7 @@ mod tests {
         let mut first = login(&collection, "one");
         for (name, value) in [
             ("hotp_seed", "JBSWY3DPEHPK3PXP"),
-            ("recovery_codes", "a1 b2"),
+            ("recovery_codes", "a1\nb2"),
         ] {
             let value = SecretString::new(value.into());
             first.secrets.insert(name.into(), value);
@@ -613,17 +624,20 @@ mod tests {
             patch.set_secrets.insert("recovery_codes".into(), text);
             patch
         };
-        let mut patch = codes("c3 d4");
+        let mut patch = codes("c3\nd4");
         let seed = SecretString::new("GEZDGNBVGY3TQOJQ".into());
         patch.set_secrets.insert("hotp_seed".into(), seed);
         let changed = vault.edit(&item.id, item.revision, patch, 20)?;
         assert_eq!(changed.fields.get("hotp_counter"), None);
         assert_eq!(changed.fields.get("recovery_used"), None);
-        let back = vault.edit(&item.id, changed.revision, codes("a1 b2"), 30)?;
-        assert_eq!(
-            back.fields.get("recovery_used").map(String::as_str),
-            Some("0")
-        );
+        // The old codes again, in another order and with a new one: the spent one stays spent.
+        let mut patch = codes("c3\nb2\na1");
+        let seed = SecretString::new("jbsw y3dp ehpk 3pxp".into());
+        patch.set_secrets.insert("hotp_seed".into(), seed);
+        let back = vault.edit(&item.id, changed.revision, patch, 30)?;
+        let field = |name: &str| back.fields.get(name).map(String::as_str);
+        assert_eq!(field("recovery_used"), Some("2"));
+        assert_eq!(field("hotp_counter"), Some("57"));
         Ok(())
     }
 

@@ -139,6 +139,33 @@ fn encode_used(used: &BTreeSet<usize>) -> String {
         .join(",")
 }
 
+/// The used list for the stored text `codes`: every code that one of `states`, a stored text with its
+/// used list, has as spent. Codes are told apart by their text, so another order or a new code
+/// among them changes nothing.
+pub(crate) fn used_among<'a>(
+    codes: &str,
+    states: impl Iterator<Item = (&'a str, &'a str)>,
+) -> String {
+    let split = |text: &'a str| {
+        let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+        lines.map(strip_numbering)
+    };
+    let mut spent: BTreeSet<&str> = BTreeSet::new();
+    for (text, used) in states {
+        let used: BTreeSet<usize> = used
+            .split(',')
+            .filter_map(|n| n.trim().parse().ok())
+            .collect();
+        let marked = split(text).enumerate().filter(|(n, _)| used.contains(n));
+        spent.extend(marked.map(|(_, code)| code));
+    }
+    let lines = codes.lines().map(str::trim).filter(|line| !line.is_empty());
+    let marked = lines
+        .enumerate()
+        .filter(|(_, line)| spent.contains(strip_numbering(line)));
+    encode_used(&marked.map(|(n, _)| n).collect())
+}
+
 /// How many codes the item holds and how many of them are unused.
 pub fn status(vault: &Vault, id: &str) -> Result<Status> {
     let fields = vault.get(id)?.fields;
