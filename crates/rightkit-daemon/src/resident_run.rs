@@ -76,12 +76,9 @@ impl ResidentSignals {
     }
 
     /// What a doctor reports as `ready` and `reason`: ready once the host is and no request has
-    /// stalled for `stalled_s` seconds.
-    pub fn health(&self, stalled_s: Option<u64>) -> (bool, Option<String>) {
-        (
-            self.ready() && stalled_s.is_none(),
-            stalled_s.map(|secs| format!("engine stalled for {secs} s")),
-        )
+    /// stalled. `stalled` is the host's sentence for the stall.
+    pub fn health(&self, stalled: Option<String>) -> (bool, Option<String>) {
+        (self.ready() && stalled.is_none(), stalled)
     }
 
     /// A caller's `shutdown` request: logged, passed to `note` and obeyed.
@@ -442,8 +439,8 @@ mod health_tests {
         signals.ready.store(true, Ordering::SeqCst);
         assert_eq!(signals.health(None), (true, None));
         assert_eq!(
-            signals.health(Some(31)),
-            (false, Some("engine stalled for 31 s".to_string()))
+            signals.health(Some("stalled".to_string())),
+            (false, Some("stalled".to_string()))
         );
     }
 }

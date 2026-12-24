@@ -12,7 +12,8 @@ use crate::process_window::{self, Window};
 const TICK: Duration = Duration::from_secs(60);
 const METRICS_LOG_EVERY: u32 = 5;
 const KEEP: usize = 61;
-const MB: f64 = 1024.0 * 1024.0;
+/// The bytes in one MB of a budget.
+pub const MB: f64 = 1024.0 * 1024.0;
 
 pub struct Budgets {
     pub cpu_percent: f64,
@@ -54,10 +55,8 @@ pub trait WatchHost {
     fn settle(&self, health: &mut Self::Health, reasons: Vec<String>, now: i64) -> bool;
     /// The state (`healthy` or `unhealthy`), its reasons and since when.
     fn view<'a>(&self, health: &'a Self::Health) -> (&'a str, &'a [String], i64);
-    /// The reason and the detail to show for one breach; [`describe`] unless the host words its own.
-    fn describe(&self, breach: &Breach, budgets: &Budgets) -> (String, String) {
-        describe(breach, budgets)
-    }
+    /// The reason and the detail to show for one breach.
+    fn describe(&self, breach: &Breach, budgets: &Budgets) -> (String, String);
     /// The state changed: tell whoever listens.
     fn changed(&self, health: &Self::Health, details: &[String]);
     fn write_file(&self, body: &[u8]) -> std::io::Result<()>;
@@ -66,42 +65,8 @@ pub trait WatchHost {
     fn log(&self, level: Level, event: &str, fields: Value);
 }
 
-/// The plain sentences of one breach: the budget that was broken, and the reading.
-pub fn describe(breach: &Breach, budgets: &Budgets) -> (String, String) {
-    let minutes = budgets.minutes;
-    match *breach {
-        Breach::Cpu { mean } => (
-            format!(
-                "CPU above {}% for {minutes} min",
-                shown(budgets.cpu_percent)
-            ),
-            format!("CPU {mean:.0}%"),
-        ),
-        Breach::Memory { latest } => (
-            format!(
-                "memory above {} MB for {minutes} min",
-                shown(budgets.footprint_mb)
-            ),
-            format!("memory {}", latest.map_or("?".into(), size)),
-        ),
-        Breach::Threads { latest } => (
-            format!(
-                "more than {} threads for {minutes} min",
-                shown(budgets.threads)
-            ),
-            format!("{latest} threads"),
-        ),
-        Breach::Writes { per_hour } => (
-            format!(
-                "disk writes above {} MB per hour for {minutes} min",
-                shown(budgets.write_mb_per_hour)
-            ),
-            format!("writes {:.0} MB/h", per_hour / MB),
-        ),
-    }
-}
-
-fn shown(value: f64) -> String {
+/// A budget's number as a person reads it: whole when it is within 0.05 of a whole, else one decimal.
+pub fn shown(value: f64) -> String {
     if (value - value.round()).abs() < 0.05 {
         format!("{value:.0}")
     } else {
@@ -109,7 +74,8 @@ fn shown(value: f64) -> String {
     }
 }
 
-fn size(bytes: u64) -> String {
+/// A byte count in whole MB, or in GB with one decimal from 1024 MB.
+pub fn size(bytes: u64) -> String {
     let mb = bytes as f64 / MB;
     if mb >= 1024.0 {
         format!("{:.1} GB", mb / 1024.0)
@@ -273,56 +239,20 @@ impl Budgets {
 }
 
 #[cfg(test)]
-mod describe_tests {
+mod reading_tests {
     use super::*;
 
     #[test]
-    fn each_breach_names_its_budget_and_its_reading() {
-        let budgets = Budgets {
-            cpu_percent: 12.5,
-            minutes: 10,
-            footprint_mb: 300.0,
-            threads: 200.0,
-            write_mb_per_hour: 500.0,
-        };
-        assert_eq!(
-            describe(&Breach::Cpu { mean: 40.4 }, &budgets),
-            ("CPU above 12.5% for 10 min".into(), "CPU 40%".into())
-        );
-        assert_eq!(
-            describe(
-                &Breach::Memory {
-                    latest: Some(2 * 1024 * 1024 * 1024)
-                },
-                &budgets
-            ),
-            (
-                "memory above 300 MB for 10 min".into(),
-                "memory 2.0 GB".into()
-            )
-        );
-        assert_eq!(
-            describe(&Breach::Memory { latest: None }, &budgets).1,
-            "memory ?"
-        );
-        assert_eq!(
-            describe(&Breach::Threads { latest: 250 }, &budgets),
-            (
-                "more than 200 threads for 10 min".into(),
-                "250 threads".into()
-            )
-        );
-        assert_eq!(
-            describe(
-                &Breach::Writes {
-                    per_hour: 600.0 * MB
-                },
-                &budgets
-            ),
-            (
-                "disk writes above 500 MB per hour for 10 min".into(),
-                "writes 600 MB/h".into()
-            )
-        );
+    fn a_budget_keeps_one_decimal_only_when_it_has_one() {
+        assert_eq!(shown(12.5), "12.5");
+        assert_eq!(shown(200.0), "200");
+        assert_eq!(shown(299.96), "300");
+    }
+
+    #[test]
+    fn a_byte_count_turns_to_gb_at_1024_mb() {
+        assert_eq!(size(300 * 1024 * 1024), "300 MB");
+        assert_eq!(size(1024 * 1024 * 1024), "1.0 GB");
+        assert_eq!(size(2 * 1024 * 1024 * 1024), "2.0 GB");
     }
 }

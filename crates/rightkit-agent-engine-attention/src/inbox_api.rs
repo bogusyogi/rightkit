@@ -354,17 +354,21 @@ pub fn job_refusal(refusal: ActRefusal) -> rightkit_job_queue::JobError {
 }
 
 /// [`ApiError`] as the job error a host answers with. A store failure is told to `sink` and answered as
-/// `inbox_unavailable`, in the store's own words: they name a damaged file and where it is, which the
-/// owner has to repair.
+/// `inbox_unavailable`: the host's `unavailable` words, then the store's own, which name a damaged file
+/// and where it is, so the owner can repair it.
 #[cfg(feature = "host")]
-pub fn job_error(error: ApiError, sink: &dyn HostSink) -> rightkit_job_queue::JobError {
+pub fn job_error(
+    error: ApiError,
+    unavailable: &str,
+    sink: &dyn HostSink,
+) -> rightkit_job_queue::JobError {
     match error {
         ApiError::Refused(refusal) => job_refusal(refusal),
         ApiError::Storage(message) => {
             sink.warn("inbox.store_failed", json!({ "message": message }));
             rightkit_job_queue::JobError::new(
                 "inbox_unavailable",
-                format!("the inbox could not be read or written: {message}"),
+                format!("{unavailable}: {message}"),
             )
         }
     }

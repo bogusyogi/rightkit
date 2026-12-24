@@ -233,18 +233,27 @@ impl From<ApiError> for ReplayRefusal {
     }
 }
 
-impl From<ReplayError> for ReplayRefusal {
-    fn from(error: ReplayError) -> Self {
+/// The host's sentences for a replay that could not run.
+#[derive(Debug, Clone, Copy)]
+pub struct ReplayWords<'a> {
+    /// No signal has the id asked for.
+    pub not_found: &'a str,
+    /// The message could not be read again; the mail source's code follows in brackets.
+    pub unread: &'a str,
+}
+
+impl ReplayWords<'_> {
+    fn refusal(&self, error: ReplayError) -> ReplayRefusal {
         match error {
-            ReplayError::NotFound => Self::Refused {
+            ReplayError::NotFound => ReplayRefusal::Refused {
                 code: "not_found".to_string(),
-                message: "no signal has that id".to_string(),
+                message: self.not_found.to_string(),
             },
-            ReplayError::Fetch(code) => Self::Refused {
-                message: format!("the message could not be read again ({code})"),
+            ReplayError::Fetch(code) => ReplayRefusal::Refused {
+                message: format!("{} ({code})", self.unread),
                 code,
             },
-            ReplayError::Storage(message) => Self::Storage(message),
+            ReplayError::Storage(message) => ReplayRefusal::Storage(message),
         }
     }
 }
@@ -256,6 +265,7 @@ pub struct ReplayRun<'a> {
     pub dir: &'a Path,
     /// Read once the lock is held.
     pub now: fn() -> i64,
+    pub words: ReplayWords<'a>,
 }
 
 /// Reads one signal's message again: the `signal` param, then `ready` (whether the host allows the
@@ -272,7 +282,8 @@ pub fn replay_signal<H: PollHost, S: AssistStore>(
     let signal_id = owner_api::id_param(params, "signal")?;
     ready()?;
     let _guard = run.lock.lock().unwrap_or_else(|e| e.into_inner());
-    let replayed = noticing::replay(host, store, run.dir, &signal_id, (run.now)())?;
+    let replayed = noticing::replay(host, store, run.dir, &signal_id, (run.now)())
+        .map_err(|error| run.words.refusal(error))?;
     if let Some(error) = replayed.save_error {
         save_failed(error);
     }
@@ -306,5 +317,36 @@ pub fn replay_reply(
                 "newItems": new_items,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod replay_words_tests {
+    use super::*;
+
+    #[test]
+    fn a_replay_that_cannot_run_answers_in_the_hosts_words() {
+        let words = ReplayWords {
+            not_found: "no such thing",
+            unread: "unread",
+        };
+        assert_eq!(
+            words.refusal(ReplayError::NotFound),
+            ReplayRefusal::Refused {
+                code: "not_found".into(),
+                message: "no such thing".into()
+            }
+        );
+        assert_eq!(
+            words.refusal(ReplayError::Fetch("offline".into())),
+            ReplayRefusal::Refused {
+                code: "offline".into(),
+                message: "unread (offline)".into()
+            }
+        );
+        assert_eq!(
+            words.refusal(ReplayError::Storage("disk".into())),
+            ReplayRefusal::Storage("disk".into())
+        );
     }
 }
