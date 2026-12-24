@@ -20,9 +20,39 @@ export interface MarkdownTableModel {
   readonly alignments: readonly ("left" | "right" | "center" | null)[];
 }
 
+/** Splits a line that starts with a bar. A backslash keeps the character after it in the cell. */
+function parseRow(line: string): string[] {
+  const text = line.trim().slice(1);
+  const cells = [""];
+  for (let at = 0; at < text.length; at++) {
+    if (text[at] === "|") cells.push("");
+    else {
+      const escaped = text[at] === "\\" && at + 1 < text.length;
+      cells[cells.length - 1] += escaped ? text.slice(at, at + 2) : text[at];
+      if (escaped) at += 1;
+    }
+  }
+  // What follows the closing bar is no cell.
+  if (cells.length > 1 && cells[cells.length - 1].trim() === "") cells.pop();
+  return cells.map((cell) => cell.trim());
+}
+
+/**
+ * The text of one cell as Markdown: a bar is escaped, and a backslash at the
+ * end does not escape the bar that closes the cell.
+ */
+export function escapeTableCell(text: string): string {
+  return text
+    .replace(/[\r\n]+/g, " ")
+    .replace(/\\.|\\$|\|/g, (found) =>
+      found === "|" ? "\\|" : found === "\\" ? "\\ " : found,
+    );
+}
+
 /**
  * Parse a Markdown table from `source` between `[from, to)`.
- * Returns `null` when the source is not a well-formed table.
+ * Returns `null` when the source is not a well-formed table, or holds a
+ * line without a leading bar, which the model could not write back.
  */
 export function parseMarkdownTable(
   source: string,
@@ -30,12 +60,8 @@ export function parseMarkdownTable(
   to: number,
 ): MarkdownTableModel | null {
   const slice = source.slice(from, to);
-  const lines = slice.split("\n").filter((l) => /^\s*\|/.test(l));
-  if (lines.length < 2) return null;
-  const parseRow = (line: string): string[] => {
-    const trimmed = line.replace(/^\s*\|/, "").replace(/\|\s*$/, "");
-    return trimmed.split("|").map((c) => c.trim());
-  };
+  const lines = slice.split("\n").filter((l) => l.trim() !== "");
+  if (lines.length < 2 || !lines.every((l) => /^\s*\|/.test(l))) return null;
   const headerCells = parseRow(lines[0] as string);
   const separator = parseRow(lines[1] as string);
   const alignments = separator.map((cell) => {
@@ -63,7 +89,7 @@ export function parseMarkdownTable(
  * Serialize the table back to Markdown.
  */
 export function stringifyMarkdownTable(model: MarkdownTableModel): string {
-  const headerRow = model.header.cells.map((c) => c.text).join(" | ");
+  const headerRow = model.header.cells.map((c) => escapeTableCell(c.text)).join(" | ");
   const sepRow = model.alignments
     .map((a) => {
       if (a === "left") return ":---";
@@ -72,7 +98,7 @@ export function stringifyMarkdownTable(model: MarkdownTableModel): string {
       return "---";
     })
     .join(" | ");
-  const body = model.rows.map((r) => `| ${r.cells.map((c) => c.text).join(" | ")} |`).join("\n");
+  const body = model.rows.map((r) => `| ${r.cells.map((c) => escapeTableCell(c.text)).join(" | ")} |`).join("\n");
   return `| ${headerRow} |\n| ${sepRow} |\n${body ? `${body}\n` : ""}`;
 }
 
