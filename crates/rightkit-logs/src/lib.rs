@@ -3,6 +3,7 @@
 pub mod android;
 mod atomic;
 mod changed;
+mod child_logs;
 mod classes;
 mod collect;
 mod consent;
@@ -38,6 +39,7 @@ mod value_writer;
 mod writer;
 
 pub use changed::ChangedLines;
+pub use child_logs::{stderr_sink, EventFile};
 pub use classes::{ClassRetention, ClassRule, ClassedLog};
 pub use collect::{
     collect_diagnostics, prepare_diagnostic_events, BundleMetadata, CollectionPolicy,

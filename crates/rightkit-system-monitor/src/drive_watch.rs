@@ -43,6 +43,32 @@ pub enum Report {
     Drives(Vec<Drive>),
 }
 
+impl Report {
+    /// The whole degrees Celsius of the drive a volume sits on: the drive reported as `name`,
+    /// or for the system volume the only drive there is. `None` when it is out of reach,
+    /// states no temperature or shares its name with another drive.
+    pub fn volume_celsius(&self, name: &str, system: bool) -> Option<i64> {
+        let Report::Drives(drives) = self else {
+            return None;
+        };
+        let drive = match drives.as_slice() {
+            [only] if system => Some(only),
+            _ => {
+                let mut named = drives.iter().filter(|d| d.name.eq_ignore_ascii_case(name));
+                // Two drives of one model: which of them holds the volume is not known.
+                named.next().filter(|_| named.next().is_none())
+            }
+        }?;
+        let celsius = drive
+            .last
+            .as_ref()
+            .filter(|_| drive.reachable)
+            .and_then(|reading| reading.temperature_c)
+            .filter(|c| c.is_finite())?;
+        Some(celsius.round() as i64)
+    }
+}
+
 /// What tells one drive from another. Model names are compared as [`smartctl::model_key`] gives them.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Key {

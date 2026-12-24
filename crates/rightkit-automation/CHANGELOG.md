@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.7.15
+- Windows `win::console_helper` (feature `console-helper`): the helper process that runs `console_tab::focus`, its launch, time limit, outcome log and argument parsing. Moved from a host. Not compiled.
 - Security: a launch spec that is a network or device path (two leading slashes in any mix) is refused from its text, before the disk is asked. On Windows `is_file()` contacted that server before the allowlist, and the allowlist compares only the file name.
 
 - Compatible number kept on purpose: the trait `Platform` gains the required method `activate_window`. Only this crate implements the trait.

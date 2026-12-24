@@ -107,6 +107,8 @@ pub mod tool_copies;
 pub mod tool_handover;
 mod transport;
 #[cfg(windows)]
+pub mod ui_records;
+#[cfg(windows)]
 pub mod ui_supervisor;
 pub mod wake;
 

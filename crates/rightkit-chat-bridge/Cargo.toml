@@ -20,6 +20,8 @@ harness-vectors = []
 # Test builds only: `RIGHTKIT_CHAT_SSH` names a program run instead of ssh, and
 # `RIGHTKIT_CODEX_BIN` (or `codex` on the search path) the Codex CLI (end-to-end journeys).
 test-overrides = []
+# `reply_source`: the chats as a phone alert worker's reply source.
+reply-watch = ["dep:rightkit-notifications"]
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
@@ -40,6 +42,7 @@ rightkit-db = { version = "0.5.3", features = ["bundled", "statement-cache"], pa
 rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "digest", "app-dirs"], path = "../rightkit-fs" }
 rightkit-hooks = { version = "0.4.0", path = "../rightkit-hooks" }
 rightkit-logs = { version = "0.4.0", default-features = false, path = "../rightkit-logs" }
+rightkit-notifications = { version = "0.1.4", default-features = false, path = "../rightkit-notifications", optional = true }
 rightkit-sidecar = { version = "0.3.0", path = "../rightkit-sidecar" }
 rightkit-time = { version = "0.1.0", path = "../rightkit-time" }
 

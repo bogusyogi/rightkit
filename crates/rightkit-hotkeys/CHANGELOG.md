@@ -2,6 +2,7 @@
 
 
 ## 0.1.10
+- `conflict_ask` (one question at a time about a held shortcut) and Windows `windows::hook_host` (refusing hook changes from inside a hook, handlers installed while needed, a shared mouse handler, the reinstall report, a group of global shortcuts with what another program holds). Moved from a host. Not compiled.
 - `single` (`SingleHotkey`, `SingleRegistrar`, Windows `GlobalSingle`): one global shortcut kept in step with what a host wants, from Prana. Not compiled here.
 
 - New modules `slots` (`ChordSlots`: a list of global shortcuts kept in step with what a host wants) and `portable` (the stored `ctrl+opt+key` spelling and the `id=shortcut` list of changed ones), from Prana. Not compiled here.

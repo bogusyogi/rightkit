@@ -204,3 +204,25 @@ impl DeviceTokenStore for FileTokenStore {
         Ok(FileTokenStore::remove(self, device_id, None))
     }
 }
+
+/// The checks on `push.register {token, environment, bundleId}`: an APNs token in hex, a known environment and
+/// this app's own bundle id. `Err` is the bad-input message.
+pub fn register_params(
+    params: &serde_json::Value,
+    bundle_id: &str,
+) -> Result<(String, Environment), String> {
+    let text = |key: &str| {
+        params
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| format!("`{key}` is missing"))
+    };
+    let token = valid_token(text("token")?)
+        .ok_or_else(|| "`token` is not an APNs device token in hex".to_string())?;
+    let environment = Environment::parse(text("environment")?)
+        .ok_or_else(|| "`environment` is `development` or `production`".to_string())?;
+    if text("bundleId")? != bundle_id {
+        return Err("`bundleId` is not this app's".to_string());
+    }
+    Ok((token, environment))
+}

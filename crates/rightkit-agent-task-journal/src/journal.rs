@@ -954,6 +954,32 @@ impl Journal {
         self.store.read(schema::shrink)
     }
 
+    /// The emergency stop: records the stop, ends the running acts (`stop_runs` answers their task
+    /// ids), cancels those tasks and withdraws what they asked approval for. The acts are ended and
+    /// the approvals withdrawn even when the stop cannot be recorded; that failure is then returned.
+    pub fn emergency_stop(
+        &self,
+        stop_runs: impl FnOnce() -> Vec<String>,
+        withdraw: impl FnOnce() -> usize,
+    ) -> JobResult<Value> {
+        let recorded = self.set_automation_stopped(true);
+        let ids = stop_runs();
+        let mut cancelled = 0usize;
+        for id in &ids {
+            if self.cancel(id).is_ok() {
+                cancelled += 1;
+            }
+        }
+        let withdrawn = withdraw();
+        let stop = recorded?;
+        Ok(json!({
+            "stopped": ids.len(),
+            "cancelled": cancelled,
+            "approvals_withdrawn": withdrawn,
+            "generation": stop.generation,
+        }))
+    }
+
     /// `task.admission`: opens or closes admission (the drain switch a cutover uses before it
     /// replaces the engine or the host). It is persisted, so a restart keeps it. Closing
     /// refuses new tasks and leaves accepted ones running; it never interrupts one.

@@ -1,7 +1,7 @@
 # Changelog
-
 ## 0.3.0
 - `claude_watch` (Windows), moved from a host, not compiled: which Claude folder change remembers, mirrors or handles an account switch. Adds `rightkit-file-watch`.
+- Additive, from a host, written, not compiled: feature `reply-watch`, `reply_source::StoreReplies`.
 - Additive: `chat::saved_device_id`; written, not compiled.
 - `chat::asking`: the chat a command line runs in (`session_chat`, `with_from_chat`, `verified_label`), from the app; written, not compiled.
 

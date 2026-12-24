@@ -114,6 +114,7 @@ pub use usage::{
     observe_idle, observe_idle_with_threads, process_usage, process_usage_with_threads,
     thread_deltas, tree_usage, BudgetLabels, IdleObservation, IdleThreadObservation,
     ProcessThreads, ProcessUsage, ThreadDelta, ThreadDeltas, ThreadSample, TreeUsage, UsageRates,
+    UsageSampler,
 };
 pub use usage_pid::{
     process_usage_of, process_usage_of_identity, run_soak, PidUsage, SoakEnd, SoakSampler,

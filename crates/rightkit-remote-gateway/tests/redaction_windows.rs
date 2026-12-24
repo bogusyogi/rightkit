@@ -288,3 +288,81 @@ fn an_edit_does_not_confirm_a_guess() {
         "the hint shows no key"
     );
 }
+
+#[test]
+fn a_sign_in_code_is_masked_in_every_part_of_its_mail() {
+    for (subject, body, code) in [
+        ("123456 is your Slack confirmation code", "", "123456"),
+        (
+            "Sign in to Acme",
+            "Your code is 4821. It expires soon.",
+            "4821",
+        ),
+        (
+            "Verify your address",
+            "Enter this code:\n\n  482-913\n",
+            "482-913",
+        ),
+        ("Your passcode", "Use K7Q2ZP to continue", "K7Q2ZP"),
+        ("Password reset", "Password reset code: 482913", "482913"),
+        ("Hello", "Enter 482913 to sign in", "482913"),
+        ("Votre code de v\u{e9}rification", "482913", "482913"),
+        ("Ihr Sicherheitscode", "482 913", "482 913"),
+        ("Your code", "4 8 2 9 1 3", "4 8 2 9 1 3"),
+        ("Your code is ABC-123", "", "ABC-123"),
+        (
+            "Welcome",
+            "https://acme.test/in?oobCode=aBcd_Efgh&lang=en",
+            "aBcd_Efgh",
+        ),
+    ] {
+        let codes = redact::sign_in_codes(&format!("{subject}\n{body}"));
+        assert!(
+            codes.iter().any(|found| found == code),
+            "{subject}: {codes:?}"
+        );
+        for part in [subject, body] {
+            let (clean, _) = redact::mask_values(part, &codes);
+            assert!(!clean.contains(code), "{clean}");
+        }
+    }
+}
+
+#[test]
+fn numbers_in_other_mail_stay() {
+    for text in [
+        "Invoice 20418 of 2026 is attached. Discount code SAVE20 ends Friday.",
+        "Please confirm the meeting on 24 December 2026, room 4120.",
+        "The postcode is 560001. The zip code: 94107",
+        "Confirmation code sent with your booking of 24 December, a stay until 27 December 2026.",
+    ] {
+        let codes = redact::sign_in_codes(text);
+        assert_eq!(codes, Vec::<String>::new(), "{text}");
+    }
+    let (clean, count) = redact::mask_values("Order 1234567 and 12345", &["12345".to_string()]);
+    assert_eq!((clean.as_str(), count), ("Order 1234567 and [redacted]", 1));
+}
+
+#[test]
+fn a_file_with_a_secret_gets_no_hash() {
+    let folder = Folder::new();
+    let settings = approve(&folder.0);
+    let args = json!({"sha256": true});
+    let info = |path: &str| files::info(&settings, path, &args, true).expect("facts");
+    let plain = info(&folder.file("plain.txt", b"nothing here\n"));
+    assert_eq!(plain["sha256"].as_str().map(str::len), Some(64));
+    assert_eq!(plain["hashedBytes"], 13);
+    assert_eq!(plain["sha256Withheld"], Value::Null);
+    // Wherever the key stands, in a file longer than what is looked at in one go.
+    for before in [0, 7 * CONTEXT - 20, 8 * CONTEXT - 5, 20 * CONTEXT] {
+        let mut bytes = "a line of text\n".repeat(22 * CONTEXT / 15).into_bytes();
+        drop(bytes.splice(before..before, format!("\n{}\n", token()).into_bytes()));
+        let answer = info(&folder.file("keys.txt", &bytes));
+        assert_eq!(answer["sha256"], Value::Null, "{before}");
+        assert!(answer["sha256Withheld"].is_string(), "{before}");
+        assert_eq!(answer["size"], bytes.len());
+    }
+    let long = "a line of text\n".repeat(22 * CONTEXT / 15);
+    let answer = info(&folder.file("long.txt", long.as_bytes()));
+    assert_eq!(answer["sha256"].as_str().map(str::len), Some(64));
+}

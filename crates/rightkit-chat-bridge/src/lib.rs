@@ -16,3 +16,5 @@ pub mod chat;
 pub mod claude_chats;
 #[cfg(windows)]
 pub mod claude_watch;
+#[cfg(feature = "reply-watch")]
+pub mod reply_source;

@@ -4,6 +4,41 @@
 use crate::model::{Board, Item, Kind};
 use crate::search::{self, Query};
 
+/// The entries of a quick-paste ring: history newest first, never a concealed item or a
+/// screenshot, pinned ones first, at most `capacity`.
+pub fn ring_items<'a>(
+    items: &'a [Item],
+    boards: &[Board],
+    now: f64,
+    capacity: usize,
+) -> Vec<&'a Item> {
+    let query = search::parse_query("", 0);
+    let mut ring: Vec<&Item> = search::search(
+        items,
+        boards,
+        &search::View::History,
+        &query,
+        now,
+        usize::MAX,
+    )
+    .into_iter()
+    .map(|index| &items[index])
+    .filter(|item| !item.concealed && !item.screenshot)
+    .collect();
+    ring.sort_by_key(|item| !item.pinned);
+    ring.truncate(capacity);
+    ring
+}
+
+/// The first line of the preview, trimmed and cut to `length` characters; `None` when blank.
+pub fn first_line(item: &Item, length: usize) -> Option<String> {
+    let first = item.preview.lines().next().unwrap_or("").trim();
+    if first.is_empty() {
+        return None;
+    }
+    Some(first.chars().take(length).collect())
+}
+
 /// A colour as `#RRGGBB` (more digits are ignored).
 pub fn rgb_of(hex: &str) -> Option<u32> {
     let digits = hex.strip_prefix('#')?;

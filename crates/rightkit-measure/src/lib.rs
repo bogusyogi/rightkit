@@ -3,6 +3,7 @@ pub mod knobs;
 pub mod recorder;
 pub mod report;
 pub mod runs;
+pub mod steps;
 
 use std::collections::BTreeMap;
 use std::io;
