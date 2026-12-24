@@ -1,7 +1,7 @@
 //! macOS desktop facts and input for journeys that deliver text into *other* applications and read back
 //! what landed with the Accessibility API.
 //!
-//! The verbs are `osascript` (System Events), `open`, `pbcopy`/`pbpaste`, `pgrep`, `mdls` and
+//! The verbs are `osascript` (System Events), `open`, `pgrep`, `mdls` and
 //! `defaults`. They run in the journey process as the real user, never inside the QA app's workspace.
 //!
 //! HARD RULE, kept from the script this replaces: nothing here quits, closes, opens a new window in,
