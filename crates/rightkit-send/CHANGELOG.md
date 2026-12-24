@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.0
+- `hub::state::Device::route` reads the named route from `named_route`; same answers. Not compiled or run.
 - Additive, moved from a host, not compiled: `hub::state::{IncomingNote, Incoming::notes, Device::named_route}` and `hub::cards::{Ring::face, RingFace, RingWord, close_policy}`.
 - Additive, written, not compiled: `mesh::confirm_wait_for_size`.
 - Fixed, not compiled: a paste to a device that had left the list, or could not take it, went to the default device. It now asks which device, and a paste held while the service starts keeps the device that was named. (audit mailright-012-4)

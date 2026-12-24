@@ -87,12 +87,8 @@ impl Device {
     pub fn route(&self) -> Route {
         if self.is_offline() {
             Route::Offline
-        } else if self.path.as_deref() == Some("relay") {
-            Route::Relay
-        } else if self.path.as_deref() == Some("direct") {
-            Route::Direct
         } else {
-            Route::Nearby
+            self.named_route().unwrap_or(Route::Nearby)
         }
     }
 
@@ -550,6 +546,17 @@ mod tests {
         assert_eq!(route(Some("direct")), Some(Route::Direct));
         assert_eq!(route(Some("nearby")), Some(Route::Nearby));
         assert_eq!(route(None), None);
+        assert_eq!(route(Some("other")), None);
+    }
+
+    #[test]
+    fn a_reachable_device_with_no_named_route_is_nearby() {
+        let route = |path, protocol| device("macOS", path, protocol).route();
+        assert_eq!(route(Some("relay"), Some("mesh")), Route::Relay);
+        assert_eq!(route(Some("direct"), Some("mesh")), Route::Direct);
+        assert_eq!(route(Some("other"), Some("mesh")), Route::Nearby);
+        assert_eq!(route(None, None), Route::Nearby);
+        assert_eq!(route(Some(""), Some("mesh")), Route::Offline);
     }
 
     #[test]
