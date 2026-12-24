@@ -184,28 +184,30 @@ fn repository_lines(scope: &str, bodies: &[&str]) -> Option<&'static str> {
     if !folder.ancestors().any(|dir| dir.join(".git").exists()) {
         return None;
     }
-    let mut args: Vec<String> = vec!["-C".into(), folder.to_string_lossy().into_owned()];
-    args.extend(
-        [
-            "grep",
-            "-h",
-            "-o",
-            "-I",
-            "-F",
-            "--no-line-number",
-            "--no-column",
-            "--no-color",
-            "-f",
-            "-",
-        ]
-        .map(str::to_owned),
-    );
+    let args = [
+        "grep",
+        "-h",
+        "-o",
+        "-I",
+        "-F",
+        "--no-line-number",
+        "--no-column",
+        "--no-color",
+        "-f",
+        "-",
+    ];
     let patterns = lines.into_iter().collect::<Vec<_>>().join("\n");
-    let options = rightkit_child_process::RunOptions::new(std::time::Duration::from_secs(20))
+    let options = rightkit_child_process::CaptureOptions::new()
+        .timeout(std::time::Duration::from_secs(20))
         .stdout_cap(1024 * 1024)
         .stderr_cap(64 * 1024);
-    let found =
-        rightkit_child_process::run_with_stdin("git", args, patterns.as_bytes(), &options).ok();
+    let found = rightkit_child_process::run_git_read_with_stdin(
+        &folder,
+        args,
+        Some(patterns.as_bytes()),
+        &options,
+    )
+    .ok();
     match found {
         Some(done) if !done.timed_out && matches!(done.status.code(), Some(0 | 1)) => {
             let matched: BTreeSet<&[u8]> = done

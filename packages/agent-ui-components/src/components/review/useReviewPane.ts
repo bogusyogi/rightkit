@@ -39,6 +39,11 @@ export function formatRevisionRequest(comments: readonly RevisionComment[], lead
   return [lead, "", ...notes].join("\n");
 }
 
+/** One recorded change in the state of the file it was seen in. */
+function versionKey(entry: ChangeEntry): string {
+  return `${entry.mutationId}:${entry.fingerprint}`;
+}
+
 /** Review pane behaviour: inventory, paged diff loading, comments, keep and undo. */
 export function useReviewPane({
   config,
@@ -60,9 +65,10 @@ export function useReviewPane({
   const runId = state.runId ?? inventory?.runId ?? null;
   const selectedEntry = entries.find((entry) => entry.path === selectedPath) ?? null;
 
+  // A repeat edit keeps the mutation id, so what was kept or undone here is tied to the content too.
   const stageOf = useCallback(
     (entry: ChangeEntry): ChangeStage =>
-      localStage.get(entry.mutationId) ??
+      localStage.get(versionKey(entry)) ??
       (entry.proposal?.state === "discarded" ? "reverted" : undefined) ??
       (entry.proposal?.state === "kept" ? "staged" : undefined) ??
       state.stages.get(entry.mutationId) ??
@@ -126,9 +132,10 @@ export function useReviewPane({
     [config, runId, state.search, workspaceRoot],
   );
 
+  // Also after every new capture: the file on screen may have been edited again.
   useEffect(() => {
     if (selectedPath) void refreshDiff(selectedPath);
-  }, [refreshDiff, selectedPath]);
+  }, [refreshDiff, selectedPath, state.inventory]);
 
   async function refreshInventory() {
     if (!config || !runId || !workspaceRoot) return;
@@ -143,7 +150,7 @@ export function useReviewPane({
         inv.entries.find((entry) => entry.path === selectedPath)?.path ??
         inv.entries[0]?.path ??
         null;
-      if (nextPath) await refreshDiff(nextPath);
+      if (nextPath) dispatch({ type: "selectPath", path: nextPath });
     } catch (err) {
       dispatch({ type: "capture/fail", message: errorMessage(err) });
     }
@@ -226,7 +233,7 @@ export function useReviewPane({
       }
       dispatch({ type: "undoConflict/clear", mutationId: entry.mutationId });
       dispatch({ type: "stage/set", mutationId: entry.mutationId, stage: "reverted" });
-      setLocalStage((prev) => new Map(prev).set(entry.mutationId, "reverted"));
+      setLocalStage((prev) => new Map(prev).set(versionKey(entry), "reverted"));
       await refreshInventory();
     } catch (err) {
       dispatch({
@@ -270,7 +277,7 @@ export function useReviewPane({
       }
       setLocalStage((prev) => {
         const next = new Map(prev);
-        for (const entry of done) next.set(entry.mutationId, "staged");
+        for (const entry of done) next.set(versionKey(entry), "staged");
         return next;
       });
     } catch (err) {
@@ -293,7 +300,7 @@ export function useReviewPane({
       .map((entry) => nameOf(entry.path))
       .filter((name, index, names) => names.indexOf(name) !== index),
   );
-  const viewedKey = (entry: ChangeEntry) => `${entry.mutationId}:${entry.fingerprint}`;
+  const viewedKey = versionKey;
   const selectedViewed = selectedEntry ? state.viewed.has(viewedKey(selectedEntry)) : false;
   const commentCount = state.comments.length;
 

@@ -1,6 +1,8 @@
 import { pickFile, pickFolder } from "@rightkit/tauri/dialog";
 import type React from "react";
+import { useRef } from "react";
 import {
+  permissionModeWritePending,
   setPermissionMode,
   switchGitBranch,
   type Attachment,
@@ -49,8 +51,9 @@ interface UseAppShellActionsParams {
   setGitInfo: (value: { current: string; branches: string[] } | null) => void;
   config: DaemonConfig | null;
   selected: SessionRow | null;
-  permissionMode: PermissionMode;
-  setPermissionModeState: (value: PermissionMode) => void;
+  /** Null until the session's mode has been read. */
+  permissionMode: PermissionMode | null;
+  setPermissionModeState: (value: PermissionMode | null) => void;
   setStatus: (value: string) => void;
   messageOf: (error: unknown, fallback: string) => string;
   composerState: {
@@ -76,6 +79,8 @@ export function useAppShellActions(params: UseAppShellActionsParams) {
     composerState,
     confirm,
   } = params;
+  const shownSessionRef = useRef<string | null>(selected?.id ?? null);
+  shownSessionRef.current = selected?.id ?? null;
 
   function setWorkspace(path: string) {
     setWorkspaceRoot(path);
@@ -134,22 +139,28 @@ export function useAppShellActions(params: UseAppShellActionsParams) {
   }
 
   async function selectPermissionMode(next: PermissionMode) {
-    if (!config || next === permissionMode) return;
+    if (!config) return;
     if (!selected) {
       setStatus("Send a first message, then change the permission mode");
       return;
     }
+    const sessionId = selected.id;
     setPermissionModeState(next);
     try {
-      await setPermissionMode(config, selected.id, next);
+      await setPermissionMode(config, sessionId, next);
       setStatus(`Permission mode: ${permissionLabel(next)}`);
     } catch (err) {
-      setPermissionModeState(permissionMode);
+      // Another chat may be on screen by now, or a later pick on its way: theirs stays.
+      if (shownSessionRef.current === sessionId && !permissionModeWritePending(sessionId)) {
+        setPermissionModeState(permissionMode);
+      }
       setStatus(messageOf(err, "Permission mode failed"));
     }
   }
 
   async function cyclePermissionMode(permissionCycle: PermissionMode[]) {
+    // Cycling from a mode not yet read would write one nobody chose.
+    if (!permissionMode) return;
     const next =
       permissionCycle[(permissionCycle.indexOf(permissionMode) + 1) % permissionCycle.length];
     await selectPermissionMode(next);

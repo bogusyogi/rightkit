@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-mpv",
+  "capabilities": [
+    {
+      "capability": "mpv-playback",
+      "summary": "mpv as a supervised helper over a private JSON IPC channel, and the Windows child window it renders into",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

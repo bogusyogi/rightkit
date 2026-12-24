@@ -281,6 +281,12 @@ fn add_root(
     let Ok(root) = std::fs::canonicalize(path) else {
         return Ok(()); // a missing path grants nothing
     };
+    if root != path && crate::git_write::is_held(path) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} has become a link; refusing the launch", path.display()),
+        ));
+    }
     // At or below a withheld path the deny wins, as on macOS.
     if withheld.iter().any(|w| root.starts_with(w)) {
         return Ok(());

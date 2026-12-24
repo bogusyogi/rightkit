@@ -1,4 +1,5 @@
 use crate::error::{Error, Result};
+use crate::parakeet_core::bias::normalize_phrase_for_bias;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -109,23 +110,6 @@ impl Vocabulary {
     }
 }
 
-fn normalize_phrase_for_bias(phrase: &str) -> String {
-    phrase
-        .to_ascii_lowercase()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '\'' {
-                c
-            } else {
-                ' '
-            }
-        })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 #[cfg(test)]
 mod tests {
     use super::Vocabulary;
@@ -144,6 +128,12 @@ mod tests {
             vocab.encode_phrase_greedy("Zephyr submit"),
             Some(vec![0, 1, 2, 3, 4, 5, 6])
         );
+    }
+
+    #[test]
+    fn bias_phrase_encoding_keeps_accented_letters() {
+        let vocab = make_vocab(&["▁m", "ül", "ler", "<blk>"]);
+        assert_eq!(vocab.encode_phrase_greedy("Müller"), Some(vec![0, 1, 2]));
     }
 
     #[test]

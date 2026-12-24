@@ -58,8 +58,13 @@ impl EngineGuard for RuntimeEngine {
 
 impl LockedEngine for RuntimeEngine {
     fn dictation_active(&self) -> bool {
-        session_busy(&self.0.app_state())
+        engine_in_use(&self.0)
     }
+}
+
+/// A dictation in progress, or a file job that runs without the runtime lock.
+fn engine_in_use(runtime: &RuntimeLockGuard) -> bool {
+    session_busy(&runtime.app_state()) || crate::runtime::file_job_running()
 }
 
 impl ActivationHost for ModelHost {
@@ -72,7 +77,7 @@ impl ActivationHost for ModelHost {
         if runtime.engine_supervisor_handle().is_none() {
             return Ok(None);
         }
-        if session_busy(&runtime.app_state()) {
+        if engine_in_use(&runtime) {
             return Err(self.0.busy.to_string());
         }
         Ok(Some(Box::new(RuntimeEngine(runtime))))
@@ -97,13 +102,30 @@ impl EngineLock for ModelHost {
     }
 }
 
+/// A file job ends without a state change, so the install wait looks for its end this often.
+const FILE_JOB_POLL: Duration = Duration::from_millis(250);
+
 impl InstallHost for ModelHost {
     fn dictation_idle(&self) -> bool {
-        crate::sidecar::dictation_idle()
+        !crate::runtime::file_job_running() && crate::sidecar::dictation_idle()
     }
 
     fn wait_for_dictation_idle(&self, budget: Duration) -> bool {
-        crate::sidecar::wait_for_dictation_idle(budget)
+        let started = Instant::now();
+        loop {
+            let left = budget.saturating_sub(started.elapsed());
+            if !crate::runtime::file_job_running() {
+                let idle = crate::sidecar::wait_for_dictation_idle(left);
+                // A file job that started during that wait is waited for too.
+                if !idle || !crate::runtime::file_job_running() {
+                    return idle;
+                }
+            } else if left.is_zero() {
+                return false;
+            } else {
+                std::thread::sleep(FILE_JOB_POLL.min(left));
+            }
+        }
     }
 }
 
@@ -268,6 +290,9 @@ impl ModelHost {
         self.ensure_active()
             .map_err(|error| RestartFailure::Model(error.0))?;
         let mut runtime = runtime_lock_for_commands().map_err(RestartFailure::Engine)?;
+        if crate::runtime::file_job_running() {
+            return Err(RestartFailure::Engine(self.0.busy.to_string()));
+        }
         runtime.shutdown_resident_backend();
         runtime.prewarm().map_err(RestartFailure::Engine)
     }
@@ -369,6 +394,14 @@ mod tests {
     fn the_fallback_model_is_the_one_the_engine_would_launch() {
         assert!(policy(|| "parakeet-tdt".into()).fallback_model_present());
         assert!(!policy(|| "parakeet-unified".into()).fallback_model_present());
+    }
+
+    #[test]
+    fn a_shared_model_install_does_not_start_under_a_file_job() {
+        let _job = crate::runtime::FileJob::begin();
+        let host = policy(|| "parakeet-tdt".into());
+        assert!(!host.dictation_idle());
+        assert!(!host.wait_for_dictation_idle(Duration::ZERO));
     }
 
     #[test]

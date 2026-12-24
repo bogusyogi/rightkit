@@ -976,8 +976,14 @@ impl OpenAiCompatClient {
                         got_done = true;
                         break;
                     }
+                    // An empty `data:` line is a keep-alive and carries no output. `[DONE]` and
+                    // this are the only payloads that are not a chunk; anything else must parse.
+                    if payload.is_empty() {
+                        continue;
+                    }
                     let chunk: Chunk = serde_json::from_str(payload)
                         .map_err(|error| ProviderError::Sse(error.to_string()))?;
+                    let failure = chunk.failure();
                     if let Some(usage) = chunk.usage {
                         let provider_cost = usage.provider_cost_usd();
                         let normalized = usage.normalize();
@@ -1004,6 +1010,10 @@ impl OpenAiCompatClient {
                         partial.cache_read_tokens = cache_read_tokens;
                         partial.cache_creation_tokens = cache_creation_tokens;
                         partial.reasoning_tokens = normalized.reasoning_tokens;
+                    }
+                    // What arrived before this frame has already been yielded to the caller.
+                    if let Some(message) = failure {
+                        Err(ProviderError::Provider(message))?;
                     }
                     let Some(choice) = chunk.choices.as_ref().and_then(|choices| choices.first()) else {
                         continue;
@@ -1331,10 +1341,16 @@ impl OpenAiCompatClient {
                         break;
                     }
 
-                    let chunk: Chunk = match serde_json::from_str(payload) {
-                        Ok(c) => c,
-                        Err(_) => continue,
-                    };
+                    // An empty `data:` line is a keep-alive and carries no output.
+                    if payload.is_empty() {
+                        continue;
+                    }
+
+                    // Any other frame may carry model output: skipping one that cannot be read
+                    // would return the turn as complete with text or tool arguments missing.
+                    let chunk: Chunk = serde_json::from_str(payload)
+                        .map_err(|error| ProviderError::Sse(error.to_string()))?;
+                    let failure = chunk.failure();
 
                     if let Some(u) = chunk.usage {
                         let normalized = u.normalize();
@@ -1343,6 +1359,26 @@ impl OpenAiCompatClient {
                         accum.cache_read_tokens = normalized.cache_read_tokens;
                         accum.cache_creation_tokens = normalized.cache_creation_tokens;
                         accum.reasoning_tokens = normalized.reasoning_tokens;
+                    }
+
+                    // The caller has seen nothing of this reply, so what arrived goes with the
+                    // error.
+                    if let Some(message) = failure {
+                        if accum.text.is_empty() && accum.reasoning.is_empty() {
+                            return Err(ProviderError::Provider(message));
+                        }
+                        return Err(ProviderError::IncompleteOutput {
+                            partial_text: accum.text,
+                            partial_reasoning: Some(accum.reasoning).filter(|r| !r.is_empty()),
+                            partial_tool_calls: Vec::new(),
+                            prompt_tokens: accum.prompt_tokens,
+                            completion_tokens: accum.completion_tokens,
+                            cache_read_tokens: accum.cache_read_tokens,
+                            cache_creation_tokens: accum.cache_creation_tokens,
+                            finish_reason: format!("error: {message}"),
+                            continuation_attempted: false,
+                            continuation_error: None,
+                        });
                     }
 
                     let choice = match chunk.choices.as_ref().and_then(|c| c.first()) {
@@ -2740,6 +2776,26 @@ mod parser_effect_tests {
         r#"{"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}"#;
 
     #[tokio::test]
+    async fn openai_chat_stream_that_ends_in_an_error_keeps_the_text_and_fails() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        for failed in [
+            r#"{"error":{"message":"upstream exploded"},"choices":[{"delta":{},"finish_reason":"error"}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"error"}]}"#,
+        ] {
+            let outcome = fixture_outcome(
+                openai_chat_fixture(sse(&[OA_TEXT_PARTIAL, failed, "[DONE]"])).await,
+            )
+            .await;
+            assert_eq!(outcome.text, "partial");
+            assert!(
+                matches!(outcome.error, Some(ProviderError::Provider(_))),
+                "unexpected outcome: {:?}",
+                outcome.error
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn openai_chat_valid_completion_emits_tool_call_once_with_complete_arguments() {
         crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let outcome = fixture_outcome(
@@ -2897,6 +2953,112 @@ mod parser_effect_tests {
             }
             other => panic!("bare [DONE] must be a typed incomplete error, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn openai_chat_non_stream_unreadable_chunk_fails_the_turn() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let body = sse(&[
+            r#"{"choices":[{"delta":{"content":"one "},"finish_reason":null}]}"#,
+            r#"{"choices":[{"delta":{"content":"two "#,
+            r#"{"choices":[{"delta":{"content":"three"},"finish_reason":"stop"}]}"#,
+            "[DONE]",
+        ]);
+        let client =
+            OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", serve_sse(body).await);
+        let result = client
+            .complete_with_tools_metadata(vec![], vec![], &Default::default())
+            .await;
+        assert!(
+            matches!(result, Err(ProviderError::Sse(_))),
+            "an unreadable chunk must not be dropped from a successful turn: {result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn openai_chat_non_stream_keepalives_are_still_skipped() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let body = format!(
+            ": keep-alive\n\ndata:\n\n{}",
+            sse(&[
+                r#"{"choices":[{"delta":{"content":"whole"},"finish_reason":"stop"}]}"#,
+                "[DONE]",
+            ])
+        );
+        let client =
+            OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", serve_sse(body).await);
+        let turn = client
+            .complete_with_tools_metadata(vec![], vec![], &Default::default())
+            .await
+            .unwrap();
+        assert_eq!(turn.text, "whole");
+    }
+
+    const CHAT_ONE: &str = r#"{"choices":[{"delta":{"content":"one "},"finish_reason":null}]}"#;
+    const CHAT_ERROR: &str = r#"{"error":{"message":"upstream exploded","code":502}}"#;
+    const CHAT_THREE: &str =
+        r#"{"choices":[{"delta":{"content":"three"},"finish_reason":"stop"}]}"#;
+
+    #[tokio::test]
+    async fn openai_chat_non_stream_error_object_fails_the_turn() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let body = sse(&[CHAT_ONE, CHAT_ERROR, CHAT_THREE, "[DONE]"]);
+        let client =
+            OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", serve_sse(body).await);
+        let result = client
+            .complete_with_tools_metadata(vec![], vec![], &Default::default())
+            .await;
+        assert!(
+            matches!(
+                &result,
+                Err(ProviderError::IncompleteOutput { partial_text, finish_reason, .. })
+                    if partial_text == "one " && finish_reason == "error: upstream exploded"
+            ),
+            "a failure the provider reports inside the stream must fail the turn: {result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn openai_chat_stream_error_object_fails_the_turn() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let body = sse(&[CHAT_ONE, CHAT_ERROR, CHAT_THREE, "[DONE]"]);
+        let client =
+            OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", serve_sse(body).await);
+        let outcome = fixture_outcome(
+            client
+                .stream_with_tools_metadata(vec![], vec![], &Default::default())
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(
+            matches!(&outcome.error, Some(ProviderError::Provider(m)) if m == "upstream exploded"),
+            "a failure the provider reports inside the stream must fail the turn: {:?}",
+            outcome.error
+        );
+    }
+
+    #[tokio::test]
+    async fn openai_chat_stream_skips_an_empty_data_line() {
+        crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
+        let body = format!(
+            "data:\n\n{}",
+            sse(&[
+                r#"{"choices":[{"delta":{"content":"whole"},"finish_reason":"stop"}]}"#,
+                "[DONE]",
+            ])
+        );
+        let client =
+            OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", serve_sse(body).await);
+        let outcome = fixture_outcome(
+            client
+                .stream_with_tools_metadata(vec![], vec![], &Default::default())
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(outcome.error.is_none(), "{:?}", outcome.error);
+        assert_eq!(outcome.text, "whole");
     }
 
     // Protocol fixtures, OpenAI Responses (Codex route).

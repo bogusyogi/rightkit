@@ -1618,6 +1618,34 @@ impl StreamParser {
                     text: str_field(block, "thinking").unwrap_or_default(),
                     parent_tool_use_id: parent.clone(),
                 }),
+                // Encrypted thinking has nothing to show, but the line is thinking, not an
+                // empty reply.
+                Some("redacted_thinking") => events.push(AgentEvent::Thinking {
+                    text: String::new(),
+                    parent_tool_use_id: parent.clone(),
+                }),
+                // Calls the API runs itself, and their answers, stay on the assistant message.
+                Some("server_tool_use" | "mcp_tool_use") => events.push(AgentEvent::ToolUse {
+                    id: str_field(block, "id").unwrap_or_default(),
+                    name: block_tool_name(block).unwrap_or_default(),
+                    input: block.get("input").cloned().unwrap_or(Value::Null),
+                    parent_tool_use_id: parent.clone(),
+                }),
+                Some(kind) if kind.ends_with("_tool_result") => {
+                    let id = str_field(block, "tool_use_id").unwrap_or_default();
+                    let is_error = server_result_failed(block);
+                    events.push(AgentEvent::ToolResultContent {
+                        id: id.clone(),
+                        is_error,
+                        content: server_result_text(block),
+                        parent_tool_use_id: parent.clone(),
+                    });
+                    events.push(AgentEvent::ToolResult {
+                        id,
+                        is_error,
+                        parent_tool_use_id: parent.clone(),
+                    });
+                }
                 Some("tool_use") => {
                     let id = str_field(block, "id").unwrap_or_default();
                     let name = str_field(block, "name").unwrap_or_default();
@@ -1737,7 +1765,7 @@ fn stream_event(value: &Value, events: &mut Vec<AgentEvent>) {
                 index,
                 block_type: block.and_then(|b| str_field(b, "type")).unwrap_or_default(),
                 id: block.and_then(|b| str_field(b, "id")),
-                name: block.and_then(|b| str_field(b, "name")),
+                name: block.and_then(block_tool_name),
             });
         }
         Some("content_block_delta") => {
@@ -2067,6 +2095,40 @@ fn tool_result_text(block: &Value) -> String {
     }
 }
 
+fn server_result_failed(block: &Value) -> bool {
+    block.get("is_error").and_then(Value::as_bool) == Some(true)
+        || block
+            .get("content")
+            .and_then(|content| content.get("type"))
+            .and_then(Value::as_str)
+            .is_some_and(|kind| kind.ends_with("_error"))
+}
+
+/// The text of a server tool's answer, or else the answer as JSON without the encrypted
+/// fields only the API can read.
+fn server_result_text(block: &Value) -> String {
+    let text = tool_result_text(block);
+    if !text.is_empty() {
+        return text;
+    }
+    let Some(mut content) = block.get("content").cloned() else {
+        return String::new();
+    };
+    drop_encrypted(&mut content);
+    content.to_string()
+}
+
+fn drop_encrypted(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.retain(|key, _| !key.starts_with("encrypted_"));
+            map.values_mut().for_each(drop_encrypted);
+        }
+        Value::Array(items) => items.iter_mut().for_each(drop_encrypted),
+        _ => {}
+    }
+}
+
 fn mcp_servers(value: &Value) -> Vec<McpServerStatus> {
     value
         .get("mcp_servers")
@@ -2124,6 +2186,18 @@ fn parent_tool_use_id(value: &Value) -> Option<String> {
         .get("parent_tool_use_id")
         .and_then(Value::as_str)
         .map(str::to_string)
+}
+
+/// A block's tool name. A connector call carries its server apart; it is put in the name, as
+/// for any MCP tool, so that two servers' same-named tools stay apart.
+fn block_tool_name(block: &Value) -> Option<String> {
+    let name = str_field(block, "name")?;
+    match str_field(block, "server_name") {
+        Some(server) if !server.is_empty() && !name.is_empty() => {
+            Some(format!("mcp__{server}__{name}"))
+        }
+        _ => Some(name),
+    }
 }
 
 fn str_field(value: &Value, key: &str) -> Option<String> {

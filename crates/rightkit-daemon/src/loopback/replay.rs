@@ -368,8 +368,9 @@ pub enum ResyncMarker {
 }
 
 /// The wire profile of a stream: how it resumes, where its sequence and epoch come from, and what
-/// marks a resync. The default is CodeRight's wire: `Last-Event-ID`, the SSE `id`, no epoch, and an
-/// `event: resync` frame.
+/// marks a resync. The default is the wire of [`replay_response`]: `Last-Event-ID`, the SSE `id`, no
+/// epoch, and an `event: resync` frame. An agent daemon that names the resync in the data
+/// (`$kind`) needs [`ResyncMarker::JsonKind`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplayWire {
     resume: ResumeVia,
@@ -487,7 +488,7 @@ pub enum Classified {
 /// `on_event`, reconnect with bounded exponential backoff, never deliver a duplicate. Blocks;
 /// run it on its own thread. Returns the final cursor, for a caller that persists it.
 ///
-/// This is [`run_replay_stream_with`] on CodeRight's wire ([`ReplayWire::default`]) with a cursor
+/// This is [`run_replay_stream_with`] on the default wire ([`ReplayWire::default`]) with a cursor
 /// that has no epoch.
 pub fn run_replay_stream(
     config: &ReplayConfig,

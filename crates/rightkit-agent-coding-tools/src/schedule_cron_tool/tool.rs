@@ -1,7 +1,7 @@
 // `schedule_cron` — register/list/cancel cron-style scheduled prompt records.
 //
 // Store schedules in a workspace-persisted registry with cron_expr, prompt, id.
-// Parse 5-field cron expression into a CronSchedule struct (validate fields).
+// A cron expression is checked by `rightkit-scheduler`, the parser the runner reads it with.
 // The daemon runner consumes due records and submits them into deterministic
 // `schedule-<id>` sessions.
 
@@ -91,16 +91,6 @@ impl ScheduleTrigger {
 
 pub struct ScheduleCronTool {
     description: std::sync::OnceLock<String>,
-}
-
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-struct CronSchedule {
-    minute: Vec<u8>,
-    hour: Vec<u8>,
-    day: Vec<u8>,
-    month: Vec<u8>,
-    weekday: Vec<u8>,
 }
 
 impl ScheduleCronTool {
@@ -339,18 +329,13 @@ impl ScheduleCronTool {
         };
         // Validate cron syntax only for cron triggers; all other trigger kinds
         // are encoded in legacy cron_expr for one scheduler consumer.
-        match if matches!(trigger, ScheduleTrigger::Cron { .. }) {
-            parse_cron(&encoded_expr)
+        let syntax = if matches!(trigger, ScheduleTrigger::Cron { .. }) {
+            check_cron(&encoded_expr)
         } else {
-            Ok(CronSchedule {
-                minute: Vec::new(),
-                hour: Vec::new(),
-                day: Vec::new(),
-                month: Vec::new(),
-                weekday: Vec::new(),
-            })
-        } {
-            Ok(_) => {
+            Ok(())
+        };
+        match syntax {
+            Ok(()) => {
                 // Without a zone of its own the call keeps the one its trigger names.
                 let wanted = match (time_zone, &trigger) {
                     (Some(zone), _) => zone,
@@ -601,6 +586,27 @@ mod schedule_cron_tests {
             .await;
 
         assert!(result.is_error);
+    }
+
+    #[tokio::test]
+    async fn register_takes_the_expressions_the_runner_takes() {
+        let tool = ScheduleCronTool::new();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::new(
+            "test",
+            temp_dir.path(),
+            PermissionMode::Plan,
+            WorkspaceTrust::Trusted,
+        );
+        let register =
+            |expr: &str| json!({"operation": "register", "cron_expr": expr, "prompt": "p"});
+
+        let listed = tool
+            .execute(register("0 9,17 * jan,jul MON-FRI"), &ctx)
+            .await;
+        assert!(!listed.is_error, "{}", listed.content);
+        let zero_step = tool.execute(register("*/0 * * * *"), &ctx).await;
+        assert!(zero_step.is_error, "{}", zero_step.content);
     }
 
     #[tokio::test]

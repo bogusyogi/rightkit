@@ -50,6 +50,7 @@ pub(super) fn spawn(
     argv: &[String],
     proof: SandboxProcessProof,
     sandbox_tier: Option<crate::sandbox::SandboxTier>,
+    removed: &[OsString],
 ) -> Result<Box<dyn ManagedChild>, EffectExecutionError> {
     let size = validate_size(size)?;
     let image = crate::sandbox::resolve_program(program).map_err(|error| {
@@ -103,7 +104,7 @@ pub(super) fn spawn(
         }
         None => (
             std::path::PathBuf::from(&spec.cwd),
-            environment_block(&spec.env),
+            environment_block(&spec.env, removed),
         ),
     };
     // The capability SIDs and the container SID outlive the attribute list.
@@ -489,12 +490,15 @@ fn append_windows_arg(command: &mut String, arg: &str) {
     command.push('"');
 }
 
-fn environment_block(overrides: &[(String, String)]) -> Vec<u16> {
+fn environment_block(overrides: &[(String, String)], removed: &[OsString]) -> Vec<u16> {
     // Windows environment names are case-insensitive. Preserve the preferred
     // casing while sorting by a normalized key for CreateProcessW.
     let mut entries: BTreeMap<String, (OsString, OsString)> = BTreeMap::new();
     for (key, value) in std::env::vars_os() {
         entries.insert(key.to_string_lossy().to_ascii_lowercase(), (key, value));
+    }
+    for name in removed {
+        entries.remove(&name.to_string_lossy().to_ascii_lowercase());
     }
     for (key, value) in overrides {
         entries.insert(

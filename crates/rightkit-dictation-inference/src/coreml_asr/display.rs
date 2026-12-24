@@ -141,7 +141,8 @@ mod assemble_display_pieces_tests {
     #[test]
     fn n0_strips_hesitations_on_the_production_path() {
         assert_eq!(run(&["_hello", "_uh", "_world"]), "hello world");
-        assert_eq!(run(&["_and", "_um", "_then"]), "and then");
+        // "um" is a word in some languages, and this path has no language: it stays.
+        assert_eq!(run(&["_and", "_um", "_then"]), "and um then");
     }
 
     #[test]
@@ -151,7 +152,7 @@ mod assemble_display_pieces_tests {
 
     #[test]
     fn n0_handles_a_filler_split_across_pieces() {
-        assert_eq!(run(&["_u", "m", "_yes"]), "yes");
+        assert_eq!(run(&["_u", "h", "_yes"]), "yes");
     }
 
     #[test]

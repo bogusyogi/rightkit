@@ -1470,6 +1470,16 @@
       ]
     },
     {
+      "package": "rightkit-content-views",
+      "capability": "embedded-content-views",
+      "summary": "Remote pages as child web views of an app window, with per-slot profiles and an origin rule",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-context",
       "capability": "context",
       "summary": "Context, memory and repository-graph commands for coding agents: the membrane CLI, hook entry points and the resident a host app supervises.; declaration-only detection (no precise implementation fingerprint)",
@@ -3600,9 +3610,31 @@
       ]
     },
     {
+      "package": "rightkit-media-library",
+      "capability": "media-library",
+      "summary": "Media library on SQLite: opened-history, watchlist, playback progress and unified search with optional TMDB watch providers.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-media-pipeline",
       "capability": "media-production-pipelines",
       "summary": "Named production pipelines and campaign production stack; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-media-services",
+      "capability": "media-services",
+      "summary": "Service hub core: registry validation, embedded-service lifecycle, hard caps, deadline eviction and the one owner of who may play.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -3746,6 +3778,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Declaration-only and gated: the take module is not built; this capability reserves the name until a producer is named (decision record docs/design/motion-owner.md)."
+      ]
+    },
+    {
+      "package": "rightkit-mpv",
+      "capability": "mpv-playback",
+      "summary": "mpv as a supervised helper over a private JSON IPC channel, and the Windows child window it renders into",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
     {

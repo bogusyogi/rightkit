@@ -308,6 +308,7 @@ fn claude_transcript_citations() {
             root: source_root.to_string_lossy().into_owned(),
             scope: CLAUDE_SCOPE.to_string(),
         }],
+        revoked: Vec::new(),
     };
     let probe = Citation {
         device: "qa".to_string(),

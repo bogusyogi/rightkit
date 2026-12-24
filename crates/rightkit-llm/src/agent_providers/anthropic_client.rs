@@ -458,7 +458,11 @@ impl AnthropicCompatClient {
         // Thinking-block binding, layer 1: this is the request copy; the stored history is never
         // edited. Thinking of another model or provider is left out of this request only.
         if self.thinking_binding.is_some() {
-            drop_foreign_thinking(&mut messages, &self.model_id);
+            drop_foreign_thinking(
+                &mut messages,
+                &self.model_id,
+                &crate::agent_providers::history_transform::origin_provider(&self.base_url),
+            );
         }
         let (system_blocks, mut messages) = anthropic_messages_split(messages);
         repair_tool_pairing(&mut messages);
@@ -1608,7 +1612,7 @@ pub fn is_thinking_binding_mismatch(error: &ProviderError) -> bool {
 /// Remove the thinking of assistant turns issued by another model or provider from the request
 /// copy: `reasoning_content`, `reasoning` and every `thinking` / `redacted_thinking` block. A
 /// turn with no `origin`, or a matching one, is left as it is.
-fn drop_foreign_thinking(messages: &mut [Value], model_id: &str) {
+fn drop_foreign_thinking(messages: &mut [Value], model_id: &str, provider_id: &str) {
     for message in messages.iter_mut() {
         if message.get("role").and_then(Value::as_str) != Some("assistant") {
             continue;
@@ -1621,7 +1625,7 @@ fn drop_foreign_thinking(messages: &mut [Value], model_id: &str) {
                 || origin
                     .get("provider")
                     .and_then(Value::as_str)
-                    .is_some_and(|provider| provider != "anthropic")
+                    .is_some_and(|provider| provider != provider_id)
         });
         if !foreign {
             continue;
@@ -2406,7 +2410,7 @@ mod thinking_binding_tests {
             json!({"role": "user", "content": "one"}),
             json!({
                 "role": "assistant",
-                "origin": {"model": "claude-opus-4-5", "provider": "anthropic"},
+                "origin": {"model": "claude-opus-4-5", "provider": "api.anthropic.com"},
                 "reasoning_content": "foreign reasoning",
                 "content": [
                     {"type": "thinking", "thinking": "t", "signature": "SIG_FOREIGN"},
@@ -2417,7 +2421,7 @@ mod thinking_binding_tests {
             json!({"role": "user", "content": "two"}),
             json!({
                 "role": "assistant",
-                "origin": {"model": MODEL, "provider": "anthropic"},
+                "origin": {"model": MODEL, "provider": "api.anthropic.com"},
                 "content": [
                     {"type": "thinking", "thinking": "t", "signature": "SIG_SAME"},
                     {"type": "text", "text": "answer two"}
@@ -2441,6 +2445,26 @@ mod thinking_binding_tests {
         // Without the builder nothing is dropped.
         let plain = client().build_message_body(history, Vec::new(), None);
         assert!(plain["messages"].to_string().contains("SIG_FOREIGN"));
+    }
+
+    #[test]
+    fn thinking_of_the_same_model_from_another_host_is_removed() {
+        let history = vec![
+            json!({"role": "user", "content": "one"}),
+            json!({
+                "role": "assistant",
+                "origin": {"model": MODEL, "provider": "gateway.example:8443"},
+                "content": [
+                    {"type": "thinking", "thinking": "t", "signature": "SIG_OTHER_HOST"},
+                    {"type": "text", "text": "answer"}
+                ]
+            }),
+            json!({"role": "user", "content": "two"}),
+        ];
+        let body = client()
+            .with_thinking_block_binding(ThinkingBlockBinding::Error)
+            .build_message_body(history, Vec::new(), None);
+        assert!(!body["messages"].to_string().contains("SIG_OTHER_HOST"));
     }
 
     #[test]

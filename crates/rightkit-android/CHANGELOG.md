@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.9
+- `android-agent-client`: the live answer did not appear while it was being written, and a stored event could be lost after it. `TranscriptReducer` now reads the event kind from `$kind`, as the daemon sends it, and live events no longer move the cursor. Not compiled.
 - `mesh`: new `MeshChatClient` (with `MeshChatConfiguration` and `MeshChatWording`), the `MeshClient` over `MeshLink` and `MeshPhoneClient`; `ChatThread`, `PairingNumber`, `MeshModel.openLink`, `MeshState.chatsOn` and `chat`, and `MeshDevice.appVersion`. `applock`: new `AppLockController`. Moved out of the app; names, keys and wording come from the app. Not compiled or run yet.
 - `mesh`: new `MeshModel`, `MeshState`, `MeshClient` and the chat types (`ChatPeer`, `ChatSummary`, `ChatMessage`, `ChatHarness`, `PeerPlatform`, `SendReceipt`, `PairingStep`, `ChatException`), moved out of the app; wording comes from the app. Adds `lifecycle-viewmodel-ktx` 2.8.7. `qr`: new `QrCamera`; adds `camera-view`, `camera-lifecycle` and `camera-camera2` 1.4.2. Not compiled or run yet.
 - `android-agent-client`: plain Kotlin state holders for the host's screens, moved out of the app (`StateHolder`, `SessionModel`, `SessionListModel`, `PairingModel`, `AgentNavigation`, `loadNativeLibrary`, `SessionSummary.details` and `TranscriptRow.awaitsDecision`); wording comes from the app. Not compiled or run yet.

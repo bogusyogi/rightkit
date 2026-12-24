@@ -38,13 +38,7 @@ const MAX_DIRTY_HASH_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 /// or hung status read degrades to an honest incomplete observation instead
 /// of consuming the caller's entire window.
 fn run_git_bounded_timeout(cwd: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
-    let output = run_git(
-        Some(Path::new(cwd)),
-        args,
-        Some(timeout),
-        MAX_GIT_OUTPUT_BYTES,
-    )
-    .ok()?;
+    let output = run_git(Path::new(cwd), args, Some(timeout), MAX_GIT_OUTPUT_BYTES).ok()?;
     (!output.truncated).then_some(output.bytes)
 }
 

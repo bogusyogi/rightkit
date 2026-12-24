@@ -27,10 +27,11 @@ use super::windowing::{
 
 /// N0 for the text-only backends. Whisper returns a bare string with no token
 /// stream, so the piece-level strip cannot reach it — but it must not hand
-/// `uh`/`um` to L1 either. Same word list as the Parakeet path.
+/// hesitations to L1 either. Same word list as the Parakeet path; `english` is
+/// the locked or detected language, the only case in which `um` is not a word.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-fn n0(text: String) -> String {
-    rightkit_asr::parakeet_core::detok::strip_mandatory_fillers_text(&text)
+fn n0(text: String, english: bool) -> String {
+    rightkit_asr::parakeet_core::detok::strip_mandatory_fillers_text_for(&text, english)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1092,11 +1093,20 @@ impl AsrRuntime {
             #[cfg(target_os = "macos")]
             AsrRuntime::WhisperCoreMl {
                 engine, lang_tok, ..
-            } => engine.transcribe_lang_windowed(samples, *lang_tok).map(n0),
+            } => engine
+                .transcribe_lang_windowed_resolved(samples, *lang_tok)
+                .map(|(text, resolved)| {
+                    n0(
+                        text,
+                        crate::whisper_coreml::WhisperCoreMl::is_english(resolved),
+                    )
+                }),
             #[cfg(target_os = "windows")]
-            AsrRuntime::WhisperWin { engine, lang } => {
-                engine.transcribe_lang(samples, lang).map(n0)
-            }
+            AsrRuntime::WhisperWin { engine, lang } => engine
+                .transcribe_lang_resolved(samples, lang)
+                .map(|(text, resolved)| {
+                    n0(text, crate::whisper_win::heard_english(lang, resolved))
+                }),
         }
     }
 
@@ -1130,20 +1140,21 @@ impl AsrRuntime {
             AsrRuntime::WhisperCoreMl {
                 engine, lang_tok, ..
             } => engine
-                .transcribe_lang_windowed(samples, *lang_tok)
-                .map(|text| TranscriptionResult {
-                    text: n0(text),
+                .transcribe_lang_windowed_resolved(samples, *lang_tok)
+                .map(|(text, resolved)| TranscriptionResult {
+                    text: n0(
+                        text,
+                        crate::whisper_coreml::WhisperCoreMl::is_english(resolved),
+                    ),
                     tokens: Vec::new(),
                 }),
             #[cfg(target_os = "windows")]
-            AsrRuntime::WhisperWin { engine, lang } => {
-                engine
-                    .transcribe_lang(samples, lang)
-                    .map(|text| TranscriptionResult {
-                        text: n0(text),
-                        tokens: Vec::new(),
-                    })
-            }
+            AsrRuntime::WhisperWin { engine, lang } => engine
+                .transcribe_lang_resolved(samples, lang)
+                .map(|(text, resolved)| TranscriptionResult {
+                    text: n0(text, crate::whisper_win::heard_english(lang, resolved)),
+                    tokens: Vec::new(),
+                }),
             other => other.transcribe_result_under_lease(samples),
         }
     }
@@ -1297,7 +1308,10 @@ impl AsrRuntime {
                 *locked_lang = Some(resolved);
             }
             return Ok(TranscriptionResult {
-                text: n0(text),
+                text: n0(
+                    text,
+                    crate::whisper_coreml::WhisperCoreMl::is_english(resolved),
+                ),
                 tokens: Vec::new(),
             });
         }
@@ -1309,8 +1323,9 @@ impl AsrRuntime {
                     *locked_lang = Some(resolved);
                 }
             }
+            let english = crate::whisper_win::heard_english(lang, resolved.or(*locked_lang));
             return Ok(TranscriptionResult {
-                text: n0(text),
+                text: n0(text, english),
                 tokens: Vec::new(),
             });
         }
@@ -1458,26 +1473,28 @@ impl AsrRuntime {
                 }),
             #[cfg(target_os = "macos")]
             AsrRuntime::WhisperCoreMl { engine, lang_tok } => engine
-                .transcribe_lang_windowed(samples, *lang_tok)
-                .map(|text| {
+                .transcribe_lang_windowed_resolved(samples, *lang_tok)
+                .map(|(text, resolved)| {
+                    let english = crate::whisper_coreml::WhisperCoreMl::is_english(resolved);
                     Some(FileTranscript {
-                        text: if *verbatim { text } else { n0(text) },
+                        text: if *verbatim { text } else { n0(text, english) },
                         srt: String::new(),
                         vtt: String::new(),
                         words: Vec::new(),
                     })
                 }),
             #[cfg(target_os = "windows")]
-            AsrRuntime::WhisperWin { engine, lang } => {
-                engine.transcribe_lang(samples, lang).map(|text| {
+            AsrRuntime::WhisperWin { engine, lang } => engine
+                .transcribe_lang_resolved(samples, lang)
+                .map(|(text, resolved)| {
+                    let english = crate::whisper_win::heard_english(lang, resolved);
                     Some(FileTranscript {
-                        text: if *verbatim { text } else { n0(text) },
+                        text: if *verbatim { text } else { n0(text, english) },
                         srt: String::new(),
                         vtt: String::new(),
                         words: Vec::new(),
                     })
-                })
-            }
+                }),
             other => other.transcribe_under_lease(samples).map(|text| {
                 Some(FileTranscript {
                     text,
