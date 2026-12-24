@@ -90,13 +90,29 @@ fn local(ctx: &Context, raw: &str) -> GenResult<PathBuf> {
     Ok(path)
 }
 
+/// `~`, or a leading `~/`, filled in with the account's home folder.
 fn expand_home(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("~/") {
-        if let Ok(home) = rightkit_fs::app_dirs::account_home() {
-            return home.join(rest).to_string_lossy().into_owned();
-        }
+    let rest = match path.strip_prefix('~') {
+        Some("") => "",
+        Some(rest) if rest.starts_with(std::path::is_separator) => &rest[1..],
+        _ => return path.to_string(),
+    };
+    match rightkit_fs::app_dirs::account_home() {
+        Ok(home) => home.join(rest).to_string_lossy().into_owned(),
+        Err(_) => path.to_string(),
     }
-    path.to_string()
+}
+
+const NOT_ABSOLUTE: &str = "a source folder must be an absolute path";
+
+/// A configured folder, ready to read. It is absolute, so what it holds never depends on the
+/// working directory.
+fn folder(ctx: &Context, raw: &str) -> GenResult<PathBuf> {
+    let path = local(ctx, &expand_home(raw))?;
+    if !path.is_absolute() {
+        return Err(GenError::new("invalid_request", NOT_ABSOLUTE));
+    }
+    Ok(path)
 }
 
 /// Every plain file under `dir`. Links are not followed, so the walk cannot loop.
@@ -172,30 +188,54 @@ impl ReferenceSources {
         roots
     }
 
-    fn saved(settings: &Path) -> Option<Vec<Root>> {
-        let text = std::fs::read_to_string(settings).ok()?;
-        let value: Value = serde_json::from_str(&text).ok()?;
-        serde_json::from_value(value.get("roots")?.clone()).ok()
+    /// `None` when nothing is saved. A saved list that cannot be read is an error, never the
+    /// defaults: those may be folders the user removed.
+    fn saved(settings: &Path) -> GenResult<Option<Vec<Root>>> {
+        let unreadable = |why: String| {
+            GenError::new(
+                "settings_unreadable",
+                format!("{} cannot be read: {why}", settings.display()),
+            )
+        };
+        let text = match std::fs::read_to_string(settings) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(unreadable(e.to_string())),
+        };
+        let mut value: Value =
+            serde_json::from_str(&text).map_err(|e| unreadable(e.to_string()))?;
+        let roots = value.get_mut("roots").map(Value::take).unwrap_or_default();
+        serde_json::from_value(roots)
+            .map(Some)
+            .map_err(|e| unreadable(e.to_string()))
     }
 
-    /// The saved roots, or the defaults.
-    pub fn roots(&self, settings: &Path) -> Vec<Root> {
-        Self::saved(settings).unwrap_or_else(|| self.defaults())
+    /// The saved roots, or the defaults when nothing is saved.
+    pub fn roots(&self, settings: &Path) -> GenResult<Vec<Root>> {
+        Ok(Self::saved(settings)?.unwrap_or_else(|| self.defaults()))
     }
 
-    /// `{roots:[{path,kind,exists}], customized, defaults}`.
+    /// `{roots:[{path,kind,exists}], customized, defaults}`, with `error` and no roots when the
+    /// saved list cannot be read.
     pub fn settings_view(&self, ctx: &Context, settings: &Path) -> Value {
-        let saved = Self::saved(settings);
-        let customized = saved.is_some();
-        let roots: Vec<Value> = saved
-            .unwrap_or_else(|| self.defaults())
+        let (roots, customized, error) = match Self::saved(settings) {
+            Ok(Some(roots)) => (roots, true, None),
+            Ok(None) => (self.defaults(), false, None),
+            Err(e) => (Vec::new(), true, Some(e.message)),
+        };
+        let roots: Vec<Value> = roots
             .iter()
             .map(|r| {
-                let exists = local(ctx, &r.path).is_ok_and(|p| p.is_dir());
+                let exists = folder(ctx, &r.path).is_ok_and(|p| p.is_dir());
                 json!({"path": r.path, "kind": r.kind, "exists": exists})
             })
             .collect();
-        json!({"roots": roots, "customized": customized, "defaults": self.defaults()})
+        let mut view =
+            json!({"roots": roots, "customized": customized, "defaults": self.defaults()});
+        if let Some(error) = error {
+            view["error"] = json!(error);
+        }
+        view
     }
 
     /// Save `input.roots` to `settings`; absent or `null` returns to the defaults.
@@ -206,13 +246,13 @@ impl ReferenceSources {
                 let _ = std::fs::remove_file(settings);
             }
             Some(value) => {
-                let roots: Vec<Root> = serde_json::from_value(value.clone()).map_err(|e| {
+                let mut roots: Vec<Root> = serde_json::from_value(value.clone()).map_err(|e| {
                     GenError::new(
                         "invalid_input",
                         format!("roots must be [{{path, kind}}]: {e}"),
                     )
                 })?;
-                for root in &roots {
+                for root in &mut roots {
                     if root.path.trim().is_empty()
                         || !self.rules.iter().any(|r| r.kind == root.kind)
                     {
@@ -225,7 +265,13 @@ impl ReferenceSources {
                             ),
                         ));
                     }
-                    caller_or_own(ctx, &root.path)?;
+                    root.path = expand_home(&root.path);
+                    if !caller_or_own(ctx, &root.path)?.is_absolute() {
+                        return Err(GenError::new(
+                            "invalid_input",
+                            format!("{NOT_ABSOLUTE}: {}", root.path),
+                        ));
+                    }
                 }
                 if let Some(dir) = settings.parent() {
                     rightkit_fs::ensure_private_dir(dir).map_err(|e| io(e.to_string()))?;
@@ -249,12 +295,15 @@ impl ReferenceSources {
             .unwrap_or(self.reference_cap);
         let mut found: Vec<Found> = Vec::new();
         let mut diagnostics: Vec<Value> = Vec::new();
-        let roots = self.roots(settings);
+        let roots = self.roots(settings).unwrap_or_else(|e| {
+            diagnostics.push(json!({"severity": "error", "message": e.message}));
+            Vec::new()
+        });
         for root in &roots {
             let Some(rule) = self.rule(&root.kind) else {
                 continue;
             };
-            let dir = match local(ctx, &root.path) {
+            let dir = match folder(ctx, &root.path) {
                 Ok(dir) => dir,
                 Err(e) => {
                     diagnostics.push(json!({
@@ -341,9 +390,9 @@ impl ReferenceSources {
             return Err(not_image());
         }
         let mut allowed: Vec<PathBuf> = self
-            .roots(settings)
+            .roots(settings)?
             .iter()
-            .filter_map(|r| local(ctx, &r.path).ok())
+            .filter_map(|r| folder(ctx, &r.path).ok())
             .filter_map(|p| rightkit_fs::canonicalize_plain(p).ok())
             .collect();
         if let Ok(library) = rightkit_fs::canonicalize_plain(ctx.library_dir()) {
@@ -422,6 +471,70 @@ mod tests {
             .filter_map(|r| r["basename"].as_str())
             .collect();
         assert_eq!(names, ["z.png", "a0.png"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_list_never_falls_back_to_the_default_folders() {
+        let dir = temp();
+        let ctx = Context::new(dir.join("data"));
+        let settings = dir.join("roots.json");
+        let page = dir.join("a.png");
+        file(&page, 1);
+        let host = sources(&[&dir]);
+        for damaged in ["{", r#"{"other": 1}"#, r#"{"roots": "x"}"#] {
+            std::fs::write(&settings, damaged).unwrap();
+            let refused = host
+                .check_source(&ctx, &settings, &page.to_string_lossy())
+                .unwrap_err();
+            assert_eq!(refused.code, "settings_unreadable", "{damaged}");
+            let out = host.list(&ctx, &settings, &json!({}));
+            assert_eq!(out["references"], json!([]));
+            assert_eq!(out["diagnostics"][0]["severity"], "error");
+            let view = host.settings_view(&ctx, &settings);
+            assert_eq!(view["roots"], json!([]));
+            assert!(view["error"].is_string());
+        }
+        // Resetting is the way back.
+        host.settings_set(&ctx, &settings, &json!({})).unwrap();
+        assert!(host
+            .check_source(&ctx, &settings, &page.to_string_lossy())
+            .is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_saved_folder_is_absolute_with_the_home_folder_filled_in() {
+        let dir = temp();
+        let ctx = Context::new(dir.join("data"));
+        let settings = dir.join("roots.json");
+        let host = sources(&[]);
+        let one = |path: &str| json!({"roots": [{"path": path, "kind": "flat"}]});
+        for relative in ["pictures", ".", "../x", "~someone/x"] {
+            let refused = host
+                .settings_set(&ctx, &settings, &one(relative))
+                .unwrap_err();
+            assert_eq!(refused.code, "invalid_input", "{relative}");
+            assert!(!settings.exists());
+        }
+        let view = host
+            .settings_set(&ctx, &settings, &one("~/pictures"))
+            .unwrap();
+        let home = rightkit_fs::app_dirs::account_home().unwrap();
+        let want = home.join("pictures").to_string_lossy().into_owned();
+        assert_eq!(view["roots"][0]["path"], want.as_str());
+        assert!(std::fs::read_to_string(&settings)
+            .unwrap()
+            .contains("pictures"));
+        assert!(!std::fs::read_to_string(&settings).unwrap().contains('~'));
+        // A relative folder written by hand is not read.
+        std::fs::write(&settings, one(".").to_string()).unwrap();
+        let out = host.list(&ctx, &settings, &json!({}));
+        assert_eq!(out["references"], json!([]));
+        assert!(out["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with(NOT_ABSOLUTE));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

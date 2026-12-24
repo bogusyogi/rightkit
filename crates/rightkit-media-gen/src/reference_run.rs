@@ -5,9 +5,12 @@
 //! Styles, prompt, locks, names and folders are the host's data.
 //!
 //! One job per request: before a job is created its request id is written to
-//! [`ReferenceRun::pending_dir`], keyed by the request's content, and removed only after the
-//! record is written. A run that finds a job under a pending id writes the record for that job
-//! and creates none, whatever `request_id` it carries.
+//! [`ReferenceRun::pending_dir`], keyed by the request and the image's bytes, and removed only
+//! after the record is written. A run that finds a job under a pending id writes the record for
+//! that job and creates none, whatever `request_id` it carries.
+//!
+//! A `request_id` stands for one request for good: repeating it answers with its job, and using it
+//! for another image or style fails `request_id_conflict`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -135,7 +138,7 @@ fn slugify(value: &str, fallback: &str) -> String {
 }
 
 /// A run that may have created its job and has not written its record.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Pending {
     request_id: String,
     /// File name of the record in the records folder.
@@ -143,30 +146,65 @@ struct Pending {
     created_at: String,
 }
 
+/// What a request id was used for. Kept for good.
+#[derive(Debug, Serialize, Deserialize)]
+struct Used {
+    /// Hash of the request and the image's bytes.
+    content: String,
+    /// The job that answers the id (under another id, when an earlier job answered it) and its
+    /// record.
+    job: Pending,
+}
+
+fn unreadable(path: &Path, why: &str) -> GenError {
+    GenError::new(
+        "record_unreadable",
+        format!("{} cannot be read: {why}", path.display()),
+    )
+}
+
+/// `None` when there is no note. A note that cannot be read or understood stops the run: it may
+/// stand for a job already paid for.
+fn read_note<T: serde::de::DeserializeOwned>(path: &Path) -> GenResult<Option<T>> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(unreadable(path, &e.to_string())),
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|e| unreadable(path, &e.to_string()))
+}
+
 impl Pending {
-    /// `None` when there is none. A file that cannot be read or understood stops the run: it may
-    /// stand for a job already paid for.
-    fn read(path: &Path) -> GenResult<Option<Self>> {
-        let unreadable = |why: String| {
-            GenError::new(
-                "record_unreadable",
-                format!("{} cannot be read: {why}", path.display()),
-            )
-        };
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(unreadable(e.to_string())),
-        };
-        let pending: Self =
-            serde_json::from_slice(&bytes).map_err(|e| unreadable(e.to_string()))?;
+    fn checked(self, path: &Path) -> GenResult<Self> {
         let plain_name =
-            Path::new(&pending.record).file_name() == Some(std::ffi::OsStr::new(&pending.record));
-        if pending.request_id.is_empty() || !plain_name {
-            return Err(unreadable("it names no job or no record".into()));
+            Path::new(&self.record).file_name() == Some(std::ffi::OsStr::new(&self.record));
+        if self.request_id.is_empty() || !plain_name {
+            return Err(unreadable(path, "it names no job or no record"));
         }
-        Ok(Some(pending))
+        Ok(self)
     }
+
+    fn read(path: &Path) -> GenResult<Option<Self>> {
+        read_note::<Self>(path)?
+            .map(|p| p.checked(path))
+            .transpose()
+    }
+}
+
+/// The job stored under `request_id`, as `generate` answers for one it already has.
+fn job_under(db: &store::Db, request_id: &str) -> GenResult<Option<Value>> {
+    let (jobs, _) = store::list_jobs(db, 1, Some(request_id), None)?;
+    Ok(jobs.first().map(|job| {
+        json!({
+            "job_id": job.job_id,
+            "status": job.status,
+            "est_usd": job.est_usd,
+            "request_id": job.request_id,
+            "deduplicated": true,
+        })
+    }))
 }
 
 fn write_json(path: &Path, value: &impl Serialize) -> GenResult<()> {
@@ -279,7 +317,12 @@ impl ReferenceRun<'_> {
         input: &Value,
         dry_run: bool,
     ) -> GenResult<Value> {
-        if dry_run || input.get("dry_run").and_then(Value::as_bool) == Some(true) {
+        // Only an absent, null or false `dry_run` pays: `"true"` or `1` must not submit.
+        let live = matches!(
+            input.get("dry_run"),
+            None | Some(Value::Null | Value::Bool(false))
+        );
+        if dry_run || !live {
             return self.preflight_with(ctx, providers, input);
         }
         let mut draft = self.draft(ctx, input)?;
@@ -296,32 +339,60 @@ impl ReferenceRun<'_> {
             &rightkit_fs::LockOptions::wait(Duration::from_secs(30)),
         )
         .map_err(|e| GenError::new("busy", e.to_string()))?;
-        let pending_path = self
-            .pending_dir
-            .join(format!("{}.json", input_hash(&request)));
-        // A record that exists closes its pending note, even one that could not be removed.
-        let earlier =
-            Pending::read(&pending_path)?.filter(|p| !self.records_dir.join(&p.record).exists());
+        let image = draft["workflow"]["source_path"]
+            .as_str()
+            .unwrap_or_default();
+        let image = rightkit_fs::digest::sha256_file(Path::new(image))
+            .map_err(|e| GenError::new("io", e.to_string()))?;
+        let content = input_hash(&json!({"request": request, "image": image}));
+        let pending_path = self.pending_dir.join(format!("{content}.json"));
+        let db = store::open(ctx)?;
 
-        if let Some(pending) = &earlier {
-            let db = store::open(ctx)?;
-            let (jobs, _) = store::list_jobs(&db, 1, Some(&pending.request_id), None)?;
-            if let Some(job) = jobs.first() {
-                let job = json!({
-                    "job_id": job.job_id,
-                    "status": job.status,
-                    "est_usd": job.est_usd,
-                    "request_id": job.request_id,
-                    "deduplicated": true,
-                });
-                draft["request"]["request_id"] = json!(pending.request_id);
-                return self.record(draft, job, pending, &pending_path);
+        // The caller's id may already have its job.
+        if let Some(id) = asked_id.as_deref() {
+            let used_path = self.used_path(id);
+            let conflict = || {
+                GenError::new(
+                    "request_id_conflict",
+                    format!("request_id {id} already belongs to another request"),
+                )
+            };
+            match read_note::<Used>(&used_path)? {
+                Some(used) => {
+                    let note = used.job.checked(&used_path)?;
+                    if let Some(job) = job_under(&db, &note.request_id)? {
+                        if used.content != content {
+                            return Err(conflict());
+                        }
+                        return self.record(draft, job, &note, &pending_path, Some(id));
+                    }
+                }
+                // A job this workflow did not make: what it was for cannot be told.
+                None if job_under(&db, id)?.is_some() => return Err(conflict()),
+                None => {}
             }
         }
 
-        let request_id = earlier
-            .map(|p| p.request_id)
-            .or(asked_id)
+        // A record that exists closes its pending note, even one that could not be removed.
+        let earlier =
+            Pending::read(&pending_path)?.filter(|p| !self.records_dir.join(&p.record).exists());
+        if let Some(note) = &earlier {
+            if let Some(job) = job_under(&db, &note.request_id)? {
+                // Bound before the note is closed: a repeat of this id must find this job.
+                if let Some(id) = asked_id.as_deref() {
+                    let used = Used {
+                        content,
+                        job: note.clone(),
+                    };
+                    write_json(&self.used_path(id), &used)?;
+                }
+                return self.record(draft, job, note, &pending_path, asked_id.as_deref());
+            }
+        }
+
+        // No job yet, so the caller's id stands; an earlier one serves only a caller without.
+        let request_id = asked_id
+            .or_else(|| earlier.map(|p| p.request_id))
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let created_at = store::now();
         let stamp: String = created_at
@@ -338,7 +409,12 @@ impl ReferenceRun<'_> {
             request_id,
             created_at,
         };
-        // Written before the job exists: if this fails, nothing is submitted.
+        // Written before the job exists: if either fails, nothing is submitted.
+        let used = Used {
+            content,
+            job: pending.clone(),
+        };
+        write_json(&self.used_path(&pending.request_id), &used)?;
         write_json(&pending_path, &pending)?;
 
         request["request_id"] = json!(pending.request_id);
@@ -350,32 +426,54 @@ impl ReferenceRun<'_> {
             }
         }
         let job = api::generate_with(ctx, providers, &request, false)?;
-        self.record(draft, job, &pending, &pending_path)
+        self.record(draft, job, &pending, &pending_path, None)
     }
 
+    fn used_path(&self, request_id: &str) -> PathBuf {
+        self.pending_dir
+            .join(format!("id-{}.json", sha256_hex(request_id.as_bytes())))
+    }
+
+    /// Write the job's record, unless it is there, and close its pending note. `asked` is the
+    /// caller's id when an earlier job answers it: the record keeps the job's, the answer the
+    /// caller's.
     fn record(
         &self,
         mut draft: Value,
         job: Value,
         pending: &Pending,
         pending_path: &Path,
+        asked: Option<&str>,
     ) -> GenResult<Value> {
         draft["status"] = json!("submitted");
         draft["job"] = job;
+        draft["request"]["request_id"] = json!(pending.request_id);
         let path: PathBuf = self.records_dir.join(&pending.record);
-        write_json(&path, &self.manifest(&draft, pending, &path)).map_err(|e| {
-            let mut failed = GenError::new(
-                "record_failed",
-                format!(
-                    "The job was created but its record could not be written: {}. Run again to \
-                     write it; no second job is created.",
-                    e.message
-                ),
-            );
-            failed.details = Some(json!({"job": draft["job"]}));
-            failed
-        })?;
-        let _ = std::fs::remove_file(pending_path);
+        if !path.is_file() {
+            write_json(&path, &self.manifest(&draft, pending, &path)).map_err(|e| {
+                let mut failed = GenError::new(
+                    "record_failed",
+                    format!(
+                        "The job was created but its record could not be written: {}. Run again \
+                         to write it; no second job is created.",
+                        e.message
+                    ),
+                );
+                failed.details = Some(json!({"job": draft["job"]}));
+                failed
+            })?;
+        }
+        // Another run's note for the same content is not this one's to close.
+        if Pending::read(pending_path)
+            .ok()
+            .flatten()
+            .is_some_and(|p| p.request_id == pending.request_id)
+        {
+            let _ = std::fs::remove_file(pending_path);
+        }
+        if let Some(id) = asked {
+            draft["request"]["request_id"] = json!(id);
+        }
         draft["manifest_path"] = json!(path.to_string_lossy());
         Ok(draft)
     }
@@ -573,9 +671,11 @@ mod tests {
         let out = host.run(&PLAIN, host.input(), true).unwrap();
         assert_eq!(out["status"], "draft");
         assert_eq!(out["request"]["prompt"], "Do it. Softly.");
-        let mut asked = host.input();
-        asked["dry_run"] = json!(true);
-        assert_eq!(host.run(&PLAIN, asked, false).unwrap()["status"], "draft");
+        for value in [json!(true), json!("true"), json!(1)] {
+            let mut asked = host.input();
+            asked["dry_run"] = value;
+            assert_eq!(host.run(&PLAIN, asked, false).unwrap()["status"], "draft");
+        }
         assert_eq!(host.jobs(), 0);
         assert!(!host.dir.join("records").exists() && !host.dir.join("pending").exists());
     }
@@ -592,14 +692,65 @@ mod tests {
         // The retry carries a new request id, as a second click does.
         let mut again = host.input();
         again["request_id"] = json!("another");
-        let out = host.run(&PLAIN, again, false).unwrap();
+        let out = host.run(&PLAIN, again.clone(), false).unwrap();
         assert_eq!(out["job"]["job_id"], job_id);
+        assert_eq!(out["request"]["request_id"], "another");
         assert!(Path::new(out["manifest_path"].as_str().unwrap()).is_file());
+        // Its answer may be lost: the same id again is still that job.
+        let repeat = host.run(&PLAIN, again, false).unwrap();
+        assert_eq!(repeat["job"]["job_id"], job_id);
+        assert_eq!(repeat["manifest_path"], out["manifest_path"]);
         assert_eq!(host.jobs(), 1);
         // Once recorded, the next run is a new one.
         let next = host.run(&PLAIN, host.input(), false).unwrap();
         assert_ne!(next["job"]["job_id"], job_id);
         assert_eq!(host.jobs(), 2);
+    }
+
+    #[test]
+    fn a_request_id_stands_for_one_image_and_style() {
+        let mut host = Host::new("fake-plain");
+        host.workflow.styles.push(Style {
+            id: "two".into(),
+            label: "Two".into(),
+            prompt_fragment: "Boldly.".into(),
+        });
+        let mut input = host.input();
+        input["request_id"] = json!("id-1");
+        let first = host.run(&PLAIN, input.clone(), false).unwrap();
+        let again = host.run(&PLAIN, input.clone(), false).unwrap();
+        assert_eq!(again["job"]["job_id"], first["job"]["job_id"]);
+
+        let mut style = input.clone();
+        style["style"] = json!("two");
+        let refused = host.run(&PLAIN, style, false).unwrap_err();
+        assert_eq!(refused.code, "request_id_conflict");
+
+        let other = host.dir.join("in").join("other.png");
+        std::fs::write(&other, b"y").unwrap();
+        let mut image = input.clone();
+        image["source_path"] = json!(other.to_string_lossy());
+        let refused = host.run(&PLAIN, image, false).unwrap_err();
+        assert_eq!(refused.code, "request_id_conflict");
+
+        // The same path with other bytes is another image.
+        std::fs::write(host.dir.join("in").join("page.png"), b"z").unwrap();
+        let refused = host.run(&PLAIN, input, false).unwrap_err();
+        assert_eq!(refused.code, "request_id_conflict");
+        assert_eq!(host.jobs(), 1);
+    }
+
+    #[test]
+    fn a_run_that_made_no_job_does_not_replace_the_next_id() {
+        let host = Host::new("nanobanana");
+        for id in ["first", "second"] {
+            let mut input = host.input();
+            input["request_id"] = json!(id);
+            let refused = host.run(&UPLOADS, input, false).unwrap_err();
+            assert_eq!(refused.code, "upload_confirmation_required");
+            assert_eq!(refused.details.unwrap()["request"]["request_id"], id);
+        }
+        assert_eq!(host.jobs(), 0);
     }
 
     #[test]
