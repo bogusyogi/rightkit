@@ -52,19 +52,3 @@ enum ProfileAnswerRules {
     /// The part of a saved value the host shows back.
     static func shown(_ typed: String) -> String { String(typed.prefix(200)) }
 }
-
-/// What a schedule does with the runs it missed.
-public enum MisfirePolicy: Sendable, Equatable {
-    case skip
-    case coalesce
-    case catchUp
-
-    public init?(word: String) {
-        switch word {
-        case "skip": self = .skip
-        case "coalesce": self = .coalesce
-        case "catch_up": self = .catchUp
-        default: return nil
-        }
-    }
-}
