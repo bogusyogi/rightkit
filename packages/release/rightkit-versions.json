@@ -872,7 +872,7 @@
     "rightkit-crypto": "0.1.4",
     "rightkit-daemon": "0.9.11",
     "rightkit-daemon-remote": "0.1.0",
-    "rightkit-db": "0.5.13",
+    "rightkit-db": "0.5.14",
     "rightkit-decimal": "0.1.0",
     "rightkit-deep-link": "0.1.3",
     "rightkit-desktop-tweaks": "0.3.2",
@@ -995,7 +995,7 @@
     "rightkit-repo-graph": "0.5.0",
     "rightkit-repo-graph-grammars": "0.1.1",
     "rightkit-research": "0.1.3",
-    "rightkit-review": "0.6.1",
+    "rightkit-review": "0.6.2",
     "rightkit-roots": "0.3.5",
     "rightkit-sandbox": "0.7.1",
     "rightkit-scheduler": "0.4.0",
@@ -1932,7 +1932,8 @@
       "0.5.9",
       "0.5.10",
       "0.5.11",
-      "0.5.12"
+      "0.5.12",
+      "0.5.13"
     ],
     "rightkit-deep-link": [
       "0.1.1",
@@ -2689,7 +2690,8 @@
     "rightkit-review": [
       "0.2.0",
       "0.4.0",
-      "0.6.0"
+      "0.6.0",
+      "0.6.1"
     ],
     "rightkit-roots": [
       "0.2.1",

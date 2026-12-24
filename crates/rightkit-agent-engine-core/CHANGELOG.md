@@ -1,6 +1,16 @@
 # Changelog
 ## 0.3.0
 
+- **Security:** through a link inside the workspace, an Allow for the target alone ran the call and hid an Ask or Deny for the path as written; both paths are judged now, so an Allow must cover both. Not compiled.
+- **Security:** on Mac and Linux an absolute path such as `/ws/up/../../private/k.png` read as outside the workspace while it opened a file inside; that file is judged now. Not compiled.
+- **Security:** a write tool with no statement of its arguments, such as a host's own, changed an existing test file without asking; it asks again. Not compiled.
+- **Security:** an Allow such as `docs/*` let the agent write a link outside it, such as `CLAUDE.md` pointing into `docs`, and the write replaced the link. An Allow must now cover the link too. Not compiled.
+- **Security:** on Mac and Linux, `src/link/../key.png` was judged as `src/key.png` while a tool could open the file beside the link's target. Both are now judged: a Deny on either holds, an Allow must cover both. Not compiled.
+- **Security:** a file rule could be missed when the agent wrote the file another way: an absolute path for a relative rule or the reverse, `..`, `//`, `\`, a link, or a name Windows trims such as `private./key.txt`; an approval rule matching one way could hide a Deny matching another. Each rule is now judged on the file the disk opens, the first matching rule wins once, and the path as written can only make the answer stricter. Not compiled.
+- An Allow for a folder now covers its files however the call writes them (relative, absolute, `./`), and no longer a file a link there leads to, such as `src/link/key` when `src/link` points at `secrets`: the rules must allow that file too. Not compiled.
+- **Security:** a relative rule no longer counts the folders above the workspace when the call wrote a relative path. Not compiled.
+- The build could take a `rightkit-agent-policy` too old for this version; it now requires 0.2.6. Not compiled.
+- The approval card for a change on GitHub, such as `merge_pr`, said "A file change". It now says the call reaches an outside service and cannot be taken back. Not compiled.
 - Fixed: after a rewind, reading a file again could answer "unchanged since earlier read" although its content was no longer in context; the file is sent again. Not compiled. (audit viewright-005-2)
 - Fixed: after rewinding a nearly full session the next turn could summarize the now short history, because the old context size stayed; the size is estimated again, an inline image as one image and not as its base64 text. Not compiled. (audit viewright-005-3)
 - Fixed: stopping a turn while a tool ran dropped the finished reply's tokens and cost from the totals and the budget; they are counted once, at the prices of that request, with its `turnUsage`. Not compiled. (audit viewright-005-4)
