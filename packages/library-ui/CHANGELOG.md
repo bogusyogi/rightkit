@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (unpublished; 0.2.7 was never published)
+- `useHistoryLibrary`: the total goes down when records are deleted. Not compiled.
 - A transcript that cannot be saved as a file now shows the error; it used to say nothing. New option `saveFailedMessage`. Not compiled.
 - A refresh of the list reads as many rows as were loaded, not only the first page, so selected rows stay and Export writes all of them. Not compiled.
 - "Load more" no longer stays on "Loading" after the list refreshed while it was reading. Not compiled.
