@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+Additive. Moved from RightPass's views; the app still supplies every word.
+- Approvals: `APPROVAL_DURATION_SECONDS`, `APPROVAL_USES`, `spanText`, `timeLeftText`, `approvalLifetime`, `canRevokeAgent`.
+- Generator: `DEFAULT_GENERATOR_SETTINGS`, `PASSWORD_LENGTH_LIMITS`, `PASSPHRASE_WORD_LIMITS`.
+- Names and forms: `identifierWords`, `fieldLabel`, `templateName`, `recordTypeOptions`, `fieldInputType`, `fieldInputMode`, `collectionName`.
+- Display: `itemSubtitle`, `shortId`, `spacedCode`, `attachmentSizeKb`.
+- `BACKUP_EXTENSION`, `joinNeedsAccount`.
+
 ## 0.2.0
 - Security: the owner queue reads the action `inject-file` with `target` and `overwrite`: a window must show both before it offers to allow it. (audit 021-1)
 
