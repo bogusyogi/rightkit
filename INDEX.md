@@ -8,7 +8,7 @@ Version columns: **Source** is the manifest version. **Published** is the latest
 
 Flags: `ok` means source, published and staged agree. `staged, not yet published` is in-flight work. `private` has no registry record by design. `MISMATCH` needs a release decision.
 
-Flagged mismatches: 2.
+Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
@@ -334,7 +334,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/onboarding` | npm | 0.6.17 | 0.6.16 | 0.6.17 | staged, not yet published |  | onboarding-ui | First-run onboarding framework: ordered steps, progress, skip/resume, legal gate first, permissions, model download and licence/trial steps. |
 | `@rightkit/outdated` | npm | 0.3.2 | 0.3.1 | 0.3.2 | staged, not yet published | right-update | dependency-updates | Per-repo dependency updater: check, apply, gate and land for cargo, pnpm, swiftpm and external-tool pins, plus a scheduled run (launchd, Task Scheduler). |
 | `@rightkit/pdf-ui` | npm | 0.3.3 | 0.3.2 | 0.3.3 | staged, not yet published |  | pdf-ui | Brand-neutral read-only PDF viewer (pdf.js) for Right Suite apps. |
-| `@rightkit/platform-ui` | npm | 0.4.8 | 0.4.6 | 0.4.7 | **MISMATCH staged 0.4.7 != source 0.4.8** |  | platform-ui | Brand-neutral platform, shortcut, and window-control primitives for Right Suite apps. |
+| `@rightkit/platform-ui` | npm | 0.4.8 | 0.4.6 | 0.4.8 | staged, not yet published |  | platform-ui | Brand-neutral platform, shortcut, and window-control primitives for Right Suite apps. |
 | `@rightkit/qa` | npm | 0.7.1 | 0.7.0 | 0.7.1 | staged, not yet published | rightkit-qa-journeys | qa-evidence | Shared QA evidence, ownership, browser helpers, and release-backdoor guards for Right Suite apps. |
 | `@rightkit/qa-chrome` | npm | 0.2.0 | 0.1.12 | 0.2.0 | staged, not yet published | rightkit-qa-chrome | browser-qa | Zero-dependency Chrome for Testing resolver, launcher and graceful close for Right Suite QA harnesses. |
 | `@rightkit/react-shell` | npm | 0.9.4 | 0.9.2 | 0.9.4 | staged, not yet published |  | app-shell-ui | Brand-neutral React frame for Right Suite desktop apps: optional fused sidebar+titlebar layout with slots, command palette, shortcut registry/help, toasts, modals, context menus, ui kit, theme hooks. |
@@ -349,7 +349,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/terminal-ui` | npm | 0.2.0 | 0.1.0 | 0.2.0 | staged, not yet published |  | terminal-ui-components | Persistent terminal pane and its React hook. |
 | `@rightkit/theme` | npm | 0.3.6 | 0.3.5 | 0.3.6 | staged, not yet published | rightkit-theme | theme-ui | Brand file to CSS tokens generator for Right Suite apps: light/dark/system, derived dark accent, WCAG contrast and hard-coded-colour checks, runtime brand application. |
 | `@rightkit/vault-extension-core` | npm | 0.3.0 | 0.2.0 | 0.3.0 | staged, not yet published |  | vault-extension-core | Rules and headless engine of a password-vault browser extension: background controller, page agent, frame and origin checks, lockdown state, pending captures, account choice, form classification, card and address fill plans, generation policy and site rules. |
-| `@rightkit/vault-ui` | npm | 0.3.0 | 0.1.1 | 0.2.0 | **MISMATCH staged 0.2.0 != source 0.3.0** |  | password-vault-window | Headless client logic for a password vault window: typed engine calls, item editing, approvals, sync state, pairing, timed reveal and clipboard. No copy, theme or components. |
+| `@rightkit/vault-ui` | npm | 0.3.0 | 0.1.1 | 0.3.0 | staged, not yet published |  | password-vault-window | Headless client logic for a password vault window: typed engine calls, item editing, approvals, sync state, pairing, timed reveal and clipboard. No copy, theme or components. |
 | `@rightkit/vault-web` | npm | 0.3.0 | 0.2.0 | 0.3.0 | staged, not yet published | rightkit-vault-wasm-build | password-vault-client | Browser vault client for Right Suite apps: the wasm vault core behind a crypto worker, a ciphertext-only store and a typed UI client. |
 | `@rightkit/video-ui` | npm | 0.2.2 | 0.2.2 | 0.2.2 | ok |  | video-ui | Video editing components (timeline, inspector, colour and caption inspectors, transcript, changes, native preview player) over a host-supplied video engine and preview session; CutRight's application UI on ./app and its Tauri host on ./tauri. |
 | `@rightkit/waitlist-worker` | npm | 0.1.2 | 0.1.1 | 0.1.2 | staged, not yet published |  | waitlist-worker | Cloudflare Worker that captures waitlist email signups in KV, rate-limits per IP and sends an optional Resend confirmation email. |
