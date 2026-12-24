@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.1.4
+- Search: `from:a OR from:b` searched only b, and a repeated filter such as `label:work -label:done` replaced the first. Both are now refused by name. Not compiled.
+- Search: `-subject:`, `-filename:`, `-has:`, a negated date or size and `-is:starred` were applied as if not negated. They are now refused by name; `-is:read` and `-is:unread` work. Not compiled.
+- Security: one letter such as a Turkish dotted I before a link made the phishing scan miss every later link, or fail. The scan now keeps its place. Not compiled.
+- Security: a sender could write `dmarc=pass` into a comment or address of the authentication header and turn a fail into 'Verified'. Only the verdict that opens each part is read, and an SPF or DMARC fail wins over a pass. Not compiled.
 
 - Search: a clock time (`10:30`) and a reply or forward prefix (`Re:invoice`, `Fwd:invoice`) are text; they were refused as unknown operators. Any other unknown operator is still refused by name. (bogusyogi/mailright#81)
 - Search: curly quotes mark a phrase like straight ones. macOS replaces typed quotes with curly ones, so a phrase search was refused as an invalid operator. (bogusyogi/mailright#14)

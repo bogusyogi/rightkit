@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.0
+- Security: the sender line said "Verified" for a passing SPF or DKIM alone, which a sender gets for their own domain while showing another address. Only a DMARC pass says it now. Not compiled.
 - Fix: merging contacts calls the new `merge_contacts` command, which carries over everything the duplicates hold.
 - Pressing New message twice while it waits for the account's addresses opens one draft. Not compiled.
 - The trust check covers every received message of a conversation, one at a time; only mail the account actually sent is skipped, so a forged mail from your own address is checked. Not compiled.
