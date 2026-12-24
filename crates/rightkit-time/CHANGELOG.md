@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.6
+- Additive, moved from a host: `month_day_year`, a UTC day with the caller's month words. Not compiled.
 - Additive, moved from a host: `twelve_hour`, the 12-hour time of day with the caller's AM and PM words. Not compiled.
 
 ## 0.1.5

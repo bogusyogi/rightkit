@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
+pub mod compiled;
 pub mod positional;
 
 use serde_json::{Map, Value};

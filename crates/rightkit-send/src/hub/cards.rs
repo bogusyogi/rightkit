@@ -261,6 +261,83 @@ pub enum Ring {
     Starting,
 }
 
+/// The word under the status ring.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RingWord {
+    Done,
+    Waiting,
+    /// How far a transfer is, from 0 to 1.
+    Part(f32),
+    Chat,
+    Off,
+    Idle,
+    Starting,
+}
+
+/// How a status ring draws what it shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RingFace {
+    /// How much of the ring is lit; `None` leaves it dark.
+    pub fraction: Option<f32>,
+    pub active: bool,
+    pub problem: bool,
+    pub complete: bool,
+    pub held: bool,
+    pub word: RingWord,
+}
+
+impl Ring {
+    pub fn face(self) -> RingFace {
+        let lit = |fraction, word, complete, held| RingFace {
+            fraction: Some(fraction),
+            active: true,
+            problem: false,
+            complete,
+            held,
+            word,
+        };
+        let dark = |word, problem| RingFace {
+            fraction: None,
+            active: false,
+            problem,
+            complete: false,
+            held: false,
+            word,
+        };
+        match self {
+            Ring::Complete => lit(1.0, RingWord::Done, true, false),
+            Ring::Transfer { waiting, fraction } => {
+                let word = if waiting {
+                    RingWord::Waiting
+                } else {
+                    RingWord::Part(fraction)
+                };
+                lit(fraction, word, false, false)
+            }
+            Ring::Chat { held } => lit(1.0, RingWord::Chat, !held, held),
+            Ring::Off => dark(RingWord::Off, false),
+            Ring::Idle { problem } => dark(RingWord::Idle, problem),
+            Ring::Starting => dark(RingWord::Starting, false),
+        }
+    }
+}
+
+/// The pills of a card with answers, and what its close button does: where one of the answers
+/// is `decline`, closing declines; a listed `close` is the close button itself, not a pill.
+pub fn close_policy<'a, A: Clone + PartialEq>(
+    buttons: &'a [(String, A)],
+    decline: A,
+    close: A,
+) -> (Vec<&'a (String, A)>, A) {
+    let pills = buttons.iter().filter(|(_, a)| *a != close).collect();
+    let closes = if buttons.iter().any(|(_, a)| *a == decline) {
+        decline
+    } else {
+        close
+    };
+    (pills, closes)
+}
+
 /// A device as a paste offers it.
 pub struct PasteTarget {
     pub device: Device,
