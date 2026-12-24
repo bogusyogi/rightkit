@@ -24,6 +24,8 @@ pub mod readings;
 #[cfg(windows)]
 pub mod render;
 #[cfg(windows)]
+pub mod status_line;
+#[cfg(windows)]
 pub mod survey;
 #[cfg(windows)]
 pub mod swell;
