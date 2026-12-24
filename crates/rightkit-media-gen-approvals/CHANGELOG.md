@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Additive, security: `shell::{Minter, ShellKind, ApproveRequest, Admitted, Refused}`, the app shell's half of an approval, moved from a host. It refuses every webview label but the host's own window (the host's command had no such check) and every kind the host did not list. Written, not compiled.
+- Additive, security: `shell::{Minter, ShellKind, ApproveRequest, Admitted, Refused}`, the app shell's half of an approval, moved from a host. It refuses every webview label but the host's own window (the host's command had no such check) and every kind the host did not list, and any `params` on a kind that takes none. Written, not compiled.
 
 ## 0.2.0
 

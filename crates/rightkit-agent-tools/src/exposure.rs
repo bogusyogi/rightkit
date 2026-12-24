@@ -24,7 +24,7 @@ use crate::spec::{
     ERR_NOT_ALLOWED, ERR_NOT_EXPOSED, ERR_UNKNOWN_TOOL,
 };
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Name tokens that are never exposed, for any app.
 pub const FORBIDDEN_TOKENS: &[&str] = &["paste", "pasting", "pasteboard", "clipboard"];
@@ -150,36 +150,68 @@ pub fn forbidden_with(name: &str, dictation: bool) -> Option<String> {
 /// spending-limit override). The refusal is [`ERR_NOT_ALLOWED`] and names the field's path, never
 /// its value. Parse arguments that arrive as JSON text first: a string is not looked inside.
 pub fn refuse_fields(args: &Value, fields: &[&str]) -> Result<(), ToolError> {
-    // A queue, not recursion: the depth is the caller's, and the shallowest field is reported.
-    let mut queue = VecDeque::from([(String::new(), args)]);
-    while let Some((path, value)) = queue.pop_front() {
+    // Containers only, each linked to its parent, so memory does not grow with key length times
+    // item count; a path is written once, on refusal. A queue, not recursion: the depth is the
+    // caller's. Breadth first, so the shallowest field is reported.
+    let mut queue: Vec<(Option<(usize, Step)>, &Value)> = vec![(None, args)];
+    let mut next = 0;
+    while let Some(&(_, value)) = queue.get(next) {
         match value {
             Value::Object(map) => {
                 for (key, inner) in map {
-                    let at = if path.is_empty() {
-                        key.clone()
-                    } else {
-                        format!("{path}.{key}")
-                    };
                     if fields.contains(&key.as_str()) {
+                        let mut steps = vec![Step::Key(key)];
+                        let mut at = next;
+                        while let Some((parent, step)) = queue[at].0 {
+                            steps.push(step);
+                            at = parent;
+                        }
                         return Err(ToolError::new(
                             ERR_NOT_ALLOWED,
-                            format!("`{at}` is not accepted from an agent"),
+                            format!("`{}` is not accepted from an agent", path_of(&steps)),
                         ));
                     }
-                    queue.push_back((at, inner));
+                    if inner.is_object() || inner.is_array() {
+                        queue.push((Some((next, Step::Key(key))), inner));
+                    }
                 }
             }
             Value::Array(items) => queue.extend(
                 items
                     .iter()
                     .enumerate()
-                    .map(|(i, item)| (format!("{path}[{i}]"), item)),
+                    .filter(|(_, item)| item.is_object() || item.is_array())
+                    .map(|(i, item)| (Some((next, Step::Index(i))), item)),
             ),
             _ => {}
         }
+        next += 1;
     }
     Ok(())
+}
+
+/// One step from a container to what it holds.
+#[derive(Clone, Copy)]
+enum Step<'a> {
+    Key(&'a str),
+    Index(usize),
+}
+
+/// `steps` run from the field up to the root.
+fn path_of(steps: &[Step]) -> String {
+    let mut path = String::new();
+    for step in steps.iter().rev() {
+        match step {
+            Step::Key(key) => {
+                if !path.is_empty() {
+                    path.push('.');
+                }
+                path.push_str(key);
+            }
+            Step::Index(i) => path.push_str(&format!("[{i}]")),
+        }
+    }
+    path
 }
 
 /// Generic control methods that can read arbitrary app content back out.
@@ -407,6 +439,15 @@ mod tests {
         )
         .unwrap();
         assert!(refuse_fields(&ordinary, &fields).is_ok());
+    }
+
+    /// A path kept per item would need 100 GB here (a 1 MiB key over 100,000 numbers).
+    #[test]
+    fn a_long_key_over_many_items_does_not_multiply_memory() {
+        let key = "k".repeat(1 << 20);
+        let mut args = serde_json::json!({});
+        args[key.as_str()] = Value::Array(vec![Value::from(0); 100_000]);
+        assert!(refuse_fields(&args, &["override_cap"]).is_ok());
     }
 
     #[test]

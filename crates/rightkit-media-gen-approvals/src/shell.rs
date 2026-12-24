@@ -15,9 +15,16 @@
 //! webview. A host whose webview can navigate or render opened content also checks the page before
 //! calling (in Tauri: `rightkit_tauri_shell::caller_gate::require_app_caller`).
 //!
-//! LIMITS: whatever runs in the trusted window can approve; a label cannot prove a human click. The
-//! guarantee is against callers that reach the engine through its commands without the secret, and
-//! against the host's other windows and webviews.
+//! A host with its own token domain sets it
+//! (`rightkit_media_gen::host::approval::set_token_domain`) before the first token is minted, in
+//! this process as in the engine: the domain is fixed at first use, and a token minted under another
+//! one is refused.
+//!
+//! LIMITS: whatever runs in the trusted window can approve; a label cannot prove a human click. A
+//! host that runs a control server able to click or evaluate script in that window lets an agent
+//! that reaches the server approve, and nothing here can tell it from the user. The guarantee is
+//! only against callers that reach the engine through its commands without the secret, and against
+//! the host's other windows and webviews.
 
 use rightkit_daemon::PrivateSecret;
 use rightkit_media_gen::host::approval as proto;
@@ -163,7 +170,12 @@ impl Minter {
                 "an approval needs the draft id and the hash the user was shown",
             ));
         }
-        if kind.input.takes_params() != request.params.as_ref().is_some_and(Value::is_object) {
+        let params_fit = if kind.input.takes_params() {
+            request.params.as_ref().is_some_and(Value::is_object)
+        } else {
+            request.params.is_none()
+        };
+        if !params_fit {
             let with: Vec<&str> = self
                 .kinds
                 .iter()
@@ -380,6 +392,8 @@ mod tests {
             blank_id,
             blank_hash,
             request(DRAFT.kind, object()),
+            request(DRAFT.kind, Some(json!("text"))),
+            request(DRAFT.kind, Some(json!([]))),
             request(RUN.kind, None),
             request(RUN.kind, Some(json!("text"))),
             request(ASSET.kind, None),
