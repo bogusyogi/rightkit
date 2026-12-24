@@ -100,25 +100,27 @@ export interface BackgroundBrowser {
   };
 }
 
-export interface BackgroundOptions {
+interface CommonBackgroundOptions {
   // The native messaging host's name.
   hostName: string;
   // The extension page whose messages count as the person's own gesture.
   popupPage: string;
-  pollAlarm: string;
-  // Optional gesture-only mode. The packaged isolated script is loaded on a selected fill, never on page load.
-  gesturePageScript?: string;
   // The limits below default to BACKGROUND_DEFAULTS.
   requestTimeoutMs?: number;
   pollMinutes?: number;
   maxMatches?: number;
   maxChoices?: number;
   maxItemIdChars?: number;
-  // Toolbar badge text: a confirmed agent session, no confirmation, and a capture waiting on a tab.
-  badge: { locked: string; unconfirmed: string; pending: string };
   cardLabels: CardLabels;
   addressLabels: AddressLabels;
 }
+
+export type BackgroundOptions = CommonBackgroundOptions & (
+  // The packaged isolated script is loaded on a selected fill, never on page load. Status is popup-only.
+  { gesturePageScript: string; pollAlarm?: never; badge?: never }
+  // Legacy static clients retain their poll, toolbar status and pending capture.
+  | { gesturePageScript?: never; pollAlarm: string; badge: { locked: string; unconfirmed: string; pending: string } }
+);
 
 export const BACKGROUND_DEFAULTS = {
   requestTimeoutMs: 15000,
@@ -178,12 +180,14 @@ export function startBackground(api: BackgroundBrowser, given: BackgroundOptions
 
   function applyLock(event: LockEvent): LockState {
     lockState = next(lockState, event);
-    if (mustPurge(lockState)) dropAllPending();
-    if (lockState.kind !== announced) {
-      announced = lockState.kind;
-      const text = lockState.kind === "open" ? "" : options.badge[lockState.kind];
-      api.action.setBadgeText({ text }).catch(() => {});
-      if (options.gesturePageScript === undefined) void broadcastLock(lockState.kind);
+    if (options.gesturePageScript === undefined) {
+      if (mustPurge(lockState)) dropAllPending();
+      if (lockState.kind !== announced) {
+        announced = lockState.kind;
+        const text = lockState.kind === "open" ? "" : options.badge[lockState.kind];
+        api.action.setBadgeText({ text }).catch(() => {});
+        void broadcastLock(lockState.kind);
+      }
     }
     return lockState;
   }
@@ -341,12 +345,14 @@ export function startBackground(api: BackgroundBrowser, given: BackgroundOptions
     out.matches = items;
     out.cards = await choicesOf(target, "card");
     out.addresses = await choicesOf(target, "identity");
-    const captured = pending.get(tabId, now(), target.origin);
-    if (captured) {
-      const update = proposeUpdate(captured.username, items);
-      out.pending = { username: captured.username, updateId: update ? update.id : null, updateTitle: update ? update.title : null };
-    } else {
-      clearBadge(tabId);
+    if (options.gesturePageScript === undefined) {
+      const captured = pending.get(tabId, now(), target.origin);
+      if (captured) {
+        const update = proposeUpdate(captured.username, items);
+        out.pending = { username: captured.username, updateId: update ? update.id : null, updateTitle: update ? update.title : null };
+      } else {
+        clearBadge(tabId);
+      }
     }
     return out;
   }
@@ -412,10 +418,13 @@ export function startBackground(api: BackgroundBrowser, given: BackgroundOptions
         return {};
       case POPUP_MESSAGES.dismiss:
         if (!fromPopup(sender)) throw new Refusal("bad_sender");
-        if (typeof message.tabId === "number" && pending.drop(message.tabId)) clearBadge(message.tabId);
+        if (options.gesturePageScript === undefined && typeof message.tabId === "number" && pending.drop(message.tabId)) {
+          clearBadge(message.tabId);
+        }
         return {};
       case PAGE_MESSAGES.lockState: {
-        // The content script learns the state for its notice. A recent confirmation is reused for this; an operation never is.
+        if (options.gesturePageScript !== undefined) throw new Refusal("bad_message");
+        // The static content script learns the state for its notice. A recent confirmation is reused for this; an operation never is.
         if (!fromTopFrameContent(sender)) throw new Refusal("bad_sender");
         const state = guard(lockState, "list", now()).allow ? lockState : await confirm();
         return { state: state.kind };
