@@ -10,7 +10,7 @@ pub use rightkit_daemon::{PeerPolicy, SigningIdentity};
     feature = "service",
     any(windows, target_os = "macos", target_os = "linux")
 ))]
-pub use service::admit_dev_entry;
+pub use service::{admit_dev_entry, isolated_engine};
 #[cfg(feature = "service")]
 pub use service::{builder, owner_session, CommandError, Control, OwnerSession};
 

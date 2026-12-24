@@ -26,6 +26,7 @@
 
 use super::settings;
 use super::{Refusal, Result, protected_store, unlock};
+use rightkit_owner_approvals::owner_proof;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::io::Read;
@@ -142,6 +143,66 @@ pub enum KeyRead {
     AlreadySet,
 }
 
+const NOT_OWNER_ONLY: &str = "that setting is not an owner-only setting";
+
+fn owner_only(key: &str) -> std::result::Result<(), String> {
+    if settings::is_protected(key) {
+        Ok(())
+    } else {
+        Err(NOT_OWNER_ONLY.to_string())
+    }
+}
+
+/// The parameters of `remote.settings.challenge` from the hub. A setting that is not owner-only is
+/// refused before the engine is asked.
+pub fn hub_challenge_params(key: &str, value: &Value) -> std::result::Result<Value, String> {
+    owner_only(key)?;
+    Ok(json!({ "key": key, "value": value }))
+}
+
+/// The parameters of `remote.settings.set` with a signature the hub's page made. A setting that is
+/// not owner-only is refused before the engine is asked.
+pub fn hub_signed_params(
+    key: &str,
+    value: &Value,
+    challenge: &str,
+    sig: &Value,
+) -> std::result::Result<Value, String> {
+    owner_only(key)?;
+    Ok(json!({ "key": key, "value": value, "challenge": challenge, "sig": sig }))
+}
+
+/// The hub's change of one owner-only setting: refused when it is not one; an empty PIN is none;
+/// with no PIN and an attached engine (`resident`), `sign` asks this computer's key; then `send`
+/// carries the parameters of `remote.settings.set`.
+pub async fn hub_setting_change<T, Signed, Sent>(
+    key: &str,
+    value: &Value,
+    pin: Option<String>,
+    resident: bool,
+    sign: impl FnOnce() -> Signed,
+    send: impl FnOnce(Value) -> Sent,
+) -> std::result::Result<T, String>
+where
+    Signed: Future<Output = Option<Value>>,
+    Sent: Future<Output = std::result::Result<T, String>>,
+{
+    owner_only(key)?;
+    let pin = owner_proof::given_pin(pin);
+    let signed = if owner_proof::pin_asks_this_computer(pin.as_deref(), resident) {
+        sign().await
+    } else {
+        None
+    };
+    send(owner_proof::setting_params(
+        key,
+        value,
+        pin.as_deref(),
+        signed,
+    ))
+    .await
+}
+
 /// The hub's end of the owner channel: the key it was handed and the last counter and stamp it
 /// wrote (`owner_channel_mac`).
 pub struct OwnerChannel {
@@ -180,6 +241,24 @@ impl OwnerChannel {
             return KeyRead::AlreadySet;
         }
         KeyRead::Kept
+    }
+
+    /// When this process was started with `flag`, reads the key from stdin in the job `spawn`
+    /// runs; `already_set` hears of a second key. A process started without the flag reads nothing.
+    pub fn take_piped_key(
+        &'static self,
+        flag: &str,
+        spawn: impl FnOnce(Box<dyn FnOnce() + Send>),
+        already_set: fn(),
+    ) {
+        if !std::env::args().any(|a| a == flag) {
+            return;
+        }
+        spawn(Box::new(move || {
+            if self.read_key(&mut std::io::stdin().lock()) == KeyRead::AlreadySet {
+                already_set();
+            }
+        }));
     }
 
     pub fn signs(&self) -> bool {
@@ -932,6 +1011,77 @@ pub fn take() -> Vec<(String, Value)> {
 #[cfg(test)]
 mod hub_tests {
     use super::*;
+    use std::cell::RefCell;
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    fn ready<F: Future>(future: F) -> F::Output {
+        match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(output) => output,
+            Poll::Pending => panic!("the steps of this test never wait"),
+        }
+    }
+
+    fn change(
+        key: &str,
+        pin: Option<&str>,
+    ) -> (Vec<&'static str>, std::result::Result<Value, String>) {
+        let order = RefCell::new(Vec::new());
+        let sent = ready(hub_setting_change(
+            key,
+            &json!(true),
+            pin.map(str::to_string),
+            true,
+            || async {
+                order.borrow_mut().push("sign");
+                Some(json!({ "challenge": "c", "sig": "s" }))
+            },
+            |params| {
+                order.borrow_mut().push("send");
+                async move { Ok(params) }
+            },
+        ));
+        (order.into_inner(), sent)
+    }
+
+    #[test]
+    fn a_setting_that_is_not_owner_only_is_refused_before_anything_is_asked() {
+        let (order, sent) = change("theme", None);
+        assert!(order.is_empty());
+        assert_eq!(sent, Err(NOT_OWNER_ONLY.to_string()));
+        assert!(hub_challenge_params("theme", &json!(1)).is_err());
+        assert!(hub_signed_params("theme", &json!(1), "c", &json!("s")).is_err());
+    }
+
+    #[test]
+    fn an_owner_only_change_asks_this_computer_only_without_a_pin() {
+        let (order, sent) = change(settings::KEY_READ_ONLY, Some(""));
+        assert_eq!(order, ["sign", "send"]);
+        assert_eq!(
+            sent,
+            Ok(
+                json!({ "key": settings::KEY_READ_ONLY, "value": true, "challenge": "c", "sig": "s" })
+            )
+        );
+        let (order, sent) = change(settings::KEY_READ_ONLY, Some("1234"));
+        assert_eq!(order, ["send"]);
+        assert_eq!(
+            sent,
+            Ok(json!({ "key": settings::KEY_READ_ONLY, "value": true, "pin": "1234" }))
+        );
+    }
+
+    #[test]
+    fn a_key_is_read_only_when_the_flag_was_passed() {
+        static CHANNEL: OwnerChannel = OwnerChannel::new();
+        let mut spawned = 0;
+        CHANNEL.take_piped_key("--not-passed-to-this-test", |_| spawned += 1, || {});
+        assert_eq!(spawned, 0);
+        let own = std::env::args().next().expect("the program's name");
+        CHANNEL.take_piped_key(&own, |_| spawned += 1, || {});
+        assert_eq!(spawned, 1);
+        assert!(!CHANNEL.signs());
+    }
 
     #[test]
     fn a_command_nothing_vouches_for_is_refused() {

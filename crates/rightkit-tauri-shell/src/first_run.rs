@@ -39,6 +39,7 @@ pub struct FirstRunOptions {
 pub struct FirstRun {
     options: FirstRunOptions,
     route: Mutex<Option<String>>,
+    skip: Option<fn() -> bool>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -72,7 +73,19 @@ impl FirstRun {
         Self {
             options,
             route: Mutex::new(None),
+            skip: None,
         }
+    }
+
+    /// While `skip` answers true (a session a tester drives), the first-run window neither stands
+    /// in for the main window nor opens.
+    pub const fn skip_when(mut self, skip: fn() -> bool) -> Self {
+        self.skip = Some(skip);
+        self
+    }
+
+    fn skipped(&self) -> bool {
+        self.skip.is_some_and(|skip| skip())
     }
 
     fn route(&self) -> MutexGuard<'_, Option<String>> {
@@ -133,8 +146,9 @@ impl FirstRun {
     /// Shows the first-run window in place of the main window while setup is not done, and keeps
     /// `route` for later. `false` when the main window may open. Call on the main thread.
     pub fn intercept(&self, app: &AppHandle<Wry>, route: &Option<String>) -> bool {
-        if app.get_webview_window(self.options.label).is_none()
-            && (self.options.done)() != Some(false)
+        if self.skipped()
+            || (app.get_webview_window(self.options.label).is_none()
+                && (self.options.done)() != Some(false))
         {
             return false;
         }
@@ -145,6 +159,9 @@ impl FirstRun {
 
     /// Goes back to the first-run window and destroys the main one.
     pub fn open(&'static self, app: &AppHandle<Wry>, route: Option<String>) -> Result<(), String> {
+        if self.skipped() {
+            return Ok(());
+        }
         self.remember(route);
         let handle = app.clone();
         app.run_on_main_thread(move || {
@@ -187,6 +204,31 @@ impl FirstRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_first_run_is_skipped_only_while_the_host_says_so() {
+        const OPTIONS: FirstRunOptions = FirstRunOptions {
+            label: "welcome",
+            title: "",
+            page: "",
+            size: (1.0, 1.0),
+            min_size: (1.0, 1.0),
+            margin: 0.0,
+            reserved_height: 0.0,
+            main_label: "main",
+            done: || Some(false),
+            deadline: Duration::from_secs(1),
+            poll: Duration::from_millis(1),
+            unfinished: "",
+            carry_on: CarryOn(|_, _| {}),
+            create_failed: |_| {},
+            shown: |_, _| {},
+            open_main: |_, _| {},
+        };
+        assert!(!FirstRun::new(OPTIONS).skipped());
+        assert!(!FirstRun::new(OPTIONS).skip_when(|| false).skipped());
+        assert!(FirstRun::new(OPTIONS).skip_when(|| true).skipped());
+    }
 
     #[test]
     fn a_window_docks_right_and_shrinks_only_to_its_minimum() {

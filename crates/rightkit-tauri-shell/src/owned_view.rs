@@ -29,6 +29,22 @@ const ENVIRONMENT: [&str; 11] = [
 
 const MAX_REPLY_BYTES: u32 = 8 * 1024 * 1024;
 
+/// The `live` window of a companion that has no offscreen view: none in a hidden session, which
+/// never reads another process's panel.
+pub fn live_window_unless_hidden(
+    live: impl FnOnce() -> Option<(u32, isize)>,
+) -> Option<(u32, isize)> {
+    unless(crate::lifecycle::qa_hidden(), live)
+}
+
+fn unless(hidden: bool, live: impl FnOnce() -> Option<(u32, isize)>) -> Option<(u32, isize)> {
+    if hidden {
+        None
+    } else {
+        live()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct ViewOptions {
     /// The argument that starts the program as a view.
@@ -49,6 +65,7 @@ struct Panel {
 pub struct OwnedView {
     options: ViewOptions,
     panel: Mutex<Option<Panel>>,
+    hidden_only: bool,
 }
 
 impl OwnedView {
@@ -56,7 +73,43 @@ impl OwnedView {
         Self {
             options,
             panel: Mutex::new(None),
+            hidden_only: false,
         }
+    }
+
+    /// The view serves a hidden session only ([`crate::lifecycle::qa_hidden`]): anywhere else a
+    /// find shuts it down and finds nothing, and nothing is read.
+    pub const fn only_when_hidden(mut self) -> Self {
+        self.hidden_only = true;
+        self
+    }
+
+    fn withheld(&self, hidden: bool) -> bool {
+        self.hidden_only && !hidden
+    }
+
+    /// The companion window an owner session reads. A hidden session has only the view this
+    /// process owns (`owned`), never a panel of another process; otherwise the view is shut down
+    /// and the `live` window is found.
+    pub fn owned_or_live(
+        &self,
+        owned: impl FnOnce() -> Option<(u32, isize)>,
+        live: impl FnOnce() -> Option<(u32, isize)>,
+    ) -> Option<(u32, isize)> {
+        self.pick(crate::lifecycle::qa_hidden(), owned, live)
+    }
+
+    fn pick(
+        &self,
+        hidden: bool,
+        owned: impl FnOnce() -> Option<(u32, isize)>,
+        live: impl FnOnce() -> Option<(u32, isize)>,
+    ) -> Option<(u32, isize)> {
+        if hidden {
+            return owned();
+        }
+        self.shutdown();
+        live()
     }
 
     pub fn shutdown(&self) {
@@ -77,6 +130,10 @@ impl OwnedView {
         mut locate: impl FnMut(u32, u32) -> Option<isize>,
         verify: impl FnOnce(u32) -> bool,
     ) -> Option<(u32, isize)> {
+        if self.withheld(crate::lifecycle::qa_hidden()) {
+            self.shutdown();
+            return None;
+        }
         let mut current = self.panel.lock().ok()?;
         let needs_panel = match current.as_mut() {
             Some(panel) => panel.child.try_wait().ok()?.is_some(),
@@ -105,6 +162,9 @@ impl OwnedView {
 
     /// The reply to one `operation` for the window `find` returned. A failed read drops the child.
     pub fn read(&self, pid: u32, window: u32, operation: u8) -> Option<Vec<u8>> {
+        if self.withheld(crate::lifecycle::qa_hidden()) {
+            return None;
+        }
         let mut current = self.panel.lock().ok()?;
         let panel = current.as_mut()?;
         if panel.child.id() != pid
@@ -222,6 +282,24 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hidden_session_never_reaches_a_live_window() {
+        const OPTIONS: ViewOptions = ViewOptions {
+            argument: "--view",
+            greeting: b"hello\n",
+            thread: "view",
+        };
+        static VIEW: OwnedView = OwnedView::new(OPTIONS).only_when_hidden();
+        assert!(VIEW.withheld(false) && !VIEW.withheld(true));
+        assert!(!OwnedView::new(OPTIONS).withheld(false));
+        let owned = || Some((1, 1));
+        let live = || Some((2, 2));
+        assert_eq!(VIEW.pick(true, owned, || panic!("live")), Some((1, 1)));
+        assert_eq!(VIEW.pick(false, || panic!("owned"), live), Some((2, 2)));
+        assert_eq!(unless(true, || panic!("live")), None);
+        assert_eq!(unless(false, live), Some((2, 2)));
+    }
 
     #[test]
     fn a_reply_needs_a_window_and_a_bounded_length() {
