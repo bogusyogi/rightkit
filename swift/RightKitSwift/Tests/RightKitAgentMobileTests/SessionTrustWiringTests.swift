@@ -33,7 +33,10 @@ private final class ScriptedEngine: @unchecked Sendable {
     private var holdsTurns = false
     private var holdsCheckpoints = false
     private var refusesToOpen = false
+    private var holdsOpening = false
+    private var opening = false
 
+    var isOpening: Bool { lock.withLock { opening } }
     var opened: [String] { lock.withLock { openedTrusts } }
     var turns: [Turn] { lock.withLock { finished } }
     var isRunningATurn: Bool { lock.withLock { !running.isEmpty } }
@@ -48,12 +51,23 @@ private final class ScriptedEngine: @unchecked Sendable {
             holdsTurns = false
             holdsCheckpoints = false
             refusesToOpen = false
+            holdsOpening = false
+            opening = false
         }
     }
 
     func holdTurns(_ hold: Bool) { lock.withLock { holdsTurns = hold } }
     func holdCheckpoints(_ hold: Bool) { lock.withLock { holdsCheckpoints = hold } }
-    func refuseToOpen() { lock.withLock { refusesToOpen = true } }
+    func refuseToOpen(_ refuse: Bool) { lock.withLock { refusesToOpen = refuse } }
+    func holdOpening(_ hold: Bool) { lock.withLock { holdsOpening = hold } }
+
+    /// The last step of opening an engine: its tool names are asked for.
+    func toolNames() -> UnsafeMutablePointer<CChar>? {
+        lock.withLock { opening = holdsOpening }
+        block { !holdsOpening }
+        lock.withLock { opening = false }
+        return nil
+    }
 
     private func block(until ready: () -> Bool) {
         let deadline = Date().addingTimeInterval(5)
@@ -132,7 +146,7 @@ private func scriptedEngine() -> LocalAgentEngine {
         runtimeGoalAudit: { _ in nil },
         runtimeGoalStop: { _ in nil },
         runtimeDiffWalkthrough: { _, _ in nil },
-        runtimeToolNames: { _ in nil },
+        runtimeToolNames: { _ in scripted.toolNames() },
         runtimeResolveApproval: { _, _, _ in 0 },
         runtimeResolveQuestion: { _, _, _ in 0 },
         runtimeResolvePlan: { _, _, _ in 0 },
@@ -200,6 +214,18 @@ private let labels = AgentSessionScreenLabels(
     noModelsEnabled: { $0 }, noProject: { $0 }, noGitHubRemote: { $0 }, unreadableProject: { name, _ in name },
     sessionNotFound: { $0 }, noTemplate: { $0 })
 
+/// A host that waits between being handed a launch and opening it.
+@MainActor
+private final class HostWait {
+    var holds = false
+    private(set) var isWaiting = false
+
+    func pass() async {
+        isWaiting = holds
+        while holds { try? await Task.sleep(for: .milliseconds(2)) }
+    }
+}
+
 /// An open chat in a project, on screen, as after its first message.
 @MainActor
 private struct Screen {
@@ -207,7 +233,8 @@ private struct Screen {
     let host: AgentSessionScreenHost
     let project: LocalWorkspace
     let decisions: LocalWorkspaceTrustStore
-    let account: ProviderAccount
+    let wait: HostWait
+    private let cleanup: [@MainActor () -> Void]
 
     init(trust: String) async throws {
         scripted.reset()
@@ -215,6 +242,13 @@ private struct Screen {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let suite = "rightkit.tests.trustwiring.\(UUID().uuidString)"
+        // What this test made goes again, also when the set-up itself throws.
+        var cleanup: [@MainActor () -> Void] = [
+            { try? FileManager.default.removeItem(at: folder) },
+            { UserDefaults.standard.removePersistentDomain(forName: suite) },
+        ]
+        var isSetUp = false
+        defer { if !isSetUp { cleanup.reversed().forEach { $0() } } }
         let defaults = try #require(UserDefaults(suiteName: suite))
         let engine = scriptedEngine()
         let model = AgentConversationModel(host: AgentConversationHost(
@@ -228,6 +262,7 @@ private struct Screen {
             secrets: SecretStore(service: suite))
         let account = ProviderAccount(
             label: "Provider", wireProtocol: .openai, baseURL: "https://example.invalid", model: "m")
+        cleanup.append { providers.remove(account) }
         try providers.save(account, apiKey: "key")
         let workspaces = LocalWorkspaceStore(
             defaultsKey: "workspaces", unavailableRoot: folder, resolveRoot: { folder }, defaults: defaults)
@@ -244,6 +279,7 @@ private struct Screen {
         let settings = AgentSessionEngineSettings(
             engine: engine, bundledSkillsDir: nil, budgetCeilingKey: "ceiling",
             removedAccountID: "removed", removedModelID: "removed", removedMessage: "")
+        let wait = HostWait()
         let host = AgentSessionScreenHost(
             providers: providers,
             routing: RoleModelRoutingStore<String>(defaultsKey: "routing", defaults: defaults),
@@ -273,6 +309,7 @@ private struct Screen {
                     defaults: defaults)
             },
             launch: { request in
+                await wait.pass()
                 await model.start(
                     request, settings: settings, sessions: sessions, drafts: drafts,
                     draftScope: draftScope, cloudflare: nil, lockGate: lockGate)
@@ -289,7 +326,9 @@ private struct Screen {
         self.host = host
         self.project = project
         self.decisions = decisions
-        self.account = account
+        self.wait = wait
+        self.cleanup = cleanup
+        isSetUp = true
     }
 
     func decide(_ trust: String) async {
@@ -297,7 +336,28 @@ private struct Screen {
         await session.trustChanged(for: project.id, host: host)
     }
 
-    func close() { host.providers.remove(account) }
+    func close() { cleanup.reversed().forEach { $0() } }
+
+    var draftOfOpenChat: String { session.model.currentSessionId.map { draft(of: $0) } ?? "" }
+
+    func draft(of sessionID: String) -> String { host.drafts.load(scope: host.draftScope(sessionID)) }
+
+    /// What the screen's observer does with returned words.
+    func takeReturns() { session.restoreToComposer(session.model.takeComposerReturns(), host: host) }
+
+    /// Sends "one" on a chat whose engine is reopening for a grant, and runs `close` before it has opened.
+    func sendThenCloseMidReopen(_ close: @escaping @MainActor () async -> Void) async {
+        await decide(trusted)
+        scripted.holdOpening(true)
+        let send = Task { await session.model.send("one") }
+        await until { scripted.isOpening }
+        let closing = Task { await close() }
+        await until { session.model.state == .idle }
+        scripted.holdOpening(false)
+        await closing.value
+        await send.value
+        takeReturns()
+    }
 }
 
 @MainActor
@@ -405,11 +465,101 @@ struct SessionTrustWiringTests {
         let screen = try await Screen(trust: untrusted)
         defer { screen.close() }
         await screen.decide(trusted)
-        scripted.refuseToOpen()
+        scripted.refuseToOpen(true)
         await screen.session.model.send("one")
+        screen.takeReturns()
 
         #expect(scripted.turns.isEmpty)
-        #expect(screen.session.model.composerReturns.map(\.text) == ["one"])
+        #expect(screen.session.composer == "one")
+    }
+
+    @Test func aReopenThatFailsKeepsAQueuedMessageQueued() async throws {
+        let screen = try await Screen(trust: untrusted)
+        defer { screen.close() }
+        scripted.holdTurns(true)
+        let send = Task { await screen.session.model.send("one") }
+        await until { scripted.isRunningATurn }
+        await screen.session.model.send("two")
+        await screen.decide(trusted)
+        scripted.refuseToOpen(true)
+        scripted.holdTurns(false)
+        await send.value
+
+        scripted.refuseToOpen(false)
+        await screen.session.model.send("three")
+
+        #expect(scripted.turns.map(\.text) == ["one", "three"])
+        #expect(screen.session.model.queuedInstructions.map(\.text) == ["two"])
+        await screen.session.model.resumeQueue()
+        #expect(scripted.turns.map(\.text) == ["one", "three", "two"])
+    }
+
+    @Test func aRevokeDuringTheReopenGivesTheMessageBack() async throws {
+        let screen = try await Screen(trust: untrusted)
+        defer { screen.close() }
+
+        await screen.sendThenCloseMidReopen { await screen.decide(untrusted) }
+
+        #expect(scripted.turns.isEmpty)
+        #expect(scripted.opened == [untrusted, trusted, untrusted])
+        #expect(screen.session.composer == "one")
+        #expect(screen.draftOfOpenChat == "one")
+    }
+
+    @Test func switchingChatsDuringTheReopenLeavesTheMessageInItsOwnDraft() async throws {
+        let screen = try await Screen(trust: untrusted)
+        defer { screen.close() }
+        let first = try #require(screen.session.model.currentSessionId)
+        let other = screen.host.sessions.create(
+            workspaceId: screen.project.id, providerAccountId: screen.account.id, model: "m")
+
+        await screen.sendThenCloseMidReopen { await screen.session.resume(other, host: screen.host) }
+
+        #expect(scripted.turns.isEmpty)
+        #expect(screen.draft(of: first) == "one")
+        #expect(screen.session.composer.isEmpty)
+    }
+
+    @Test func deletingTheChatDuringTheReopenKeepsTheMessageForUndo() async throws {
+        let screen = try await Screen(trust: untrusted)
+        defer { screen.close() }
+        let id = try #require(screen.session.model.currentSessionId)
+        let record = try #require(screen.host.sessions.record(id: id))
+
+        await screen.sendThenCloseMidReopen {
+            _ = await screen.session.deleteChat(record, host: screen.host, returnHome: {})
+        }
+
+        #expect(scripted.turns.isEmpty)
+        #expect(screen.draft(of: id) == "one")
+    }
+
+    /// A chat closed before the send has even started.
+    @Test func aMessageSentToAClosedChatComesBackToIt() async throws {
+        let screen = try await Screen(trust: trusted)
+        defer { screen.close() }
+        let id = try #require(screen.session.model.currentSessionId)
+        await screen.session.model.shutDown()
+
+        await screen.session.model.send("one")
+        screen.takeReturns()
+
+        #expect(screen.draft(of: id) == "one")
+    }
+
+    /// The new chat is not open yet, so the decision reaches nothing but the launch waiting in the host.
+    @Test func aRevokeWhileTheHostWaitsOpensUntrusted() async throws {
+        let screen = try await Screen(trust: trusted)
+        defer { screen.close() }
+        screen.wait.holds = true
+        let start = Task { await screen.session.start(host: screen.host) }
+        await until { screen.wait.isWaiting }
+
+        await screen.decide(untrusted)
+        screen.wait.holds = false
+        await start.value
+
+        #expect(scripted.opened == [trusted, untrusted])
     }
 }
 #endif

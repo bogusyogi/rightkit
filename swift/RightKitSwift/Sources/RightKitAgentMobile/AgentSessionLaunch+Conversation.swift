@@ -99,7 +99,13 @@ extension AgentConversationModel {
         cloudflare: CloudflareAccountStore?,
         lockGate: AppLockGate?
     ) async {
-        await start(launch.conversationStart(
+        var launch = launch
+        if let trustAtOpen = launch.trustAtOpen {
+            guard let trust = trustAtOpen() else { return }
+            launch.workspaceTrust = trust
+        }
+        let opening = launch
+        await start(opening.conversationStart(
             removedAccountID: settings.removedAccountID,
             removedModelID: settings.removedModelID,
             removedMessage: settings.removedMessage,
@@ -110,7 +116,7 @@ extension AgentConversationModel {
             lockGate: lockGate,
             launch: { host in
                 try await host.launch(
-                    configuration: launch.engineConfiguration(
+                    configuration: opening.engineConfiguration(
                         bundledSkillsDir: settings.bundledSkillsDir,
                         budgetCeilingKey: settings.budgetCeilingKey),
                     engine: settings.engine

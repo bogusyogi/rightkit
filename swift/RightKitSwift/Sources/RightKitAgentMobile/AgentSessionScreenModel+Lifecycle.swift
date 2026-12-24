@@ -205,6 +205,16 @@ extension AgentSessionScreenModel {
         host: AgentSessionScreenHost
     ) async throws {
         let root = host.workspaces.url(for: workspace)
+        let decisions = host.workspaceTrust
+        let sessionID = record.id
+        let workspaceID = workspace.id
+        // Records what the engine opens with, or answers nil once a newer launch has taken over.
+        let trustAtOpen: @MainActor @Sendable () -> String? = { [weak self] in
+            guard let self, revision == self.launchRevision else { return nil }
+            let trust = AgentSessionTrust.current(for: workspaceID, decisions)
+            self.launched = AgentLaunchedTrust(sessionID: sessionID, workspaceID: workspaceID, trust: trust)
+            return trust
+        }
         try await AgentSessionTrust.open(
             workspace.id, decisions: host.workspaceTrust, isCurrent: { revision == self.launchRevision },
             // A connector that cannot be loaded stops the launch.
@@ -221,7 +231,8 @@ extension AgentSessionScreenModel {
                     record: record,
                     workspace: root,
                     workspaceTrust: trust,
-                    mcpServers: mcpServers
+                    mcpServers: mcpServers,
+                    trustAtOpen: trustAtOpen
                 ))
             })
     }

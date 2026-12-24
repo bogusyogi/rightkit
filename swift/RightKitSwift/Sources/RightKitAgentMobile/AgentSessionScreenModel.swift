@@ -189,12 +189,16 @@ extension AgentSessionScreenModel {
         _ record: AgentSessionRecord<TranscriptMessage, UsageState>,
         host: AgentSessionScreenHost, returnHome: () -> Void
     ) async -> AgentSessionRecord<TranscriptMessage, UsageState> {
+        var unsent: String?
         if model.currentSessionId == record.id {
             supersedeLaunch()
+            unsent = model.takeUnsent()
             await model.shutDown()
             returnHome()
         }
         host.drafts.remove(scope: host.draftScope(record.id))
+        // A message that had not started stays as the chat's draft, so undoing the delete brings it back.
+        if let unsent { host.drafts.save(unsent, scope: host.draftScope(record.id)) }
         let deleted = host.sessions.record(id: record.id) ?? record
         host.sessions.delete(id: record.id)
         return deleted
@@ -244,8 +248,8 @@ extension AgentSessionScreenModel {
     ) async {
         let created = await startSession(host: host)
         guard let created, model.currentSessionId == created else {
-            // Another chat was opened while this one was starting: the words wait on the launcher.
-            if model.currentSessionId != nil { homeDraft = initialMessage }
+            // It did not open, or another chat took its place: the words also wait on the launcher.
+            homeDraft = initialMessage
             return
         }
         guard model.state == .ready || model.state == .running else { return }

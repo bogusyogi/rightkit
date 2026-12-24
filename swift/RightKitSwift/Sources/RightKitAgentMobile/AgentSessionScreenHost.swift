@@ -34,9 +34,12 @@ public struct AgentSessionLaunch: Sendable {
     public let cloudflare: LocalRuntimeCloudflareConfiguration?
     public let record: AgentSessionRecord<TranscriptMessage, UsageState>
     public let workspace: URL
-    public let workspaceTrust: String
+    public internal(set) var workspaceTrust: String
     /// The enabled MCP connectors, with their credentials.
     public let mcpServers: [LocalRuntimeMCPConfiguration]
+    /// Read as the engine is about to open, since the host may have waited: the trust to open with, or nil
+    /// when a newer launch has taken over.
+    var trustAtOpen: (@MainActor @Sendable () -> String?)? = nil
 }
 
 @MainActor
