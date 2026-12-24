@@ -766,7 +766,7 @@ impl SessionEngine {
         let Some(grant) = denial.requested_grant.filter(|grant| !grant.is_empty()) else {
             return;
         };
-        let Some(questioner) = self.questioner.clone() else {
+        let Some(questioner) = self.stoppable_questioner() else {
             return;
         };
         if !questioner.supports_sandbox_grants() {

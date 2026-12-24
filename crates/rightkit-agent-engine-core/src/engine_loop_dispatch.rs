@@ -52,9 +52,12 @@ impl SessionEngine {
             receipt_binding: crate::verify_fanout::ReceiptBinding::Enforced {
                 receipts: &receipts,
             },
-            command_verifiers: crate::verify_fanout::default_command_verifiers(
-                &self.workspace_root,
-            ),
+            // A stopped turn starts no process of its own.
+            command_verifiers: if self.interrupt_is_pending() {
+                Vec::new()
+            } else {
+                crate::verify_fanout::default_command_verifiers(&self.workspace_root)
+            },
             budgets: crate::verify_fanout::VerifyBudgets::default(),
         })
         .await;
@@ -279,8 +282,9 @@ impl SessionEngine {
 
         let mut started_calls = 0usize;
         'runs: for run in runs {
+            // A stop leaves the loop, not the reply: the finished calls still get their hooks and checks.
             if self.stop_before_next_call(sid, &response.tool_calls, &mut turn_results) {
-                return ToolDispatchOutcome::Continue;
+                break;
             }
             // A steer or cancel that arrived while earlier calls ran is read before the next call
             // starts: the rest are recorded as not run and the next iteration applies it.
@@ -325,7 +329,7 @@ impl SessionEngine {
                     // `can_dispatch_readonly_fast`.
                     for call in &calls {
                         if self.stop_before_next_call(sid, &response.tool_calls, &mut turn_results) {
-                            return ToolDispatchOutcome::Continue;
+                            break 'runs;
                         }
                         if started_calls > 0 && self.steer_is_pending() {
                             let unfinished: Vec<ToolCall> = response

@@ -317,7 +317,7 @@ impl SessionEngine {
         let content_provenance = self.content_provenance.clone();
         let spawner = self.spawner.clone();
         let subagent_supervisor = self.subagent_supervisor.clone();
-        let questioner = self.questioner.clone();
+        let questioner = self.stoppable_questioner();
         #[cfg(feature = "host")]
         let background_shells = self.background_shells.clone();
         let file_service = self.file_service.clone();
@@ -333,7 +333,7 @@ impl SessionEngine {
         let execution_backend_registry = self.execution_backend_registry.clone();
         let mcp_channel = self.mcp_channel.clone();
         let toolset = self.toolset.clone();
-        let plan_exit = self.plan_exit.clone();
+        let plan_exit = self.stoppable_plan_exit();
         let message_dispatcher = self.message_dispatcher.clone();
         let team_directory = self.team_directory.clone();
         let web_search_config = self.web_search_config.clone();
