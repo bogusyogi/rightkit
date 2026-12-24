@@ -29,6 +29,28 @@ public final class TraceRecorder: @unchecked Sendable {
         self.afterWrite = afterWrite
     }
 
+    /// A trace file in an App Group container. The container is excluded from backup after the
+    /// first write that manages it.
+    public convenience init(
+        queueLabel: String,
+        maxBytes: Int = 256 * 1024,
+        trimsOnLineBoundary: Bool = true,
+        appGroup: String,
+        relativePath: String,
+        excludeFromBackup: @escaping @Sendable (URL) -> Bool
+    ) {
+        let container: @Sendable () -> URL? = {
+            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
+        }
+        self.init(
+            queueLabel: queueLabel,
+            maxBytes: maxBytes,
+            trimsOnLineBoundary: trimsOnLineBoundary,
+            fileURL: { container()?.appendingPathComponent(relativePath) },
+            afterWrite: { container().map(excludeFromBackup) ?? false }
+        )
+    }
+
     /// `record` with this process's `launch_id` and the milliseconds since its first launch record.
     public func recordLaunch(_ event: String, fields: [String: Any] = [:]) {
         var launchFields = fields
