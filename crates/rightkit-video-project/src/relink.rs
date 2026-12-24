@@ -272,7 +272,7 @@ pub struct RelinkRecord {
     pub applied: bool,
     /// `manual` or `search`.
     pub method: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
 
