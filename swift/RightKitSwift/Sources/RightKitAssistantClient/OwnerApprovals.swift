@@ -20,6 +20,9 @@ public struct HeldApproval: Identifiable, Sendable, Hashable {
         self.summary = summary
         self.created = created
     }
+
+    /// The short form of the binding, for the owner to compare.
+    public var fingerprint: String { String(bind.prefix(8)) }
 }
 
 public struct PhoneSchedule: Identifiable, Sendable, Hashable {
@@ -38,6 +41,9 @@ public struct PhoneSchedule: Identifiable, Sendable, Hashable {
     }
 
     public var nextRuns: [Date] { runs.map { Date(timeIntervalSince1970: Double($0)) } }
+
+    /// Nil when the computer names no policy this build knows.
+    public var misfirePolicy: MisfirePolicy? { MisfirePolicy(word: misfire) }
 }
 
 public struct PhoneRule: Identifiable, Sendable, Hashable {

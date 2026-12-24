@@ -103,6 +103,9 @@ public struct ProfileThreadQuestion: Sendable, Equatable, Identifiable {
     }
 
     public var id: String { "\(area)/\(key)" }
+
+    /// Whether it asks again about an entry past its review date.
+    public var isReview: Bool { reason == "stale" }
 }
 
 /// Which Inbox items to list: the live ones, or all of them.
