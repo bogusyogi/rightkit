@@ -12,7 +12,31 @@
       "import": "./dist/index.js"
     },
     "./styles.css": "./dist/styles.css",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./lib/engine-error": {
+      "types": "./dist/lib/engine-error.d.ts",
+      "import": "./dist/lib/engine-error.js"
+    },
+    "./lib/gen-params": {
+      "types": "./dist/lib/gen-params.d.ts",
+      "import": "./dist/lib/gen-params.js"
+    },
+    "./lib/generate-form": {
+      "types": "./dist/lib/generate-form.d.ts",
+      "import": "./dist/lib/generate-form.js"
+    },
+    "./lib/job-actions": {
+      "types": "./dist/lib/job-actions.d.ts",
+      "import": "./dist/lib/job-actions.js"
+    },
+    "./lib/model-management": {
+      "types": "./dist/lib/model-management.d.ts",
+      "import": "./dist/lib/model-management.js"
+    },
+    "./lib/spend-caps": {
+      "types": "./dist/lib/spend-caps.d.ts",
+      "import": "./dist/lib/spend-caps.js"
+    }
   },
   "files": [
     "dist",

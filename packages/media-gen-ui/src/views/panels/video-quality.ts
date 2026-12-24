@@ -1,4 +1,5 @@
 import { errorMessage } from '../../lib/engine-error.js';
+import { STALE_SETTINGS_MESSAGE, isSettingsCurrent } from './approval-settings.js';
 
 // Logic for the video shot-quality panel: engine calls (studio.video_templates.*),
 // prompt helpers, the preflight request builder and the approval guard.
@@ -164,12 +165,24 @@ export function buildPreflightInput(f: ShotForm): Record<string, unknown> {
   return input;
 }
 
+/**
+ * The settings a preflight covers, as one comparable string. `rawOverrides` is the overrides text as
+ * typed, so a half-typed or invalid JSON edit still counts as a change.
+ */
+export function settingsKey(f: ShotForm, rawOverrides: string): string {
+  return JSON.stringify({ input: buildPreflightInput(f), rawOverrides });
+}
+
 export interface GuardInput {
   enabled: boolean;
   draft: Draft | null;
   provider: string | null;
   model: string | null;
   prompt: string;
+  /** `settingsKey` of the form in view now. */
+  settings: string;
+  /** `settingsKey` the draft was previewed with, or null when there is no draft. */
+  draftSettings: string | null;
 }
 
 /** Why Generate stays blocked, or null when the approved draft is exactly what would be sent. */
@@ -178,6 +191,7 @@ export function guardReason(g: GuardInput): string | null {
   if (!g.draft) return 'Shot guard is on: run the preflight and approve it before generating.';
   const sent = g.draft.engine_request;
   if (sent.provider !== g.provider || sent.model !== g.model) return 'The model changed after the preflight. Run the preflight again.';
+  if (!isSettingsCurrent(g.draftSettings, g.settings)) return STALE_SETTINGS_MESSAGE;
   if (!g.draft.approval.approved) return 'Approve the preflight to unlock Generate.';
   if (g.prompt !== sent.prompt) return 'The prompt changed after approval. Run the preflight again.';
   return null;

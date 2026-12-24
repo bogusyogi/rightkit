@@ -10,12 +10,15 @@ import {
   buildPreflightInput,
   guardReason,
   imageQuality,
+  settingsKey,
   type ApproveResult,
   type ImageDraft,
   type IntentInfo,
   type LibrariesResult,
+  type QualityForm,
   type RecipeSlot
 } from './image-quality.js';
+import { STALE_SETTINGS_MESSAGE, isSettingsCurrent, trackPrompt, type PromptMemory } from './approval-settings.js';
 import { usd } from './video-quality.js';
 import { Badge, Button, Input, Notice, Pill, Select, Toggle } from '@rightkit/react-shell/react';
 import { readUiSetting, writeUiSetting } from '../../lib/settings-backend.js';
@@ -54,13 +57,15 @@ export function ImageQualityPanel({ provider, model, prompt, setPrompt, setParam
   const [negative, setNegative] = useState('');
 
   const [draft, setDraft] = useState<ImageDraft | null>(null);
+  // The settings the draft was previewed with; an approval covers only these.
+  const [draftSettings, setDraftSettings] = useState<string | null>(null);
   const [approved, setApproved] = useState<ApproveResult | null>(null);
   const [busy, setBusy] = useState<'preflight' | 'approve' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // The prompt the operator typed, kept apart from the rendered prompt pushed on approve.
-  const basePrompt = useRef(prompt);
-  if (!approved || prompt !== approved.generate.prompt) basePrompt.current = prompt;
+  const promptMemory = useRef<PromptMemory>({ typed: prompt, rendered: null });
+  promptMemory.current = trackPrompt(promptMemory.current, prompt);
 
   const blockRef = useRef(setBlock);
   const paramsRef = useRef(setParams);
@@ -91,16 +96,20 @@ export function ImageQualityPanel({ provider, model, prompt, setPrompt, setParam
   // The gate applies to contract-backed cloud models; local sd.cpp profiles have
   // no prompt contract, so they pass through.
   const applies = provider !== null && provider !== 'local';
+  const form: QualityForm = { brand, intent, contract, aspect, projectSlug, recipes, seed, steps, guidance, negative };
+  const settings = settingsKey(form, promptMemory.current.typed, { provider, model });
   const reason = useMemo(
-    () => (applies ? guardReason({ enabled, draft, approved, prompt }) : null),
-    [applies, enabled, draft, approved, prompt]
+    () => (applies ? guardReason({ enabled, draft, approved, prompt, settings, draftSettings }) : null),
+    [applies, enabled, draft, approved, prompt, settings, draftSettings]
   );
   useEffect(() => {
     blockRef.current(reason);
   }, [reason]);
+  // Approved params reach Generate only while the approval still covers the settings in view.
+  const fresh = Boolean(approved) && isSettingsCurrent(draftSettings, settings);
   useEffect(() => {
-    paramsRef.current({ __panel: 'image-quality', ...(approved ? approved.generate.params : {}) });
-  }, [approved]);
+    paramsRef.current({ __panel: 'image-quality', ...(approved && fresh ? approved.generate.params : {}) });
+  }, [approved, fresh]);
   // Surface the same preflight handler inline in the composer while the gate is blocking.
   // Depends only on the visible label state; the handler is read through a ref so the effect
   // does not re-fire (and re-set parent state) on every render.
@@ -133,16 +142,14 @@ export function ImageQualityPanel({ provider, model, prompt, setPrompt, setParam
     setApproved(null);
     setBusy('preflight');
     try {
-      const input = buildPreflightInput(
-        { brand, intent, contract, aspect, projectSlug, recipes, seed, steps, guidance, negative },
-        basePrompt.current
-      );
+      const input = buildPreflightInput(form, promptMemory.current.typed);
       const d = await imageQuality.preflight(input);
       if (d.ok === false || d.message) {
         setDraft(null);
         setError(d.message ?? 'Preflight failed');
       } else {
         setDraft(d);
+        setDraftSettings(settings);
       }
     } catch (e) {
       setDraft(null);
@@ -155,10 +162,15 @@ export function ImageQualityPanel({ provider, model, prompt, setPrompt, setParam
   async function approve() {
     if (!draft) return;
     setError(null);
+    if (!isSettingsCurrent(draftSettings, settings)) {
+      setError(STALE_SETTINGS_MESSAGE);
+      return;
+    }
     setBusy('approve');
     try {
       if (!draft.request_hash) throw new Error('This draft carries no request hash to approve; run the preflight again.');
       const next = await imageQuality.approve(draft.draft_id, draft.request_hash);
+      promptMemory.current = { ...promptMemory.current, rendered: next.generate.prompt };
       setApproved(next);
       setDraft(next.draft);
       setPrompt(next.generate.prompt);
