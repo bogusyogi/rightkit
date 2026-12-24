@@ -22,10 +22,12 @@ test("an account does not send from, or sign as, another account", async () => {
   state.sigFor = actions.sigFor;
   try {
     actions.openCompose();
+    actions.openCompose();
     for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setImmediate(resolve));
   } finally {
     scope.window = before;
   }
+  assert.equal(opened.length, 1);
   assert.equal(opened[0].from, "b@example.com");
   assert.ok(opened[0].body.includes("Sig B"));
   assert.ok(!opened[0].body.includes("Sig A"));

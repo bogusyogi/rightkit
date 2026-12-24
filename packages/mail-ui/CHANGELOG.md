@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.0
+- Pressing New message twice while it waits for the account's addresses opens one draft. Not compiled.
 - The trust check covers every received message of a conversation, one at a time; only mail the account actually sent is skipped, so a forged mail from your own address is checked. Not compiled.
 - The vacation reply's End date is its last day: it used to stop at the start of that day. Not compiled.
 - Remote images are decided for each message by its own sender's rule, and the trust check covers every sender in the conversation, not only the first message's. Not compiled.

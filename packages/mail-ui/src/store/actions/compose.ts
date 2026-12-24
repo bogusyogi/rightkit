@@ -177,6 +177,8 @@ export function composeActions(get: StoreGet): ComposeActions {
   const sendAsFailed = new Map<string, number>();
   // The account whose From addresses and contact groups the store holds.
   let listsOf: string | undefined;
+  // A new message waiting for its account's send-as list: a second press does not open another.
+  let openingNew = false;
 
   /** Ask for an account's send-as list. Never rejects: a failure answers with what is known. */
   const fetchSendAs = (accountId: string): Promise<SendAsInfo[]> => {
@@ -292,7 +294,13 @@ export function composeActions(get: StoreGet): ComposeActions {
         open(list.some((a) => a.email === defaultAlias) ? defaultAlias : accountId);
       const known = sendAs.get(accountId);
       if (known) openAs(known);
-      else void fetchSendAs(accountId).then(openAs);
+      else if (!openingNew) {
+        openingNew = true;
+        void fetchSendAs(accountId).then((list) => {
+          openingNew = false;
+          openAs(list);
+        });
+      }
     },
     openComposeTo: (to, subject, body, bodyHtml) => {
       const s = get();
