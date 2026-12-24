@@ -145,7 +145,53 @@ fn a_folder_that_closes_while_watched_deletes_nothing_until_it_can_be_read() {
         .into_iter()
         .map(|event| (event.kind, event.path))
         .collect();
-    assert_eq!(opened, [(EventKind::Delete, "lib/deep/c.rs".to_owned())]);
+    assert_eq!(
+        opened,
+        [
+            (EventKind::Delete, "lib/deep/c.rs".to_owned()),
+            (EventKind::Modify, ".git/HEAD".to_owned()),
+        ]
+    );
+}
+
+/// The baseline never held what such a folder held, so only a discovery finds what went from it.
+#[cfg(unix)]
+#[test]
+fn a_folder_closed_at_the_start_asks_for_a_discovery_when_it_opens_or_vanishes() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for vanishes in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        write(&root, "lib/b.rs", "pub fn beta() {}\n");
+        let allow = |path: &str, mode: u32| {
+            fs::set_permissions(root.join(path), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        allow("lib", 0);
+        // Root reads everything, whatever the mode says.
+        let root_user = fs::read_dir(root.join("lib")).is_ok();
+        let mut watcher = NativeWatcher::start(SnapshotConfig::new(&root)).unwrap();
+        let closed = watcher.reconcile_now(|_| Ok(()));
+        // A rename within the root leaves the folder closed under its new name.
+        let now = if vanishes {
+            fs::rename(root.join("lib"), root.join("moved")).unwrap();
+            "moved"
+        } else {
+            allow("lib", 0o755);
+            "lib"
+        };
+        let after = watcher.reconcile_now(|_| Ok(()));
+        let settled = watcher.reconcile_now(|_| Ok(()));
+        allow(now, 0o755);
+        if root_user {
+            return;
+        }
+        assert_eq!(closed.unwrap(), []);
+        assert!(
+            after.unwrap().iter().any(|event| event.path == ".git/HEAD"),
+            "vanishes={vanishes}: no discovery asked for"
+        );
+        assert_eq!(settled.unwrap(), []);
+    }
 }
 
 #[cfg(windows)]
