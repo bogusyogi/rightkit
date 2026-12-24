@@ -1415,3 +1415,77 @@ async fn a_stop_between_turns_spares_the_finished_turns_shells() {
     let started = started.lock().unwrap().clone();
     assert!(store.lock().unwrap().get(&started).expect("shell").kill());
 }
+
+/// Stops the turn as soon as the first call of a reply has run.
+struct StoppingHook(tokio::sync::watch::Sender<bool>);
+
+#[async_trait::async_trait]
+impl rightkit_hooks::agent_hooks::bus::ProcessLaunchAdapter for StoppingHook {
+    async fn run(
+        &self,
+        _command: String,
+        _envs: Vec<(&'static str, String)>,
+        _context: rightkit_sandbox::execution::ProcessLaunchContext,
+    ) -> Result<std::process::Output, String> {
+        let _ = self.0.send(true);
+        Ok(std::process::Output {
+            status: Default::default(),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        })
+    }
+}
+
+/// A host that takes back a workspace's trust stops the engine: no call after the one running starts.
+async fn a_stop_runs_no_further_call(name: &str, reply: Reply) {
+    let mut engine = engine(name, vec![reply, streamed_text("done")]);
+    let root = std::env::temp_dir().join(format!("rk-recovery-{name}-{}", std::process::id()));
+    let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
+    engine.set_interrupt_receiver(interrupt_rx);
+    let bus = rightkit_hooks::agent_hooks::HookBus::with_process_launcher(
+        8,
+        Arc::new(StoppingHook(interrupt_tx)),
+        rightkit_sandbox::execution::ProcessLaunchContext {
+            workspace_root: std::env::temp_dir().display().to_string(),
+            sandbox_profile: None,
+            sandbox_required: false,
+            network_required: false,
+        },
+    );
+    bus.set_configured_hooks(rightkit_hooks::agent_hooks::chain::ConfiguredHooks::new(
+        Some(serde_json::json!({ "PostToolUse": [{ "command": "stop" }] })),
+        None,
+    ));
+    engine.set_hook_bus(bus);
+    assert!(engine.submit_user_message("go").await.is_err());
+    assert!(root.join("one.txt").exists(), "the first call ran");
+    assert!(!root.join("two.txt").exists(), "the second call never ran");
+    assert_eq!(results(&engine, "two").len(), 1, "it is still answered");
+}
+
+fn two_writes() -> Vec<ToolCall> {
+    vec![
+        call("one", r#"{"path":"one.txt","content":"1"}"#),
+        call("two", r#"{"path":"two.txt","content":"2"}"#),
+    ]
+}
+
+#[tokio::test]
+async fn a_stop_runs_no_further_call_of_a_streamed_reply() {
+    let mut events: Vec<LlmStreamEvent> = two_writes()
+        .into_iter()
+        .map(LlmStreamEvent::ToolCall)
+        .collect();
+    events.push(LlmStreamEvent::Finished(Some("tool_calls".into())));
+    a_stop_runs_no_further_call("stop-streamed", Reply::Events(events, None)).await;
+}
+
+#[tokio::test]
+async fn a_stop_runs_no_further_call_of_a_completed_reply() {
+    let reply = LlmResponse {
+        tool_calls: two_writes(),
+        finish_reason: Some("tool_calls".into()),
+        ..Default::default()
+    };
+    a_stop_runs_no_further_call("stop-completed", Reply::Complete(reply)).await;
+}

@@ -157,6 +157,34 @@ impl SessionEngine {
         self.dispatch_tool_call(call, turn_results).await;
     }
 
+    /// When a stop is pending, records the reply's unanswered calls as not run. The turn loop then ends
+    /// the turn before it asks the model again.
+    fn stop_before_next_call(
+        &mut self,
+        sid: &str,
+        calls: &[ToolCall],
+        turn_results: &mut std::collections::HashMap<
+            String,
+            rightkit_agent_coding_tools::ToolResult,
+        >,
+    ) -> bool {
+        if !self.interrupt_is_pending() {
+            return false;
+        }
+        let unfinished: Vec<ToolCall> = calls
+            .iter()
+            .filter(|call| !turn_results.contains_key(&call.id))
+            .cloned()
+            .collect();
+        self.record_undispatched_streaming_calls(
+            sid,
+            unfinished,
+            "the turn was interrupted before dispatch completed",
+            turn_results,
+        );
+        true
+    }
+
     pub(in crate::engine) fn streaming_tool_is_concurrent_safe(&self, call: &ToolCall) -> bool {
         let schema = self.tools.get(&call.name).map(|tool| tool.input_schema());
         let (args, parse_error) = crate::tool_dispatch_plumbing::parse_tool_arguments_attributed(
@@ -251,6 +279,9 @@ impl SessionEngine {
 
         let mut started_calls = 0usize;
         'runs: for run in runs {
+            if self.stop_before_next_call(sid, &response.tool_calls, &mut turn_results) {
+                return ToolDispatchOutcome::Continue;
+            }
             // A steer or cancel that arrived while earlier calls ran is read before the next call
             // starts: the rest are recorded as not run and the next iteration applies it.
             if started_calls > 0 && self.steer_is_pending() {
@@ -293,6 +324,9 @@ impl SessionEngine {
                     // gated as side-effect-free and idempotent by
                     // `can_dispatch_readonly_fast`.
                     for call in &calls {
+                        if self.stop_before_next_call(sid, &response.tool_calls, &mut turn_results) {
+                            return ToolDispatchOutcome::Continue;
+                        }
                         if started_calls > 0 && self.steer_is_pending() {
                             let unfinished: Vec<ToolCall> = response
                                 .tool_calls
