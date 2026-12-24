@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.2.7
+- `motion::Sweeps`: ring values glide to a new reading and a ring turns once per refresh. Moved from a host. Not compiled.
+- Additive, moved from a host. `throttle::StallWatch` (slow pass, card frame and window message logging, hover-to-card timing) and `survey::Request::new`. Not compiled or run.
+- `wheel_window::chosen_tools`: the chosen tools that are offered and shown, in order. Moved from a host. Not compiled.
 - Compatible number kept on purpose: `CellView` and `Row::Session` gain fields. prana is the only host, pins an exact version and already sets them.
 - Added `wheel_window` (Windows): the tool wheel's window, middle-button handling, hover and side ring, animation, Escape, accessibility tree and icon `Pen`. The application supplies tools, words, marks and actions through `WheelHost` and drives it through a static `Handle`. Depends on `rightkit-a11y-win`, `rightkit-automation`, `rightkit-hotkeys` and `rightkit-overlay`.
 
