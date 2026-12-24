@@ -41,11 +41,12 @@ test("a forward carries the message's files", async () => {
   assert.deepEqual(opened[0].attachments, [{ filename: "report.pdf", mimeType: "application/pdf", dataB64: "cGRm" }]);
 });
 
-test("a forward whose file cannot be read is not opened, and says why", async () => {
-  const { opened, errors } = await forward((command) => {
-    if (command === "list_attachments") return listed;
-    throw new Error("no connection");
+test("a file that cannot be taken along is named, and the forward opens with the rest", async () => {
+  const { opened, errors } = await forward((command, args) => {
+    if (command === "list_attachments") return [...listed, { ...listed[0], attachment_id: "a2", filename: "big.zip" }];
+    if (args.attachmentId === "a2") throw new Error("attachment is too large to preview; download it instead");
+    return { filename: "report.pdf", mime_type: "application/pdf", data_b64: "cGRm" };
   });
-  assert.equal(opened.length, 0);
-  assert.match(errors[0], /no connection/);
+  assert.equal(opened[0].attachments.length, 1);
+  assert.match(errors[0], /big\.zip/);
 });

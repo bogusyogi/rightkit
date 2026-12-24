@@ -110,22 +110,25 @@ function replyAllRecipients(to: string, cc: string, isOwn: (address: string) => 
 }
 
 /** The files of a message being forwarded, inline pictures included (the forward's body is text).
- *  Files that would pass the limit of one message are named in `left`. Rejects when one cannot be read. */
+ *  One that cannot be taken along is named in `left`; `unlisted` when the files cannot be listed. */
 async function forwardedFiles(accountId: string, m: ThreadMessage) {
   const files: OutAttachment[] = [];
   const left: string[] = [];
-  if (!m.has_attachments && !(m.is_html && m.body.includes("cid:"))) return { files, left };
+  if (!m.has_attachments && !(m.is_html && m.body.includes("cid:"))) return { files, left, unlisted: false };
+  const listed = await listAttachments(accountId, m.message_id).catch(() => null);
   let total = 0;
-  for (const a of await listAttachments(accountId, m.message_id)) {
-    if (total + a.size > ATTACHMENTS_MAX_MB * 1024 * 1024) {
+  for (const a of listed ?? []) {
+    const file = total + a.size > ATTACHMENTS_MAX_MB * 1024 * 1024
+      ? null
+      : await previewAttachment(accountId, m.message_id, a.attachment_id, a.filename, a.mime_type).catch(() => null);
+    if (!file) {
       left.push(a.filename);
       continue;
     }
     total += a.size;
-    const file = await previewAttachment(accountId, m.message_id, a.attachment_id, a.filename, a.mime_type);
     files.push({ filename: file.filename, mimeType: file.mime_type, dataB64: file.data_b64 });
   }
-  return { files, left };
+  return { files, left, unlisted: !listed };
 }
 
 // Two composers opened within one millisecond (queued mailto links) must not share a nonce: the
@@ -359,12 +362,7 @@ export function composeActions(get: StoreGet): ComposeActions {
       const hdr =
         `${mailLabels().forwardMarker}\n` +
         `${mailLabels().forwardFields(m.from_name, m.from_addr, date, thread.subject, m.to_addrs)}\n\n`;
-      // A forward without one of its files would look complete: it is not opened.
-      const forwarded = await forwardedFiles(accountId, m).catch((e) => {
-        get().setErr(String(e));
-        return null;
-      });
-      if (!forwarded) return;
+      const forwarded = await forwardedFiles(accountId, m);
       const sigv = await resolveComposeSignature(get(), accountId, accountId, loadAccountSignature);
       const currentThread = get().openThread;
       if (!currentThread || currentThread.thread_id !== thread.thread_id || currentThread.account_id !== accountId) {
@@ -375,8 +373,9 @@ export function composeActions(get: StoreGet): ComposeActions {
         ...seeded("\n\n", sigv, `${sigv ? "\n\n" : ""}${hdr}${text}`),
         attachments: forwarded.files,
       }));
-      if (forwarded.left.length) {
-        get().setErr(mailLabels().composeAttachmentsTooLarge(forwarded.left.join(", "), ATTACHMENTS_MAX_MB));
+      // A forward without one of its files looks complete: say so.
+      if (forwarded.unlisted || forwarded.left.length) {
+        get().setErr(mailLabels().composeForwardFilesLeft(forwarded.unlisted ? null : forwarded.left.join(", ")));
       }
     },
   };
