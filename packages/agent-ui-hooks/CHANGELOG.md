@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- `useDictation` stops at the ten minute recording limit and hands over the text. It stayed on "recording" while nothing more was recorded.
 - `useAppInteractionActions` runs slash commands through the shared `runCommand`; behaviour is unchanged.
 - Added useHunkDecisions, settleHunkDecision and hunkBodyRows for reviewing a diff hunk by hunk.
 - New `engineState`, `preferClaudeUsage`, `toolResultCount`, `latestTurnTests`, `resultForGroup`, `isSessionEmpty`, `isLearningProposalLocked` and `newestAuditEntriesFirst`.
