@@ -9,6 +9,29 @@ final class RecentAgeTests: XCTestCase {
         XCTAssertEqual(RightKitRecentAge(from: now.addingTimeInterval(-7200), now: now), .hours(2))
     }
 
+    func testElapsedRoundsToMinutes() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func elapsed(_ seconds: TimeInterval) -> RightKitElapsed { RightKitElapsed(from: now - seconds, now: now) }
+        XCTAssertEqual([elapsed(44), elapsed(45), elapsed(95)], [.justNow, .minutes(1), .minutes(2)])
+        XCTAssertEqual(elapsed(5400), .hours(1, minutes: 30))
+    }
+
+    func testTimeUntilCountsDownOrGivesADate() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func until(_ seconds: TimeInterval, remaining: Bool = false) -> RightKitTimeUntil {
+            RightKitTimeUntil(now + seconds, now: now, remaining: remaining)
+        }
+        XCTAssertEqual([until(0), until(0.2), until(90)], [.past, .seconds(1), .minutes(2)])
+        XCTAssertEqual(until(3 * 3600 + 1200, remaining: true), .hours(3, minutes: 20))
+        XCTAssertEqual(until(75 * 3600, remaining: true), .days(3, hours: 3))
+        XCTAssertEqual([until(7200), until(8 * 86_400)], [.date(template: "E j:mm"), .date(template: "MMM d")])
+    }
+
+    func testMoneyHasASignOrACode() {
+        XCTAssertEqual(ValueFormat.money(12.5, currency: "usd"), "$12.50")
+        XCTAssertEqual(ValueFormat.money(3, currency: "CHF"), "CHF 3.00")
+    }
+
     func testOnlyHostedAddressesHaveAPath() {
         XCTAssertEqual(RightKitURLDisplay.pathAndQuery(of: "https://example.com/a?b=1"), "/a?b=1")
         XCTAssertEqual(RightKitURLDisplay.pathAndQuery(of: "https://example.com/"), "")

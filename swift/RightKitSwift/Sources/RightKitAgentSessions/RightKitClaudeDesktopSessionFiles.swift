@@ -21,6 +21,46 @@ public enum RightKitClaudeDesktopSessionFiles {
         }
         return false
     }
+
+    private static let accountParents = ["claude-code-sessions", "local-agent-mode-sessions"]
+
+    /// The accounts with a folder under Claude Desktop's data folder `root`, and when each last changed.
+    public static func accountFolders(in root: URL) -> [String: Date] {
+        var found: [String: Date] = [:]
+        for parent in accountParents {
+            let dir = root.appendingPathComponent(parent, isDirectory: true)
+            guard let children = try? FileManager.default.contentsOfDirectory(
+                at: dir, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
+                options: [.skipsHiddenFiles]) else { continue }
+            for child in children where isAccountID(child.lastPathComponent) {
+                let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
+                guard values?.isDirectory == true else { continue }
+                let modified = values?.contentModificationDate ?? .distantPast
+                let id = child.lastPathComponent
+                found[id] = max(found[id] ?? .distantPast, modified)
+            }
+        }
+        return found
+    }
+
+    /// The organisations `account` has a folder for under Claude Desktop's data folder `root`.
+    public static func organizations(account: String, in root: URL) -> [String] {
+        var found: [String] = []
+        for parent in accountParents {
+            let dir = root.appendingPathComponent(parent, isDirectory: true)
+                .appendingPathComponent(account, isDirectory: true)
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            for name in names where isAccountID(name) && !found.contains(name) {
+                found.append(name)
+            }
+        }
+        return found
+    }
+
+    /// Whether `name` has the shape of an account or organisation id.
+    public static func isAccountID(_ name: String) -> Bool {
+        UUID(uuidString: name) != nil
+    }
 }
 
 /// Watches the sessions folder for account folders and reports the ids that were not there before.
