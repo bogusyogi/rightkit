@@ -433,6 +433,42 @@ fn bad_hash_and_low_disk_never_activate() {
 }
 
 #[test]
+fn preflight_asks_for_the_second_copy_of_the_file_being_downloaded() {
+    let (small, large) = (blob(3, 100_000), blob(4, 200_000));
+    let mut routes = HashMap::new();
+    routes.insert("/small.bin".into(), small.clone());
+    routes.insert("/large.bin".into(), large.clone());
+    let server = serve(routes, vec![]);
+    let spec = ModelSpec::new(
+        "demo",
+        vec![RevisionSpec {
+            revision: "1".into(),
+            quant: Some("q4".into()),
+            files: vec![
+                file("small.bin", format!("{}/small.bin", server.base), &small),
+                file("large.bin", format!("{}/large.bin", server.base), &large),
+            ],
+            requirements: Default::default(),
+            measured: vec![],
+        }],
+    )
+    .with_label("Demo");
+    let tmp = tempfile::tempdir().unwrap();
+    let store = local(Store::new(tmp.path(), "test-app"));
+
+    // The small file stays (100k) while the large one is on disk twice (400k).
+    let mut o = opts("1");
+    o.free_bytes_override = Some(499_999);
+    assert_eq!(
+        store.install(&spec, &o, |_| {}).unwrap_err().code,
+        ErrorCode::DiskSpace
+    );
+    assert!(server.log.lock().unwrap().is_empty());
+    o.free_bytes_override = Some(500_000);
+    store.install(&spec, &o, |_| {}).unwrap();
+}
+
+#[test]
 fn hostile_ids_and_keys_cannot_leave_the_store_root() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("models");
