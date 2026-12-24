@@ -131,6 +131,15 @@ function extractedFiles(dir, prefix = "") {
 }
 
 /**
+ * The NSIS installers a Windows target packs, as its config names them. The two NSIS contracts sign theirs (`sign.files`); an app that
+ * signs its files as a portable one and packs them with its own script (Pulse) names it only among the artifacts.
+ */
+export function nsisInstallersOf(target) {
+  if (/-before-nsis-v1$/.test(target.signingContract ?? "")) return target.sign?.files ?? [];
+  return target.packageKind === "nsis" ? (target.artifacts ?? []).filter((file) => /\.exe$/i.test(file)) : [];
+}
+
+/**
  * Opens the whole finished installer and looks at every member. Refused: a member that carries the private dev entry's marker, and an
  * installer of which any member cannot be listed or extracted. Programs and DLLs with no valid signature are named and returned for the
  * evidence, not refused: apps ship other people's programs this way today, and nothing here signs a bundled resource. NSIS's own

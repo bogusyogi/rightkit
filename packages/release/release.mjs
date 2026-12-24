@@ -42,7 +42,7 @@ import { rightKitVersionAllowed } from "./rightkit-version-policy.mjs";
 import { RightKitRegistryError, SNAPSHOT_ENV, loadAdmittedSnapshot, prepareRightKitResolution, rightKitLockInventory, summarizeSnapshot, verifiedVersionMaps } from "./rightkit-registry-resolver.mjs";
 import { collectReleasePreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
 import { patchTauriBundleType } from "./tauri-bundle-marker.mjs";
-import { inspectNsisContents, verifyNsisEmbeddedBinary } from "./nsis-payload.mjs";
+import { inspectNsisContents, nsisInstallersOf, verifyNsisEmbeddedBinary } from "./nsis-payload.mjs";
 import { terminateProcessTree } from "./heavy-command.mjs";
 import { materializeHardeningEvidence } from "./hardening-evidence.mjs";
 import { signingReceiptPath } from "./signing-receipts.mjs";
@@ -824,6 +824,12 @@ for (const rel of target.artifacts ?? []) {
 }
 
 if (nativeFinalization) await completeNativeFinalization(nativeFinalization, { root, target, nativeAssembly });
+
+// The files a config names are not all an installer carries: every member of a finished one is read before it is signed or goes further.
+const installerContents = opts.platform !== "win" ? [] : nsisInstallersOf(target).map((p) => resolveReleaseArtifactPath(root, p)).map((installer) => {
+  if (opts.dryRun) return console.log(`dry-run: open every member of ${path.basename(installer)}`);
+  try { return inspectNsisContents(installer, { isSigned: hasValidAuthenticode }); } catch (error) { return fail(error.message); }
+});
 
 if (opts.platform === "win" && target.signingContract === WINDOWS_PAYLOAD_SIGNING_CONTRACT) {
   const files = target.sign.files.map((p) => resolveReleaseArtifactPath(root, p));
@@ -2105,12 +2111,6 @@ async function verifyWindowsEmbedding({ root, target, files, markers, externalBi
     verified.push({ file, entry, signedSha256, verifiedSha256, embedded });
   }
 
-  // The named files are not all an installer carries: every member of the finished installer is read before it is signed.
-  const contents = [];
-  for (const installer of files) {
-    try { contents.push(inspectNsisContents(installer, { isSigned: hasValidAuthenticode })); } catch (error) { fail(error.message); }
-  }
-
   const identity = identityFile ? verified.pop() : null;
   const [{ embedded, entry: _rawEntry, ...rawExe }, ...sidecars] = verified;
   const receiptPath = windowsReceiptPath(root, "embedding");
@@ -2122,7 +2122,7 @@ async function verifyWindowsEmbedding({ root, target, files, markers, externalBi
     ...(sidecars.length ? { sidecars, externalBinArch: externalBins.arch } : {}),
     bundleMarkers: markers ?? [],
     embedded,
-    contents,
+    contents: installerContents,
     verifiedAt: new Date().toISOString(),
   }, null, 2)}\n`);
 }
@@ -2153,7 +2153,7 @@ async function verifyWindowsPayloadEmbedding({ root, target, files }) {
   }
   const receiptPath = windowsReceiptPath(root, "embedding");
   mkdirSync(path.dirname(receiptPath), { recursive: true });
-  writeFileSync(receiptPath, `${JSON.stringify({ schema: 1, payload: payloadFiles, embedded, verifiedAt: new Date().toISOString() }, null, 2)}\n`);
+  writeFileSync(receiptPath, `${JSON.stringify({ schema: 1, payload: payloadFiles, embedded, contents: installerContents, verifiedAt: new Date().toISOString() }, null, 2)}\n`);
 }
 
 function verifyWindowsReceipt(receipt, files, phase) {

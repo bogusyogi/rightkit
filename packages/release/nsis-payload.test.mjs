@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
-import { inspectNsisContents, listNsisPayload, parseSevenZipListing, resolveSevenZip, verifyNsisEmbeddedBinary } from "./nsis-payload.mjs";
+import { inspectNsisContents, nsisInstallersOf, listNsisPayload, parseSevenZipListing, resolveSevenZip, verifyNsisEmbeddedBinary } from "./nsis-payload.mjs";
 import { PRIVATE_DEV_ENTRY_MARKER } from "./qa-control-scan.mjs";
 
 const workspace = mkdtempSync(path.join(tmpdir(), "rightkit-nsis-"));
@@ -94,6 +94,14 @@ const inspect = (members, options = {}) => {
   const result = inspectNsisContents(path.join(workspace, "setup.exe"), { sevenZip: "7z", run: installerHolding(members, options), isSigned: (file) => readFileSync(file, "utf8").startsWith("SIGNED"), log: (line) => said.push(line) });
   return { ...result, said };
 };
+
+test("the installer of every Windows contract is opened, also one that is only an artifact", () => {
+  const files = ["bundle/nsis/App-setup.exe"];
+  for (const signingContract of ["windows-raw-exe-authenticode-before-nsis-v1", "windows-payload-authenticode-before-nsis-v1"]) assert.deepEqual(nsisInstallersOf({ signingContract, sign: { files } }), files);
+  const portable = { signingContract: "windows-raw-exe-authenticode-before-portable-v1", artifacts: ["dist/Pulse-Setup-x64.exe", "dist/facts.json"] };
+  assert.deepEqual(nsisInstallersOf({ ...portable, packageKind: "nsis" }), ["dist/Pulse-Setup-x64.exe"]);
+  assert.deepEqual(nsisInstallersOf(portable), [], "a portable app has no installer to open");
+});
 
 test("every member of the installer is looked at: unsigned DLLs are named, NSIS's own files are not asked for a signature", () => {
   const result = inspect({ "app.exe": "SIGNED", "runtime/tool.exe": "SIGNED", "runtime/vendor.dll": "plain", "$PLUGINSDIR/System.dll": "plain", "uninstall.exe": "plain", "legal/EULA.md": "text" });

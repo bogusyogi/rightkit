@@ -78,7 +78,8 @@ test("an upgrade replaces every file and leaves no backup", { skip }, scene(({ t
 
 test("a locked helper stops the upgrade with nothing changed", { skip }, scene(async ({ target, second, before }) => {
   const helper = path.join(target, "helper.exe");
-  const holder = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$h = [IO.File]::Open('${helper}', 'Open', 'Read', 'Read'); 'held'; Start-Sleep -Seconds 60`], { stdio: ["ignore", "pipe", "inherit"] });
+  // As Windows holds a running program: it can be renamed and not written, so only the check before the first change sees it.
+  const holder = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$h = [IO.File]::Open('${helper}', 'Open', 'Read', 'Read, Delete'); 'held'; Start-Sleep -Seconds 60`], { stdio: ["ignore", "pipe", "inherit"] });
   try {
     await new Promise((resolve, reject) => { holder.stdout.once("data", resolve); holder.once("exit", () => reject(new Error("the lock holder ended"))); });
     assert.equal(install(second, target), 2);
@@ -95,15 +96,17 @@ test("a file that cannot be written puts every previous file back and removes th
   assert.equal(fs.existsSync(path.join(target, ".rk-install-backup")), false);
 }));
 
-test("what a killed installer left aside is put back before the next run does anything", { skip }, scene(({ target, second, before }) => {
+test("what a killed installer left aside is put back before the next run does anything", { skip }, scene(({ target, second }) => {
   const backup = path.join(target, ".rk-install-backup");
   fs.mkdirSync(path.join(backup, "files"), { recursive: true });
   fs.renameSync(path.join(target, "demo.exe"), path.join(backup, "files", "demo.exe"));
   fs.writeFileSync(path.join(target, "demo.exe"), "half written");
-  fs.writeFileSync(path.join(backup, "journal"), Buffer.from("M demo.exe\r\n", "utf16le"));
-  fs.writeFileSync(path.join(target, "added"), "not a folder");
-  assert.equal(install(second, target), 2, "the next run also fails, so what stays is what the recovery restored");
-  assert.deepEqual(read(target), { ...before, added: "not a folder" });
+  // The killed version also carried a file of its own, and set aside one that this version does not have.
+  fs.writeFileSync(path.join(target, "killed.txt"), "of the killed version");
+  fs.writeFileSync(path.join(backup, "files", "kept.txt"), "of the installed version");
+  fs.writeFileSync(path.join(backup, "journal"), Buffer.from("M demo.exe\r\nA killed.txt\r\nM kept.txt\r\n", "utf16le"));
+  assert.equal(install(second, target), 0);
+  assert.deepEqual(read(target), { ...V2, "kept.txt": "of the installed version", "installed-version": "2" });
 }));
 
 test("a leftover backup without a journal is removed, never restored over the installed files", { skip }, scene(({ target, second }) => {
