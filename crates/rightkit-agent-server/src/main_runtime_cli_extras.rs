@@ -95,27 +95,6 @@ async fn cli_logout(provider: &str) -> i32 {
 
 // ── run --worktree, apply ────────────────────────────────────────────────────
 
-/// Run `git -C dir ARGS`; stdout on success, git's stderr as the error.
-fn worktree_git(dir: &std::path::Path, args: &[&str]) -> Result<String, String> {
-    let mut command = rightkit_child_process::command_std("git");
-    command
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .stdin(std::process::Stdio::null());
-    let output = command
-        .output()
-        .map_err(|error| format!("git is not available: {error}"))?;
-    if !output.status.success() {
-        let detail = String::from_utf8_lossy(&output.stderr);
-        return Err(detail.trim().to_string());
-    }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .trim_end()
-        .to_string())
-}
-
 /// The name a `--worktree` flag asks for: the given word, or a generated one
 /// when the flag had no value. A word with spaces is a prompt in the wrong
 /// place, so it is refused with the way out.
@@ -156,12 +135,12 @@ fn prepare_run_worktree(workspace: &str, name: &str) -> Result<std::path::PathBu
     let workspace_path = std::path::Path::new(workspace)
         .canonicalize()
         .map_err(|error| format!("workspace {workspace}: {error}"))?;
-    let top = worktree_git(&workspace_path, &["rev-parse", "--show-toplevel"])
+    let top = crate::git_workspace::read_text(&workspace_path, &["rev-parse", "--show-toplevel"])
         .map_err(|error| format!("`--worktree` needs a git repository: {error}"))?;
     let top = std::path::PathBuf::from(top)
         .canonicalize()
         .map_err(|error| error.to_string())?;
-    worktree_git(&top, &["rev-parse", "--verify", "--quiet", "HEAD"])
+    crate::git_workspace::read_text(&top, &["rev-parse", "--verify", "--quiet", "HEAD"])
         .map_err(|_| "`--worktree` needs a repository with at least one commit".to_string())?;
     let target = run_worktrees_root(&top).join(name);
     if target.exists() {
@@ -174,10 +153,14 @@ fn prepare_run_worktree(workspace: &str, name: &str) -> Result<std::path::PathBu
     // Keep the engine's worktrees out of the user's `git status` (a no-op after the first time).
     let _ = rightkit_agent_coding_tools::git_read::ignore_runtime_worktrees(&top);
     let branch = format!("{}/{name}", crate::host_identity::app());
-    let target_text = target.to_string_lossy().into_owned();
-    worktree_git(
+    let target_text = target
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_owned();
+    crate::git_workspace::write(
         &top,
         &["worktree", "add", "-b", &branch, &target_text, "HEAD"],
+        None,
     )
     .map_err(|error| format!("git worktree add failed: {error}"))?;
     let relative = workspace_path
@@ -237,7 +220,7 @@ fn cli_apply_worktree(name: Option<&str>, workspace: Option<&str>) -> i32 {
     let workspace = workspace
         .map(str::to_string)
         .unwrap_or_else(default_cli_workspace);
-    let top = match worktree_git(
+    let top = match crate::git_workspace::read_text(
         std::path::Path::new(&workspace),
         &["rev-parse", "--show-toplevel"],
     ) {
@@ -259,33 +242,22 @@ fn cli_apply_worktree(name: Option<&str>, workspace: Option<&str>) -> i32 {
     };
     // Stage the worktree's own index (it is scratch) so new files are in the diff.
     let exclude_state_dir = format!(":(exclude){}", rightkit_agent_config::state_dir_name());
-    if let Err(error) = worktree_git(
+    if let Err(error) = crate::git_workspace::write(
         &worktree,
         &["add", "-A", "--", ".", exclude_state_dir.as_str()],
+        None,
     ) {
         eprintln!("cannot read the worktree's changes: {error}");
         return 1;
     }
-    let diff = {
-        let mut command = rightkit_child_process::command_std("git");
-        command
-            .arg("-C")
-            .arg(&worktree)
-            .args(["diff", "--cached", "--binary", "--no-color", "HEAD"])
-            .stdin(std::process::Stdio::null());
-        match command.output() {
-            Ok(output) if output.status.success() => output.stdout,
-            Ok(output) => {
-                eprintln!(
-                    "cannot read the worktree's diff: {}",
-                    String::from_utf8_lossy(&output.stderr).trim()
-                );
-                return 1;
-            }
-            Err(error) => {
-                eprintln!("git is not available: {error}");
-                return 1;
-            }
+    let diff = match crate::git_workspace::read(
+        &worktree,
+        &["diff", "--cached", "--binary", "--no-color", "HEAD"],
+    ) {
+        Ok(diff) => diff,
+        Err(error) => {
+            eprintln!("cannot read the worktree's diff: {error}");
+            return 1;
         }
     };
     if diff.iter().all(u8::is_ascii_whitespace) {
@@ -293,41 +265,15 @@ fn cli_apply_worktree(name: Option<&str>, workspace: Option<&str>) -> i32 {
         return 0;
     }
     let files =
-        worktree_git(&worktree, &["diff", "--cached", "--name-only", "HEAD"]).unwrap_or_default();
-    for check_only in [true, false] {
-        let mut command = rightkit_child_process::command_std("git");
-        command.arg("-C").arg(&top).arg("apply").arg("--binary");
-        if check_only {
-            command.arg("--check");
-        }
-        command
-            .arg("-")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-        let mut child = match command.spawn() {
-            Ok(child) => child,
-            Err(error) => {
-                eprintln!("git is not available: {error}");
-                return 1;
-            }
-        };
-        if let Some(mut stdin) = child.stdin.take() {
-            use std::io::Write;
-            // A write error means git already refused the input; its exit status says why.
-            let _ = stdin.write_all(&diff);
-        }
-        let output = match child.wait_with_output() {
-            Ok(output) => output,
-            Err(error) => {
-                eprintln!("git apply failed: {error}");
-                return 1;
-            }
-        };
-        if !output.status.success() {
+        crate::git_workspace::read_text(&worktree, &["diff", "--cached", "--name-only", "HEAD"])
+            .unwrap_or_default();
+    for args in [
+        ["apply", "--binary", "--check", "-"].as_slice(),
+        &["apply", "--binary", "-"],
+    ] {
+        if let Err(error) = crate::git_workspace::write(&top, args, Some(&diff)) {
             eprintln!(
-                "the checkout cannot take the worktree's changes; nothing was changed: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
+                "the checkout cannot take the worktree's changes; nothing was changed: {error}"
             );
             return 1;
         }

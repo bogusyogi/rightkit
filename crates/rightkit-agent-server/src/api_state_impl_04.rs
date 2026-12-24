@@ -707,23 +707,22 @@ impl DaemonState {
                 // agent. Materialize a real detached git worktree at HEAD; if the
                 // workspace is not a git repository (or has no commit), isolation
                 // is unavailable and the session runs in place, visibly logged.
-                let added = rightkit_child_process::command_std("git")
-                    .arg("-C")
-                    .arg(base)
-                    .args(["worktree", "add", "--detach", "--force"])
-                    .arg(&candidate)
-                    .arg("HEAD")
-                    .output();
+                let target = candidate.to_string_lossy();
+                let added = crate::git_workspace::write(
+                    std::path::Path::new(base),
+                    &["worktree", "add", "--detach", "--force", target.as_ref(), "HEAD"],
+                    None,
+                );
                 match added {
-                    Ok(output) if output.status.success() => {
+                    Ok(()) => {
                         if let Err(error) = rightkit_agent_coding_tools::git_read::ignore_runtime_worktrees(std::path::Path::new(base)) {
                             tracing::warn!(session_id = %id, %error, "could not exclude engine-owned isolation worktrees from Git status");
                         }
                         tracing::info!(session_id = %id, path = %candidate.display(), "forced isolation git worktree created");
                         Some(candidate.to_string_lossy().into_owned())
                     }
-                    other => {
-                        tracing::warn!(session_id = %id, path = %candidate.display(), result = ?other.map(|o| String::from_utf8_lossy(&o.stderr).into_owned()), "isolation unavailable (not a git repository with a commit); running in place");
+                    Err(error) => {
+                        tracing::warn!(session_id = %id, path = %candidate.display(), %error, "isolation unavailable; running in place");
                         let _ = std::fs::remove_dir(&candidate);
                         None
                     }

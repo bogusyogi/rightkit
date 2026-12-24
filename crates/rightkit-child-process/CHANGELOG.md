@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.20
+- **Security:** new `run_git_read`, `run_git_read_with_stdin` and `export_tree`: git reads a repository that somebody else may have prepared and can start no program its config names. `git_program` finds the git to run. Not compiled. (audit mailright-006-1)
 
 - Moved from a host, written, not compiled: `sibling::launch`, an alias launcher for the program beside this one.
 - Fixed (macOS and Linux): the parent-death watchdog could keep a pipe that another thread opened just before the fork, so the reader of that pipe saw no end until the watched child left. It now closes those too.
