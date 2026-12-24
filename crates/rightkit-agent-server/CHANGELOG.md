@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A notice (rate limit, cache miss) or your own message (push, `/stop`, `!cmd`) in the middle of an answer left its first part unfinished, so later output stayed out of scrollback. A notice no longer splits it; your message settles the first part, which is not shown again. A viewed sub-agent's text is now its own plain-text block and never joins the answer. Not compiled. (audit viewright-007-1)
+- A second orchestration run in one session reused the first run's lesson ids, so an approval was lost and the new lesson could not be approved; each run now has its own ids. Not compiled.
 - A coding worker still at work after 5 minutes was stopped and started again on its half-done edits, up to the retry limit. It now has the configured `max-wall-clock-minutes`. Not compiled.
 - A cron schedule with a set hour ran twice when the clocks went back and was skipped when they went forward. It now runs once each time. Not compiled.
 - Deleting, killing, archiving, evicting or restarting a session now ends its background shells itself, those of finished turns too; interactive terminals are left alone. The engine's stop no longer ends a finished turn's shells. Not compiled. (audit viewright-005-7)
