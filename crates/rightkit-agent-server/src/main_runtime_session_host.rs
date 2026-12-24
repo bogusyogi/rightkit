@@ -639,7 +639,7 @@ impl InlineHost {
         )
         .await
         .map(|_| ())
-        .map_err(|status| format!("create inline session {session_id}: HTTP {status}"))
+        .map_err(|status| format!("create inline session {session_id}: HTTP {status} (409: the id is taken; if it is a stored session that could not be resumed, the log says why)"))
     }
 
     /// Submit with an idempotency nonce: the same nonce replays the first
