@@ -3,7 +3,7 @@ name = "rightkit-social-store"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.98.0"
-description = "The social channel store: its numbered schema migrations and open path, and verified backup and restore of the store."
+description = "The social channel store: its numbered schema migrations and open path, verified backup and restore, the channel, proof and contract commands, and the account erase."
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
@@ -16,6 +16,8 @@ path = "src/lib.rs"
 [dependencies]
 # No SQLite backend feature here: the application picks it, as for every rightkit-db consumer.
 rightkit-db = { version = "0.5.13", path = "../rightkit-db", default-features = false }
+rightkit-channel-memory = { version = "0.2.3", path = "../rightkit-channel-memory" }
+rightkit-contracts = { version = "0.1.11", path = "../rightkit-contracts" }
 rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "digest"] }
 rightkit-spend = { version = "0.2.5", path = "../rightkit-spend" }
 rightkit-social-publish = { version = "0.2.0", path = "../rightkit-social-publish" }

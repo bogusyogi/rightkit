@@ -30,6 +30,24 @@ BACKUPS.dispatch(store_dir, method, input)?; // the methods in METHODS; WRITE_ME
 File names and format strings are read back from existing backups and receipts: an application with backups
 already on disk must pass the values it used.
 
+## Channels, proofs and contracts
+
+`channels::{import, apply_history, list, proof_list}` take the `ChannelStore`, the application's channel
+directory file names (`ChannelFiles`) and, for history, its `ProofPolicy` (claim retirement and the approval
+rule run on the open transaction). `contracts::dispatch` and `contracts::accept_batch` take a `ContractStore`:
+the channel store and the route `delivery.outbound` names.
+
+## Account erase
+
+`erase_rows(conn, scope, platform)` is the body of the application's `DeletionStore::erase_rows`; run it in one
+write transaction. Rows with a platform go with that platform. Whole-scope rows go only when the erased
+platform had the scope's last stored account. `ERASE_KEPT` names what stays: briefs, proofs, delivery content
+and channel memory, and spend rows that belong to a venture and channel. A new table has to be erased or named,
+or the crate's tests fail.
+
+A creator-acquisition media row stays while its downloaded file is still on disk: the retention prune finds
+the file through that row, and the erase deletes no file.
+
 ## Backup and restore
 
 `store.backup` snapshots the live database with SQLite's online backup API, verifies the copy (size, digest,
