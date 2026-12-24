@@ -462,3 +462,19 @@ pub fn shared_accounts(report: &Value) -> Vec<Value> {
         .cloned()
         .collect()
 }
+
+#[cfg(test)]
+mod card_account_tests {
+    use super::{Usage, card_account};
+
+    #[test]
+    fn a_card_names_the_readings_account_before_the_command_lines() {
+        let line = || Some("line@example.test".to_string());
+        let mut reading = Usage::waiting();
+        assert_eq!(card_account("claude", &reading, line), line());
+        assert_eq!(card_account("", &reading, line), None);
+        reading.account = Some("own@example.test".to_string());
+        assert_eq!(card_account("claude", &reading, line), reading.account);
+        assert_eq!(card_account("", &reading, line), reading.account);
+    }
+}

@@ -591,3 +591,23 @@ pub fn open_local_network_settings() -> Result<(), String> {
         Err("Not needed on this system.".to_string())
     }
 }
+
+#[cfg(test)]
+mod attention_tests {
+    use super::PermissionCache;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn a_change_of_attention_is_reported_once() {
+        let cache = PermissionCache::new();
+        let mut seen = false;
+        assert!(!cache.attention_changed(&mut seen));
+        cache.attention.store(true, Ordering::Relaxed);
+        assert!(cache.attention_changed(&mut seen));
+        assert!(seen);
+        assert!(!cache.attention_changed(&mut seen));
+        cache.attention.store(false, Ordering::Relaxed);
+        assert!(cache.attention_changed(&mut seen));
+        assert!(!seen);
+    }
+}

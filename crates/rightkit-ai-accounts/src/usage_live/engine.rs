@@ -1622,3 +1622,25 @@ impl UsageEngine {
         Some(codex_resets(&root, now))
     }
 }
+
+#[cfg(test)]
+mod session_tests {
+    use super::{AgentSession, SessionState};
+
+    #[test]
+    fn waiting_for_the_owner_outranks_working() {
+        let mut session = AgentSession {
+            name: "a".to_string(),
+            working: false,
+            waiting: false,
+            process: None,
+        };
+        assert_eq!(session.state(), SessionState::Idle);
+        session.working = true;
+        assert_eq!(session.state(), SessionState::Working);
+        session.waiting = true;
+        assert_eq!(session.state(), SessionState::Waiting);
+        session.working = false;
+        assert_eq!(session.state(), SessionState::Waiting);
+    }
+}

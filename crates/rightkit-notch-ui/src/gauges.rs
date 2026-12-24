@@ -368,3 +368,23 @@ pub fn transfer_severity(band: Option<u32>, problem: bool) -> Option<Severity> {
         None => None,
     }
 }
+
+#[cfg(test)]
+mod usage_gauge_tests {
+    use super::Gauge;
+
+    #[test]
+    fn only_account_gauges_show_usage() {
+        for gauge in [
+            Gauge::Claude,
+            Gauge::Codex,
+            Gauge::Profile(0),
+            Gauge::Account(0),
+        ] {
+            assert!(gauge.shows_usage(), "{gauge:?}");
+        }
+        for gauge in [Gauge::Cpu, Gauge::Disk, Gauge::Send, Gauge::Tools] {
+            assert!(!gauge.shows_usage(), "{gauge:?}");
+        }
+    }
+}

@@ -495,4 +495,11 @@ mod tests {
         assert!(!queue.holds_card());
         assert_eq!(host.drawn(), Some(unlock));
     }
+
+    #[test]
+    fn only_deny_declines() {
+        assert_eq!(Offer::Open.choice(), Choice::Accept);
+        assert_eq!(Offer::Approve.choice(), Choice::Accept);
+        assert_eq!(Offer::Deny.choice(), Choice::Decline);
+    }
 }

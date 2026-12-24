@@ -265,4 +265,12 @@ pub fn age(at: f64, now: f64) -> Age {
     } else {
         Age::Days((seconds / 86_400.0) as u64)
     }
+
+    #[test]
+    fn each_age_has_its_words() {
+        assert_eq!(ago_words(Age::JustNow), "just now");
+        assert_eq!(ago_words(Age::Minutes(5)), "5 min ago");
+        assert_eq!(ago_words(Age::Hours(3)), "3 h ago");
+        assert_eq!(ago_words(Age::Days(2)), "2 d ago");
+    }
 }

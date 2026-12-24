@@ -519,4 +519,12 @@ mod tests {
         assert!(queue.card_up());
         assert!(!host.called("approval.answer"));
     }
+
+    #[test]
+    fn each_grant_answers_with_its_own_press() {
+        assert_eq!(Grant::Once.choice(), Choice::Accept);
+        assert_eq!(Grant::Conversation.choice(), Choice::Retry);
+        assert_eq!(Grant::AlwaysHere.choice(), Choice::Always);
+        assert_eq!(Grant::Deny.choice(), Choice::Decline);
+    }
 }

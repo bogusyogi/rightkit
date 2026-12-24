@@ -1056,3 +1056,16 @@ mod latch_tests {
         assert!(latch.observe(false) == Transition::Unchanged);
     }
 }
+
+#[cfg(test)]
+mod helper_command_tests {
+    use super::gpu_helper_command;
+
+    #[test]
+    fn the_helper_is_asked_for_a_reading_every_three_seconds() {
+        let command = gpu_helper_command("helper.exe");
+        assert_eq!(command.get_program(), "helper.exe");
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args, ["gpu-temperature", "--every", "3"]);
+    }
+}
