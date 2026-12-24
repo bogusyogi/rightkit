@@ -19,6 +19,8 @@ struct Zone {
     expire_token_once: bool,
     /// Succeed for this many record saves, then fail the rest of the call.
     fail_after_saves: Option<usize>,
+    /// Let this many save calls through, then refuse every further one as a whole.
+    refuse_saves: Option<(usize, SyncError)>,
     save_calls: usize,
     saved_records: usize,
     /// Another device's write that lands just before the next save call is
@@ -49,8 +51,12 @@ impl MemoryBackend {
     pub fn fail_after_saves(&self, n: Option<usize>) {
         self.zone.lock().unwrap().fail_after_saves = n;
     }
+    /// After `calls` more save calls every one is refused as a whole, as a full drive does;
+    /// reading goes on. `None` makes room again.
+    pub fn refuse_saves(&self, refuse: Option<(usize, SyncError)>) {
+        self.zone.lock().unwrap().refuse_saves = refuse;
+    }
     /// Simulate a concurrent write by another device between fetch and save.
-    #[cfg(feature = "cipher")]
     pub fn concurrent_write_before_next_save(&self, record: RawRecord) {
         self.zone.lock().unwrap().concurrent_write = Some(record);
     }
@@ -152,6 +158,12 @@ impl Backend for MemoryBackend {
         policy: SavePolicy,
     ) -> SyncResult<Vec<RecordOutcome>> {
         self.check()?;
+        if let Some((calls, error)) = &mut self.zone.lock().unwrap().refuse_saves {
+            if *calls == 0 {
+                return Err(error.clone());
+            }
+            *calls -= 1;
+        }
         let injected = self.zone.lock().unwrap().concurrent_write.take();
         if let Some(r) = injected {
             self.put_record(r);

@@ -31,6 +31,15 @@ impl SyncError {
             _ => None,
         }
     }
+
+    /// Nothing can be written for now (a full drive, a limit, a lost connection), but what was
+    /// read stays good.
+    pub(crate) fn stops_only_writes(&self) -> bool {
+        matches!(
+            self,
+            Self::Unavailable(_) | Self::RetryAfter { .. } | Self::Transient(_)
+        )
+    }
 }
 
 impl std::fmt::Display for SyncError {
