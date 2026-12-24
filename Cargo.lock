@@ -13284,6 +13284,8 @@ dependencies = [
  "rightkit-agent-coding-tools",
  "rightkit-agent-engine-runtime-resources",
  "rightkit-agent-policy",
+ "rightkit-agent-transcript",
+ "rightkit-chat-bridge",
  "rightkit-child-process",
  "rightkit-context-client",
  "rightkit-context-protocol",

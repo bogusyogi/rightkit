@@ -15,6 +15,8 @@ pub mod host_client;
 pub mod membrane;
 pub mod screening;
 pub mod store;
+#[cfg(feature = "transcript-host")]
+pub mod transcript_host;
 pub mod transcript_sources;
 
 pub use consolidation_status::{

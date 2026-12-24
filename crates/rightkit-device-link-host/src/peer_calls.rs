@@ -12,7 +12,7 @@ use rightkit_mesh::devicelink::guest_duty::{
 use rightkit_mesh::devicelink::{MemberRole, PairedDevice, phone_service, policy};
 use rightkit_mesh::link_call::{self, CallFailed, CallMark, RedialWaits, RedialWatch, Route};
 use rightkit_mesh::mail_route::MailItem;
-use rightkit_mesh::{MeshError, PeerInfo, PeerTrust, SyncMesh};
+use rightkit_mesh::{MeshError, PeerInfo, PeerTrust, RegistryTrust, SyncMesh};
 use serde_json::{Value, json};
 
 use crate::consts::{MESH_CALL_WAIT, MESH_DIAL_WAIT, MESH_LINE_MAX, SSH_PROBE_WAIT};
@@ -252,16 +252,19 @@ fn known_peer(p: &Ports, device_id: &str) -> Option<PeerInfo> {
 /// The paired computers as `(id, name)`; `None` while the device link is off.
 pub(crate) fn paired_computers(p: &Ports) -> Option<Result<Vec<(String, String)>, MeshError>> {
     let trust = p.live.trust()?;
-    Some(trust.members().map(|members| {
-        members
-            .iter()
-            .filter(|info| !policy::is_phone_platform(&info.platform))
-            .map(|info| {
-                let device = mesh_device(info);
-                (device.device_id, device.name)
-            })
-            .collect()
-    }))
+    Some(trust.members().map(|members| computers(&members)))
+}
+
+/// The members that are computers, as `(id, name)`.
+fn computers(members: &[PeerInfo]) -> Vec<(String, String)> {
+    members
+        .iter()
+        .filter(|info| !policy::is_phone_platform(&info.platform))
+        .map(|info| {
+            let device = mesh_device(info);
+            (device.device_id, device.name)
+        })
+        .collect()
 }
 
 pub(crate) fn state_unavailable(error: MeshError) -> HostError {
@@ -293,6 +296,18 @@ impl LiveMesh {
                 Vec::new()
             })
         })
+    }
+
+    /// The paired computers as `(id, name)` and the ids of revoked devices, from one read of the
+    /// registry. `None` while the mesh is not running or the registry cannot be read.
+    pub fn history_pairings(&self) -> Option<(Vec<(String, String)>, Vec<String>)> {
+        self.mesh()?;
+        let trust = RegistryTrust::new(self.ports()?.registry_path());
+        let (members, ended) = trust
+            .members_and_ended()
+            .map_err(|error| registry_unreadable(&error))
+            .ok()?;
+        Some((computers(&members), ended))
     }
 
     /// One page of a paired computer's history.
