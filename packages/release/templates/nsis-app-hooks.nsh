@@ -75,3 +75,43 @@
     ${EndIf}
   ${EndIf}
 !macroend
+
+; Appends DIR to the user PATH only when it is absent, keeping every existing entry and the REG_EXPAND_SZ kind, and
+; tells new shells. Never reads Path through an NSIS string: a value longer than the string limit reads as "" and would
+; be replaced by this one entry. Leaves PowerShell's exit code in $R0.
+!macro RK_APPEND_USER_PATH DIR
+  nsExec::ExecToStack /TIMEOUT=30000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$d='${DIR}'; $$k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$$true); $$v=[string]$$k.GetValue('Path','','DoNotExpandEnvironmentNames'); $$parts=@(($$v -split ';') | Where-Object { $$_ }); if((($$parts | ForEach-Object { $$_.TrimEnd('\') }) -notcontains $$d)){ $$parts += $$d }; $$k.SetValue('Path',($$parts -join ';'),[Microsoft.Win32.RegistryValueKind]::ExpandString); $$k.Close()"`
+  Pop $R0
+  Pop $R1
+!macroend
+
+!macro RK_BROADCAST_ENVIRONMENT
+  SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000
+!macroend
+
+; Removes DIR. A reparse point there is unlinked, never recursed into, so a planted junction cannot redirect the delete.
+; Aborts with FAILURE_MESSAGE when it still holds something.
+!macro RK_REMOVE_DIR_NO_FOLLOW DIR FAILURE_MESSAGE
+  ${If} ${FileExists} "${DIR}\*.*"
+    nsExec::ExecToStack /TIMEOUT=30000 '"$SYSDIR\fsutil.exe" reparsepoint query "${DIR}"'
+    Pop $R0
+    Pop $R1
+    ${If} $R0 = 0
+      RMDir "${DIR}"
+    ${Else}
+      RMDir /r "${DIR}"
+    ${EndIf}
+    ${If} ${FileExists} "${DIR}\*.*"
+      Abort "${FAILURE_MESSAGE}"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+; Deletes the per-user Start Menu and desktop shortcuts called NAME, whatever they point at.
+!macro RK_REMOVE_SHORTCUTS NAME
+  !if "${NAME}" == ""
+    !error "RK_REMOVE_SHORTCUTS needs a shortcut name"
+  !endif
+  Delete "$SMPROGRAMS\${NAME}.lnk"
+  Delete "$DESKTOP\${NAME}.lnk"
+!macroend
