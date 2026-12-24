@@ -846,7 +846,8 @@ fn incremental_refresh_locked(
     // Watcher and explicit callers already identify the changed paths. Keep
     // this path-scoped branch ahead of discovery so a known event never walks
     // the repository just to rediscover the event it supplied.
-    if !pending.is_empty() {
+    // Discovery decides when the scan would leave out a named file the store holds.
+    if !pending.is_empty() && !names_left_out_source(request, root, &view, &pending)? {
         return incremental_partial(
             request,
             context,
@@ -1018,26 +1019,6 @@ fn head_move_delta(
         .map(|(path, _)| path.as_str())
         .collect();
     let ignore = graph::RepoIgnore::for_root(root);
-    let admitted = |path: &str| -> bool {
-        let mut prefix = String::new();
-        let parts: Vec<&str> = path.split('/').collect();
-        for (index, part) in parts.iter().enumerate() {
-            if !prefix.is_empty() {
-                prefix.push('/');
-            }
-            prefix.push_str(part);
-            let last = index + 1 == parts.len();
-            let skipped = if last {
-                ignore.file_ignored(&prefix, part)
-            } else {
-                ignore.dir_ignored(&prefix, part)
-            };
-            if skipped {
-                return false;
-            }
-        }
-        true
-    };
     let all = changes.all_paths();
     let mut files: Vec<graph::FileRecord> = stored_hashes
         .iter()
@@ -1046,7 +1027,7 @@ fn head_move_delta(
         .collect();
     for path in &changes.changed {
         context.check()?;
-        if !known.contains(path.as_str()) && !admitted(path) {
+        if !known.contains(path.as_str()) && !ignore.admits_file(path) {
             continue;
         }
         if let Some(file) = stable_explicit_file(root, path)? {
@@ -3339,6 +3320,54 @@ fn normalize_digest(value: &str) -> String {
     }
 }
 
+/// True when a path the event says is there is one the scan leaves out (gone again, unreadable, over
+/// the size limit) while the store still holds it, or is the new name of a rename. The path-scoped
+/// refresh has no answer for these, and an event it refuses is replayed for ever.
+fn names_left_out_source(
+    request: &BlueprintRequest,
+    root: &Path,
+    view: &RefreshView,
+    pending: &[Value],
+) -> Result<bool, BlueprintError> {
+    let kind = parse_event_kind(request);
+    if kind == Some(EventKind::Delete) {
+        return Ok(false);
+    }
+    let named = pending
+        .iter()
+        .filter_map(Value::as_str)
+        .map(graph::normalize_path);
+    if kind == Some(EventKind::Rename) {
+        let target = request
+            .input
+            .get("renameTo")
+            .and_then(Value::as_str)
+            .map(graph::normalize_path)
+            .or_else(|| named.last());
+        return Ok(target.is_some_and(|path| scan_leaves_out(&root.join(path))));
+    }
+    for path in named {
+        if scan_leaves_out(&root.join(&path)) && view.file_hash(&path)?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the full scan skips this path for what the file system says about it.
+fn scan_leaves_out(path: &Path) -> bool {
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => {
+            metadata.len() > MAX_SOURCE_FILE_BYTES
+                || fs::File::open(path).is_err_and(|error| crate::watch::unreadable(&error))
+        }
+        Ok(_) => false,
+        Err(error) => crate::watch::unreadable(&error),
+    }
+}
+
+/// The file's record, or `None` for one the full scan leaves out: gone, unreadable or over the size
+/// limit.
 fn stable_explicit_file(
     root: &Path,
     path: &str,
@@ -3346,9 +3375,8 @@ fn stable_explicit_file(
     let absolute = root.join(path);
     let read = match stable_read_with_limit(&absolute, MAX_SOURCE_FILE_BYTES) {
         Ok(read) => read,
-        Err(StableReadError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(None)
-        }
+        Err(StableReadError::TooLarge { .. }) => return Ok(None),
+        Err(StableReadError::Io(error)) if crate::watch::unreadable(&error) => return Ok(None),
         Err(error) => {
             return Err(BlueprintError::new(
                 "blueprint_incremental_read_failed",

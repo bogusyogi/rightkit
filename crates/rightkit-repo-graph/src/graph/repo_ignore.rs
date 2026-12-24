@@ -79,6 +79,16 @@ impl RepoIgnore {
             || self.git_ignored(relative, false)
     }
 
+    /// True when neither the file nor a directory above it is left out.
+    pub fn admits_file(&self, relative: &str) -> bool {
+        let mut parents = relative
+            .match_indices('/')
+            .map(|(slash, _)| &relative[..slash]);
+        let leaf = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
+        parents.all(|parent| !self.dir_ignored(parent, &leaf(parent)))
+            && !self.file_ignored(relative, &leaf(relative))
+    }
+
     fn nested_repository(&self, relative: &str) -> bool {
         !relative.is_empty() && fs::symlink_metadata(self.root.join(relative).join(".git")).is_ok()
     }

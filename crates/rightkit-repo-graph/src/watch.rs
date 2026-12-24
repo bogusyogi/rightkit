@@ -177,7 +177,7 @@ fn is_ignore_rules_path(path: &str) -> bool {
 
 /// An entry that went away during the walk, or that this user may not read. The build's scan leaves
 /// such a one out and goes on, and so does the snapshot.
-fn unreadable(error: &std::io::Error) -> bool {
+pub(crate) fn unreadable(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
         std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied

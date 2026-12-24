@@ -484,3 +484,58 @@ fn a_one_file_edit_rewrites_its_referrer_and_stores_the_hashes_a_full_build_stor
         full.result.expect("twin result")["sourceHash"]
     );
 }
+
+/// Each event here used to fail the refresh, and the service replays a failed event at every start,
+/// so nothing after it reached the graph.
+#[test]
+fn a_file_the_build_leaves_out_does_not_fail_the_refresh() {
+    use_shared_state();
+    let root = scratch("repo-left-out");
+    for name in ["keep", "grows", "goes", "closes"] {
+        write(
+            &root,
+            &format!("src/{name}.rs"),
+            &format!("pub fn {name}() {{}}\n"),
+        );
+    }
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "fixture"]);
+    let built = cli::run_one_shot(
+        "left-out-build",
+        Operation::Build,
+        root.to_string_lossy(),
+        None,
+    );
+    assert!(built.ok, "build failed: {:?}", built.error);
+    let too_long = "x".repeat(2 * 1024 * 1024 + 1);
+
+    write(&root, "data/dump.json", &too_long);
+    let new_dump = refresh(&root, "create", &["data/dump.json"]);
+    assert_eq!(new_dump["refreshMode"], "incremental_noop");
+
+    write(&root, "src/grows.rs", &too_long);
+    refresh(&root, "modify", &["src/grows.rs"]);
+    assert!(!stored_hashes(&root).contains_key("src/grows.rs"));
+
+    fs::remove_file(root.join("src/goes.rs")).expect("remove file");
+    refresh(&root, "modify", &["src/goes.rs"]);
+    assert!(!stored_hashes(&root).contains_key("src/goes.rs"));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let closed = root.join("src/closes.rs");
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0)).expect("close file");
+        // Root reads everything, whatever the mode says.
+        if fs::read(&closed).is_err() {
+            refresh(&root, "modify", &["src/closes.rs"]);
+            assert!(!stored_hashes(&root).contains_key("src/closes.rs"));
+        }
+    }
+
+    write(&root, "src/keep.rs", "pub fn keep() {}\npub fn later() {}\n");
+    let later = refresh(&root, "modify", &["src/keep.rs"]);
+    assert_ne!(later["refreshMode"], "incremental_noop");
+    assert!(stored_hashes(&root).contains_key("src/keep.rs"));
+}
