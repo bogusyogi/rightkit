@@ -89,6 +89,7 @@ export function DocxEditorDialogs({
   showPageSetup,
   onPageSetupClose,
   onPageSetupApply,
+  pageSetupProps,
   document,
   footnotePropsOpen,
   onFootnotePropsClose,
@@ -127,6 +128,8 @@ export function DocxEditorDialogs({
   showPageSetup: boolean;
   onPageSetupClose: () => void;
   onPageSetupApply: (props: Partial<SectionProperties>) => void;
+  /** The properties of the section the cursor is in. */
+  pageSetupProps: SectionProperties | undefined;
   document: Document | null;
   // Footnote properties
   footnotePropsOpen: boolean;
@@ -215,7 +218,7 @@ export function DocxEditorDialogs({
           isOpen={showPageSetup}
           onClose={onPageSetupClose}
           onApply={onPageSetupApply}
-          currentProps={document?.package.document?.finalSectionProperties}
+          currentProps={pageSetupProps}
         />
       )}
       {footnotePropsOpen && (

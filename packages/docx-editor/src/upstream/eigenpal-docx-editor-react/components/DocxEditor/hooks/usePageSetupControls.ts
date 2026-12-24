@@ -7,6 +7,26 @@ import {
   removeTabStop,
 } from '@eigenpal/docx-editor-core/prosemirror/commands';
 import type { EditorView } from 'prosemirror-view';
+import type { Node as PMNode } from 'prosemirror-model';
+import { closeHistory } from 'prosemirror-history';
+import { DocumentStep } from '../documentStep';
+import { COMMITS_EDIT } from '../HiddenProseMirror';
+
+/** A section break that carries no properties of its own. */
+const NO_PROPERTIES: SectionProperties = {};
+
+/** The section the cursor is in: the paragraph that ends it, or null for the document's last one. */
+function sectionAtCursor(view: EditorView) {
+  const { doc, selection } = view.state;
+  let index = 0;
+  let found: { pos: number; node: PMNode; index: number } | null = null;
+  doc.forEach((node, pos) => {
+    if (found || !(node.attrs._sectionProperties || node.attrs.sectionBreakType)) return;
+    if (pos + node.nodeSize > selection.from) found = { pos, node, index };
+    else index += 1;
+  });
+  return found as { pos: number; node: PMNode; index: number } | null;
+}
 
 /**
  * Page setup + ruler controls: page-level margin handlers (header/footer
@@ -20,14 +40,22 @@ export function usePageSetupControls({
   readOnly,
   pushDocument,
   getActiveEditorView,
+  getBodyView,
 }: {
   document: Document | null;
   readOnly: boolean;
   pushDocument: (doc: Document) => void;
   getActiveEditorView: () => EditorView | null | undefined;
+  getBodyView: () => EditorView | null | undefined;
 }) {
   const [showPageSetup, setShowPageSetup] = useState(false);
   const handleOpenPageSetup = useCallback(() => setShowPageSetup(true), []);
+
+  const openView = showPageSetup ? getBodyView() : null;
+  const openSection = openView ? sectionAtCursor(openView) : null;
+  const pageSetupProps: SectionProperties | undefined = openSection
+    ? (openSection.node.attrs._sectionProperties ?? NO_PROPERTIES)
+    : document?.package.document?.finalSectionProperties;
 
   const createMarginHandler = useCallback(
     (property: 'marginLeft' | 'marginRight' | 'marginTop' | 'marginBottom') =>
@@ -71,6 +99,25 @@ export function usePageSetupControls({
   const handlePageSetupApply = useCallback(
     (props: Partial<SectionProperties>) => {
       if (!document || readOnly) return;
+      const view = getBodyView();
+      const section = view ? sectionAtCursor(view) : null;
+      if (view && section) {
+        // An earlier section's properties live on the paragraph that ends it.
+        const tr = view.state.tr.setNodeMarkup(section.pos, undefined, {
+          ...section.node.attrs,
+          _sectionProperties: { ...section.node.attrs._sectionProperties, ...props },
+        });
+        const sections = document.package.document.sections?.map((s, i) =>
+          i === section.index ? { ...s, properties: { ...s.properties, ...props } } : s
+        );
+        if (sections) {
+          const body = { ...document.package.document, sections };
+          const next = { ...document, package: { ...document.package, document: body } };
+          tr.step(DocumentStep.between(document, next));
+        }
+        view.dispatch(closeHistory(tr).setMeta(COMMITS_EDIT, true));
+        return;
+      }
       const newDoc = {
         ...document,
         package: {
@@ -86,7 +133,7 @@ export function usePageSetupControls({
       };
       pushDocument(newDoc);
     },
-    [document, readOnly, pushDocument]
+    [document, readOnly, pushDocument, getBodyView]
   );
 
   const handleIndentLeftChange = useCallback(
@@ -133,6 +180,7 @@ export function usePageSetupControls({
   return {
     showPageSetup,
     setShowPageSetup,
+    pageSetupProps,
     handleOpenPageSetup,
     handleLeftMarginChange,
     handleRightMarginChange,

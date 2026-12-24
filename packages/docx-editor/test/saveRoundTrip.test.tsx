@@ -113,6 +113,23 @@ describe("a saved file holds", () => {
     expect(await readPart(await word.save(), DOC)).toContain('w:left="1440"');
   });
 
+  it("page margins set with the cursor in an earlier section, on that section only", async () => {
+    const sect =
+      '<w:pPr><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="720"/></w:sectPr></w:pPr>';
+    const body = para("0B000001", sect + run("First")) + para("0B000002", run("Second"));
+    const word = await openWord(await wordFile({ body }));
+    await word.pageSetup();
+    const left = screen.getByRole("dialog").querySelectorAll<HTMLInputElement>('input[type="number"]')[2];
+    expect(left.value).toBe("0.5");
+    fireEvent.change(left, { target: { value: "2" } });
+    fireEvent.click(screen.getByText("Apply"));
+    await pause(50);
+    const saved = await readPart(await word.save(), DOC);
+    expect(saved).toContain('w:left="2880"');
+    expect(saved).toContain('w:left="1440"');
+    expect(saved).not.toContain('w:left="720"');
+  });
+
   it("what was typed in a header before and after a save with the header open", async () => {
     const word = await openWord(await wordFile({ body: two, header: "Head" }));
     await word.openHeader();
