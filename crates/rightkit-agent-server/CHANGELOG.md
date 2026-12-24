@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0
+- Fixed: on Windows, `-p "text"` dropped piped input without saying so. A piped or redirected input is now appended to the prompt. Not compiled.
 - Fixed: `run --continue` continued the newest session of any workspace, running it against this one. It now takes the newest session of the run's workspace. Not compiled.
 - Fixed: in a sub-agent chat an approval or question was never shown, so the turn waited forever and stopping it left the agent running. It is now refused at once and the chat says so; stopping the turn stops the agent. Not compiled.
 - Fixed: `/new` in a chat whose folder has no repository entry started the new chat in the launch directory. It now starts in that chat's folder. Not compiled.

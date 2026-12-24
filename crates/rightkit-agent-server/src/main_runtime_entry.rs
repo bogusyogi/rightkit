@@ -108,9 +108,20 @@ fn stdin_is_pipe_or_file() -> bool {
     kind == libc::S_IFIFO || kind == libc::S_IFREG
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn stdin_is_pipe_or_file() -> bool {
-    false
+    use std::os::windows::io::AsRawHandle;
+    handle_is_pipe_or_file(std::io::stdin().as_raw_handle())
+}
+
+#[cfg(windows)]
+fn handle_is_pipe_or_file(handle: std::os::windows::io::RawHandle) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_DISK, FILE_TYPE_PIPE};
+    // SAFETY: the call only reads the type of a handle this process holds.
+    matches!(
+        unsafe { GetFileType(handle) },
+        FILE_TYPE_DISK | FILE_TYPE_PIPE
+    )
 }
 
 /// A pipe that is open but silent (an inherited handle nobody writes to) must not
@@ -125,9 +136,43 @@ fn stdin_has_data_or_eof() -> bool {
     unsafe { libc::poll(&mut fd, 1, 1500) > 0 }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn stdin_has_data_or_eof() -> bool {
-    false
+    use std::os::windows::io::AsRawHandle;
+    handle_has_data_or_eof(std::io::stdin().as_raw_handle())
+}
+
+#[cfg(windows)]
+fn handle_has_data_or_eof(handle: std::os::windows::io::RawHandle) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_PIPE};
+    use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+    // SAFETY: the call only reads the type of a handle this process holds.
+    if unsafe { GetFileType(handle) } != FILE_TYPE_PIPE {
+        return true;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    loop {
+        let mut waiting = 0_u32;
+        // SAFETY: no buffer is passed, so nothing is read; `waiting` outlives the call.
+        let open = unsafe {
+            PeekNamedPipe(
+                handle,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut waiting,
+                std::ptr::null_mut(),
+            )
+        } != 0;
+        // A peek that fails means the writer is gone: end of input.
+        if !open || waiting > 0 {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 /// `-p -` reads the whole prompt from stdin; `-p "text"` with piped stdin appends
@@ -164,6 +209,24 @@ fn print_prompt_with_stdin(prompt: String) -> Result<String, String> {
     )
     .map(|input| input.prompt)
     .map_err(|error| error.to_string())
+}
+
+#[cfg(all(test, windows))]
+mod piped_stdin_tests {
+    use std::io::Write as _;
+    use std::os::windows::io::AsRawHandle as _;
+
+    #[test]
+    fn a_pipe_with_data_or_at_its_end_is_read_and_a_silent_one_is_not() {
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        assert!(super::handle_is_pipe_or_file(reader.as_raw_handle()));
+        assert!(!super::handle_has_data_or_eof(reader.as_raw_handle()));
+        writer.write_all(b"log line").unwrap();
+        assert!(super::handle_has_data_or_eof(reader.as_raw_handle()));
+        let (ended, gone) = std::io::pipe().unwrap();
+        drop(gone);
+        assert!(super::handle_has_data_or_eof(ended.as_raw_handle()));
+    }
 }
 
 #[cfg(test)]
