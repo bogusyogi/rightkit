@@ -161,7 +161,3 @@ public struct MemoryStorageFailure: LocalizedError {
 extension MemoryPanelStore {
     public var showsFirstLoad: Bool { isLoading && items.isEmpty }
 }
-
-extension MemoryPanelStore {
-    public static func canSave(_ draft: String, isSaving: Bool) -> Bool { !isSaving && canSave(draft) }
-}
