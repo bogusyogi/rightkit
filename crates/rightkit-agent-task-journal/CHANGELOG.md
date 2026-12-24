@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Moved from a host, not compiled: `suite::{check_submit, Submit}`, with `Runs::{check_request, check_act, check_ask, check_engine, check_relay}` (every `Runs` implementer adds them), and `SwitchedWork::{record_wait, record_answered}`.
 - Additive, moved from a host, not compiled: `require_on` (the `agent_off` refusal) and `text_result`.
 - Additive, moved from a host, not compiled: `SwitchedWork`, the work store behind the host's switch and path.
 - Additive, from a host, written, not compiled: `FinishedSinks::keep_answer` (`finished` calls it first for a task that succeeded) and `task_methods` (feature `engine-methods`: `METHODS`, the method names, `MethodHost`, `call`), the task, agent and thread methods as an engine serves them. `call` takes the host's `gate::Gate` and its journal if it has one, and itself refuses a read-only engine and an engine without a journal; which programs may call stays with the door (`access::may_call`).

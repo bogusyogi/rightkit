@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use rightkit_agent_task_contract::{act_params, relay_task};
+use rightkit_agent_task_contract::{act_params, relay_task, TaskEnvelope};
 use rightkit_job_queue::JobResult;
 use serde_json::{json, Value};
 
@@ -161,8 +161,33 @@ pub trait Runs {
     fn ask(&self, input: &TaskInput<'_>) -> Result<Value, TaskError>;
     fn engine(&self, input: &TaskInput<'_>) -> Result<Value, TaskError>;
     fn relay(&self, input: &TaskInput<'_>) -> Result<Value, TaskError>;
+    /// The submit checks of each kind that has its own ([`check_submit`]).
+    fn check_request(&self, submit: &Submit<'_>) -> JobResult<()>;
+    fn check_act(&self, submit: &Submit<'_>) -> JobResult<()>;
+    fn check_ask(&self, submit: &Submit<'_>) -> JobResult<()>;
+    fn check_engine(&self, submit: &Submit<'_>) -> JobResult<()>;
+    fn check_relay(&self, submit: &Submit<'_>) -> JobResult<()>;
     /// The sentence for an action whose only route is missing.
     fn route_missing(&self, missing: RouteMissing) -> String;
+}
+
+/// What a submission says, before the journal accepts it.
+pub struct Submit<'a> {
+    pub params: &'a Value,
+    pub envelope: &'a TaskEnvelope,
+    pub local_device: Option<&'a str>,
+}
+
+/// Runs the submit check of `kind`. A kind with none passes.
+pub fn check_submit(runs: &dyn Runs, kind: &str, submit: &Submit<'_>) -> JobResult<()> {
+    match kind {
+        REQUEST_KIND => runs.check_request(submit),
+        act_params::ACT_KIND => runs.check_act(submit),
+        act_params::ASK_KIND => runs.check_ask(submit),
+        act_params::ENGINE_KIND => runs.check_engine(submit),
+        relay_task::RELAY_KIND => runs.check_relay(submit),
+        _ => Ok(()),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
