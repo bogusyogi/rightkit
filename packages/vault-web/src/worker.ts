@@ -6,7 +6,7 @@
 // browser). Nothing here imports the wasm module or opens a database by path.
 import { type CommandMap, type CommandName, LIMITS, type WorkerReady, type WorkerReply, type WorkerRequest, type WorkerStatus } from "./protocol.js";
 import { CoreError, type RecoveryPrepared, type SyncAdapter, type SyncReport, type VaultCoreAdapter, type VaultWasm } from "./wasm.js";
-import { CiphertextStore, type StoreBackend, StoreError } from "./store.js";
+import { CiphertextStore, type StoreBackend, StoreError, staleError } from "./store.js";
 import { KDF_RECOMMENDED, type ItemSummary, type PersistDelta, type SearchHit, VAULT_FORMAT } from "./types.js";
 import { createSyncFetch, type SyncFetch } from "./sync-fetch.js";
 
@@ -182,6 +182,13 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
     try {
       const origin = requireOrigin();
       const opened = await syncFor(adapter, origin);
+      // Before the pass, so that a core which missed another tab's write sends and takes nothing.
+      const current = await (await theStore()).isCurrent();
+      if (core !== adapter) throw new CoreError("locked", "The vault is locked.");
+      if (!current) {
+        dropSession();
+        throw staleError();
+      }
       let report: R;
       try {
         report = run(opened, makeSyncFetch(origin), nowMs());

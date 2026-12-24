@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemoryBackend } from "./memory-backend.js";
 import { CiphertextStore, type StoreOp, StoreError, SYNC_KEYS } from "./store.js";
-import { type Envelope, KDF_RECOMMENDED, type StoredRevision, type SyncPin, VAULT_FORMAT, type VaultMeta } from "./types.js";
+import { type Envelope, KDF_RECOMMENDED, type PersistDelta, type StoredRevision, type SyncPin, VAULT_FORMAT, type VaultMeta } from "./types.js";
 
 const META: VaultMeta = {
   format: VAULT_FORMAT,
@@ -106,4 +106,70 @@ test("a failed sync write leaves the previous state and vault as they were", asy
   assert.equal((await store.readSync()).syncState, "STATE-1");
   assert.equal((await store.readSync()).recoveryRecord, "RECORD");
   assert.deepEqual((await store.readVault())?.revisions.map((r) => r.revisionId), ["rev_1"]);
+});
+
+/** What a tab writes when a person saves an item in it. */
+const SAVED: PersistDelta = {
+  putCollections: [],
+  putRevisions: [revision("rev_other")],
+  deleteRevisionIds: [],
+  enqueue: [{ opId: "op_other", revisionId: "rev_other", attempts: 0, createdAt: 1 }],
+  dequeue: [],
+};
+
+/** Two tabs that both opened the same stored vault. */
+async function twoTabs(): Promise<{ backend: Backend; a: CiphertextStore; b: CiphertextStore }> {
+  const backend = new Backend();
+  const a = new CiphertextStore(backend);
+  const b = new CiphertextStore(backend);
+  await a.beginJoined(META, KEYS, PIN);
+  await a.readVault();
+  await b.readVault();
+  return { backend, a, b };
+}
+
+const isStale = (e: unknown): boolean => e instanceof StoreError && e.code === "stale";
+
+test("a sync step in one tab never removes what another tab saved", async () => {
+  const { a, b } = await twoTabs();
+  await b.apply(SAVED);
+  assert.equal(await a.isCurrent(), false);
+  await assert.rejects(a.commitSync({ meta: META, collections: [], revisions: [] }, "STATE-1"), isStale);
+  const vault = await a.readVault();
+  assert.deepEqual(vault?.queue.map((p) => p.opId), ["op_other"]);
+  assert.deepEqual(vault?.revisions.map((r) => r.revisionId), ["rev_other"]);
+  // It has read what the other tab saved, so its next step may replace the vault.
+  await a.commitSync({ meta: META, collections: [], revisions: [revision("rev_other")] }, "STATE-1");
+  assert.equal(await b.isCurrent(), false);
+});
+
+test("a save from a tab that missed another tab's write lands, and that tab still may not sync", async () => {
+  const { a, b } = await twoTabs();
+  await b.apply(SAVED);
+  await a.apply({ ...SAVED, putRevisions: [revision("rev_mine")], enqueue: [{ opId: "op_mine", revisionId: "rev_mine", attempts: 0, createdAt: 2 }] });
+  assert.deepEqual((await b.pending()).map((p) => p.opId), ["op_other", "op_mine"]);
+  await assert.rejects(a.commitSync({ meta: META, collections: [], revisions: [] }, "STATE-1"), isStale);
+});
+
+test("two saves at the same moment in two tabs both land", async () => {
+  const { a, b } = await twoTabs();
+  await Promise.all([
+    b.apply(SAVED),
+    a.apply({ ...SAVED, putRevisions: [revision("rev_mine")], enqueue: [{ opId: "op_mine", revisionId: "rev_mine", attempts: 0, createdAt: 2 }] }),
+  ]);
+  assert.deepEqual((await a.pending()).map((p) => p.opId), ["op_other", "op_mine"]);
+  // At most one of them holds everything that is stored.
+  assert.equal([await a.isCurrent(), await b.isCurrent()].filter(Boolean).length <= 1, true);
+});
+
+test("a tab neither writes to a vault another tab removed nor replaces one it made", async () => {
+  const { a, b } = await twoTabs();
+  await b.wipe();
+  await assert.rejects(a.apply(SAVED), isStale);
+  await assert.rejects(a.commitSync({ meta: META, collections: [], revisions: [] }, "STATE-1"), isStale);
+  assert.equal(await a.readMeta(), undefined);
+  const made: PersistDelta = { ...SAVED, meta: META, putRevisions: [], enqueue: [] };
+  await b.apply(made);
+  await assert.rejects(a.apply({ ...made, meta: { ...META, vaultId: "vault_2" } }), isStale);
+  assert.equal((await a.readMeta())?.vaultId, "vault_1");
 });

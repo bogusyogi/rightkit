@@ -1,6 +1,6 @@
 // The browser's IndexedDB as a `StoreBackend`. Opened by the crypto worker, never by the UI thread. Every `write` is one
 // readwrite transaction over the stores it touches, so the rows and the queue change land together or not at all.
-import { type StoreBackend, StoreError, type StoreName, type StoreOp } from "./store.js";
+import { type StoreBackend, StoreError, type StoreName, type StoreOp, staleError } from "./store.js";
 
 /**
  * The app's own names for its database. `name` is the IndexedDB database the vault lives in: renaming it changes the
@@ -69,10 +69,19 @@ class IndexedDbBackend implements StoreBackend {
     if (names.length === 0) return;
     const tx = this.db.transaction(names, "readwrite");
     const done = finished(tx);
+    let stale = false;
     try {
       for (const op of ops) {
         const target = tx.objectStore(op.store);
-        if (op.op === "put") {
+        if (op.op === "expect") {
+          const found = target.get(op.key);
+          // The transaction runs its requests in order and no other tab's write between them.
+          found.onsuccess = () => {
+            if (found.result === op.value) return;
+            stale = true;
+            tx.abort();
+          };
+        } else if (op.op === "put") {
           if (op.key === undefined) target.put(op.value);
           else target.put(op.value, op.key);
         } else if (op.op === "delete") {
@@ -92,6 +101,8 @@ class IndexedDbBackend implements StoreBackend {
       await done.catch(() => undefined);
       throw new StoreError("unavailable", "The browser storage failed.");
     }
-    await done;
+    await done.catch((error: unknown) => {
+      throw stale ? staleError() : error;
+    });
   }
 }

@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.3.0
+- Fixed (data loss): a sync in one tab deleted an item saved in another tab since this one was unlocked, before it was sent. Every write of the vault now leaves a new `generation`; a sync on an older one is refused as `stale` before it sends anything, and the vault has to be unlocked again. Two tabs that enroll at once no longer mix two vaults, and a tab no longer writes to a vault another tab wiped. Not compiled.
+- Breaking for an app's own `StoreBackend`: `write` gets a new operation, `expect`, which refuses the whole write as `stale` when a record is not the given one. `isLockedError` is also true for `stale`.
 - New command `rightkit-vault-wasm-build`: the reproducible build of `rightkit-vault-wasm` for a web app. It refuses a crate or `wasm-bindgen` version that differs from the exact pin, and takes the memory ceiling from `WASM_HEAP_CEILING_BYTES`.
 
 - New page controllers: `createItemPane` (its `clearError` drops a shown failure), `createItemEditor`, `createSyncPass`, `createPrfPanel`, `createRevokedGate`, and the adapters that give `@rightkit/vault-ui` the web worker (`describedGuard`, `generatorVault`, `unlockViewSources`, `searchSource`, `totpReader`, `secretReader`, `itemReader`, `firstCollection`).

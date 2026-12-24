@@ -1,7 +1,7 @@
 // An in-memory `StoreBackend` with the same contract as IndexedDB: records are copied in and out (structured clone, so a
 // caller never shares bytes with the store), a key comes from the record for keyed stores, and `write` applies every
 // operation or none. It is the store double the tests use, and it is exported for an app's own tests.
-import { type StoreBackend, type StoreName, type StoreOp, STORE_NAMES } from "./store.js";
+import { type StoreBackend, type StoreName, type StoreOp, STORE_NAMES, staleError } from "./store.js";
 
 /** The field each store is keyed by. `meta` is keyed by an explicit key and has no field. */
 const KEY_FIELD: Partial<Record<StoreName, string>> = {
@@ -42,7 +42,9 @@ export class MemoryBackend implements StoreBackend {
     for (const name of STORE_NAMES) staged[name] = new Map(this.tables[name]);
     for (const op of ops) {
       const table = staged[op.store];
-      if (op.op === "clear") {
+      if (op.op === "expect") {
+        if (table.get(op.key) !== op.value) throw staleError();
+      } else if (op.op === "clear") {
         table.clear();
       } else if (op.op === "delete") {
         table.delete(op.key);
