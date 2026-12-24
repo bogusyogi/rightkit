@@ -13,6 +13,8 @@ public final class DevicePairingFlow {
         public let pairingID: String
         /// Eight digits.
         public let code: String
+        /// The code in two halves of four, as it is read out.
+        public var groupedCode: String { "\(code.prefix(4)) \(code.dropFirst(4))" }
         public let deviceName: String
         public let platform: String
         public let deviceID: String

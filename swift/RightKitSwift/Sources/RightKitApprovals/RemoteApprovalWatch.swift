@@ -18,6 +18,9 @@ public final class RemoteApprovalWatch {
         public let summary: String
         public let requester: String
         public let ageSeconds: Int
+
+        /// The whole minutes it has waited, nil under one.
+        public var waitedMinutes: Int? { ageSeconds < 60 ? nil : ageSeconds / 60 }
     }
 
     public struct Host {

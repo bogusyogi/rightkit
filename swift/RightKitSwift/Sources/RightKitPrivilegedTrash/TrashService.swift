@@ -33,6 +33,12 @@ public struct RightKitTrashServiceWords: Sendable {
 /// The root helper's side: moves paths to the calling user's own Trash, one result per path, for clients
 /// that satisfy a code signing requirement. Exits when no connection was open for a while.
 public enum RightKitTrashService {
+    /// The requirement for a client signed by team `teamID` with identifier `identifier`, under any of
+    /// the team's certificates.
+    public static func clientRequirement(teamID: String, identifier: String) -> String {
+        "anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\" and identifier \"\(identifier)\""
+    }
+
     /// Never returns. `refusal` says why a path may not be moved, or nil.
     public static func run(
         machService: String, clientRequirement: String, idleExit: TimeInterval = 15,

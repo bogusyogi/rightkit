@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import Foundation
 import Security
 
@@ -141,6 +142,12 @@ public enum MacAppRelauncher {
     /// (an update's staging folder); nil removes nothing besides the helper's own script.
     ///
     /// - Throws: ``UpdateError/installFailed(_:)`` when the helper cannot be written or started.
+    /// Quits shortly, so whatever started the relaunch helper can still report before the app is gone.
+    @MainActor
+    public static func quitSoon(after delay: TimeInterval = 0.6) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { NSApp.terminate(nil) }
+    }
+
     public static func spawn(
         reopening appURL: URL, workDirectory: URL? = nil,
         after pid: Int32 = ProcessInfo.processInfo.processIdentifier, waitSeconds: Int = defaultWaitSeconds

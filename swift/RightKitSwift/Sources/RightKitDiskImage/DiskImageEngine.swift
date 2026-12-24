@@ -56,6 +56,15 @@ public struct DiskImageInstalledCopy: Sendable {
     public let version: DiskImageVersion
 }
 
+extension DiskImageApp {
+    /// The version already installed: that of the first copy naming a release version, else the first copy's.
+    public var installedVersion: DiskImageVersion? { Self.installedVersion(of: copies) }
+
+    static func installedVersion(of copies: [DiskImageInstalledCopy]) -> DiskImageVersion? {
+        (copies.first { $0.version.short != nil } ?? copies.first)?.version
+    }
+}
+
 public struct DiskImageTrashedCopy: Sendable {
     public let original: URL
     public let inTrash: URL

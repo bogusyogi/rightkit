@@ -7,6 +7,29 @@ import RightKitEngineClient
 /// Which owner checks the owner allows.
 public enum OwnerCheckPolicy: String, Sendable {
     case both, hello, pin
+
+    /// The stored choice, else the host's default, else `both`.
+    public static func stored(_ value: String?, default fallback: String) -> OwnerCheckPolicy {
+        value.flatMap(OwnerCheckPolicy.init) ?? OwnerCheckPolicy(rawValue: fallback) ?? .both
+    }
+}
+
+/// What the prompt has to say about a way of unlocking that is missing. The host words each one.
+public enum OwnerUnlockHint: Equatable, Sendable {
+    /// Only the system check is allowed here and it is not available.
+    case systemOnlyUnavailable
+    /// No PIN and no key: a PIN has to be set first.
+    case needsPinToUnlock
+    /// The key works; a PIN could be set as well.
+    case pinAlsoAllowed
+
+    static func of(helloOnly: Bool, keyAvailable: Bool, pinSet: Bool?,
+                   policy: OwnerCheckPolicy) -> OwnerUnlockHint? {
+        if helloOnly && !keyAvailable { return .systemOnlyUnavailable }
+        guard pinSet == false else { return nil }
+        if !keyAvailable { return .needsPinToUnlock }
+        return policy == .both ? .pinAlsoAllowed : nil
+    }
 }
 
 /// Why an unlock step did not go through. The host words each one.
@@ -68,6 +91,14 @@ public final class OwnerUnlockModel: ObservableObject {
     public var pinOnly: Bool { ownerCheck == .pin && pinSet == true }
     public var offersSystem: Bool { keyAvailable && !pinOnly }
     public var offersPin: Bool { pinSet == true && !helloOnly }
+    /// The PIN field is up: asked for, and either allowed or wanted once to enrol the key.
+    public var showsPinField: Bool { showPin && (!helloOnly || enrollNeeded) }
+    /// Whether to offer opening the PIN field.
+    public var offersPinEntry: Bool { offersPin && !showPin }
+    public var offersPinReset: Bool { osAvailable && !resetting && !helloOnly }
+    public var hint: OwnerUnlockHint? {
+        OwnerUnlockHint.of(helloOnly: helloOnly, keyAvailable: keyAvailable, pinSet: pinSet, policy: ownerCheck)
+    }
 
     private let host: Host
     private var closed: Set<String> = []

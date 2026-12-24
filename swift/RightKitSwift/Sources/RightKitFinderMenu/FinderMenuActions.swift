@@ -13,6 +13,12 @@ public struct RightKitFinderMenuEntries: OptionSet, Equatable, Sendable {
     public static let cut = RightKitFinderMenuEntries(rawValue: 1)
     public static let copyPath = RightKitFinderMenuEntries(rawValue: 2)
     public static let openTerminal = RightKitFinderMenuEntries(rawValue: 4)
+
+    /// The entries a context menu offers: cutting only on selected items, nothing the person hid.
+    public static func offered(onItems: Bool, hidden: RightKitFinderMenuEntries) -> RightKitFinderMenuEntries {
+        let available: RightKitFinderMenuEntries = onItems ? [.cut, .copyPath, .openTerminal] : [.copyPath, .openTerminal]
+        return available.subtracting(hidden)
+    }
 }
 
 /// What the items of a Finder extension's context menu do. The extension keeps its titles, symbols

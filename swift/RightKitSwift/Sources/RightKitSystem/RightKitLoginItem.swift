@@ -151,6 +151,29 @@ public struct RightKitLoginItem: Sendable {
         }
         if enabled { try register() } else { try unregister() }
     }
+
+    /// Why `set` did not go through.
+    public struct Refusal {
+        /// What a switch should show now.
+        public let isEnabled: Bool
+        /// The system's error; nil when the app is not running from the required path.
+        public let systemError: (any Error)?
+
+        init(_ error: any Error, isEnabled: Bool) {
+            self.isEnabled = isEnabled
+            systemError = error is RightKitLoginItemError ? nil : error
+        }
+    }
+
+    /// `set`, answering nil when it went through.
+    public static func refusal(setting enabled: Bool, onlyFrom path: String) -> Refusal? {
+        do {
+            try set(enabled, onlyFrom: path)
+            return nil
+        } catch {
+            return Refusal(error, isEnabled: isEnabled)
+        }
+    }
 }
 
 /// What happened while retiring an agent an earlier build registered.
