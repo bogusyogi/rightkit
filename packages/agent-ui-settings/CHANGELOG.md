@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- A failed CLI sign-in said nothing; `useProvidersTab` now waits for `onLoginCliProvider` and shows its error. Not compiled.
 - Breaking: `useSkillMarketplaceSearch` no longer takes `installedSlugs` nor returns `selectedIsInstalled`; use `skillRowState`.
 - Added useBudgetFields (a cleared field goes back to the limit it had), executionBackendSummary, executionBackendActions, classifyShortcutConflicts, canQuarantineProposal, skillState, canSaveLspServers, serversAwaitingApproval and a plugin posture in pluginFacts.
 - useShortcutRecording returns canConfirm and reports milder conflicts only when nothing blocks; useBrowserConsent returns canGrant; useLaunchAtLogin returns supported, registered and requiresApproval; proposalFacts returns canQuarantine and needs the proposal's status.

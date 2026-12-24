@@ -47,6 +47,7 @@ export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonCon
   const [resolvedPath, setResolvedPath] = useState<string | null>(null);
   const [quietHoursEnabled, setQuietHoursEnabled] = useState(false);
   const [quietHoursText, setQuietHoursText] = useState("");
+  const [quietHoursError, setQuietHoursError] = useState<string | null>(null);
   const [policyEnabled, setPolicyEnabled] = useState(true);
   const [policyQuietSpam, setPolicyQuietSpam] = useState(true);
   const [policyMaxItems, setPolicyMaxItems] = useState(50);
@@ -103,13 +104,18 @@ export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonCon
         maxItemsPerSession: policyMaxItems,
         persistCompleteForHours: policyPersistHours,
       }),
-    saveQuietHoursDraft: () =>
-      config &&
-      void saveQuietHours(config, {
-        workspaceRoot,
-        enabled: quietHoursEnabled,
-        windows: parseQuietHoursWindows(quietHoursText),
-      }),
+    saveQuietHoursDraft: () => {
+      if (!config) return;
+      const windows = parseQuietHoursWindows(quietHoursText);
+      // Saving what could be read would drop the rest and empty the field.
+      const unread = quietHoursSegments(quietHoursText).find((segment) => !parseQuietHoursWindows(segment).length);
+      if (unread) {
+        setQuietHoursError(`Quiet hours were not saved: "${unread}" is not a window. Write HH:MM-HH:MM, for example 22:00-07:00.`);
+        return;
+      }
+      setQuietHoursError(null);
+      void saveQuietHours(config, { workspaceRoot, enabled: quietHoursEnabled, windows });
+    },
   };
 
   return {
@@ -118,7 +124,7 @@ export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonCon
     density,
     policy,
     pending,
-    error,
+    error: quietHoursError ?? error,
     setItemState,
     snoozeItem,
     unsnoozeItem,
@@ -147,15 +153,20 @@ export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonCon
   };
 }
 
-export function parseQuietHoursWindows(input: string): QuietHoursWindow[] {
+function quietHoursSegments(input: string): string[] {
   return input
     .split(/[,\n]/)
     .map((segment) => segment.trim())
-    .filter(Boolean)
+    .filter(Boolean);
+}
+
+export function parseQuietHoursWindows(input: string): QuietHoursWindow[] {
+  return quietHoursSegments(input)
     .map((segment) => {
-      const match = segment.match(/^(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})$/);
+      const match = segment.match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/);
       if (!match) return null;
-      return { start: match[1], end: match[2] };
+      const [, fromHour, fromMinute, toHour, toMinute] = match;
+      return { start: `${fromHour.padStart(2, "0")}:${fromMinute}`, end: `${toHour.padStart(2, "0")}:${toMinute}` };
     })
     .filter((window): window is QuietHoursWindow => window !== null);
 }

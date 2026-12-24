@@ -6,6 +6,9 @@
 ## 0.4.2
 
 - Additive (feature `encode`): `EncodeOverrides { vp9_crf, audio_codec }` with `render_with_overrides` and `render_with_fallback_overrides`, so a `RenderJob` render can set the VP9 CRF and use Opus audio (bogusyogi/rightkit#803). `RenderJob`, `render` and `render_with_fallback` and their defaults are unchanged.
+- Rendered videos played with shifted colours (BT.601 data, no colour tags); they are now converted with BT.709 and tagged as it. Not compiled.
+- A first frame that failed to capture could be reported as a missing H.264 encoder (and retried as MPEG-4); the capture or decode error is now reported. Not compiled.
+- Clips, audio, videos and CSS animations inside a sub-composition ran on the page clock; they now count from their host's start, and a time that names an id means the one in its own sub-composition. Not compiled.
 
 ## 0.4.1
 
