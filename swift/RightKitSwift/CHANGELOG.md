@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## Unreleased
+- Added, not compiled: `RightKitViewerWatch`, `RightKitLoginItemMonitor` and `RightKitSettingAccess.idOr(_:get:set:)` (`RightKitSystem`), `UsageStore.publishedChanges` (`RightKitAIUsage`), and `RightKitMiddleButtonConflict.Choice` is `CaseIterable` (`RightKitHotkeys`): state publishing rules a notch host held itself.
 - Added, not compiled: `UsageSignInInstruction` with `UsageSignInRoute.instruction(mustRun:isInstalled:)`, `ClaudeUsageWording.unnamedRow(_:weekly:)` and `RightKitCodexProfile.signInRoute(name:)` (`RightKitAIUsage`), and `RightKitClaudeProfile.labelledName(_:)` (`RightKitAgentSessions`): sign-in and naming rules a host held itself.
 - Added, not compiled: `HostNotchState.Account(source:snapshot:…)` and `HostClaudeLogin` (`RightKitAIUsage`, macOS): a usage source's row of the notch state, built from its readings and the Claude account book. `RightKitAIUsage` now depends on `RightKitApprovals` on macOS.
 - Added, not compiled: `RightKitApprovals` holds the remote gateway's owner-only lists (`RemoteGatewayPolicy` and `HostCommandRules.remoteGateway(userSettable:userSettablePrefixes:)`), so a host no longer copies them; tests compare them with `rightkit-remote-gateway`. Also `OwnerSigningReasons` with `OwnerApprovalSigning.answer(_:reasons:signed:)`, and `OwnerPromptValue.text(_:on:off:unknown:)`.

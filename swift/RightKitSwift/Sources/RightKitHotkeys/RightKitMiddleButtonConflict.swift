@@ -28,7 +28,7 @@ public final class RightKitMiddleButtonConflict {
     public init() {}
 
     /// What the person chose, as hosts save it.
-    public enum Choice: String, Sendable {
+    public enum Choice: String, CaseIterable, Sendable {
         case ask, override, standDown
 
         /// Any other saved text takes the button.
