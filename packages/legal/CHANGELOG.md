@@ -2,6 +2,8 @@
 
 ## 0.6.5
 
+- The gate contract refuses a manifest document whose role it neither lists nor is told to leave out (`unlistedRoles`, default `third_party_notices`).
+- `./tooling`: `runManifestSnapshot` (an app's snapshot check/apply command), `suiteNoticeProvenance` (the suite notice's provenance rules) and `planLegalGateContract` / `assertLegalGateContract`. Moved from an app; additive. Written, not compiled.
 - `./tooling`: `legalPoliciesModule`, a bundler plugin that serves the default policies and checks the committed receipt. Moved from an app; additive. Written, not compiled.
 - `rightkit-legal contract [--check]`, `planLegalAcceptanceContract`, `syncLegalAcceptanceContract` and `assertLegalAcceptanceContract`: the legal acceptance contract is generated from the manifest, and drift fails the check.
 - Fixed (rightkit#972): the package no longer declares `@rightkit/release` as an optional peer, so a root devDependency on the release tool no longer enters an app's production install through `@rightkit/legal`. `rightkit-legal rust-licenses` is unchanged: it resolves the app's own `@rightkit/release` when it runs, and says to install it when it is absent.

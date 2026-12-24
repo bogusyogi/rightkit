@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { expandQaArg } from "./release-qa-command.mjs";
 import { assertWindowsInstallAllowed, InstalledQaError, prepareInstalledArtifacts, QA_ALLOW_INSTALL_ENV, selectSealedInstaller } from "./release-qa-installed.mjs";
 
 const SHA = (c) => c.repeat(64);
@@ -103,6 +104,48 @@ test("windows: runs the sealed installer silently into a throwaway dir with /D l
     assert.equal(existsSync(opened.installedDir), false);
     assert.equal(existsSync(opened.qaRoot), false);
   } finally { rmSync(sealedDir, { recursive: true, force: true }); }
+});
+
+test("windows: a plain install names its binary for {installedBinary}, and an unknown placeholder is refused by name", () => {
+  const sealedDir = scratch();
+  const spawn = (cmd, args) => {
+    const dirArg = args.find((arg) => arg.startsWith("/D="));
+    if (dirArg) writeFileSync(path.join(dirArg.slice(3), "Demo.exe"), "x");
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  try {
+    const opened = prepareInstalledArtifacts({ sealedDir, manifest: { files: [{ name: "Demo-setup.exe" }] }, platform: "win", deps: { spawn, hostPlatform: "win32", env: { [QA_ALLOW_INSTALL_ENV]: "1" } } });
+    assert.equal(opened.binary, path.join(opened.installedDir, "Demo.exe"));
+    assert.equal(expandQaArg("--ui-binary={installedBinary}", { installedBinary: opened.binary }), `--ui-binary=${opened.binary}`);
+    opened.cleanup();
+  } finally { rmSync(sealedDir, { recursive: true, force: true }); }
+  for (const name of ["installedApp", "installedDir", "installedBinary", "qaRoot"]) {
+    assert.throws(() => expandQaArg(`--x={${name}}`, {}), new RegExp(`qa\\.args uses \\{${name}\\}`));
+  }
+  assert.equal(expandQaArg("--plain", {}), "--plain", "only a placeholder the value uses is required");
+  for (const typo of ["installedBinry", "installedbinary", "constructor"]) {
+    assert.throws(() => expandQaArg(`--x={${typo}}`, { installedBinary: "/demo" }), new RegExp(`qa\\.args uses \\{${typo}\\}`));
+  }
+});
+
+test("mac: a plain DMG names the executable its Info.plist declares, and none when that file is missing", () => {
+  const sealedDir = scratch();
+  const mount = scratch();
+  const contents = path.join(mount, "Demo.app", "Contents");
+  mkdirSync(path.join(contents, "MacOS"), { recursive: true });
+  writeFileSync(path.join(contents, "Info.plist"), "<plist><dict><key>CFBundleExecutable</key>\n<string>demo_bin</string></dict></plist>");
+  writeFileSync(path.join(contents, "MacOS", "helper"), "h");
+  const spawn = (cmd, args) => (args[0] === "attach" ? { status: 0, stdout: plistFor(mount), stderr: "" } : { status: 0, stdout: "", stderr: "" });
+  const open = () => prepareInstalledArtifacts({ sealedDir, manifest: { files: [{ name: "Demo.dmg" }] }, platform: "mac", deps: { spawn, hostPlatform: "darwin", env: {} } });
+  try {
+    const missing = open();
+    assert.equal(missing.binary, null);
+    missing.cleanup();
+    writeFileSync(path.join(contents, "MacOS", "demo_bin"), "x");
+    const opened = open();
+    assert.equal(opened.binary, path.join(contents, "MacOS", "demo_bin"));
+    opened.cleanup();
+  } finally { rmSync(sealedDir, { recursive: true, force: true }); rmSync(mount, { recursive: true, force: true }); }
 });
 
 test("windows: an install directory outside the throwaway root needs the explicit opt-in, and a failing installer is cleaned up", () => {
