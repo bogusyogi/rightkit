@@ -370,7 +370,7 @@ features = "fs,app-dirs,toolchain-lease,transaction,blake3,zip"
 features = "playback"
 
 [workspace.rightkit-hooks]
-features = "agent_hooks-host-env"
+features = "agent_hooks-host-env,forward"
 
 [workspace.rightkit-prompt-recipes]
 features = "commands"
