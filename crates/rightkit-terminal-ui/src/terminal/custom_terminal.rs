@@ -851,32 +851,28 @@ where
 /// The `ModifierDiff` struct is used to calculate the difference between two `Modifier`
 /// values. This is useful when updating the terminal display, as it allows for more
 /// efficient updates by only sending the necessary changes.
-struct ModifierDiff {
+pub(super) struct ModifierDiff {
     pub from: Modifier,
     pub to: Modifier,
 }
 
 impl ModifierDiff {
-    fn queue<W: io::Write>(self, w: &mut W) -> io::Result<()> {
+    pub(super) fn queue<W: io::Write>(self, w: &mut W) -> io::Result<()> {
         use crossterm::style::Attribute as CAttribute;
         let removed = self.from - self.to;
         if removed.contains(Modifier::REVERSED) {
             queue!(w, SetAttribute(CAttribute::NoReverse))?;
         }
-        if removed.contains(Modifier::BOLD) {
+        // One code ends both bold and dim, so the one that stays is set again below.
+        let intensity_reset = removed.intersects(Modifier::BOLD | Modifier::DIM);
+        if intensity_reset {
             queue!(w, SetAttribute(CAttribute::NormalIntensity))?;
-            if self.to.contains(Modifier::DIM) {
-                queue!(w, SetAttribute(CAttribute::Dim))?;
-            }
         }
         if removed.contains(Modifier::ITALIC) {
             queue!(w, SetAttribute(CAttribute::NoItalic))?;
         }
         if removed.contains(Modifier::UNDERLINED) {
             queue!(w, SetAttribute(CAttribute::NoUnderline))?;
-        }
-        if removed.contains(Modifier::DIM) {
-            queue!(w, SetAttribute(CAttribute::NormalIntensity))?;
         }
         if removed.contains(Modifier::CROSSED_OUT) {
             queue!(w, SetAttribute(CAttribute::NotCrossedOut))?;
@@ -889,7 +885,7 @@ impl ModifierDiff {
         if added.contains(Modifier::REVERSED) {
             queue!(w, SetAttribute(CAttribute::Reverse))?;
         }
-        if added.contains(Modifier::BOLD) {
+        if added.contains(Modifier::BOLD) || (intensity_reset && self.to.contains(Modifier::BOLD)) {
             queue!(w, SetAttribute(CAttribute::Bold))?;
         }
         if added.contains(Modifier::ITALIC) {
@@ -898,7 +894,7 @@ impl ModifierDiff {
         if added.contains(Modifier::UNDERLINED) {
             queue!(w, SetAttribute(CAttribute::Underlined))?;
         }
-        if added.contains(Modifier::DIM) {
+        if added.contains(Modifier::DIM) || (intensity_reset && self.to.contains(Modifier::DIM)) {
             queue!(w, SetAttribute(CAttribute::Dim))?;
         }
         if added.contains(Modifier::CROSSED_OUT) {
@@ -916,3 +912,37 @@ impl ModifierDiff {
 }
 
 // Keep nested #[path] modules discoverable by cargo-shear as well as rustc.
+
+#[cfg(test)]
+mod modifier_tests {
+    use super::*;
+
+    /// What the terminal shows after the change, read back from the written codes.
+    fn shown(from: Modifier, to: Modifier) -> (bool, bool) {
+        let mut parser = vt100::Parser::new(1, 10, 0);
+        for step in [
+            ModifierDiff {
+                from: Modifier::empty(),
+                to: from,
+            },
+            ModifierDiff { from, to },
+        ] {
+            let mut codes = Vec::new();
+            step.queue(&mut codes).expect("write to memory");
+            parser.process(&codes);
+        }
+        parser.process(b"x");
+        let cell = parser.screen().cell(0, 0).expect("first cell");
+        (cell.bold(), cell.dim())
+    }
+
+    #[test]
+    fn bold_and_dim_each_survive_the_end_of_the_other() {
+        let both = Modifier::BOLD | Modifier::DIM;
+        assert_eq!(shown(both, Modifier::BOLD), (true, false));
+        assert_eq!(shown(both, Modifier::DIM), (false, true));
+        assert_eq!(shown(Modifier::DIM, Modifier::BOLD), (true, false));
+        assert_eq!(shown(Modifier::BOLD, Modifier::DIM), (false, true));
+        assert_eq!(shown(both, Modifier::empty()), (false, false));
+    }
+}
