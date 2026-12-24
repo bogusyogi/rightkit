@@ -2594,6 +2594,8 @@ fn apply_undo_with_service(
     // authority for "has anything landed since?". The caller-supplied
     // `observed_fingerprint` checked earlier reflects only what the CLIENT
     // last saw, so it cannot by itself protect newer bytes.
+    // Taken before the hash: an edit after it makes the mutation below refuse.
+    let observed = files.observe_preimage(&path);
     let live_fingerprint = fingerprint_path(&path);
     if let Some(actual) = live_fingerprint.as_deref() {
         if !entry.fingerprint.is_empty() && actual != entry.fingerprint {
@@ -2625,7 +2627,7 @@ fn apply_undo_with_service(
     let result = (|| -> Result<(), String> {
         if undo.body == undo_marker("DELETE") {
             // Reverse of a create: remove the file the agent added.
-            return match files.observe_preimage(&path) {
+            return match observed {
                 // Already absent: the reversal is a no-op, not a failure.
                 Ok(ExpectedPreimage::Missing) => Ok(()),
                 Ok(ExpectedPreimage::Revision(expected)) => files
@@ -2642,7 +2644,7 @@ fn apply_undo_with_service(
                 .as_deref()
                 .ok_or_else(|| "rename undo is missing the original path".to_string())?;
             let destination = resolve_relative_within(workspace_root, original)?;
-            let expected_source = match files.observe_preimage(&path) {
+            let expected_source = match observed {
                 Ok(ExpectedPreimage::Revision(revision)) => revision,
                 Ok(ExpectedPreimage::Missing) => {
                     return Err(format!(
@@ -2677,7 +2679,7 @@ fn apply_undo_with_service(
         }
 
         // Reverse of a modify or a delete: restore the captured pre-image.
-        let intent = match files.observe_preimage(&path) {
+        let intent = match observed {
             Ok(ExpectedPreimage::Revision(expected)) => MutationIntent::restore(&path, expected),
             // The agent deleted it; recreating is a create, and Create
             // refuses to overwrite anything that appeared meanwhile.
