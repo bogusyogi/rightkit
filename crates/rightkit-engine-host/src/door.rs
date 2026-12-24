@@ -141,6 +141,7 @@ impl Door {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::access::Family;
     use rightkit_daemon::contract::{new_context, Caller, InstalledPeers};
     use rightkit_daemon::resident_events::ResidentLog;
     use std::sync::Arc;
@@ -165,25 +166,35 @@ mod tests {
             identity_provide: "identity.provide",
             shell_submit: "shell.submit",
             shell_commands: &[],
-            inbox: None,
-            assist: None,
+            inbox: Some(Family {
+                methods: &["inbox.list", "inbox.answer"],
+                owner_only: |method| method == "inbox.answer",
+            }),
+            assist: Some(Family {
+                methods: &["assist.status", "assist.replay"],
+                owner_only: |method| method == "assist.replay",
+            }),
             agent_resume: "agent.resume",
             tasks: &[],
             window_tasks: &[],
             window_ask: &["ask.post"],
             remote_owner: &["remote.decide"],
-            device_owner_ui: None,
+            device_owner_ui: Some(|method| method == "device.unpair"),
         }
     }
 
     fn door() -> Door {
+        door_in("Helpers")
+    }
+
+    fn door_in(helpers_dir: &'static str) -> Door {
         static LOG: Quiet = Quiet;
         Door {
             gates: CallerGates::new(
                 InstalledPeers {
                     mac_team: "TEAM",
                     windows_publisher: "Publisher",
-                    helpers_dir: "Helpers",
+                    helpers_dir,
                     mac_root_dir: "Contents",
                     candidates: |_, _| Vec::new(),
                     foreign_reason: "foreign",
@@ -201,7 +212,7 @@ mod tests {
             },
             labels: &["shell", "window", "cli", "gateway"],
             methods,
-            device_methods: &[],
+            device_methods: &["device.unpair", "device.list"],
             words: DoorWords {
                 window_needs: "needs the window",
                 owner_needs: "needs the owner",
@@ -233,5 +244,84 @@ mod tests {
             .admit_secret(&cx, "other", b"frame", || Ok(()))
             .is_err());
         assert!(door.admit(&declared("cli"), "ask.post", || Ok(())).is_err());
+    }
+
+    fn starting() -> Result<(), ServiceError> {
+        Err(ServiceError::new("starting", "not yet"))
+    }
+
+    fn unreached() -> Result<(), ServiceError> {
+        panic!("asked whether the engine serves before refusing the caller")
+    }
+
+    #[test]
+    fn an_owner_method_of_a_family_needs_a_verified_owner() {
+        let (door, window) = (door(), declared("window"));
+        for method in ["inbox.answer", "assist.replay"] {
+            assert!(door.admit(&window, method, || Ok(())).is_ok());
+            let refused = door.verify_program(&window, method).unwrap_err();
+            assert_eq!(refused.code, "owner_ui_required", "{method}");
+        }
+        for method in ["inbox.list", "assist.status"] {
+            assert!(door.verify_program(&declared("cli"), method).is_ok());
+        }
+    }
+
+    #[test]
+    fn the_waiting_admin_requests_need_a_verified_owner() {
+        let (door, shell) = (door(), declared("shell"));
+        assert!(door.admit(&shell, "admin.pending", || Ok(())).is_ok());
+        let refused = door.verify_program(&shell, "admin.pending").unwrap_err();
+        assert_eq!(refused.code, "owner_ui_required");
+    }
+
+    #[test]
+    fn device_and_remote_owner_methods_refuse_before_the_engine_is_asked() {
+        let (door, window) = (door(), declared("window"));
+        for method in ["device.unpair", "remote.decide"] {
+            let refused = door.admit(&window, method, unreached).unwrap_err();
+            assert_eq!(refused.code, "owner_ui_required", "{method}");
+        }
+        assert_eq!(door.admit(&window, "device.list", || Ok(())).unwrap(), None);
+    }
+
+    #[test]
+    fn the_allowlist_refuses_first_and_serving_comes_before_the_program_check() {
+        let (door, window, cli) = (door(), declared("window"), declared("cli"));
+        let refused = door.admit(&cli, "ask.post", unreached).unwrap_err();
+        assert_eq!(refused.code, "request_not_allowed");
+        let refused = door.admit(&window, "ask.post", starting).unwrap_err();
+        assert_eq!(refused.code, "starting");
+        let secret = |cx: &CallContext, method, serving: fn() -> Result<(), ServiceError>| {
+            door.admit_secret(cx, method, b"frame", serving)
+                .unwrap_err()
+                .code
+        };
+        assert_eq!(secret(&window, "other", unreached), "bad_request");
+        assert_eq!(
+            secret(&cli, "identity.provide", unreached),
+            "request_not_allowed"
+        );
+        assert_eq!(secret(&window, "identity.provide", starting), "starting");
+        assert_eq!(
+            secret(&window, "identity.provide", || Ok(())),
+            "owner_ui_required"
+        );
+    }
+
+    #[test]
+    fn the_label_is_the_declared_one_where_nothing_can_be_verified() {
+        assert_eq!(door().caller_label(&declared("cli")), "cli");
+    }
+
+    /// The test program runs from `deps`: naming that folder makes the engine count as installed,
+    /// so the caller is checked and fails.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn a_caller_that_fails_verification_is_labelled_unverified() {
+        assert_eq!(
+            door_in("deps").caller_label(&declared("window")),
+            UNVERIFIED
+        );
     }
 }

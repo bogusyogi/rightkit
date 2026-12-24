@@ -31,3 +31,14 @@ impl Origin {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_local_caller_comes_by_the_local_door() {
+        assert_eq!(Origin::of_caller(true), Origin::Local);
+        assert_eq!(Origin::of_caller(false), Origin::Gateway);
+    }
+}
