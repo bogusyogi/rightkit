@@ -854,7 +854,7 @@
     "rightkit-compose": "0.2.4",
     "rightkit-compositor": "0.2.1",
     "rightkit-connector-gen": "0.1.0",
-    "rightkit-content-plan": "0.2.2",
+    "rightkit-content-plan": "0.3.0",
     "rightkit-content-proof": "0.1.1",
     "rightkit-context": "0.3.0",
     "rightkit-context-client": "0.2.1",
@@ -972,7 +972,7 @@
     "rightkit-password-vault": "0.3.4",
     "rightkit-pdf": "0.3.10",
     "rightkit-pipeline": "0.2.0",
-    "rightkit-platform-rules": "0.1.1",
+    "rightkit-platform-rules": "0.2.0",
     "rightkit-playback": "0.3.3",
     "rightkit-policy-rules": "0.1.1",
     "rightkit-power": "0.2.1",
@@ -1799,7 +1799,8 @@
       "0.2.3"
     ],
     "rightkit-content-plan": [
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
     ],
     "rightkit-context": [
       "0.2.0",
@@ -2528,7 +2529,8 @@
       "0.3.9"
     ],
     "rightkit-platform-rules": [
-      "0.1.0"
+      "0.1.0",
+      "0.1.1"
     ],
     "rightkit-playback": [
       "0.1.0",

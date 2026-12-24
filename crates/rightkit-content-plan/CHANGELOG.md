@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+- Breaking for dependents: requires `rightkit-platform-rules` 0.2.0, whose `Catalog` is in `variants::VariantStore` and other public signatures.
 
 - Caption-rule check (`caption::check_caption`): one finished caption against the sourced catalog, caption length and hashtag maximum, `rule_missing` for a platform with no record. Built on `variants::check_catalog`, now public, with `variants::slug` and `variants::platform_ok` public.
 - Caption signatures and account sets (`signatures`, payloads in `protocol::signatures`): `signature.put|get|list|delete|apply` and `account_set.put|get|list|delete|targets` over a host-implemented `SignatureStore` (its catalog, compare-and-swap writes and the scope's channel check), `TextGate` for the scope's `gate.check`, and `AccountStore` for the set targets.
