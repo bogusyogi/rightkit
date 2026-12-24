@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix (feature `license`): `registered_license_client` opens the device identity on first use. A credential store that cannot be opened now fails the licence calls, not the client's construction, so it no longer stops a host's start. Not compiled.
+- Additive, moved from an app, not compiled: `engine_log::EngineLog` (feature `logs`) records an engine sidecar's stderr lines and protocol errors, redacted, in the shell's log runtime; `LicenseRegistration::from_build_values` (feature `license`) registers an app from compile-time values; `host::crash::install_window_crash_capture` (features `host-services`, `crash`) installs the window crash hook under a stored on/off choice.
 - Security (feature `workspace-tools`): listing branches and checking for changes could start a program the project's git config names. Reads now start none, and `switch_git_branch` runs in the sandbox: repository hooks no longer run, a filter has no network, and a repository whose data lies elsewhere (a submodule) is refused. Not compiled.
 - Fix: `right_suite_licensed_host` checked releases with one updater key only, so a release signed by a rotated key would not verify. It now accepts every key the suite contract lists. Not compiled.
 - Additive: `update::client_policy`, the updater's https-only, no-redirect client policy, for a host that drives the updater plugin itself. Not compiled.
