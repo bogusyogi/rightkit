@@ -13,7 +13,7 @@ import { failedSends, useChatSettings, useRowCommand } from "../src/nearby-share
 import { bindOwnerKey, deviceOwnerProof, ownerProblem, signOwnerChallenge } from "../src/owner-pin-logic.js";
 import { canSaveCorrection, reviewName } from "../src/review-queue.js";
 import { listSettingOr, offeredItems, publishedOn } from "../src/rows-logic.js";
-import { helperState } from "../src/service-rows-logic.js";
+import { helperState, phaseProblem } from "../src/service-rows-logic.js";
 import { camelChord, camelWords, listWith, orderedWith } from "../src/setting-choices.js";
 import { savedApps } from "../src/window-shortcuts-logic.js";
 
@@ -38,6 +38,12 @@ it("carries the challenge with the owner's signature and names what else happene
   expect(await deviceOwnerProof({ issue, sign }, { op: "approve", pairingId: "p" }, "1234")).toEqual({ kind: "needsPin" });
   expect(sign).toHaveBeenCalledWith({ op: "approve:p", challenge: "c", client: "d", admit: true, pin: "1234" });
   expect(await deviceOwnerProof({ issue: async () => { throw new Error(); }, sign }, { op: "join", pairingId: null })).toEqual({ kind: "failed" });
+  const neverIssue = vi.fn(issue);
+  expect(await deviceOwnerProof({ issue: neverIssue, sign, pinOnly: () => true }, { op: "join", pairingId: null })).toEqual({ kind: "pinOnly" });
+  expect(neverIssue).not.toHaveBeenCalled();
+  const unreadable = await signOwnerChallenge(async () => ({ status: "signed", sig: "private-bytes" }), request).catch(String);
+  expect(unreadable).toContain("unreadable owner signature");
+  expect(unreadable).not.toContain("private-bytes");
   expect(await bindOwnerKey({ sign: async () => ({ status: "bound" }), bind: vi.fn() })).toBe(true);
   expect(await bindOwnerKey({ sign: null, bind: () => Promise.reject(new Error()) })).toBe(false);
 });
@@ -51,10 +57,16 @@ it("says how fresh an account is", () => {
   expect(accountFreshness(account({ lastReadAt: "2026-01-01T10:00:00Z" }), now)).toEqual({ failed: null, age: { unit: "hours", value: 2 } });
   expect(accountFreshness(account({ lastReadAt: "2026-01-01T11:55:00Z" }), now)).toBeNull();
   expect(splitSeen([{ id: "a", active: true }, { id: "b" }, { id: "c", capturedAt: 0 }] as never).unseen.map((a) => a.id)).toEqual(["b"]);
-  expect(windowState(undefined)).toEqual({ state: "none", left: null });
-  expect(windowState({ resetsAt: 1 } as never).state).toBe("reset");
-  expect(windowState({ resetsAt: Date.now() / 1000 + 600 } as never).state).toBe("live");
+  expect(windowState(undefined)).toEqual({ state: "none", left: null, percent: 0 });
+  expect(windowState({ resetsAt: 1, usedFraction: 1.3 } as never)).toEqual({ state: "reset", left: null, percent: 100 });
+  expect(windowState({ resetsAt: Date.now() / 1000 + 600, usedFraction: 0.416 } as never)).toMatchObject({ state: "live", percent: 42 });
   expect(elsewhereReading({ id: "a", label: "A", age_seconds: 119, limits: [{ label: "5h", used_percent: 41.6 }] })).toEqual({ limits: [{ label: "5h", percent: 42 }], minutes: 1 });
+});
+
+it("names a problem only in the phases asked for", () => {
+  expect(phaseProblem("stalled: disk", ["stalled", "paused"])).toBe("stalled: disk");
+  expect(phaseProblem("latched: disk", ["stalled", "paused"])).toBeUndefined();
+  expect(phaseProblem("running", ["stalled"])).toBeUndefined();
 });
 
 it("edits the lists of a page", () => {

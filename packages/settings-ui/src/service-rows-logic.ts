@@ -19,6 +19,10 @@ export function processStatus(status: string): ProcessStatus {
   return { retry: true, restart: prefix !== "latched", kind: prefix, detail: status.slice(prefix.length + 1) };
 }
 
+/** The status itself when it is in one of `phases`, else undefined. */
+export const phaseProblem = (status: string, phases: readonly Exclude<ProcessStatus["kind"], "word">[]): string | undefined =>
+  phases.some((phase) => status.startsWith(`${phase}:`)) ? status : undefined;
+
 export interface DeviceChoice {
   deviceId: string;
   name?: string;

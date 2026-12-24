@@ -145,9 +145,10 @@ export function splitSeen(accounts: readonly ClaudeAccount[]): { seen: ClaudeAcc
 }
 
 /** A usage window now: `live` until it resets. */
-export function windowState(window: ClaudeWindow | undefined): { state: "live" | "reset" | "none"; left: ReturnType<typeof timeLeft> } {
+export function windowState(window: ClaudeWindow | undefined): { state: "live" | "reset" | "none"; left: ReturnType<typeof timeLeft>; percent: number } {
   const left = window ? timeLeft(window.resetsAt) : null;
-  return { state: left ? "live" : window ? "reset" : "none", left };
+  const percent = window ? Math.round(Math.min(Math.max(window.usedFraction, 0), 1) * 100) : 0;
+  return { state: left ? "live" : window ? "reset" : "none", left, percent };
 }
 
 /** Another computer's reading of an account in whole numbers; `minutes` is its age, null when unknown. */

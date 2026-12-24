@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.0
+- `deviceOwnerProof` answers `pinOnly` without asking the host, an unreadable signature fails without being quoted, `windowState` gives `percent`, and `phaseProblem` and the `SecureSaved` type are new. Additive. Written, not compiled.
 - `createProtectedSettings` (owner-only settings behind the platform check or a PIN), `recoverOwnerPin`, `quietSign` and `hasErrorCode`; `micSelectOptions` takes its two marker words as optional. Moved from an app; additive. Written, not compiled.
 - The logic of a desktop host's settings pages, moved from an app: owner signing (`signOwnerChallenge`, `deviceOwnerProof`, `bindOwnerKey`), coded errors, shortcut rebinding, model lanes, the command catalogue, account freshness, nearby-sharing commands, launcher list edits, and the types and rules of the fact, review and key-sync pages. Additive. Written, not compiled.
 - **Breaking**, fix: `useHistoryKey` asks before a shorter period deletes records: `confirmRetention`, `acceptRetention` and `cancelRetention`. `HistoryKeyClient.setRetention` takes `mayDelete` and resolves a `HistoryRetentionChange`.

@@ -55,11 +55,20 @@ export interface OwnerSignAnswer {
 /** Hands one request to the platform's own owner check (a fingerprint, a face). */
 export type OwnerSign = (request: Record<string, unknown>) => Promise<OwnerSignAnswer>;
 
+/** The parser's own error quotes its input, so a signature that cannot be read fails without it. */
+function parseSignature(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new SyntaxError("unreadable owner signature");
+  }
+}
+
 /** Has the owner sign one challenge. `proof` is null when the check did not sign; `answer` then says why. */
 export async function signOwnerChallenge(sign: OwnerSign, request: { op: string; challenge: string; client: string; [extra: string]: unknown }) {
   const answer = await sign(request);
   const proof: OwnerSignature | null =
-    answer.status === "signed" && typeof answer.sig === "string" ? { challenge: request.challenge, sig: JSON.parse(answer.sig) } : null;
+    answer.status === "signed" && typeof answer.sig === "string" ? { challenge: request.challenge, sig: parseSignature(answer.sig) } : null;
   return { proof, answer };
 }
 
@@ -93,14 +102,18 @@ export interface DeviceProofRequest {
 export type DeviceProofOutcome =
   | { kind: "signed"; proof: OwnerSignature }
   | { kind: "engine"; message?: string; code?: string }
-  | { kind: "needsPin" | "failed" };
+  | { kind: "needsPin" | "pinOnly" | "failed" };
 
-/** Proves the owner agrees to let a device in: asks the host for a challenge, then has it signed. A failure of either is "failed". */
+/**
+ * Proves the owner agrees to let a device in: asks the host for a challenge, then has it signed. A failure of either is "failed".
+ * Where the owner allows the PIN only (`pinOnly`), nothing is asked of the host.
+ */
 export async function deviceOwnerProof(
-  host: { issue(request: DeviceProofRequest): Promise<{ challenge: string; client: string; admit?: unknown }>; sign: OwnerSign },
+  host: { issue(request: DeviceProofRequest): Promise<{ challenge: string; client: string; admit?: unknown }>; sign: OwnerSign; pinOnly?(): boolean },
   request: DeviceProofRequest,
   pin?: string,
 ): Promise<DeviceProofOutcome> {
+  if (host.pinOnly?.()) return { kind: "pinOnly" };
   try {
     const { challenge, client, admit } = await host.issue(request);
     const { proof, answer } = await signOwnerChallenge(host.sign, {
