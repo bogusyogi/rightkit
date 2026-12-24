@@ -25,6 +25,8 @@ pub mod profile;
 pub mod service;
 pub mod store;
 pub mod sync_row;
+#[cfg(feature = "sync")]
+pub mod synced;
 
 pub use area::Area;
 pub use card::{Card, CardEntry, Switches};

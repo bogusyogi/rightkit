@@ -566,3 +566,13 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 }
+
+/// Shows `path`, scoped to itself: a folder the host wants opened is opened, anything else is
+/// revealed in its parent folder. `open_directory` says whether `path` is such a folder.
+pub fn show(path: &Path, open_directory: bool) -> io::Result<()> {
+    let scope = PathScope::new([path])?;
+    if open_directory {
+        return open_folder(path, &scope);
+    }
+    reveal(path, &scope)
+}

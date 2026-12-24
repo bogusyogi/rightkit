@@ -70,14 +70,14 @@ pub fn wait_while(
     }
 }
 
-/// The last line of a log that is not blank and not a JSON record, cut to 200 characters.
-pub fn last_plain_line(tail: &[u8]) -> Option<String> {
+/// The last line of a log that is not blank and not a JSON record, cut to `max_chars` characters.
+pub fn last_plain_line(tail: &[u8], max_chars: usize) -> Option<String> {
     String::from_utf8_lossy(tail)
         .lines()
         .rev()
         .map(str::trim)
         .find(|line| !line.is_empty() && !line.starts_with('{'))
-        .map(|line| line.chars().take(200).collect())
+        .map(|line| line.chars().take(max_chars).collect())
 }
 
 #[cfg(test)]
@@ -99,9 +99,9 @@ mod tests {
     #[test]
     fn the_last_plain_line_skips_records_and_blanks() {
         assert_eq!(
-            last_plain_line(b"first\nstore is locked\n{\"a\":1}\n\n").as_deref(),
+            last_plain_line(b"first\nstore is locked\n{\"a\":1}\n\n", 200).as_deref(),
             Some("store is locked")
         );
-        assert_eq!(last_plain_line(b"{}\n"), None);
+        assert_eq!(last_plain_line(b"{}\n", 200), None);
     }
 }
