@@ -6,6 +6,12 @@ import CoreGraphics
 /// A bar that rests joined to a camera cutout or free of it. Offsets are along the top edge; the
 /// host's own rules say where the bar joins.
 public enum RightKitCutoutRest {
+    /// The offset the host saves. A bar held off the cutout measures from the cutout until it is put
+    /// down, so there is none to save.
+    public static func offsetToKeep(_ offset: CGFloat, isHeldOff: Bool) -> CGFloat? {
+        isHeldOff ? nil : offset
+    }
+
     /// The free bar's offset, measured from the cutout, for a bar whose middle is `offset` from the
     /// middle of the edge.
     public static func freeOffset(ofMiddle offset: CGFloat, cutoutWidth: CGFloat,
@@ -42,3 +48,32 @@ public enum RightKitCutoutRest {
         return .stands(standing(offset))
     }
 }
+
+#if os(macOS)
+extension RightKitCutoutGeometry {
+    /// Stands a bar carried round the border at `position` and returns its offset. A new edge is
+    /// applied first, dropping the hover and any hold off the cutout, so that `bar` and `drift` measure
+    /// the bar on that edge. Beside `notch` the bar is held off it and drawn to its resting places;
+    /// on any other edge the drift of a shrunk bar is taken off.
+    @MainActor
+    public static func carry(
+        to position: CGFloat, on track: RightKitBorderTrack, from edge: RightKitScreenEdge,
+        dropHover: () -> Void, holdOff: (Bool) -> Void, turn: (RightKitScreenEdge) -> Void,
+        notch: () -> RightKitHardwareNotch?, bar: () -> CGFloat, drift: () -> CGFloat
+    ) -> CGFloat {
+        let next = track.place(at: position).edge
+        if next != edge {
+            dropHover()
+            holdOff(false)
+            turn(next)
+        }
+        let offset = track.offsetFromMiddle(position)
+        guard let cutout = notch()?.counting(on: next) else { return offset - drift() }
+        let length = bar()
+        let free = RightKitCutoutRest.freeOffset(ofMiddle: offset, cutoutWidth: cutout.width,
+                                                 overlap: cutoutOverlap, bar: length)
+        holdOff(true)
+        return magnetised(free, width: cutout.width, bar: length)
+    }
+}
+#endif

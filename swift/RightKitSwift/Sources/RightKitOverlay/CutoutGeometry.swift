@@ -19,6 +19,11 @@ public struct RightKitHardwareNotch: Equatable, Sendable {
         guard width > 0, height > 0 else { return nil }
         self.init(width: width, height: height)
     }
+
+    /// The hole is in the top edge, so a bar on any other edge has no cutout.
+    public func counting(on edge: RightKitScreenEdge) -> RightKitHardwareNotch? {
+        edge == .top ? self : nil
+    }
 }
 
 /// How a bar on the top edge stands against the hardware cutout.
@@ -219,11 +224,12 @@ extension RightKitCutoutGeometry {
         return lead + bar / 2 >= 0 ? 0 : 2 * (cutoutOverlap - cutoutDeepest)
     }
 
-    /// Proximity of a top-edge bar to `notch`. With `heldBar`, the length of a bar kept off the cutout,
-    /// it is never joined.
-    public static func cutoutProximity(_ notch: RightKitHardwareNotch?, alongOffset: CGFloat,
+    /// Proximity of a bar on `edge` to `notch`, which only the top edge has. With `heldBar`, the length
+    /// of a bar kept off the cutout, it is never joined.
+    public static func cutoutProximity(_ notch: RightKitHardwareNotch?, edge: RightKitScreenEdge,
+                                       alongOffset: CGFloat,
                                        heldBar: CGFloat? = nil) -> RightKitCutoutProximity? {
-        guard let notch else { return nil }
+        guard let notch = notch?.counting(on: edge) else { return nil }
         if let bar = heldBar {
             guard cutoutFreelyNear(alongOffset: alongOffset, width: notch.width, bar: bar) else { return nil }
             return RightKitCutoutProximity(depth: notch.height, overlap: cutoutOverlap - alongOffset,
@@ -279,7 +285,7 @@ extension RightKitCutoutGeometry {
                 wanted = cutoutFreelyNear(alongOffset: alongOffset, width: cutout.width, bar: bar)
                     ? full.midX - width / 2
                     : full.midX + cutout.width / 2 - cutoutOverlap + alongOffset - slack
-            } else if cutoutProximity(hardwareNotch, alongOffset: alongOffset) != nil {
+            } else if cutoutProximity(hardwareNotch, edge: edge, alongOffset: alongOffset) != nil {
                 wanted = full.midX - width / 2
             } else if let cutout = hardwareNotch {
                 let bar: CGFloat = width - 2 * slack

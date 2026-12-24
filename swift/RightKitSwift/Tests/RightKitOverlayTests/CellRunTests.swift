@@ -67,6 +67,8 @@ final class CellRunTests: XCTestCase {
     }
 
     func testTheLeadingEndStaysWhereItWas() {
-        XCTAssertEqual(RightKitShrinkingBar.leadingEndDrift(full: 100, shown: 60), -20)
+        XCTAssertEqual(RightKitShrinkingBar.leadingEndDrift(full: 100, shown: 60, isOpen: true, hasCutout: false), -20)
+        XCTAssertEqual(RightKitShrinkingBar.leadingEndDrift(full: 100, shown: 60, isOpen: false, hasCutout: false), 0)
+        XCTAssertEqual(RightKitShrinkingBar.leadingEndDrift(full: 100, shown: 60, isOpen: true, hasCutout: true), 0)
     }
 }
