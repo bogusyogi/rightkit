@@ -1627,6 +1627,12 @@ async fn run_worktree_git(
     path: &str,
     create: bool,
 ) -> Result<CommandRecord, StatusCode> {
+    if let Some(reason) = rightkit_agent_coding_tools::repository_root::worktree_data_refusal(
+        std::path::Path::new(workspace_root),
+        !create,
+    ) {
+        return Ok(unstarted_git(args, workspace_root, reason));
+    }
     #[cfg(windows)]
     {
         let root = workspace_root.to_string();
@@ -1693,34 +1699,49 @@ async fn run_worktree_git(
         if target.starts_with(workspace_root) {
             return Ok(run_git(workspace_root, args).await);
         }
-        let found = target.symlink_metadata().ok();
-        if found.as_ref().is_some_and(|found| found.is_symlink()) {
-            return Err(StatusCode::BAD_REQUEST);
-        }
-        if found.is_none() && !create {
+        if !create && target.symlink_metadata().is_err() {
             // Only the entry in the repository is left to remove.
             return Ok(run_git(workspace_root, args).await);
         }
-        // The sandbox can only grant a folder that exists; git takes an empty one.
-        let created = create && found.is_none();
-        if created {
-            std::fs::create_dir_all(&target).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        if let Some(parent) = target.parent().filter(|_| create) {
+            std::fs::create_dir_all(parent).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         }
+        let folder = rightkit_agent_coding_tools::repository_root::settled_folder(&target)
+            .filter(|folder| {
+                !rightkit_agent_coding_tools::sandbox::path_is_protected_secret(folder)
+            })
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        // The sandbox can only grant a folder that exists; git takes an empty one.
+        let created = create && std::fs::create_dir(&folder).is_ok();
+        if !folder
+            .symlink_metadata()
+            .is_ok_and(|found| found.file_type().is_dir())
+        {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        // What the folder already holds is the person's, and a hook or filter could write to it.
+        if create && !std::fs::read_dir(&folder).is_ok_and(|mut entries| entries.next().is_none()) {
+            let reason = format!("git cannot make a worktree in {path}: the folder is not empty");
+            return Ok(unstarted_git(args, workspace_root, reason));
+        }
+        let mut hookless: Vec<String> = vec!["-c".into(), "core.hooksPath=/dev/null".into()];
+        hookless.extend(args.iter().cloned());
         let mut result = run_launched_command(
-            crate::main_runtime::governed_child_process_launcher_writing(&target),
+            crate::main_runtime::governed_child_process_launcher_writing(&folder),
             "git",
-            args,
+            &hookless,
             workspace_root,
             60_000,
             true,
+            Vec::new(),
         )
         .await;
         if created && result.exit_code != Some(0) {
             // Remove only an empty directory created for this request.
-            let _ = std::fs::remove_dir(&target);
+            let _ = std::fs::remove_dir(&folder);
         }
         if !create && result.exit_code.is_some_and(|code| code != 0) {
-            finish_worktree_removal(workspace_root, &target, &mut result).await;
+            finish_worktree_removal(workspace_root, &folder, &mut result).await;
         }
         Ok(result)
     }
@@ -1732,10 +1753,9 @@ async fn run_worktree_git(
 #[cfg(not(windows))]
 async fn finish_worktree_removal(
     workspace_root: &str,
-    target: &std::path::Path,
+    folder: &std::path::Path,
     result: &mut CommandRecord,
 ) {
-    let own = target.canonicalize().unwrap_or_else(|_| target.to_owned());
     let listed = list_git(workspace_root, &["worktree", "list", "--porcelain"]).await;
     let gone = listed.exit_code == Some(0)
         && !listed.stdout_tail.starts_with("[truncated]")
@@ -1743,8 +1763,8 @@ async fn finish_worktree_removal(
             .stdout_tail
             .lines()
             .filter_map(|line| line.strip_prefix("worktree "))
-            .any(|path| std::path::Path::new(path) == own || std::path::Path::new(path) == target);
-    if gone && std::fs::remove_dir(target).is_ok() {
+            .any(|path| std::path::Path::new(path) == folder);
+    if gone && std::fs::remove_dir(folder).is_ok() {
         result.exit_code = Some(0);
         result.stderr_tail.clear();
     }
@@ -1755,15 +1775,54 @@ async fn run_git<S: AsRef<str>>(workspace_root: &str, args: &[S]) -> CommandReco
     run_local_command("git", &string_args, workspace_root, 60_000).await
 }
 
-/// Lists refs or worktrees the person asked to see. The caller passes fixed arguments that read
-/// only `.git`, so no repository code can run: neither listing has a hook or reads file content
-/// through a filter, and the file monitor is off. The sandbox adds nothing here and costs a
-/// permission rewrite of the whole folder, which Windows can refuse, and it hides linked
-/// worktrees that sit outside the folder.
+/// Lists refs or worktrees the person asked to see, outside the sandbox, which costs a permission
+/// rewrite of the whole folder that Windows can refuse and hides linked worktrees outside the folder.
+/// An agent can write the repository's config, so whatever that can make git start is turned off:
+/// the pager, the file monitor, hooks, and the transport a partial clone fetches a missing object
+/// with. The caller passes fixed arguments that read only `.git`, so no filter runs.
 async fn list_git(workspace_root: &str, listing: &[&str]) -> CommandRecord {
-    let mut args = vec!["--no-pager", "-c", "core.fsmonitor=false"];
+    let mut args = vec![
+        "--no-pager",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+    ];
     args.extend_from_slice(listing);
-    run_local_command_in("git", &args, workspace_root, 60_000, false).await
+    // An empty list of allowed protocols overrides every `protocol.*` setting.
+    let env = [
+        ("GIT_NO_LAZY_FETCH", "1"),
+        ("GIT_ALLOW_PROTOCOL", ""),
+        ("GIT_TERMINAL_PROMPT", "0"),
+    ];
+    run_launched_command(
+        crate::main_runtime::governed_child_process_launcher(),
+        "git",
+        &args,
+        workspace_root,
+        60_000,
+        false,
+        env.map(|(name, value)| (name.to_string(), value.to_string()))
+            .to_vec(),
+    )
+    .await
+}
+
+/// The record of a git command that was not started, with the reason where git's own would be.
+fn unstarted_git(args: &[String], workspace_root: &str, reason: String) -> CommandRecord {
+    CommandRecord {
+        command_id: format!("delivery-cmd-{}", now_iso()),
+        command: "git".to_string(),
+        args: args.to_vec(),
+        cwd: workspace_root.to_string(),
+        started_at: now_iso(),
+        finished_at: Some(now_iso()),
+        exit_code: None,
+        status: CommandStatus::SpawnFailed,
+        stdout_tail: String::new(),
+        stderr_tail: reason,
+        host_kind: DeliveryHostKind::Local,
+    }
 }
 async fn run_forge<S: AsRef<str>>(workspace_root: &str, forge: Forge, args: &[S]) -> CommandRecord {
     let string_args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
@@ -1824,23 +1883,14 @@ async fn run_local_command<S: AsRef<str>>(
     workspace_root: &str,
     timeout_ms: u64,
 ) -> CommandRecord {
-    run_local_command_in(command, args, workspace_root, timeout_ms, true).await
-}
-
-async fn run_local_command_in<S: AsRef<str>>(
-    command: &str,
-    args: &[S],
-    workspace_root: &str,
-    timeout_ms: u64,
-    sandboxed: bool,
-) -> CommandRecord {
     run_launched_command(
         crate::main_runtime::governed_child_process_launcher(),
         command,
         args,
         workspace_root,
         timeout_ms,
-        sandboxed,
+        true,
+        Vec::new(),
     )
     .await
 }
@@ -1852,6 +1902,7 @@ async fn run_launched_command<S: AsRef<str>>(
     workspace_root: &str,
     timeout_ms: u64,
     sandboxed: bool,
+    env: Vec<(String, String)>,
 ) -> CommandRecord {
     let command_id = format!("delivery-cmd-{}", now_iso());
     let started_at = now_iso();
@@ -1887,7 +1938,7 @@ async fn run_launched_command<S: AsRef<str>>(
             argv,
             cwd: workspace_root.to_string(),
             context: launch_context,
-            env: Vec::new(),
+            env,
         },
         std::time::Duration::from_millis(timeout_ms),
     )
@@ -2046,11 +2097,50 @@ mod command_tail_tests {
 mod worktree_sandbox_tests {
     use super::run_worktree_git;
 
+    /// The launches need a process resource profile, which another test may have installed already.
+    fn scratch() -> tempfile::TempDir {
+        use rightkit_agent_coding_tools::process_resource_authority::{
+            install_process_resource_profile, ResourceProfile,
+        };
+        let _ = install_process_resource_profile(ResourceProfile::Expanded);
+        // Not the temp folder: the sandbox lets a command write there.
+        tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("scratch folder")
+    }
+
+    fn words(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| word.to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_workspace_whose_git_folder_lies_outside_it_is_refused_with_the_reason() {
+        let dir = scratch();
+        let sub = dir.path().join("repo/sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(dir.path().join("repo"))
+            .status()
+            .expect("git runs");
+        assert!(init.success());
+        let linked = dir.path().join("linked");
+        let target = linked.to_string_lossy();
+        let add = words(&["worktree", "add", &target, "-b", "side"]);
+        let refused = run_worktree_git(&sub.to_string_lossy(), &add, &target, true)
+            .await
+            .unwrap();
+        assert_eq!(refused.exit_code, None);
+        assert!(
+            refused.stderr_tail.contains("git cannot make a worktree"),
+            "{}",
+            refused.stderr_tail
+        );
+        assert!(!linked.exists());
+    }
+
     /// The repository's own config names a filter and a hook that write outside the workspace.
     #[tokio::test]
     async fn a_worktree_outside_the_workspace_is_made_and_removed_inside_the_sandbox() {
-        // Not the temp folder: the sandbox lets a command write there.
-        let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("scratch folder");
+        let dir = scratch();
         let repo = dir.path().join("repo");
         let linked = dir.path().join("linked");
         let (by_filter, by_hook) = (dir.path().join("filter"), dir.path().join("hook"));
@@ -2073,22 +2163,38 @@ mod worktree_sandbox_tests {
         git(&["commit", "--quiet", "-m", "first"]);
         let smudge = format!("touch '{}'; cat", by_filter.display());
         git(&["config", "filter.planted.smudge", &smudge]);
-        let hook = repo.join(".git/hooks/post-checkout");
-        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-        let script = format!("#!/bin/sh\ntouch '{}'\nexit 0\n", by_hook.display());
-        std::fs::write(&hook, script).unwrap();
-        std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
+        // git runs the second one before it looks at the target folder.
+        for name in ["post-checkout", "reference-transaction"] {
+            let hook = repo.join(".git/hooks").join(name);
+            std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+            let script = format!(
+                "#!/bin/sh\ntouch '{}' '{}/planted'\nexit 0\n",
+                by_hook.display(),
+                linked.display()
+            );
+            std::fs::write(&hook, script).unwrap();
+            std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
+        }
 
         let root = repo.to_string_lossy();
         let target = linked.to_string_lossy();
-        let words = |words: &[&str]| {
-            words
-                .iter()
-                .map(|word| word.to_string())
-                .collect::<Vec<_>>()
-        };
         let add = words(&["worktree", "add", &target, "-b", "side"]);
+
+        std::fs::create_dir(&linked).unwrap();
+        std::fs::write(linked.join("mine"), "kept").unwrap();
+        let refused = run_worktree_git(&root, &add, &target, true).await.unwrap();
+        assert!(
+            refused.stderr_tail.contains("not empty"),
+            "{}",
+            refused.stderr_tail
+        );
+        assert!(!linked.join("planted").exists(), "a hook wrote to it");
+        std::fs::remove_dir_all(&linked).unwrap();
+        std::os::unix::fs::symlink(&repo, &linked).unwrap();
+        assert!(run_worktree_git(&root, &add, &target, true).await.is_err());
+        std::fs::remove_file(&linked).unwrap();
+
         let made = run_worktree_git(&root, &add, &target, true).await.unwrap();
         assert_eq!(made.exit_code, Some(0), "{}", made.stderr_tail);
         assert_eq!(
@@ -2097,6 +2203,7 @@ mod worktree_sandbox_tests {
         );
         assert!(!by_filter.exists(), "the filter left the sandbox");
         assert!(!by_hook.exists(), "the hook left the sandbox");
+        assert!(!linked.join("planted").exists(), "a hook ran");
 
         let remove = words(&["worktree", "remove", &target]);
         let removed = run_worktree_git(&root, &remove, &target, false)
@@ -2113,6 +2220,10 @@ mod worktree_listing_tests {
 
     #[tokio::test]
     async fn a_worktree_outside_the_folder_is_listed() {
+        use rightkit_agent_coding_tools::process_resource_authority::{
+            install_process_resource_profile, ResourceProfile,
+        };
+        let _ = install_process_resource_profile(ResourceProfile::Expanded);
         let dir = tempfile::tempdir().expect("scratch folder");
         let repo = dir.path().join("repo");
         let linked = dir.path().join("linked");

@@ -31,12 +31,66 @@ pub fn linked_worktree_source(workspace: &Path) -> Option<PathBuf> {
     worktrees.parent()?.parent().map(Path::to_path_buf)
 }
 
+/// The temporary folders `rightkit_sandbox::seatbelt` lets every write-confined process write to.
+const OPEN_TEMPORARY_FOLDERS: [&str; 3] =
+    ["/private/tmp", "/private/var/tmp", "/private/var/folders"];
+
+/// Whether every confined process may write `folder` (macOS only; Linux opens no shared folder).
+pub fn in_open_temporary_folder(folder: &Path) -> bool {
+    cfg!(target_os = "macos") && lies_in_open_temporary_folder(folder)
+}
+
+/// `/tmp` and `/var` are links into `/private` on macOS, so both spellings count.
+fn lies_in_open_temporary_folder(folder: &Path) -> bool {
+    OPEN_TEMPORARY_FOLDERS.iter().any(|open| {
+        folder.starts_with(open)
+            || folder.starts_with(open.strip_prefix("/private").unwrap_or(open))
+    })
+}
+
+/// The path of the folder `target` names with the links above it resolved, so the folder can be
+/// checked later without following a link again. The last part is not resolved and need not exist;
+/// its parent has to. `None` also when `target` is written as a place in an open temporary folder and
+/// a link there, which an agent may have made, leads out of it.
+pub fn settled_folder(target: &Path) -> Option<PathBuf> {
+    let folder = target
+        .parent()?
+        .canonicalize()
+        .ok()?
+        .join(target.file_name()?);
+    let led_out = in_open_temporary_folder(target) && !in_open_temporary_folder(&folder);
+    (!led_out).then_some(folder)
+}
+
 /// Why git cannot add a worktree of `workspace`'s repository at `destination` while the sandbox lets
 /// it write only inside `sandbox_root`; `None` when it can, or when git itself has to say what is
 /// wrong. Git writes to the repository's own data as well as to the destination, and that data lies
 /// elsewhere when the workspace is a subfolder or a linked worktree.
 #[cfg(feature = "host")]
 pub fn worktree_add_refusal(
+    workspace: &Path,
+    sandbox_root: &Path,
+    destination: &Path,
+) -> Option<String> {
+    worktree_refusal("make a worktree for", workspace, sandbox_root, destination)
+}
+
+/// Why git, confined to `workspace` and the one folder the person named for the worktree, cannot add
+/// it (`remove` false) or remove it: the repository's own data lies outside the workspace, as it does
+/// when the workspace is a subfolder, a linked worktree or a submodule. `None` when it lies inside.
+#[cfg(feature = "host")]
+pub fn worktree_data_refusal(workspace: &Path, remove: bool) -> Option<String> {
+    let action = if remove {
+        "remove a worktree of"
+    } else {
+        "make a worktree for"
+    };
+    worktree_refusal(action, workspace, workspace, workspace)
+}
+
+#[cfg(feature = "host")]
+fn worktree_refusal(
+    action: &str,
     workspace: &Path,
     sandbox_root: &Path,
     destination: &Path,
@@ -49,14 +103,11 @@ pub fn worktree_add_refusal(
     }
     let mut writable = vec![sandbox_root.canonicalize().ok()?];
     if cfg!(target_os = "macos") {
-        // `rightkit_sandbox::seatbelt` lets every write-confined process write to the temporary folders.
-        writable.extend(
-            ["/private/tmp", "/private/var/tmp", "/private/var/folders"].map(PathBuf::from),
-        );
+        writable.extend(OPEN_TEMPORARY_FOLDERS.map(PathBuf::from));
     }
     let outside = worktree_write_outside(workspace, destination, &writable)?;
     Some(format!(
-        "git cannot make a worktree for {}: it has to write to {}, and the sandbox does not allow that",
+        "git cannot {action} {}: it has to write to {}, and the sandbox does not allow that",
         workspace.display(),
         outside.display()
     ))
@@ -123,6 +174,45 @@ mod repository_root_tests {
         assert_eq!(worktree_write_outside(&beside, &beside, &both), None);
         // A folder that is in no repository is for git to report.
         assert_eq!(outside(temp.path(), temp.path()), None);
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_repository_whose_data_lies_outside_the_workspace_is_refused_with_the_reason() {
+        // Not the temporary folder: the macOS sandbox leaves that open to every command.
+        let temp = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let repo = temp.path().join("repo");
+        let sub = repo.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        git2::Repository::init(&repo).unwrap();
+        assert_eq!(worktree_data_refusal(&repo, false), None);
+        assert_eq!(worktree_data_refusal(&repo, true), None);
+        let data = repo.join(".git").canonicalize().unwrap();
+        for (remove, start) in [
+            (false, "git cannot make a worktree for"),
+            (true, "git cannot remove a worktree of"),
+        ] {
+            let reason = worktree_data_refusal(&sub, remove).unwrap();
+            assert!(reason.starts_with(start), "{reason}");
+            assert!(reason.contains(&data.display().to_string()), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_folder_is_settled_with_the_links_above_it_resolved() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        assert_eq!(settled_folder(&root.join("new")), Some(root.join("new")));
+        assert_eq!(settled_folder(&root.join("missing/new")), None);
+        for open in ["/tmp/x", "/private/tmp/x", "/var/folders/a/T/x"] {
+            assert!(lies_in_open_temporary_folder(Path::new(open)), "{open}");
+        }
+        for closed in ["/tmpx", "/var/x", "/Users/me/tmp/x"] {
+            assert!(
+                !lies_in_open_temporary_folder(Path::new(closed)),
+                "{closed}"
+            );
+        }
     }
 
     #[test]
