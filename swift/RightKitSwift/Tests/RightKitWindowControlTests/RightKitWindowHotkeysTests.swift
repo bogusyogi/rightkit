@@ -19,5 +19,20 @@ final class RightKitWindowHotkeysTests: XCTestCase {
         XCTAssertEqual(center?["default"] as? String, "ctrl+opt+c")
         XCTAssertEqual(center?["error"] as? String, "")
     }
+
+    @MainActor
+    func testApplyKeepsFailuresOnlyWhileTheFeatureIsOn() {
+        let keys = RightKitWindowHotkeys(options: []) { _ in "" }
+        let bindings = [RightKitWindowAction.center.id: "not a key"]
+        let unreadable: RightKitWindowHotkeys.Failure = .unreadable(text: "not a key")
+
+        keys.apply(enabled: true, bindings: bindings)
+        XCTAssertEqual(keys.failures, [.center: unreadable])
+        keys.apply(enabled: false, bindings: bindings)
+        XCTAssertEqual(keys.failures, [:])
+        keys.apply(enabled: true, bindings: bindings)
+        keys.stop()
+        XCTAssertEqual(keys.failures, [:])
+    }
 }
 #endif
