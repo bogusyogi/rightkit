@@ -12,9 +12,9 @@ pub mod card;
 pub mod card_flow;
 #[cfg(windows)]
 pub mod dock;
+pub mod gauges;
 #[cfg(windows)]
 pub mod glide;
-pub mod gauges;
 pub mod host;
 pub mod layout;
 #[cfg(windows)]
