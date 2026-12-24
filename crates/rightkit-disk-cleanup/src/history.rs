@@ -114,3 +114,23 @@ pub fn compare(previous: &Snapshot, current: &Snapshot) -> Comparison {
         reasons: Vec::new(),
     }
 }
+
+/// Why a history row carries no growth figure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GrowthGap {
+    FirstSnapshot,
+    NotComparable,
+    Because(Vec<String>),
+}
+
+/// Reads a serialized row's `comparison`.
+pub fn growth_gap(comparison: &serde_json::Value) -> GrowthGap {
+    let why = rightkit_app_cli::report::strings(&comparison["reasons"]);
+    if comparison.is_null() {
+        GrowthGap::FirstSnapshot
+    } else if why.is_empty() {
+        GrowthGap::NotComparable
+    } else {
+        GrowthGap::Because(why)
+    }
+}

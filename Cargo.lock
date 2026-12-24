@@ -10760,6 +10760,7 @@ dependencies = [
 name = "rightkit-agent-task-contract"
 version = "0.1.6"
 dependencies = [
+ "rightkit-app-cli",
  "rightkit-approvals",
  "rightkit-crypto",
  "serde",
@@ -10968,6 +10969,7 @@ name = "rightkit-app-manager"
 version = "0.3.0"
 dependencies = [
  "libc 0.2.191",
+ "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-db",
  "rightkit-disk-cleanup",
@@ -12668,6 +12670,7 @@ dependencies = [
 name = "rightkit-job-queue"
 version = "0.6.5"
 dependencies = [
+ "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-crash",
  "rightkit-daemon",
@@ -14065,6 +14068,7 @@ name = "rightkit-system-monitor"
 version = "0.3.6"
 dependencies = [
  "libc 0.2.191",
+ "rightkit-app-cli",
  "rightkit-app-settings",
  "rightkit-child-process",
  "rightkit-fs",

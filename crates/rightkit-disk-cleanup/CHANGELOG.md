@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.8
+- Moved from a host, written, not compiled: `export`, `cli::{scan, history, browse, duplicates}`, `scan::ScanAnswer`, `scan_summary::{rank_folders, reclaim_estimate}`, `history::growth_gap`, `volumes::reclaimable_worth_showing`; `cli::CliFailure` is now `rightkit-app-cli`'s.
 - Additive: `cli::requests` and `cli::storage` (bounded scan, saved-scan summary, storage, permission and compression params); written, not compiled.
 - Compatible number kept on purpose: `CleanupRule` and `Finding` gain public fields. The crate makes both itself; no caller builds one as a literal.
 - Additive, moved from a host: `volumes::share_of` and `volumes::capacity` on unix, which run `mount` and `df`. Not compiled.
