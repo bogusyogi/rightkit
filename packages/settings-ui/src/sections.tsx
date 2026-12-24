@@ -156,6 +156,11 @@ export interface UpdatesController {
   pending: "check" | "install" | null;
   check(): Promise<void>;
   install(): Promise<void>;
+  /**
+   * For `ready` while the app is still open: the restart after the install did not happen. Installing again only asks
+   * the client for that restart once more.
+   */
+  restart(): Promise<void>;
 }
 
 /** State machine behind the Updates controls; use it to build custom update UI around the same client. */
@@ -186,8 +191,9 @@ export function useUpdates(client: UpdatesClient): UpdatesController {
   }, []);
   const check = useCallback(() => run("check"), [run]);
   const install = useCallback(() => run("install"), [run]);
+  const restart = useCallback(() => run("install"), [run]);
   const busy = pending !== null || status.kind === "checking" || status.kind === "downloading";
-  return { status, busy, pending, check, install };
+  return { status, busy, pending, check, install, restart };
 }
 
 export interface UpdatesControlsProps {

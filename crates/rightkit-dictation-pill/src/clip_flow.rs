@@ -69,6 +69,13 @@ pub fn dismiss_overlay(set_holds: impl FnOnce(bool), close: impl FnOnce(u64)) {
     close(generation);
 }
 
+/// [`dismiss_overlay`] for a native panel's card, logged as `pill_clipboard_dismiss`
+/// (`path=native`).
+pub fn dismiss_panel(log: Sink, close: impl FnOnce(u64)) {
+    dismiss_overlay(|_| {}, close);
+    log("pill_clipboard_dismiss", "path=native");
+}
+
 /// The pill dismissed the card made by the show with `generation` (click outside, the card's own
 /// close): `release` runs only while that card is still the newest request
 /// (`clip_override::clear_if_current` compares under the slot's lock, and an unreadable slot
@@ -194,6 +201,23 @@ pub fn dismissed_by_view(log: Sink, generation: u64) {
         "pill_clipboard_dismiss",
         &format!("path=native source=view{outcome}"),
     );
+}
+
+/// A request for the recent-transcripts card: log it (`pill_clipboard_action`
+/// `action=open_requested`), pass the host's `gate`, then [`toggle_card`]. `open` is read only
+/// after the gate passed.
+pub fn request_card(
+    log: Sink,
+    gate: impl FnOnce() -> Result<(), String>,
+    open: impl FnOnce() -> bool,
+    dismiss: impl FnOnce() -> Result<(), String>,
+    dismiss_hint: impl FnOnce() -> Result<(), String>,
+    show: impl FnOnce() -> Result<(), String>,
+    code: impl Fn(&str) -> &'static str,
+) -> Result<(), String> {
+    log("pill_clipboard_action", "action=open_requested");
+    gate()?;
+    toggle_card(log, open(), dismiss, dismiss_hint, show, code)
 }
 
 /// The user asked for the recent-transcripts card: close it when it is open, else dismiss the hint

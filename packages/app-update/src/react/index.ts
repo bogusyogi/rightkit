@@ -6,7 +6,9 @@ export {
   statusAction,
   isStatusBusy,
   statusAnnouncement,
+  runStatusAction,
   type StatusAction,
   type StatusActionKind,
+  type StatusActionPort,
   type StatusAnnouncement,
 } from '../status-action.js';

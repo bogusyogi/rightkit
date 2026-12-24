@@ -883,6 +883,11 @@ pub fn overlay_hwnds() -> Vec<isize> {
     }
 }
 
+/// The capsule's own HWND, the first of [`overlay_hwnds`]. `None` while no overlay exists.
+pub fn capsule_hwnd() -> Option<isize> {
+    overlay_hwnds().first().copied()
+}
+
 /// Whether a generation is running right now: its owner published the overlays and has not ended.
 /// Never starts a generation and never blocks. `false` before `install`, before the first
 /// `ensure_installed`, after `shutdown`, and after a failed or faulted generation (a painter

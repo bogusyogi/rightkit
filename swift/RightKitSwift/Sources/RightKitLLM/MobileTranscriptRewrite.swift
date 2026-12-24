@@ -8,6 +8,18 @@ extension BYOKCloudProvider {
     }
 }
 
+extension CloudTranscriptRewriter {
+    /// A phone host's rewrite with the user's own key: `provider`'s models above, tried in order.
+    public func polish(
+        _ transcript: String, mode: TranscriptRewriteMode, provider: BYOKCloudProvider, apiKey: String
+    ) async throws -> String {
+        try await polish(transcript, mode: mode, credentials: [
+            TranscriptPolishCredential(
+                provider: provider.llmProvider, apiKey: apiKey, models: provider.mobileModelCascade),
+        ])
+    }
+}
+
 extension TranscriptRewritePrompts {
     /// The instructions a phone host sends with the user's own key.
     public static let mobile = TranscriptRewritePrompts(

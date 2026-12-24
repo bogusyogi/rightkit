@@ -93,6 +93,16 @@ public struct OnboardingFlow: Equatable, Sendable {
 
     public func previous(of step: Int) -> Int { max(0, step - 1) }
 
+    /// Whether the app opens on its home screen. A forced page keeps setup up until it is finished.
+    public func showsHome(completed: Bool, forceHome: Bool, forcedFinished: Bool) -> Bool {
+        (completed || forceHome) && (!isForced || forcedFinished)
+    }
+
+    /// Launch may run a queued shortcut once setup is done, or when a test launch completes it.
+    public func mayRunShortcutAtLaunch(completed: Bool, completedByLaunch: Bool) -> Bool {
+        completed || completedByLaunch
+    }
+
     /// Sends the user back through the flow from its first page, for a release that removed their model.
     public static func restart(completedKey: String, stepKey: String, in defaults: UserDefaults = .standard) {
         defaults.set(false, forKey: completedKey)

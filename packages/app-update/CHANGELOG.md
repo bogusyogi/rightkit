@@ -2,6 +2,7 @@
 
 ## 0.4.13 (unpublished)
 
+- `runStatusAction(kind, port)` (`./react`): which host operation each `statusAction` kind runs. Moved from a host app; additive. Written, not compiled.
 - `createAppUpdateClient()` in `./native`: the Pro version, the restart after an install and a failed restart leaving the update ready.
 - `createUpdateFlow().createUpdatesAdapter()` also answers `manualDownload` (`pending`, `open`), so a settings section can offer the staged installer. Additive.
 

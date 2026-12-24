@@ -281,6 +281,40 @@ pub enum ParkMode<'a> {
     Readiness(&'a ReadinessPark),
 }
 
+impl<'a> ParkMode<'a> {
+    /// The mode of this platform: Windows waits for `park`'s surfaces, the others park at once.
+    pub fn for_platform(park: &'a ReadinessPark) -> Self {
+        if cfg!(target_os = "windows") {
+            Self::Readiness(park)
+        } else {
+            Self::Immediate
+        }
+    }
+}
+
+/// [`HubStartupHost::qa_hub_needed`] of a host whose hidden run must have the window `label`: the
+/// run is hidden and no such window exists yet.
+pub fn hidden_run_needs_hub<R: Runtime>(app: &AppHandle<R>, label: &str, hidden: bool) -> bool {
+    hidden && app.get_webview_window(label).is_none()
+}
+
+/// The end of a helper-mode dispatch: `Some(code)` means this process was a helper and has done
+/// its work, so it exits with `code`. `None` returns and startup goes on.
+pub fn exit_after_helper(code: Option<i32>) {
+    if let Some(code) = code {
+        std::process::exit(code);
+    }
+}
+
+/// The end of an app's `start`: a run error is printed after the host's `failure` line and the
+/// process exits with 1.
+pub fn exit_unless_started<E: std::fmt::Display>(result: Result<(), E>, failure: &str) {
+    if let Err(error) = result {
+        eprintln!("{failure}: {error}");
+        std::process::exit(1);
+    }
+}
+
 /// A log line: `(event, detail)`.
 pub type Line = (&'static str, &'static str);
 

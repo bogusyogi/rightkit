@@ -11,3 +11,4 @@ export * from "./hover.js";
 export * from "./tone.js";
 export * from "./idle.js";
 export * from "./kept.js";
+export * from "./react/start-failure.js";

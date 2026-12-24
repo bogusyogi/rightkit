@@ -55,6 +55,12 @@ public final class BackgroundTaskKeeper: @unchecked Sendable {
         }
     }
 
+    /// Begins the named task and returns the call that ends it, for work that outlives one scope.
+    public func assertion(named name: String) -> @Sendable () -> Void {
+        let identifier = beginBackgroundTask(named: name)
+        return { self.endBackgroundTask(identifier) }
+    }
+
     /// Balance each call with one `endBackgroundTask`.
     public func beginBackgroundTask(named name: String) -> Int {
         lock.lock()

@@ -24,6 +24,24 @@ function writeHash(hash: string): void {
   if (window.location.hash !== hash) history.replaceState(null, "", hash);
 }
 
+/**
+ * Runs `run` when the component mounts while `location.hash` is `hash`, and each time the hash changes to it while
+ * mounted. For a row a hash points at, placed in the component that draws the row, so a lazily mounted page needs no
+ * second rule. A hash written with `history.replaceState` fires no event.
+ */
+export function useHashTarget(hash: string, run: () => void): void {
+  const runRef = useRef(run);
+  runRef.current = run;
+  useEffect(() => {
+    const check = () => {
+      if (window.location.hash === hash) runRef.current();
+    };
+    check();
+    window.addEventListener("hashchange", check);
+    return () => window.removeEventListener("hashchange", check);
+  }, [hash]);
+}
+
 export function useHashRoute<T extends string>(options: UseHashRouteOptions<T>) {
   const optionsRef = useRef(options);
   optionsRef.current = options;

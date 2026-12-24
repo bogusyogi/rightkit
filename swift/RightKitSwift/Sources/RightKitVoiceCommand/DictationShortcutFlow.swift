@@ -91,6 +91,24 @@ public enum DictationShortcutFlow {
         }
     }
 
+    #if DEBUG
+    /// A test launch's queued shortcut, after the launch state is seeded. With setup done, an action that
+    /// needs no suspension runs now; a launch that completed setup itself also consumes the queue.
+    public static func consumeAtTestLaunch<H: DictationShortcutHost>(
+        _ host: H, reason: String, completedByLaunch: Bool, noActiveRecordingStatus: String
+    ) {
+        if host.onboardingFinished {
+            _ = consumePendingIfSynchronous(host, reason: reason, noActiveRecordingStatus: noActiveRecordingStatus)
+        }
+        if completedByLaunch {
+            Task { [weak host] in
+                guard let host else { return }
+                await DictationShortcutFlow.consumePending(host, noActiveRecordingStatus: noActiveRecordingStatus)
+            }
+        }
+    }
+    #endif
+
     public static func run<H: DictationShortcutHost>(
         _ host: H, _ action: H.ShortcutAction, noActiveRecordingStatus: String
     ) async {

@@ -176,7 +176,7 @@ let package = Package(
         .target(name: "RightKitDictationPill", dependencies: ["RightKitOverlay", "RightKitPillCABI"]),
         .testTarget(name: "RightKitDictationPillTests", dependencies: ["RightKitDictationPill", "RightKitPillCABI"]),
         .target(name: "RightKitVoiceCommand", dependencies: ["RightKitStore"]),
-        .target(name: "RightKitDictationCapture", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio", "RightKitSpeech", "RightKitLiveActivity"]),
+        .target(name: "RightKitDictationCapture", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio", "RightKitSpeech", "RightKitLiveActivity", "RightKitHotkeys"]),
         .target(name: "RightKitDictationLifecycle"),
         .testTarget(name: "RightKitDictationLifecycleTests", dependencies: ["RightKitDictationLifecycle"]),
         .target(name: "RightKitUIKitHost", dependencies: ["RightKitSpeech"], swiftSettings: [.swiftLanguageMode(.v5)]),

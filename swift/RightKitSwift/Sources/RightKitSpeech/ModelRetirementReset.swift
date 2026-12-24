@@ -64,5 +64,41 @@ public enum ModelRetirementReset {
             "failed": failed.joined(separator: ","),
         ])
     }
+
+    /// The same reset for the models ``ModelSetupController`` keeps: under `storageFolderName` in
+    /// Application Support, with downloads staged in `stagingAppGroup` when the group is available.
+    public static func runOnce(
+        trigger: ModelArtifactSpec,
+        remove: [ModelArtifactSpec],
+        discardStagedModelIDs: [String],
+        storageFolderName: String,
+        stagingAppGroup: String?,
+        completedKey: String,
+        defaults: UserDefaults = .standard,
+        fileManager: FileManager = .default,
+        protectedDataAvailable: Bool,
+        onRemoved: () -> Void = {},
+        eventName: String = "model_retirement_reset",
+        event: (String, [String: any Sendable]) -> Void = { _, _ in }
+    ) {
+        let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let layout = ModelStoreLayout(root: appSupport.appendingPathComponent(storageFolderName, isDirectory: true))
+        let staging = ModelDownloadStaging(
+            root: ModelDownloadStaging.defaultRoot(appGroupIdentifier: stagingAppGroup, fallback: layout.root))
+        runOnce(
+            trigger: trigger,
+            remove: remove,
+            discardStagedModelIDs: discardStagedModelIDs,
+            layout: layout,
+            staging: staging,
+            completedKey: completedKey,
+            defaults: defaults,
+            fileManager: fileManager,
+            protectedDataAvailable: protectedDataAvailable,
+            onRemoved: onRemoved,
+            eventName: eventName,
+            event: event
+        )
+    }
 }
 #endif

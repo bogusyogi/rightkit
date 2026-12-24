@@ -393,6 +393,29 @@ impl HostServicesBuilder {
         self.service(ServiceId::UPDATE, trust, instance)
     }
 
+    /// [`HostServicesBuilder::update`] for an update host that may have failed to build: the app
+    /// then runs without one (update checks answer with an error) and `sink` gets `error_event`
+    /// with the reason. `ready` runs only for a built host, before it is registered.
+    pub fn update_or_log<T: Any + Send + Sync>(
+        self,
+        trust: ServiceTrust,
+        host: Result<T, String>,
+        error_event: &str,
+        sink: fn(&str, &str),
+        ready: impl FnOnce(),
+    ) -> Self {
+        match host {
+            Ok(host) => {
+                ready();
+                self.update(trust, host)
+            }
+            Err(error) => {
+                sink(error_event, &error);
+                self
+            }
+        }
+    }
+
     /// Register boot probation and the fetch bridge (feature `app-update`): the
     /// `rightkit_boot_*` and `rightkit_app_update_fetch` commands. Trust the window that runs the
     /// app's update flow; a registered content webview is refused regardless.

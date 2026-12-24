@@ -11970,6 +11970,7 @@ dependencies = [
 name = "rightkit-dictation-core"
 version = "0.4.0"
 dependencies = [
+ "rightkit-app-settings",
  "rightkit-credentials",
  "rightkit-fs",
  "rightkit-logs",

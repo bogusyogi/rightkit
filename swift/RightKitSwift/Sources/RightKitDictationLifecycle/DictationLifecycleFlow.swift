@@ -15,7 +15,6 @@ public struct DictationLifecycleSteps<TranscriptID: Hashable> {
     public var mayRunShortcutAtLaunch: @MainActor () -> Bool
     public var warm: @MainActor (DictationWarmReason) -> Void
     public var migrateDefaults: @MainActor () -> Void
-    public var adoptAccountConsent: @MainActor () -> Void
     public var finishModelSetup: @MainActor () async -> Void
     public var consumePendingShare: @MainActor () -> Void
     public var recordSyncGate: @MainActor (_ enabled: Bool) -> Void
@@ -39,7 +38,6 @@ public struct DictationLifecycleSteps<TranscriptID: Hashable> {
         mayRunShortcutAtLaunch: @escaping @MainActor () -> Bool,
         warm: @escaping @MainActor (DictationWarmReason) -> Void,
         migrateDefaults: @escaping @MainActor () -> Void,
-        adoptAccountConsent: @escaping @MainActor () -> Void,
         finishModelSetup: @escaping @MainActor () async -> Void,
         consumePendingShare: @escaping @MainActor () -> Void,
         recordSyncGate: @escaping @MainActor (_ enabled: Bool) -> Void,
@@ -61,7 +59,6 @@ public struct DictationLifecycleSteps<TranscriptID: Hashable> {
         self.mayRunShortcutAtLaunch = mayRunShortcutAtLaunch
         self.warm = warm
         self.migrateDefaults = migrateDefaults
-        self.adoptAccountConsent = adoptAccountConsent
         self.finishModelSetup = finishModelSetup
         self.consumePendingShare = consumePendingShare
         self.recordSyncGate = recordSyncGate
@@ -101,7 +98,6 @@ public final class DictationLifecycleFlow<TranscriptID: Hashable> {
         guard !isHydrated else { return }
         if !reducedResources { steps.warm(.launch) }
         steps.migrateDefaults()
-        steps.adoptAccountConsent()
         await steps.finishModelSetup()
         steps.consumePendingShare()
         steps.recordSyncGate(steps.isSyncEnabled())

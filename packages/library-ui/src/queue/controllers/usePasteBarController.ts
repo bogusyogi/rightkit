@@ -221,6 +221,18 @@ export function usePasteBarController({
   const imageFallback =
     mediaMode === "images" && splitImageLines(draft).other.length > 0;
 
+  /** The add button: queue the draft, or pick files while there is none. */
+  const submitOrPick = (pickFiles: () => void) => {
+    if (draft.trim()) void addDraft();
+    else pickFiles();
+  };
+  /** Enter queues the draft; Shift + Enter adds a line. */
+  const onDraftKeyDown = (event: { key: string; shiftKey: boolean; preventDefault: () => void }) => {
+    if (event.key !== "Enter" || event.shiftKey) return;
+    event.preventDefault();
+    void addDraft();
+  };
+
   /** Open sign-in for the profile the engine refused. */
   const openAuthSignIn = () => {
     if (!authPrompt) return;
@@ -264,6 +276,8 @@ export function usePasteBarController({
     outputSegments,
     imageFallback,
     addDraft,
+    submitOrPick,
+    onDraftKeyDown,
     openAuthSignIn,
     retryAuthProfile,
   };

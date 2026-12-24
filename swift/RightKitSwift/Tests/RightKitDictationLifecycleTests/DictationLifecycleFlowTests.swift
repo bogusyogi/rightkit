@@ -19,7 +19,6 @@ private final class Host {
             mayRunShortcutAtLaunch: { self.launchShortcut },
             warm: { self.log.append("warm:\($0.rawValue)") },
             migrateDefaults: { self.log.append("migrate") },
-            adoptAccountConsent: { self.log.append("consent") },
             finishModelSetup: {
                 self.log.append("model")
                 if self.holdModelSetup {
@@ -50,7 +49,7 @@ private final class Host {
 @MainActor
 final class DictationLifecycleFlowTests: XCTestCase {
     private let launchOrder = [
-        "warm:launch", "migrate", "consent", "model", "share", "gate:true", "sync", "rehydrate",
+        "warm:launch", "migrate", "model", "share", "gate:true", "sync", "rehydrate",
         "insights", "devices", "haptics", "screen", "shortcut",
     ]
 
@@ -80,7 +79,7 @@ final class DictationLifecycleFlowTests: XCTestCase {
         let flow = DictationLifecycleFlow<String>()
         await flow.foregroundTask(isActive: true, reducedResources: true, steps: host.steps)
         XCTAssertEqual(host.log, [
-            "migrate", "consent", "model", "share", "gate:false", "rehydrate", "devices", "haptics", "screen",
+            "migrate", "model", "share", "gate:false", "rehydrate", "devices", "haptics", "screen",
         ])
         host.log = []
         flow.resourcePressureChanged(reducedResources: true, steps: host.steps)

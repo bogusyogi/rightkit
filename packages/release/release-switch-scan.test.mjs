@@ -31,6 +31,12 @@ test("the registry lists the spec's initial deny names with valid classes", () =
   for (const d of REGISTRY.denyNames) assert.match(d.class, /^S[1-4]$/, d.name);
 });
 
+test("every test switch the registry refuses by source still exists there", () => {
+  const guarded = REGISTRY.denyNames.filter((d) => d.source);
+  assert.equal(guarded.length, 15);
+  for (const { name, source } of guarded) assert.ok(readFileSync(new URL(`../../${source}`, import.meta.url), "utf8").includes(`"${name}"`), `${name} is no longer in ${source}`);
+});
+
 // N6: source layer refuses a build with the feature on; binary layer refuses independently.
 test("N6 source layer: a release build with test-mode on is refused in every form", () => {
   const closure = featureClosureFindings(fixture("tree-with-test-mode.txt"));

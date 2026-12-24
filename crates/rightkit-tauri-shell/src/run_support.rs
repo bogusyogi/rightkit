@@ -4,7 +4,9 @@
 
 use crate::hub_window::EventSink;
 use crate::idle::{IdleFailure, IdleTransition};
-use crate::startup::{HubStartupWording, LegalGateLatch, Line, ReadinessPark, SplashPlan};
+use crate::startup::{
+    HubStartupWording, LegalGateLatch, Line, ParkMode, ReadinessPark, SplashPlan,
+};
 use tauri::webview::PageLoadPayload;
 use tauri::{AppHandle, Runtime, Webview, WebviewWindow};
 
@@ -107,6 +109,25 @@ pub fn report_surface_ready<R: Runtime>(
     }
     wording.report_park(park.try_park(app, label, suspend), sink);
     Ok(())
+}
+
+/// [`report_surface_ready`] for a [`ParkMode`]: a window parked at once waits for no surface, so
+/// its report is accepted and ignored.
+pub fn report_surface_ready_in<R: Runtime>(
+    mode: ParkMode<'_>,
+    app: &AppHandle<R>,
+    label: &str,
+    surface: &str,
+    suspend: &dyn Fn(&WebviewWindow<R>),
+    wording: &HubStartupWording,
+    sink: EventSink,
+) -> Result<(), String> {
+    match mode {
+        ParkMode::Immediate => Ok(()),
+        ParkMode::Readiness(park) => {
+            report_surface_ready(park, app, label, surface, suspend, wording, sink)
+        }
+    }
 }
 
 /// Log one page load: `label=<l> url=<u> kind=<k>`.

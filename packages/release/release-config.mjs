@@ -230,7 +230,7 @@ const DESKTOP_TARGET_KEYS = [
   "qaControlScan", "webBundleScan", "plugin", "bundleMarker", "provenance",
 ];
 const PLATFORM_KEYS = {
-  mac: [...DESKTOP_TARGET_KEYS, "macPackage", "dmg", "notarize", "archive", "archivePath"],
+  mac: [...DESKTOP_TARGET_KEYS, "macPackage", "dmg", "notarize", "signingIdentity", "archive", "archivePath"],
   win: [...DESKTOP_TARGET_KEYS, "winPackage", "msix", "packageIdentity", "nsisUpgradeContract"],
   ios: ["iosPackage", "distribution"],
   android: ["gradle", "ndk", "aab", "signing", "task", "distribution"],

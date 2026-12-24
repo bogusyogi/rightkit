@@ -18,6 +18,22 @@ pub fn data_roots_with_webview(data: PathBuf, bundle_id: &str) -> Vec<PathBuf> {
     std::iter::once(data).chain(web).collect()
 }
 
+/// [`data_roots_with_webview`] plus `roaming_folder` in the Windows Roaming profile, for an app
+/// that also keeps data there. Elsewhere the same as [`data_roots_with_webview`].
+pub fn data_roots_with_roaming(
+    data: PathBuf,
+    bundle_id: &str,
+    roaming_folder: &str,
+) -> Vec<PathBuf> {
+    let mut roots = data_roots_with_webview(data, bundle_id);
+    if cfg!(windows) {
+        roots.extend(
+            std::env::var_os("APPDATA").map(|roaming| Path::new(&roaming).join(roaming_folder)),
+        );
+    }
+    roots
+}
+
 /// The webview's own folder for `bundle_id`, wherever the data root is: `~/Library/WebKit/<bundle_id>`
 /// on macOS, else `<bundle_id>` in the local data folder (on Windows Local, not Roaming, AppData).
 pub fn webview_root(bundle_id: &'static str) -> Result<PathBuf, String> {

@@ -57,3 +57,9 @@
     border-radius: 0.5rem;
   }
 }
+
+/* A read-only document offers no code-fence language chip and no image "Edit" button. */
+[data-vr-md-readonly] .vr-pm-code-fence__header,
+[data-vr-md-readonly] .vr-image-edit-trigger {
+  display: none;
+}
