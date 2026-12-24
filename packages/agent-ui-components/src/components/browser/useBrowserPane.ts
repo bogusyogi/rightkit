@@ -225,6 +225,11 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
     }
   };
 
+  const cancelProfileShare = () => {
+    setProfileShareError(null);
+    setProfileShareConfirmOpen(false);
+  };
+
   // The host calls these with `void`. A refusal is kept here: the next poll clears the store's error.
   const reported = <A extends unknown[]>(run: (...args: A) => Promise<unknown>) =>
     async (...args: A): Promise<void> => {
@@ -287,10 +292,9 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
     profileLabel,
     setProfileLabel,
     profileShareConfirmOpen,
-    setProfileShareConfirmOpen,
     profileSharePending,
     profileShareError,
-    setProfileShareError,
+    cancelProfileShare,
     host,
     setHost,
     hostDecision,

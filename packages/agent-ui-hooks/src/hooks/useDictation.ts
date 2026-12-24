@@ -28,6 +28,27 @@ export function dictationQueueWhy(reason: string): DictationQueueWhy {
   return "busy";
 }
 
+export type DictationStatus =
+  | { kind: "recording" }
+  | { kind: "queuedNext"; why: DictationQueueWhy }
+  | { kind: "queuedBehind"; ahead: number; why: DictationQueueWhy }
+  | { kind: "transcribing" };
+
+/** The one line to show: recording comes first, then the queue place, then transcribing; null when idle. */
+export function dictationStatus(
+  phase: DictationPhase,
+  queue: DictationQueue | null,
+): DictationStatus | null {
+  if (phase === "recording") return { kind: "recording" };
+  if (phase === "queued" && queue) {
+    const why = dictationQueueWhy(queue.reason);
+    return queue.position > 0
+      ? { kind: "queuedBehind", ahead: queue.position, why }
+      : { kind: "queuedNext", why };
+  }
+  return phase === "idle" ? null : { kind: "transcribing" };
+}
+
 export interface DictationOptions {
   onText: (text: string) => void;
   disabled?: boolean;
@@ -41,6 +62,8 @@ export interface DictationController {
   openSettings: () => void;
   phase: DictationPhase;
   queue: DictationQueue | null;
+  /** The status line to show; see `dictationStatus`. */
+  status: DictationStatus | null;
   notice: string | null;
   toggle: () => void;
   cancel: () => void;
@@ -217,6 +240,7 @@ export function useDictation({
     /** Captured speech is still waiting or being turned into text. */
     working: phase === "transcribing" || phase === "queued",
     queue,
+    status: dictationStatus(phase, queue),
     notice,
     toggle,
     cancel,

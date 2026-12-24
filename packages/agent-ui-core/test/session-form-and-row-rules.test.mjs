@@ -1,0 +1,30 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { isRemovableAccount } from "../dist/lib/accounts/accounts.js";
+import { newSessionRequest } from "../dist/hooks/useNewSessionForm.js";
+import { processOutputLine } from "../dist/lib/utils.js";
+
+test("only a folder the person added can be removed", () => {
+  assert.equal(isRemovableAccount({ source: "linked" }), true);
+  assert.equal(isRemovableAccount({ source: "system" }), false);
+  assert.equal(isRemovableAccount({}), false);
+});
+
+test("an empty model and effort are left to the daemon and tool lists are split", () => {
+  const draft = { workspaceRoot: "/w", title: "t", model: "", effort: "", allowedTools: "a, b", disallowedTools: "" };
+  assert.deepEqual(newSessionRequest(draft), {
+    workspaceRoot: "/w",
+    title: "t",
+    model: undefined,
+    allowedTools: ["a", "b"],
+    disallowedTools: [],
+    effort: undefined,
+  });
+  assert.equal(newSessionRequest({ ...draft, effort: "low" }).effort, "low");
+});
+
+test("a process line is read under either name", () => {
+  assert.equal(processOutputLine({ lastLine: "new", lastOutputLine: "old" }), "new");
+  assert.equal(processOutputLine({ lastLine: "", lastOutputLine: "old" }), "old");
+  assert.equal(processOutputLine({}), undefined);
+});

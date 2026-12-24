@@ -9,6 +9,7 @@ import {
   listToolsetGateways,
   setRuntimeMiddlewareEnabled,
 } from "@rightkit/agent-ui-core/lib/daemon";
+import { toolsetDeleteKey } from "@rightkit/agent-ui-settings/components/settings/tools/toolsetDraft";
 import type { ToolsetDraft } from "../../components/settings/types.js";
 import { parseCommaList } from "@rightkit/agent-ui-core/lib/utils";
 import type {
@@ -241,7 +242,7 @@ export function useAppAdminActions(params: UseAppAdminActionsParams) {
   const removeSettingsToolset = useCallback(
     async (id: string) => {
       if (!config || !workspaceRoot.trim()) return;
-      setToolsetActionPending(`delete:${id}`);
+      setToolsetActionPending(toolsetDeleteKey(id));
       setToolsetError(null);
       try {
         const next = await deleteSettingsToolset(config, workspaceRoot.trim(), id);

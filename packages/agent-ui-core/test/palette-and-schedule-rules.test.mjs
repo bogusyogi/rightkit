@@ -10,6 +10,9 @@ import {
 } from "@rightkit/agent-ui-core/hooks/runtime/useSchedulesRuntime";
 import { atLeastOne, atLeastZero } from "@rightkit/agent-ui-core/lib/utils";
 import { usePaletteStore, usePaletteView } from "@rightkit/agent-ui-core/state/paletteStore";
+import { groupShortcutActions, shortcutActionLabel } from "@rightkit/agent-ui-core/lib/shortcuts/schema";
+import { cloudPlatformLabel } from "@rightkit/agent-ui-core/lib/accounts/accounts";
+import { backendActionKey, backendPendingState, executionPendingState } from "@rightkit/agent-ui-core/lib/executionPending";
 
 function paletteView() {
   let view;
@@ -46,4 +49,28 @@ test("delivery and runtime fields apply only to the drafts that use them", () =>
 test("typed amounts are held to their minimum", () => {
   assert.deepEqual(["3", "-2", "", "x"].map(atLeastZero), [3, 0, 0, 0]);
   assert.deepEqual(["3", "-2", "", "x"].map(atLeastOne), [3, 1, 1, 1]);
+});
+
+test("shortcut actions are named from their ids and grouped in the order asked", () => {
+  assert.equal(shortcutActionLabel("new_chat"), "New Chat");
+  const actions = [{ id: "a", category: "panels" }, { id: "b", category: "session" }];
+  assert.deepEqual(
+    groupShortcutActions(actions, ["session", "models", "panels"]).map((group) => [group.category, group.actions.map((a) => a.id)]),
+    [["session", ["b"]], ["panels", ["a"]]],
+  );
+});
+
+test("a cloud sign-in is named by its platform", () => {
+  assert.equal(cloudPlatformLabel("bedrock"), "Amazon Bedrock");
+  assert.equal(cloudPlatformLabel("vertex"), "Google Vertex AI");
+  assert.equal(cloudPlatformLabel(null), null);
+});
+
+test("an execution pending key marks only its own action and backend", () => {
+  const state = backendPendingState(backendActionKey("limits", "local"), "local");
+  assert.equal(state.limitsPending, true);
+  assert.equal(state.doctorPending, false);
+  assert.equal(backendPendingState(backendActionKey("limits", "local"), "ssh").limitsPending, false);
+  assert.deepEqual(executionPendingState("list"), { refreshing: true, sandboxTierPending: false });
+  assert.deepEqual(executionPendingState("sandbox-tier"), { refreshing: false, sandboxTierPending: true });
 });

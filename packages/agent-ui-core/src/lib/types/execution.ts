@@ -178,3 +178,18 @@ export interface WriteExecutionProcessStdinRequest extends WriteExecutionProcess
   leaseEpoch: number;
   inputSequence: number;
 }
+
+export interface CompetingSolution {
+  workerId: string;
+  rank: number | null;
+  testsPassed: number;
+  testsFailed: number;
+  evidenceRefs: string[];
+  integrated: boolean;
+}
+
+export interface CompetingResults {
+  taskId: string;
+  baseRef: string;
+  solutions: CompetingSolution[];
+}

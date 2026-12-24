@@ -93,6 +93,8 @@ export function useTerminalPaneLayout({
   input = "",
   actionPending = null,
   hasSession = false,
+  onSendInput,
+  onStopProcess,
 }: {
   storageKey: string;
   processes: ExecutionProcessRow[];
@@ -100,6 +102,8 @@ export function useTerminalPaneLayout({
   input?: string;
   actionPending?: string | null;
   hasSession?: boolean;
+  onSendInput?: () => void;
+  onStopProcess?: (id: string) => void;
 }) {
   const selectedProcess = selectTerminalProcess(processes, selectedProcessId);
   const outputRef = useRef<HTMLPreElement>(null);
@@ -184,6 +188,18 @@ export function useTerminalPaneLayout({
     if (atEnd.current && (other || before.text !== node.textContent)) node.scrollTop = node.scrollHeight;
     drawn.current = { node, processId, text: node.textContent };
   });
+  const handleInputKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    onSendInput?.();
+  };
+
+  const confirmStop = () => {
+    if (!stopCandidate) return;
+    onStopProcess?.(stopCandidate.id);
+    setStopCandidate(null);
+  };
+
   return {
     ...terminalControls({
       processId: selectedProcess?.id ?? null,
@@ -198,7 +214,15 @@ export function useTerminalPaneLayout({
     setStopCandidate,
     paneWidth,
     maxPaneWidth,
+    /** The separator's position and limits in whole pixels. */
+    separatorValues: {
+      now: Math.round(paneWidth),
+      min: MIN_PANE_WIDTH,
+      max: Math.round(maxPaneWidth),
+    },
     handleSeparatorPointerDown,
     handleSeparatorKeyDown,
+    handleInputKeyDown,
+    confirmStop,
   };
 }

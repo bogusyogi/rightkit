@@ -683,6 +683,12 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     return api("GET", "/workspace/file?" + query.toString());
   }
 
+  // New output keeps the reader at the bottom only when they were already near it.
+  function keepAtBottom(view, add) {
+    const pinned = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
+    add();
+    if (pinned) view.scrollTop = view.scrollHeight;
+  }
   function appendMention(text, path) {
     return (text && !text.endsWith(" ") ? text + " " : text) + "@" + path + " ";
   }
@@ -694,6 +700,6 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     parseSlash, slashMatches, folderName, parentPath, sortEntries, workspaceTree, workspaceFile, appendMention,
     openTurn, signIn, canApprove, decisionOutcome, streamChanges,
     keepRenewed, canWrite, canStop, settleFirst, listSessions, defaultWorkspace, sessionRow, keepSessionAddress, usageParts, runSlash,
-    browseRoot, forkBefore, rewindTo, undoTurn, redoTurn, pickMode,
+    browseRoot, forkBefore, rewindTo, undoTurn, redoTurn, pickMode, keepAtBottom,
   };
 };

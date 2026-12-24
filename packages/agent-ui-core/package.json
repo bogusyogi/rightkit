@@ -173,6 +173,10 @@
       "types": "./dist/lib/daemon/marketplaces.d.ts",
       "import": "./dist/lib/daemon/marketplaces.js"
     },
+    "./lib/daemon/routePrefixes": {
+      "types": "./dist/lib/daemon/routePrefixes.d.ts",
+      "import": "./dist/lib/daemon/routePrefixes.js"
+    },
     "./lib/daemon/streamReconcile": {
       "types": "./dist/lib/daemon/streamReconcile.d.ts",
       "import": "./dist/lib/daemon/streamReconcile.js"
@@ -493,6 +497,10 @@
       "types": "./dist/state/environmentsStore.d.ts",
       "import": "./dist/state/environmentsStore.js"
     },
+    "./lib/executionPending": {
+      "types": "./dist/lib/executionPending.d.ts",
+      "import": "./dist/lib/executionPending.js"
+    },
     "./state/executionStore": {
       "types": "./dist/state/executionStore.d.ts",
       "import": "./dist/state/executionStore.js"
@@ -664,6 +672,30 @@
     "./lib/worktrees/samePath": {
       "types": "./dist/lib/worktrees/samePath.d.ts",
       "import": "./dist/lib/worktrees/samePath.js"
+    },
+    "./lib/trust": {
+      "types": "./dist/lib/trust.d.ts",
+      "import": "./dist/lib/trust.js"
+    },
+    "./hooks/usePendingConfirm": {
+      "types": "./dist/hooks/usePendingConfirm.d.ts",
+      "import": "./dist/hooks/usePendingConfirm.js"
+    },
+    "./hooks/useCopyState": {
+      "types": "./dist/hooks/useCopyState.d.ts",
+      "import": "./dist/hooks/useCopyState.js"
+    },
+    "./hooks/useNewSessionForm": {
+      "types": "./dist/hooks/useNewSessionForm.d.ts",
+      "import": "./dist/hooks/useNewSessionForm.js"
+    },
+    "./hooks/usePendingSwitch": {
+      "types": "./dist/hooks/usePendingSwitch.d.ts",
+      "import": "./dist/hooks/usePendingSwitch.js"
+    },
+    "./lib/conductorRoster": {
+      "types": "./dist/lib/conductorRoster.d.ts",
+      "import": "./dist/lib/conductorRoster.js"
     },
     "./package.json": "./package.json",
     "./lib/accounts/accountSignIn": {

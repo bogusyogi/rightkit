@@ -9,3 +9,8 @@ export function browserConsentStatus(
   if (receipt.revokedAtMs !== null) return "revoked";
   return receipt.active ? "active" : "expired";
 }
+
+/** A receipt that names no domains covers them all. */
+export function consentDomains(receipt: Pick<BrowserConsentReceipt, "domains">, allDomains: string): string {
+  return receipt.domains ? receipt.domains.join(", ") : allDomains;
+}

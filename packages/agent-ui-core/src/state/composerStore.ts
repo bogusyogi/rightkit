@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import type { Attachment } from "../lib/daemon.js";
 import { useReferenceStore } from "./referenceStore.js";
+import { keptDraft } from "../lib/composer/editorProjection.js";
 
 export type { ComposerMode } from "./composerModeStore.js";
 export type ComposerModelKey = "fable-5" | "opus-4.8" | "sonnet-5" | "haiku-4.5";
@@ -24,6 +25,7 @@ export type ComposerStoreState = {
   clear: () => void;
   rememberPrompt: (value: string) => void;
   changeComposer: (value: string) => void;
+  appendToDraft: (added: string) => void;
   navigateHistory: (direction: -1 | 1) => void;
   setModel: (model: ComposerModelKey) => void;
   setFastMode: (value: boolean) => void;
@@ -82,6 +84,11 @@ export const useComposerStore = create<ComposerStoreState>((set, get) => ({
     } else {
       set({ composer: value });
     }
+  },
+
+  appendToDraft(added) {
+    // changeComposer leaves prompt history, so a second append does not add the held draft again.
+    get().changeComposer(keptDraft(get(), added));
   },
 
   navigateHistory(direction) {

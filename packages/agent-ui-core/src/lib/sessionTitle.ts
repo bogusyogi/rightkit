@@ -30,3 +30,8 @@ export function withSessionTitle<T extends { id: string; title?: string | null }
 ): T[] {
   return rows.map((row) => (row.id === sessionId ? { ...row, title } : row));
 }
+
+/** A session cannot be renamed to a blank title. */
+export function isSessionTitleAccepted(title: string): boolean {
+  return title.trim().length > 0;
+}

@@ -1,6 +1,9 @@
 import type { RuntimeTab } from "./runtimePaneTypes.js";
 
-export function runtimeLabel(tab: RuntimeTab) {
+/** A view's name; `labels` holds the ones a host words differently. */
+export function runtimeLabel(tab: RuntimeTab, labels: Partial<Record<RuntimeTab, string>> = {}) {
+  const worded = labels[tab];
+  if (worded) return worded;
   switch (tab) {
     case "context":
       return "Context";

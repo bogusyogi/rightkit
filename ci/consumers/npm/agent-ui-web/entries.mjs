@@ -8,7 +8,7 @@ export const entries = {
   "./contexts/SessionContext": {"values":["SessionProvider","UnconfirmedMessageError","useSession"],"types":["Attachment","CreateSessionRequest","Msg","Role","SessionContextValue","SessionEffort"]},
   "./contexts/DaemonContext": {"values":["DAEMON_CALL_TIMEOUT_MS","DaemonProvider","daemonFetch","daemonHeaders","eventStreamUrl","useDaemon"],"types":["DaemonConfig","DaemonContextValue","DaemonDefaults"]},
   "./components/diffUtils": {"values":["looksLikeDiff"]},
-  "./markdownParser": {"values":["parseBlocks","parseInline"],"types":["BlockToken","InlineToken","TableAlignment","TableToken"]},
+  "./markdownParser": {"values":["listItems","parseBlocks","parseInline"],"types":["BlockToken","InlineToken","TableAlignment","TableToken"]},
   "./components/useComposer": {"values":["useComposer"],"types":["ComposerOptions"]},
   "./components/useTranscriptWindow": {"values":["BUFFER_PX","ESTIMATED_HEIGHT","computeWindow","matchingMessageIds","stepMatch","useTranscriptSearch","useTranscriptWindow"],"types":["TranscriptRow","UseTranscriptWindowOptions","VirtualState"]},
   "./components/inputBarHelpers": {"values":["ACCEPTED_TYPES","fileToAttachment","filesToAttachments","imageFilesFromClipboard","matchCommands"],"types":["CommandInfo"]},

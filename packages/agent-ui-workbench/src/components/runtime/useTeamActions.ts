@@ -2,11 +2,13 @@ import { useState } from "react";
 
 export function useTeamActions({
   selectedSessionId,
+  pendingName,
   runPendingName,
   onRun,
   onDelete,
 }: {
   selectedSessionId?: string | null;
+  pendingName: string | null;
   runPendingName: string | null;
   onRun: (name: string, goal: string) => void;
   onDelete: (name: string) => void;
@@ -27,6 +29,8 @@ export function useTeamActions({
     canOpen: (name: string) => Boolean(selectedSessionId) && runPendingName !== name,
     canRun: (name: string) =>
       Boolean(selectedSessionId) && runPendingName !== name && Boolean(goal(name).trim()),
+    isRunning: (name: string) => runPendingName === name,
+    canDelete: (name: string) => pendingName !== name,
     run: (name: string) => {
       onRun(name, goal(name).trim());
       setExpandedTeam(null);

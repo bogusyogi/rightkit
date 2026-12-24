@@ -83,3 +83,13 @@ test("a failed mode pick puts the earlier mode back in the picker", async (t) =>
   assert.deepEqual(shown, ["ask"]);
   assert.deepEqual(failed, ["mode"]);
 });
+test("output follows the bottom only when the reader is near it", () => {
+  const { keepAtBottom } = core();
+  const view = { scrollHeight: 1000, scrollTop: 521, clientHeight: 400 };
+  const grow = () => { view.scrollHeight += 100; };
+  keepAtBottom(view, grow);
+  assert.equal(view.scrollTop, 1100);
+  view.scrollTop = 620;
+  keepAtBottom(view, grow);
+  assert.equal(view.scrollTop, 620);
+});

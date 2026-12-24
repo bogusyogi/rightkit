@@ -22,6 +22,7 @@ import {
 import { fixedRowWindow, useVirtualRows } from "@rightkit/agent-ui-components/components/useVirtualRows";
 import { useComposerMenus } from "@rightkit/agent-ui-components/hooks/composer/useComposerMenus";
 import { attestationAge } from "@rightkit/agent-ui-components/hooks/useHarnessStatus";
+import { navItemForTab } from "@rightkit/agent-ui-components/components/settings/types";
 
 /** Renders `useHook` once, then once more after each step, and returns what it gave each time. */
 function drive(useHook, steps = []) {
@@ -164,4 +165,10 @@ test("only a supported selection is active, and only an unfinished run can be ca
     ["running", "pending", "failed", "cancelled"].map((state) => isScriptRunUnfinished({ state })),
     [true, true, false, false],
   );
+});
+
+test("a tab's nav item comes from the host's list, else that list's first", () => {
+  const items = [{ tab: "models", label: "Roles", icon: "code" }, { tab: "mcp", label: "Servers", icon: "server" }];
+  assert.equal(navItemForTab("mcp", items), items[1]);
+  assert.equal(navItemForTab("skills", items), items[0]);
 });

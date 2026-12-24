@@ -40,6 +40,37 @@ export function sessionShellState({
   };
 }
 
+/**
+ * What the header shows as pressed, and whether the session rail has its place: an open right panel
+ * takes the rail's, and the agents panel has a button of its own.
+ */
+export function dockPresentation<Tab extends string>({
+  showRightPanel,
+  rightTab,
+  railOpen,
+}: {
+  showRightPanel: boolean;
+  rightTab: Tab;
+  railOpen: boolean;
+}) {
+  const agents = rightTab === "background-tasks";
+  return {
+    activeToolPanel: showRightPanel && !agents ? (rightTab as Exclude<Tab, "background-tasks">) : null,
+    agentsPanelOpen: showRightPanel && agents,
+    railShown: railOpen && !showRightPanel,
+  };
+}
+
+/** The header's tools give way to first-run setup and to a maximized pane. */
+export function headerToolsShown(onboarding: boolean, maximizedPane: string | null | undefined): boolean {
+  return !onboarding && !maximizedPane;
+}
+
+/** Maximizing the maximized pane restores it. */
+export function maximizeToggled<Pane extends string>(current: Pane | null | undefined, pane: Pane): Pane | null {
+  return current === pane ? null : pane;
+}
+
 export function relativeWorkspacePath(path: string, workspaceRoot: string): string {
   const normalizedPath = path.replaceAll("\\", "/");
   const normalizedRoot = workspaceRoot.replaceAll("\\", "/").replace(/\/+$/, "");

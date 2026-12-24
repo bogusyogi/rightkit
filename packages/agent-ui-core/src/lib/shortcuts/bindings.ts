@@ -150,19 +150,20 @@ export function formatShortcutForDisplay(
   combo: ShortcutCombo,
   unassignedLabel = "Unassigned",
   platform = getShortcutDisplayPlatform(),
+  keyJoin = " + ",
 ): string {
   if (isUnassignedShortcut(combo)) return unassignedLabel;
   const parsed = parseShortcut(combo);
   if (!parsed || parsed.chords.some((chord) => !chord.key && chord.modifiers.size === 0)) return unassignedLabel;
-  return parsed.chords.map((chord) => formatChordForDisplay(chord, platform)).join(", ");
+  return parsed.chords.map((chord) => formatChordForDisplay(chord, platform, keyJoin)).join(", ");
 }
 
-function formatChordForDisplay(parsed: ParsedShortcutChord, platform: "macos" | "other"): string {
+function formatChordForDisplay(parsed: ParsedShortcutChord, platform: "macos" | "other", keyJoin: string): string {
   const tokens: string[] = MODIFIER_PRIORITY.filter((modifier) => parsed.modifiers.has(modifier));
   if (parsed.key) tokens.push(parsed.key.toLowerCase());
   return formatChord(tokens.join("+"), platform === "macos" ? "macos" : "windows", {
     labels: KEY_LABEL_MAP,
-  }).join(" + ");
+  }).join(keyJoin);
 }
 
 export function getShortcutConflict(left: ShortcutCombo, right: ShortcutCombo): ShortcutConflict | undefined {

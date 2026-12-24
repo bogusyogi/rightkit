@@ -42,3 +42,8 @@ export function recipeListVerdict<Verdict>(recipe: { latestValidation?: { verdic
 export function recipeHashPreview(hash: string): string {
   return hash.slice(0, 18);
 }
+
+/** A run's artifact can be opened only when the run produced one. */
+export function canOpenRunArtifact(run: { resultArtifactId?: string | null }): boolean {
+  return Boolean(run.resultArtifactId);
+}

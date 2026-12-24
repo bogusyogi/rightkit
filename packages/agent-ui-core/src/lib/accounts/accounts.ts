@@ -415,12 +415,12 @@ export function buildHandoffSummary(
 export const accountKindLabel = (kind: AccountKind): string =>
   kind === "subscription" ? "Subscription" : "API key";
 
+/** The cloud platform's name; null for an account or folder signed in without one. */
+export const cloudPlatformLabel = (platform: Account["platform"] | undefined): string | null =>
+  platform === "bedrock" ? "Amazon Bedrock" : platform === "vertex" ? "Google Vertex AI" : null;
+
 export const accountMethodLabel = (account: Pick<Account, "kind" | "platform">): string =>
-  account.platform === "bedrock"
-    ? "Amazon Bedrock"
-    : account.platform === "vertex"
-      ? "Google Vertex AI"
-      : accountKindLabel(account.kind);
+  cloudPlatformLabel(account.platform) ?? accountKindLabel(account.kind);
 
 export interface PickerAccountGroup {
   account: Account;
@@ -483,4 +483,9 @@ export function accountSwitchTarget(
   if (!conflict?.requestedAccountId) return null;
   const accountId = conflict.requestedAccountId;
   return { accountId, name: accounts.find((account) => account.id === accountId)?.label ?? accountId };
+}
+
+/** Only a folder the person added can be removed; other accounts are not the host's to drop. */
+export function isRemovableAccount(account: Pick<Account, "source">): boolean {
+  return account.source === "linked";
 }

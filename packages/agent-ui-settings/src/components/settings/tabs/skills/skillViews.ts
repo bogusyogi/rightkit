@@ -146,9 +146,21 @@ export function canReviewSkillDraft(
 }
 
 
-/** Who may start a skill: only the user, or the model, with its trigger when it has one. */
-export function skillInvocation(skill: { disableModelInvocation?: boolean; trigger?: string | null }) {
-  return { userOnly: Boolean(skill.disableModelInvocation), trigger: skill.trigger || null };
+/** Who may start a skill: only the user, or the model, named by its trigger when it has one. */
+export function skillInvocationLabel(
+  skill: { disableModelInvocation?: boolean; trigger?: string | null },
+  labels: { userOnly: string; model: string },
+): string {
+  if (skill.disableModelInvocation) return labels.userOnly;
+  return skill.trigger || labels.model;
+}
+
+export type VerdictOutcome = "passed" | "failed" | "none";
+
+/** "none" until a benchmark has judged the proposal. */
+export function verdictOutcome(verdict: { passed: boolean } | null | undefined): VerdictOutcome {
+  if (!verdict) return "none";
+  return verdict.passed ? "passed" : "failed";
 }
 
 /** Activating by hand overrides the lifecycle gate; the other moves do not. */

@@ -40,9 +40,12 @@ export function useSkillMarketplaceSearch({
     onScopeChange?.(next);
   }
 
+  /** A project install needs a project to go into. */
+  const isScopeDisabled = (next: SkillMarketplaceScope) => next === "project" && !projectCwd;
+
   function install(skill: CommunitySkillResult) {
     if (toMarketplaceSkillSlug(skill.skillId)) onInstall(skill, scope, projectCwd || undefined);
   }
 
-  return { query, setQuery, scope, changeScope, searchActive, displayResults, selectedResult, install };
+  return { query, setQuery, scope, changeScope, isScopeDisabled, searchActive, displayResults, selectedResult, install };
 }
