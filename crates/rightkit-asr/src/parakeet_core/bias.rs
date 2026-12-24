@@ -12,6 +12,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
+use unicode_normalization::UnicodeNormalization;
 
 pub trait BiasScorer {
     fn bonus(&self, prefix: &[usize], next_token: usize) -> f32;
@@ -26,15 +27,19 @@ impl BiasScorer for NoBias {
     }
 }
 
-/// Lowercase ASCII, keep alphanumerics and the apostrophe, turn everything else
-/// into a space, collapse runs. Both previous implementations agreed on this and
-/// each carried a comment saying it had to match the other; now there is one.
+/// NFC, lowercase, keep letters and digits of any script and the apostrophe, turn
+/// everything else into a space, collapse runs. NFC because the vocabulary holds
+/// composed letters such as `ü`.
 pub fn normalize_phrase_for_bias(phrase: &str) -> String {
     phrase
-        .to_ascii_lowercase()
+        .nfc()
+        .collect::<String>()
+        .to_lowercase()
+        // `İ` lowercases to `i` and a combining dot, which would split the word.
+        .replace("i\u{307}", "i")
         .chars()
         .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '\'' {
+            if c.is_alphanumeric() || c == '\'' {
                 c
             } else {
                 ' '
@@ -434,6 +439,20 @@ mod tests {
         assert_eq!(normalize_phrase_for_bias("AcmeCorp!"), "acmecorp");
         assert_eq!(normalize_phrase_for_bias("it's  a   test"), "it's a test");
         assert_eq!(normalize_phrase_for_bias("!!!"), "");
+    }
+
+    #[test]
+    fn letters_outside_ascii_stay_in_their_word() {
+        // Decomposed input: `u` followed by a combining diaeresis.
+        assert_eq!(normalize_phrase_for_bias("Mu\u{308}ller"), "müller");
+        assert_eq!(normalize_phrase_for_bias("François, Zoë!"), "françois zoë");
+        assert_eq!(normalize_phrase_for_bias("İzmir"), "izmir");
+        let pieces: Vec<String> = ["\u{2581}m", "ül", "ler", "\u{2581}мо", "ск", "ва", "\u{2581}l"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(encode_phrase_greedy(&pieces, "Müller"), Some(vec![0, 1, 2]));
+        assert_eq!(encode_phrase_greedy(&pieces, "Москва"), Some(vec![3, 4, 5]));
     }
 
     #[test]

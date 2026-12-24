@@ -11084,6 +11084,7 @@ dependencies = [
  "serde_json",
  "tokenizers",
  "tracing",
+ "unicode-normalization",
  "windows-sys 0.61.2",
 ]
 
@@ -11779,7 +11780,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-db"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "cc",
  "libc 0.2.191",
@@ -13723,7 +13724,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-reframe"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "chrono",
  "rightkit-ffmpeg",

@@ -30,17 +30,42 @@ pub struct ReviewFile {
 
 /// Parse a multi-file unified diff (`diff --git` or `--- a/ +++ b/` form).
 pub fn parse_unified(diff: &str) -> Vec<ReviewFile> {
-    let mut files: Vec<ReviewFile> = Vec::new();
+    parse(diff).into_iter().map(|(file, _)| file).collect()
+}
+
+/// Which side of the diff does not have the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Absent {
+    Neither,
+    Before,
+    After,
+}
+
+fn parse(diff: &str) -> Vec<(ReviewFile, Absent)> {
+    let mut files: Vec<(ReviewFile, Absent)> = Vec::new();
     let mut in_hunk = false;
+    let mut old = "";
     for raw in diff.lines() {
         if !in_hunk || raw.starts_with("diff ") {
             // Header region: file markers only.
+            if let Some(rest) = raw.strip_prefix("--- ") {
+                old = rest;
+                continue;
+            }
             if let Some(rest) = raw.strip_prefix("+++ ") {
-                let path = rest.strip_prefix("b/").unwrap_or(rest).to_string();
-                files.push(ReviewFile {
-                    path,
+                // A deleted file is named only by its old side.
+                let (path, absent) = if rest == "/dev/null" {
+                    (old.strip_prefix("a/").unwrap_or(old), Absent::After)
+                } else if old == "/dev/null" {
+                    (rest.strip_prefix("b/").unwrap_or(rest), Absent::Before)
+                } else {
+                    (rest.strip_prefix("b/").unwrap_or(rest), Absent::Neither)
+                };
+                let file = ReviewFile {
+                    path: path.to_string(),
                     hunks: Vec::new(),
-                });
+                };
+                files.push((file, absent));
                 in_hunk = false;
                 continue;
             }
@@ -50,7 +75,7 @@ pub fn parse_unified(diff: &str) -> Vec<ReviewFile> {
             }
         }
         if raw.starts_with("@@") {
-            if let Some(f) = files.last_mut() {
+            if let Some((f, _)) = files.last_mut() {
                 f.hunks.push(Hunk {
                     header: raw.to_string(),
                     lines: Vec::new(),
@@ -63,14 +88,15 @@ pub fn parse_unified(diff: &str) -> Vec<ReviewFile> {
             // A new file's `--- a/..` marker ends the previous hunk.
             if raw.starts_with("--- a/") || raw.starts_with("--- /dev/null") {
                 in_hunk = false;
+                old = &raw["--- ".len()..];
                 continue;
             }
-            if let Some(h) = files.last_mut().and_then(|f| f.hunks.last_mut()) {
+            if let Some(h) = files.last_mut().and_then(|(f, _)| f.hunks.last_mut()) {
                 h.lines.push(raw.to_string());
             }
         }
     }
-    files.retain(|f| !f.hunks.is_empty());
+    files.retain(|(f, _)| !f.hunks.is_empty());
     files
 }
 
@@ -90,14 +116,18 @@ fn swap_header(header: &str) -> String {
 #[derive(Debug, Clone, Default)]
 pub struct DiffReview {
     files: Vec<ReviewFile>,
+    /// One entry for each of `files`.
+    absent: Vec<Absent>,
     file: usize,
     hunk: usize,
 }
 
 impl DiffReview {
     pub fn from_diff(diff: &str) -> Self {
+        let (files, absent) = parse(diff).into_iter().unzip();
         Self {
-            files: parse_unified(diff),
+            files,
+            absent,
             file: 0,
             hunk: 0,
         }
@@ -169,9 +199,16 @@ impl DiffReview {
     /// Mark the hunk reverted and return a patch that undoes it.
     pub fn revert(&mut self) -> Option<String> {
         let path = self.files.get(self.file)?.path.clone();
+        let absent = *self.absent.get(self.file)?;
         let h = self.current_hunk_mut()?;
         h.decision = Decision::Reverted;
-        let mut patch = format!("--- a/{path}\n+++ b/{path}\n{}\n", swap_header(&h.header));
+        // Undoing a deletion creates the file; undoing a creation removes it.
+        let (from, to) = match absent {
+            Absent::After => ("/dev/null".to_string(), format!("b/{path}")),
+            Absent::Before => (format!("a/{path}"), "/dev/null".to_string()),
+            Absent::Neither => (format!("a/{path}"), format!("b/{path}")),
+        };
+        let mut patch = format!("--- {from}\n+++ {to}\n{}\n", swap_header(&h.header));
         for l in &h.lines {
             let flipped = match l.chars().next() {
                 Some('+') => format!("-{}", &l[1..]),
@@ -295,6 +332,25 @@ diff --git a/a.rs b/a.rs\nindex 1..2 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,
         let mut r = DiffReview::from_diff(DIFF);
         r.accept();
         assert_eq!(r.current().unwrap().1.decision, Decision::Accepted);
+    }
+
+    #[test]
+    fn reverting_a_deleted_or_added_file_names_the_missing_side() {
+        let mut r = DiffReview::from_diff(
+            "diff --git a/x b/x\ndeleted file mode 100644\n--- a/x\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n",
+        );
+        assert_eq!(r.files()[0].path, "x");
+        assert_eq!(
+            r.revert().unwrap(),
+            "--- /dev/null\n+++ b/x\n@@ -0,0 +1 @@\n+old\n"
+        );
+        let mut r = DiffReview::from_diff(
+            "diff --git a/y b/y\nnew file mode 100644\n--- /dev/null\n+++ b/y\n@@ -0,0 +1 @@\n+new\n",
+        );
+        assert_eq!(
+            r.revert().unwrap(),
+            "--- a/y\n+++ /dev/null\n@@ -1 +0,0 @@\n-new\n"
+        );
     }
 
     #[test]

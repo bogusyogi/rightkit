@@ -235,12 +235,6 @@ fn extract_thumbnail(
     width_max: u32,
     dest: &Path,
 ) -> Result<(), QaError> {
-    let dir = dest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    rightkit_fs::sweep_stale_temps(dir, std::time::Duration::ZERO)
-        .map_err(|e| QaError::io("sweeping thumbnail temps", e.into()))?;
     let output = rightkit_fs::AtomicWriter::create(dest, rightkit_fs::AtomicOptions::default())
         .map_err(|e| QaError::io("staging thumbnail", e.into()))?;
     let mut cmd = FfmpegCommand::new();
