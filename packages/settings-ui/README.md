@@ -318,6 +318,10 @@ Outside a provider every hook is inert: rows render, nothing is hidden, groups a
 
 `licenseSection` and `useLicenseSection` work on the `LicenseView` of `@rightkit/license` 0.3. The client's `status()` reads it, `activate(key)` and `deactivate()` resolve it, and `view.tier`, `view.features`, `view.lifecycle` and `view.message` drive the display. Expiry and grace come from `view.lifecycle`, computed natively, so there is no `graceDays` option and no local clock check. Status and lifecycle text come from the package's fixed message codes (`LICENSE_MESSAGES`, `licenseMessage`). The renderer never shows server text, and an error shows the fixed text of a `LicenseClientError` (or the generic text for any other error).
 
+## Host display rules (0.9.0)
+
+For a page that draws its own rows. `licensePlanSlot(licence, slots)` picks the plan slot from a licence read the host holds, `deviceSyncRows(input, words)` (also in `/core`) says which sync, consent and Pro-resolution rows show and what each says, and `useStoredPrefs(store)` follows a `createStoredPrefs` store.
+
 ## Known issues
 
 - Two peers have no upper bound: `@rightkit/logs` and `@rightkit/app-update` (npm audit 2026-10-08, settings-ui finding). `@rightkit/license` is bounded to `<0.4`.

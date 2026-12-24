@@ -557,6 +557,14 @@ function LicenseLoaded({ client, o }: { client: LicenseClientLike; o: LicenseOpt
   );
 }
 
+/**
+ * The plan slot for a licence read the host holds itself (`planSlot` or `plan`): `checking` until the first read
+ * settles, then `upgrade` without Pro and nothing with it.
+ */
+export function licensePlanSlot<T>(licence: { loaded: boolean; pro: boolean }, slots: { checking: T; upgrade: T }): T | undefined {
+  return !licence.loaded ? slots.checking : licence.pro ? undefined : slots.upgrade;
+}
+
 export function licenseSection(options: LicenseOptions): SettingsSection {
   const L = options.labels ?? {};
   return {
