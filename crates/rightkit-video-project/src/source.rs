@@ -276,6 +276,21 @@ pub fn add_source_progress(
     })
 }
 
+/// Refuses a project-relative path that is not inside `media/`.
+pub(crate) fn require_media_rel(rel: &str) -> Result<(), ProjectError> {
+    let safe = rel.starts_with(&format!("{MEDIA_DIR}/"))
+        && !rel.contains("..")
+        && !rel.contains('\\')
+        && !rel.contains("//");
+    if safe {
+        Ok(())
+    } else {
+        Err(ProjectError::BadInput(format!(
+            "in-place source {rel:?} must be a path under {MEDIA_DIR}/"
+        )))
+    }
+}
+
 /// Registers a file that already lives inside the project (for example a GenRight
 /// import under `media/`) without copying it again. `rel` is project-relative with
 /// forward slashes and must stay inside `media/`; the file's BLAKE3 must equal
@@ -286,15 +301,7 @@ pub fn register_in_place(
     rel: &str,
     expected_blake3: Option<&str>,
 ) -> Result<SourceReport, ProjectError> {
-    let safe = rel.starts_with(&format!("{MEDIA_DIR}/"))
-        && !rel.contains("..")
-        && !rel.contains('\\')
-        && !rel.contains("//");
-    if !safe {
-        return Err(ProjectError::BadInput(format!(
-            "in-place source {rel:?} must be a path under {MEDIA_DIR}/"
-        )));
-    }
+    require_media_rel(rel)?;
     let file = project.dir.join(rel);
     if !file.is_file() {
         return Err(ProjectError::SourceNotFound(file.display().to_string()));

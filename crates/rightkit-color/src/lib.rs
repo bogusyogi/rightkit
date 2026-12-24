@@ -14,6 +14,7 @@
 //! - [`shot_match`]: match clip B to reference clip A (per-channel mean/std).
 //! - [`grade`]: the user grade (curves, lift/gamma/gain wheels, HSL secondaries, saturation).
 //! - [`plan`]: [`ColorPlan`], fragment assembly, presets and output-tag verification.
+//! - [`scopes`]: waveform, vectorscope and `signalstats` of one frame.
 
 pub mod apple_log;
 pub mod correct;
@@ -21,6 +22,7 @@ pub mod cube;
 pub mod grade;
 pub mod plan;
 pub mod sample;
+pub mod scopes;
 pub mod sdr;
 pub mod shot_match;
 pub mod space;
@@ -32,7 +34,9 @@ pub use plan::{
     build_fragment, build_master_stage, preset, presets, verify_output_tags, BuildEnv,
     ColorFragment, ColorPlan, FilterCapabilities, LutRef, MasterStage, Preset, EXPECTED_SDR_TAGS,
 };
+pub use plan::{filter_files, merge_encoder_args};
 pub use sample::{sample_stats, ChannelStats, ClipSpan, FrameStats, SampleSpec};
+pub use scopes::{render_scopes, ScopeRequest, ScopeStats};
 pub use sdr::{SdrConversion, Tonemap};
 pub use shot_match::{match_clip_to_reference, ShotMatch, ShotMatchLimits};
 pub use space::{detect_color_space, probe_color_tags, ColorSpaceKind, SourceColorTags};

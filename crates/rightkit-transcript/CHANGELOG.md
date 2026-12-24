@@ -6,6 +6,7 @@ version is `0.x`, a minor bump may carry breaking changes.
 ## 0.4.3 (unpublished)
 
 - Added `seconds::check_seconds_timing` (re-exported at the crate root): the float-seconds word check for engines whose words may overlap. Starts must be non-decreasing, each word needs a start, an end and text, and nothing ends past the duration (plus 1 microsecond). The millisecond `Transcript::validate` contract is unchanged. Moved from PostRight's creator acquisition import (`acquisition.rs` transcript timing) with the same rule and the same reason text.
+- Additive: module `finalize` (`finalize_words`): a recogniser's word timings as contract words, with inferred ends refined by voice activity, moved from CutRight's speech crate. Not compiled.
 
 ## 0.4.2 (unpublished)
 

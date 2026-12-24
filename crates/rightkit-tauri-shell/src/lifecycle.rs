@@ -605,6 +605,18 @@ pub(crate) fn route_second_instance<A>(
     }
 }
 
+/// The argument of the second launch an installer makes to have the running instance save first
+/// ([`crate::ShellBuilder::prepare_setup_on_second_instance`]).
+pub const PREPARE_SETUP_ARG: &str = "--prepare-setup";
+/// Sent to the page for that launch.
+pub const EVENT_PREPARE_SETUP: &str = "prepare-setup";
+
+/// True when a second launch's `argv` carries [`PREPARE_SETUP_ARG`] exactly; `argv[0]` is the
+/// executable and is not looked at.
+pub fn wants_prepare_setup(argv: &[String]) -> bool {
+    argv.iter().skip(1).any(|arg| arg == PREPARE_SETUP_ARG)
+}
+
 /// A host's say over whether a second launch reveals the main window: (app, argv, cwd) -> reveal.
 pub(crate) type RevealDecider<A> =
     std::sync::Arc<dyn Fn(&A, &[String], &str) -> bool + Send + Sync>;
@@ -1008,6 +1020,20 @@ mod tests {
     use std::sync::Arc;
 
     type Calls = Arc<Mutex<Vec<(Vec<String>, String)>>>;
+
+    #[test]
+    fn only_the_exact_argument_after_the_executable_asks_for_setup() {
+        let argv = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert!(wants_prepare_setup(&argv(&["app", "--prepare-setup"])));
+        assert!(wants_prepare_setup(&argv(&[
+            "app",
+            "file.txt",
+            "--prepare-setup"
+        ])));
+        assert!(!wants_prepare_setup(&argv(&["--prepare-setup"])));
+        assert!(!wants_prepare_setup(&argv(&["app", "--prepare-setup=1"])));
+        assert!(!wants_prepare_setup(&argv(&["app"])));
+    }
 
     #[test]
     fn a_launch_during_setup_waits_and_later_ones_pass_through() {

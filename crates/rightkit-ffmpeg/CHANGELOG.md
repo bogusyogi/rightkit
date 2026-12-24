@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.6
+- Additive: module `mono16k` (`decode_16k_mono`, `mono16k_duration_ms`, `Mono16kError`): the first audio stream as 16 kHz mono `f32`, moved from CutRight's speech crate. `rightkit-autoedit` uses it. Not compiled.
 
 - Test: `tests/build_qualification_e2e.rs` qualifies a build named by `RIGHTKIT_QUALIFY_FFMPEG`/`_FFPROBE`/`_FONT` (drawtext, xfade, H.264, AAC, loudnorm, timeline filters, HDR to SDR, seek exactness); moved from CutRight. On Windows the NVENC step now runs only when the build lists `h264_nvenc`; the approved build has none, so requiring it could never pass. Not compiled.
 - **Security:** `media_fetch` let yt-dlp read `yt-dlp.conf` from the workspace, so a cloned repository could add options such as `--exec`. yt-dlp now starts with `--ignore-config`. Not compiled.

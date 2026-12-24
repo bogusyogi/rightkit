@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.13 (unpublished)
+
+- `createUpdateFlow().createUpdatesAdapter()` also answers `manualDownload` (`pending`, `open`), so a settings section can offer the staged installer. Additive.
+
 ## 0.4.12 (unpublished)
 - `updateStatusText` takes optional labels `patchBlocked`, `staged`, `idle` and `errorFallback`, so a host can word an ineligible patch, a staged update, the idle state and an empty error in its own words. Unset, each answers as before. Additive. Written, not compiled.
 

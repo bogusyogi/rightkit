@@ -327,6 +327,20 @@ impl<R: Runner> GenerationClient<R> {
         ))
     }
 
+    /// The catalog of a usable engine: its structured duration fields when it advertises
+    /// `models.durations`, else what its labels state.
+    pub fn catalog(&self) -> Result<crate::models::ModelCatalog> {
+        let structured = self
+            .check_capabilities()?
+            .capability("models.durations")
+            .is_some_and(|v| v >= 1);
+        if structured {
+            self.models_structured()
+        } else {
+            self.models()
+        }
+    }
+
     /// `generate <kind>` with a caller request id (the engine maps one request
     /// id to exactly one job).
     pub fn generate(&self, spec: &GenerateSpec, request_id: &str) -> Result<GenerateReply> {

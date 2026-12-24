@@ -1,59 +1,23 @@
 //! ONNX Runtime for reframe, on RightKit's shared runtime (`rightkit-onnx`).
 //!
 //! RightKit owns dylib resolution (absolute paths only, the Windows `System32`
-//! copy rejected — it hangs at session init), environment setup and
-//! execution-provider sessions with an explicit CPU fallback. CutRight keeps
-//! only its product inputs: the `RIGHTKIT_ORT_DYLIB` / `RIGHTKIT_REFRAME_EP`
-//! overrides and where its bundles and dev builds keep the library.
+//! copy rejected — it hangs at session init), the app's own bundled runtime
+//! ([`rightkit_onnx::bind_app_runtime`]), environment setup and execution-provider
+//! sessions with an explicit CPU fallback. Reframe keeps the
+//! `RIGHTKIT_ORT_DYLIB` / `RIGHTKIT_REFRAME_EP` overrides.
 
 use crate::error::{ReframeError, Result};
 use rightkit_onnx::ort::session::Session;
-use rightkit_onnx::{
-    installed_runtime_candidate, runtime_filename, CandidateSource, RuntimeCandidate,
-    SessionOptions,
-};
+use rightkit_onnx::SessionOptions;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 pub const DYLIB_ENV: &str = "RIGHTKIT_ORT_DYLIB";
 
-/// Where the runtime library is looked for, in priority order: the app's own bundle
-/// (`Resources/runtime`, beside the exe). Every app ships its own copy; loading another app's
-/// bundle is a bug.
-pub fn dylib_candidates() -> Vec<RuntimeCandidate> {
-    let name = runtime_filename();
-    let mut out: Vec<RuntimeCandidate> = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        out.extend(installed_runtime_candidate(&exe, "runtime"));
-        if let Some(dir) = exe.parent() {
-            for p in [
-                dir.join(name),
-                dir.join("runtime").join(name),
-                dir.join("resources").join("runtime").join(name),
-            ] {
-                out.push(RuntimeCandidate::new(p, CandidateSource::Bundled));
-            }
-        }
-    }
-    out.retain(|c| c.path.is_absolute());
-    out
-}
-
-static CONFIGURED: Mutex<Option<PathBuf>> = Mutex::new(None);
-
 /// Resolve and configure the library once per process.
 pub fn configure() -> Result<PathBuf> {
-    let mut guard = CONFIGURED.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(p) = guard.as_ref() {
-        return Ok(p.clone());
-    }
-    let candidates = dylib_candidates();
-    let selection = rightkit_onnx::configure_runtime_verified(candidates)
-        .map_err(|e| ReframeError::Ort(format!("{e}; set {DYLIB_ENV} to an absolute path")))?;
-    rightkit_onnx::init_environment(&selection, &Default::default()).map_err(ReframeError::Ort)?;
-    *guard = Some(selection.path.clone());
-    Ok(selection.path)
+    rightkit_onnx::bind_app_runtime()
+        .map_err(|e| ReframeError::Ort(format!("{e}; set {DYLIB_ENV} to an absolute path")))
 }
 
 /// Execution provider actually bound to a session.

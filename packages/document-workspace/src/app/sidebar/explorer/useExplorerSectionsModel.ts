@@ -46,6 +46,18 @@ export interface ExplorerSectionsProps {
   onClearRecents: () => void;
 }
 
+/** What a Recent row shows: selected when it is the active file's one highlighted row, otherwise
+ *  marked when its file is open in a tab. */
+export function recentRowState(
+  entry: FileEntry,
+  recentActivePath: string | null,
+  openPaths: ReadonlySet<string>,
+): { selected: boolean; open: boolean } {
+  const selected = !!recentActivePath && entry.displayPath === recentActivePath;
+  const open = !selected && !!entry.displayPath && openPaths.has(entry.displayPath);
+  return { selected, open };
+}
+
 export function useExplorerSectionsModel({
   searchQuery = "",
   onSearchDir,

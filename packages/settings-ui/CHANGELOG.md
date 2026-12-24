@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.1
+
+- Fix: `licenseSection`: a first licence read that fails no longer shows "Free", the plan panel or the purchase row. The status says the licence is unknown; the key row keeps the read's error.
+- `licenseSection` `firstRead`: the body waits for the first view, shows a failed start's fixed text or the disabled-build notice, and `frame` wraps it. Moved from an app. Additive.
+- `LicenseLabels.activeDetail` receives a third argument, `pro`. Additive.
+- `ManualDownloadRow` and `UpdatesAdapter.manualDownload`: the row that offers a staged manual download. Moved from an app; needs `@rightkit/app-update` 0.4.13 for its update flow. Additive.
+- `aboutSection`, `legalSection` and `licenseSection` return `StaticSettingsSection`: `render()` takes no settings context. Additive.
+
 ## 0.9.0
 - `diagnosticsSection` takes `extra` (app rows after the body), and `apiKeys` takes `hideWhenEmpty`, which `standardSections` reads to leave the API keys section out while it has no slots. Both additive; unset, nothing changes. Written, not compiled. `licenseSection` takes `onActivated`.
 - `licensePlanSlot`, `deviceSyncRows` and `useStoredPrefs`: which plan slot a licence state shows, the display rules of the sync, consent and Pro-resolution rows, and the hook over a `createStoredPrefs` store. The host passes its words and elements. Moved from an app; additive. Written, not compiled.

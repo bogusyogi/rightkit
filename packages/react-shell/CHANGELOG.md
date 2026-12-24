@@ -3,6 +3,7 @@
 ## 0.9.5
 
 - `bootstrapWindows({ failureMessage })` (`./react`): a start that throws writes the host's words into the mount element as an alert and throws the error on. `navLabel(groups, id, fallback)`: the label of a destination, for a page title. Moved from RightPass; additive. Written, not compiled.
+- `ToastViewport`: the `renderRow` context has `act()`, which runs the toast's action once and dismisses the row, and does nothing while the row is leaving. Moved from a host app; additive. Written, not compiled.
 
 ## 0.9.4
 - Written, not compiled. `Popover` and `ContextMenu` take `isolateClicks`: clicks in the panel stop at the panel, so they do not reach the React handlers of the element that opened it. Default false; additive.

@@ -6,6 +6,7 @@
 
 ## 0.5.5
 
+- Additive, moved from hosts that transcribe whole files, not compiled: `CancelToken: From<Arc<AtomicBool>>` (the host's own cancel flag) and `batch_stall_timeout`.
 - Moved from a host, written, not compiled: `voice_card` (`Card`, `Phase`) over `SessionEventFrame`, and `card_feed` (`CardFeed`). `SessionRoute` can be serialised.
 - Additive, moved from a host: `host::{UnhostedFallback, InstalledHost, ensure_installed_host}`. Written, not compiled.
 - Additive, moved from a host, not compiled: `Dictation::system`, `Dictation::availability_of` and `VoiceEvent::is_failure`. (bogusyogi/coderight#567)

@@ -86,6 +86,41 @@ pub fn from_pdf_error(error: PdfError) -> HostError {
     HostError::new(error.code(), error.to_string())
 }
 
+/// The `claim_key` of an app built on the document workspace: the shortcuts its page handles
+/// (`useGlobalShortcuts` in `@rightkit/document-workspace`), which the PDF view must not swallow.
+/// Pass it to [`PdfHostService::create`] or [`PdfHostService::create_or_unsupported`].
+pub fn claim_document_keys(key: &HostKey) -> bool {
+    let lower = key.key.to_ascii_lowercase();
+    (key.meta_key
+        && matches!(
+            lower.as_str(),
+            "n" | "o"
+                | "f"
+                | "h"
+                | "w"
+                | "p"
+                | "s"
+                | "r"
+                | "e"
+                | "0"
+                | "1"
+                | "2"
+                | "3"
+                | "4"
+                | "5"
+                | "6"
+                | "7"
+                | "8"
+                | "9"
+                | "t"
+        ))
+        || (key.ctrl_key && key.key == "Tab")
+        || (key.meta_key && matches!(key.key.as_str(), "+" | "-" | "="))
+        || (key.alt_key && lower == "z")
+        || matches!(key.key.as_str(), "F3" | "F5" | "F12" | "Escape")
+        || (key.shift_key && key.key == "/")
+}
+
 /// Which PDF file a window may open: the app's file grants.
 pub trait PdfPathAuthority: Send + Sync {
     /// Resolve the renderer-supplied `path` to the absolute path of an existing file the app granted
@@ -1090,5 +1125,60 @@ mod tests {
             )
             .build();
         assert!(all.is_err());
+    }
+}
+
+#[cfg(test)]
+mod document_key_tests {
+    use super::*;
+
+    fn key(name: &str, meta: bool, ctrl: bool, alt: bool, shift: bool) -> HostKey {
+        HostKey {
+            owner: "owner".into(),
+            key: name.into(),
+            code: String::new(),
+            meta_key: meta,
+            ctrl_key: ctrl,
+            alt_key: alt,
+            shift_key: shift,
+        }
+    }
+
+    #[test]
+    fn the_page_keeps_its_shortcuts_and_the_view_keeps_the_rest() {
+        for name in [
+            "n", "O", "f", "h", "w", "p", "s", "r", "e", "0", "9", "t", "+", "-", "=",
+        ] {
+            assert!(
+                claim_document_keys(&key(name, true, false, false, false)),
+                "{name}"
+            );
+        }
+        assert!(claim_document_keys(&key("Tab", false, true, false, false)));
+        assert!(claim_document_keys(&key("Z", false, false, true, false)));
+        assert!(claim_document_keys(&key("/", false, false, false, true)));
+        for name in ["F3", "F5", "F12", "Escape"] {
+            assert!(
+                claim_document_keys(&key(name, false, false, false, false)),
+                "{name}"
+            );
+        }
+        for name in ["a", "c", "v", "x", "q"] {
+            assert!(
+                !claim_document_keys(&key(name, true, false, false, false)),
+                "{name}"
+            );
+        }
+        assert!(!claim_document_keys(&key("f", false, true, false, false)));
+        assert!(!claim_document_keys(&key(
+            "Tab", false, false, false, false
+        )));
+        assert!(!claim_document_keys(&key(
+            "ArrowDown",
+            false,
+            false,
+            false,
+            false
+        )));
     }
 }

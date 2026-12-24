@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.3
+- Additive, from a host: `env::Env::for_app_or_exit`, the running engine's environment for an app id and data folder. Adds `rightkit-fs` (`app-dirs`). Written, not compiled.
 - Additive, written, not compiled: `gate` (`Gate`, `Gated`, `no_preview`, `unknown_method`, `known`, `Command`, `find`, `is_long`, `quick_names`), the refusals in front of a method table.
 - Additive, from a host: `host`. Written, not compiled.
 - Additive, written, not compiled: `gate` (`Gate`, `Gated`, `no_preview`, `unknown_method`, `known`, `Command`, `find`, `is_long`, `quick_names`), the refusals in front of a method table.

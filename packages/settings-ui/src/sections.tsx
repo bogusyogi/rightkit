@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Badge, Button, Input, Toggle } from "@rightkit/react-shell/react";
-import { LICENSE_MESSAGES, isLicensed, licenseMessage, type LicenseView, type Lifecycle, type MessageCode } from "@rightkit/license";
+import { LICENSE_MESSAGES, isLicensed, isPro, licenseMessage, type LicenseView, type Lifecycle, type MessageCode } from "@rightkit/license";
 import type { DiagnosticEntry, LogsClient } from "@rightkit/logs";
 import type { AutoUpdateClient, AutoUpdateStatus } from "@rightkit/app-update";
 import { errText } from "./errors.js";
-import { useDoctor, useLicenseSection, type DoctorCheck, type DoctorResult, type DoctorStatus, type LicenseClientLike } from "./hooks.js";
+import { useDoctor, useLicenseBootstrap, useLicenseSection, type DoctorCheck, type DoctorResult, type DoctorStatus, type LicenseBootstrapClient, type LicenseClientLike } from "./hooks.js";
 import { sectionIcons } from "./icons.js";
 import { ProgressBar, SettingRow, SettingsGroup, formatBytes } from "./primitives.js";
 import type { ModelEntry, ModelsBackend, SecretPresence, SecretRef, SecretsBackend, SettingBinding, SettingsContext, SettingsSection } from "./types.js";
@@ -52,6 +52,8 @@ export interface UpdatesAdapter {
   check(): Promise<AutoUpdateStatus>;
   install(): Promise<AutoUpdateStatus>;
   status?: AutoUpdateStatus | (() => AutoUpdateStatus | null | Promise<AutoUpdateStatus | null>);
+  /** An installer the user can download and install by hand, when the client has one staged. `ManualDownloadRow` offers it. */
+  manualDownload?: { pending(): boolean; open(): Promise<void> };
 }
 
 export type UpdatesClient = AutoUpdateClient | UpdatesAdapter;
@@ -237,6 +239,20 @@ export function UpdatesControls(props: UpdatesControlsProps) {
   return <OwnedUpdatesControls client={props.client} o={props} />;
 }
 
+/**
+ * Row that offers the client's staged manual download; renders nothing while none is staged. Place it in the group that
+ * draws the controller's status, so it is read again after each check and install.
+ */
+export function ManualDownloadRow({ client, label, description, action }: { client: UpdatesClient; label: string; description?: ReactNode; action: string }) {
+  const download = "manualDownload" in client ? client.manualDownload : undefined;
+  if (!download?.pending()) return null;
+  return (
+    <SettingRow label={label} description={description}>
+      <Button size="sm" variant="secondary" onClick={() => void download.open()}>{action}</Button>
+    </SettingRow>
+  );
+}
+
 function UpdatesBody({ ctx, o }: { ctx: SettingsContext; o: UpdatesOptions }) {
   const controller = useUpdates(o.client);
   const { status } = controller;
@@ -279,7 +295,13 @@ export function updatesSection(options: UpdatesOptions): SettingsSection {
   };
 }
 
+/** A section whose body reads nothing from the settings context, so a host can also draw it with `section.render()`. */
+export type StaticSettingsSection = SettingsSection & { render: () => ReactNode };
+
 /* ---- Licence -------------------------------------------------------------------------------- */
+
+/** What the first-read gate (`LicenseOptions.firstRead`) is showing. */
+export type LicenseGateState = "loading" | "failed" | "disabled" | "ready";
 
 /** Every user-visible licence string. Unset keys keep the defaults shown; the `{...}` forms are functions so the app can reword or localise. */
 export interface LicenseLabels {
@@ -306,7 +328,8 @@ export interface LicenseLabels {
   /** Status detail lines. `until` is a localised date or null. */
   freeDetail?: string;
   rejectedDetail?: string;
-  activeDetail?: (kind: string, until: string | null) => string;
+  /** `pro` is the Pro tier or above, so the wording can claim only what the plan includes. */
+  activeDetail?: (kind: string, until: string | null, pro: boolean) => string;
   expiredDetail?: (kind: string, until: string | null) => string;
   /** Deactivate row. Defaults "Deactivate this device", "Frees the seat so you can activate another device.", "Deactivate", "Confirm deactivate". */
   deactivateTitle?: string;
@@ -383,6 +406,12 @@ export interface LicenseOptions {
    * tell Pro from any other licensed plan (`pro`) and name the tier (`tier`). Not shown until the first read settles.
    */
   plan?: ReactNode | ((state: LicensePlanState) => ReactNode);
+  /**
+   * Hold the whole body back until the client has answered its first read. The client needs `status` and `onChange`
+   * (`createLicenseClient` has both). The body is empty until then. A failed start shows its fixed text, and a build with
+   * licensing switched off (`mode: "disabled"`) says so in place of the licence rows. `frame` wraps whatever is showing.
+   */
+  firstRead?: { frame?: (parts: { state: LicenseGateState; body: ReactNode }) => ReactNode };
   /** Fired after activate/deactivate so the app can refresh its licence state. */
   onChange?: (view: LicenseView | null) => void;
   /** Fired after `onChange` when the returned licence is active. */
@@ -428,7 +457,7 @@ function describeLicense(view: LicenseView | null, L: LicenseLabels): { tone: To
   }
   const attention = ATTENTION[view.lifecycle];
   if (attention) return { tone: "warn", label: L.attention ?? "Action needed", detail: message ?? licenseMessage(attention) };
-  if (isLicensed(view)) return { tone: "ok", label: kind, detail: L.activeDetail ? L.activeDetail(kind, until) : until ? `${kind} valid until ${until}.` : `${kind} licence is active.` };
+  if (isLicensed(view)) return { tone: "ok", label: kind, detail: L.activeDetail ? L.activeDetail(kind, until, isPro(view)) : until ? `${kind} valid until ${until}.` : `${kind} licence is active.` };
   return { tone: "warn", label: L.attention ?? "Action needed", detail: message ?? licenseMessage(view.unresolved ? "unresolved" : view.busy ? "busy" : "unknown") };
 }
 
@@ -481,6 +510,38 @@ function LicenseBody({ o }: { o: LicenseOptions }) {
   return <LicenseLoaded client={client} o={o} />;
 }
 
+/** The body behind `firstRead`: nothing is said about the licence before the first view is in place. */
+function GatedLicenseBody({ o }: { o: LicenseOptions }) {
+  const source = o.client;
+  const { client, view, setView, failure } = useLicenseBootstrap(
+    () => (typeof source === "function" ? source() : Promise.resolve(source)) as Promise<LicenseClientLike & LicenseBootstrapClient>,
+  );
+  const L = o.labels ?? {};
+  const row = (description: ReactNode) => (
+    <SettingsGroup title={L.sectionLabel ?? "Licence"}>
+      <SettingRow label={L.statusLabel ?? "Licence"} description={description} />
+    </SettingsGroup>
+  );
+  let state: LicenseGateState = "loading";
+  let body: ReactNode = null;
+  if (failure) {
+    state = "failed";
+    body = row(<span role="alert">{failure}</span>);
+  } else if (view?.mode === "disabled") {
+    state = "disabled";
+    body = row(licenseMessage("unconfigured"));
+  } else if (view && client) {
+    state = "ready";
+    const onChange = (next: LicenseView | null) => {
+      setView(next);
+      o.onChange?.(next);
+    };
+    body = <LicenseLoaded client={client} o={{ ...o, onChange }} />;
+  }
+  const frame = o.firstRead?.frame;
+  return <>{frame ? frame({ state, body }) : body}</>;
+}
+
 function LicenseLoaded({ client, o }: { client: LicenseClientLike; o: LicenseOptions }) {
   const L = o.labels ?? {};
   const ids = o.ids ?? {};
@@ -491,7 +552,9 @@ function LicenseLoaded({ client, o }: { client: LicenseClientLike; o: LicenseOpt
   } });
   // Until the first read settles a null view means "not read yet", never "Free".
   if (!lic.loaded) return <LicenseStatusRow o={o} text={L.loading ?? "Checking licence…"} />;
-  const info = describeLicense(lic.license, L);
+  // A read that failed leaves no view. The licence is then unknown: never "Free", no plan panel and no purchase offer.
+  const unread = !lic.license && !!client.status;
+  const info = unread ? { tone: "warn" as const, label: L.attention ?? "Action needed", detail: LICENSE_MESSAGES.unknown } : describeLicense(lic.license, L);
   const detailLines = licenseDetailLines(lic.license, L);
   const t = lic.tier;
   const active = isLicensed(lic.license);
@@ -499,7 +562,7 @@ function LicenseLoaded({ client, o }: { client: LicenseClientLike; o: LicenseOpt
   const note = lic.error;
   const busy = lic.busy;
   const planState: LicensePlanState = { view: lic.license, tier: t, pro: lic.pro, licensed: active };
-  const plan = o.plan === undefined ? o.planSlot : typeof o.plan === "function" ? o.plan(planState) : o.plan;
+  const plan = unread ? null : o.plan === undefined ? o.planSlot : typeof o.plan === "function" ? o.plan(planState) : o.plan;
   return (
     <>
       {plan}
@@ -552,7 +615,7 @@ function LicenseLoaded({ client, o }: { client: LicenseClientLike; o: LicenseOpt
             </form>
           </SettingRow>
         )}
-        {o.purchaseUrl && !active ? (
+        {o.purchaseUrl && !active && !unread ? (
           <SettingRow label={L.purchaseTitle ?? "Need a licence?"}>
             <Button size="sm" variant="ghost" onClick={() => void o.openExternal?.(o.purchaseUrl!)}>{L.purchase ?? "Get a licence"}</Button>
           </SettingRow>
@@ -570,7 +633,7 @@ export function licensePlanSlot<T>(licence: { loaded: boolean; pro: boolean }, s
   return !licence.loaded ? slots.checking : licence.pro ? undefined : slots.upgrade;
 }
 
-export function licenseSection(options: LicenseOptions): SettingsSection {
+export function licenseSection(options: LicenseOptions): StaticSettingsSection {
   const L = options.labels ?? {};
   return {
     id: "license",
@@ -583,7 +646,10 @@ export function licenseSection(options: LicenseOptions): SettingsSection {
       { id: "license.status", label: L.searchStatus ?? "Licence status", keywords: ["pro", "trial", "tier"] },
       { id: "license.activate", label: L.searchActivate ?? "Activate licence key", keywords: ["key"] },
     ],
-    render: () => (options.ids?.section ? <div id={options.ids.section}><LicenseBody o={options} /></div> : <LicenseBody o={options} />),
+    render: () => {
+      const body = options.firstRead ? <GatedLicenseBody o={options} /> : <LicenseBody o={options} />;
+      return options.ids?.section ? <div id={options.ids.section}>{body}</div> : body;
+    },
   };
 }
 
@@ -601,7 +667,7 @@ export interface LegalOptions {
   render?: (parts: { card: ReactNode; acceptedNote: string | null }) => ReactNode;
 }
 
-export function legalSection(o: LegalOptions): SettingsSection {
+export function legalSection(o: LegalOptions): StaticSettingsSection {
   const acceptedNote = o.acceptedAt ? `You accepted these on ${new Date(o.acceptedAt).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" })}${o.acceptedVersion ? ` (version ${o.acceptedVersion})` : ""}.` : null;
   return {
     id: "legal",
@@ -1300,7 +1366,7 @@ export interface AboutDefaults {
   info: string;
 }
 
-export function aboutSection(o: AboutOptions): SettingsSection {
+export function aboutSection(o: AboutOptions): StaticSettingsSection {
   const info = [`${o.appName} ${o.version}`, o.build ? `build ${o.build}` : null, o.platform ?? null].filter(Boolean).join(" · ");
   return {
     id: "about",

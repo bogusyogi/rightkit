@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/document-workspace",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "The logic of a multi-format document workspace (tabs, sidebar, document router, loaders, savers, commands, settings) and its document viewers and editors; the host brings screens, words and styles.",
   "license": "MIT OR Apache-2.0",
   "type": "module",

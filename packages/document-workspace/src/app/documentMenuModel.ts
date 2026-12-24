@@ -14,6 +14,16 @@ export interface DocumentMenuInput {
   readOnly?: boolean;
 }
 
+/** Which menu set a document shows: the Word editor's (only once its editor is mounted), none (a web
+ *  page), or the text menus. */
+export function documentMenuKind(
+  doc: LoadedDocument,
+  docxMenu: DocxMenuApi | null | undefined,
+): { kind: "docx"; api: DocxMenuApi } | { kind: "none" } | { kind: "text" } {
+  if (doc.format === "docx" && docxMenu) return { kind: "docx", api: docxMenu };
+  return doc.format === "web" ? { kind: "none" } : { kind: "text" };
+}
+
 /** Commands the in-window menus offer for this document, for the macOS menu bar. Mirrors the
  *  visibility rules of DocxMenus/TextMenus below so both platforms expose the same actions. */
 export function documentMenuCommands({
@@ -39,9 +49,10 @@ export function documentMenuCommands({
   toggleSpellcheck: () => void;
   toggleWordWrap: () => void;
 }): NativeMenuCommand[] {
-  if (doc.format === "web") return [];
-  if (doc.format === "docx" && docxMenu) {
-    const api = docxMenu;
+  const menu = documentMenuKind(doc, docxMenu);
+  if (menu.kind === "none") return [];
+  if (menu.kind === "docx") {
+    const { api } = menu;
     const commands: NativeMenuCommand[] = [{ id: "page-setup", run: () => api.pageSetup() }];
     if (readOnly) return commands;
     const fmt = (id: string, action: Parameters<DocxMenuApi["format"]>[0]) => ({
@@ -155,6 +166,16 @@ export function textMenuRules(doc: LoadedDocument, readOnly: boolean): TextMenuR
 /** Markdown and MDX keep the page/source segmented switch; other formats show none. */
 export function usesPageSourceSwitch(format: LoadedDocument["format"]): boolean {
   return format === "md" || format === "mdx";
+}
+
+/** Only Markdown can show the page and its source side by side. */
+export function hasSideBySideView(format: LoadedDocument["format"]): boolean {
+  return format === "md";
+}
+
+/** Only an HTML document has the scripts switch. */
+export function hasScriptsSwitch(format: LoadedDocument["format"]): boolean {
+  return format === "html";
 }
 
 /** Which segment of the Markdown page/source switch is pressed. */
