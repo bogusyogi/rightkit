@@ -104,6 +104,30 @@ fn a_received_clipboard_text_is_copied_and_counts_as_a_toast() {
     ));
 }
 
+fn running_with_one_other_device() -> Option<files::Fetched> {
+    fetched(&format!(
+        r#"{{"running":true,"updatedAt":{},"chat":{{"enabled":false}},
+            "devices":[{{"fingerprint":"other","alias":"Other"}}]}}"#,
+        wall_ms()
+    ))
+}
+
+#[test]
+fn a_paste_to_a_device_that_left_asks_instead_of_using_another() {
+    let mut model = Model::new(Fake::default());
+    model.apply(running_with_one_other_device());
+    model.paste(Some("gone"), Paste::Text("secret".into()));
+    assert!(matches!(model.prompt(), Some(Prompt::Choose(_))));
+}
+
+#[test]
+fn a_held_paste_keeps_the_device_that_was_named() {
+    let mut model = Model::new(Fake::default());
+    model.paste(Some("gone"), Paste::Text("secret".into()));
+    model.apply(running_with_one_other_device());
+    assert!(matches!(model.prompt(), Some(Prompt::Choose(_))));
+}
+
 #[test]
 fn only_a_single_http_token_is_a_link() {
     assert_eq!(

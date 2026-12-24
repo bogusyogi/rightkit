@@ -1359,7 +1359,10 @@ impl DaemonState {
                 None
             } else {
                 rightkit_agent_config::AgentMcpConfig::load_or_err(
-                    &rightkit_agent_config::find_agents_dir(std::path::Path::new(parent_root)),
+                    &rightkit_agent_config::find_agents_dir_granted(
+                        std::path::Path::new(parent_root),
+                        parent_config_granted,
+                    ),
                     &role,
                 )
                 .map_err(|error| {

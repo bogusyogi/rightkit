@@ -28,7 +28,7 @@ pub mod state_root;
 mod types;
 pub mod workspace_trust;
 
-pub use agent_config::{find_agents_dir, AgentMcpConfig, AgentMcpServer};
+pub use agent_config::{find_agents_dir, find_agents_dir_granted, AgentMcpConfig, AgentMcpServer};
 pub use host_start::{
     apply_host_options, ensure_budget_defaults, ensure_retired_config_keys, fail_start_up,
     host_option, remove_inherited_env, remove_inherited_provider_hooks,

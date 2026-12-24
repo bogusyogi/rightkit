@@ -252,13 +252,7 @@ fn merge_orchestration(
     for (name, ov) in overlay.agents {
         agents.insert(name, ov);
     }
-    // The overlay (env/user layer) wins for budget only when it was explicitly
-    // set to something other than the defaults; otherwise keep the base.
-    let budget = if overlay.budget == BudgetConfig::default() {
-        base.budget
-    } else {
-        overlay.budget
-    };
+    let budget = merge_budget(base.budget, overlay.budget);
     // The overlay's checks replace the base's when it declares any.
     let pre_gate_checks = if overlay.pre_gate_checks.is_empty() {
         base.pre_gate_checks
@@ -289,6 +283,72 @@ fn merge_orchestration(
             overlay.sibling_start_hold_ms,
         ),
         advisor_model: scalar(base.advisor_model, overlay.advisor_model),
+    }
+}
+
+/// Each budget key on its own: an overlay that sets one limit leaves the others as the base has them.
+fn merge_budget(base: BudgetConfig, overlay: BudgetConfig) -> BudgetConfig {
+    fn set<T: PartialEq>(base: T, overlay: T, unset: T) -> T {
+        if overlay != unset {
+            overlay
+        } else {
+            base
+        }
+    }
+    let unset = BudgetConfig::default();
+    BudgetConfig {
+        per_task_max_usd: set(
+            base.per_task_max_usd,
+            overlay.per_task_max_usd,
+            unset.per_task_max_usd,
+        ),
+        per_goal_max_usd: set(
+            base.per_goal_max_usd,
+            overlay.per_goal_max_usd,
+            unset.per_goal_max_usd,
+        ),
+        per_session_max_usd: set(
+            base.per_session_max_usd,
+            overlay.per_session_max_usd,
+            unset.per_session_max_usd,
+        ),
+        per_agent_call_max_usd: set(
+            base.per_agent_call_max_usd,
+            overlay.per_agent_call_max_usd,
+            unset.per_agent_call_max_usd,
+        ),
+        global_monthly_max_usd: set(
+            base.global_monthly_max_usd,
+            overlay.global_monthly_max_usd,
+            unset.global_monthly_max_usd,
+        ),
+        warning_at: set(base.warning_at, overlay.warning_at, unset.warning_at),
+        max_jury_calls_per_run: set(
+            base.max_jury_calls_per_run,
+            overlay.max_jury_calls_per_run,
+            unset.max_jury_calls_per_run,
+        ),
+        max_escalation_depth: set(
+            base.max_escalation_depth,
+            overlay.max_escalation_depth,
+            unset.max_escalation_depth,
+        ),
+        max_retries_per_role: set(
+            base.max_retries_per_role,
+            overlay.max_retries_per_role,
+            unset.max_retries_per_role,
+        ),
+        max_wall_clock_minutes: set(
+            base.max_wall_clock_minutes,
+            overlay.max_wall_clock_minutes,
+            unset.max_wall_clock_minutes,
+        ),
+        max_iterations: set(
+            base.max_iterations,
+            overlay.max_iterations,
+            unset.max_iterations,
+        ),
+        max_workers: set(base.max_workers, overlay.max_workers, unset.max_workers),
     }
 }
 

@@ -2,6 +2,7 @@
 
 ## 0.2.0
 
+- Fixed, not compiled: the daily analyzer reported ordinary tool errors as "User frustration detected". It now reads only what the person said while steering. (audit mailright-017-5)
 - Breaking: removed the unused `deployer` module (`DeploymentSink`, `ProposalDeployer`, `RecordingSink`) (bogusyogi/rightkit#2006).
 - Requires `rightkit-agent-engine-storage` 0.4.0.
 

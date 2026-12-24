@@ -940,6 +940,17 @@ pub fn model_catalog(hardware: HardwareReport) -> LocalModelCatalog {
         .filter_map(|gpu| gpu.memory_mb)
         .max();
 
+    // An Apple GPU reports no VRAM of its own: it shares memory, about two thirds of it usable.
+    let fit_vram_mb = detected_vram_mb.or_else(|| {
+        let apple = hardware
+            .gpu_devices
+            .iter()
+            .any(|gpu| gpu.vendor.as_deref() == Some("Apple"));
+        hardware
+            .total_memory_mb
+            .filter(|_| apple)
+            .map(|mb| mb * 2 / 3)
+    });
     let recommendations = candidates
         .into_iter()
         .map(
@@ -956,7 +967,7 @@ pub fn model_catalog(hardware: HardwareReport) -> LocalModelCatalog {
             )| {
                 let (fit, fit_reason, fit_confidence) = fit_for_resources(
                     hardware.total_memory_mb,
-                    detected_vram_mb,
+                    fit_vram_mb,
                     min_memory_mb,
                     recommended_memory_mb,
                     min_vram_mb,
@@ -1165,3 +1176,28 @@ impl std::fmt::Display for ResidentError {
 }
 
 impl std::error::Error for ResidentError {}
+
+#[cfg(test)]
+mod apple_fit_tests {
+    use super::*;
+
+    #[test]
+    fn an_apple_gpu_without_vram_of_its_own_still_gets_a_verdict() {
+        let catalog = model_catalog(HardwareReport {
+            cpu_threads: 10,
+            total_memory_mb: Some(65_536),
+            gpu_devices: vec![LocalGpuInfo {
+                name: "Apple M3 Max".into(),
+                vendor: Some("Apple".into()),
+                memory_mb: None,
+                source: "system_profiler SPDisplaysDataType".into(),
+            }],
+            gpu_notes: Vec::new(),
+            runtimes: Vec::new(),
+        });
+        assert!(catalog
+            .recommendations
+            .iter()
+            .all(|model| model.fit != FitVerdict::Unknown));
+    }
+}

@@ -642,6 +642,9 @@ fn advisory_refusal(
 /// allowance? (Advisory.)
 pub fn check(db: &Db, est: f64) -> GenResult<()> {
     let est_micro = micros_up(est)?;
+    if est_micro == 0 {
+        return Ok(());
+    }
     let day = today();
     let h = db.spend().clone();
     let refusal = db
@@ -900,7 +903,9 @@ fn attempt_row_in(
          FROM media_gen_spend_attempts WHERE job_id=?1 AND attempt=?2",
         params![job_id, attempt],
         |r| {
-            let rids: Vec<String> = (4usize..9).filter_map(|i| r.get::<_, Option<String>>(i).transpose()).collect::<Result<_, _>>()?;
+            let mut rids: Vec<String> = (4usize..9).filter_map(|i| r.get::<_, Option<String>>(i).transpose()).collect::<Result<_, _>>()?;
+            // A free attempt holds nothing.
+            rids.retain(|rid| !rid.is_empty());
             Ok(AttemptRow { day: r.get(0)?, est_micro: r.get(1)?, state: r.get(2)?, actual_micro: r.get(3)?, rids })
         },
     )
@@ -936,6 +941,15 @@ pub(crate) fn reserve_attempt_on(l: &Ledger, conn: &Connection, a: &Attempt) -> 
                 ),
             )))
         };
+    }
+    // A free attempt spends nothing, so no limit can refuse it. Its row is kept, with no holds.
+    if est == 0 {
+        conn.execute(
+            "INSERT INTO media_gen_spend_attempts(job_id, attempt, day, est_micro, state, daily_rid, monthly_rid, at)
+             VALUES (?1,?2,?3,0,'open','','',?4)",
+            params![a.job_id, a.attempt, a.day, now()],
+        )?;
+        return Ok(());
     }
     let lim = limits_in(conn, &a.day, true)?;
     let scope = scope_key();
@@ -1309,6 +1323,18 @@ pub fn open_attempts(db: &Db, job_id: &str) -> GenResult<Vec<i64>> {
             .query_map([job_id], |r| r.get::<_, i64>(0))?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(attempts)
+    })
+    .map_err(je)
+}
+
+/// Cancelled jobs that still have an open reservation.
+pub fn cancelled_with_open_attempts(db: &Db) -> GenResult<Vec<String>> {
+    db.read(|c| {
+        let mut st = c.prepare("SELECT DISTINCT a.job_id FROM media_gen_spend_attempts a JOIN jobs j ON j.job_id=a.job_id WHERE a.state='open' AND j.status='cancelled'")?;
+        let ids = st
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
     })
     .map_err(je)
 }
@@ -2474,6 +2500,24 @@ mod tests {
                 .unwrap_err()
                 .code,
             "invalid_input"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn free_work_runs_with_the_cap_below_what_is_already_spent() {
+        let (mut db, dir) = db();
+        set_caps(&db, Some(2.0), None).unwrap();
+        reserve(&mut db, "paid", 1, 1.0).unwrap();
+        reconcile(&mut db, "paid", 1, 1.0).unwrap();
+        set_caps(&db, Some(0.5), None).unwrap();
+        check(&db, 0.0).unwrap();
+        reserve(&mut db, "free", 1, 0.0).unwrap();
+        reconcile(&mut db, "free", 1, 0.0).unwrap();
+        assert_eq!(attempt_row(&db, "free", 1).unwrap(), Some((0.0, Some(0.0))));
+        assert_eq!(
+            reserve(&mut db, "more", 1, 0.01).unwrap_err().code,
+            "spend_cap"
         );
         let _ = std::fs::remove_dir_all(dir);
     }

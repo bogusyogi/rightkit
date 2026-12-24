@@ -2,6 +2,7 @@
 
 ## 0.2.3
 
+- Fixed: Page setup reads and changes the section the cursor is in. With the cursor in an earlier section it showed and changed the last one. (audit mailright-013-4)
 - Fixed: Print and Save as PDF no longer load anything from the network that a Word file names.
 - Ships its own host-toolbar editor adapter, so an app needs no patch and no bundler alias for `@eigenpal/docx-editor-react`.
 - Fixed: undo and redo act only in the document that has the focus, one edit at a time and in order, also for headers, footers, page setup and notes. Before, undo in one document could take back work in another.

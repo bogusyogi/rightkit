@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8
+
+- Fixed, not compiled: on Apple Silicon every catalog model that passed the memory check read "Unknown", as the GPU reports no VRAM. The fit now takes two thirds of unified memory; `detected_vram_mb` is unchanged. (audit mailright-017-4)
+
 ## 0.1.7
 
 - Additive (Prana LMD-1, `docs/SERVICE-HOSTING.md` rows H-1 and H-2, bogusyogi/pulse#835). `RESIDENT_HOST_RANK` (0: every host registers the intelligence resident at one rank, so none takes over; withdraws the OD1 host rank). `ResidentHostStatus` (`host`, `persistent`), with the same host values as every shared resident's status. `ResidentError` (`busy`, `deadline_exceeded`, `unavailable`): RK-D1's error set without `host_handoff`. RK-D22 and RK-D1's common request fields: `DecisionRequest.budget` (`RequestBudget`: `caller`, `work_class`, `priority`, `deadline_ms`, `cost_ceiling`, `domain`; serde default), `WorkClass` (reflex, tactical, strategic, maintenance; default tactical), `CostCeiling` (`max_compute_ms`, `max_cloud_cents`). **A struct literal of `DecisionRequest` needs `budget`** (none exists in RightKit or Pulse). No existing item changed; no backend.
