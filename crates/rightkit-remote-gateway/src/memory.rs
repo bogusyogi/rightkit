@@ -535,3 +535,14 @@ pub fn search_call(settings: &Settings, call: &Call, args: &Value) -> Result<Val
         }
     }
 }
+
+#[cfg(test)]
+mod area_tests {
+    use super::*;
+
+    #[test]
+    fn a_specialist_that_may_not_run_has_no_areas_to_read() {
+        let refused = runnable_profile_areas("../other").unwrap_err();
+        assert_eq!(refused.code, "unknown_specialist");
+    }
+}
