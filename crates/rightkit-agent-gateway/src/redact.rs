@@ -21,6 +21,10 @@
 //!   `access_key` followed by `=` (or `:` for the first three words), up to a space, quote,
 //!   comma, semicolon or `&`.
 //!
+//! A sign-in code in a mail is a secret too, but a number alone does not show it:
+//! [`sign_in_codes`] names the codes of one mail and [`mask_values`] masks them in each part of it.
+//! [`SecretScan`] tells whether a long text holds a secret without keeping the text.
+//!
 //! The leak check ([`find_secret`], [`text_has_secret`], [`assert_clean`]) is the other half:
 //! it masks nothing, it reports a string in a response or an audit row that looks like a token
 //! (OAuth access and refresh tokens, `Bearer `, client secrets) or equals a secret the caller
@@ -116,6 +120,11 @@ pub fn secrets(bytes: &[u8]) -> Vec<Range<usize>> {
                 .map(|secret| at[secret.start]..at[secret.end - 1] + 1),
         );
     }
+    apart(found)
+}
+
+/// In order, with those that overlap joined.
+fn apart(mut found: Vec<Range<usize>>) -> Vec<Range<usize>> {
     found.sort_by_key(|secret| secret.start);
     let mut apart: Vec<Range<usize>> = Vec::with_capacity(found.len());
     for secret in found {
@@ -389,6 +398,167 @@ fn value_len(rest: &[u8]) -> usize {
             )
         })
         .count()
+}
+
+/// Looks for a secret in a text that comes in pieces, such as a large file that is being read.
+#[derive(Default)]
+pub struct SecretScan {
+    kept: Vec<u8>,
+    /// Secrets that end before this place in `kept` were looked for already.
+    seen: usize,
+    found: bool,
+}
+
+impl SecretScan {
+    pub fn push(&mut self, bytes: &[u8]) {
+        if self.found {
+            return;
+        }
+        self.kept.extend_from_slice(bytes);
+        if self.kept.len() < 8 * CONTEXT {
+            return;
+        }
+        // The last `CONTEXT` bytes may hold the start of a secret whose rest is still to come.
+        let sure = self.kept.len() - CONTEXT;
+        self.look(sure);
+        self.kept.drain(..sure - CONTEXT);
+        self.seen = CONTEXT;
+    }
+
+    /// The text has ended.
+    pub fn finish(&mut self) {
+        self.look(self.kept.len());
+    }
+
+    /// Whether a secret was found.
+    pub fn found(&self) -> bool {
+        self.found
+    }
+
+    fn look(&mut self, sure: usize) {
+        self.found |= secrets(&self.kept)
+            .iter()
+            .any(|secret| secret.end > self.seen && secret.start < sure);
+    }
+}
+
+/// Words that show a mail is about signing in, in lower case.
+const SIGN_IN: [&str; 17] = [
+    "verif",
+    "sign in",
+    "sign-in",
+    "signin",
+    "signing in",
+    "log in",
+    "log-in",
+    "login",
+    "logging in",
+    "one-time",
+    "one time",
+    "authenticat",
+    "2fa",
+    "two-factor",
+    "two-step",
+    "security code",
+    "confirm",
+];
+/// Words that name such a code; the last three show the sign-in by themselves.
+const CODE: [&str; 7] = [
+    "code",
+    "codes",
+    "pin",
+    "c\u{f3}digo",
+    "otp",
+    "passcode",
+    "verification number",
+];
+/// How far a code stands from the word that names it, in bytes.
+const CODE_AFTER: usize = 160;
+const CODE_BEFORE: usize = 80;
+
+/// The sign-in codes of one mail: numbers of 4 to 8 digits (also in two halves), and short runs of
+/// capitals and digits, near a word such as "code" in a text about signing in. Give it the whole
+/// mail, subject and body: one names what the other shows. A net for the common forms, like
+/// [`redact`].
+pub fn sign_in_codes(text: &str) -> Vec<String> {
+    let lower = text.to_ascii_lowercase();
+    let named: Vec<Range<usize>> = CODE
+        .iter()
+        .flat_map(|word| lower.match_indices(word))
+        .map(|(at, word)| at..at + word.len())
+        .filter(|at| stands_alone(lower.as_bytes(), at))
+        .collect();
+    let about = SIGN_IN.iter().any(|word| lower.contains(word))
+        || named
+            .iter()
+            .any(|at| CODE[4..].contains(&&lower[at.clone()]));
+    if !about {
+        return Vec::new();
+    }
+    let bytes = text.as_bytes();
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let run = bytes[at..].iter().take_while(|b| is_alnum(**b)).count();
+        if run > 0 {
+            runs.push(at..at + run);
+        }
+        at += run.max(1);
+    }
+    let mut codes = Vec::new();
+    for (index, run) in runs.iter().enumerate() {
+        let near = named.iter().any(|word| {
+            (word.end <= run.start && run.start - word.end <= CODE_AFTER)
+                || (run.end <= word.start && word.start - run.end <= CODE_BEFORE)
+        });
+        if !near {
+            continue;
+        }
+        let digits = |run: &Range<usize>| bytes[run.clone()].iter().all(u8::is_ascii_digit);
+        let halves = runs.get(index + 1).filter(|next| {
+            next.start == run.end + 1
+                && matches!(bytes[run.end], b' ' | b'-')
+                && run.len() == next.len()
+                && matches!(run.len(), 3 | 4)
+                && digits(run)
+                && digits(next)
+        });
+        if let Some(next) = halves {
+            codes.push(text[run.start..next.end].to_string());
+            codes.push(format!("{}{}", &text[run.clone()], &text[next.clone()]));
+        }
+        let mixed = (5..=10).contains(&run.len())
+            && bytes[run.clone()].iter().any(u8::is_ascii_digit)
+            && bytes[run.clone()].iter().any(u8::is_ascii_uppercase)
+            && !bytes[run.clone()].iter().any(u8::is_ascii_lowercase);
+        if mixed || ((4..=8).contains(&run.len()) && digits(run)) {
+            codes.push(text[run.clone()].to_string());
+        }
+    }
+    codes.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    codes.dedup();
+    codes
+}
+
+/// No letter or digit touches `at`.
+fn stands_alone(bytes: &[u8], at: &Range<usize>) -> bool {
+    let word = |b: Option<&u8>| b.is_some_and(|b| is_alnum(*b));
+    !word(bytes[..at.start].last()) && !word(bytes.get(at.end))
+}
+
+/// [`redact`], and each of `values` masked where it stands alone.
+pub fn mask_values(text: &str, values: &[String]) -> (String, usize) {
+    let bytes = text.as_bytes();
+    let mut found = secrets(bytes);
+    for value in values.iter().filter(|value| !value.is_empty()) {
+        found.extend(
+            text.match_indices(value.as_str())
+                .map(|(at, _)| at..at + value.len())
+                .filter(|at| stands_alone(bytes, at)),
+        );
+    }
+    let (clean, count) = mask(bytes, &apart(found), 0..bytes.len());
+    (into_text(clean), count)
 }
 
 /// Markers the leak check treats as a token or secret in a response or audit row.

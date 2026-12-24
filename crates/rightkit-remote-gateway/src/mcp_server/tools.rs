@@ -55,7 +55,8 @@ pub static TABLE: [Spec; 31] = [
             this computer: whether it is a file or a folder, its size and its modification time. \
             On a text file, `tail` (1 to 1000) also returns its last lines (looking back through \
             at most 256 KiB, passed through the secret redactor; `moreBefore` says there is \
-            more above) and `sha256` true returns its SHA-256 (files up to 1 GiB). Without \
+            more above) and `sha256` true returns its SHA-256 (files up to 1 GiB; a file with \
+            what looks like a secret in it gets `sha256Withheld` instead). Without \
             those it never returns contents. A path outside the approved folders, or in a \
             credential folder, is refused (outside_roots, no_roots, sensitive_path, not_found); \
             files that usually hold secrets get no tail or hash (sensitive_path). Read-only.",

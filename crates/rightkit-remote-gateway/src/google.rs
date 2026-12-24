@@ -12,11 +12,13 @@
 //!   as `{"untrusted":true,"source":"email"|"calendar","text":"...","truncated":false}`, the shape
 //!   of `rightkit-agent-gateway`'s `content::wrap`. Ids, labels, times and counts are plain. No
 //!   HTML body, link or attachment content is returned.
+//! * **No secret.** That text passes [`redact`], and in a mail a sign-in code counts as a secret:
+//!   the answer says how many were masked (`redactions`). A caller that needs one asks the owner.
 //! * **No token.** Nothing here sees one: the client reads, refreshes and saves it inside the
 //!   sealed store ([`Home::client`]), and a failure is a fixed code and text ([`Failure`]).
 
 use super::settings::Settings;
-use super::{Call, Origin, Refusal, Requester, Result, app_name};
+use super::{Call, Origin, Refusal, Requester, Result, app_name, redact};
 use rightkit_google_apis::calendar::{self, PageCap};
 use rightkit_google_apis::gmail::{self, FetchedMessage, FullSyncApi};
 use rightkit_google_apis::google::{Google, GoogleError};
@@ -58,20 +60,34 @@ fn refuse(failure: Failure) -> Refusal {
 // ---- outside text -------------------------------------------------------------------------
 
 /// A shared allowance of characters for one response; each field of outside text is cleaned,
-/// capped by its own limit and by what is left, and wrapped.
+/// masked, capped by its own limit and by what is left, and wrapped.
 struct Untrusted {
     remaining: usize,
+    /// The sign-in codes of the mail that is being answered.
+    codes: Vec<String>,
+    redactions: usize,
 }
 
 impl Untrusted {
     fn new() -> Untrusted {
         Untrusted {
             remaining: RESPONSE_CHARS,
+            codes: Vec::new(),
+            redactions: 0,
         }
     }
 
+    /// From here on the fields are those of `mail`.
+    fn begin_mail(&mut self, mail: &FetchedMessage) {
+        let body = mail.body_plain.as_deref().unwrap_or_default();
+        let whole = clean(&[&mail.from_name, &mail.subject, &mail.snippet, body].join("\n"));
+        self.codes = redact::sign_in_codes(&whole);
+    }
+
     fn take(&mut self, source: &str, text: &str, cap: usize) -> Value {
-        let cleaned: String = text.chars().filter(|c| keep(*c)).collect();
+        // Masked before it is cut: a cut key is no longer known as one.
+        let (cleaned, masked) = redact::mask_values(&clean(text), &self.codes);
+        self.redactions += masked;
         let allowed = cap.min(self.remaining);
         let (kept, cut) = match cleaned.char_indices().nth(allowed) {
             Some((at, _)) => (cleaned[..at].to_string(), true),
@@ -80,6 +96,10 @@ impl Untrusted {
         self.remaining -= kept.chars().count();
         json!({"untrusted": true, "source": source, "text": kept, "truncated": cut})
     }
+}
+
+fn clean(text: &str) -> String {
+    text.chars().filter(|c| keep(*c)).collect()
 }
 
 /// Text a model reads: line breaks and tabs stay; other control characters, the search-highlight
@@ -238,6 +258,7 @@ async fn list_mail(
                     "deletedIds": delta.deleted.iter().take(IDS_SHOWN).collect::<Vec<_>>(),
                     "deletedCount": delta.deleted.len(),
                     "failedFetches": delta.failed,
+                    "redactions": words.redactions,
                 }));
             }
             reason = Some("too_many_changes");
@@ -270,10 +291,12 @@ async fn list_mail(
         "advanced": true,
         "messages": messages,
         "skippedFetches": skipped,
+        "redactions": words.redactions,
     }))
 }
 
 fn message_summary(m: &FetchedMessage, words: &mut Untrusted) -> Value {
+    words.begin_mail(m);
     let from = if m.from_name.is_empty() {
         m.from_addr.clone()
     } else {
@@ -335,6 +358,7 @@ pub fn mail_read(home: &Home, args: &Value) -> Result<Value> {
         .collect();
     out["attachments"] = json!(attachments);
     out["attachmentCount"] = json!(message.attachments.len());
+    out["redactions"] = json!(words.redactions);
     Ok(out)
 }
 
@@ -370,7 +394,11 @@ fn calendars(home: &Home) -> Result<Value> {
             })
         })
         .collect();
-    Ok(json!({"calendars": items, "truncated": paged.truncated}))
+    Ok(json!({
+        "calendars": items,
+        "truncated": paged.truncated,
+        "redactions": words.redactions,
+    }))
 }
 
 /// An RFC 3339 argument as Unix seconds.
@@ -452,5 +480,6 @@ fn events(home: &Home, args: &Value) -> Result<Value> {
         "timeMax": time_max,
         "events": items,
         "truncated": paged.truncated,
+        "redactions": words.redactions,
     }))
 }
