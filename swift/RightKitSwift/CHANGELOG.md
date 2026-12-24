@@ -1,5 +1,16 @@
 # RightKitSwift changelog
 
+## Unreleased
+
+- Deprecated, not compiled: `FileViewerDocument.saved(etag:)` and the `FileViewerEvent.written` case marked text typed during a save as saved, so closing lost it. Use `saved(etag:content:)` and `writtenContent(sent:_:)`, which pass the text that was sent. Not compiled.
+- Data loss fixed, not compiled: text typed while a file save ran was marked saved, so closing the editor dropped it without asking. A new `FileViewerDocument.saved(etag:content:)` keeps the text that was written as the saved text, and `FileViewerEvent.writtenContent(sent:_:)` carries it from the write back to the document; the flow records the revision with the sent text. Hosts that still call `saved(etag:)` keep the old behaviour until they pass the written text.
+- Fixed, not compiled: `SourceLines.offset(ofLine:in:)` returns a UTF-16 offset, the unit a text view jumps by, so a line after an emoji lands on its own line instead of a few characters early.
+- Fixed, not compiled: a GitHub repository whose name contains `.git` (such as `ann.github.io`) was opened as `annhub.io`. Only a `.git` suffix is removed now. Not compiled.
+- Fixed, not compiled: GitHub pull request reads could show the cached open state after a merge or comment. They now skip the local cache. Not compiled.
+- Fixed, not compiled: the Files app offered Delete, Rename and Move for workspace files, which the extension does not implement. Those three are no longer offered. Not compiled.
+- Fixed, not compiled: an emptied file reopened with its older saved text, and the next save reported a conflict. Not compiled.
+- Fixed, not compiled: a CRLF file counted as one line in search, diff and jump-to-line. Lines now split on LF and keep their CR. Not compiled.
+
 ## 0.13.1 - 2026-12-23
 - Speech: hesitation removal drops only "uh". "um" is a word in some languages and no language is known there. Not compiled.
 - Fixed: the dictation pill could stay hovered when the pointer left just as its state or hint changed, so the capsule stayed expanded and an error stayed on screen. The hover is now read from the pointer. Not compiled.
