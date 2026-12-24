@@ -38,6 +38,7 @@ ManifestDPIAwareness PerMonitorV2
 ;   RK_REFUSE_UNINSTALL_WHILE_HELD   the uninstaller removes nothing while a program runs from the install folder for
 ;                                    20 s; the app defines RK_TEXT_UNINSTALL_STILL_RUNNING
 ; RK_NEVER_STOP_APP also makes the installer refuse, with RK_TEXT_STILL_RUNNING, while a program still runs there.
+; A per-user install folder is closed to writes unless the app defines RK_WRITABLE_INSTALL_FOLDER.
 ; An app may define RK_REQUIRED_FILE (checked in the staged copy), !macro RK_ABORT_INSTALL_FAILED STEP CODE LOG (its
 ; Abort message) and !macro RK_APP_BEFORE_COPY (run before the swap).
 
@@ -61,6 +62,11 @@ ${StrLoc}
   !error "the installerHooks file must include templates/nsis-app-hooks.nsh from @rightkit/release"
 !endif
 !define RK_SEMVER
+; An app that moves or replaces files inside its install folder defines RK_WRITABLE_INSTALL_FOLDER: a moved file would
+; keep the closed folder's read-only permission. RK_VERIFIED_INSTALL, which such an app already defines, asks the same.
+!ifdef RK_VERIFIED_INSTALL
+  !define /ifndef RK_WRITABLE_INSTALL_FOLDER
+!endif
 
 !define WEBVIEW2APPGUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
@@ -913,7 +919,9 @@ rk_installed:
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
   !if "${INSTALLMODE}" == "currentUser"
-    !insertmacro RK_HARDEN_INSTALL_ACL
+    !ifndef RK_WRITABLE_INSTALL_FOLDER
+      !insertmacro RK_HARDEN_INSTALL_ACL
+    !endif
   !endif
   !insertmacro RkLog "register ok"
   !insertmacro RkLog "install ${VERSION} complete"
