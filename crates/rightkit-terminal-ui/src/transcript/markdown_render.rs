@@ -1974,7 +1974,8 @@ impl<'a, 'policy> Writer<'a, 'policy> {
             return true;
         }
 
-        if Self::looks_like_html_content(&first_text) {
+        // A row with explicit table pipes is a real table row, even when its text looks like HTML.
+        if !row.has_table_pipe_syntax && Self::looks_like_html_content(&first_text) {
             return true;
         }
 
