@@ -2,6 +2,7 @@
 
 ## 0.1.0 (unpublished)
 
+- The share link's unreachable sentence is `rightkit_send::transport::UNREACHABLE`, shared with the hosts that filter it. Not compiled.
 - Additive, from a host, written, not compiled: `call_unlabelled` (a `device.*` call with no caller label: owner, link, owner-surface and preview checks), `circle_devices` (the active paired computers) and the `rightkit_engine_host::owner_run::OwnerRunLink` implementation of `DeviceLinkHost`.
 
 - Additive, written, not compiled: `LiveMesh::history_pairings`, the paired computers and the revoked ids from one read of the registry, from the app.

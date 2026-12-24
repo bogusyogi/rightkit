@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.1
+- Additive, moved from a host, not compiled: `runtime::SyncHost::memory_synced`, which the now-defaulted `family_synced` calls for the memory family.
 - Additive, moved from an app, not compiled: feature `report`, module `report` (`status`, `drive_check`), the two sync answers read back for a command line.
 - Additive, moved from a host, not compiled: `methods::forward_local`, the allowlist check of a host that forwards its page's sync calls.
 - Additive, moved from an app (bogusyogi/prana#774): `methods::LOCAL`, the calls a host's own UI may make. Not compiled.

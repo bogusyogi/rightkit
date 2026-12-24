@@ -597,12 +597,36 @@ pub fn pick_changes(mut rows: Vec<Change>, up: bool, take: usize) -> Vec<Change>
         .collect()
 }
 
+/// The copy of a finished scan to keep in history. On Windows a scan that
+/// [`comparable`](crate::folder_index::comparable) accepts is recorded as complete, since a home
+/// there always holds links that are skipped by design.
+pub fn history_copy(report: &crate::model::ScanReport) -> crate::model::ScanReport {
+    let record_complete = cfg!(windows) && crate::folder_index::comparable(report);
+    slim_for_history(report, record_complete)
+}
+
 /// History saves running off the caller's thread. A read waits for them, up to a minute.
 pub struct BackgroundSaves(std::sync::atomic::AtomicUsize);
 
 impl BackgroundSaves {
     pub const fn new() -> Self {
         BackgroundSaves(std::sync::atomic::AtomicUsize::new(0))
+    }
+
+    /// Saves the [`history_copy`] of `report` in the folder `dir` answers, off the caller's thread,
+    /// keeping the newest `keep` snapshots of the same roots.
+    pub fn save_history(
+        &'static self,
+        report: &crate::model::ScanReport,
+        keep: usize,
+        dir: impl FnOnce() -> Result<PathBuf, String> + Send + 'static,
+        failed: fn(&str),
+    ) {
+        let copy = history_copy(report);
+        self.spawn(
+            move || dir().and_then(|dir| save_and_prune(&dir, copy, keep)),
+            failed,
+        );
     }
 
     pub fn wait(&self) {

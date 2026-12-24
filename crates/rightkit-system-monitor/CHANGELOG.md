@@ -2,6 +2,7 @@
 
 ## 0.3.6
 - Additive, moved from a host: `drive_watch::{Part, Line::parts}`, what a drive line says and leaves out. Not compiled or run.
+- Additive, moved from a host, not compiled: `process_watch::{shown, size, MB}`, how a budget and a byte count read. The host words each breach.
 - Additive, moved from a host, not compiled: `windows_sensors::gpu_helper_command`.
 - Additive, moved from a host: `drive_watch::{Line, lines}`, what a list of drives shows. Not compiled.
 - Additive, moved from an app, not compiled: `drive_service::saved_report`, `cli::{Observed, observed, SampleRows, sample_rows}` and `processes::is_footprint`.

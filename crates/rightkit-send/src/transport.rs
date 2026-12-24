@@ -100,6 +100,27 @@ pub enum FileDelivery {
     SavedNoReceipt,
 }
 
+/// The detail of an unreachable peer when nothing more is known.
+pub const UNREACHABLE: &str = "That device can't be reached.";
+
+/// The detail of [`SmallFailure::Unreachable`], trimmed, when it says more than [`UNREACHABLE`].
+pub fn useful_detail(detail: &str) -> Option<&str> {
+    let detail = detail.trim();
+    (!detail.is_empty() && detail != UNREACHABLE).then_some(detail)
+}
+
+/// The name a person reads for a peer's platform token; an unknown token stays as it is.
+pub fn platform_name(token: &str) -> String {
+    match token.to_lowercase().as_str() {
+        "mac" | "macos" => "macOS".into(),
+        "windows" => "Windows".into(),
+        "linux" => "Linux".into(),
+        "ios" => "iOS".into(),
+        "android" => "Android".into(),
+        _ => token.to_string(),
+    }
+}
+
 /// Why one small item did not go, typed. The words are the host's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1015,5 +1036,24 @@ impl Receiver {
 
     fn forget_manifest(&self, from: &TrustSubject, id: &str) {
         lock(&self.state).manifests.forget(from, id);
+    }
+}
+
+#[cfg(test)]
+mod wording_tests {
+    use super::*;
+
+    #[test]
+    fn the_generic_sentence_adds_nothing() {
+        assert_eq!(useful_detail("  "), None);
+        assert_eq!(useful_detail(UNREACHABLE), None);
+        assert_eq!(useful_detail(" It is asleep. "), Some("It is asleep."));
+    }
+
+    #[test]
+    fn a_platform_token_reads_as_its_name() {
+        assert_eq!(platform_name("MacOS"), "macOS");
+        assert_eq!(platform_name("ios"), "iOS");
+        assert_eq!(platform_name("BeOS"), "BeOS");
     }
 }

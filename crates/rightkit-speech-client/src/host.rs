@@ -91,6 +91,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_an_answering_or_yielded_host_is_settled() {
+        assert!(InstalledHost::Stance(Stance::Hosting).settled());
+        assert!(InstalledHost::Stance(Stance::Yielded).settled());
+        assert!(!InstalledHost::Stance(Stance::Unavailable("x".into())).settled());
+        assert!(!InstalledHost::NotInstalled.settled());
+    }
+
+    #[test]
     fn a_missing_program_is_unavailable() {
         let dir = std::env::temp_dir().join(format!("speech-host-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
@@ -116,6 +124,14 @@ pub enum InstalledHost {
     /// The running program is not inside an install folder.
     NotInstalled,
     Stance(Stance),
+}
+
+impl InstalledHost {
+    /// Whether nothing is left to try: a host answers, was started, or hosting is left to another.
+    #[must_use]
+    pub fn settled(&self) -> bool {
+        matches!(self, Self::Stance(Stance::Hosting | Stance::Yielded))
+    }
 }
 
 /// [`ensure_host`] for the engine installed one folder above the running program's, named

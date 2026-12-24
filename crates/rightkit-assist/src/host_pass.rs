@@ -11,8 +11,8 @@ use rightkit_agent_engine_attention::inbox::{
 use serde_json::{json, Value};
 
 use crate::instruction::FireOutcome;
-use crate::noticing::{self, Recheck};
-use crate::owner_api;
+use crate::noticing::{self, Recheck, ReplayError};
+use crate::owner_api::{self, ApiError};
 use crate::pipeline::RunReport;
 use crate::poll::{category_word, state_word, Counts, Outcome, PollHost, PollState};
 use crate::state::{AssistState, AssistStore};
@@ -26,8 +26,11 @@ pub enum PassNote<'a> {
     SaveFailed(String),
 }
 
-/// One pass under `lock`; `after` runs, still under the lock, once a pass has ended.
+/// One pass under `lock`; `after` runs, still under the lock, once a pass has ended. Nothing is
+/// done unless the assistant is `ready` and `duty`, asked only then, allows this computer.
 pub fn reported_pass<H: PollHost, S: AssistStore>(
+    ready: bool,
+    duty: impl FnOnce() -> bool,
     lock: &Mutex<()>,
     host: &H,
     store: &S,
@@ -37,6 +40,9 @@ pub fn reported_pass<H: PollHost, S: AssistStore>(
     mut report: impl FnMut(PassNote<'_>),
     after: impl FnOnce(i64),
 ) {
+    if !ready || !duty() {
+        return;
+    }
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let now = now();
     let ran = noticing::run_pass(host, store, dir, now, sign_in, |mailed| match mailed {
@@ -202,6 +208,88 @@ pub fn status_reply(host: StatusHost, poll: &PollState, state: &AssistState, now
     })
 }
 
+/// Why [`replay_signal`] did not replay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplayRefusal {
+    BadInput(String),
+    Refused {
+        code: String,
+        message: String,
+    },
+    /// The store's own message, which the host logs and does not show.
+    Storage(String),
+}
+
+impl From<ApiError> for ReplayRefusal {
+    fn from(error: ApiError) -> Self {
+        match error {
+            ApiError::BadInput(message) => Self::BadInput(message),
+            ApiError::Refused { code, message } => Self::Refused {
+                code: code.to_string(),
+                message,
+            },
+            ApiError::Storage(message) => Self::Storage(message),
+        }
+    }
+}
+
+/// The host's sentences for a replay that could not run.
+#[derive(Debug, Clone, Copy)]
+pub struct ReplayWords<'a> {
+    /// No signal has the id asked for.
+    pub not_found: &'a str,
+    /// The message could not be read again; the mail source's code follows in brackets.
+    pub unread: &'a str,
+}
+
+impl ReplayWords<'_> {
+    fn refusal(&self, error: ReplayError) -> ReplayRefusal {
+        match error {
+            ReplayError::NotFound => ReplayRefusal::Refused {
+                code: "not_found".to_string(),
+                message: self.not_found.to_string(),
+            },
+            ReplayError::Fetch(code) => ReplayRefusal::Refused {
+                message: format!("{} ({code})", self.unread),
+                code,
+            },
+            ReplayError::Storage(message) => ReplayRefusal::Storage(message),
+        }
+    }
+}
+
+/// What one [`replay_signal`] runs with.
+pub struct ReplayRun<'a> {
+    /// The lock a pass holds.
+    pub lock: &'a Mutex<()>,
+    pub dir: &'a Path,
+    /// Read once the lock is held.
+    pub now: fn() -> i64,
+    pub words: ReplayWords<'a>,
+}
+
+/// Reads one signal's message again: the `signal` param, then `ready` (whether the host allows the
+/// assistant), then the replay under the pass lock. A finished run is delivered before the reply.
+pub fn replay_signal<H: PollHost, S: AssistStore>(
+    run: ReplayRun<'_>,
+    host: &H,
+    store: &S,
+    params: &Value,
+    ready: impl FnOnce() -> Result<(), ReplayRefusal>,
+    save_failed: impl FnOnce(String),
+    deliver: impl FnOnce(RunReport) -> usize,
+) -> Result<Value, ReplayRefusal> {
+    let signal_id = owner_api::id_param(params, "signal")?;
+    ready()?;
+    let _guard = run.lock.lock().unwrap_or_else(|e| e.into_inner());
+    let replayed = noticing::replay(host, store, run.dir, &signal_id, (run.now)())
+        .map_err(|error| run.words.refusal(error))?;
+    if let Some(error) = replayed.save_error {
+        save_failed(error);
+    }
+    Ok(replay_reply(&signal_id, replayed.outcome, deliver))
+}
+
 /// The reply of a replayed signal; a finished run is delivered first.
 pub fn replay_reply(
     signal_id: &str,
@@ -229,5 +317,122 @@ pub fn replay_reply(
                 "newItems": new_items,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod replay_words_tests {
+    use super::*;
+    use crate::calendar::InboundEvent;
+    use crate::poll::Found;
+    use crate::sort::InboundMail;
+    use crate::state::MemoryAssistStore;
+
+    #[test]
+    fn a_replay_that_cannot_run_answers_in_the_hosts_words() {
+        let words = ReplayWords {
+            not_found: "no such thing",
+            unread: "unread",
+        };
+        assert_eq!(
+            words.refusal(ReplayError::NotFound),
+            ReplayRefusal::Refused {
+                code: "not_found".into(),
+                message: "no such thing".into()
+            }
+        );
+        assert_eq!(
+            words.refusal(ReplayError::Fetch("offline".into())),
+            ReplayRefusal::Refused {
+                code: "offline".into(),
+                message: "unread (offline)".into()
+            }
+        );
+        assert_eq!(
+            words.refusal(ReplayError::Storage("disk".into())),
+            ReplayRefusal::Storage("disk".into())
+        );
+    }
+
+    /// A mail source that must not be reached.
+    struct Unreached;
+
+    impl PollHost for Unreached {
+        fn discover(&self, _: Option<&str>, _: i64, _: usize) -> Result<Found, String> {
+            unreachable!("no mail is looked for")
+        }
+        fn fetch(&self, _: &str) -> Result<InboundMail, String> {
+            unreachable!("no mail is read")
+        }
+        fn events(&self, _: i64, _: i64, _: &[String]) -> Result<Vec<InboundEvent>, String> {
+            unreachable!("no calendar is read")
+        }
+        fn model_switch_on(&self) -> bool {
+            false
+        }
+        fn answer(&self, _: &str, _: &str) -> Result<String, String> {
+            unreachable!("no model is asked")
+        }
+        fn deliver(&self, _: RunReport) -> usize {
+            unreachable!("nothing is delivered")
+        }
+        fn warn(&self, _: &str, _: &str) {}
+    }
+
+    #[test]
+    fn a_pass_that_is_not_ready_or_not_allowed_does_nothing() {
+        for (ready, duty) in [(false, true), (true, false)] {
+            reported_pass(
+                ready,
+                || {
+                    assert!(ready, "the duty is not asked before the host is ready");
+                    duty
+                },
+                &Mutex::new(()),
+                &Unreached,
+                &MemoryAssistStore::default(),
+                Path::new("no-such-state"),
+                || unreachable!("the clock is not read"),
+                "",
+                |_| unreachable!("nothing is reported"),
+                |_| unreachable!("nothing runs after"),
+            );
+        }
+    }
+
+    #[test]
+    fn a_replay_asks_the_host_before_it_takes_the_pass_lock() {
+        static LOCK: Mutex<()> = Mutex::new(());
+        let replay = |ready: Result<(), ReplayRefusal>| {
+            replay_signal(
+                ReplayRun {
+                    lock: &LOCK,
+                    dir: Path::new("no-such-state"),
+                    now: || 1,
+                    words: ReplayWords {
+                        not_found: "no such thing",
+                        unread: "unread",
+                    },
+                },
+                &Unreached,
+                &MemoryAssistStore::default(),
+                &json!({ "signal": "one" }),
+                || {
+                    assert!(LOCK.try_lock().is_ok(), "asked under the pass lock");
+                    ready
+                },
+                |_| unreachable!("nothing is saved"),
+                |_| unreachable!("nothing is delivered"),
+            )
+        };
+        let off = ReplayRefusal::BadInput("off".into());
+        assert_eq!(replay(Err(off.clone())), Err(off));
+        assert_eq!(
+            replay(Ok(())),
+            Err(ReplayRefusal::Refused {
+                code: "not_found".into(),
+                message: "no such thing".into()
+            })
+        );
     }
 }

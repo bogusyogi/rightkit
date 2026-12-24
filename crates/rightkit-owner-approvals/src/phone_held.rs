@@ -30,9 +30,14 @@ pub trait ApprovalLists {
     fn held_scopes(&self) -> &[&str];
     /// Every held request.
     fn pending_held(&self) -> Result<Vec<HeldItem>, Self::Error>;
-    /// The schedule list reply (`schedules`), after the host's own switch check.
+    /// Whether the host's switch allows schedules and rules; the refusal while it does not. Asked
+    /// before every read of either list.
+    fn ready(&self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    /// The schedule list reply (`schedules`).
     fn schedules(&self) -> Result<Value, Self::Error>;
-    /// The rule list reply (`rules`), after the host's own switch check.
+    /// The rule list reply (`rules`).
     fn rules(&self) -> Result<Value, Self::Error>;
 }
 
@@ -186,6 +191,7 @@ pub fn held_deny<L: ApprovalLists, H: PhoneApprovals<Error = L::Error>>(
 }
 
 fn schedules_unconfirmed<L: ApprovalLists>(lists: &L) -> Result<Vec<Value>, L::Error> {
+    lists.ready()?;
     let listed = lists.schedules()?;
     Ok(listed["schedules"]
         .as_array()
@@ -264,6 +270,7 @@ pub fn schedule_confirm<L: ApprovalLists, H: PhoneApprovals<Error = L::Error>>(
 }
 
 fn rules_unapproved<L: ApprovalLists>(lists: &L) -> Result<Vec<Value>, L::Error> {
+    lists.ready()?;
     let listed = lists.rules()?;
     Ok(listed["rules"]
         .as_array()
@@ -395,4 +402,40 @@ pub fn route<L: ApprovalLists, H: PhoneApprovals<Error = L::Error>>(
         "rule.approve" => rule_approve(lists, host, params),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod ready_tests {
+    use super::*;
+
+    struct Off;
+
+    impl ApprovalLists for Off {
+        type Error = String;
+        fn refuse(&self, code: &str, _message: &str) -> String {
+            code.to_string()
+        }
+        fn held_scopes(&self) -> &[&str] {
+            &[]
+        }
+        fn pending_held(&self) -> Result<Vec<HeldItem>, String> {
+            Ok(Vec::new())
+        }
+        fn ready(&self) -> Result<(), String> {
+            Err("off".to_string())
+        }
+        fn schedules(&self) -> Result<Value, String> {
+            Ok(json!({"schedules": [{"id": "a", "confirmed": false}]}))
+        }
+        fn rules(&self) -> Result<Value, String> {
+            Ok(json!({"rules": [{"id": "b", "revision": 1}]}))
+        }
+    }
+
+    #[test]
+    fn a_switched_off_host_lists_no_schedule_or_rule() {
+        assert_eq!(schedule_pending(&Off), Err("off".to_string()));
+        assert_eq!(rule_pending(&Off), Err("off".to_string()));
+        assert_eq!(waiting_ids(&Off, str::to_string), Vec::<String>::new());
+    }
 }

@@ -39,6 +39,14 @@ pub fn panic_log_line(report: &Value) -> String {
     )
 }
 
+/// The thread and location of a panic report, for a host's structured log; no message text.
+pub fn report_place(report: &Value) -> Value {
+    serde_json::json!({
+        "thread": report["thread"],
+        "location": report["location"],
+    })
+}
+
 /// `kind=window_error` or `kind=window_rejection` for a renderer report; any other kind reads as
 /// `window_error`.
 pub fn window_error_log_line(report: &Value) -> String {
@@ -90,6 +98,10 @@ mod tests {
         let report =
             json!({"thread": "main", "location": "a.rs:1", "message": "secret", "kind": "x"});
         assert_eq!(panic_log_line(&report), "thread=main loc=a.rs:1 msg_len=6");
+        assert_eq!(
+            report_place(&report),
+            json!({"thread": "main", "location": "a.rs:1"})
+        );
         assert_eq!(window_error_log_line(&report), "kind=window_error");
         assert_eq!(
             window_error_log_line(&json!({"kind": "window_rejection"})),

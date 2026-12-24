@@ -2,6 +2,7 @@
 
 ## 0.6.0
 - `hub::state::Device::route` reads the named route from `named_route`; same answers. Not compiled or run.
+- Additive, moved from a host, not compiled: `transport::{UNREACHABLE, useful_detail, platform_name}`.
 - Additive, moved from a host, not compiled: `hub::state::{IncomingNote, Incoming::notes, Device::named_route}` and `hub::cards::{Ring::face, RingFace, RingWord, close_policy}`.
 - Additive, moved from an app, not compiled: `hub_client::{waiting_event, done_event, SendProgress::event, SendProgress::percent}`, a send's lines for a program.
 - Additive, written, not compiled: `mesh::confirm_wait_for_size`.

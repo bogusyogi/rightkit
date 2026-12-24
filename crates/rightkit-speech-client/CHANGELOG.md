@@ -5,6 +5,7 @@
 - Additive, moved from a host, not compiled: `Dictation::held`, `VoiceFailure::{refused_caller, joined_start, joined_stop}` and `dictation::settings::open_mic_privacy`: which failure a host command answers. (bogusyogi/coderight#567)
 
 ## 0.5.5
+- Additive, moved from a host, not compiled: `host::InstalledHost::settled`.
 
 - Additive, moved from hosts that transcribe whole files, not compiled: `CancelToken: From<Arc<AtomicBool>>` (the host's own cancel flag) and `batch_stall_timeout`.
 - Fixed: a recording the host could not take (no host, lost, unavailable, queue full, timeout) is kept instead of deleted; additive `Dictation::retry` sends it again. The app offers the retry. Written, not compiled.

@@ -73,6 +73,14 @@ pub struct ProfileWatch {
 }
 
 impl ProfileWatch {
+    /// [`named_scan`] when the switch is on, else null.
+    pub fn found(&self, unreadable_note: impl Fn(&Path) -> String) -> Value {
+        if !(self.enabled)() {
+            return Value::Null;
+        }
+        named_scan(unreadable_note)
+    }
+
     fn home(&self) -> PathBuf {
         rightkit_fs::profile_home::profile_aware_home(self.profiles_folder)
     }
@@ -282,4 +290,23 @@ struct Armed {
     roots: Vec<Root>,
     _held: Vec<RecommendedWatcher>,
     complete: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_switched_off_watch_scans_nothing() {
+        let watch = ProfileWatch {
+            profiles_folder: "profiles",
+            enabled: || false,
+            report: |_| {},
+            low_priority: || {},
+        };
+        assert_eq!(
+            watch.found(|_| unreachable!("no folder is read")),
+            Value::Null
+        );
+    }
 }

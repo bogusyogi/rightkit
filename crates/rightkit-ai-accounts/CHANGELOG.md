@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.7
+- Additive, moved from a host, not compiled: `profile_watch::ProfileWatch::found`, the named scan behind the watcher's switch.
 - Additive, moved from a host, not compiled: `usage_live::{LineState, SessionState}`, `Usage::line_state`, `LimitWindow::{known_fraction, known_pace}`, `AgentSession::state`, `switcher::Slot::can_switch`, `switcher::Phase::busy` and `published_usage::card_account`.
 - Additive, moved from an app, not compiled: module `published_read`, a usage report read back for a person (`headline`, `windows_line`, `account_rows`, `snapshot_age`).
 - Additive, moved from a host, not compiled: `usage_live::{LimitName, LimitWindow::limit_name, LimitWindow::is_counted, Provider::from_id}`; `published_usage::{SignInHelp, sign_in_help, AccountSource, account_source, account_line, push_claude_members}`.

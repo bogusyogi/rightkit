@@ -2,6 +2,7 @@
 ## 0.4.7
 
 - Tests: each notch command reaches its own effect. Not compiled or run.
+- Additive, moved from a host, not compiled: `SettingsView::opted_in`, a switch that is off until set.
 - Additive, moved from a host, not compiled: `NotchEffects` and `NotchCommand::run` (the notch commands' gates and rejections), `is_hidden`, `shown_in_saved_order` and `quoted_value`.
 - Additive, moved from a host, not compiled: `expected_revision` (a request's `expected_revision` or `expectedRevision`) and `patch_removing_held_nulls` (a `null` removes a held key and is stored for one not held).
 - Additive, moved from a host, not compiled: `cli::{Screens, run, hub, ask, owner_down}` (the `settings` command and hub retry), `switched_off`, `on_unless_off` and `FrontendDocuments` (the named frontend documents).

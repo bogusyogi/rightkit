@@ -303,7 +303,7 @@ features = "code,minimize,render-qa"
 [workspace.rightkit-workflow]
 features = "sequence,control_plane"
 [workspace.rightkit-logs]
-features = "tracing"
+features = "tracing,timeline"
 # Only these tests: with the feature on, the service tests would announce themselves on the real network.
 [workspace.rightkit-send]
 features = "mesh"
@@ -408,7 +408,7 @@ extra_tests = ["cargo test -p rightkit-db --locked --release --features bundled 
 features = "license-client"
 
 [workspace.rightkit-memory-client]
-features = "agent_host"
+features = "agent_host,transcript-host"
 
 [workspace.rightkit-qa-host]
 features = "history"

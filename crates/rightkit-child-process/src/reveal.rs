@@ -434,6 +434,14 @@ mod tests {
     }
 
     #[test]
+    fn a_picked_folder_is_opened_on_windows_only() {
+        let dir = std::env::temp_dir();
+        assert_eq!(item_opens(&dir), cfg!(windows));
+        assert!(!item_opens(&dir.join("rightkit-no-such-item")));
+        assert!(show_item(&dir.join("rightkit-no-such-item")).is_err());
+    }
+
+    #[test]
     fn plans_per_platform() {
         let p = Path::new("/data/a b/file.txt");
         let mac = plan(RevealPlatform::MacOs, RevealAction::Reveal, p).unwrap();
@@ -703,4 +711,14 @@ pub fn show(path: &Path, open_directory: bool) -> io::Result<()> {
         return open_folder(path, &scope);
     }
     reveal(path, &scope)
+}
+
+/// [`show`] for a path the person picked: Windows opens a folder, every other system and every file
+/// reveals it in its parent folder.
+pub fn show_item(path: &Path) -> io::Result<()> {
+    show(path, item_opens(path))
+}
+
+fn item_opens(path: &Path) -> bool {
+    cfg!(windows) && path.is_dir()
 }

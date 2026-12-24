@@ -13,11 +13,32 @@ pub enum Origin {
 }
 
 impl Origin {
+    /// [`Origin::Local`] for a caller known to run on this computer, [`Origin::Gateway`] for any
+    /// other.
+    pub fn of_caller(local: bool) -> Self {
+        if local {
+            Origin::Local
+        } else {
+            Origin::Gateway
+        }
+    }
+
     /// The word an audit row records.
     pub fn as_str(self) -> &'static str {
         match self {
             Origin::Local => "local",
             Origin::Gateway => "gateway",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_local_caller_comes_by_the_local_door() {
+        assert_eq!(Origin::of_caller(true), Origin::Local);
+        assert_eq!(Origin::of_caller(false), Origin::Gateway);
     }
 }
