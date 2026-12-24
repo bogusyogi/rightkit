@@ -49,6 +49,31 @@ final class CutoutGeometryTests: XCTestCase {
         XCTAssertFalse(RightKitCutoutProximity.animatesChange(from: nil, to: joined, settled: true))
     }
 
+    func testOnlyAJoinedBarOfOneCellWithReadingsReadsAcrossTheCutout() {
+        let joined = Rules.cutoutProximity(notch, alongOffset: 0)
+        let near = Rules.cutoutProximity(notch, alongOffset: 20)
+        XCTAssertTrue(RightKitCutoutProximity.readsAcross(joined, showsReadings: true, cellCount: 1))
+        XCTAssertFalse(RightKitCutoutProximity.readsAcross(joined, showsReadings: false, cellCount: 1))
+        XCTAssertFalse(RightKitCutoutProximity.readsAcross(joined, showsReadings: true, cellCount: 0))
+        XCTAssertFalse(RightKitCutoutProximity.readsAcross(joined, showsReadings: true, cellCount: 2))
+        XCTAssertFalse(RightKitCutoutProximity.readsAcross(near, showsReadings: true, cellCount: 1))
+        XCTAssertFalse(RightKitCutoutProximity.readsAcross(nil, showsReadings: true, cellCount: 1))
+    }
+
+    func testTheBarsDepthFollowsTheCutoutThenWhetherItIsOpen() {
+        func depth(_ cutout: RightKitCutoutProximity?, isExpanded: Bool) -> CGFloat {
+            RightKitCutoutProximity.barDepth(cutout, isExpanded: isExpanded, resting: 8, expanded: 60, merged: 44)
+        }
+        let joined = Rules.cutoutProximity(notch, alongOffset: 0)
+        let near = Rules.cutoutProximity(notch, alongOffset: 20)
+        XCTAssertEqual(depth(joined, isExpanded: false), 44)
+        XCTAssertEqual(depth(joined, isExpanded: true), 44)
+        XCTAssertEqual(depth(near, isExpanded: false), 8)
+        XCTAssertEqual(depth(near, isExpanded: true), 60)
+        XCTAssertEqual(depth(nil, isExpanded: false), 8)
+        XCTAssertEqual(depth(nil, isExpanded: true), 60)
+    }
+
     func testThePanelIsPlacedOnItsEdgeAndSteeredAroundTheCutout() {
         XCTAssertEqual(Rules.panelFrame(on: screen, hardwareNotch: nil,
                                         panelSize: CGSize(width: 100, height: 300), edge: .right),
