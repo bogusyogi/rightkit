@@ -11863,7 +11863,6 @@ dependencies = [
  "rightkit-sidecar",
  "rightkit-wait",
  "rightkit-web-session",
- "serde",
  "serde_json",
  "tokio",
 ]
