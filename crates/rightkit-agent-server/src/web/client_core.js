@@ -508,59 +508,154 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     return Object.keys(commands).filter((name) => name.startsWith(match[1]));
   }
 
+  // The folder the file browser shows: the open session's, or else the one typed for a new session.
+  const browseRoot = (session, typed) => (session && session.workspaceRoot) || typed.trim();
+
+  // The actions below work on the open session and do nothing without one. page is the host's:
+  // { session(), sessions(), history (as for applyMarker), forkTitle(session), open(sessionId),
+  // setDraft(text), showMode(mode), modeApplied(mode), rewound(restored, conflicts), done(name),
+  // refused(name), failed(name, error) }.
+
+  // Forks before the message and puts its text back in the composer, to be edited and sent.
+  async function forkBefore(page, message) {
+    const session = page.session();
+    if (!session) return;
+    try {
+      const forked = await fork(session.id, { beforeSeq: message.seq, title: page.forkTitle(session) });
+      await page.open(forked.id);
+      page.setDraft(message.text || "");
+      page.done("forkBefore");
+    } catch (error) {
+      page.failed("forkBefore", error);
+    }
+  }
+
+  // Rewinds to a point and gives its prompt back. What the host then says belongs to no turn, so a
+  // later rewind does not hide it.
+  async function applyRewind(page, point) {
+    const { restored, conflicts } = await rewind(page.session().id, point);
+    page.history.turn = null;
+    page.rewound(restored, conflicts);
+    if (point.text) page.setDraft(point.text);
+  }
+
+  async function rewindTo(page, message) {
+    const session = page.session();
+    if (!session) return;
+    try {
+      const point = findRewindPoint(await rewindPoints(session.id), message);
+      if (!point) {
+        page.refused("rewind");
+        return;
+      }
+      await applyRewind(page, point);
+    } catch (error) {
+      page.failed("rewind", error);
+    }
+  }
+
+  async function undoTurn(page) {
+    const session = page.session();
+    if (!session) return;
+    try {
+      const point = lastRewindPoint(await rewindPoints(session.id));
+      if (!point) {
+        page.refused("undo");
+        return;
+      }
+      await applyRewind(page, point);
+    } catch (error) {
+      page.failed("undo", error);
+    }
+  }
+
+  async function redoTurn(page) {
+    const session = page.session();
+    if (!session) return;
+    try {
+      await redo(session.id);
+      page.done("redo");
+    } catch (error) {
+      page.failed("redo", error);
+    }
+  }
+
+  // The picker then shows the mode the daemon applied, or the earlier one when the pick failed; a
+  // session opened in the meantime keeps its own.
+  async function pickMode(page, mode) {
+    const session = page.session();
+    if (!session) return;
+    const sessionId = session.id;
+    const previous = session.permissionMode || "";
+    const show = (value) => {
+      const open = page.session();
+      if (open && open.id === sessionId) page.showMode(value);
+    };
+    try {
+      const applied = await setMode(sessionId, mode, [session, ...page.sessions()]);
+      show(applied);
+      page.modeApplied(applied);
+    } catch (error) {
+      show(previous);
+      page.failed("mode", error);
+    }
+  }
+
   // Runs one of the client's own slash commands and resolves to whether the text was one.
-  // commands is as for parseSlash. host is the page: { session(), modes(), help(), newSession(),
-  // files(), usage(name), setMode(mode), undo(), redo(), stop(), forkTitle(session), open(sessionId),
-  // done(name), failed(name, error) }. fork and compact do nothing without an open session.
-  async function runSlash(text, commands, host) {
+  // commands is as for parseSlash. page is as above, with { modes(), help(), newSession(), files(),
+  // usage(name), stop() }. fork and compact do nothing without an open session.
+  async function runSlash(text, commands, page) {
     const command = parseSlash(text, commands);
     if (!command) return false;
     const { name, arg } = command;
-    const session = host.session();
+    const session = page.session();
     const id = session && session.id;
     switch (name) {
       case "help":
-        host.help();
+        page.help();
         break;
       case "new":
-        host.newSession();
+        page.newSession();
         break;
       case "files":
-        host.files();
+        page.files();
         break;
       case "mode": {
         const mode = arg && arg.trim();
-        if (!mode || !host.modes().includes(mode)) host.usage(name);
-        else await host.setMode(mode);
+        if (!mode || !page.modes().includes(mode)) page.usage(name);
+        else {
+          page.showMode(mode);
+          await pickMode(page, mode);
+        }
         break;
       }
       case "undo":
-        await host.undo();
+        await undoTurn(page);
         break;
       case "redo":
-        await host.redo();
+        await redoTurn(page);
         break;
       case "fork":
         if (!id) break;
         try {
-          const forked = await fork(id, { title: host.forkTitle(session) });
-          await host.open(forked.id);
-          host.done(name);
+          const forked = await fork(id, { title: page.forkTitle(session) });
+          await page.open(forked.id);
+          page.done(name);
         } catch (error) {
-          host.failed(name, error);
+          page.failed(name, error);
         }
         break;
       case "compact":
         if (!id) break;
         try {
           await compact(id);
-          host.done(name);
+          page.done(name);
         } catch (error) {
-          host.failed(name, error);
+          page.failed(name, error);
         }
         break;
       case "stop":
-        await host.stop();
+        await page.stop();
         break;
       default:
         return false;
@@ -599,5 +694,6 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     parseSlash, slashMatches, folderName, parentPath, sortEntries, workspaceTree, workspaceFile, appendMention,
     openTurn, signIn, canApprove, decisionOutcome, streamChanges,
     keepRenewed, canWrite, canStop, settleFirst, listSessions, defaultWorkspace, sessionRow, keepSessionAddress, usageParts, runSlash,
+    browseRoot, forkBefore, rewindTo, undoTurn, redoTurn, pickMode,
   };
 };

@@ -55,11 +55,31 @@ test("slash commands check the mode and need a session to fork or compact", asyn
     session: () => null,
     modes: () => ["", "plan", "ask"],
     usage: (name) => calls.push("usage " + name),
-    setMode: async (mode) => calls.push("set " + mode),
+    showMode: (mode) => calls.push("show " + mode),
     done: (name) => calls.push("done " + name),
     failed: (name) => calls.push("failed " + name),
   };
   for (const text of ["/mode", "/mode bypass", "/mode ask", "/fork", "/compact"]) assert.equal(await runSlash(text, commands, host), true, text);
   assert.equal(await runSlash("/unknown", commands, host), false);
-  assert.deepEqual(calls, ["usage mode", "usage mode", "set ask"]);
+  assert.deepEqual(calls, ["usage mode", "usage mode", "show ask"]);
+});
+
+test("the file browser falls back to the typed folder", () => {
+  const { browseRoot } = core();
+  assert.equal(browseRoot({ workspaceRoot: "/s" }, " /typed "), "/s");
+  assert.equal(browseRoot({}, " /typed "), "/typed");
+  assert.equal(browseRoot(null, ""), "");
+});
+
+test("a failed mode pick puts the earlier mode back in the picker", async (t) => {
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  globalThis.fetch = async () => new Response("no", { status: 500 });
+  const { pickMode } = globalThis.createAgentWebClient({ token: () => "t" });
+  const session = { id: "s1", permissionMode: "ask" };
+  const shown = [];
+  const failed = [];
+  await pickMode({ session: () => session, sessions: () => [], showMode: (mode) => shown.push(mode), failed: (name) => failed.push(name) }, "plan");
+  assert.deepEqual(shown, ["ask"]);
+  assert.deepEqual(failed, ["mode"]);
 });
