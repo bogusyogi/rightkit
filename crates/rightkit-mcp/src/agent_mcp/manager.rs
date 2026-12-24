@@ -209,17 +209,24 @@ impl Default for McpManager {
 
 /// The rows a server name stands for. Gates get the name from a qualified tool name, where it is
 /// lower case with `_` for every other character, while the rows are kept under the configured
-/// name: `My-Server` must be found as `my_server`, or its limits would not apply. Several rows
-/// can match; dispatch refuses such a name, and a gate takes the strictest.
+/// name: `My-Server` must be found as `my_server`, or its limits would not apply. The row kept
+/// under exactly this name comes first. A name that is already in its cleaned form can come from
+/// any server that shares it, so their rows follow; dispatch refuses such a name, and the channel
+/// and mutating gates take the strictest row.
 fn rows_for<'a, T>(
     rows: &'a HashMap<String, T>,
-    server_name: &'a str,
+    server_name: &str,
 ) -> impl Iterator<Item = &'a T> + 'a {
-    let exact = rows.get(server_name);
+    let exact = rows.get_key_value(server_name);
     let cleaned = sanitize_tool_name(server_name, "");
-    exact.into_iter().chain(
+    let shared = exact.is_none() || cleaned == format!("mcp__{server_name}__");
+    exact.map(|(_, row)| row).into_iter().chain(
         rows.iter()
-            .filter(move |(name, _)| exact.is_none() && sanitize_tool_name(name, "") == cleaned)
+            .filter(move |(name, _)| {
+                shared
+                    && exact.is_none_or(|(own, _)| own != *name)
+                    && sanitize_tool_name(name, "") == cleaned
+            })
             .map(|(_, row)| row),
     )
 }
@@ -1139,10 +1146,15 @@ impl McpManager {
                     continue;
                 }
                 let normalized = sanitize_tool_name(server, &tool.name);
-                // Reject empty normalized fragments (e.g., tool name sanitizes to empty).
-                if parse_qualified_name(&normalized).is_none() {
+                // Reject a name that does not lead back to its server: an empty fragment, or a
+                // server such as `foo-`, whose tools would read as those of `foo`. Dispatch
+                // cannot call them, and the gates would ask for the wrong server's limits.
+                let leads_back = parse_qualified_name(&normalized).is_some_and(|(part, _)| {
+                    sanitize_tool_name(server, "") == format!("mcp__{part}__")
+                });
+                if !leads_back {
                     eprintln!(
-                        "[mcp] rejecting tool with empty normalized name: server='{}' original='{}' -> '{}'",
+                        "[mcp] rejecting tool whose name does not lead back to its server: server='{}' original='{}' -> '{}'",
                         server, tool.name, normalized
                     );
                     continue;

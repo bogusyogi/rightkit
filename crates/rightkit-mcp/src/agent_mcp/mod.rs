@@ -636,6 +636,36 @@ mod tests {
         assert!(!manager.is_channel_allowed(&server, "schedule"));
         assert!(!manager.is_mutating_allowed(&server));
         assert!(manager.is_channel_allowed("my server", "schedule"));
+        // Also when one of them is configured under exactly that name.
+        manager.register_channel_permissions(
+            "my_server",
+            McpChannelPermissions {
+                allowed_channels: Vec::new(),
+                allow_mutating: true,
+            },
+        );
+        assert!(!manager.is_channel_allowed(&server, "schedule"));
+        assert!(!manager.is_mutating_allowed(&server));
+    }
+
+    /// `foo-` with `push` reads as server `foo`: no gate finds its limits and dispatch cannot
+    /// call it.
+    #[tokio::test]
+    async fn a_tool_whose_name_leads_to_another_server_is_not_listed() {
+        let mut manager = McpManager::new();
+        for server in ["foo-", "-bar"] {
+            manager.register(
+                server,
+                Arc::new(StubTransport::new(vec![tool("push", "Push")])),
+            );
+        }
+        let names: Vec<String> = manager
+            .discover_all()
+            .await
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect();
+        assert_eq!(names, [sanitize_tool_name("-bar", "push")]);
     }
 
     #[tokio::test]

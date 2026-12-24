@@ -236,6 +236,7 @@ Harness calibration, first part (bogusyogi/orthic#42 HRN-5). Additive; with the 
 
 ## 0.3.1 (unpublished)
 
+- **Security:** the tools of an `expose = "direct"` MCP server reach the model only on a channel the server allows; calls were already refused. Not compiled. (audit 031-1b)
 Closes the review of 0.3.0: two stores no longer move with the environment unless the host allows it, two routes become options, five environment names are read only when they can matter, and a host's tools can read which routes its options remove. Written, not compiled.
 
 - Stores: `<PREFIX>_TELEGRAM_BINDINGS` (the Telegram chat bindings file) and `<PREFIX>_PEER_TEAM_STORE_ROOT` (the peer-team store folder) now resolve through the same resolver as the other stores and follow `host_options::state_store_paths_from_environment`: with the option off the environment is not read for them at all. The peer-team store no longer falls back to a folder under the working directory: with no state root the store is unavailable and every `/peer-teams` route answers 503. (The Telegram bindings keep their last resort under the state folder name relative to the working directory, as CodeRight has it.)
