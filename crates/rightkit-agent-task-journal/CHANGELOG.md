@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Additive: `Journal::erase`, for the wipe of a revoked computer: every task, record and event of the open journal, and their traces in its files. Only link requests that have not expired keep their row of ids, so none runs twice. Written, not compiled.
 
 - **Breaking:** requires `rightkit-device-link-core` 0.2; with `link-replay`, its `ReplayStore` is in the public API. `tool-broker` requires `rightkit-mcp` 0.11.
 - Additive, from Prana: `effect_ledger::EffectLedger` over the host's `EffectRules`. Written, not compiled.
