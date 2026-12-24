@@ -968,6 +968,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_declaration_imports_an_older_receipt_and_maps_only_the_old_hash() {
+        let declaration = json!({
+            "version": "1", "documentsHash": "new", "legacyHash": "old", "documents": [],
+        })
+        .to_string();
+        for (stored, current) in [("old", true), ("new", true), ("other", false)] {
+            let store = Arc::new(MemoryStore::default());
+            let service = LegalReceiptService::from_declaration(
+                &declaration,
+                Arc::clone(&store),
+                move || {
+                    Some(json!({
+                        "version": "1", "documentsHash": stored,
+                        "acceptedAt": "2026-01-02T03:04:05.000Z",
+                        "eligibilityBasis": "individual",
+                    }))
+                },
+            )
+            .unwrap();
+            assert_eq!(service.read().unwrap().is_some(), current, "{stored}");
+        }
+    }
+
     fn service(store: &Arc<MemoryStore>, clock: &Arc<FixedClock>) -> LegalReceiptService {
         LegalReceiptService::new(manifest(), Arc::clone(store)).with_clock(Arc::clone(clock))
     }

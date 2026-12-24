@@ -137,6 +137,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn nothing_is_asked_or_sent_without_a_pin_and_a_name() {
+        const ENTRY: SecureEntry = SecureEntry {
+            target: "t",
+            put: |_| Err("sent".to_string()),
+            pin_missing: "pin",
+            login_missing: "login",
+            login_caption: "",
+            login_text: str::to_string,
+            code_host_missing: "host",
+            code_item_missing: "item",
+            code_caption: "",
+            code_text: str::to_string,
+            card_missing: "card",
+            card_number: ("", ""),
+            card_expiry: ("", ""),
+            expiry_invalid: "",
+        };
+        let card = CardLimits {
+            label: "c".to_string(),
+            hosts: Vec::new(),
+            zip: String::new(),
+            max: 1,
+            auto: 0,
+            month: 1,
+        };
+        let refused = |answer: Result<Value>| answer.expect_err("refused");
+        assert_eq!(refused(ENTRY.save_login("", "h", "", false)), "pin");
+        assert_eq!(refused(ENTRY.save_login(" ", "h", "1", false)), "login");
+        assert_eq!(refused(ENTRY.save_code("", "h", "")), "pin");
+        assert_eq!(refused(ENTRY.save_code(" ", "h", "1")), "item");
+        assert_eq!(refused(ENTRY.save_code("i", " ", "1")), "host");
+        assert_eq!(refused(ENTRY.save_card(&card, "")), "pin");
+        assert_eq!(refused(ENTRY.save_card(&card, "1")), "card");
+    }
+
+    #[test]
     fn an_expiry_is_a_month_and_a_two_or_four_digit_year() {
         assert_eq!(expiry("08/29"), Some((8, 29)));
         assert_eq!(expiry(" 8 / 2029 "), Some((8, 2029)));

@@ -46,7 +46,7 @@ impl OwnerProof {
 /// The parameters of `remote.settings.set`, with the PIN or the signed challenge that confirms it.
 pub fn setting_params(key: &str, value: &Value, pin: Option<&str>, signed: Option<Value>) -> Value {
     let mut params = json!({ "key": key, "value": value });
-    if let Some(pin) = pin {
+    if let Some(pin) = pin.filter(|p| !p.is_empty()) {
         params["pin"] = json!(pin);
     }
     if let Some(mut proof) = signed {
@@ -59,6 +59,14 @@ pub fn setting_params(key: &str, value: &Value, pin: Option<&str>, signed: Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setting_never_carries_an_empty_pin() {
+        assert_eq!(
+            setting_params("a", &json!(1), Some(""), None),
+            json!({ "key": "a", "value": 1 })
+        );
+    }
 
     #[test]
     fn an_empty_pin_is_no_proof() {

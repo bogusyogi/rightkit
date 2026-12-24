@@ -218,3 +218,20 @@ pub fn open_application(path: &Path) -> bool {
         .spawn()
         .is_ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_application_is_the_bundle_on_macos_and_the_program_elsewhere() {
+        let program = PathBuf::from("/a/X.app/Contents/MacOS/X");
+        let bare = PathBuf::from("/a/bin/x/y/X");
+        if cfg!(target_os = "macos") {
+            assert_eq!(application_of(program), Some(PathBuf::from("/a/X.app")));
+            assert_eq!(application_of(bare), None);
+        } else {
+            assert_eq!(application_of(program.clone()), Some(program));
+        }
+    }
+}

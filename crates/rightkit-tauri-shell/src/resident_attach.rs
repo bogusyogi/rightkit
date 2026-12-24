@@ -438,24 +438,28 @@ impl<H: ResidentHost> ResidentAttach<H> {
         note: impl Fn(HandoverNote<'_>),
     ) {
         let mut served: Option<u64> = None;
-        loop {
-            let handover = self.wait_for_handover(served);
-            let to_engine = matches!(handover, Handover::Engine(_));
-            if let Err(reason) = send(handover_id(), to_engine) {
-                note(HandoverNote::Failed(&reason));
+        let attempt = |to_engine: bool| {
+            let sent = send(handover_id(), to_engine);
+            if let Err(reason) = &sent {
+                note(HandoverNote::Failed(reason));
                 rightkit_wait::named("the hand-over to retry").settle(retry);
-                continue;
             }
-            match handover {
+            sent.is_ok()
+        };
+        loop {
+            match self.wait_for_handover(served) {
                 Handover::InProcess => {
-                    note(HandoverNote::Provided { to_engine });
+                    // The mode is not read again: the retries of this process's own work stay here.
+                    while !attempt(false) {}
+                    note(HandoverNote::Provided { to_engine: false });
                     return;
                 }
-                Handover::Engine(epoch) if self.connected_epoch() == Some(epoch) => {
-                    served = Some(epoch);
-                    note(HandoverNote::Provided { to_engine });
+                Handover::Engine(epoch) => {
+                    if attempt(true) && self.connected_epoch() == Some(epoch) {
+                        served = Some(epoch);
+                        note(HandoverNote::Provided { to_engine: true });
+                    }
                 }
-                Handover::Engine(_) => {}
             }
         }
     }

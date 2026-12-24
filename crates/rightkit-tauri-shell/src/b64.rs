@@ -62,6 +62,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_field_is_missing_or_invalid_in_the_callers_words() {
+        let reply = serde_json::json!({ "good": "aGk=", "bad": "!", "number": 1 });
+        assert_eq!(field(&reply, "good", "m", "i"), Ok(b"hi".to_vec()));
+        assert_eq!(field(&reply, "number", "m", "i"), Err("m".to_string()));
+        assert_eq!(field(&reply, "bad", "m", "i"), Err("i".to_string()));
+    }
+
+    #[test]
     fn base64_round_trips_and_rejects_garbage() {
         for data in [&b""[..], b"f", b"fo", b"foo", b"\x00\xff\x10binary"] {
             assert_eq!(decode(&encode(data)).unwrap(), data);
