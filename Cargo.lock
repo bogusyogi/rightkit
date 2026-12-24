@@ -12297,6 +12297,7 @@ version = "0.2.3"
 dependencies = [
  "rightkit-child-process",
  "rightkit-daemon",
+ "rightkit-fs",
  "rightkit-job-queue",
  "rightkit-roots",
  "serde",
@@ -14623,6 +14624,7 @@ dependencies = [
  "rightkit-captions",
  "rightkit-child-process",
  "rightkit-color",
+ "rightkit-doctor",
  "rightkit-engine-host",
  "rightkit-ffmpeg",
  "rightkit-fs",

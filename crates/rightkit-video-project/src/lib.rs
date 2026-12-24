@@ -15,6 +15,7 @@
 //! - `engine` (feature `engine-commands`): the support layer engine command modules share (JSON and
 //!   transcript files, analysis layout, clip ranges, flat settings files, project font, media tools).
 //! - `channel_recipe` (feature `channel-recipe`): the typed check of a channel recipe body.
+//! - `doctor_rows` (feature `doctor-rows`): the data folder, resource, ffmpeg and HDR rows of `doctor`.
 //! - `cmd` (feature `engine-commands`): `projects.create`, `slot.fill`, `storage.status` and
 //!   `storage.clear` handlers.
 
@@ -25,6 +26,8 @@ pub mod batch;
 pub mod channel_recipe;
 #[cfg(feature = "engine-commands")]
 pub mod cmd;
+#[cfg(feature = "doctor-rows")]
+pub mod doctor_rows;
 #[cfg(feature = "engine-commands")]
 pub mod engine;
 pub mod error;

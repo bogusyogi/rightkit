@@ -37,6 +37,7 @@ pub mod lease;
 pub mod manifest;
 pub mod migration;
 pub mod paths;
+pub mod readiness;
 pub mod refs;
 pub mod store;
 pub mod variant;

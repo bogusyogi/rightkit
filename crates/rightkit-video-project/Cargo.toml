@@ -22,6 +22,8 @@ engine-commands = ["dep:rightkit-engine-host", "dep:rightkit-transcript", "dep:r
 # Channel recipe validation (`channel_recipe`): checks a recipe body against the presets a render accepts (cut
 # presets, formats, caption styles, colour and audio ids). Moved from rightkit-pipeline. Adds rightkit-color.
 channel-recipe = ["dep:rightkit-color"]
+# The doctor rows of a video engine (`doctor_rows`). Adds rightkit-doctor and rightkit-color.
+doctor-rows = ["dep:rightkit-doctor", "dep:rightkit-color"]
 
 [dependencies]
 chrono = { version = "0.4", features = ["serde", "clock"] }
@@ -39,6 +41,7 @@ rightkit-transcript = { version = "0.4.0", path = "../rightkit-transcript", opti
 rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings", optional = true }
 rightkit-cache = { version = "0.2.3", path = "../rightkit-cache", optional = true }
 rightkit-color = { version = "0.1.0", path = "../rightkit-color", optional = true }
+rightkit-doctor = { version = "0.2.0", path = "../rightkit-doctor", optional = true }
 
 # rightkit-typeset's citationberg 0.7.0 pins quick-xml 0.38.4 (RUSTSEC-2026-0194, RUSTSEC-2026-0195); a [patch] does not reach
 # dependents, so every workspace that links rightkit-typeset carries the same vendored fix (vendor/citationberg/VENDORED.md).
