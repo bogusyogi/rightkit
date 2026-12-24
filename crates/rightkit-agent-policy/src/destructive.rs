@@ -48,24 +48,31 @@ const SHELLS: &[&str] = &[
     "powershell",
 ];
 
-/// Whether a file run by its own path is a shell script: its `#!` line names a shell, or it has
-/// none (a shell then runs it itself).
-fn is_shell_file(head: &[u8]) -> bool {
-    let head = head.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(head);
+/// Programs of other languages that a `#!` line may name, without a version number.
+const OTHER_LANGUAGES: &[&str] = &[
+    "python", "perl", "ruby", "node", "nodejs", "deno", "bun", "awk", "gawk",
+];
+
+/// Whether a file's `#!` line names a program known not to be a shell. Anything else, no `#!`
+/// line included, may be run by a shell.
+fn is_other_language(head: &[u8]) -> bool {
     let Some(line) = head.strip_prefix(b"#!") else {
-        return true;
+        return false;
     };
     let line = String::from_utf8_lossy(line.split(|b| *b == b'\n').next().unwrap_or(line));
-    let mut words = line
-        .split_whitespace()
-        .map(|word| word.rsplit('/').next().unwrap_or(word));
-    let mut program = words.next().unwrap_or("");
-    if matches!(program, "env" | "busybox") {
-        program = words
-            .find(|word| !word.starts_with('-') && !word.contains('='))
-            .unwrap_or("");
+    let basename = |word: &str| word.rsplit('/').next().unwrap_or(word).to_string();
+    let mut words = line.split_whitespace();
+    let mut program = basename(words.next().unwrap_or(""));
+    if program == "env" {
+        // `-S` and `VAR=value` are stepped over. Any other option may take the word after it, so
+        // it stands as the program, which is not a known one.
+        let named = words
+            .map(|word| word.strip_prefix("-S").unwrap_or(word))
+            .find(|word| !word.is_empty() && !word.contains('='));
+        program = basename(named.unwrap_or(""));
     }
-    SHELLS.contains(&program)
+    let program = program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    OTHER_LANGUAGES.contains(&program)
 }
 
 /// The most bytes of a script file `exec_reason` inspects.
@@ -128,9 +135,6 @@ pub fn exec_reason(program: &str, args: &[String], cwd: &std::path::Path) -> Opt
     }
 
     let interpreted = INTERPRETERS.contains(&name);
-    if interpreted && !SHELLS.contains(&name) {
-        return None;
-    }
 
     let path: std::path::PathBuf = if candidate.contains('/') || candidate.contains('\\') {
         cwd.join(&candidate)
@@ -159,8 +163,17 @@ pub fn exec_reason(program: &str, args: &[String], cwd: &std::path::Path) -> Opt
     {
         return None;
     }
-    if !interpreted && !is_shell_file(head) {
-        return None;
+    if !interpreted {
+        if is_other_language(head) {
+            return None;
+        }
+    } else if !SHELLS.contains(&name) {
+        // Its own language is not shell text. Perl and Ruby hand a file to the program its `#!`
+        // line names, so a line that names no other language is read.
+        let text = head.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(head);
+        if !text.starts_with(b"#!") || is_other_language(text) {
+            return None;
+        }
     }
     if bytes.len() > EXEC_FILE_CAP {
         return Some("script too large for the destructive guard to inspect");

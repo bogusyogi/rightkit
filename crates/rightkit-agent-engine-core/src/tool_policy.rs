@@ -327,6 +327,7 @@ impl RuleValues {
 
     /// One rule target for each command and each path, or the bare tool when there is neither. A
     /// target never carries both: a rule matches one of them and would not look at the other.
+    /// The absolute spellings are apart, in [`Self::absolute_targets`].
     fn targets(&self, tool: &str) -> Vec<ToolRuleTarget> {
         let target = || ToolRuleTarget::new(tool);
         let mut targets: Vec<ToolRuleTarget> = self
@@ -337,6 +338,7 @@ impl RuleValues {
             .chain(
                 self.respelled
                     .iter()
+                    .filter(|(_, spelling)| !is_absolute(spelling))
                     .map(|(_, spelling)| target().with_path(spelling)),
             )
             .collect();
@@ -344,6 +346,15 @@ impl RuleValues {
             targets.push(target());
         }
         targets
+    }
+
+    /// Targets for the absolute spellings, which only a rule for an absolute path may judge.
+    fn absolute_targets(&self, tool: &str) -> Vec<ToolRuleTarget> {
+        self.respelled
+            .iter()
+            .filter(|(_, spelling)| is_absolute(spelling))
+            .map(|(_, spelling)| ToolRuleTarget::new(tool).with_path(spelling))
+            .collect()
     }
 
     /// The other spellings of `path`.
@@ -369,6 +380,21 @@ fn slashed(path: &str) -> String {
 
 fn has_drive(path: &str) -> bool {
     path.as_bytes().get(1) == Some(&b':')
+}
+
+/// Whether a [`slashed`] path starts at the top of a disk.
+fn is_absolute(path: &str) -> bool {
+    path.starts_with('/') || has_drive(path)
+}
+
+/// `path` as the disk takes it: its nearest existing part resolved, the rest as written. For a
+/// name `contain_lenient` refuses and Windows opens all the same (`private.` is `private`).
+fn as_opened(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    path.ancestors().find_map(|head| {
+        let mut real = std::fs::canonicalize(head).ok()?;
+        real.push(path.strip_prefix(head).ok()?);
+        Some(real)
+    })
 }
 
 /// An absolute path without `.`, `..` and doubled slashes, by its text.
@@ -426,9 +452,14 @@ fn respellings(root: &std::path::Path, path: &str) -> Vec<String> {
     let mut out = vec![full.clone()];
     if let Some(relative) = roots.iter().find_map(|root| below(&full, root)) {
         let mut relatives = vec![relative.to_string()];
-        if let (Some(real), Ok(led_to)) = (&real, rightkit_fs::contain_lenient(root, relative)) {
-            let led_to = collapsed(&slashed(&led_to.to_string_lossy()));
-            relatives.extend(below(&led_to, real).map(String::from));
+        if let Some(real) = &real {
+            let led_to = rightkit_fs::contain_lenient(root, relative)
+                .ok()
+                .or_else(|| as_opened(&root.join(relative)));
+            if let Some(led_to) = led_to {
+                let led_to = collapsed(&slashed(&led_to.to_string_lossy()));
+                relatives.extend(below(&led_to, real).map(String::from));
+            }
         }
         for relative in relatives {
             out.extend(roots.iter().map(|root| format!("{root}/{relative}")));
@@ -588,17 +619,25 @@ fn rule_match(
         .collect();
     // A deny, and an ask written for one argument, fire on any value in the call.
     let mut asked = None;
-    for target in names.iter().flat_map(|name| {
-        let mut targets = arguments.every.targets(name);
-        targets.push(ToolRuleTarget::new(name));
-        targets
-    }) {
-        match rules.effective_match_for(&target) {
-            Some(rule) if rule.effect == Deny => return Some(rule),
-            Some(rule) if rule.effect == Ask && rule.pattern.contains('(') => {
+    for name in &names {
+        let mut written = arguments.every.targets(name);
+        written.push(ToolRuleTarget::new(name));
+        let absolute = arguments.every.absolute_targets(name);
+        let found = written
+            .iter()
+            .filter_map(|target| rules.effective_match_for(target))
+            .chain(
+                absolute
+                    .iter()
+                    .filter_map(|target| rules.effective_match_for_absolute_spelling(target)),
+            );
+        for rule in found {
+            if rule.effect == Deny {
+                return Some(rule);
+            }
+            if rule.effect == Ask && rule.pattern.contains('(') {
                 asked.get_or_insert(rule);
             }
-            _ => {}
         }
     }
     if asked.is_some() {
@@ -838,6 +877,41 @@ mod command_argument_tests {
             assert_eq!(decide(deny, "public/key"), Some(PermissionDecision::Deny));
         }
         std::fs::remove_dir_all(&root).expect("clean up");
+    }
+
+    #[test]
+    fn folders_above_the_workspace_are_no_part_of_a_relative_rule() {
+        let base = std::env::temp_dir().join(format!("rk-deny-above-{}", std::process::id()));
+        let root = base.join("private").join("app");
+        std::fs::create_dir_all(root.join("sub/private")).expect("workspace");
+        std::fs::write(root.join("sub/private/key"), "x").expect("key");
+        let decide = |pattern: &str, effect: PermissionDecision, path: &str| {
+            let mut rules = RuleStore::new();
+            rules.add(rule(pattern, effect));
+            let call = call("read_file", json!({ "path": path }));
+            let mut arguments = RuleArguments::of(&call);
+            arguments.respell(&root);
+            effective_rule_match_for_call(&rules, &call, &arguments).map(|rule| rule.effect)
+        };
+        let above = "read_file(**/private/**)";
+        let inside = format!("read_file({})", root.join("sub/*").to_string_lossy());
+        for effect in [PermissionDecision::Deny, PermissionDecision::Ask] {
+            assert_eq!(decide(above, effect, "src/main.rs"), None);
+            assert_eq!(decide(above, effect, "sub/private/key"), Some(effect));
+            assert_eq!(decide(&inside, effect, "sub/private/key"), Some(effect));
+            assert_eq!(decide(&inside, effect, "src/main.rs"), None);
+        }
+        // Windows drops the dot and opens the same file.
+        #[cfg(windows)]
+        for path in ["sub/private./key", "sub/private./new"] {
+            let deny = PermissionDecision::Deny;
+            assert_eq!(
+                decide("read_file(sub/private/*)", deny, path),
+                Some(deny),
+                "{path}"
+            );
+        }
+        std::fs::remove_dir_all(&base).expect("clean up");
     }
 
     #[test]

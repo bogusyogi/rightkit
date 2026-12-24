@@ -337,6 +337,11 @@ fn normalize(path: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Whether `text` is written from the top of a disk: `/x`, `\x`, `C:\x`.
+pub(crate) fn starts_at_the_top(text: &str) -> bool {
+    text.starts_with(['/', '\\']) || text.as_bytes().get(1) == Some(&b':')
+}
+
 /// Lexically collapse `.`, `..` and repeated slashes so `a/../.env` or
 /// `x//.git/config` cannot dodge a glob. Callers test BOTH the raw and the
 /// collapsed form, so collapsing can only add denials, never remove one.

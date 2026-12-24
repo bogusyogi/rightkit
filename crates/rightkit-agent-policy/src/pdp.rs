@@ -1,4 +1,5 @@
 use crate::decision_log::DecisionLog;
+use crate::deny_globs::starts_at_the_top;
 use crate::types::PermissionDecision;
 use crate::workspace_trust_gate::WorkspaceTrustGate;
 
@@ -51,7 +52,8 @@ impl PolicyRequest {
     }
 
     /// Another way to write the request's `path` (absolute, or relative to the workspace). Only a
-    /// Deny rule's `path` and `file` conditions look at it.
+    /// Deny rule's `path` and `file` conditions look at it, and at an absolute one only a condition
+    /// with an absolute value.
     pub fn with_path_spelling(self, spelling: impl Into<String>) -> Self {
         self.with_attribute(PATH_SPELLING, spelling)
     }
@@ -185,12 +187,22 @@ impl PolicyRule {
                 .attributes
                 .iter()
                 .any(|attribute| attribute.key == condition.attribute);
+            let value = condition.value.to_lowercase().replace('\\', "/");
+            // The folders above the workspace are no part of what a relative value names.
+            let from_the_top = match condition.op {
+                CondOp::In | CondOp::StartsWithAny => {
+                    value.split(',').any(|item| starts_at_the_top(item.trim()))
+                }
+                _ => starts_at_the_top(&value),
+            };
             let spellings: Vec<Attribute> = req
                 .attributes
                 .iter()
                 .filter(|attribute| {
                     has_path
-                        && (attribute.key == condition.attribute || attribute.key == PATH_SPELLING)
+                        && (attribute.key == condition.attribute
+                            || (attribute.key == PATH_SPELLING
+                                && (from_the_top || !starts_at_the_top(&attribute.value))))
                 })
                 .flat_map(|attribute| {
                     [
@@ -200,12 +212,7 @@ impl PolicyRule {
                 })
                 .map(|value| Attribute::new(condition.attribute.clone(), value.to_lowercase()))
                 .collect();
-            Condition::new(
-                condition.attribute.clone(),
-                condition.op,
-                condition.value.to_lowercase(),
-            )
-            .matches(&spellings)
+            Condition::new(condition.attribute.clone(), condition.op, value).matches(&spellings)
         })
     }
 }
@@ -728,6 +735,24 @@ mod gated_tests {
         assert!(!deny.matches(&read("public/x")));
         // A spelling alone is not a path.
         assert!(!deny.matches(&PolicyRequest::new("read_file").with_path_spelling("secrets/x")));
+    }
+
+    #[test]
+    fn an_absolute_spelling_is_compared_only_with_an_absolute_value() {
+        let deny = |op, value: &str| {
+            PolicyRule::new("r", PermissionDecision::Deny, "read_file")
+                .with_condition(Condition::new("path", op, value))
+        };
+        let read = |path: &str, spelling: &str| {
+            PolicyRequest::new("read_file")
+                .with_attribute("path", path)
+                .with_path_spelling(spelling)
+        };
+        let main = read("src/main.rs", "/private/tmp/app/src/main.rs");
+        assert!(!deny(CondOp::Contains, "private/").matches(&main));
+        assert!(deny(CondOp::StartsWith, "/private/tmp/app/src/").matches(&main));
+        let key = read("secrets/key", "C:/app/secrets/key");
+        assert!(deny(CondOp::StartsWith, "C:\\app\\secrets\\").matches(&key));
     }
 
     #[test]

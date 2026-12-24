@@ -130,6 +130,11 @@ impl Rule {
         }
     }
 
+    fn names_an_absolute_path(&self) -> bool {
+        split_qualified_pattern(self.pattern.trim())
+            .is_some_and(|(_, arg)| crate::deny_globs::starts_at_the_top(arg))
+    }
+
     /// Compound-aware shell matching (a rule for one command must never
     /// authorize a chained one).
     ///
@@ -608,12 +613,27 @@ impl RuleStore {
     }
 
     pub fn effective_match_for(&self, target: &ToolRuleTarget) -> Option<Rule> {
+        self.effective_match_among(target, |_| true)
+    }
+
+    /// [`Self::effective_match_for`] for a target whose path is an absolute spelling worked out
+    /// from what the call wrote. Only a rule written for an absolute path looks at it: the folders
+    /// above the workspace are no part of what `**/private/**` names.
+    pub fn effective_match_for_absolute_spelling(&self, target: &ToolRuleTarget) -> Option<Rule> {
+        self.effective_match_among(target, Rule::names_an_absolute_path)
+    }
+
+    fn effective_match_among(
+        &self,
+        target: &ToolRuleTarget,
+        looks: fn(&Rule) -> bool,
+    ) -> Option<Rule> {
         // Deny wins over every allow/ask regardless of source: a session
         // "allow" must never override a project/user/builtin deny.
         if let Some(rule) = self
             .rules
             .iter()
-            .find(|r| r.effect == PermissionDecision::Deny && r.matches_target(target))
+            .find(|r| r.effect == PermissionDecision::Deny && looks(r) && r.matches_target(target))
         {
             return Some(rule.clone());
         }
@@ -636,7 +656,7 @@ impl RuleStore {
 
         for source in &precedence_order {
             for rule in &self.rules {
-                if rule.source != *source {
+                if rule.source != *source || !looks(rule) {
                     continue;
                 }
                 let hit = match &compound_stages {

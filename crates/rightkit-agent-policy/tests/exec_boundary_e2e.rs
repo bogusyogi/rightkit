@@ -103,6 +103,27 @@ fn a_program_of_another_language_is_not_read_as_shell_code() {
 }
 
 #[test]
+fn a_first_line_that_names_no_other_language_leaves_the_file_inspected() {
+    let d = dir("first-line");
+    let run = d.join("run").to_string_lossy().into_owned();
+    for first_line in [
+        "#!",
+        "\u{feff}#!/usr/bin/env node",
+        "#!/usr/bin/env -Sbash",
+        "#!/usr/bin/env -u X bash",
+        "#!/bin/rbash",
+    ] {
+        std::fs::write(d.join("run"), format!("{first_line}\nrm -rf /*\n")).unwrap();
+        assert!(exec_reason(&run, &[], &d).is_some(), "{first_line}");
+    }
+    std::fs::write(d.join("x"), "#!/bin/bash\nrm -rf /*\n").unwrap();
+    assert!(exec_reason("perl", &["x".into()], &d).is_some());
+    std::fs::write(d.join("y"), "#!/usr/bin/python3.12\nshutdown()\n").unwrap();
+    assert_eq!(exec_reason("python3", &["y".into()], &d), None);
+    done(&d);
+}
+
+#[test]
 fn an_oversized_script_is_refused_not_half_checked() {
     let d = dir("oversized");
     let mut text = String::new();
