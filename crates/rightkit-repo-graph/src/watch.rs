@@ -1312,13 +1312,21 @@ impl NativeWatcher {
     }
 
     fn apply_known_event(&mut self, event: &WatchEvent) {
-        let remove = |entries: &mut Vec<SnapshotEntry>, path: &str| {
-            entries
-                .retain(|entry| entry.path != path && !entry.path.starts_with(&format!("{path}/")));
-        };
         let path = event.rename_to.as_deref().unwrap_or(&event.path);
         let full_path = self.config.root.join(path);
         let looked = (event.kind != EventKind::Delete).then(|| fs::symlink_metadata(&full_path));
+        // A file that took a folder's name says nothing of what the folder held (it may have moved
+        // away within one debounce): that stays, for the next reconcile to find gone.
+        let file_now = matches!(&looked, Some(Ok(metadata)) if metadata.is_file());
+        let remove = |entries: &mut Vec<SnapshotEntry>, path: &str| {
+            entries.retain(|entry| {
+                if file_now {
+                    entry.path != path || entry.kind == EntryKind::Directory
+                } else {
+                    entry.path != path && !entry.path.starts_with(&format!("{path}/"))
+                }
+            });
+        };
         if matches!(&looked, Some(Err(error)) if refused(error)) {
             // Unknown, not gone: what was held stays, unread, so a later delete is still seen.
             self.mark_unread(
@@ -1783,6 +1791,30 @@ mod tests {
             digest: None,
             reason: reason.map(str::to_owned),
         }
+    }
+
+    /// The folder moves away and a file takes its name before the events are read, which merges
+    /// them into the creation of that file.
+    #[test]
+    fn a_file_that_takes_a_folders_name_hides_none_of_its_deletes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap().join("repo");
+        fs::create_dir_all(root.join("lib")).unwrap();
+        fs::write(root.join("lib/b.rs"), "pub fn beta() {}\n").unwrap();
+        let mut watcher = NativeWatcher::start(SnapshotConfig::new(&root)).unwrap();
+        fs::rename(root.join("lib"), root.with_file_name("moved")).unwrap();
+        fs::write(root.join("lib"), "").unwrap();
+        watcher.apply_known_event(&WatchEvent {
+            kind: EventKind::Create,
+            path: "lib".to_owned(),
+            rename_to: None,
+            source_clock: 1,
+        });
+        assert!(watcher
+            .reconcile_now(|_| Ok(()))
+            .unwrap()
+            .iter()
+            .any(|seen| seen.kind == EventKind::Delete && seen.path == "lib/b.rs"));
     }
 
     #[test]
