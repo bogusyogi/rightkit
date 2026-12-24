@@ -1,5 +1,6 @@
 //! Terminal output and command handling shared by application command-line programs.
 
+pub mod account_cmd;
 pub mod args;
 pub mod capture;
 pub mod contract;

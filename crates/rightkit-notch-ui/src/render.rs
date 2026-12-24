@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use crate::card::{Button, CardContent, Head, Hit, Lead, Live, Mark, Pill, Row, Tone};
 use crate::layout::{
     self, Badges, CellView, Edge, Handle, INK_PRIMARY, PROGRESS_STROKE, RING, RING_TRACK_ALPHA,
-    TRACK_STROKE, WEEKLY_DASH, WEEKLY_OUTSIDE_RADIUS, WEEKLY_RADIUS, WEEKLY_STROKE,
+    TRACK_STROKE, WEEKLY_DASH, WEEKLY_OUTSIDE_RADIUS, WEEKLY_STROKE,
 };
 use crate::motion::{self, Pose};
 use crate::text::{visible_prefix, visible_suffix};
@@ -466,18 +466,29 @@ fn draw_reading(
     canvas: &mut Canvas,
     text: &mut TextPainter,
     reading: &str,
-    (cx, cy): (f32, f32),
+    centre: (f32, f32),
     edge: Edge,
     s: f32,
 ) {
+    if let Some((mask, x, y)) = place_reading(text, reading, centre, edge, s) {
+        canvas.draw_mask(&mask, x, y, INK_PRIMARY, 1.0);
+    }
+}
+
+/// The text of a ring's reading and where its top left goes, as [`draw_reading`] puts it.
+pub(crate) fn place_reading(
+    text: &mut TextPainter,
+    reading: &str,
+    (cx, cy): (f32, f32),
+    edge: Edge,
+    s: f32,
+) -> Option<(Mask, i32, i32)> {
     let size = if reading.contains('/') {
         layout::LABEL_PAIR_SIZE
     } else {
         layout::LABEL_SIZE
     };
-    let Some(mask) = text.render(reading, px(size, s), true) else {
-        return;
-    };
+    let mask = text.render(reading, px(size, s), true)?;
     let reach = (RING / 2.0 + layout::LABEL_GAP + layout::LABEL_LINE / 2.0) * s;
     let middle = if edge == Edge::Bottom {
         cy - reach
@@ -486,7 +497,7 @@ fn draw_reading(
     };
     let x = (cx - mask.width as f32 / 2.0).round() as i32;
     let y = (middle - mask.height as f32 / 2.0).round() as i32;
-    canvas.draw_mask(&mask, x, y, INK_PRIMARY, 1.0);
+    Some((mask, x, y))
 }
 
 /// A ring's tag ("A", "B"), bottom right inside the track, so it never
@@ -1185,11 +1196,7 @@ fn draw_cell(
         );
     }
     // The second ring: inside the main ring, outside it, or not drawn; solid or dashed.
-    let second = match crate::host::weekly_ring() {
-        crate::host::WeeklyRing::Off => None,
-        crate::host::WeeklyRing::Inside => Some(WEEKLY_RADIUS),
-        crate::host::WeeklyRing::Outside => Some(WEEKLY_OUTSIDE_RADIUS),
-    };
+    let second = layout::second_ring_radius(crate::host::weekly_ring());
     if let (Some(inner), Some(second)) = (view.inner, second) {
         let fraction = f32::from(inner) / 100.0;
         let (track, progress) = (RING_TRACK_ALPHA * 0.7 * dim, 0.8 * dim);

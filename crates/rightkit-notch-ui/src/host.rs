@@ -81,7 +81,6 @@ pub(crate) fn switch_on(key: &str) -> bool {
     HOST.get().is_some_and(|host| host.switch_on(key))
 }
 
-#[cfg(windows)]
 pub(crate) fn weekly_ring() -> WeeklyRing {
     HOST.get()
         .map_or(WeeklyRing::Inside, |host| host.weekly_ring())

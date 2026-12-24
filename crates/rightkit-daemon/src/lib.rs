@@ -133,9 +133,9 @@ pub use discovery::{
     InstalledCliDiscovery, InstalledCliProbeFailure,
 };
 pub use host_call::{
-    call_sibling_host, discovery_bearer, engine_trouble, is_elevated, is_starting, EngineHost,
-    EngineTrouble, SiblingCallError, ENGINE_ELEVATED, ENGINE_SHUTTING_DOWN, ENGINE_STARTING,
-    ENGINE_START_TIMEOUT, ENGINE_UNRESPONSIVE,
+    call_sibling_host, discovery_bearer, engine_trouble, is_elevated, is_starting, CallDeadline,
+    CallWaits, EngineHost, EngineTrouble, SiblingCallError, ENGINE_ELEVATED, ENGINE_SHUTTING_DOWN,
+    ENGINE_STARTING, ENGINE_START_TIMEOUT, ENGINE_UNRESPONSIVE,
 };
 pub use license_snapshot::{deliver_license_snapshot, SnapshotDeliveryError};
 pub use private::{

@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.9.12
+- Additive, moved from a host: `host_link::Failure::message`, a refusal's words without its code. Not compiled.
+- Additive, moved from an app, not compiled: `CallWaits`, `CallDeadline` and `EngineHost::call_by`, the standard, longer, bounded and quick deadlines of an engine call.
 - Additive, moved from a host: `suite_peer_policy`, `SUITE_MAC_TEAM_ID` and `SUITE_WINDOWS_SIGNER_COMMON_NAME`, the one signer policy for a host that admits only suite-signed peers. Same two signers as before. Not compiled or run.
 
 ## 0.9.11

@@ -3,6 +3,11 @@
 ## Unreleased
 - `useUpdates().restart`: asks the client again for the restart that did not happen after an install, for a host's `onRestart`. Moved from an app. Additive, not compiled.
 - `useSettingsPage` takes `entrySections`: a row `sectionFor` does not place opens the section whose `entries` list it, so a host no longer names the standard sections' rows itself. Additive. Written, not compiled.
+- Rules moved from an app, additive, not compiled: `useHostLogView`, `correctionStart`, `useFactProfile().canAnswer`.
+- Dictation page rules moved from an app, additive, not compiled: `DEFAULT_HISTORY_RETENTION`, `dictationLanguagePick`, `micAccessRow`, `useKeyRows().row`, `useDraftCommit` of any value with `commitValue`, `useHostRead` `onOpen`, `useScrollToAnchor`, `isCustomChord`.
+- Rules moved from an app, additive, not compiled: `offersKeyReplace`, `publishedSwitch`, `publishedText`; `./nearby-share-logic` `chatSwitchOffered`, and `unverified`, `canForget` on `trustRowFacts`.
+- Rules moved from an app, additive, not compiled: `./account-logins-logic` `cachedAt`, `canForget`, `accountActions`; `needsInputMonitoring`; `rowPresence`; `updatesView().restore`.
+- Rules moved from an app, additive, not compiled: `./remote-approvals-logic` `decisionPin`, and `canDecide`, `canApprove`, `approve`, `lacksPin` from `useRemoteApprovals`; `notSavedText`; `useOwnerPinEntry` `ready` and `submit`; `useCapDraft` `shownText` and `canSave` (its words now take `noAmount` too).
 - `useModelUpdateTriggers` takes `onNavigateRequest`, run when a navigation request names the prompt's model, so a host no longer matches that request a second time. Additive. Written, not compiled.
 - Fix: `licenseSection`: `onActivated` fired after "Verify purchase" on an active licence. It now follows an activation only; `useLicenseSection` takes `onActivated`.
 - `useDeviceKeySync`: `keyElsewhere` after `createKey` is refused with `sync_key_elsewhere`, and `replaceKey`, from the optional `DeviceKeySyncClient.replaceKey`, for a key that is lost; the next status read drops the offer. Moved from an app (bogusyogi/prana#774). Additive, not compiled.

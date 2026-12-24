@@ -162,6 +162,16 @@ pub fn profile_areas(specialist: &str) -> Result<Vec<String>> {
         .ok_or_else(|| Refusal::new("memory_failed", "Membrane returned no profile access"))
 }
 
+/// [`profile_areas`] of a specialist that may run, and whether its grant could be read; a grant
+/// that cannot be read is no areas.
+pub fn runnable_profile_areas(specialist: &str) -> Result<(Vec<String>, bool)> {
+    domains::runnable(specialist)?;
+    Ok(match profile_areas(specialist) {
+        Ok(areas) => (areas, true),
+        Err(_) => (Vec::new(), false),
+    })
+}
+
 fn scoped_push(specialist: &str, args: &Value) -> Result<Value> {
     let text = args["text"]
         .as_str()
@@ -523,5 +533,16 @@ pub fn search_call(settings: &Settings, call: &Call, args: &Value) -> Result<Val
             }
             Ok(answer)
         }
+    }
+}
+
+#[cfg(test)]
+mod area_tests {
+    use super::*;
+
+    #[test]
+    fn a_specialist_that_may_not_run_has_no_areas_to_read() {
+        let refused = runnable_profile_areas("../other").unwrap_err();
+        assert_eq!(refused.code, "unknown_specialist");
     }
 }

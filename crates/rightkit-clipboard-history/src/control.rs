@@ -217,6 +217,26 @@ enum PressOn {
     Tab(String),
 }
 
+/// The names of the two tabs that are not boards.
+#[derive(Clone, Copy, Debug)]
+pub struct TabNames<'a> {
+    pub history: &'a str,
+    pub pinned: &'a str,
+}
+
+/// One pill of the tab row.
+pub struct TabPill {
+    pub label: String,
+    pub tab: Tab,
+    /// The id of its board, if it is a board.
+    pub board: Option<String>,
+    /// The colour of its dot, as `#RRGGBB`.
+    pub colour: Option<String>,
+    pub selected: bool,
+    /// Its name is being typed; `label` is what is typed so far.
+    pub editing: bool,
+}
+
 /// What the open browser shows and has picked.
 pub struct Browse {
     pub snap: Snapshot,
@@ -250,6 +270,50 @@ impl Default for Browse {
 }
 
 impl Browse {
+    /// The tab row: history, pinned, the boards in order, then the board being created. A board
+    /// being renamed reads what is typed.
+    pub fn tabs(&self, names: TabNames<'_>) -> Vec<TabPill> {
+        let fixed = |label: &str, view: View| TabPill {
+            label: label.to_string(),
+            selected: self.view == view,
+            tab: Tab::View(view),
+            board: None,
+            colour: None,
+            editing: false,
+        };
+        let typed = |naming: &Naming| naming.text.iter().collect::<String>();
+        let mut pills = vec![
+            fixed(names.history, View::History),
+            fixed(names.pinned, View::Pinned),
+        ];
+        for board in &self.snap.boards {
+            let renaming = self
+                .naming
+                .as_ref()
+                .filter(|naming| naming.rename.as_deref() == Some(board.id.as_str()));
+            let view = View::Board(board.id.clone());
+            pills.push(TabPill {
+                label: renaming.map_or_else(|| board.name.clone(), typed),
+                selected: self.view == view,
+                tab: Tab::View(view),
+                board: Some(board.id.clone()),
+                colour: Some(board.colour.clone()),
+                editing: renaming.is_some(),
+            });
+        }
+        if let Some(naming) = self.naming.as_ref().filter(|n| n.rename.is_none()) {
+            pills.push(TabPill {
+                label: typed(naming),
+                tab: Tab::New,
+                board: None,
+                colour: Some(model::PALETTE[7].1.to_string()),
+                selected: false,
+                editing: true,
+            });
+        }
+        pills
+    }
+
     /// The footer in order of precedence: a waiting confirmation, a held history, a live
     /// message, the pinned size, then the count of a narrowed list.
     pub fn footer(&self, message: Option<&Message>) -> Option<Footer> {
@@ -1425,6 +1489,27 @@ mod tests {
         assert_eq!(Key::from_vk(0x30), Key::Other);
         assert_eq!(Key::from_vk(0x1B), Key::Escape);
         assert_eq!(Key::from_vk(0x5A), Key::Z);
+    }
+
+    #[test]
+    fn the_tab_row_ends_with_the_board_being_created() {
+        let mut browse = Browse::new();
+        browse.view = View::Pinned;
+        browse.naming = Some(Naming {
+            text: vec!['a', 'b'],
+            rename: None,
+            add: None,
+        });
+        let pills = browse.tabs(TabNames {
+            history: "History",
+            pinned: "Pinned",
+        });
+        let labels: Vec<&str> = pills.iter().map(|pill| pill.label.as_str()).collect();
+        assert_eq!(labels, ["History", "Pinned", "ab"]);
+        let selected: Vec<bool> = pills.iter().map(|pill| pill.selected).collect();
+        assert_eq!(selected, [false, true, false]);
+        assert!(pills[2].editing);
+        assert_eq!(pills[2].colour.as_deref(), Some(model::PALETTE[7].1));
     }
 
     #[test]

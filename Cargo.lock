@@ -13546,6 +13546,7 @@ dependencies = [
 name = "rightkit-overlay-win"
 version = "0.1.9"
 dependencies = [
+ "rightkit-a11y-win",
  "rightkit-automation",
  "rightkit-overlay",
  "rightkit-wait",
@@ -14277,6 +14278,7 @@ dependencies = [
 name = "rightkit-spend"
 version = "0.2.5"
 dependencies = [
+ "rightkit-app-cli",
  "rightkit-approvals",
  "rightkit-credentials",
  "rightkit-crypto",
@@ -14322,6 +14324,7 @@ dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.3",
  "hkdf",
+ "rightkit-app-cli",
  "rightkit-credentials",
  "rightkit-crypto",
  "rightkit-fs",

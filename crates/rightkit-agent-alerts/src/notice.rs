@@ -154,6 +154,39 @@ impl Kind {
         matches!(self, Kind::SessionLimitReached | Kind::WeeklyLimitReached)
     }
 
+    /// Whether the card is about one provider's usage or sessions.
+    pub fn about_provider(self) -> bool {
+        matches!(
+            self,
+            Kind::Reset
+                | Kind::SessionLimitReached
+                | Kind::WeeklyLimitReached
+                | Kind::Finished
+                | Kind::Blocked
+        )
+    }
+
+    /// The kind and level an accessibility tree names a showing card by. Both drive levels are
+    /// `drive_full`, told apart by the level.
+    pub fn tree_mark(self) -> (&'static str, &'static str) {
+        match self {
+            Kind::Reset => ("reset", ""),
+            Kind::SessionLimitReached => ("session_limit_reached", ""),
+            Kind::WeeklyLimitReached => ("weekly_limit_reached", ""),
+            Kind::Finished => ("finished", ""),
+            Kind::Blocked => ("blocked", ""),
+            Kind::DriveFilling => ("drive_full", "70"),
+            Kind::DriveFull => ("drive_full", "90"),
+            Kind::DriveHealth => ("drive_health", ""),
+            Kind::Clipboard => ("clipboard", ""),
+            Kind::ClipboardOff => ("clipboard_off", ""),
+            Kind::Answer => ("answer", ""),
+            Kind::HubLatched => ("hub_latched", ""),
+            Kind::EngineStalled => ("engine_stalled", ""),
+            Kind::EnginePaused => ("engine_paused", ""),
+        }
+    }
+
     pub fn press(self) -> Option<Press> {
         match self {
             _ if self.is_drive() => Some(Press::OpenStorage),
@@ -230,4 +263,21 @@ pub fn raised(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shown_card_is_named_by_kind_and_level() {
+        assert_eq!(Kind::DriveFilling.tree_mark(), ("drive_full", "70"));
+        assert_eq!(Kind::DriveFull.tree_mark(), ("drive_full", "90"));
+        assert_eq!(
+            Kind::SessionLimitReached.tree_mark(),
+            ("session_limit_reached", "")
+        );
+        assert!(Kind::Blocked.about_provider());
+        assert!(!Kind::Answer.about_provider());
+    }
 }

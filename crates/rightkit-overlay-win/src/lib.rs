@@ -100,6 +100,8 @@ pub mod takeover_request;
 pub mod takeover_runner;
 #[cfg(windows)]
 pub mod takeover_window;
+#[cfg(all(windows, feature = "uia"))]
+pub mod uia;
 
 pub use anim::{Animation, Easing, FrameInfo};
 pub use color::Rgba;

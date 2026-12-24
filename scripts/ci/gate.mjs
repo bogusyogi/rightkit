@@ -210,7 +210,7 @@ function plan() {
     process.exit(2);
   }
   const all = wantsAll;
-  const head = argOf("--head") ?? "HEAD"; // preflight names the commit that stands for uncommitted files
+  const head = argOf("--head") ?? "HEAD"; // local preflight may name the verified working tree
   const changedPaths = all ? [] : git("diff", "--name-only", "--diff-filter=ACDMRTUXB", base, head).stdout.split("\n").filter(Boolean);
   let configChanged = new Set();
   if (!all) {

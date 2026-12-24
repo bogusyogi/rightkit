@@ -1,4 +1,5 @@
 #if os(macOS)
+import Combine
 import RightKitSystem
 import XCTest
 @testable import RightKitAIUsage
@@ -148,6 +149,34 @@ final class UsageRulesTests: XCTestCase {
         source.error = .needsAuth
         await store.refresh(providerID: "b")?.value
         XCTAssertEqual(store.snapshots.first { $0.id == "b" }?.hasReading, false)
+    }
+
+    func testPublishedChangesFireForAStatusAndNotForTheSameStatusReadAgain() async throws {
+        let suite = "usage-changes-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = StubSource(id: "b")
+        let store = UsageStore(
+            providers: [source],
+            host: UsageStoreHost(
+                claudeID: "claude", firstID: "b", livelySystemIDs: [],
+                languageDidChange: Notification.Name("usage-changes-tests"), failure: { "\($0)" },
+                liveAccountName: { $0 }, isCommandInstalled: { _ in false }, runInTerminal: { _, _ in },
+                isDetailWanted: { false }, setDetailWanted: { _, _ in }, onTick: { _ in },
+                log: UsageLog(write: { _, _ in }, record: { _, _ in })),
+            archive: UsageArchive(defaults: defaults, key: "k", backoffKey: "b", primaryID: "p",
+                                  isKnownGlyph: { _ in true }, isCodex: { _ in false }))
+        var fired = 0
+        let watch = store.publishedChanges.sink { fired += 1 }
+        defer { watch.cancel() }
+        XCTAssertEqual(fired, 1)
+        await store.refresh(providerID: "b")?.value
+        let read = fired
+        await store.refresh(providerID: "b")?.value
+        XCTAssertEqual(fired, read)
+        source.error = .needsAuth
+        await store.refresh(providerID: "b")?.value
+        XCTAssertGreaterThan(fired, read)
     }
 }
 

@@ -16,10 +16,11 @@ default = []
 # `SealKey::from_keychain`: the approved-budget seal key held in the OS credential store.
 keychain = ["dep:rightkit-credentials"]
 # `project_budgets`: per-project budgets the owner approves, their command, and the mandate journal.
-project-budgets = ["keychain", "dep:rightkit-approvals", "dep:rightkit-owner-approvals", "dep:rightkit-fs", "dep:serde_json"]
+project-budgets = ["keychain", "dep:rightkit-app-cli", "dep:rightkit-approvals", "dep:rightkit-owner-approvals", "dep:rightkit-fs", "dep:serde_json"]
 
 [dependencies]
 rightkit-db = { version = "0.5.3", path = "../rightkit-db", default-features = false }
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli", optional = true }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials", optional = true }
 rightkit-approvals = { version = "0.2.4", path = "../rightkit-approvals", default-features = false, optional = true }

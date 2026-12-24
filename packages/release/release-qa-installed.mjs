@@ -5,6 +5,7 @@ import { realHostPaths } from "./managed-roots.mjs";
 import { spawnSync as defaultSpawnSync } from "./background-process.mjs";
 import { detachWithRetrySync } from "./hdiutil-detach.mjs";
 import { mountPointsFromAttach } from "./install-app.mjs";
+import { mainExecutableName } from "./mac-bundle-signing.mjs";
 import { preparePayloadCopy } from "./qa-payload-copy.mjs";
 
 export const QA_ALLOW_INSTALL_ENV = "RIGHT_RELEASE_QA_ALLOW_INSTALL";
@@ -107,6 +108,12 @@ export function assertWindowsInstallAllowed(env = process.env) {
 
 const describe = (result) => `${result?.stderr ?? ""}${result?.stdout ?? ""}`.trim() || result?.error?.message || `exit ${result?.status}`;
 
+/** The executable the bundle's CFBundleExecutable names, or null when there is no such file. */
+function macBinary(app) {
+  const binary = path.join(app, "Contents", "MacOS", mainExecutableName(app));
+  return lstatSync(binary, { throwIfNoEntry: false })?.isFile() ? binary : null;
+}
+
 function prepareMac({ sealedDir, name, tmpdir, spawn, log }) {
   const dmg = path.join(sealedDir, name);
   const mountRoot = mkdtempSync(path.join(tmpdir, "right-qa-dmg-"));
@@ -129,7 +136,7 @@ function prepareMac({ sealedDir, name, tmpdir, spawn, log }) {
   for (const mount of mounts) for (const entry of readdirSync(mount)) if (entry.endsWith(".app")) apps.push(path.join(mount, entry));
   if (apps.length !== 1) { cleanup(); throw new InstalledQaError("INSTALLED_QA_APP", `expected exactly one .app in ${name}; found ${apps.length}`); }
   log({ event: "installed-qa-mounted", dmg: name, mount: mountPoint, app: apps[0] });
-  return { kind: "dmg", installedApp: apps[0], installedDir: mountPoint, cleanup };
+  return { kind: "dmg", installedApp: apps[0], installedDir: mountPoint, binary: macBinary(apps[0]), cleanup };
 }
 
 /**
@@ -194,7 +201,8 @@ function prepareWindows({ sealedDir, name, tmpdir, spawn, log, env, installDir, 
     const exes = readdirSync(target).filter((entry) => lower(entry).endsWith(".exe") && lower(entry) !== "uninstall.exe" && lstatSync(path.join(target, entry)).isFile());
     const main = pickMainExe(exes, mainExe);
     log({ event: "installed-qa-installed", installer: name, dir: target, executables: exes, main });
-    return { kind: "nsis", installedApp: main ? path.join(target, main) : null, installedDir: target, cleanup };
+    const installedApp = main ? path.join(target, main) : null;
+    return { kind: "nsis", installedApp, installedDir: target, binary: installedApp, cleanup };
   } catch (error) { cleanup(); throw error; }
 }
 
@@ -212,7 +220,7 @@ function preparePayloadCopyArtifacts({ sealedDir, name, artifactSha256, payloadC
   } catch (error) { removeQaRoot(); throw error; }
   return {
     kind: copy.kind, artifact: name, artifactSha256, sealed: copy.sealed, hashExecutables: copy.hashExecutables,
-    installedApp: copy.installedApp, installedDir: copy.installedDir, qaRoot,
+    installedApp: copy.installedApp, installedDir: copy.installedDir, binary: copy.binary, qaRoot,
     cleanup: () => { try { copy.cleanup(); } finally { removeQaRoot(); } },
     env: {
       RIGHT_RELEASE_QA_INSTALLED_KIND: copy.kind,
@@ -249,7 +257,7 @@ export function prepareInstalledArtifacts({ sealedDir, manifest, platform, insta
   const cleanup = () => { opened.cleanup(); try { rmSync(qaRoot, { recursive: true, force: true }); } catch {  } };
   return {
     kind: opened.kind, artifact: name, artifactSha256, sealed, hashExecutables,
-    installedApp: opened.installedApp, installedDir: opened.installedDir, qaRoot, cleanup,
+    installedApp: opened.installedApp, installedDir: opened.installedDir, binary: opened.binary, qaRoot, cleanup,
     env: {
       RIGHT_RELEASE_QA_INSTALLED_KIND: opened.kind,
       RIGHT_RELEASE_QA_INSTALLED_ARTIFACT: name,

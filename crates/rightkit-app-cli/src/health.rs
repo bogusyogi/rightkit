@@ -5,6 +5,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
+use crate::report::strings;
+
 fn saved(path: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
@@ -64,6 +66,32 @@ pub fn health_summary(saved: &Value, more: &[&str]) -> Value {
         out[*key] = saved[*key].clone();
     }
     out
+}
+
+/// How a reported health record reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// Healthy, with what it watches switched off (`mode` is `disabled`).
+    Off,
+    Healthy,
+    /// Any other state, with the record's `reasons` and then its `details`.
+    Unhealthy(Vec<String>),
+    /// The record has no state.
+    Unreported,
+}
+
+/// The standing of `record`; its words come escaped for a terminal.
+pub fn standing(record: &Value) -> Standing {
+    match record["state"].as_str() {
+        Some("healthy") if record["mode"].as_str() == Some("disabled") => Standing::Off,
+        Some("healthy") => Standing::Healthy,
+        Some(_) => {
+            let mut reasons = strings(&record["reasons"]);
+            reasons.extend(strings(&record["details"]));
+            Standing::Unhealthy(reasons)
+        }
+        None => Standing::Unreported,
+    }
 }
 
 /// How one health record of the status answer is read from the state folder.
@@ -164,5 +192,17 @@ mod tests {
         std::fs::write(&path, format!(r#"{{"state":"odd","updated":{now}}}"#)).unwrap();
         assert!(fresh_state(&path, 60).is_none());
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_healthy_record_switched_off_reads_as_off() {
+        let off = serde_json::json!({"state": "healthy", "mode": "disabled"});
+        assert_eq!(standing(&off), Standing::Off);
+        let bad = serde_json::json!({"state": "unhealthy", "reasons": ["a"], "details": ["b"]});
+        assert_eq!(
+            standing(&bad),
+            Standing::Unhealthy(vec!["a".into(), "b".into()])
+        );
+        assert_eq!(standing(&Value::Null), Standing::Unreported);
     }
 }

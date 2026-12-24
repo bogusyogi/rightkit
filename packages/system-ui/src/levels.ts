@@ -19,5 +19,8 @@ export function pressureLevel(pressure: string): Level {
   return "ok";
 }
 
+/** A fraction held between 0 and 1. */
+export const clampFraction = (fraction: number): number => Math.min(Math.max(fraction, 0), 1);
+
 /** A fraction as a whole percentage between 0 and 100. */
-export const wholePercent = (fraction: number): number => Math.round(Math.min(Math.max(fraction, 0), 1) * 100);
+export const wholePercent = (fraction: number): number => Math.round(clampFraction(fraction) * 100);

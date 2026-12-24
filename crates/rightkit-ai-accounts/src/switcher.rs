@@ -44,7 +44,19 @@ pub enum Phase {
     Failed(String),
 }
 
+impl Slot {
+    /// Whether a press may switch to this account: not the running one, and nothing is running.
+    pub fn can_switch(&self, phase: &Phase) -> bool {
+        !self.active && !phase.busy()
+    }
+}
+
 impl Phase {
+    /// A switch or an add is running.
+    pub fn busy(&self) -> bool {
+        matches!(self, Phase::Working(_))
+    }
+
     /// How long the card may keep a list before asking for a fresh one.
     pub fn refresh_limit(&self) -> Duration {
         if matches!(self, Phase::Waiting(_)) {
@@ -130,4 +142,33 @@ pub fn next_account_name(taken: &[String]) -> String {
         .map(|n| format!("account{n}"))
         .find(|n| !taken.contains(n))
         .unwrap_or_else(|| "account".to_string())
+}
+
+#[cfg(test)]
+mod press_tests {
+    use super::{Phase, Slot};
+
+    #[test]
+    fn only_a_stopped_account_switches_and_only_while_nothing_runs() {
+        let mut slot = Slot {
+            slot: "1".to_string(),
+            label: "Work".to_string(),
+            active: false,
+            current: false,
+            signed_in: true,
+        };
+        let working = Phase::Working(String::new());
+        assert!(working.busy());
+        assert!(!slot.can_switch(&working));
+        for phase in [
+            Phase::Idle,
+            Phase::Waiting(String::new()),
+            Phase::Failed(String::new()),
+        ] {
+            assert!(!phase.busy());
+            assert!(slot.can_switch(&phase));
+        }
+        slot.active = true;
+        assert!(!slot.can_switch(&Phase::Idle));
+    }
 }

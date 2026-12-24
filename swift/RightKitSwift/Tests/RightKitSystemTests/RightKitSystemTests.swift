@@ -272,9 +272,28 @@ final class RightKitSystemTests: XCTestCase {
 
         let written = dir.resolvingSymlinksInPath().appendingPathComponent("Link.app").path
         XCTAssertTrue(RightKitLoginItem.isInstalled(bundleURL: link, at: written))
-        XCTAssertFalse(RightKitLoginItem.isInstalled(bundleURL: link, at: written, followingLink: false))
+        XCTAssertFalse(RightKitLoginItem.isInstalled(bundleURL: link, at: written, followingLinks: false))
         XCTAssertTrue(RightKitLoginItem.isInstalled(
-            bundleURL: link, at: real.resolvingSymlinksInPath().path, followingLink: false))
+            bundleURL: link, at: real.resolvingSymlinksInPath().path, followingLinks: false))
+    }
+
+    func testAnExactInstallPathIsNotSatisfiedByALinkToTheRunningBundle() throws {
+        let dir = try scratch().resolvingSymlinksInPath()
+        let real = dir.appendingPathComponent("Real.app")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        let installed = dir.appendingPathComponent("Installed.app")
+        try FileManager.default.createSymbolicLink(at: installed, withDestinationURL: real)
+        let exactly = { RightKitLoginItem.isInstalled(bundleURL: $0, at: $1, followingLinks: false) }
+        XCTAssertTrue(exactly(real, real.resolvingSymlinksInPath().path))
+        XCTAssertFalse(exactly(real, installed.path))
+        XCTAssertFalse(exactly(installed, installed.path))
+
+        let running = dir.appendingPathComponent("Running.app")
+        try FileManager.default.createSymbolicLink(at: running, withDestinationURL: Bundle.main.bundleURL)
+        XCTAssertTrue(RightKitLoginItem(requiredInstallPath: running.path).isAtRequiredInstallPath)
+        let exact = RightKitLoginItem(requiredInstallPath: running.path, followsInstallPathLinks: false)
+        XCTAssertFalse(exact.isAtRequiredInstallPath)
+        XCTAssertThrowsError(try exact.setEnabled(true))
     }
 
     // MARK: Permissions

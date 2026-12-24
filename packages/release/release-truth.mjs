@@ -1,7 +1,10 @@
 // Release facts a product checks before a release: one version everywhere, and installer and updater keys on the right
-// channel. The product passes its names, key prefixes and manifest texts; nothing here reads a file. Each function
-// returns the problems found, empty when the facts hold.
-import { basename } from "node:path";
+// channel. The product passes its names, key prefixes and manifest texts. Each `...Problems` function reads no file and
+// returns the problems found, empty when the facts hold. The two helpers at the end are for a module release config,
+// which gets no `{{...}}` templates.
+import { readFileSync } from "node:fs";
+import os from "node:os";
+import path, { basename } from "node:path";
 
 /**
  * One valid version in package.json, the release config, the Tauri config and every Cargo manifest.
@@ -64,4 +67,25 @@ export function releaseIdentityProblems({ product, tauriConfig, releaseConfig, p
   const blocked = new Set(releaseConfig.releaseSwitches?.forbid?.map((entry) => entry.name ?? entry));
   for (const name of forbidden) requireFact(blocked.has(name), `The ${product} binary scan must forbid ${name}`);
   return problems;
+}
+
+/**
+ * For a module release config: throws unless its `version` is the one in the app's package.json and Tauri config.
+ */
+export function requireAppReleaseVersion({ appRoot, product, app, version, tauriConfig = "src-tauri/tauri.conf.json" }) {
+  const readJson = (file) => JSON.parse(readFileSync(path.join(appRoot, file), "utf8"));
+  const problems = releaseVersionProblems({
+    product,
+    app,
+    version: readJson("package.json").version,
+    releaseConfig: { app, version },
+    tauriVersion: readJson(tauriConfig).version,
+    cargoManifests: {},
+  });
+  if (problems.length) throw new Error(`right-release.config.mjs version ${version}: ${problems.join("; ")}`);
+}
+
+/** A path under %LOCALAPPDATA%, resolved as a JSON config's {{localAppData}} is. */
+export function localAppDataPath(...segments) {
+  return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), ...segments);
 }

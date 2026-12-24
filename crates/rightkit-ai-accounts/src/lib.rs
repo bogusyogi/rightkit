@@ -34,6 +34,7 @@ pub mod desktop_roots;
 pub mod desktop_usage_cache;
 pub mod names;
 pub mod profile_watch;
+pub mod published_read;
 pub mod published_usage;
 pub mod publisher_process;
 pub mod runs;

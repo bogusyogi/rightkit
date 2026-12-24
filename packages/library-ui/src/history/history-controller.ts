@@ -121,6 +121,8 @@ export function useHistoryStats<R extends DeliveryRecordLike>(
   },
   active: boolean,
   revision: number,
+  /** The vocabulary's size where the host already knows it; it wins over the one read. */
+  knownTerms?: number | null,
 ): HistoryStats {
   const latest = useRef(client);
   latest.current = client;
@@ -144,7 +146,7 @@ export function useHistoryStats<R extends DeliveryRecordLike>(
     void host.terms().then((terms) => put({ terms: terms.length }), () => put({ terms: null }));
     return () => { stale = true; };
   }, [active, revision]);
-  return stats;
+  return { ...stats, terms: knownTerms ?? stats.terms };
 }
 
 /** While `active`, calls `changed` for every event of the given registrations. Keep `listeners` stable (module level). */

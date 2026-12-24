@@ -9,6 +9,7 @@ import { buildLaunch } from "./build-launch.mjs";
 import { resolveTargetRoot as cargoResolveTargetRoot } from "./cargo-target.mjs";
 import { buildAndEmbedNativeHelpers, validateNativeHelpers } from "./native-helpers.mjs";
 import { nodeHostTriple } from "./node-host-triple.mjs";
+import { requiredPinsProblem, requiredPinsProblems } from "./required-files.mjs";
 import { lockedTauriArgs } from "./tauri-locked.mjs";
 import { assertTargetDirUnchanged, removeFreshSources, stageArtifacts, verifySameContent } from "./managed-target-stage.mjs";
 
@@ -27,7 +28,7 @@ export class RecipeBuildError extends Error {
 const fail = (code, message, details) => { throw new RecipeBuildError(code, message, details); };
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const STEP_KEYS = new Set(["phase", "cmd", "args", "cwd", "env"]);
-const PLAN_KEYS = new Set(["version", "steps", "cleanup", "stability", "stage", "verifySidecars", "nativeHelpers", "boundTargets", "requiredFiles"]);
+const PLAN_KEYS = new Set(["version", "steps", "cleanup", "stability", "stage", "verifySidecars", "nativeHelpers", "boundTargets", "requiredFiles", "requiredPins"]);
 const VERIFY_SIDECARS_KEYS = new Set(["receipt", "target"]);
 const NATIVE_HELPERS_KEYS = new Set(["app", "helpers", "version", "forceArch", "configuration"]);
 const UNIVERSAL_TRIPLE = "universal-apple-darwin";
@@ -216,9 +217,11 @@ export function validateRecipePlan(plan) {
   const verifySidecars = validateVerifySidecars(plan.verifySidecars, errors);
   const nativeHelpers = validateNativeHelpersSection(plan.nativeHelpers, errors, boundTargets ?? []);
   const requiredFiles = validateRequiredFiles(plan.requiredFiles, errors);
+  const requiredPins = plan.requiredPins;
+  if (requiredPins !== undefined) errors.push(...requiredPinsProblems(requiredPins));
   if (boundTargets && stage && (stage.pre?.length || stage.post?.length)) errors.push("a plan that binds Cargo targets (a door split) plans no stage copies: the build output is read and signed in place (rightkit#924 copies are zero)");
   if (errors.length) fail("RECIPE_BUILD_PLAN_INVALID", `invalid recipe plan:\n${errors.map((line) => `- ${line}`).join("\n")}`, { errors });
-  return { version: RECIPE_BUILD_PLAN_VERSION, steps, ...(boundTargets ? { boundTargets } : {}), ...(cleanup ? { cleanup } : {}), ...(stability ? { stability } : {}), ...(stage ? { stage } : {}), ...(verifySidecars ? { verifySidecars } : {}), ...(nativeHelpers ? { nativeHelpers } : {}), ...(requiredFiles ? { requiredFiles } : {}) };
+  return { version: RECIPE_BUILD_PLAN_VERSION, steps, ...(boundTargets ? { boundTargets } : {}), ...(cleanup ? { cleanup } : {}), ...(stability ? { stability } : {}), ...(stage ? { stage } : {}), ...(verifySidecars ? { verifySidecars } : {}), ...(nativeHelpers ? { nativeHelpers } : {}), ...(requiredFiles ? { requiredFiles } : {}), ...(requiredPins ? { requiredPins } : {}) };
 }
 
 export const OWN_RIGHT_RELEASE = fileURLToPath(new URL("./cli/right-release.mjs", import.meta.url));
@@ -426,6 +429,10 @@ export function runRecipeBuild(rawPlan, { appRoot, env = process.env, platform =
     if (step.phase === "build" && plan.requiredFiles) {
       const missing = plan.requiredFiles.filter((file) => { try { return !(fs?.statSync ?? nodeStatSync)(path.resolve(appRoot, file)).isFile(); } catch { return true; } });
       if (missing.length) fail("RECIPE_BUILD_REQUIRED_FILES_MISSING", `required files are missing after the prepare steps (${missing.length}): ${missing.join(", ")}; the build is invalid without them`, { missing });
+    }
+    if (step.phase === "build" && plan.requiredPins) {
+      const problem = requiredPinsProblem(appRoot, plan.requiredPins);
+      if (problem) fail("RECIPE_BUILD_REQUIRED_PINS_MISMATCH", `the build is invalid: ${problem}`);
     }
     if (step.phase === "build" && plan.verifySidecars) verifyUniversalSidecars(plan.verifySidecars, { appRoot, spawnSync, env, log, ...(fs?.readFileSync ? { readFile: fs.readFileSync } : {}) });
     const prepareKind = step.phase === "prepare" ? ((step.args ?? []).map(String).includes("web-build") ? "web-build" : (step.args ?? []).map(String).includes("stage-sidecar") ? "stage-sidecar" : null) : null;

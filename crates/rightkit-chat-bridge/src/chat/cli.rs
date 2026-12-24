@@ -73,6 +73,10 @@ pub trait CliHost: Sync {
         params: Value,
         request_wait: Duration,
     ) -> Result<Value, EngineFailure>;
+    /// The name a warning of this command line starts with.
+    fn program(&self) -> String {
+        brand().cli.clone()
+    }
     /// Whether an `Unreachable` reason says the terminal runs elevated, which the engine refuses.
     fn is_elevated(&self, why: &str) -> bool;
     /// How long a call to a paired computer waits (the longest a send waits).
@@ -134,6 +138,14 @@ const COMMANDS: &str = "peers, send, reply, said, confirm, link, unlink, status,
 
 pub fn run(args: Vec<String>, machine: bool, cli_host: &'static dyn CliHost) -> Result<(), String> {
     let _ = HOST.set(cli_host);
+    // An Antigravity app chat has no hook to register it: its own chat command does, so its sends
+    // go out as that chat.
+    if let Err(error) = super::antigravity::register_host() {
+        eprintln!(
+            "{}: this Antigravity chat could not be recorded: {error}",
+            cli_host.program()
+        );
+    }
     dispatch(args, machine).map_err(|e| t(&e))
 }
 

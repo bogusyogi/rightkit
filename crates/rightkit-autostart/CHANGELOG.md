@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.2
+- Additive, moved from a host: `windows_run::RunStatus::permission_state`, the status as a settings permission row's word. Not compiled.
 - Fix (Windows): a login entry disabled in Task Manager still read as on, and turning it off and on did not bring it back. It now reads as off, and turning it on clears Task Manager's flag. Not compiled.
 
 - Add `add_missing_args`: an own login entry that an older version wrote without arguments gets the configured ones (`--background`). An absent entry stays absent, and an entry that starts another program is left alone. (bogusyogi/mailright#81)

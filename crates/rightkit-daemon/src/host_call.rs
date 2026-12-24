@@ -133,7 +133,82 @@ pub struct EngineHost {
     pub unavailable: Option<&'static str>,
 }
 
+/// The waits a program's calls to its engine start from.
+#[derive(Clone, Copy, Debug)]
+pub struct CallWaits {
+    /// For a starting engine.
+    pub start: Duration,
+    /// For one answer.
+    pub request: Duration,
+}
+
+/// What one call may wait, as [`EngineHost::call_within`] takes it.
+#[derive(Clone, Copy, Debug)]
+pub struct CallDeadline {
+    pub start_wait: Duration,
+    pub request_wait: Duration,
+    pub bound: Option<Instant>,
+}
+
+impl CallWaits {
+    /// The program's own waits.
+    #[must_use]
+    pub fn standard(&self) -> CallDeadline {
+        self.answer_within(self.request)
+    }
+
+    /// Another wait for the answer.
+    #[must_use]
+    pub fn answer_within(&self, request_wait: Duration) -> CallDeadline {
+        CallDeadline {
+            start_wait: self.start,
+            request_wait,
+            bound: None,
+        }
+    }
+
+    /// The whole call, the engine's start included, ends within `total`.
+    #[must_use]
+    pub fn bounded(&self, total: Duration) -> CallDeadline {
+        CallDeadline {
+            start_wait: self.start.min(total),
+            request_wait: total,
+            bound: Some(Instant::now() + total),
+        }
+    }
+
+    /// Never waits for a starting engine.
+    #[must_use]
+    pub fn quick(&self) -> CallDeadline {
+        CallDeadline {
+            start_wait: Duration::ZERO,
+            request_wait: self.request,
+            bound: None,
+        }
+    }
+}
+
 impl EngineHost {
+    /// [`EngineHost::call_within`] under `deadline`.
+    ///
+    /// # Errors
+    ///
+    /// [`Failure`]: unreachable, unknown or refused.
+    pub fn call_by(
+        &self,
+        method: &str,
+        params: Value,
+        deadline: CallDeadline,
+    ) -> Result<Value, Failure> {
+        self.call_within(
+            method,
+            params,
+            deadline.start_wait,
+            deadline.request_wait,
+            deadline.bound,
+        )
+    }
+
     /// Call `method`, waiting up to `start_wait` for a starting engine and `request_wait` for the
     /// answer. `bound` cuts each request wait to what is left before it (at least 500 ms).
     ///
@@ -252,5 +327,25 @@ fn classify(error: ServiceError) -> Failure {
     Failure::Refused {
         code: error.code,
         message: error.message,
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    #[test]
+    fn a_bounded_call_never_waits_past_its_total_and_a_quick_one_never_for_a_start() {
+        let waits = CallWaits {
+            start: Duration::from_secs(45),
+            request: Duration::from_secs(30),
+        };
+        let short = waits.bounded(Duration::from_secs(2));
+        assert_eq!(short.start_wait, Duration::from_secs(2));
+        assert_eq!(short.request_wait, Duration::from_secs(2));
+        assert!(short.bound.is_some());
+        assert_eq!(waits.quick().start_wait, Duration::ZERO);
+        assert_eq!(waits.quick().request_wait, Duration::from_secs(30));
+        assert_eq!(waits.standard().start_wait, Duration::from_secs(45));
     }
 }

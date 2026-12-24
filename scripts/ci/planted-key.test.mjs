@@ -58,6 +58,7 @@ test("the preflight step of a named build scans the named folder and stops on a 
   // The step finds the installed parser and the repository's name through this link to the source checkout.
   put(".git/objects/info/alternates", `${path.resolve(root, git(root, "rev-parse", "--git-common-dir"), "objects")}\n`);
   commit();
+  git(put(), "update-ref", "refs/remotes/origin/main", "HEAD");
   commit();
   const preflight = () => {
     const env = { ...process.env, GATE_LANE: "check", GATE_COMMIT: git(put(), "rev-parse", "HEAD"), GATE_WORKSPACES: "named" };

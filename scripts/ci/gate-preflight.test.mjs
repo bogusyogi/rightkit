@@ -5,10 +5,10 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { managedInputs, selectedRange, sourceRepositoryName } from "./gate-preflight.mjs";
+import { managedInputs, planBase, selectedRange, sourceRepositoryName } from "./gate-preflight.mjs";
 import { checkForeignSymbols } from "./foreign-symbols.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
-import { RULES } from "../preflight.mjs";
+import { RULES, sourceRulesFor } from "../preflight.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
@@ -45,19 +45,23 @@ function history(t) {
     git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid", "-c", "commit.gpgsign=false",
       "commit", "--allow-empty", "-qm", message);
   }
-  return { dir, git, commit: git("rev-parse", "HEAD"), parent: git("rev-parse", "HEAD^1") };
+  const commit = git("rev-parse", "HEAD");
+  git("update-ref", "refs/remotes/origin/main", commit);
+  return { dir, git, commit, parent: git("rev-parse", "HEAD^1") };
 }
 
 
 test("a selected check compares its own first parent and refuses a foreign or missing head", (t) => {
-  const { dir, commit, parent } = history(t);
+  const { dir, git, commit, parent } = history(t);
   assert.deepEqual(selectedRange(dir, commit), { commit, parent });
   assert.throws(() => selectedRange(dir, parent), /GATE_COMMIT/);
   assert.throws(() => selectedRange(dir, ""), /GATE_COMMIT/);
+  git("update-ref", "-d", "refs/remotes/origin/main");
+  assert.throws(() => selectedRange(dir, commit), /needs origin\/main/);
 });
 
-test("uncommitted files are checked as a commit of the files on disk, and any other tree is refused", (t) => {
-  const { dir, git, commit, parent } = history(t);
+test("uncommitted files are checked as their exact tree without creating a commit or modifying the index", (t) => {
+  const { dir, git, commit } = history(t);
   const write = (name, text) => fs.writeFileSync(path.join(dir, name), text);
   const treeOf = (...names) => {
     git("add", "--", ...names);
@@ -69,11 +73,15 @@ test("uncommitted files are checked as a commit of the files on disk, and any ot
   write("second.txt", "new\n");
   const partial = treeOf("note.txt");
   const tree = treeOf("note.txt", "second.txt");
+  const commits = () => git("cat-file", "--batch-all-objects", "--batch-check=%(objectname) %(objecttype)").split("\n").filter((line) => line.endsWith(" commit"));
+  const before = commits();
+  const index = fs.readFileSync(path.join(dir, ".git", "index"));
   const range = selectedRange(dir, tree);
-  assert.equal(range.parent, parent);
-  assert.equal(git("rev-parse", `${range.commit}^{tree}`), tree);
-  assert.equal(git("rev-parse", `${range.commit}^@`), `${commit}\n${parent}`);
-  assert.equal(git("diff", "--name-only", parent, range.commit), "note.txt\nsecond.txt");
+  assert.deepEqual(range, { commit: tree, parent: commit });
+  assert.equal(git("cat-file", "-t", range.commit), "tree");
+  assert.deepEqual(commits(), before, "including unreachable commits");
+  assert.deepEqual(fs.readFileSync(path.join(dir, ".git", "index")), index);
+  assert.equal(git("diff", "--name-only", commit, range.commit), "note.txt\nsecond.txt");
   assert.equal(git("status", "--porcelain"), "?? note.txt\n?? second.txt");
   for (const other of [partial, git("rev-parse", "HEAD^{tree}")]) assert.throws(() => selectedRange(dir, other), /GATE_COMMIT/);
   write("note.txt", "edited since\n");
@@ -89,9 +97,107 @@ test("uncommitted files on a merge that main already has are compared with that 
   fs.writeFileSync(path.join(dir, "note.txt"), "on disk\n");
   git("add", "note.txt");
   const range = selectedRange(dir, git("write-tree"));
-  assert.equal(range.parent, commit);
-  assert.equal(git("merge-base", "--all", range.commit, "origin/main"), merge);
-  assert.equal(git("rev-list", "--no-merges", `${merge}..${range.commit}`), "");
+  assert.equal(range.parent, merge);
+  assert.equal(git("diff", "--name-only", range.parent, range.commit), "note.txt");
+});
+
+test("a dirty source check keeps frozen contents, manifest and waiver guards, while committed lanes keep citations", (t) => {
+  const { dir, git } = history(t);
+  const write = (name, text) => { const file = path.join(dir, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+  const manifest = '[package]\nname = "probe"\nversion = "0.1.0"\ninclude = ["src/**"]\n[dependencies]\nrightkit-fs = "0.4"\n';
+  write("crates/probe/Cargo.toml", manifest);
+  write("crates/probe/src/lib.rs", "pub fn value() -> u32 { 1 }\n");
+  write("packages/release/rightkit-versions.json", '{"registry":{"cargo":{"probe":"0.1.0"}}}\n');
+  git("add", ".");
+  git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+  const base = git("rev-parse", "HEAD");
+  write("crates/probe/Cargo.toml", manifest.replace('0.4', '0.5'));
+  write("crates/probe/src/lib.rs", "#[allow(dead_code)]\npub fn value() -> u32 { 2 }\n");
+  git("add", ".");
+  const tree = git("write-tree");
+  git("reset", "-q");
+  const args = { root: dir, repo: dir, commit: tree, files: ["crates/probe/Cargo.toml", "crates/probe/src/lib.rs"] };
+  const local = sourceRulesFor(base);
+  assert.equal(local.some((r) => r.id === "commit-citations"), false);
+  assert.equal(RULES.some((r) => r.id === "commit-citations"), true);
+  assert.equal(local.some((r) => r.id === "publish-route-contract"), true);
+  for (const id of ["published-manifest-frozen", "published-contents-frozen", "lint-waiver-added"]) {
+    assert.ok(local.find((r) => r.id === id).run(args).length, `dirty tree must still fail ${id}`);
+  }
+});
+
+test("committing an unrelated edit cannot hide an earlier frozen-package violation", (t) => {
+  const { dir, git } = history(t);
+  const write = (name, text) => { const file = path.join(dir, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+  const stage = (name) => {
+    git("add", ".");
+    git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", name);
+    return git("rev-parse", "HEAD");
+  };
+  const manifest = '[package]\nname = "probe"\nversion = "0.1.0"\ninclude = ["src/**"]\n[dependencies]\nrightkit-fs = "0.4"\n';
+  write("crates/probe/Cargo.toml", manifest);
+  write("crates/probe/src/lib.rs", "pub fn answer() -> u32 { 1 }\n");
+  write("packages/release/rightkit-versions.json", '{"registry":{"cargo":{"probe":"0.1.0"}}}\n');
+  const base = stage("published baseline");
+  git("update-ref", "refs/remotes/origin/main", base);
+  write("crates/probe/Cargo.toml", manifest.replace('0.4', '0.5'));
+  write("crates/probe/src/lib.rs", "pub fn answer() -> u32 { 2 }\n");
+  stage("changed published package");
+  write("README.md", "unrelated committed work\n");
+  const head = stage("unrelated commit");
+  write("another.md", "unrelated uncommitted work\n");
+  git("add", ".");
+  const tree = git("write-tree");
+  git("reset", "-q");
+  for (const selected of [head, tree]) {
+    const range = selectedRange(dir, selected);
+    assert.deepEqual(range, { commit: selected, parent: base });
+    const input = { root: dir, repo: dir, commit: selected, files: [] };
+    for (const id of ["published-manifest-frozen", "published-contents-frozen"]) {
+      assert.equal(sourceRulesFor(range.parent).find((r) => r.id === id).run(input).length, 1, `${id}: ${selected}`);
+    }
+  }
+});
+
+test("the rules read the whole branch, while the CI plan covers only the last commit", (t) => {
+  const { dir, git, commit: main } = history(t);
+  const save = (...args) => git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid", "-c", "commit.gpgsign=false", ...args);
+  git("checkout", "-qb", "branch");
+  save("commit", "--allow-empty", "-qm", "one");
+  const one = git("rev-parse", "HEAD");
+  save("commit", "--allow-empty", "-qm", "two");
+  const two = git("rev-parse", "HEAD");
+  assert.equal(selectedRange(dir, two).parent, main);
+  assert.equal(planBase(dir), one);
+  // What main changed is not this branch's change.
+  git("checkout", "-q", "--detach", main);
+  save("commit", "--allow-empty", "-qm", "main moved");
+  const moved = git("rev-parse", "HEAD");
+  git("update-ref", "refs/remotes/origin/main", moved);
+  git("checkout", "-q", "branch");
+  save("merge", "-q", "--no-ff", "-m", "main into the branch", moved);
+  assert.equal(planBase(dir), moved);
+});
+
+test("G34 freezes packaged non-Rust bytes without needing to read them as source", (t) => {
+  const { dir, git } = history(t);
+  const write = (name, bytes) => { const file = path.join(dir, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes); };
+  write("crates/probe/Cargo.toml", '[package]\nname = "probe"\nversion = "0.1.0"\ninclude = ["src/**"]\n');
+  write("crates/probe/src/lib.rs", "pub fn value() -> u32 { 1 }\n");
+  write("crates/probe/src/logo.bin", Buffer.from([0, 0xff]));
+  write("crates/probe/unshipped.bin", Buffer.from([0, 1]));
+  write("packages/release/rightkit-versions.json", '{"registry":{"cargo":{"probe":"0.1.0"}}}\n');
+  git("add", ".");
+  git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+  const base = git("rev-parse", "HEAD");
+  write("crates/probe/src/logo.bin", Buffer.from([0, 0xfe]));
+  write("crates/probe/unshipped.bin", Buffer.from([0, 2]));
+  git("add", ".");
+  const commit = git("write-tree");
+  const found = sourceRulesFor(base).find((r) => r.id === "published-contents-frozen").run({ root: dir, repo: dir, commit });
+  assert.equal(found.length, 1);
+  assert.match(found[0].problem, /src\/logo\.bin/);
+  assert.doesNotMatch(found[0].problem, /unshipped/);
 });
 
 test("the system function check reads the files it is given, one git does not know yet too", { skip: process.platform !== "darwin" }, (t) => {
@@ -117,13 +223,15 @@ test("the managed executable resolves the source parser and rejects a tree-only 
   fs.mkdirSync(path.join(copy, ".git", "refs"), { recursive: true });
   fs.mkdirSync(path.dirname(path.join(copy, link)), { recursive: true });
   fs.writeFileSync(path.join(copy, ".git", "HEAD"), commit + "\n");
+  fs.mkdirSync(path.join(copy, ".git", "refs", "remotes", "origin"), { recursive: true });
+  fs.writeFileSync(path.join(copy, ".git", "refs", "remotes", "origin", "main"), commit + "\n");
   fs.writeFileSync(path.join(copy, link), objects + "\n");
   const env = { ...process.env, GATE_COMMIT: commit, GATE_LANE: "check" };
   // A depth-one checkout cannot support a committed diff. At depth two
   // Git can answer the same HEAD^ and merge-base queries as pushRange.
   const boundary = path.join(copy, ".git", "shallow");
   fs.writeFileSync(boundary, commit + "\n");
-  assert.throws(() => managedInputs(copy, env), /first parent/);
+  assert.throws(() => managedInputs(copy, env), /first parent|complete merge base/);
   fs.writeFileSync(boundary, parent + "\n");
   execFileSync("git", ["merge-base", "--is-ancestor", parent, commit], { cwd: copy });
   assert.deepEqual(managedInputs(copy, env), { commit, parent, release: path.resolve(objects, "../../packages/release") });

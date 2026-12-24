@@ -108,6 +108,27 @@ pub struct AgentSession {
     pub process: Option<(u32, u64)>,
 }
 
+/// The one thing a session row says about its session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionState {
+    Waiting,
+    Working,
+    Idle,
+}
+
+impl AgentSession {
+    /// A session that waits for its owner says so even while it works.
+    pub fn state(&self) -> SessionState {
+        if self.waiting {
+            SessionState::Waiting
+        } else if self.working {
+            SessionState::Working
+        } else {
+            SessionState::Idle
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile {
     pub id: String,
@@ -1599,5 +1620,27 @@ impl UsageEngine {
         }
         let root = json::parse(&response.body, RESPONSE_MAX_BYTES)?;
         Some(codex_resets(&root, now))
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::{AgentSession, SessionState};
+
+    #[test]
+    fn waiting_for_the_owner_outranks_working() {
+        let mut session = AgentSession {
+            name: "a".to_string(),
+            working: false,
+            waiting: false,
+            process: None,
+        };
+        assert_eq!(session.state(), SessionState::Idle);
+        session.working = true;
+        assert_eq!(session.state(), SessionState::Working);
+        session.waiting = true;
+        assert_eq!(session.state(), SessionState::Waiting);
+        session.working = false;
+        assert_eq!(session.state(), SessionState::Waiting);
     }
 }

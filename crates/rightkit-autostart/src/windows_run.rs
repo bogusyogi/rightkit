@@ -356,6 +356,17 @@ pub enum RunStatus {
     Unknown,
 }
 
+impl RunStatus {
+    /// The word a settings permission row takes: `granted`, `off` or `unknown`.
+    pub fn permission_state(self) -> &'static str {
+        match self {
+            RunStatus::InEffect => "granted",
+            RunStatus::Off => "off",
+            RunStatus::Unknown => "unknown",
+        }
+    }
+}
+
 /// The status of the Run value `value_name`.
 pub fn run_value_status(value_name: &str) -> RunStatus {
     match open_run_key() {
@@ -367,5 +378,17 @@ pub fn run_value_status(value_name: &str) -> RunStatus {
         }
         Ok(_) => RunStatus::Off,
         Err(_) => RunStatus::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RunStatus;
+
+    #[test]
+    fn a_run_value_status_reads_as_a_permission_state() {
+        assert_eq!(RunStatus::InEffect.permission_state(), "granted");
+        assert_eq!(RunStatus::Off.permission_state(), "off");
+        assert_eq!(RunStatus::Unknown.permission_state(), "unknown");
     }
 }

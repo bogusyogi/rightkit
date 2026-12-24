@@ -27,6 +27,8 @@ mod key;
 mod manager;
 pub mod methods;
 mod provider;
+#[cfg(feature = "report")]
+pub mod report;
 mod revoke;
 #[cfg(feature = "runtime")]
 pub mod runtime;

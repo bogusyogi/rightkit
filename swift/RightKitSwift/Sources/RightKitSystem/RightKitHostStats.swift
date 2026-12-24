@@ -21,6 +21,29 @@ public enum RightKitHostStats {
         }
     }
 
+    /// The busy share between one reading and the next; the first counts from boot.
+    public struct CPUMeter: Sendable {
+        public enum Reading: Equatable, Sendable {
+            /// The kernel gave no counters.
+            case unavailable
+            /// No time passed since the last reading.
+            case unchanged
+            case busy(Double)
+        }
+
+        private var previous = CPUTicks(busy: 0, idle: 0)
+
+        public init() {}
+
+        public mutating func sample(_ now: CPUTicks? = RightKitHostStats.cpuTicks()) -> Reading {
+            guard let now else { return .unavailable }
+            let base = previous
+            previous = now
+            guard let busy = now.busyFraction(since: base) else { return .unchanged }
+            return .busy(min(max(busy, 0), 1))
+        }
+    }
+
     public enum Pressure: Sendable {
         case normal, warning, critical, unknown
     }

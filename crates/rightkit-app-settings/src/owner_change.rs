@@ -250,6 +250,38 @@ pub fn save_order(saved: &mut Vec<String>, known: &[&str], wanted: &[String]) {
     *saved = named.into_iter().chain(kept).collect();
 }
 
+pub fn is_hidden(hidden: &[String], id: &str) -> bool {
+    hidden.iter().any(|held| held == id)
+}
+
+/// The rows not named by `hidden`, in the order of [`in_saved_order`].
+pub fn shown_in_saved_order<T>(
+    rows: Vec<T>,
+    saved: &[String],
+    hidden: &[String],
+    id: impl Fn(&T) -> &str,
+) -> Vec<T> {
+    let mut arranged = in_saved_order(rows, saved, &id);
+    arranged.retain(|row| !is_hidden(hidden, id(row)));
+    arranged
+}
+
+/// A value as a question to the owner names it: a switch as `on` or `off`, text and lists in
+/// quotation marks, and `unknown` for what has no short form.
+pub fn quoted_value(value: &Value, on: &str, off: &str, unknown: &str) -> String {
+    match value {
+        Value::Bool(true) => on.to_string(),
+        Value::Bool(false) => off.to_string(),
+        Value::String(text) => format!("\u{201c}{text}\u{201d}"),
+        Value::Array(items) => {
+            let items: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
+            format!("\u{201c}{}\u{201d}", items.join(", "))
+        }
+        Value::Number(number) => number.to_string(),
+        Value::Null | Value::Object(_) => unknown.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,6 +309,22 @@ mod tests {
     fn a_refusal_is_not_waited_for() {
         let outcome = settle_value(&answered("rejected"), &json!(1), || true, || json!(1));
         assert!(matches!(outcome, ChangeOutcome::Refused { .. }));
+    }
+
+    #[test]
+    fn a_hidden_row_is_left_out_of_the_saved_order() {
+        let saved = vec!["c".to_string(), "b".to_string()];
+        let hidden = vec!["b".to_string()];
+        let shown = shown_in_saved_order(vec!["a", "b", "c"], &saved, &hidden, |id| id);
+        assert_eq!(shown, ["c", "a"]);
+    }
+
+    #[test]
+    fn a_value_is_quoted_for_a_question() {
+        let quoted = |value| quoted_value(&value, "on", "off", "unknown");
+        assert_eq!(quoted(json!(true)), "on");
+        assert_eq!(quoted(json!(["a", "b"])), "\u{201c}a, b\u{201d}");
+        assert_eq!(quoted(json!(null)), "unknown");
     }
 
     #[test]
