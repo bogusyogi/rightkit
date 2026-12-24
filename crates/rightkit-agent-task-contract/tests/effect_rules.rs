@@ -2,8 +2,8 @@
 //! irreversible work, the "no double asking" hold on an unknown outcome, and the state table.
 
 use rightkit_agent_task_contract::effect::{
-    effect_key, Effect, EffectClass, EffectError, EffectStart, EffectState, ObservedOutcome,
-    EFFECT_KEY_PREFIX,
+    EFFECT_KEY_PREFIX, Effect, EffectClass, EffectError, EffectStart, EffectState, ObservedOutcome,
+    effect_key,
 };
 use rightkit_agent_task_contract::principal::PersonScope;
 

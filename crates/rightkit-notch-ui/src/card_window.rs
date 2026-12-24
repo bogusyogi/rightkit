@@ -88,6 +88,18 @@ pub trait CardHost {
     fn hold_notice(&self, on: bool);
     /// A click on a notice; `update` when it is the update's.
     fn notice_clicked(&self, hit: Option<Hit>, update: bool);
+    /// The same click, with `drawn`: the panel the press landed on. A host that queues notices
+    /// overrides this, so that a card is answered from what was drawn and not from whatever holds
+    /// the slot by now.
+    fn notice_clicked_on(
+        &self,
+        drawn: Option<&Panel<Self::Action>>,
+        hit: Option<Hit>,
+        update: bool,
+    ) {
+        let _ = drawn;
+        self.notice_clicked(hit, update);
+    }
     /// A click on a button of the card of `cell`.
     fn card_clicked(&self, cell: Option<Cell>, action: Self::Action);
     /// What a press on a button can carry out of the card.
@@ -137,6 +149,8 @@ pub struct Cards<A> {
     pub(crate) menu: Option<(isize, RECT)>,
     pub(crate) menu_hot: bool,
     press: Option<CardPress>,
+    /// The notice the button went down on, and what of it was under the pointer.
+    notice_press: Option<(Panel<A>, Option<Hit>)>,
     notice_timer: bool,
     anim_ms: u32,
 }
@@ -154,6 +168,7 @@ impl<A: Clone> Cards<A> {
             menu: None,
             menu_hot: false,
             press: None,
+            notice_press: None,
             notice_timer: false,
             anim_ms: 0,
         }
@@ -908,7 +923,16 @@ fn begin_card_press<H: DockHost>(host: &H, x: i32, y: i32) {
         item,
         dragged: false,
     });
-    host.state(|dock, _| dock.card.press = press);
+    host.state(|dock, _| {
+        dock.card.press = press;
+        let notice = dock.card.shown.as_ref().filter(|shown| shown.notice);
+        dock.card.notice_press = notice.map(|shown| {
+            let hit = dock
+                .dpi_of(shown.key)
+                .and_then(|dpi| card_hit(host, &dock.card, &shown.panel.content, dpi, (x, y)));
+            (shown.panel.clone(), hit)
+        });
+    });
 }
 
 fn continue_card_press<H: DockHost>(host: &H, x: i32, y: i32) {
@@ -939,7 +963,12 @@ fn end_card_press<H: DockHost>(host: &H) -> bool {
 }
 
 fn on_card_click<H: DockHost>(host: &H, x: i32, y: i32) {
-    let notice = host.state(|dock, _| dock.card.shown.as_ref().is_some_and(|shown| shown.notice));
+    // A press on a notice stays a notice click when another card took its place: nothing there was
+    // pressed.
+    let notice = host.state(|dock, _| {
+        dock.card.notice_press.is_some()
+            || dock.card.shown.as_ref().is_some_and(|shown| shown.notice)
+    });
     if notice {
         on_notice_click(host, x, y);
         return;
@@ -962,6 +991,17 @@ fn on_card_click<H: DockHost>(host: &H, x: i32, y: i32) {
 }
 
 fn on_notice_click<H: DockHost>(host: &H, x: i32, y: i32) {
+    // A notice is answered only from the card and the button the press went down on. A release with no
+    // press on a notice, after the card changed under the pointer, or on another button, answers nothing.
+    let pressed = host.state(|dock, _| {
+        let pressed = dock.card.notice_press.take();
+        let shown = dock.card.shown.as_ref();
+        pressed
+            .filter(|(panel, _)| shown.is_some_and(|shown| shown.notice && shown.panel == *panel))
+    });
+    let Some((drawn, pressed_hit)) = pressed else {
+        return;
+    };
     let (hit, update_drawn) = host.state(|dock, _| {
         let shown = dock.card.shown.as_ref();
         let update_drawn = shown.is_some_and(|s| s.update);
@@ -971,7 +1011,10 @@ fn on_notice_click<H: DockHost>(host: &H, x: i32, y: i32) {
             .and_then(|(shown, dpi)| card_hit(host, &dock.card, &shown.panel.content, dpi, (x, y)));
         (hit, update_drawn)
     });
-    host.notice_clicked(hit, update_drawn);
+    if hit != pressed_hit {
+        return;
+    }
+    host.notice_clicked_on(Some(&drawn), hit, update_drawn);
     host.state(|dock, _| {
         dock.card.hover = false;
         dock.card.hit = None;
@@ -1165,6 +1208,9 @@ fn card_proc_dispatch<H: DockHost>(
                 return LRESULT(1);
             }
             MSG_MOUSELEAVE => {
+                // The window takes no capture, so a release outside it is never seen: a press that
+                // left must not be finished by a later release that was dragged in.
+                host.state(|dock, _| dock.card.notice_press = None);
                 if host.state(|dock, _| dock.card.menu.is_some()) {
                     host.state(|dock, _| dock.card.tracking = false);
                     set_card_pressed(host, false);

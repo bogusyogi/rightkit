@@ -11500,6 +11500,14 @@ name = "rightkit-content-proof"
 version = "0.1.1"
 
 [[package]]
+name = "rightkit-content-views"
+version = "0.1.0"
+dependencies = [
+ "tauri",
+ "url",
+]
+
+[[package]]
 name = "rightkit-context"
 version = "0.3.0"
 dependencies = [
@@ -12252,6 +12260,20 @@ dependencies = [
  "url",
  "walkdir",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-edit-plan"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rightkit-fs",
+ "rightkit-timeline",
+ "rightkit-video-project",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -13160,6 +13182,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-media-library"
+version = "0.1.0"
+dependencies = [
+ "rightkit-credentials",
+ "rightkit-db",
+ "rightkit-http",
+ "serde_json",
+ "tempfile",
+ "url",
+]
+
+[[package]]
 name = "rightkit-media-pipeline"
 version = "0.3.0"
 dependencies = [
@@ -13181,6 +13215,15 @@ dependencies = [
  "serde_json",
  "time",
  "tokio",
+]
+
+[[package]]
+name = "rightkit-media-services"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -13314,6 +13357,21 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "rightkit-mpv"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "rightkit-child-process",
+ "rightkit-fs",
+ "rightkit-sidecar",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -13613,6 +13671,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-preview"
+version = "0.1.0"
+dependencies = [
+ "rightkit-audio",
+ "rightkit-child-process",
+ "rightkit-compose",
+ "rightkit-fs",
+ "rightkit-playback",
+ "rightkit-timeline",
+ "rightkit-video-project",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tempfile",
+]
+
+[[package]]
 name = "rightkit-privileged-helper"
 version = "0.3.0"
 dependencies = [
@@ -13727,12 +13802,14 @@ name = "rightkit-reframe"
 version = "0.2.2"
 dependencies = [
  "chrono",
+ "rightkit-engine-host",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-models",
  "rightkit-onnx",
  "rightkit-timeline",
  "rightkit-transcript",
+ "rightkit-video-project",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -13903,10 +13980,12 @@ dependencies = [
  "rightkit-code-audit-provider-sdk",
  "rightkit-daemon",
  "rightkit-daemon-remote",
+ "rightkit-engine-host",
  "rightkit-evidence-contracts",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-timeline",
+ "rightkit-transcript",
  "rightkit-video-project",
  "ring",
  "serde",
@@ -14006,12 +14085,14 @@ dependencies = [
  "rightkit-fs",
  "rightkit-llm",
  "rightkit-ocr",
+ "rightkit-review",
  "rightkit-search",
  "rightkit-timeline",
  "rightkit-transcript",
  "rightkit-video-project",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -14615,7 +14696,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-video-project"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "chrono",
  "rightkit-app-settings",
@@ -14624,6 +14705,7 @@ dependencies = [
  "rightkit-captions",
  "rightkit-child-process",
  "rightkit-color",
+ "rightkit-crypto",
  "rightkit-engine-host",
  "rightkit-ffmpeg",
  "rightkit-fs",

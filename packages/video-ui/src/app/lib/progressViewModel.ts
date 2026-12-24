@@ -1,9 +1,9 @@
 import type { ProgressState } from "../../lib/progress.js";
 
 /** Copy-free view data for hosts composing progress presentation. */
-export function progressViewModel(progress: ProgressState, jobError: string | null, assembling: boolean, resumable: boolean, recovered?: string[] | null, renderMissing?: boolean) {
+export function progressViewModel(progress: ProgressState, failedMessage: string, jobError: string | null, assembling: boolean, resumable: boolean, recovered?: string[] | null, renderMissing?: boolean) {
   const jobs = Object.values(progress.jobs);
-  const error = progress.error?.message ?? jobError;
+  const error = progress.error ? progress.error.message ?? failedMessage : jobError;
   const running = progress.running || assembling;
   const showRecovered = resumable && !running && !progress.done;
   const recoveredLabels = jobs.length > 0 ? jobs.map((job) => job.label) : (recovered ?? []);

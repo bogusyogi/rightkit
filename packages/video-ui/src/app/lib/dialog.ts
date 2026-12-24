@@ -12,6 +12,17 @@ function qaAnswer(): string | string[] | null | undefined {
   return (window as unknown as { __RIGHTKIT_QA_DIALOG__?: string | string[] | null }).__RIGHTKIT_QA_DIALOG__;
 }
 
+/** What the pickers this package opens itself are titled; the host sets them once at startup. */
+export type PickerWords = { mediaTitle: string; mediaFilter: string; filesFilter: string };
+let words: PickerWords | null = null;
+export function setPickerWords(next: PickerWords): void {
+  words = next;
+}
+function pickerWords(): PickerWords {
+  if (!words) throw new Error("@rightkit/video-ui: call setPickerWords(words) before opening a picker");
+  return words;
+}
+
 export async function pickFolder(title: string): Promise<string | null> {
   const qa = qaAnswer();
   if (qa !== undefined) return typeof qa === "string" ? qa : null;
@@ -22,10 +33,10 @@ export async function pickMedia(): Promise<string[]> {
   const qa = qaAnswer();
   if (qa !== undefined) return qa === null ? [] : Array.isArray(qa) ? qa : [qa];
   const picked = await videoAppHost().pickFiles({
-    title: "Add media",
+    title: pickerWords().mediaTitle,
     filters: [
       {
-        name: "Media",
+        name: pickerWords().mediaFilter,
         extensions: ["mp4", "mov", "mkv", "webm", "m4v", "png", "jpg", "jpeg", "webp", "wav", "mp3", "m4a", "flac"],
       },
     ],
@@ -39,6 +50,6 @@ export async function pickFile(title: string, extensions: string[] | null): Prom
   if (qa !== undefined) return typeof qa === "string" ? qa : null;
   return videoAppHost().pickFile({
     title,
-    filters: extensions && extensions.length > 0 ? [{ name: "Files", extensions }] : undefined,
+    filters: extensions && extensions.length > 0 ? [{ name: pickerWords().filesFilter, extensions }] : undefined,
   });
 }
