@@ -336,7 +336,8 @@ export function LibraryScreen({
         );
         await refresh();
       } catch (e) {
-        setRetentionState(previous);
+        // The period may be stored although deleting the old rows failed, so ask the host.
+        setRetentionState(await source.retention.get().catch(() => previous));
         setError(String(e));
       } finally {
         setRetentionSaving(false);

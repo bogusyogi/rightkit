@@ -160,31 +160,49 @@ export function useHistoryKey<T>(client: HistoryKeyClient<T>) {
   const [confirmRotate, setConfirmRotate] = useState(false);
   const [rotating, setRotating] = useState(false);
 
+  /** What the host has stored, as last heard from it. The shown value runs ahead of it while a change is on its way. */
+  const stored = useRef<T | null>(null);
+  const changes = useRef(0);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+
   useEffect(() => {
     latest.current.retention().then(
-      (value) => setRetention(() => value),
+      (value) => {
+        if (changes.current > 0) return;
+        stored.current = value;
+        setRetention(() => value);
+      },
       (reason: unknown) => setNote({ tone: "bad", kind: "failed", text: errText(reason) }),
     );
   }, []);
 
   const askToSet = (next: T, mayDelete: number) => {
-    const before = retention;
+    const turn = ++changes.current;
     setRetention(() => next);
     setConfirmRetention(null);
-    latest.current.setRetention(next, mayDelete).then(
-      (change) => {
+    // One change at a time, in the order they were made; only the last one decides what is shown.
+    queue.current = queue.current.then(async () => {
+      // A newer change replaced this one before it was sent.
+      if (turn !== changes.current) return;
+      try {
+        if (stored.current === null) stored.current = await latest.current.retention().catch(() => null);
+        const change = await latest.current.setRetention(next, mayDelete);
+        if (change.state === "saved") stored.current = next;
+        if (turn !== changes.current) return;
         if (change.state === "needsConfirm") {
-          setRetention(() => before);
+          setRetention(() => stored.current);
           setConfirmRetention({ next, count: change.wouldDelete });
           return;
         }
         setNote(change.deleted > 0 ? { tone: "ok", kind: "retentionRemoved", count: change.deleted } : { tone: "ok", kind: "retentionSet" });
-      },
-      (reason: unknown) => {
-        setRetention(() => before);
+      } catch (reason) {
+        // The period may be stored although removing the old records failed, so ask the host.
+        stored.current = await latest.current.retention().catch(() => stored.current);
+        if (turn !== changes.current) return;
+        setRetention(() => stored.current);
         setNote({ tone: "bad", kind: "failed", text: errText(reason) });
-      },
-    );
+      }
+    });
   };
 
   const rotate = () => {
