@@ -101,7 +101,7 @@ export const mailWorkspaceHost: WorkspaceHost = {
       composeEditorRef.current?.insertHTML(`${html}&nbsp;`);
       return "inserted";
     }
-    store().openComposeTo("", "", `${html}<br><br>`);
+    store().openComposeTo("", "", "", `${html}<br><br>`);
     return "new-message";
   },
   saveDownload: (label, download) => store().saveAndScan(label, download),

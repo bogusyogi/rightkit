@@ -288,18 +288,20 @@ export function composeActions(get: StoreGet): ComposeActions {
         ...(sig ? seeded("\n\n", sig, "") : {}),
       }));
     },
-    openComposeTo: (to, subject, body) => {
+    openComposeTo: (to, subject, body, bodyHtml) => {
       const s = get();
       const accountId = s.activeAccount;
       if (!accountId) return;
       // A mailto: link is untrusted: no line break or other control character reaches a header.
       const oneLine = (v: string) => v.replace(/\p{Cc}+/gu, " ").trim();
-      const open = (sigv: string) =>
-        get().openDraft(baseCompose(accountId, {
-          to: oneLine(to),
-          subject: oneLine(subject),
-          ...(sigv ? seeded(body ? `${body}\n\n` : "\n\n", sigv, "") : { body }),
-        }));
+      const text = bodyHtml === undefined ? body : htmlToText(bodyHtml);
+      const open = (sigv: string) => {
+        const content = sigv ? seeded(text ? `${text}\n\n` : "\n\n", sigv, "") : { body: text };
+        if (bodyHtml !== undefined) {
+          content.bodyHtml = `${bodyHtml}${sigv ? `-- <br>${signatureHtml(sigv)}` : ""}`;
+        }
+        get().openDraft(baseCompose(accountId, { to: oneLine(to), subject: oneLine(subject), ...content }));
+      };
       // At a cold start the store's `signature` is still empty, not known to be empty: wait for the
       // account's own, a local read.
       const cached = s.aliasSigs[accountId] ?? s.accountSigs[accountId];

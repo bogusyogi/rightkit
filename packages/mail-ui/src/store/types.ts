@@ -376,7 +376,8 @@ export interface AppActions {
   minimizeCompose: () => void;
   restoreCompose: (nonce: number) => void;
   openCompose: () => void;
-  openComposeTo: (to: string, subject: string, body: string) => void;
+  /** `body` is plain text; `bodyHtml`, when given, is what the message holds instead. */
+  openComposeTo: (to: string, subject: string, body: string, bodyHtml?: string) => void;
   openReply: (m: ThreadMessage, all: boolean) => void;
   openForward: (m: ThreadMessage) => void;
   refresh: () => Promise<void>;
