@@ -17,14 +17,14 @@ use rightkit_transcript::Transcript;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use crate::tools::bundled_title_font;
 use crate::{Access, MediaTools, Project, ProjectError, SourceRecord};
 
 /// Settings schema id of the flat settings files. A flat file stores no schema id, so the name
 /// changes nothing on disk.
 pub const SETTINGS_SCHEMA_ID: &str = "video-project-settings";
 
-/// Bundled title font, relative to the engine's resource folder.
-pub const TITLE_FONT_RELATIVE_PATH: &str = "runtime/fonts/JetBrainsMono-Regular.ttf";
+pub use crate::tools::TITLE_FONT_RELATIVE_PATH;
 
 /// The bundled editing tools (ffmpeg, ffprobe) resolved from the engine's resource folder.
 pub fn media_tools(env: &Env) -> Result<MediaTools, ProjectError> {
@@ -36,9 +36,7 @@ pub fn title_font(env: &Env) -> Option<PathBuf> {
     // Only a font that exists: on Windows the resource dir is the exe's folder even for a
     // bare dev binary, and a missing path would fail every render while hashing it. With no
     // font, a render that needs one reports the missing bundle font instead.
-    env.resource_dir()
-        .map(|d| d.join(TITLE_FONT_RELATIVE_PATH))
-        .filter(|p| p.is_file())
+    bundled_title_font(&env.resource_dir()?)
 }
 
 /// Root of the thumbnail cache under a project directory.

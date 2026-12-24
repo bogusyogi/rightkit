@@ -38,8 +38,9 @@ export function useVideoRecipeTranscription(dir: string) {
 }
 
 /** Recipe state and engine interactions; presentation and notification copy stay with the host. */
-export function useVideoRecipe({ dir, onFinished, refreshChangedProject }: {
+export function useVideoRecipe({ dir, words, onFinished, refreshChangedProject }: {
   dir: string;
+  words: { reloadChanged: string; cancelRefused: string; unavailable: string };
   onFinished: (workspaceRefreshed: boolean) => void;
   refreshChangedProject: (dir: string) => Promise<void>;
 }) {
@@ -113,7 +114,7 @@ export function useVideoRecipe({ dir, onFinished, refreshChangedProject }: {
     const [list, project, settings, models, status] = await Promise.all([sourceList(dir), projectShow(dir).catch(() => null), settingsGet(dir), modelsStatus().catch(() => null), recipeStatus(dir).catch(() => null)]);
     if (owner.current !== token) return;
     if (token.reads !== generation) {
-      if (reload) throw new Error("Project or recipe state changed during reload");
+      if (reload) throw new Error(words.reloadChanged);
       return;
     }
     token.framingGeneration += 1;
@@ -241,7 +242,7 @@ export function useVideoRecipe({ dir, onFinished, refreshChangedProject }: {
       try {
         const response = await recipeCancel(job);
         if (response.cancelled || record.phase !== "running" || operations.get(dir) !== record) return;
-        record.warning = "Cancellation was not accepted";
+        record.warning = words.cancelRefused;
       } catch (e) {
         if (record.phase !== "running" || operations.get(dir) !== record) return;
         record.warning = errorMessage(e);
@@ -335,7 +336,7 @@ export function useVideoRecipe({ dir, onFinished, refreshChangedProject }: {
   };
   const applyLibraryRecipe = async (id: string) => {
     const token = owner.current;
-    if (!token || token.dir !== dir || !token.recipe || operations.has(dir)) throw new Error("Recipe operation unavailable or busy");
+    if (!token || token.dir !== dir || !token.recipe || operations.has(dir)) throw new Error(words.unavailable);
     let settle!: () => void;
     const done = new Promise<void>((resolve) => { settle = resolve; });
     operations.set(dir, { kind: "apply", done });
@@ -362,7 +363,7 @@ export function useVideoRecipe({ dir, onFinished, refreshChangedProject }: {
   };
   const saveLibraryRecipe = async (id: string, name: string) => {
     const token = owner.current;
-    if (!token || token.dir !== dir || !token.recipe || operations.has(dir)) throw new Error("Recipe operation unavailable or busy");
+    if (!token || token.dir !== dir || !token.recipe || operations.has(dir)) throw new Error(words.unavailable);
     const { sources: _projectSources, ...recipe } = token.recipe;
     operations.set(dir, { kind: "save" }); publishOperations();
     try {

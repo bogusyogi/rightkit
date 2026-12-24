@@ -1,4 +1,4 @@
-// Video editing components over a host-supplied video engine and preview session.
+// Video editing logic over a host-supplied video engine and preview session: no screens, styles or wording.
 // Install the host once (`installVideoHost`) before rendering.
 
 // Host contract.
@@ -14,14 +14,7 @@ export {
   type PlaybackMeta,
 } from "./host.js";
 
-// Editor.
-export { TimelineEditorView, type PreviewHost } from "./editor/TimelineEditorView.js";
-export { Timeline, type PreviewSeek } from "./editor/Timeline.js";
-export { Inspector } from "./editor/Inspector.js";
-export { ColourInspector } from "./editor/ColourInspector.js";
-export { CaptionInspector } from "./editor/CaptionInspector.js";
-export { TranscriptPanel } from "./editor/TranscriptPanel.js";
-export { ChangesPanel } from "./editor/ChangesPanel.js";
+// Editor logic. The host draws the editor.
 export { EditSession, StaleEditError, EngineEditError, type EngineCall, type EditResponse, type RevisionInfo } from "./editor/adapter.js";
 export type { EditAction } from "./editor/actions.js";
 export * as actions from "./editor/actions.js";
@@ -32,8 +25,7 @@ export * from "./editor/gesture.js";
 export * from "./editor/transcript.js";
 
 // Preview.
-export { NativePlayer, StagePlayer, useTimelinePreview, type PreviewHost as PlayerPreviewHost } from "./components/Player.js";
-export { RangePreview } from "./components/RangePreview.js";
+export { useNativePlayback, useStagePlayback } from "./hooks/usePlayback.js";
 
 // Typed client of the video engine, over the host.
 export {
@@ -63,6 +55,7 @@ export {
   projectInit,
   fpsValue,
   formatSeconds,
+  timecode,
   baseName,
   newClipId,
   type SourceInfo,
@@ -79,7 +72,4 @@ export { mediaSourceId, useMediaPlaybackId, isPlayable, mediaKind } from "./lib/
 
 // Hooks.
 export { useEngine, subscribeDoctor, getDoctor } from "./hooks/useEngine.js";
-export { useHdrToSdr, HDR_COLOR_PRESETS, HDR_UNAVAILABLE_NOTICE } from "./hooks/useHdrToSdr.js";
-
-// Small UI pieces the components share.
-export * from "./ui/index.js";
+export { useHdrToSdr, HDR_COLOR_PRESETS } from "./hooks/useHdrToSdr.js";
