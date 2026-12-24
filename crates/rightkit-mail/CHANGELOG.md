@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.4
+- Security: one letter such as a Turkish dotted I before a link made the phishing scan miss every later link, or fail. The scan now keeps its place. Not compiled.
 - Security: a sender could write `dmarc=pass` into a comment or address of the authentication header and turn a fail into 'Verified'. Only the verdict that opens each part is read, and an SPF or DMARC fail wins over a pass. Not compiled.
 
 - Search: a clock time (`10:30`) and a reply or forward prefix (`Re:invoice`, `Fwd:invoice`) are text; they were refused as unknown operators. Any other unknown operator is still refused by name. (bogusyogi/mailright#81)

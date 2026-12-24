@@ -324,7 +324,8 @@ fn strip_html_comments(html: &str) -> String {
 /// sandbox + DOMPurify, not as the only defense.
 fn extract_hrefs(html: &str) -> Vec<String> {
     let html = strip_html_comments(html);
-    let lower = html.to_lowercase();
+    // ASCII only: the offsets found here index `html`, so no letter may change length.
+    let lower = html.to_ascii_lowercase();
     let bytes = html.as_bytes();
     let mut hrefs = Vec::new();
     let mut i = 0usize;
@@ -513,6 +514,12 @@ mod tests {
         assert_eq!(parse_auth_results(quoted).dmarc, "none");
         let both = "mx.google.com; dmarc=fail; dmarc=pass";
         assert_eq!(parse_auth_results(both).dmarc, "fail");
+    }
+
+    #[test]
+    fn a_letter_that_grows_in_lower_case_does_not_hide_a_link() {
+        let html = "\u{130}<a href=\"http://192.168.1.1/x\">a</a>";
+        assert_eq!(assess("a@b.test", "A", None, html).level, "danger");
     }
 
     #[test]
