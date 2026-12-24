@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.6
+- Additive, moved from an app, not compiled: `owner_proof::send_change` (ask this computer's key, then send the change) and `owner_proof::approval_answer_params` (the `approval.answer` parameters, with the `os` method signed here).
 - Additive, written, not compiled: `phone_held::route`, the method router over the held, schedule and rule calls.
 - Additive, moved from an app (bogusyogi/prana#774): `OwnerProof::asks_this_computer`, `owner_proof::pin_asks_this_computer` and `HelloOwnerKey::pin_recovery_params`. Not compiled.
 - `HelloOwnerKey` no longer replaces the enrolled key when its status or the local public key cannot be read; it returns the error. Written, not compiled.
