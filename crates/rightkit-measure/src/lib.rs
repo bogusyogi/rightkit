@@ -1,6 +1,7 @@
 pub mod areas;
 pub mod cli;
 pub mod knobs;
+pub mod own_usage;
 pub mod recorder;
 pub mod report;
 pub mod runs;

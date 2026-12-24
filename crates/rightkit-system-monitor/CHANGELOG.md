@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.6
+- Additive, moved from a host: `drive_watch::{Line, lines}`, what a list of drives shows. Not compiled.
 - Additive, written, not compiled: `process_watch::{BudgetKeys, Budgets::from_settings}`, the watch budget defaults and clamps.
 - Additive, moved from a host, not compiled: `windows_sensors::Machine::{external_fraction, second_internal_fraction}`.
 - Security (Windows): the processor temperature reading starts PowerShell from the system folder by its full path, not by a bare name. Not compiled or run.

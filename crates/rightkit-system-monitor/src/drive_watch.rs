@@ -103,6 +103,33 @@ pub fn warnings() -> Vec<String> {
     }
 }
 
+/// One line of a list of drives.
+#[derive(Debug, PartialEq)]
+pub enum Line<'a> {
+    /// A reachable drive's last reading.
+    Health(&'a str, &'a Reading),
+    /// The drive cannot be asked now.
+    Unavailable(&'a str),
+    /// What an unreachable drive said last, which may be out of date.
+    Stale(&'a Reading),
+}
+
+/// What a list of `drives` shows: a reachable drive with a reading gives its health, an
+/// unreachable one says so and then what it said last.
+pub fn lines(drives: &[Drive]) -> Vec<Line<'_>> {
+    let mut lines = Vec::new();
+    for drive in drives {
+        let last = drive.last.as_ref();
+        if drive.reachable {
+            lines.extend(last.map(|last| Line::Health(&drive.name, last)));
+        } else {
+            lines.push(Line::Unavailable(&drive.name));
+            lines.extend(last.map(Line::Stale));
+        }
+    }
+    lines
+}
+
 /// `name` in at most `max` characters, a longer one cut and ended with an ellipsis.
 pub fn short_name(name: &str, max: usize) -> String {
     if name.chars().count() <= max {
@@ -662,5 +689,43 @@ mod tests {
             ],
         );
         assert!(warnings(&known).contains(&true));
+    }
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+
+    #[test]
+    fn an_unreachable_drive_says_so_before_its_old_reading() {
+        let reading = Reading {
+            at: 1,
+            passed: Some(true),
+            temperature_c: None,
+            wear_percent: None,
+            written_bytes: None,
+            power_on_hours: None,
+            critical_warning: None,
+            media_errors: None,
+            self_tests: Vec::new(),
+        };
+        let drive = |name: &str, last: Option<&Reading>, reachable| Drive {
+            name: name.into(),
+            last: last.cloned(),
+            reachable,
+        };
+        let drives = [
+            drive("a", Some(&reading), true),
+            drive("b", None, true),
+            drive("c", Some(&reading), false),
+        ];
+        assert_eq!(
+            lines(&drives),
+            [
+                Line::Health("a", &reading),
+                Line::Unavailable("c"),
+                Line::Stale(&reading)
+            ]
+        );
     }
 }

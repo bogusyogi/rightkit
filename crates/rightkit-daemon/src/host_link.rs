@@ -25,6 +25,14 @@ pub enum Failure {
 }
 
 impl Failure {
+    /// What to show a person: a refusal's own words without its code, else the reason.
+    pub fn message(&self) -> String {
+        match self {
+            Failure::Refused { message, .. } => message.clone(),
+            other => other.reason(),
+        }
+    }
+
     pub fn reason(&self) -> String {
         match self {
             Failure::Unreachable(text) | Failure::Unknown(text) => text.clone(),
@@ -154,4 +162,19 @@ impl HostLink {
 
 fn unreachable(error: ServiceError) -> Failure {
     Failure::Unreachable(format!("{}: {}", error.code, error.message))
+}
+
+#[cfg(test)]
+mod failure_tests {
+    use super::Failure;
+
+    #[test]
+    fn a_refusal_is_shown_without_its_code() {
+        let refused = Failure::Refused {
+            code: "busy".into(),
+            message: "The disk is in use.".into(),
+        };
+        assert_eq!(refused.message(), "The disk is in use.");
+        assert_eq!(Failure::Unknown("late".into()).message(), "late");
+    }
 }

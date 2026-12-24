@@ -39,6 +39,12 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+/// The UTC day of `unix_secs` as `Oct 11, 2026`, the month (0 is January) worded by `month`.
+pub fn month_day_year<'a>(unix_secs: u64, month: impl FnOnce(usize) -> &'a str) -> String {
+    let (year, number, day) = civil_from_days((unix_secs / 86_400) as i64);
+    format!("{} {day}, {year}", month(number as usize - 1))
+}
+
 pub fn is_leap_year(y: i64) -> bool {
     (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
 }
@@ -465,5 +471,15 @@ mod tests {
             }
             u += 1_234_567_891;
         }
+    }
+}
+
+#[cfg(test)]
+mod month_day_year_tests {
+    #[test]
+    fn a_day_is_said_with_the_callers_month() {
+        let month = |index| ["Jan", "Feb"][index];
+        assert_eq!(super::month_day_year(0, month), "Jan 1, 1970");
+        assert_eq!(super::month_day_year(31 * 86_400 + 5, month), "Feb 1, 1970");
     }
 }
