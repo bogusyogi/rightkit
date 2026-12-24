@@ -622,8 +622,9 @@ export function useStorageScreen({ autoScan = true, scanOn = true }: { autoScan?
   const undoMove = () =>
     run(async () => {
       if (!undo) return;
-      await api.cleanupRestore(undo.id);
+      const result = await api.cleanupRestore(undo.id);
       setUndo(null);
+      if (result.skipped.length) setError(result.skipped.map((s) => `${shortPath(s.path)}: ${s.reason}`).join("\n"));
       loadFindings(true);
     });
 

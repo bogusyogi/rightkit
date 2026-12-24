@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- Undo on the Storage screen names what could not be put back, instead of closing as if everything had. Not compiled.
 - Windows paths are split on both separators: Storage breadcrumbs are one per folder and end at the drive, and rows get the right kind colour. Not compiled.
 - A failed action stays on screen: the read that follows no longer erases its error on the devices page, the inbox, the needs-you list, the browser sign-ins and the live page, and a failed Done no longer closes the view. Not compiled.
 - `./askState`, `./sendState`, `./alwaysOnState`: `useAskConversation({ client, words })`, `useSendShare({ share, pickFiles, send, sendFailed })` and `useAlwaysOn({ client })`: the agent conversation, sending to a nearby device, and choosing the always-on computer, as state, polling and calls. The markup, classes and wording stay with the host. Additive.
