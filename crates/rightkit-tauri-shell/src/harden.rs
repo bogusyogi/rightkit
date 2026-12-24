@@ -141,6 +141,19 @@ impl Hardening {
     }
 }
 
+/// `script`, a function body, kept to the webview labelled `label`. Where Tauri's internals give no
+/// label, a locally served page counts as the app's own and a remote one does not.
+pub(crate) fn only_in(label: &str, script: &str) -> String {
+    let label = serde_json::Value::from(label);
+    format!(
+        "var rkLabel = '';\n\
+         try {{ rkLabel = String(window.__TAURI_INTERNALS__.metadata.currentWebview.label); }} catch (e) {{ rkLabel = ''; }}\n\
+         var rkLocal = location.protocol === 'tauri:' || location.hostname === 'tauri.localhost' || location.hostname === '127.0.0.1' || location.hostname === 'localhost';\n\
+         if (rkLabel ? rkLabel !== {label} : !rkLocal) return;\n\
+         {script}"
+    )
+}
+
 /// Apply the native (non-DOM, non-DevTools) hardening to a freshly created webview. The DevTools
 /// settings are applied separately and unconditionally by [`crate::devtools::apply_native`];
 /// `decision` only tells this layer to leave a content webview's context menu to that layer.

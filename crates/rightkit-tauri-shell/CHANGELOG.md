@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Additive, not compiled: `ShellBuilder::webview_policy_main_only` keeps the hardening script, the native hardening and the navigation policy to the main webview, for an app that embeds third-party pages in its own child views and popups.
+
 ## 0.8.23
 - Fix: a second launch or deep link arriving while the app was still starting crashed the handler and the link was lost. It now waits and is handled once the app's windows exist. Not compiled.
 
