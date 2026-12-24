@@ -187,7 +187,10 @@ mod tests {
     }
 
     fn values(pairs: &[(&str, Value)]) -> BTreeMap<String, Value> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect()
     }
 
     #[test]
@@ -200,7 +203,11 @@ mod tests {
     #[test]
     fn a_non_string_non_number_value_is_refused_with_invalid_param() {
         let t = def(vec![p("a", ParamKind::Text, "")]);
-        for bad in [serde_json::json!({"seconds": 5}), serde_json::json!(null), serde_json::json!(true)] {
+        for bad in [
+            serde_json::json!({"seconds": 5}),
+            serde_json::json!(null),
+            serde_json::json!(true),
+        ] {
             let err = check_params(&t, &values(&[("a", bad)])).unwrap_err();
             assert_eq!(err.code(), "invalid_param");
         }

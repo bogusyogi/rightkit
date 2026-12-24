@@ -248,7 +248,10 @@ mod tests {
             scaffold(&template(), &req, &cfg(root.path())),
             Err(ProjectError::ProjectExists { .. })
         ));
-        assert_eq!(std::fs::read_to_string(dir.join("meta.json")).unwrap(), "{}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("meta.json")).unwrap(),
+            "{}"
+        );
         assert!(!dir.join("index.html").exists());
     }
 

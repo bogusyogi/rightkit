@@ -116,9 +116,8 @@ pub fn plan(req: &PlanRequest, cfg: &ProjectConfig) -> Result<RenderPlan, Projec
         .canonicalize()
         .map_err(|_| ProjectError::ProjectMissing(dir_raw.to_string()))?;
     // A path the project names, if it is a file that really lies inside the folder.
-    let local = |rel: &str| {
-        resolve_inside(&dir, rel).filter(|p| p.is_file() && real_inside(&root_real, p))
-    };
+    let local =
+        |rel: &str| resolve_inside(&dir, rel).filter(|p| p.is_file() && real_inside(&root_real, p));
 
     let entry_raw = text(&req.entry_file).unwrap_or(DEFAULT_ENTRY);
     let entry_invalid = || {
@@ -223,9 +222,9 @@ pub fn plan(req: &PlanRequest, cfg: &ProjectConfig) -> Result<RenderPlan, Projec
                         volume: num(t, "data-volume").unwrap_or(1.0),
                     };
                     match audio_problem(&clip) {
-                        Some(attr) => {
-                            errors.push(format!("audio {src} has a {attr} that is not a finite number of zero or more"))
-                        }
+                        Some(attr) => errors.push(format!(
+                            "audio {src} has a {attr} that is not a finite number of zero or more"
+                        )),
                         None => audio.push(clip),
                     }
                 }
@@ -518,5 +517,73 @@ mod tests {
     fn the_plan_ranges_equal_the_renderer_ranges() {
         assert_eq!(FPS_RANGE, crate::render::FPS_RANGE);
         assert_eq!(SIZE_RANGE, crate::render::SIZE_RANGE);
+    }
+
+    #[test]
+    fn a_text_field_of_the_wrong_type_is_absent_and_a_non_integer_fps_is_invalid_input() {
+        let dir = project(ROOT_OK);
+        let path = dir.path().to_string_lossy().into_owned();
+        let r = PlanRequest::from_value(&serde_json::json!({"project_dir": path, "quality": 5}))
+            .unwrap();
+        assert_eq!(r.quality, None);
+        assert_eq!(plan(&r, &cfg()).unwrap().quality, "draft");
+        let fps = PlanRequest::from_value(&serde_json::json!({"fps": "30"}));
+        assert_eq!(fps.unwrap_err().code(), "invalid_input");
+        let null = PlanRequest::from_value(&serde_json::json!({"fps": null})).unwrap();
+        assert_eq!(null.fps, None);
+    }
+
+    #[test]
+    fn an_audio_clip_or_duration_that_is_not_a_finite_non_negative_number_is_refused() {
+        for attr in [
+            r#"data-volume="-1""#,
+            r#"data-start="NaN""#,
+            r#"data-duration="inf""#,
+            r#"data-media-start="-0.5""#,
+        ] {
+            let html = format!(
+                r#"<div data-composition-id="m" data-duration="1"></div><audio src="a.wav" {attr}></audio>"#
+            );
+            let dir = project(&html);
+            std::fs::write(dir.path().join("a.wav"), "x").unwrap();
+            assert_eq!(
+                plan(&req(dir.path()), &cfg()).unwrap_err().code(),
+                "invalid_project",
+                "{attr}"
+            );
+        }
+        let zero = r#"<div data-composition-id="m" data-duration="1"></div><audio src="a.wav" data-volume="0"></audio>"#;
+        let dir = project(zero);
+        std::fs::write(dir.path().join("a.wav"), "x").unwrap();
+        assert_eq!(plan(&req(dir.path()), &cfg()).unwrap().audio.len(), 1);
+        assert_eq!(
+            refusal(
+                r#"<div data-composition-id="m" data-duration="NaN"></div>"#,
+                PlanRequest::default()
+            ),
+            "invalid_duration"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_that_leads_out_of_the_folder_is_refused() {
+        let outside = tempfile::tempdir().unwrap();
+        let secret = outside.path().join("secret.html");
+        std::fs::write(&secret, ROOT_OK).unwrap();
+        let dir = project(ROOT_OK);
+        std::os::unix::fs::symlink(&secret, dir.path().join("link.html")).unwrap();
+        let r = PlanRequest {
+            entry_file: Some("link.html".into()),
+            ..req(dir.path())
+        };
+        assert_eq!(plan(&r, &cfg()).unwrap_err().code(), "invalid_entry");
+        let html = r#"<div data-composition-id="m" data-duration="1"></div><script src="lib.js"></script>"#;
+        let dir2 = project(html);
+        std::os::unix::fs::symlink(&secret, dir2.path().join("lib.js")).unwrap();
+        assert_eq!(
+            plan(&req(dir2.path()), &cfg()).unwrap_err().code(),
+            "invalid_project"
+        );
     }
 }
