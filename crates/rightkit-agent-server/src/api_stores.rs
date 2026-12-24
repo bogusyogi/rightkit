@@ -676,8 +676,17 @@ pub struct WorkspaceTrustRecord {
 }
 
 pub(crate) fn load_workspace_trust_store(path: &FsPath) -> WorkspaceTrustStore {
-    match read_json_store(path) {
-        Ok(store) => store.unwrap_or_default(),
+    match read_json_store::<WorkspaceTrustStore>(path) {
+        Ok(store) => {
+            let mut store = store.unwrap_or_default();
+            // A record in the file is never this run's own grant, which would outlive a revoke.
+            for record in store.projects.values_mut() {
+                if record.approved_by.as_deref() == Some("--trust-workspace") {
+                    record.approved_by = None;
+                }
+            }
+            store
+        }
         Err(error) => {
             // Reads fail safe: an unreadable store grants no trust. Writes are refused.
             tracing::error!(%error, "workspace trust store failed to load; writes are refused until it is repaired");

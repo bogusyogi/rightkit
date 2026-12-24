@@ -420,8 +420,15 @@ impl DaemonState {
                 .ok()
                 .map(|url| url.as_str().trim_end_matches('/').to_string())
         };
-        let engines_own = normalized(provider.base_url)
-            .is_some_and(|url| normalized(&engine.base_url) == Some(url));
+        let engine_url = normalized(&engine.base_url);
+        let is_engines = |url: &str| engine_url.is_some() && normalized(url) == engine_url;
+        // OpenCode Go and Zen are one account on one host, so one key serves both.
+        let engines_own = is_engines(provider.base_url)
+            || (matches!(provider.id, "opencode" | "opencode-go")
+                && ["opencode", "opencode-go"].iter().any(|id| {
+                    rightkit_llm::agent_providers::find_provider(id)
+                        .is_some_and(|sibling| is_engines(sibling.base_url))
+                }));
         let api_key = saved.unwrap_or_else(|| {
             if engines_own {
                 engine.api_key.clone()
@@ -430,6 +437,14 @@ impl DaemonState {
             }
         });
         (provider.base_url.to_string(), api_key)
+    }
+
+    /// Unit tests never read the machine's key store: it may prompt, and may hold a real key.
+    fn saved_provider_key(provider_id: &str) -> Option<String> {
+        if cfg!(test) {
+            return None;
+        }
+        rightkit_llm::agent_providers::load_api_key(provider_id)
     }
 
     pub(crate) fn provider_route_for_model(
@@ -461,7 +476,7 @@ impl DaemonState {
             let (base_url, api_key) = Self::unrouted_provider_endpoint(
                 &descriptor.provider_id,
                 fallback,
-                rightkit_llm::agent_providers::load_api_key(&descriptor.provider_id),
+                Self::saved_provider_key(&descriptor.provider_id),
             );
             return crate::provider_client::ProviderRoute {
                 api_key,
@@ -497,7 +512,7 @@ impl DaemonState {
             let (base_url, api_key) = Self::unrouted_provider_endpoint(
                 "minimax",
                 fallback,
-                rightkit_llm::agent_providers::load_api_key("minimax"),
+                Self::saved_provider_key("minimax"),
             );
             return crate::provider_client::ProviderRoute {
                 api_key,

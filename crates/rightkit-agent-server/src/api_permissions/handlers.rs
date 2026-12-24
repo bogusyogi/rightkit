@@ -229,12 +229,13 @@ async fn set_workspace_trust_handler(
     };
     // Read-modify-write under the cross-process lock: a decision made by the CLI or TUI since the
     // daemon started is kept, and a corrupt file is refused instead of replaced (rules 10, 12).
-    let merged = upsert_workspace_trust_record(&state.workspace_trust_store_path, key, record)
-        .map_err(|error| {
+    upsert_workspace_trust_record(&state.workspace_trust_store_path, key, record).map_err(
+        |error| {
             tracing::error!(%error, "workspace trust update refused");
             StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-    *lock_recover(&state.workspace_trust_store, "state.workspace_trust_store") = merged;
+        },
+    )?;
+    // The answer reads the file again, which brings the held copy up to date.
     workspace_trust_json(&state, &body.workspace_root)
 }
 
@@ -246,13 +247,7 @@ fn workspace_trust_json(
     if key.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    // Rule 60: the nearest recorded ancestor decides.
-    let record = {
-        let store = lock_recover(&state.workspace_trust_store, "state.workspace_trust_store");
-        rightkit_agent_config::nearest_trust_record(workspace_root, |candidate| {
-            store.projects.get(candidate).cloned()
-        })
-    };
+    let record = state.workspace_trust_record(workspace_root);
     let trust = record
         .as_ref()
         .and_then(|record| parse_workspace_trust_label(&record.trust))

@@ -47,7 +47,7 @@ mod provider_key_tests {
         }
     }
 
-    // Compared with `assert!`: a failure must not print a key, and the machine may hold one.
+    // Compared with `assert!`: a failure must not print a key.
     #[test]
     fn a_model_switch_does_not_send_the_engine_key_to_another_provider() {
         let engine = engine("https://openrouter.ai/api/v1");
@@ -84,6 +84,21 @@ mod provider_key_tests {
             "",
         ] {
             assert!(key_for(other).is_empty(), "{other}");
+        }
+    }
+
+    #[test]
+    fn opencode_go_and_zen_share_the_engines_key_on_their_one_host() {
+        for (provider, engines) in [
+            ("opencode", "https://opencode.ai/zen/go/v1"),
+            ("opencode-go", "https://opencode.ai/zen/v1"),
+        ] {
+            let key = DaemonState::unrouted_provider_endpoint(provider, &engine(engines), None).1;
+            assert!(key == ENGINE_KEY, "{provider}");
+            for other in ["https://opencode.ai/other", "https://openrouter.ai/api/v1"] {
+                let key = DaemonState::unrouted_provider_endpoint(provider, &engine(other), None).1;
+                assert!(key.is_empty(), "{provider} {other}");
+            }
         }
     }
 
@@ -153,6 +168,11 @@ mod resume_state_tests {
                 worktree.to_str().expect("utf-8 path"),
             ],
         );
+        assert_eq!(resumed_root(id, &root), worktree);
+    }
+
+    /// The folder a resumed Ask-mode session of `root` works in.
+    fn resumed_root(id: &str, root: &std::path::Path) -> std::path::PathBuf {
         let live = crate::scratch_state::scratch_daemon().create_session_seeded_with_options(
             SessionIdentity {
                 id,
@@ -172,7 +192,42 @@ mod resume_state_tests {
                 ..SessionRuntimeOptions::default()
             },
         );
-        assert_eq!(std::path::Path::new(&live.workspace_root), worktree);
+        std::path::PathBuf::from(&live.workspace_root)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_resume_does_not_follow_a_link_to_another_repositorys_worktree() {
+        install_profile();
+        let scratch = tempfile::tempdir().expect("scratch");
+        let scratch = scratch.path().canonicalize().expect("canonical");
+        let (root, other) = (scratch.join("workspace"), scratch.join("other"));
+        for repository in [&root, &other] {
+            std::fs::create_dir(repository).expect("repository folder");
+            git(repository, &["init", "-q"]);
+            git(
+                repository,
+                &["commit", "-q", "--allow-empty", "-m", "initial"],
+            );
+        }
+        let foreign = scratch.join("foreign-worktree");
+        git(
+            &other,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                foreign.to_str().expect("utf-8 path"),
+            ],
+        );
+        let id = "resume-through-link";
+        let worktrees = root
+            .join(rightkit_agent_config::state_dir_name())
+            .join("worktrees");
+        std::fs::create_dir_all(&worktrees).expect("worktrees folder");
+        std::os::unix::fs::symlink(&foreign, worktrees.join(id)).expect("link");
+        assert_eq!(resumed_root(id, &root), root);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -241,6 +296,47 @@ mod resume_state_tests {
             state.workspace_trust_for(root),
             rightkit_agent_policy::WorkspaceTrust::Trusted
         );
+    }
+
+    #[test]
+    fn a_record_gone_or_a_broken_trust_file_takes_trust_away() {
+        use rightkit_agent_policy::WorkspaceTrust::{Trusted, Untrusted};
+        let scratch = tempfile::tempdir().expect("scratch");
+        let root = scratch.path().canonicalize().expect("canonical");
+        let root = root.to_str().expect("utf-8 path");
+        let mut state = crate::scratch_state::scratch_daemon();
+        state.workspace_trust_store_path = scratch.path().join("workspace-trust.json");
+        let path = state.workspace_trust_store_path.clone();
+        let key = crate::api::workspace_trust_key(root);
+        let record = |approved_by: &str| crate::api_stores::WorkspaceTrustRecord {
+            trust: "trusted".to_string(),
+            approved_by: Some(approved_by.to_string()),
+            updated_at: String::new(),
+        };
+        let write = |approved_by: &str| {
+            let mut store = WorkspaceTrustStore::default();
+            store.projects.insert(key.clone(), record(approved_by));
+            std::fs::write(&path, serde_json::to_string(&store).expect("json")).expect("write");
+        };
+        for gone in [None, Some(r#"{"projects":{}}"#), Some("{broken")] {
+            write("user");
+            assert_eq!(state.workspace_trust_for(root), Trusted);
+            match gone {
+                Some(text) => std::fs::write(&path, text).expect("write"),
+                None => std::fs::remove_file(&path).expect("remove"),
+            }
+            assert_eq!(state.workspace_trust_for(root), Untrusted, "{gone:?}");
+        }
+        // A record in the file cannot pass for this run's grant and so outlive a revoke.
+        write("--trust-workspace");
+        assert_eq!(state.workspace_trust_for(root), Trusted);
+        std::fs::remove_file(&path).expect("remove");
+        assert_eq!(state.workspace_trust_for(root), Untrusted);
+        // The run's own grant is never in the file and stays.
+        lock_recover(&state.workspace_trust_store, "test.trust")
+            .projects
+            .insert(key.clone(), record("--trust-workspace"));
+        assert_eq!(state.workspace_trust_for(root), Trusted);
     }
 }
 

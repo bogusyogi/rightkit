@@ -699,6 +699,11 @@ impl DaemonState {
             if let Err(e) = std::fs::create_dir_all(&candidate) {
                 tracing::warn!(session_id = %id, error = %e, path = %candidate.display(), "failed to create forced worktree directory");
                 None
+            } else if !(base.is_empty() || base == "/") && !is_unlinked_worktree_folder(std::path::Path::new(base), id) {
+                // A command can swap the folder for a link to a worktree elsewhere, which must not
+                // get this workspace's trust. Checked before git follows it.
+                tracing::warn!(session_id = %id, path = %candidate.display(), "isolation worktree path leads elsewhere through a link; running in place");
+                None
             } else if candidate.join(".git").exists() {
                 // Resumed session: the isolated checkout already exists.
                 tracing::info!(session_id = %id, path = %candidate.display(), "forced isolation worktree reused");
@@ -3274,6 +3279,20 @@ mod role_compact_window_tests {
             apply_role_compact_window(policy(), window(&config_with("coder", 50_000), None)),
             policy()
         );
+    }
+}
+
+/// True when `<base>/<state dir>/worktrees/<name>` is that very folder: no link below `base` leads
+/// somewhere else. Both sides start from a canonical path, so Windows spells both `\\?\`.
+fn is_unlinked_worktree_folder(base: &std::path::Path, name: &str) -> bool {
+    let below = |root: &std::path::Path| {
+        root.join(rightkit_agent_config::state_dir_name())
+            .join("worktrees")
+            .join(name)
+    };
+    match (base.canonicalize(), below(base).canonicalize()) {
+        (Ok(root), Ok(real)) => real == below(&root),
+        _ => false,
     }
 }
 

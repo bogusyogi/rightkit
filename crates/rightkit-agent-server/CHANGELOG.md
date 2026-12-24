@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.4.0
+- **Security:** a command could replace a session's isolation worktree with a link to another repository's worktree, and the next resume worked there with the workspace's trust. Such a link is now refused and the session runs in the workspace folder. Not compiled.
+- **Security:** trust that was revoked, or whose record was deleted, stayed in a running daemon until restart, and environments and `GET /workspace/trust` did not read the trust file again. All now follow the file; a missing or damaged file grants nothing. Not compiled.
+- An agent on `opencode` got no key when the engine's key was for `opencode-go`, or the reverse. The two share their host and now share that key again. Not compiled.
 - **Security:** switching to a model or agent whose provider had no saved key sent the engine's key (for example OpenRouter's) to that provider's address, from `/model`, a new session and the planner. The engine's key now goes only to the engine's own base URL; otherwise no key is sent and the request fails. A key saved under an id outside the provider catalog is no longer sent to the engine's address. Not compiled. (audit scraperight 008-2)
 - **Data loss:** a `--yolo` session that was resumed went on in the original folder, without the edits it had made in its isolation worktree. It now goes on in that worktree, still in Ask or Plan mode. Not compiled. (audit scraperight 008-3)
 - A running daemon refused bypass for a folder trusted with `trust` on the command line until it was restarted. It now reads the trust file again. Not compiled. (audit scraperight 008-4)
