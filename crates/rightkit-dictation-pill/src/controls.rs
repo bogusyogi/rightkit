@@ -5,7 +5,7 @@
 //! `clip_region`).
 
 use crate::draw::VRect;
-use crate::regions::{Action, ActionTag, Cursor, HoverRole, Region, RegionId};
+use crate::regions::{Action, ActionTag, Cursor, HoverRole, Region, RegionId, Surface};
 
 /// One control, by what it is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +65,74 @@ impl Control {
             Control::CopyRow(index) => region.action(Action::CopyItem(index)),
             Control::Inert => region,
         }
+    }
+}
+
+/// The host's region ids and action tags for the hint card and the clip card, and the control
+/// behind each.
+#[derive(Clone, Copy, Debug)]
+pub struct CardRoutes {
+    pub hint_close: RegionId,
+    pub screenshot_clipboard: RegionId,
+    pub screenshot_disk: RegionId,
+    pub clip_close: RegionId,
+    pub clip_copy: RegionId,
+    pub clip_toggle: RegionId,
+    pub clip_history: RegionId,
+    pub clip_window: RegionId,
+    /// The recent list's `rows` regions are numbered from `first_row`.
+    pub first_row: RegionId,
+    pub rows: usize,
+    /// The card controls that reach the application, with the tag each one sends.
+    pub actions: [(Control, ActionTag); 4],
+}
+
+impl CardRoutes {
+    /// The control at `id` of a card. `None` for an unknown id and on the capsule, whose buttons
+    /// the host lists itself.
+    pub fn card_control(&self, surface: Surface, id: RegionId) -> Option<Control> {
+        let control = match surface {
+            Surface::Pill => return None,
+            Surface::Hint if id == self.hint_close => Control::Close,
+            Surface::Hint if id == self.screenshot_clipboard => Control::ScreenshotClipboard,
+            Surface::Hint if id == self.screenshot_disk => Control::ScreenshotDisk,
+            Surface::Hint => return None,
+            Surface::Clip if id == self.clip_close => Control::Close,
+            Surface::Clip if id == self.clip_copy => Control::CopyShown,
+            Surface::Clip if id == self.clip_toggle => Control::ToggleAlternate,
+            Surface::Clip if id == self.clip_history => Control::CardHistory,
+            Surface::Clip if id == self.clip_window => Control::CardWindow,
+            Surface::Clip => {
+                let row = id.0.checked_sub(self.first_row.0)? as usize;
+                return (row < self.rows).then_some(Control::CopyRow(row));
+            }
+        };
+        Some(control)
+    }
+
+    /// The hit region at `id` of a card: inert for an unknown id. Only a control that reaches the
+    /// application carries its tag.
+    pub fn card_region(&self, surface: Surface, id: RegionId, rect: VRect) -> Region {
+        let control = self.card_control(surface, id).unwrap_or(Control::Inert);
+        let tag = self
+            .actions
+            .iter()
+            .find(|(action, _)| *action == control)
+            .map_or(ActionTag(0), |(_, tag)| *tag);
+        control.region(id, rect, tag)
+    }
+
+    /// The control that sends `tag`: a `capsule` button's, else a card action's.
+    pub fn control_for_tag(
+        &self,
+        tag: ActionTag,
+        capsule: impl IntoIterator<Item = (Control, ActionTag)>,
+    ) -> Option<Control> {
+        capsule
+            .into_iter()
+            .chain(self.actions)
+            .find(|(_, sent)| *sent == tag)
+            .map(|(control, _)| control)
     }
 }
 

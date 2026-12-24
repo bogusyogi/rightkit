@@ -30,6 +30,8 @@ pub mod agent_room;
 pub mod b64;
 #[cfg(feature = "background-update")]
 pub mod background_update;
+#[cfg(feature = "background-update")]
+pub mod background_update_session;
 pub mod boot;
 pub mod broker;
 #[cfg(feature = "engine")]
@@ -93,6 +95,9 @@ pub mod liveness;
 pub mod logs_commands;
 #[cfg(target_os = "macos")]
 pub mod macos_dock;
+#[cfg(target_os = "macos")]
+mod macos_dock_onboarding;
+pub mod macos_settings;
 pub mod main_reveal;
 pub mod menu;
 #[cfg(all(feature = "menubar-helper", target_os = "macos"))]
@@ -140,6 +145,7 @@ pub mod startup_error;
 pub mod startup_extension;
 pub mod startup_log;
 pub mod startup_park;
+pub mod startup_steps;
 #[cfg(feature = "viewer")]
 pub mod stream;
 pub mod surface;

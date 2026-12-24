@@ -100,6 +100,25 @@ pub enum SplashButton {
     RevealDiagnostics,
 }
 
+impl SplashButton {
+    /// The card's buttons, left to right.
+    pub const ALL: [SplashButton; 4] = [
+        SplashButton::Retry,
+        SplashButton::Quit,
+        SplashButton::CopyDiagnostics,
+        SplashButton::RevealDiagnostics,
+    ];
+
+    /// The id of the button's hit region on a natively painted card.
+    pub fn region(self) -> u32 {
+        self as u32 + 1
+    }
+
+    pub fn from_region(id: u32) -> Option<SplashButton> {
+        SplashButton::ALL.into_iter().find(|b| b.region() == id)
+    }
+}
+
 /// The application's words for the splash card: what it says once a press worked, and the advice
 /// when Retry could not relaunch.
 #[derive(Clone, Copy, Debug)]
