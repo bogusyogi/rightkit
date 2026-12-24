@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- Additive: `cli` (files, docs, chat read and act command words) and `agent_tools` (routing of memory, Google and page-read tools); written, not compiled.
 - Security: a secret is masked whatever part of it a caller asks for. `files.read` (bytes and lines), `files.info` `tail`, `files.find` in content mode, `docs.read`, `term.*` output for the gateway, `chat_term_read` and the edit hint of `files.patch` looked at the returned part only, so a window that began inside a key returned the rest of it. A window that is not UTF-8 is masked before it becomes base64. A content search and the match of a `files.patch` edit no longer confirm a guess at a secret; an edit whose `old` touches one is `edit_not_found`. `term.read` with a cursor past the end returns nothing instead of failing. With `~/.config` or `~/.cargo` approved, the `gh`, `gcloud` and Cargo credentials in it stay refused (`sensitive_path`). The answers keep their fields. Written, not run.
 - `chat_phone::PhoneChat` (a paired phone's chats) and `screen::spot_call`, from the app; written, not compiled.
 - Security: the never-typed and never-read rules are now `rightkit_automation::sensitive`, replacing a stale copy. Unspaced Social Security, Social Insurance and Aadhaar numbers are refused; so is any other nine-digit number that could be a Social Security number. "Meeting at 10:30 on Friday" is no longer read as a tax ID. Now allowed: a 4-4-4 number that fails the Aadhaar checksum, and a PAN split apart or joined to other letters.

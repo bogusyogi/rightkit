@@ -89,7 +89,7 @@ pub fn handle_circle_message(
 ) -> Result<CircleOutcome, MeshError> {
     // A cloud agent (Pulse #492) adds and removes no devices.
     let from = trust
-        .peer(from_endpoint)
+        .peer(from_endpoint)?
         .filter(|peer| !peer.guest)
         .ok_or(MeshError::NotPaired)?;
     match message {
@@ -246,7 +246,7 @@ pub fn apply_revoke_record(
     now_ms: u64,
 ) -> Result<RevokeRecordOutcome, MeshError> {
     let from = trust
-        .peer(from_endpoint)
+        .peer(from_endpoint)?
         .filter(|peer| !peer.guest)
         .ok_or(MeshError::NotPaired)?;
     check_not_future(record.issued_ms, now_ms)?;
@@ -323,7 +323,7 @@ pub fn handle_wipe_notice(
     now_ms: u64,
 ) -> Result<WipeOrder, MeshError> {
     let from = trust
-        .peer(from_endpoint)
+        .peer(from_endpoint)?
         .filter(|peer| !peer.guest)
         .ok_or(MeshError::NotPaired)?;
     check_age(notice.issued_ms, now_ms)?;

@@ -204,6 +204,27 @@ impl Fit {
     }
 }
 
+impl Fit {
+    /// The response for the first `keep` rows, halving `keep` until it fits under the cap.
+    /// `answer` returns the data for that many rows and whether any are left out.
+    pub fn halving(
+        &self,
+        mut keep: usize,
+        mut answer: impl FnMut(usize) -> JobResult<(Value, bool)>,
+    ) -> JobResult<Value> {
+        loop {
+            let (data, truncated) = answer(keep)?;
+            if let Some(result) = self.fits(data, truncated) {
+                return Ok(result);
+            }
+            if keep == 0 {
+                return Err(internal("response exceeds max_response_bytes".into()));
+            }
+            keep /= 2;
+        }
+    }
+}
+
 /// Runs one operation in this process. It is only called with a method named in [`WorkerNames`].
 pub type Operations = Box<dyn Fn(&str, &Value, Fit) -> JobResult<Value> + Send + Sync>;
 
@@ -408,14 +429,18 @@ pub fn exec_op(worker: ReadWorker, args: Vec<String>) -> u8 {
     u8::try_from(code).unwrap_or(2)
 }
 
-fn unsupported(method: &str) -> JobError {
+pub fn unsupported(method: &str) -> JobError {
     JobError::new(
         "unsupported_operation",
         format!("operation {method:?} is not supported; worker is read-only"),
     )
 }
 
-fn internal(message: String) -> JobError {
+pub fn invalid(message: impl Into<String>) -> JobError {
+    JobError::new("invalid_arguments", message)
+}
+
+pub fn internal(message: String) -> JobError {
     JobError::new("internal", message)
 }
 

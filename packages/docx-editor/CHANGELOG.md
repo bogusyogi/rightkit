@@ -12,6 +12,13 @@
 - Fixed: a new comment on words that carry one keeps the older one, a comment without a mark can be deleted in the rail, and deleting the last comment empties the file's comment parts.
 - Fixed: text typed in a header is kept when a footer is opened next or the header is removed and brought back, and a redraw of the pages no longer rebuilds the open header.
 - Fixed: Delete and the find and link keys act only in the editor that has the focus.
+- Fixed: read mode refuses every change of the document, also from the comment and change cards, the right-click menus and the link key.
+- Fixed: Replace, Next and Previous go by the text as it is after an edit, and a replacement takes the formatting of the words it replaces.
+- Fixed: a chosen font size is no longer doubled.
+- Fixed: with the cursor in a link, the link dialog changes that link. Mail addresses, `#bookmark` and upper-case addresses are kept as such, and the link popup completes an address like the dialog does.
+- Fixed: Enter on Cancel, or on another button of a dialog, presses that button instead of applying the dialog.
+- Fixed: a failed export says so instead of looking like nothing happened.
+- Fixed: Markdown export keeps the text of fields, content controls, moved text and formulas, and escapes a bar in a table cell once.
 
 ## 0.2.2
 

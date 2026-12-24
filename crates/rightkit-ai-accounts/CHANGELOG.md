@@ -3,6 +3,7 @@
 ## 0.1.7
 
 - `Block::until`, `Extras::unused_resets`, `Usage::reading_age` and `Usage::age_matters`: what a usage card shows of a reading. Moved from a host. Not compiled.
+- Additive: `cli`, the account command; written, not compiled.
 - Additive, moved from a host. `switcher_card::Switcher`: the list refresh and press sequence behind a Claude Desktop account card; the host implements `SwitcherHost`. Not compiled or run.
 - Additive, moved from a host: `runs` (accounts listed within a wait, automatic sync with repointing, apply across the account folders) and `published_usage::report` with `shared_accounts`. Not compiled.
 - Added: `usage_live`, the live Claude and Codex usage poll loop (backoff, saved readings, command-line profiles, other accounts' last readings, the usage endpoints, the Claude sign-in file and `claude /usage`). The host passes its words (`Wording`), switches, log, account book, Desktop cache and Codex tokens (`UsageHost`) and its file names and intervals (`UsageConfig`). Moved from Pulse's `windows/src/usage.rs`. Adds `rightkit-env`, `rightkit-http` and, on Windows, `windows`. Not compiled here.

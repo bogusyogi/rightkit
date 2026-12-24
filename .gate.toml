@@ -426,7 +426,7 @@ features = "mcp-server"
 features = "project-budgets"
 
 [workspace.rightkit-agent-task-journal]
-features = "cli-run,tool-broker"
+features = "cli-run,drive-sync,link-replay,tool-broker"
 
 [workspace.rightkit-tauri-shell]
 features = "app-lock,background-update,companion,crash,daemon-host,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,pro-bridge,qa-probes,quick-fill,resident-attach,update,update-license,workspace-tools"

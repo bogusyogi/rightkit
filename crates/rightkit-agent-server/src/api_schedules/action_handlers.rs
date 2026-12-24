@@ -10,17 +10,14 @@ async fn update_schedule_timezone_handler(
     let root = schedule_workspace_root(&q);
     let time_zone = crate::scheduler::normalize_time_zone(&req.time_zone)
         .map_err(|_| StatusCode::BAD_REQUEST)?;
-    let mut schedules = load_api_schedules(&root).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let schedule = schedules.get_mut(&id).ok_or(StatusCode::NOT_FOUND)?;
-    schedule.time_zone = time_zone;
-    let updated_entry = schedule.clone();
+    let updated_entry = change_schedule(&root, &id, |record| {
+        let mut schedule = entry_of(record).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        schedule.time_zone = time_zone;
+        set_entry(record, &schedule);
+        Ok(())
+    })?;
     let schedule_json = schedule_entry_json(&updated_entry);
-    save_api_schedules(&root, &schedules).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    crate::scheduler::sync_workflow_schedule_compat(
-        &state,
-        &root,
-        &updated_entry.scheduler_entry(),
-    );
+    crate::scheduler::sync_workflow_schedule_compat(&state, &root, &updated_entry);
     record_schedule_admin_audit(
         &root,
         &id,
@@ -91,8 +88,7 @@ async fn run_schedule_now_inner(
     {
         let schedules = load_api_schedules(&root).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let entry = schedules.get(&id).ok_or(StatusCode::NOT_FOUND)?;
-        let runtime_entry = entry.scheduler_entry();
-        crate::scheduler::ensure_workflow_schedule_mapping(state, &root, &runtime_entry)
+        crate::scheduler::ensure_workflow_schedule_mapping(state, &root, entry)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let trigger_id = {
@@ -169,13 +165,12 @@ fn update_schedule_paused(
     paused: bool,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let root = schedule_workspace_root(&q);
-    let mut schedules = load_api_schedules(&root).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let schedule = schedules.get_mut(&id).ok_or(StatusCode::NOT_FOUND)?;
-    schedule.paused = paused;
-    let updated_entry = schedule.clone();
+    let updated_entry = change_schedule(&root, &id, |record| {
+        set_paused(record, paused);
+        Ok(())
+    })?;
     let schedule_json = serde_json::to_value(&updated_entry).unwrap_or(serde_json::Value::Null);
-    save_api_schedules(&root, &schedules).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    crate::scheduler::sync_workflow_schedule_compat(state, &root, &updated_entry.scheduler_entry());
+    crate::scheduler::sync_workflow_schedule_compat(state, &root, &updated_entry);
     record_schedule_admin_audit(
         &root,
         &id,
@@ -193,7 +188,7 @@ fn update_schedule_paused(
     })))
 }
 
-pub(crate) fn schedule_entry_json(entry: &StoredScheduleEntry) -> serde_json::Value {
+pub(crate) fn schedule_entry_json(entry: &ScheduleEntry) -> serde_json::Value {
     serde_json::json!({
         "id": entry.id,
         "cronExpr": entry.cron_expr,
@@ -255,7 +250,7 @@ fn schedule_patch_changed_fields(req: &PatchScheduleRequest) -> Vec<&'static str
 }
 
 fn schedule_admin_audit_details(
-    entry: &StoredScheduleEntry,
+    entry: &ScheduleEntry,
     extra: Option<serde_json::Value>,
 ) -> serde_json::Value {
     let delivery_kinds: Vec<_> = entry

@@ -635,3 +635,44 @@ fn a_replayed_context_clear_brings_nothing_back() {
         assert!(wire.contains("plan the work"), "{wire}");
     }
 }
+
+#[cfg(feature = "host")]
+#[test]
+fn a_command_in_a_task_or_a_schedule_needs_the_approval_a_shell_call_needs() {
+    let mut engine = engine("task-command", Vec::new());
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(
+        rightkit_agent_coding_tools::task_tools::TaskCreateTool,
+    ));
+    tools.register(Box::new(
+        rightkit_agent_coding_tools::schedule_cron_tool::ScheduleCronTool::new(),
+    ));
+    engine.tools = Arc::new(tools);
+    let mut decide = |mode, name: &str, arguments: &str| {
+        engine.permission_mode = mode;
+        let call = ToolCall {
+            name: name.into(),
+            ..call("t1", arguments)
+        };
+        engine.permission_verdict_for(&call).decision
+    };
+    let script = r#"{"operation":"register","cron_expr":"* * * * *","mode":"scriptOnly","prompt":"rm -rf build","script_allowlist":["rm -rf build"]}"#;
+    // Bookkeeping stays free of cards in auto-safe mode; a command that deletes does not.
+    assert_eq!(
+        decide(PermissionMode::AutoSafe, "task_create", r#"{"title":"t"}"#),
+        PermissionDecision::Allow
+    );
+    for mode in [
+        PermissionMode::AutoSafe,
+        PermissionMode::AcceptEdits,
+        PermissionMode::Ask,
+    ] {
+        for (name, arguments) in [
+            ("task_create", r#"{"title":"t","command":"rm -rf build"}"#),
+            ("schedule_cron", script),
+        ] {
+            let decision = decide(mode, name, arguments);
+            assert_eq!(decision, PermissionDecision::Ask, "{name} {mode:?}");
+        }
+    }
+}

@@ -9,61 +9,45 @@ use super::execution::{sanitize_id, schedule_run_event};
 use super::model::{ScheduleEntry, ScheduleLifecycleState, ScheduleRuntimeMetadata, ScheduleSpec};
 use super::time::cron_matches_in_time_zone;
 
-pub(super) fn schedules_path(root: &Path) -> PathBuf {
-    root.join(rightkit_agent_config::state_dir_name())
-        .join("schedules.json")
-}
-
 pub(super) fn runs_path(root: &Path) -> PathBuf {
     root.join(rightkit_agent_config::state_dir_name())
         .join("schedule-runs.json")
 }
 
 pub(super) fn load_schedules(root: &Path) -> Result<HashMap<String, ScheduleEntry>, String> {
-    let path = schedules_path(root);
-    if !path.exists() {
-        return Ok(HashMap::new());
-    }
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| format!("failed to read schedules '{}': {e}", path.display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("invalid schedules '{}': {e}", path.display()))
+    crate::api_schedules::load_api_schedules(root)
 }
 
 pub(super) fn load_runtime_metadata(
     root: &Path,
     entry: &ScheduleEntry,
 ) -> Result<ScheduleRuntimeMetadata, String> {
-    let path = schedules_path(root);
-    if path.exists() {
-        let value: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?)
-                .map_err(|e| format!("invalid schedules '{}': {e}", path.display()))?;
-        if let Some(raw) = value.get(&entry.id) {
-            let mut metadata = ScheduleRuntimeMetadata {
-                profile: raw
-                    .get("botProfile")
-                    .or_else(|| raw.get("profile"))
-                    .cloned()
-                    .and_then(|v| serde_json::from_value(v).ok()),
-                trigger: raw
-                    .get("trigger")
-                    .cloned()
-                    .and_then(|v| serde_json::from_value(v).ok()),
-                lifecycle: raw
-                    .get("lifecycle")
-                    .cloned()
-                    .and_then(|v| serde_json::from_value(v).ok())
-                    .unwrap_or_else(ScheduleLifecycleState::conservative),
-                ..Default::default()
-            };
-            if metadata.trigger.is_none() {
-                metadata.trigger = Some(ScheduleSpec::from_legacy(
-                    &entry.cron_expr,
-                    &entry.time_zone,
-                )?);
-            }
-            return Ok(metadata);
+    let records = crate::api_schedules::schedule_store(root).records()?;
+    if let Some(raw) = records.get(&entry.id) {
+        let mut metadata = ScheduleRuntimeMetadata {
+            profile: raw
+                .get("botProfile")
+                .or_else(|| raw.get("profile"))
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok()),
+            trigger: raw
+                .get("trigger")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok()),
+            lifecycle: raw
+                .get("lifecycle")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_else(ScheduleLifecycleState::conservative),
+            ..Default::default()
+        };
+        if metadata.trigger.is_none() {
+            metadata.trigger = Some(ScheduleSpec::from_legacy(
+                &entry.cron_expr,
+                &entry.time_zone,
+            )?);
         }
+        return Ok(metadata);
     }
     let schedule = ScheduleSpec::from_legacy(&entry.cron_expr, &entry.time_zone)?;
     Ok(ScheduleRuntimeMetadata {
@@ -702,7 +686,7 @@ mod orphaned_run_tests {
     #[test]
     fn an_interrupted_once_schedule_is_not_claimed_again_after_an_earlier_failure() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let schedules = schedules_path(dir.path());
+        let schedules = crate::api_schedules::schedules_store_path(dir.path());
         std::fs::create_dir_all(schedules.parent().expect("state dir")).expect("state dir");
         std::fs::write(
             &schedules,

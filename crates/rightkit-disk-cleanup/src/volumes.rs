@@ -364,3 +364,9 @@ pub fn df_figures(path: &std::path::Path) -> Option<(u64, u64)> {
     }
     parse_df_figures(&String::from_utf8_lossy(&output.stdout))
 }
+
+/// Whether the space the system could reclaim on a disk is large enough to mention: at least
+/// 1 GB and a fiftieth of the disk.
+pub fn reclaimable_worth_showing(reclaimable: u64, total: u64) -> bool {
+    reclaimable >= 1_000_000_000 && reclaimable.saturating_mul(50) >= total
+}

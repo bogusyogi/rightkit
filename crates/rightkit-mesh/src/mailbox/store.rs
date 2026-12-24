@@ -5,7 +5,9 @@
 //! is a temporary file, `fsync`, rename, so a crash leaves the old or the new file, never half.
 //! The store never sees plaintext: bodies are sealed by the sender (`seal.rs`).
 //!
-//! Limits (`Limits`): a size cap per item, a queued-bytes cap and an item-count cap per mailbox,
+//! Limits (`Limits`): a size cap per item, a queued-bytes cap and an item-count cap per mailbox, a
+//! share of both that one sender may use (the owner leaves items from a sender it does not know until
+//! they expire, so without the share one device could keep a mailbox full),
 //! a stored-bytes cap for the whole server, a 7-day TTL, a monthly deposit ceiling per mailbox and
 //! a per-sender deposit rate. A full mailbox or server refuses the deposit (`queue_full`); the
 //! server never drops a stored item to make room. Items are
@@ -38,6 +40,9 @@ pub struct Limits {
     /// callers can make the box keep. A deposit that would pass it is refused with `queue_full`.
     pub global_bytes: u64,
     pub max_items: usize,
+    /// One sender may fill at most one part in this many of a mailbox's bytes and items; always at
+    /// least one item. 0 and 1 mean no share.
+    pub sender_parts: u32,
     /// How long an unacknowledged item is kept.
     pub ttl_ms: u64,
     /// Bytes one mailbox may receive per calendar month (UTC): the small-traffic ceiling, 2 GB.
@@ -57,6 +62,7 @@ impl Default for Limits {
             queue_bytes: 50 * 1024 * 1024,
             global_bytes: 2 * 1024 * 1024 * 1024,
             max_items: 10_000,
+            sender_parts: 4,
             ttl_ms: 7 * DAY_MS,
             monthly_ceiling: 2 * 1024 * 1024 * 1024,
             deposits_per_minute: 120,
@@ -99,6 +105,7 @@ struct UsageFile {
 }
 
 struct ItemMeta {
+    from: String,
     size: u64,
     deposited_ms: u64,
 }
@@ -240,6 +247,7 @@ impl Store {
                 mailbox.items.insert(
                     seq,
                     ItemMeta {
+                        from: header.from,
                         size: body.len() as u64,
                         deposited_ms: header.deposited_ms,
                     },
@@ -345,6 +353,23 @@ impl Store {
             {
                 return Err(StoreError::new("queue_full", "the mailbox is full"));
             }
+            let (held, held_bytes) = mailbox
+                .items
+                .values()
+                .filter(|meta| meta.from == from)
+                .fold((0usize, 0u64), |(n, bytes), meta| {
+                    (n + 1, bytes.saturating_add(meta.size))
+                });
+            let parts = limits.sender_parts.max(1);
+            if held > 0
+                && (held >= limits.max_items / parts as usize
+                    || held_bytes.saturating_add(size) > limits.queue_bytes / u64::from(parts))
+            {
+                return Err(StoreError::new(
+                    "queue_full",
+                    "this device has filled its share of the mailbox",
+                ));
+            }
             // Reserve the bytes before writing, so two deposits cannot both pass the cap.
             let reserved = self
                 .stored
@@ -391,6 +416,7 @@ impl Store {
             mailbox.items.insert(
                 seq,
                 ItemMeta {
+                    from: from.to_string(),
                     size,
                     deposited_ms: now_ms,
                 },
@@ -537,5 +563,39 @@ impl Store {
             }
         }
         expired
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_sender_cannot_fill_a_mailbox_and_its_share_survives_a_restart() {
+        let root = std::env::temp_dir().join(format!("rk-mbox-share-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let limits = Limits {
+            max_items: 8,
+            ..Limits::default()
+        };
+        let (owner, one, two) = ("aa".repeat(32), "bb".repeat(32), "cc".repeat(32));
+        let record = "dd".repeat(16);
+        let store = Store::open(root.clone(), limits.clone()).unwrap();
+        store
+            .set_allow(&owner, &[one.clone(), two.clone()], 1)
+            .unwrap();
+        for _ in 0..2 {
+            store.deposit(&one, &owner, &record, b"x", 1).unwrap();
+        }
+        let full = store.deposit(&one, &owner, &record, b"x", 1).unwrap_err();
+        assert_eq!(full.code, "queue_full");
+        store.deposit(&two, &owner, &record, b"x", 1).unwrap();
+
+        let store = Store::open(root.clone(), limits.clone()).unwrap();
+        let full = store.deposit(&one, &owner, &record, b"x", 1).unwrap_err();
+        assert_eq!(full.code, "queue_full");
+        let expired = 2 + limits.ttl_ms;
+        store.deposit(&one, &owner, &record, b"x", expired).unwrap();
+        let _ = fs::remove_dir_all(&root);
     }
 }

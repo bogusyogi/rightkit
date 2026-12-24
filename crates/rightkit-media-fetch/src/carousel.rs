@@ -301,7 +301,7 @@ fn scrape_into(
     env: &CarouselEnv<'_>,
     url: &str,
     slide_dir: &Path,
-    _profile_dir: Option<&Path>,
+    profile_dir: Option<&Path>,
     originals: bool,
     should_cancel: impl Fn() -> bool + Copy,
     mut progress: impl FnMut(u8, &str),
@@ -317,7 +317,7 @@ fn scrape_into(
         .map_err(ScrapeErr::Other)?;
     let browser: Box<dyn HeadlessBrowser> = env
         .browsers()
-        .new_backend(carousel_browser_config(host_pin));
+        .new_backend(carousel_browser_config(host_pin, profile_dir));
     let started = Instant::now();
     let is_cancelled = || should_cancel() || started.elapsed() >= SCRAPE_TIMEOUT;
 
@@ -544,10 +544,12 @@ fn quick_hash(bytes: &[u8]) -> u64 {
     h.finish()
 }
 
-/// The carousel browser's launch config: default, plus the vetted address pin (#81).
-fn carousel_browser_config(host_pin: Option<HostPin>) -> BrowserConfig {
+/// The carousel browser's launch config: default, plus the vetted address pin (#81) and the
+/// signed-in profile when the user has one.
+fn carousel_browser_config(host_pin: Option<HostPin>, profile_dir: Option<&Path>) -> BrowserConfig {
     BrowserConfig {
         host_pin,
+        profile_dir: profile_dir.map(Path::to_path_buf),
         ..BrowserConfig::default()
     }
 }
@@ -620,11 +622,13 @@ mod tests {
     }
 
     #[test]
-    fn carousel_browser_config_carries_the_vetted_pin() {
+    fn carousel_browser_config_carries_the_vetted_pin_and_the_profile() {
         let pin = HostPin::new("example.com", IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))).unwrap();
-        let config = carousel_browser_config(Some(pin.clone()));
+        let config = carousel_browser_config(Some(pin.clone()), Some(Path::new("instagram")));
         assert_eq!(config.host_pin, Some(pin));
-        assert_eq!(carousel_browser_config(None).host_pin, None);
+        assert_eq!(config.profile_dir.as_deref(), Some(Path::new("instagram")));
+        let plain = carousel_browser_config(None, None);
+        assert_eq!((plain.host_pin, plain.profile_dir), (None, None));
     }
 
     #[test]

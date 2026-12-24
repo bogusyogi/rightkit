@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Moved from a host, written, not compiled: `cli::apps` (`apps list|updates|detail|uninstall`). **Breaking:** `cli::uninstall::now` takes only the arguments and `UninstallCli` no longer asks the host for `resolve_app` and `resolve_path`.
 - Additive, moved from a host. `apps_windows::installer_flow::InstallerFlow` (Windows): from a package arriving in a watched folder to its install, replacement, undo or recycle; the host implements `InstallerHost` and words each `Prompt`. Not compiled or run.
 - New module `apps::self_update`, from Prana: `SelfUpdater`, the host app's own update checks, offers, install phases, persisted state and restart offer behind the `UpdateHost` trait. Same state file names. Not compiled.
 - Additive, moved from a host: `cli::uninstall::now` (uninstall without a saved plan) and `cli::uninstall_windows`. Not

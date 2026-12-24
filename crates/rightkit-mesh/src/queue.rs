@@ -185,15 +185,14 @@ impl MailQueue {
     }
 
     fn prepare(&self, to: &[u8; 32]) -> Result<(&Mailbox, u64), MeshError> {
-        let mailbox = self.mailbox()?;
         if !self
             .trust
-            .peer(to)
+            .peer(to)?
             .is_some_and(|peer| (self.host.eligible)(&peer))
         {
             return Err(MeshError::NotPaired);
         }
-        Ok((mailbox, self.next_seq(to)?))
+        Ok((self.mailbox()?, self.next_seq(to)?))
     }
 
     pub fn deposit(&self, to: &[u8; 32], kind: &str, body: &[u8]) -> Result<u64, MeshError> {
@@ -251,15 +250,23 @@ impl MailQueue {
         lock(&self.tried).clear();
     }
 
-    /// Collects what waits, pays owed receipts and exchanges missing keys with `members`.
-    /// `handle` returns the item's kind and what became of it.
-    pub fn round(&self, members: &[PeerInfo], handle: &Handle<'_>) -> bool {
+    /// Collects what waits, pays owed receipts and exchanges missing keys with the paired devices.
+    /// `handle` returns the item's kind and what became of it. When the paired devices cannot be read
+    /// the round does nothing and is `false`.
+    pub fn round(&self, handle: &Handle<'_>) -> bool {
+        let members = match self.trust.members() {
+            Ok(members) => members,
+            Err(error) => {
+                self.note(Some(&error));
+                return false;
+            }
+        };
         let went = self
-            .allow(members)
+            .allow(&members)
             .and_then(|()| self.collect(handle))
             .and_then(|()| self.answer_owed());
         self.note(went.as_ref().err());
-        self.exchange(members);
+        self.exchange(&members);
         went.is_ok()
     }
 
@@ -362,7 +369,7 @@ impl MailQueue {
         );
         let mut settled = false;
         for item in found {
-            settled |= self.take(item, handle);
+            settled |= self.take(item, handle)?;
         }
         let report = pulled?;
         if report.dropped > 0 {
@@ -387,10 +394,11 @@ impl MailQueue {
         Ok(())
     }
 
-    fn take(&self, item: Inbound, handle: &Handle<'_>) -> bool {
+    /// Whether the item is finished and may leave the mailbox.
+    fn take(&self, item: Inbound, handle: &Handle<'_>) -> Result<bool, MeshError> {
         let from = &item.from;
-        if self.trust.peer(&from.endpoint).is_none() {
-            return true;
+        if self.trust.peer(&from.endpoint)?.is_none() {
+            return self.trust.is_revoked(&from.endpoint);
         }
         let (kind, taken) = handle(from, &item.plaintext);
         let answer = match taken {
@@ -400,7 +408,7 @@ impl MailQueue {
                 let mut later = lock(&self.later);
                 later.retain(|_, at| at.elapsed() < LATER_GAP);
                 later.insert(item.record_id, Instant::now());
-                return false;
+                return Ok(false);
             }
         };
         (self.host.log)(
@@ -431,27 +439,183 @@ impl MailQueue {
                 json!({ "reason": (self.host.error_code)(&error) }),
             );
         }
-        true
+        Ok(true)
     }
 
     fn answer_owed(&self) -> Result<(), MeshError> {
         let owed = lock(&self.state).owed.clone();
         for answer in owed {
-            let settled = answer.seq.saturating_add(self.host.kept_ms) < now_ms()
-                || key32(&answer.to).is_none_or(|to| {
-                    let (kind, body) = (self.host.receipt)(answer.seq, answer.verdict);
-                    matches!(
-                        self.deposit(&to, kind, &body),
-                        Ok(_) | Err(MeshError::NotPaired | MeshError::NoKeys)
-                    )
-                });
-            if !settled {
-                continue;
+            let late = answer.seq.saturating_add(self.host.kept_ms) < now_ms();
+            if let Some(to) = key32(&answer.to).filter(|_| !late) {
+                let (kind, body) = (self.host.receipt)(answer.seq, answer.verdict);
+                match self.deposit(&to, kind, &body) {
+                    Ok(_) | Err(MeshError::NotPaired | MeshError::NoKeys) => {}
+                    // The registry or the queue's own state cannot be read or written now.
+                    Err(error @ MeshError::Store(_)) => return Err(error),
+                    Err(_) => continue,
+                }
             }
             let mut state = lock(&self.state);
             state.owed.retain(|o| *o != answer);
             self.save(&state)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "devicelink"))]
+mod tests {
+    use super::*;
+    use crate::registry_trust::RegistryTrust;
+    use crate::registry_trust::faults::{FAULTS, PAIRED, REVOKED, UNKNOWN, damage, registry};
+    use crate::{MemoryKeyStore, MeshInit, MeshSettings, PairKeys};
+
+    fn queue(registry: &std::path::Path) -> MailQueue {
+        let trust = Arc::new(RegistryTrust::new(registry.to_path_buf()));
+        let keys = Arc::new(MemoryKeyStore::new());
+        // Held keys, so no round dials for them.
+        keys.save(PairKeys {
+            peer: PAIRED,
+            epoch: 1,
+            send: [8; 32],
+            recv: [7; 32],
+        })
+        .unwrap();
+        let mesh = SyncMesh::start(MeshInit {
+            seed: [9; 32],
+            settings: MeshSettings::for_device_link(None, false, false),
+            trust: trust.clone(),
+            keys: keys.clone(),
+            budget_path: registry.with_file_name("budget.json"),
+            records: None,
+            bulk: None,
+            services: Vec::new(),
+            open_alpns: Vec::new(),
+            guest_alpns: Vec::new(),
+        })
+        .unwrap();
+        let host = QueueHost {
+            eligible: |_| true,
+            receipt: |_, verdict| ("receipt", vec![verdict]),
+            error_code: |error| match error {
+                MeshError::Store(_) => "store",
+                MeshError::Disabled => "disabled",
+                _ => "other",
+            },
+            log: |_, _, _| {},
+            kept_ms: 60 * 60 * 1000,
+        };
+        let state = registry.with_file_name("queue.json");
+        MailQueue::new(Arc::new(mesh), trust, keys, state, host)
+    }
+
+    fn inbound(endpoint: [u8; 32]) -> Inbound {
+        Inbound {
+            from: PeerInfo {
+                endpoint,
+                device_id: "dev".to_string(),
+                platform: "linux".to_string(),
+                display_name: None,
+                guest: false,
+            },
+            record_id: [1; 16],
+            seq: 1,
+            plaintext: b"hello".to_vec(),
+        }
+    }
+
+    fn owe(queue: &MailQueue, to: [u8; 32]) {
+        lock(&queue.state).owed.push(Owed {
+            to: hex(&to),
+            seq: now_ms(),
+            verdict: 1,
+        });
+    }
+
+    #[test]
+    fn an_unreadable_registry_ends_the_round_before_the_allow_list() {
+        for fault in FAULTS {
+            let path = registry();
+            let queue = queue(&path);
+            assert!(!queue.round(&|_, _| panic!("collected")));
+            assert_eq!(*lock(&queue.trouble), Some("disabled"), "{fault}");
+            damage(&path, fault);
+            assert!(!queue.round(&|_, _| panic!("collected")), "{fault}");
+            assert_eq!(*lock(&queue.trouble), Some("store"), "{fault}");
+        }
+    }
+
+    #[test]
+    fn a_dial_under_an_unreadable_registry_is_a_store_error_not_an_unpaired_device() {
+        for fault in FAULTS {
+            let path = registry();
+            let queue = queue(&path);
+            let dial = |peer: [u8; 32]| {
+                let mesh = queue.mesh.mesh();
+                queue.mesh.block_on(async {
+                    (
+                        mesh.connect(&peer, crate::sync::ALPN_SYNC).await,
+                        mesh.connect_shared(&peer, crate::sync::ALPN_SYNC, false)
+                            .await,
+                    )
+                })
+            };
+            let (alone, shared) = dial(UNKNOWN);
+            assert!(matches!(alone, Err(MeshError::NotPaired)), "{fault}");
+            assert!(matches!(shared, Err(MeshError::NotPaired)), "{fault}");
+            damage(&path, fault);
+            let (alone, shared) = dial(PAIRED);
+            assert!(matches!(alone, Err(MeshError::Store(_))), "{fault}");
+            assert!(matches!(shared, Err(MeshError::Store(_))), "{fault}");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_registry_finishes_no_item() {
+        for fault in FAULTS {
+            let path = registry();
+            let queue = queue(&path);
+            damage(&path, fault);
+            let taken = queue.take(inbound(PAIRED), &|_, _| panic!("handed over"));
+            assert!(matches!(taken, Err(MeshError::Store(_))), "{fault}");
+            assert!(lock(&queue.state).seen.is_empty(), "{fault}");
+        }
+    }
+
+    #[test]
+    fn a_revoked_senders_item_is_finished_and_an_unknown_ones_is_left() {
+        let queue = queue(&registry());
+        let never: &Handle<'_> = &|_, _| panic!("handed over");
+        assert!(queue.take(inbound(REVOKED), never).unwrap());
+        assert!(!queue.take(inbound(UNKNOWN), never).unwrap());
+        assert!(
+            queue
+                .take(inbound(PAIRED), &|_, _| ("small", Taken::Answer(1)))
+                .unwrap()
+        );
+        assert_eq!(lock(&queue.state).owed.len(), 1);
+    }
+
+    #[test]
+    fn an_owed_receipt_stays_owed_while_the_registry_is_unreadable() {
+        for fault in FAULTS {
+            let path = registry();
+            let queue = queue(&path);
+            owe(&queue, PAIRED);
+            damage(&path, fault);
+            assert!(
+                matches!(queue.answer_owed(), Err(MeshError::Store(_))),
+                "{fault}"
+            );
+            assert_eq!(lock(&queue.state).owed.len(), 1, "{fault}");
+        }
+    }
+
+    #[test]
+    fn a_receipt_to_a_device_that_is_no_longer_paired_is_not_owed() {
+        let queue = queue(&registry());
+        owe(&queue, REVOKED);
+        queue.answer_owed().unwrap();
+        assert!(lock(&queue.state).owed.is_empty());
     }
 }

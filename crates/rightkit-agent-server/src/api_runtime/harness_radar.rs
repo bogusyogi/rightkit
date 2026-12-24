@@ -78,10 +78,8 @@ async fn schedule_harness_radar_refresh(
     )
     .map_err(|_| StatusCode::BAD_REQUEST)?;
 
-    let mut schedules = crate::api_schedules::load_api_schedules(&root)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let id = "harness-radar-refresh".to_string();
-    let entry = crate::api_schedules::StoredScheduleEntry {
+    let entry = crate::scheduler::ScheduleEntry {
         id: id.clone(),
         cron_expr: cron_expr.clone(),
         prompt: harness_radar_refresh_prompt(),
@@ -90,7 +88,7 @@ async fn schedule_harness_radar_refresh(
         workdir: Some(root.display().to_string()),
         toolset: Some("safe-research".to_string()),
         execution_backend: Some("local".to_string()),
-        delivery: vec![crate::api_schedules::StoredDeliveryTarget {
+        delivery: vec![crate::scheduler::DeliveryTarget {
             kind: "desktop_notification".to_string(),
             target: None,
             allow_private_network: false,
@@ -102,9 +100,17 @@ async fn schedule_harness_radar_refresh(
         recipe_params: std::collections::BTreeMap::new(),
         max_runtime_seconds: None,
     };
-    let existed = schedules.insert(id.clone(), entry.clone()).is_some();
-    crate::api_schedules::save_api_schedules(&root, &schedules)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let existed = crate::api_schedules::schedule_store(&root)
+        .update(|records| {
+            let old = records.remove(&id);
+            let existed = old.is_some();
+            let mut record = old.unwrap_or_else(|| serde_json::json!({}));
+            rightkit_scheduler::store::set_entry(&mut record, &entry);
+            rightkit_scheduler::store::set_paused(&mut record, entry.paused);
+            records.insert(id.clone(), record);
+            Ok::<_, StatusCode>(existed)
+        })
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
     Ok(Json(serde_json::json!({
         "scheduled": true,
         "created": !existed,

@@ -51,7 +51,8 @@ extension ToolInteractions {
                 createdAt: "",
                 command: interaction.detail.isEmpty ? interaction.title : interaction.detail,
                 reason: reason.isEmpty ? interaction.title : reason,
-                proposedExecpolicyAmendment: offersExecpolicyAmendment ? interaction.proposedExecpolicyAmendment : nil
+                proposedExecpolicyAmendment: offersExecpolicyAmendment ? interaction.proposedExecpolicyAmendment : nil,
+                risk: RiskLevel(label: interaction.risk)
             ))
         case .question:
             pending = .question(QuestionRequest(

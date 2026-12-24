@@ -71,6 +71,8 @@ struct SkillProvenanceReviewResponse {
 #[serde(rename_all = "camelCase")]
 struct SaveSkillRequest {
     content: String,
+    /// The `fingerprint` of the text the client read; another one on disk answers 409.
+    expected_fingerprint: String,
     enabled: Option<bool>,
 }
 
@@ -136,6 +138,9 @@ struct SkillVersionRecord {
     version: u32,
     content_hash: String,
     parent_hash: Option<String>,
+    /// The skill text this version replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_content: Option<String>,
     proposal_id: Option<String>,
     change_reason: String,
     created_at_unix_secs: u64,

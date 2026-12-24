@@ -20,6 +20,13 @@ use crate::platform;
 /// decides which entries were read first.
 pub const DIRECTORY_ENUMERATION_BUDGET: usize = 500_000;
 
+/// The depth and entry limits of a scan that names none.
+pub const DEFAULT_MAX_DEPTH: usize = 64;
+pub const DEFAULT_MAX_ENTRIES: usize = 100_000;
+/// The most a command line or a worker request may ask for.
+pub const DEPTH_LIMIT: usize = 128;
+pub const ENTRY_LIMIT: usize = 1_000_000;
+
 /// Filesystem boundary used by the scanner. Implementations must inspect
 /// directory entries without opening file contents and must report symlinks as
 /// symlinks. The scanner never calls a method that can hydrate a placeholder.
@@ -2764,5 +2771,98 @@ mod runtime_tests {
         let before = ids.len();
         ids.dedup_by(|a, b| a.id == b.id);
         assert_eq!(ids.len(), before, "distinct files must keep distinct ids");
+    }
+}
+
+/// The wire arguments of a worker's scan request.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScanArgs {
+    pub roots: Vec<std::path::PathBuf>,
+    #[serde(default = "default_depth")]
+    pub max_depth: usize,
+    #[serde(default = "default_entries")]
+    pub max_entries: usize,
+}
+fn default_depth() -> usize {
+    DEFAULT_MAX_DEPTH
+}
+fn default_entries() -> usize {
+    DEFAULT_MAX_ENTRIES
+}
+
+/// The most a worker's scan request may ask for.
+#[derive(Clone, Copy, Debug)]
+pub struct ScanBounds {
+    pub max_roots: usize,
+    pub max_depth: usize,
+    pub max_entries: usize,
+}
+
+/// A worker's scan, answered with as many entries as the reply can hold.
+pub struct ScanAnswer {
+    report: ScanReport,
+    total: usize,
+}
+
+impl ScanAnswer {
+    /// Reads and checks the arguments, then scans. The error is an argument error.
+    pub fn scan(params: &serde_json::Value, bounds: ScanBounds) -> Result<Self, String> {
+        let args: ScanArgs =
+            serde_json::from_value(params.clone()).map_err(|e| format!("scan arguments: {e}"))?;
+        if args.roots.is_empty() || args.roots.len() > bounds.max_roots {
+            return Err(format!("roots must contain 1..={} paths", bounds.max_roots));
+        }
+        if let Some(bad) = args.roots.iter().find(|r| !r.is_absolute()) {
+            return Err(format!("root {} is not absolute", bad.display()));
+        }
+        if args.max_depth > bounds.max_depth {
+            return Err(format!("max_depth exceeds {}", bounds.max_depth));
+        }
+        if args.max_entries == 0 || args.max_entries > bounds.max_entries {
+            return Err(format!("max_entries must be 1..={}", bounds.max_entries));
+        }
+        let report = scan_paths(
+            &args.roots,
+            &ScanOptions {
+                max_depth: args.max_depth,
+                max_entries: args.max_entries,
+                ..Default::default()
+            },
+        );
+        let total = report.entries.len();
+        Ok(Self { report, total })
+    }
+
+    pub fn len(&self) -> usize {
+        self.report.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.report.entries.is_empty()
+    }
+
+    /// The data with the first `keep` entries and whether any are left out. `keep` only shrinks.
+    pub fn answer(&mut self, keep: usize) -> Result<(serde_json::Value, bool), String> {
+        let total = self.total;
+        let report = &mut self.report;
+        report.entries.truncate(keep);
+        let omitted = total - report.entries.len();
+        let truncated = omitted > 0;
+        if truncated {
+            let note = format!(
+                "output truncated to fit max_response_bytes: {omitted} of {total} scanned entries omitted"
+            );
+            report
+                .incomplete_reasons
+                .retain(|r| !r.starts_with("output truncated"));
+            report.incomplete_reasons.push(note);
+        }
+        let data = serde_json::json!({
+            "report": serde_json::to_value(&*report)
+                .map_err(|e| format!("serialize report: {e}"))?,
+            "entries_omitted": omitted,
+        });
+        Ok((data, truncated))
     }
 }

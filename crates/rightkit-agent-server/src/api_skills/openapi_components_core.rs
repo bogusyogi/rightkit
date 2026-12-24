@@ -137,10 +137,11 @@ fn insert_skill_openapi_core_components(schemas: &mut Map<String, Value>) {
         "SkillReadResponse".to_string(),
         json!({
             "type": "object",
-            "required": ["skill", "content"],
+            "required": ["skill", "content", "fingerprint"],
             "properties": {
                 "skill": {"$ref": "#/components/schemas/SkillItem"},
-                "content": {"type": "string"}
+                "content": {"type": "string"},
+                "fingerprint": {"type": "string", "description": "SHA-256 hex of the content"}
             },
             "additionalProperties": false
         }),
@@ -149,9 +150,10 @@ fn insert_skill_openapi_core_components(schemas: &mut Map<String, Value>) {
         "SkillSaveRequest".to_string(),
         json!({
             "type": "object",
-            "required": ["content"],
+            "required": ["content", "expectedFingerprint"],
             "properties": {
                 "content": {"type": "string"},
+                "expectedFingerprint": {"type": "string", "description": "SHA-256 hex the client observed; mismatch → 409 with the skill as it is now"},
                 "enabled": {"type": "boolean"}
             },
             "additionalProperties": false
@@ -161,11 +163,12 @@ fn insert_skill_openapi_core_components(schemas: &mut Map<String, Value>) {
         "SkillSaveResponse".to_string(),
         json!({
             "type": "object",
-            "required": ["saved", "skill", "content"],
+            "required": ["saved", "skill", "content", "fingerprint"],
             "properties": {
                 "saved": {"type": "boolean"},
                 "skill": {"$ref": "#/components/schemas/SkillItem"},
-                "content": {"type": "string"}
+                "content": {"type": "string"},
+                "fingerprint": {"type": "string", "description": "SHA-256 hex of the content"}
             },
             "additionalProperties": false
         }),
@@ -214,6 +217,7 @@ fn insert_skill_openapi_core_components(schemas: &mut Map<String, Value>) {
                 "version": {"type": "integer"},
                 "contentHash": {"type": "string"},
                 "parentHash": {"type": "string"},
+                "previousContent": {"type": "string"},
                 "proposalId": {"type": "string"},
                 "changeReason": {"type": "string"},
                 "createdAtUnixSecs": {"type": "integer"}

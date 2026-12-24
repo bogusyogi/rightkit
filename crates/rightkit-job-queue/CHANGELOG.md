@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.5
+- Moved from a host, written, not compiled: `worker_cli`, `Fit::halving`, `read_worker::{unsupported, invalid, internal}`.
 - Fix: a job whose settlement journal file cannot be read is no longer run again; it counts as unsettled until the file reads, is set aside or is gone (`UnsettledRecovery::Rerun` still runs it). Recovery reads the file again; no reopen is needed.
 - Fix: a job cancelled around a retryable error ends cancelled, not paused, and the pause error is not written onto it; the write checks the row in its own transaction and the outcome is read after it.
 - Fix: `set_ext_later` reports what became of the held extension write it merged into: `Written`, its error when given up, or `Deferred` while still held, even if another flush gives it up right afterwards. A refused held delete of the same job does not count.

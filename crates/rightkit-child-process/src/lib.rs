@@ -37,6 +37,7 @@ pub mod reveal;
 mod run;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod session_tie;
+pub mod sibling;
 #[cfg(windows)]
 mod spawn_windows;
 mod stall;

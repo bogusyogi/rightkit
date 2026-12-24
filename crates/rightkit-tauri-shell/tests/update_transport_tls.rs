@@ -27,7 +27,6 @@ use rightkit_tauri_shell::update::{
     UpdateAuthority, UpdateErrorCode, UpdateHost, UpdateHostPolicy, UpdatePolicy, UpdateRefusal,
     UpdateRoute, UpdateTransport,
 };
-use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use tauri::test::{mock_context, noop_assets};
 use tauri::{Url, Wry};
@@ -38,30 +37,19 @@ const SECRET: &str = "Bearer fixture-secret";
 const WAIT: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_millis(500);
 
-// A throwaway self-signed certificate for this test only, valid until 2126, made with:
-// openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc -days 36500
-//   -subj /CN=updates.rightkit.test
-//   -addext subjectAltName=DNS:updates.rightkit.test,IP:127.0.0.1
-//   -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth
-const CERT: &str = "-----BEGIN CERTIFICATE-----
-MIIBsDCCAVagAwIBAgIUFvTTQ4mr/xsfZK6elhWVAwM0l2YwCgYIKoZIzj0EAwIw
-IDEeMBwGA1UEAwwVdXBkYXRlcy5yaWdodGtpdC50ZXN0MCAXDTI2MTIyMzIyMTMy
-NVoYDzIxMjYxMTI5MjIxMzI1WjAgMR4wHAYDVQQDDBV1cGRhdGVzLnJpZ2h0a2l0
-LnRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARYYuHxYE/d3kM9eR80uBpP
-AR/LBxd6dL3SLUi6wNcgk2w4qX0slN+XGYsyb3spf+WKaUi1YmkjlfTsQME9QX2F
-o2wwajAdBgNVHQ4EFgQUv6WvpWdXPY/mqf8amLc9XnuRHVswJgYDVR0RBB8wHYIV
-dXBkYXRlcy5yaWdodGtpdC50ZXN0hwR/AAABMAwGA1UdEwEB/wQCMAAwEwYDVR0l
-BAwwCgYIKwYBBQUHAwEwCgYIKoZIzj0EAwIDSAAwRQIhAP4kzmrfQVo9fKFX8hHp
-UaZWHOSkL/6R55gqW17IHBgpAiBbcTauMHmWvI5f0FOfieXuKk34g3DfLXeOkFW4
-/Z6llg==
------END CERTIFICATE-----
-";
-const KEY: &str = "-----BEGIN PRIVATE KEY-----
-MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgmd31FYXAZkzgz60J
-yEhqRTzW+5lYroNaSrfLDv4ZsfqhRANCAARYYuHxYE/d3kM9eR80uBpPAR/LBxd6
-dL3SLUi6wNcgk2w4qX0slN+XGYsyb3spf+WKaUi1YmkjlfTsQME9QX2F
------END PRIVATE KEY-----
-";
+/// A self-signed certificate for [`HOST`], made anew for each run, and its private key.
+fn make_certificate() -> (CertificateDer<'static>, PrivateKeyDer<'static>) {
+    let key = rcgen::KeyPair::generate().unwrap();
+    let mut params = rcgen::CertificateParams::new(vec![HOST.to_string()]).unwrap();
+    params.is_ca = rcgen::IsCa::ExplicitNoCa;
+    params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
+    let certificate = params.self_signed(&key).unwrap();
+    (
+        certificate.der().clone(),
+        PrivateKeyDer::Pkcs8(key.serialize_der().into()),
+    )
+}
+
 /// A well formed minisign public key; no download happens here, so nothing is verified with it.
 const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXkgRkVERkNGNjI1NENCRTI0QgpSV1JMNHN0VVlzL2YvdFFaeFc4b0gyRVM5ckVIY3hwUmw1ZWNyNk9OUldJT29QY2g2OWJQZVJPQQo=";
 
@@ -124,17 +112,15 @@ fn use_as_proxy(port: u16) {
     std::env::remove_var("REQUEST_METHOD");
 }
 
-fn serve() -> (u16, Receiver<Seen>) {
+fn serve() -> (u16, Receiver<Seen>, CertificateDer<'static>) {
+    let (certificate, key) = make_certificate();
     let config = rustls::ServerConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .unwrap()
     .with_no_client_auth()
-    .with_single_cert(
-        vec![CertificateDer::from_pem_slice(CERT.as_bytes()).unwrap()],
-        PrivateKeyDer::from_pem_slice(KEY.as_bytes()).unwrap(),
-    )
+    .with_single_cert(vec![certificate.clone()], key)
     .unwrap();
     let config = Arc::new(config);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -150,15 +136,13 @@ fn serve() -> (u16, Receiver<Seen>) {
             }
         }
     });
-    (port, receive)
+    (port, receive, certificate)
 }
 
 /// The fixture itself works: a client that does trust the certificate completes a request through it.
-fn control(port: u16, seen: &Receiver<Seen>) {
+fn control(port: u16, seen: &Receiver<Seen>, certificate: CertificateDer<'static>) {
     let mut roots = rustls::RootCertStore::empty();
-    roots
-        .add(CertificateDer::from_pem_slice(CERT.as_bytes()).unwrap())
-        .unwrap();
+    roots.add(certificate).unwrap();
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))
@@ -273,9 +257,9 @@ fn check(app: &tauri::App<Wry>, endpoint: &str) -> (UpdateErrorCode, Vec<String>
 }
 
 fn main() {
-    let (port, seen) = serve();
+    let (port, seen, certificate) = serve();
 
-    control(port, &seen);
+    control(port, &seen, certificate);
     let app = app();
 
     // The manifest check over TLS with an untrusted certificate, despite the dangerous switches.

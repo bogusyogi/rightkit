@@ -3,7 +3,10 @@
 //!
 //! * Who may sync. Every call that names a peer first asks `rightkit_mesh::PeerTrust` whether that
 //!   device is still an active paired device and not a guest. A peer that is unknown, revoked or a
-//!   guest reads nothing (empty changes, head 0, no body) and writes nothing.
+//!   guest reads nothing (empty changes, head 0, no body) and writes nothing. When the paired devices
+//!   cannot be read the same holds for a peer, and the carrier gets the error (`changes`, `body`).
+//! * Failures. `body` and `put` answer `MeshError::Store` when the journal's database fails, so the
+//!   carrier tries again; a record the journal refuses by rule is `MeshError::Malformed`.
 //! * What may sync. Only the collections in [`SYNC_COLLECTIONS`]: thread, message, task, claim,
 //!   human request, approval, mandate, effect, schedule, instruction, device and grant. Credentials,
 //!   tokens and vault contents are not a collection, so no name reaches them.
@@ -71,13 +74,57 @@ impl JournalRecordStore {
         }
     }
 
-    fn admits(&self, peer: &PeerInfo, collection: &str) -> bool {
-        !peer.guest
+    /// `NotPaired` when `peer` may not sync `collection`; another error when that cannot be told.
+    fn admit(&self, peer: &PeerInfo, collection: &str) -> Result<(), MeshError> {
+        let active = self.trust.peer_by_device(&peer.device_id)?;
+        let admitted = !peer.guest
             && SYNC_COLLECTIONS.contains(&collection)
-            && self
-                .trust
-                .peer_by_device(&peer.device_id)
-                .is_some_and(|active| !active.guest && active.endpoint == peer.endpoint)
+            && active.is_some_and(|active| !active.guest && active.endpoint == peer.endpoint);
+        admitted.then_some(()).ok_or(MeshError::NotPaired)
+    }
+
+    pub(crate) fn changes(
+        &self,
+        peer: &PeerInfo,
+        collection: &str,
+        since: u64,
+        limit: usize,
+    ) -> Result<Vec<Change>, MeshError> {
+        self.admit(peer, collection)?;
+        Ok(self
+            .journal
+            .record_changes_since(collection, since, limit)
+            .map(|records| {
+                records
+                    .into_iter()
+                    .map(|record| Change {
+                        seq: record.change_seq,
+                        id: record.record_id,
+                        version: record.version,
+                        deleted: record.tombstone,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// `None` when there is no such live record.
+    pub(crate) fn body(
+        &self,
+        peer: &PeerInfo,
+        collection: &str,
+        id: &str,
+    ) -> Result<Option<Vec<u8>>, MeshError> {
+        self.admit(peer, collection)?;
+        let record = self
+            .journal
+            .record(collection, id)
+            .map_err(|error| MeshError::Store(error.to_string()))?;
+        let Some(record) = record else {
+            return Ok(None);
+        };
+        Ok(envelope(&record)
+            .and_then(|plain| self.seal.seal(collection, id, record.version, &plain).ok()))
     }
 }
 
@@ -146,27 +193,12 @@ impl RecordStore for JournalRecordStore {
         since: u64,
         limit: usize,
     ) -> Vec<Change> {
-        if !self.admits(peer, collection) {
-            return Vec::new();
-        }
-        self.journal
-            .record_changes_since(collection, since, limit)
-            .map(|records| {
-                records
-                    .into_iter()
-                    .map(|record| Change {
-                        seq: record.change_seq,
-                        id: record.record_id,
-                        version: record.version,
-                        deleted: record.tombstone,
-                    })
-                    .collect()
-            })
+        self.changes(peer, collection, since, limit)
             .unwrap_or_default()
     }
 
     fn head(&self, peer: &PeerInfo, collection: &str) -> u64 {
-        if !self.admits(peer, collection) {
+        if self.admit(peer, collection).is_err() {
             return 0;
         }
         self.journal.record_head(collection).unwrap_or(0)
@@ -184,12 +216,7 @@ impl RecordStore for JournalRecordStore {
     }
 
     fn get(&self, peer: &PeerInfo, collection: &str, id: &str) -> Option<Vec<u8>> {
-        if !self.admits(peer, collection) {
-            return None;
-        }
-        let record = self.journal.record(collection, id).ok().flatten()?;
-        let plain = envelope(&record)?;
-        self.seal.seal(collection, id, record.version, &plain).ok()
+        self.body(peer, collection, id).ok().flatten()
     }
 
     fn put(
@@ -200,9 +227,7 @@ impl RecordStore for JournalRecordStore {
         version: u64,
         body: Option<Vec<u8>>,
     ) -> Result<(), MeshError> {
-        if !self.admits(peer, collection) {
-            return Err(MeshError::NotPaired);
-        }
+        self.admit(peer, collection)?;
         if version == 0 {
             return Err(MeshError::Malformed("record version"));
         }
@@ -232,6 +257,9 @@ impl RecordStore for JournalRecordStore {
         };
         self.journal
             .apply_remote_record(&incoming)
-            .map_err(|_| MeshError::Malformed("record refused"))
+            .map_err(|error| match error.open_failure() {
+                Some(_) => MeshError::Store(error.to_string()),
+                None => MeshError::Malformed("record refused"),
+            })
     }
 }

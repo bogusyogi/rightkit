@@ -143,7 +143,8 @@ fn transition_skill_lifecycle(
     body: SkillLifecycleRequest,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let slug = normalize_skill_slug(slug).ok_or(StatusCode::BAD_REQUEST)?;
-    let (item, content) = find_skill_item(dirs, &slug).ok_or(StatusCode::NOT_FOUND)?;
+    let _changes = lock_skill_changes(dirs)?;
+    let (item, current) = find_skill_item(dirs, &slug).ok_or(StatusCode::NOT_FOUND)?;
     ensure_skill_path_is_managed(dirs, &item.path)?;
     let operator_override = body.operator_override.unwrap_or(false);
     if require_activation_gate && !skill_has_passing_benchmark(dirs, &slug) && !operator_override {
@@ -155,9 +156,9 @@ fn transition_skill_lifecycle(
         .map(str::trim)
         .filter(|reason| !reason.is_empty())
         .map(|reason| reason.chars().take(500).collect::<String>());
-    let content = set_skill_enabled_in_content(&content, enabled);
+    let content = set_skill_enabled_in_content(&current, enabled);
     let content = set_skill_lifecycle_in_content(&content, lifecycle);
-    std::fs::write(&item.path, content).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let (item, content) = write_changed_skill(dirs, &item, &current, &content)?;
     append_skill_audit_log(
         &item.directory,
         SkillAuditEntry {
@@ -195,8 +196,6 @@ fn transition_skill_lifecycle(
         ));
         write_skill_governance_store(&path, &store)?;
     }
-    let (item, content) = load_skill_item(&slug, &item.path, &item.directory, &item.kind)
-        .ok_or(StatusCode::NOT_FOUND)?;
     Ok(Json(serde_json::json!({
         "updated": true,
         "action": action,
@@ -241,10 +240,7 @@ fn skill_governance_store_path(dirs: &[PathBuf]) -> Result<PathBuf, StatusCode> 
 }
 
 fn load_skill_governance_store(path: &FsPath) -> SkillGovernanceStore {
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return SkillGovernanceStore::default();
-    };
-    serde_json::from_str(&raw).unwrap_or_default()
+    crate::store_write::load_or_set_aside(path).unwrap_or_default()
 }
 
 fn write_skill_governance_store(
