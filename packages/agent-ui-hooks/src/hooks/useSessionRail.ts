@@ -273,6 +273,6 @@ export function projectSessionRail(input: SessionRailSummaryInput) {
 }
 
 /** The session's own tasks, or the task graph while it has none. */
-export function railTasks<T>(tasks: readonly T[], taskGraph: readonly T[] | null | undefined) {
+export function railTasks<T>(tasks: T[], taskGraph: T[] | null | undefined): T[] {
   return tasks.length > 0 ? tasks : (taskGraph ?? []);
 }
