@@ -57,6 +57,7 @@ pub mod sensor_compile_control;
 pub mod sensor_hub;
 mod sensor_lsp;
 pub mod sensor_one_shot;
+mod sensor_program;
 pub mod sensor_parse;
 pub mod sensor_supervisor;
 pub mod serve;
