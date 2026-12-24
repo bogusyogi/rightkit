@@ -86,6 +86,22 @@ export function chatAge(ms: number, now: number): { unit: ChatAgeUnit; count: nu
   return { unit: "days", count: Math.floor(secs / 86400) };
 }
 
+/** How a link reads: whether it answers now, how long ago it last did, and why it does not. */
+export function linkReading(link: ChatLink, now: number): { online: boolean; reached: { unit: ChatAgeUnit; count: number } | null; problem: string | null } {
+  return {
+    online: link.online,
+    reached: link.lastOkMs ? chatAge(link.lastOkMs, now) : null,
+    problem: link.online ? null : link.lastError || null,
+  };
+}
+
+/** What the status line says: not read yet, chat switched off, or the chats here and whether the host's hub is down. */
+export function chatStatusReading(status: ChatStatus | null): { kind: "reading" | "off" } | { kind: "on"; chatsHere: number; device: string; hubDown: boolean; links: ChatLink[] } {
+  if (!status) return { kind: "reading" };
+  if (!status.enabled) return { kind: "off" };
+  return { kind: "on", chatsHere: status.chatsHere, device: status.device, hubDown: !status.hubRunning, links: status.links };
+}
+
 /** The chats grouped by computer; the computer this one is on comes first. */
 export function groupByDevice(chats: ChatPeer[]): [string, ChatPeer[]][] {
   const groups = new Map<string, ChatPeer[]>();

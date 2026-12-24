@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { DuplicateReport, DuplicatesTrashResult, SystemClient } from "./api.js";
+import { shortPath } from "./cleanupScreen.js";
 
 type ReviewPort = Pick<SystemClient, "homePath" | "duplicatesScan" | "duplicatesTrash">;
 interface Item { kept: string; path: string; bytes: number }
@@ -76,6 +77,14 @@ export function createDuplicateReview(port: ReviewPort) {
 }
 
 type Review = ReturnType<typeof createDuplicateReview>;
+
+/** What the last move did, in numbers; null before one. */
+export const movedSummary = (result: DuplicatesTrashResult | null) =>
+  result && { count: result.moved.length, bytes: result.moved_bytes, skipped: result.skipped.length };
+
+/** Why the last action failed, else one line for each file a move left where it was; null when nothing went wrong. */
+export const reviewProblem = (error: string | null, result: DuplicatesTrashResult | null): string | null =>
+  error ?? (result?.skipped.length ? result.skipped.map((s) => `${shortPath(s.path)}: ${s.reason}`).join("\n") : null);
 type Selection = { title: string; items: Item[] };
 
 export function useDuplicateReview(review: Review) {
@@ -93,6 +102,8 @@ export function useDuplicateReview(review: Review) {
   }
   return {
     ...state, groups, pending, setPending, moveToTrash,
+    moved: movedSummary(state.result),
+    problem: reviewProblem(state.error, state.result),
     extraCopies: groups.reduce((sum, group) => sum + group.extras.length, 0),
     pendingBytes: pending ? pending.items.reduce((sum, item) => sum + item.bytes, 0) : 0,
     reclaimable: groups.reduce((sum, group) => sum + group.extras.length * group.size_bytes, 0),

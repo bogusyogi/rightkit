@@ -109,6 +109,16 @@ export function latestNetworkRate(
   return null;
 }
 
+/** The accounts a home page shows usage for. */
+export const connectedAccounts = <A extends { connected: boolean }>(accounts: readonly A[] | undefined): A[] =>
+  accounts?.filter((account) => account.connected) ?? [];
+
+/** The network rates a home page shows: what the host reports, else the newest sample with both. `kind` names the interface. */
+export const shownNetwork = (
+  reported: { down: number; up: number; kind?: string } | undefined,
+  samples: ReadonlyArray<{ netDown: number | null; netUp: number | null }>,
+): { down: number; up: number; kind?: string } | null => reported ?? latestNetworkRate(samples);
+
 /** The first of the items at the highest level above "ok", or null when all are fine. */
 export function worstByLevel<T extends { level: Level }>(items: readonly T[]): T | null {
   let worst: T | null = null;

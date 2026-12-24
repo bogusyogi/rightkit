@@ -132,6 +132,17 @@ export const uptimeParts = (secs: number | null | undefined): { hours: number; m
     ? null
     : { hours: Math.floor(secs / 3600), minutes: Math.floor((secs % 3600) / 60), seconds: Math.floor(secs % 60) };
 
+/** A tally as one line, `name count` for each; null when there is nothing to count. */
+export const countList = (tally: Record<string, number>): string | null =>
+  Object.entries(tally).map(([name, count]) => `${name} ${count}`).join(", ") || null;
+
+/** The uptime in its two largest units: hours and minutes from one hour on, else minutes and seconds. */
+export function uptimeShown(secs: number | null | undefined): { unit: "hours"; hours: number; minutes: number } | { unit: "minutes"; minutes: number; seconds: number } | null {
+  const up = uptimeParts(secs);
+  if (!up) return null;
+  return up.hours > 0 ? { unit: "hours", hours: up.hours, minutes: up.minutes } : { unit: "minutes", minutes: up.minutes, seconds: up.seconds };
+}
+
 const WAITING_STATES = ["starting", "stopped", "not installed", "engine starting", "engine down"];
 
 /** How a process state reads; undefined for one with no level of its own. */

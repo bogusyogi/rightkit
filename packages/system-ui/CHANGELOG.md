@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.1
+- `./overview` `connectedAccounts`, `shownNetwork`; `./browserLogins` `needsOwner`, `deviceLoginsSummary`; `./chatState` `linkReading`, `chatStatusReading`; `./healthReadings` `driveLine`, `drivePanelNotes`, `DriveLine`; `./duplicateReview` `movedSummary`, `reviewProblem`, and `moved`, `problem` from `useDuplicateReview`; `./guestsPage` `guestStanding`; `./standing` `canAdd`; `./memoryEngine` `countList`, `uptimeShown`. Moved from an app; additive. Not compiled.
 - `./devicesPage` `linkUsable`, `deviceActions`, `canApprovePairing`, `canJoin` from `useDevicesPage`, `revoke` from `usePeerRunGrants`; `./monitorModel` `fanReadings`, `temperaturesByName`, `swapReading`, `processActions`, `currentCpu`, `currentNetwork`. Moved from an app; additive. Not compiled.
 - `./cleanupScreen` `movedNote`, `restoredNote`, `MovedNoteWords`, `restoreControl`, `interruptedItems`, and `heading`, `partial`, `pageMore` from `useCleanupScreen`. Moved from an app; additive. Not compiled.
 - `./storageScreen` `usedFraction`, `shareText`, `folderNotes`, `listedModified`, `openRowMenu`, `rowButtonHandlers`, and `selectRow`, `activateRow`, `rescanBlocked`, `networkNotice`, `scanNotes` from `useStorageScreen`; `./appsScreen` `updateControl`; `./levels` `clampFraction`; `upTo` takes any labels with `storage.upToLabel`. Moved from an app; additive. Not compiled.
