@@ -5240,6 +5240,15 @@
         "README.md": "913bd6889998fb309d3a2c22e46c59bb179680b3515219a372a07d692c5b88b3",
         "src/main.rs": "707a4cdfd6195f5d64ff70705e699887a3a146e6e32956f70da803f386b0b2e3"
       }
+    },
+    "rightkit-stremio": {
+      "pkId": "PK320",
+      "id": "ci/consumers/rightkit-stremio/src/main.rs",
+      "files": {
+        "Cargo.toml": "f1a19d17dd26e41183fa9b902d1db438147ae98edcac99daea4e13ce019e63f1",
+        "README.md": "8bc797b330ef8d038d9eda2b4cdff418c4b3e6269450b7efc67abbcbb01d7630",
+        "src/main.rs": "51f240c30ae72b5e13d6ee042da1fff7afce029d006f4e280b8fd3a20f1814d5"
+      }
     }
   }
 }

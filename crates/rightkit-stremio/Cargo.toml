@@ -1,0 +1,33 @@
+[package]
+name = "rightkit-stremio"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+license = "MIT OR Apache-2.0"
+description = "Neutral parts of a Stremio add-on client: bounded public-web requests, add-on URL rules, typed stream candidates and the account key in the OS credential store"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_stremio"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-credentials = { version = "0.5.18", path = "../rightkit-credentials" }
+rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs"] }
+rightkit-http = { version = "0.4.2", path = "../rightkit-http", default-features = false }
+http = "1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "thread-spawn: run_bounded starts at most max_concurrent scoped threads per call and joins all of them before the call returns; no listener, timer or watcher"
+
+# One Cargo workspace and lock per crate (rightkit#1285).
