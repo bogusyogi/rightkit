@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Fixed: the generated daemon client matches its generator again (a stray trailing comma in the operation list; a failed request reports the body's `message` first). Not run.
 - The daemon client checks a host ran moved here as package tests: the helper-to-operation table and scanner (`scripts/daemon-contract/helper-routes*.mjs`), the Rust mirror checks and the source rules. `readDaemonSource` is gone from `./daemon-contract`. Not run.
 - Added `formatScore`, moved from the desktop app. Not compiled.
 - The host command table has the `devices_*` commands and `orchestration_competing_results`, with their types in `lib/types/remote-core` and `lib/types/execution`. Not compiled.

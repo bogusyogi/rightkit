@@ -16,7 +16,7 @@ const captures = (text, pattern) => [...text.matchAll(pattern)].map((match) => m
 
 const generated = read("src/lib/generated/daemon-openapi.ts");
 const operationsJson = generated.match(/DAEMON_OPENAPI_OPERATIONS = (\[[\s\S]*?\]) as const/)?.[1];
-const operations = JSON.parse((operationsJson ?? "[]").replace(/,(\s*[\]}])/g, "$1"));
+const operations = JSON.parse(operationsJson ?? "[]");
 const generatedRoutes = sorted(operations.map((operation) => `${operation.method} ${colon(operation.path)}`));
 
 const contract = readWithIncludes(from(`${server}/src/api_contract.rs`)).replace(/\r\n/g, "\n");
@@ -78,7 +78,7 @@ test("the generated operations are unique, summarised and carry their schemas", 
     assert.equal(operation.requestSchema, requestSchema, `${id} request schema drifted`);
     assert.equal(operation.responseSchema, responseSchema, `${id} response schema drifted`);
   }
-  assert.equal(byId.get("getWorkspaceTree")?.path, "/workspace/tree");
+  assert.equal(byId.get("getWorkspaceTree")?.path, "/workspace/tree", "group-12 macro endpoints must be present in the generated client");
 });
 
 test("the client and web protocol events mirror the engine's", () => {

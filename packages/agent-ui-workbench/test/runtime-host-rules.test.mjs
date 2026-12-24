@@ -5,10 +5,14 @@ import {
   formatScheduleRunContext,
   recipeParameterInput,
 } from "../dist/components/runtime/runtimeUtils.js";
-import { recentScheduleAudit } from "../dist/components/runtime/scheduleDraft.js";
+import { RECIPE_SCHEDULE_DELIVERY_KINDS, recentScheduleAudit } from "../dist/components/runtime/scheduleDraft.js";
 
 test("a recipe parameter gets the input its type needs", () => {
   assert.deepEqual(["boolean", "number", "secret", "string"].map(recipeParameterInput), ["boolean", "number", "password", "text"]);
+});
+
+test("a recipe can be scheduled with a desktop notification", () => {
+  assert.ok(RECIPE_SCHEDULE_DELIVERY_KINDS.includes("desktop_notification"));
 });
 
 test("a schedule run names every part of its persisted context", () => {
