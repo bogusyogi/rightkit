@@ -13,8 +13,8 @@ export interface UseBrowserPaneOptions extends UseBrowserWorkspaceOptions {
 }
 
 /**
- * What the pane's controls may do: an address opens only when nothing is loading, a session is acted on only when one
- * is selected and nothing is loading, and the automation control does the opposite of the current state.
+ * What the pane's controls may do: the open button waits for loading and needs an address, a session is acted on only
+ * when one is selected and nothing is loading, and the automation control does the opposite of the current state.
  */
 export function browserControls({
   url,
@@ -160,6 +160,7 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
   });
 
   const onOpen = async () => {
+    if (!url.trim()) return;
     // Sent, so no longer an unsent edit: the address the page ends up at replaces it.
     shownAddress.current = { ...shownAddress.current, url };
     if (selectedSession) {
@@ -276,7 +277,6 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
   const resume = reported(() => ws.resume());
   const close = reported(ws.close);
   const refreshSignals = reported(ws.refreshSignals);
-  const open = reported(onOpen);
 
   return {
     canOpen,
@@ -343,10 +343,7 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
     setHostDecision,
     liveSession,
     humanLease,
-    /** The address field's Enter and the open button obey the same rule. */
-    onOpen: async () => {
-      if (canOpen) await open();
-    },
+    onOpen: reported(onOpen),
     onReload: reported(onReload),
     moveHistory: reported(moveHistory),
     onScreenshot: reported(onScreenshot),

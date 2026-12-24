@@ -2,7 +2,7 @@
 
 ## 0.2.0 (unpublished)
 - **Breaking (unpublished):** `turnResultSections` takes `entries` and returns `changes` and a named reviewer; added `turnTestsReading`. Not compiled.
-- Added `turnResultSections`, `submitStructuredAnswers`, `driverStripButtons`, `scheduleIdFixed`, `canRefreshTriggers` and `triggerIdLocked`, moved from the desktop app. **Breaking:** `useStructuredAnswers` returns `submit` instead of `answers`; `useDriverLifecycleStrip` returns `buttons` instead of `showRetry`; `useWebhookTriggers` takes `loading` and returns `canRefresh` and `idLocked`. Not compiled.
+- Added `turnResultSections`, `submitStructuredAnswers`, `driverStripButtons`, `scheduleIdFixed`, `canRefreshTriggers` and `triggerIdLocked`, moved from the desktop app. **Breaking:** `useStructuredAnswers().answers` is replaced by `submit(onSubmit)`; `useDriverLifecycleStrip().showRetry` is replaced by `buttons`; `useWebhookTriggers` now requires `loading`. It also returns `canRefresh` and `idLocked`. Not compiled.
 - Moved from the desktop app, not compiled: `toolResultKind`, `toolResultText`, `messageCopyText`, `sameGroupViewProps`, `useStepDisclosure`, `toolCallDisplay`, `editedFilesReviewHandler` and `textReferenceParts`.
 - Added `useCompetingTaskSelection`, moved from the desktop app. Not compiled.
 - `components/workbench/useCompetingResults` exports `hostCompetingResultsClient`, moved from the desktop app. Not compiled.

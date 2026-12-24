@@ -44,12 +44,12 @@ function versionKey(entry: ChangeEntry): string {
   return `${entry.mutationId}:${entry.fingerprint}`;
 }
 
-/** Review pane behaviour: inventory, paged diff loading, comments, keep and undo. */
 /** A change is kept or undone only with an engine to ask and no other decision in flight. */
 export function canDecideChanges(config: object | null, busy: boolean): boolean {
   return Boolean(config) && !busy;
 }
 
+/** Review pane behaviour: inventory, paged diff loading, comments, keep and undo. */
 export function useReviewPane({
   config,
   workspaceRoot,

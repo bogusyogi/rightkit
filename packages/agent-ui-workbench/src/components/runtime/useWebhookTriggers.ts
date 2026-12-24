@@ -26,7 +26,6 @@ export interface UseWebhookTriggersOptions {
   onDelete: (id: string) => void;
 }
 
-/** Pending-delete and copied state, the save rule and the endpoint copy of a webhook trigger panel. */
 /** A refresh needs a connection and no load in flight. */
 export function canRefreshTriggers(connected: boolean, loading: boolean): boolean {
   return connected && !loading;
@@ -37,6 +36,7 @@ export function triggerIdLocked(draft: { editingId?: string | null }, saving: bo
   return scheduleIdFixed(draft) || saving;
 }
 
+/** Pending-delete and copied state, the save rule and the endpoint copy of a webhook trigger panel. */
 export function useWebhookTriggers({ connected, loading, daemonUrl, pendingId, draft, onDelete }: UseWebhookTriggersOptions) {
   const { pending: pendingDelete, ask: requestDelete, cancel: cancelDelete, confirm: confirmDelete } =
     usePendingConfirm<string>(onDelete);

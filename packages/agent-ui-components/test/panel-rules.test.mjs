@@ -32,7 +32,7 @@ import { deliveryTrustLabel } from "@rightkit/agent-ui-components/components/del
 import { canDecideChanges } from "@rightkit/agent-ui-components/components/review/useReviewPane";
 import { agentProgress } from "@rightkit/agent-ui-components/components/run/runFacts";
 import { recoveryView, remoteFormExits } from "@rightkit/agent-ui-components/hooks/useRecoveryScreen";
-import { templateRowState } from "@rightkit/agent-ui-components/hooks/useTemplatePicker";
+import { templateRowState, useTemplatePicker } from "@rightkit/agent-ui-components/hooks/useTemplatePicker";
 import { navItemForTab } from "@rightkit/agent-ui-components/components/settings/types";
 import { codeLineNumber } from "@rightkit/agent-ui-components/components/codeLines";
 import { useEnvironmentsPanel } from "@rightkit/agent-ui-components/components/environments/useEnvironmentsPanel";
@@ -315,7 +315,7 @@ test("a row's context action copies, or reveals with shift, and a pick closes it
   assert.equal(seen[0].showsTree, false);
 });
 
-test("a browser address waits for loading, and session actions need a session", () => {
+test("the open button waits for loading, and session actions need a session", () => {
   const idle = { url: "a", selectedSession: "s", loading: false, paused: false };
   assert.deepEqual(browserControls(idle), { canOpen: true, canActOnSession: true, automationAction: "pause" });
   assert.deepEqual(browserControls({ ...idle, loading: true, paused: true }), { canOpen: false, canActOnSession: false, automationAction: "resume" });
@@ -407,4 +407,16 @@ test("a disabled composer takes no paste", () => {
   pasteIntoComposer(true, event, () => seen.push("image"), () => seen.push("text"));
   pasteIntoComposer(false, event, () => seen.push("image"), () => seen.push("text"));
   assert.deepEqual(seen, ["text"]);
+});
+
+test("export-all needs a template of the user's own", () => {
+  const picker = (userTemplates) =>
+    drive(() =>
+      useTemplatePicker({
+        builtInTemplates: [], userTemplates, templateGroups: [], pinnedIds: new Set(), open: false,
+        onToggle() {}, onSelect() {}, onCreateGroup() {}, onRenameGroup() {},
+      }),
+    )[0];
+  assert.equal(picker([]).canExportAll, false);
+  assert.equal(picker([{ id: "a", name: "A", category: "general", prompt: "" }]).canExportAll, true);
 });

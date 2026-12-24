@@ -134,6 +134,20 @@ test("a poll keeps the typed address, and a refused address is still shown after
   assert.ok(api.lastError);
 });
 
+test("Enter during a poll refresh opens the address", async () => {
+  answer = (call) =>
+    call.method === "GET" ? new Promise(() => {}) : new Response(JSON.stringify({ error: "host blocked" }), { status: 403 });
+  useBrowserWorkspaceStore.getState().reset();
+  await mount(() => useBrowserPane({ baseUrl: config.url, token: config.token, sessionId: "s1" }));
+  await act(async () => api.setUrl("http://typed"));
+  await act(async () => {
+    void api.ws.refresh();
+  });
+  assert.equal(api.loading, true);
+  await act(async () => api.onOpen());
+  assert.equal(calls.find((call) => call.method === "POST")?.body.url, "http://typed");
+});
+
 const change = (fingerprint) => ({
   mutationId: "m1", path: "a.ts", stage: "unstaged", fingerprint, additions: 1, deletions: 0,
 });
