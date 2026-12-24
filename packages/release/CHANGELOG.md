@@ -1,4 +1,8 @@
 # Changelog
+## 0.6.120-rc.38
+- Added `templates/nsis-preserve-documents.nsh`: installer hooks for an app with open documents, for the shipped in-place upgrade template. A running app is asked to save its recovery data through `--prepare-setup` instead of being killed, the program file is backed up and restored on abort or failure, and the app is relaunched after an abort or an update. It reads the program name from `RK_MAIN_EXE`, never from the path the template passes, and the installer build fails when the two disagree. The app passes its words. Moved from an app. An installer build with it: not run.
+- Added `release-truth.mjs`: `releaseVersionProblems` (one version in package.json, release config, Tauri config and Cargo manifests) and `releaseChannelProblems` (installer and updater key prefixes, `.sig` pairing, installer names, DMG and Windows signing inclusion). Moved from an app. Not run.
+
 ## 0.6.120-rc.37
 - Fixed: when the tag did not exist yet, a GitHub release was created on the branch head, not on the commit it was sealed from, so the tag and source archives could show other code than the binaries. It is now created at the sealed commit. A tag that already exists elsewhere is not yet refused. Not compiled. (audit rightpass-009-5)
 - Fixed: a `registryMax` in `ownership-mandatory-set.json` left behind its `min` was caught only by a unit test; RightKit's preflight now refuses it (`mandatory-floors`, bogusyogi/rightkit#2111). Not compiled.

@@ -46,6 +46,7 @@ Plan item 2.10 (gaps C4-16, C4-17). `@rightkit/release` had no `exports` map, so
 | `./publication-gate.mjs` | app-import | imported by rightkit/packages/ci |
 | `./qa-build-features.mjs` | app-import | imported by ember |
 | `./release-dependencies.mjs` | sdk | README (SDK usage): `assertReleaseDependencies` and `forbiddenCrateFindings` |
+| `./release-truth.mjs` | app-import | imported by viewright |
 | `./required-files.mjs` | app-import | imported by heardright |
 | `./sign-windows.mjs` | app-import | imported by coderight, heardright |
 | `./signing-agent-client.mjs` | app-import | imported by heardright |
@@ -112,6 +113,7 @@ GenRight and SellRight import nothing from the package by subpath (GenRight ment
 | `installer-art.mjs` | heardright | `tauri-app-next/src-tauri/windows/installer/generate.mjs:2` | static import |
 | `macos-sidecar-identity.mjs` | heardright | `tauri-app-next/scripts/assert-macos-ane-engine-identity.mjs:7` | static import |
 | `required-files.mjs` | heardright | `tauri-app-next/scripts/assert-required-resources.mjs:4` | static import |
+| `release-truth.mjs` | viewright | `scripts/check-release-truth.mjs:3` | static import |
 | `legal-contract.mjs` | coderight | `apps/coderight-tauri/scripts/test-legal-release-gate.mjs:8` | static import |
 | `legal-contract.mjs` | heardright | `tauri-app-next/scripts/assert-release-contracts.mjs:4` | static import |
 | `legal-contract.mjs` | heardright | `tauri-app-next/scripts/test-legal-release-gate.mjs:9` | static import |
