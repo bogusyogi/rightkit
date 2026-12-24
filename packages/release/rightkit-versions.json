@@ -721,7 +721,8 @@
       "0.2.0"
     ],
     "@rightkit/video-ui": [
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
     ],
     "@rightkit/waitlist-worker": [
       "0.1.0",

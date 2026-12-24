@@ -62,7 +62,7 @@
     "@rightkit/vault-extension-core": "0.3.0",
     "@rightkit/vault-ui": "0.2.0",
     "@rightkit/vault-web": "0.3.0",
-    "@rightkit/video-ui": "0.2.2",
+    "@rightkit/video-ui": "0.3.0",
     "@rightkit/waitlist-worker": "0.1.2",
     "@rightkit/workspace-ui": "0.5.0"
   },
@@ -721,7 +721,8 @@
       "0.2.0"
     ],
     "@rightkit/video-ui": [
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
     ],
     "@rightkit/waitlist-worker": [
       "0.1.0",
