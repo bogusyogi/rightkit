@@ -189,6 +189,7 @@ pub(crate) async fn post_message(
             if let Some(tx) = &existing.interrupt_tx {
                 let _ = tx.send(true);
             }
+            existing.kill_background_shells();
             drop(existing);
             lock_recover(&state.sessions, "sessions").remove(&id);
             state
@@ -481,7 +482,8 @@ pub(crate) async fn post_message(
     )
     .orchestration
     .conductor_routing()
-        && require_license_feature(&state, "routing").is_ok();
+        && require_license_feature(&state, "routing").is_ok()
+        && live.isolation_refusal.is_none();
     let classifier = state.dispatch_classifier();
     let dispatch_conduit = live.conduit.clone();
     let dispatch_session_id = id.clone();
@@ -557,7 +559,7 @@ pub(crate) async fn post_message(
                 let message = TranscriptMessage::Assistant {
                     id: format!("assistant-{}", now_millis()),
                     created_at: now_iso(),
-                    content: crate::api::missing_provider_key_message(),
+                    content: direct_live.no_engine_reply(),
                     reasoning_content: None,
                     tool_calls: Vec::new(),
                     pinned: false,
@@ -1372,6 +1374,9 @@ async fn rewind_session_once(
                     serde_json::json!({"path": path, "reason": reason})
                 }).collect::<Vec<_>>(),
             });
+            if let Some(kept_dir) = report.kept_dir {
+                answer["keptDir"] = serde_json::Value::String(kept_dir);
+            }
             if !report.background_shells_running.is_empty() {
                 answer["backgroundShellsRunning"] = serde_json::Value::Array(
                     report
@@ -1485,6 +1490,7 @@ pub(crate) async fn redo_session(
             "fileConflicts": report.file_conflicts.into_iter().map(|(path, reason)| {
                 serde_json::json!({"path": path, "reason": reason})
             }).collect::<Vec<_>>(),
+            "keptDir": report.kept_dir,
         }))),
         Err(refusal) => Err((
             StatusCode::CONFLICT,

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fix: saving a protocol consent grant failed when its fixed temp name was taken or a scanner held the file. It is now written through `rightkit-fs`, flushed to disk under a unique temp name, with a short Windows retry. Not compiled.
+- Fix: on macOS, memory could build up on long-lived threads that read or set file associations or published menu bar helper state. Those calls now drain their own autorelease pool. Not compiled.
+- Test (feature `update`): no test showed the shipped updater accepting a TLS connection, only refusing one. `update_transport_tls` now completes the manifest check and the release-status read against a certificate made for the run, trusted through `SSL_CERT_FILE` in the test process (Linux only; no production change). Not compiled.
+- Security (feature `workspace-tools`): listing branches and checking for changes could start a program the project's git config names. Reads now start none, and `switch_git_branch` runs in the sandbox: repository hooks no longer run, a filter has no network, and a repository whose data lies elsewhere (a submodule) is refused. Not compiled.
+- Fix: `right_suite_licensed_host` checked releases with one updater key only, so a release signed by a rotated key would not verify. It now accepts every key the suite contract lists. Not compiled.
+- Additive: `update::client_policy`, the updater's https-only, no-redirect client policy, for a host that drives the updater plugin itself. Not compiled.
 - Settings bridge moved to `rightkit-app-settings` (feature `bridge`); `host::settings` re-exports the same names and keeps `SettingsHostService`, the `rightkit_settings_*` commands and `EVENT_SETTINGS_CHANGED`, with unchanged behaviour. Written, not compiled.
 - Additive, not compiled: `ShellBuilder::webview_policy_main_only` keeps the hardening script, the native hardening and the navigation policy to the main webview, for an app that embeds third-party pages in its own child views and popups.
 

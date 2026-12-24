@@ -43,7 +43,9 @@ pub struct CalibrationHost {
     pub recorder: &'static Recorder,
     pub capture: CaptureSettings,
     pub reference_version: &'static str,
-    /// Directory the recorded audio is kept in while the engine reads it.
+    /// Directory the recorded audio is kept in while the engine reads it. Must be a folder only
+    /// this computer writes, such as the app's per-user app-data folder: a start removes what
+    /// earlier runs left there, a shared folder's live recordings of another computer included.
     pub pcm_dir: fn() -> PathBuf,
     /// Ownership label of the recorded audio files.
     pub pcm_owner: &'static str,

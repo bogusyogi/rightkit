@@ -41,6 +41,13 @@ test("a stale ownership catalog copy fails preflight by name", (t) => {
   assert.match(problems[0].fix, /ownership --write-manifest/);
 });
 
+test("a stale copy of a script fails preflight by name", (t) => {
+  const root = tree(t);
+  const names = ["background-process", "ownership-availability", "ownership-dependency-allowlist", "ownership-source", "rightkit-drift"];
+  const copies = names.map((name) => `packages/build-control-policy/src/${name}.mjs`);
+  for (const copy of copies) fs.appendFileSync(path.join(root, copy), "// edited here\n");
+  assert.deepEqual(consumerCopies({ root, files: FILES }).map((p) => p.subject).sort(), copies);
+});
 test("a missing repository registry copy fails preflight", (t) => {
   const root = tree(t);
   fs.rmSync(path.join(root, "packages/build-control-policy/src/ownership-repositories.json"));

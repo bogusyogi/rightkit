@@ -1,6 +1,6 @@
 //! Render orchestration: compile the plan, reverify every source against its
 //! registered BLAKE3, build the typed FFmpeg command, run it through the media
-//! worker into a sweepable RightKit temp file, then publish on success.
+//! worker into an owned RightKit temp file, then publish on success.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -200,6 +200,7 @@ pub struct Prepared {
     pub encoder: Encoder,
     pub preset: Preset,
     pub final_path: PathBuf,
+    /// The output named in `command`. A placeholder: `execute` writes to an owned temp instead.
     pub partial_path: PathBuf,
     pub head_hash: String,
     pub cursor: usize,
@@ -582,8 +583,24 @@ pub struct RenderReport {
     pub record_path: PathBuf,
 }
 
-/// Runs a prepared render. On success the partial file is renamed to its final name;
-/// on any failure the partial file is removed.
+const TEMP_OWNER: &str = "rightkit-video-project:render";
+
+/// `command` with each path argument equal to `from` replaced by `to`.
+fn with_output(command: &FfmpegCommand, from: &Path, to: &Path) -> FfmpegCommand {
+    let mut retargeted = FfmpegCommand::new();
+    for arg in command.args() {
+        match arg {
+            FfmpegArg::Text(text) => retargeted.text(text),
+            FfmpegArg::Path(path) if path == from => retargeted.path(to),
+            FfmpegArg::Path(path) => retargeted.path(path),
+        };
+    }
+    retargeted
+}
+
+/// Runs a prepared render into an owned temp beside the final file. On success the temp is
+/// renamed to its final name; on any failure it is removed. One left by a killed run is removed
+/// by the next render into the same folder.
 pub fn execute(
     prepared: &Prepared,
     tools: &MediaTools,
@@ -593,10 +610,7 @@ pub fn execute(
     if let Some(dir) = prepared.partial_path.parent() {
         fs::create_dir_all(dir)
             .map_err(|e| ProjectError::io(format!("creating {}", dir.display()), e))?;
-        rightkit_fs::sweep_stale_temps(dir, Duration::ZERO)
-            .map_err(|e| ProjectError::io(format!("sweeping {}", dir.display()), e.into()))?;
     }
-    let _ = fs::remove_file(&prepared.partial_path);
     for f in &prepared.text_files {
         if let Some(dir) = f.path.parent() {
             fs::create_dir_all(dir)
@@ -620,10 +634,7 @@ pub fn execute(
             &prepared.audio_post,
         )?;
         let measured =
-            loudness::measure_command(&tools.ffmpeg, &measure, opts.timeout, &opts.cancel)
-                .inspect_err(|_| {
-                    let _ = fs::remove_file(&prepared.partial_path);
-                })?;
+            loudness::measure_command(&tools.ffmpeg, &measure, opts.timeout, &opts.cancel)?;
         if measured.is_silent() {
             pending = Some((target, None));
         } else {
@@ -652,7 +663,9 @@ pub fn execute(
             pending = Some((target, Some(measured)));
         }
     }
-    let result = run_ffmpeg(
+    let temp = crate::fsutil::owned_ffmpeg_output(&prepared.final_path, TEMP_OWNER)?;
+    let command = with_output(&command, &prepared.partial_path, temp.path());
+    let run = run_ffmpeg(
         &tools.ffmpeg,
         &command,
         RunOptions {
@@ -660,15 +673,9 @@ pub fn execute(
             cancel: Arc::clone(&opts.cancel),
             on_progress: on_event,
         },
-    );
-    let run = match result {
-        Ok(r) => r,
-        Err(e) => {
-            let _ = fs::remove_file(&prepared.partial_path);
-            return Err(e);
-        }
-    };
-    let bytes = finalize(&prepared.partial_path, &prepared.final_path)?;
+    )?;
+    let bytes = finalize(temp.path(), &prepared.final_path)?;
+    drop(temp);
     // Loudness pass 3: measure what was delivered, so the report states the real result.
     let loudness = match pending {
         None => None,
@@ -966,6 +973,18 @@ fn read_tone_window(cache: &Path) -> Option<(i64, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_output_of_a_command_is_retargeted() {
+        let mut command = FfmpegCommand::new();
+        command.input("in.mp4").text("part").path("part");
+        let mut wanted = FfmpegCommand::new();
+        wanted.input("in.mp4").text("part").path("owned");
+        assert_eq!(
+            with_output(&command, Path::new("part"), Path::new("owned")),
+            wanted
+        );
+    }
 
     #[test]
     fn out_names_are_validated() {

@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.3.0
+- In "Show / hide models", Space on a searched list did nothing or flipped a model the wrong way; it now flips the row shown. Not compiled.
+- Reverting a deleted file in the diff review did not bring it back, and reverting a new file left it empty; both now restore the earlier state. Not compiled.
 
 - Approval card: `ApprovalRequest::with_tool_name` and `with_facts` show the true tool name and the host's own lines; a reason on a file change is labelled as the model's, as on a command. `DaemonEvent::ToolApprovalRequested` has two new fields, `proposed_change` and `facts`; `FileChange::from_tool_diff` reads a tool's own diff. A command is shown up to 40 rows instead of 6, a longer one without its middle and with a count, and a run of empty lines takes one row. A card too short for any row of the change itself cannot be approved, and the session note says how many more lines the command has.
 Breaking: `component::Role` has three new variants, so an exhaustive `match` over `Role` needs `Added`, `Removed` and `Selected`. The terminal restyle follows the CodeRight TUI mockup of 2026-12-13 (Air study): one tonal hierarchy (text, hint, hairline, bold), colour only on diff `+`/`−` and the `+N −M` counts. Keybindings, behaviour and the words the journeys match are unchanged.
@@ -16,6 +18,10 @@ Breaking: `component::Role` has three new variants, so an exhaustive `match` ove
 - **Approval.** The settled-approval cell draws its mark dim for an allowed request and bold for a rejected one (green and red before). The card keeps its `┃` rail, its choice chips in reverse video, `esc denies`, and its row count, so the host's viewport arithmetic is unchanged; its `+N −M` counts use the count style (see Diff and ledger). `DiffReview::lines` still colours `+`/`-` with fixed ANSI green and red: it takes no `Theme`, and the host draws hunks through its own `hunk_lines`.
 - **Text in the external editor stays private.** `terminal::external_editor::edit_text` keeps the text in a new folder that only this user can open, and removes it on every way out. Only the recovery files of an editor that failed stay, and the error names their folder. On Linux the temporary folder is shared, so other users of the computer could read the text while the editor was open.
 - **Bold survives after dim.** A bold cell drawn after a bold and dim one (an enabled command under a disabled one) keeps its bold, on the screen and in the scrollback.
+
+- A pie chart with a title wider than the caller's width, or with a CJK label, could exceed the row width or misalign its bars. The title now counts toward the width limit (`TooWide`), labels follow the flowchart label rules, and columns are counted by display width. Not compiled. (audit viewright-007-4)
+- A table row with explicit pipes whose first cell looked like HTML, such as `` `Vec<String>` ``, was moved below its table as plain text, as was a label row such as `Raw HTML:`. Both now stay in their rows. Not compiled. (audit viewright-007-5)
+- Answer text that arrived after a thought, a tool cell or a notice could be dropped from the view. `Transcript::append_stream` now extends the open answer of the turn past them, so they reach scrollback after the whole answer. Not compiled. (audit viewright-007-2)
 
 ## 0.2.1
 

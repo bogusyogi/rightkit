@@ -2,6 +2,7 @@
 
 use crate::context::ToolContext;
 use crate::tool_trait::{Tool, ToolResult};
+use rightkit_agent_policy::CapabilityClass;
 use serde_json::{json, Value};
 
 pub struct GitHubTool;
@@ -58,6 +59,24 @@ impl Tool for GitHubTool {
         })
     }
 
+    fn capability_class_for(&self, args: &Value) -> Option<CapabilityClass> {
+        // `confirm` and `has_scoped_permission` are the model's own words, so a change to GitHub
+        // needs a person. `Destructive` is the class that asks in auto-safe mode too.
+        matches!(
+            args["action"].as_str(),
+            Some(
+                "create_pr"
+                    | "update_pr"
+                    | "set_pr_draft"
+                    | "add_comment"
+                    | "add_review_comment"
+                    | "submit_review"
+                    | "resolve_review_thread"
+                    | "merge_pr"
+            )
+        )
+        .then_some(CapabilityClass::Destructive)
+    }
     async fn execute(&self, args: Value, ctx: &ToolContext) -> ToolResult {
         // A write that lacks its explicit confirmation is refused first: it needs
         // neither a token nor the network to be refused.
@@ -995,6 +1014,29 @@ mod tests {
         let diff = "é".repeat(200); // each 'é' is 2 bytes
         let truncated = bound_diff(&diff, 101);
         assert!(truncated.contains("truncated"));
+    }
+
+    #[test]
+    fn an_action_that_changes_github_asks_in_auto_safe() {
+        let class = |action: &str| GitHubTool.capability_class_for(&json!({ "action": action }));
+        let engine = rightkit_agent_policy::PermissionEngine::new();
+        for action in ["merge_pr", "create_pr", "add_comment", "submit_review"] {
+            let verdict = engine.evaluate(
+                class(action).expect("a class"),
+                PermissionMode::AutoSafe,
+                WorkspaceTrust::Trusted,
+                None,
+                false,
+            );
+            assert_eq!(
+                verdict.decision,
+                rightkit_agent_policy::PermissionDecision::Ask,
+                "{action}"
+            );
+        }
+        for action in ["list_prs", "get_file", "get_pr_diff"] {
+            assert_eq!(class(action), None, "{action}");
+        }
     }
 
     #[test]
