@@ -944,6 +944,10 @@ For a Vite app. Every value is the app's; the package assembles, tags, hashes an
 - `web-static-site.mjs`: `staticSitePlugin({ app, version, commit, inputs, csp, headers })` adds SHA-384 `integrity` to index.html and emits `_headers` and `build-manifest.json`.
 - `node node_modules/@rightkit/release/web-dist-check.mjs --dist <dir>` checks `dist/` against the manifest, refuses inline script, third-party URLs, a missing policy or `frame-ancestors`, and writes `build-manifest.json.sha256`.
 
+## Linux guest scripts (`linux-guest.mjs`)
+
+`node node_modules/@rightkit/release/linux-guest.mjs --values <guest.json> --out <dir>` writes a Linux archive's `install.sh` and `uninstall.sh` from `templates/linux-guest`, before the archive is packed. Values: `mark`, `unit`, `cli`, `tool`, `engine`, `context`, `dataDir`, `stateDir`, `tmpPrefix`, `passPrefix`, `product`, `owner`, `approveNote`, `revokeNote`; each is checked against its own shape, and an unknown or missing one writes nothing.
+
 ## Server scripts (`server-scripts.mjs`)
 
 `node node_modules/@rightkit/release/server-scripts.mjs --set <relay|engine> --values <file.json> --out <dir>` writes the scripts an app copies to its servers. They run as root. The rules are the templates'; names, paths, hosts and sentences are the app's, and every value is checked against its own shape before anything is written. An unknown or missing value writes nothing.

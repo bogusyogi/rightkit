@@ -31,6 +31,7 @@ Plan item 2.10 (gaps C4-16, C4-17). `@rightkit/release` had no `exports` map, so
 | `./github-release.mjs` | app-import | imported by legion |
 | `./installer-art.mjs` | app-import | imported by heardright |
 | `./legal-contract.mjs` | app-import | imported by coderight, heardright, mailright, viewright |
+| `./linux-guest.mjs` | sdk | README (Linux guest scripts): run as a program to write a Linux archive's install and uninstall scripts |
 | `./linux-setup.mjs` | sdk | README (The gate on a host without the broker): `setup` and `readPins` are the SDK behind `rightkit-linux-setup`; no app imports it |
 | `./macos-file-evidence.mjs` | app-import | imported by legion |
 | `./macos-notarization.mjs` | app-import | imported by heardright |
