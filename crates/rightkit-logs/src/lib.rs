@@ -1,5 +1,7 @@
 #![deny(unsafe_code)]
 
+#[cfg(feature = "timeline")]
+pub mod activity;
 pub mod android;
 mod atomic;
 mod classes;
@@ -10,6 +12,7 @@ mod event;
 mod host;
 pub mod identity;
 mod known;
+pub mod line_log;
 #[cfg(feature = "log-bridge")]
 mod log_bridge;
 mod outbox;
@@ -25,6 +28,7 @@ mod stderr_fmt;
 #[cfg(feature = "tracing")]
 mod stderr_tracing;
 mod store;
+pub mod switch_log;
 pub mod system;
 mod textlog;
 #[cfg(feature = "timeline")]

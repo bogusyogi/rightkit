@@ -2,6 +2,7 @@
 
 ## 0.1.7
 
+- Additive, from a host: `profile_watch`. Written, not compiled.
 - Additive: `cli`, the account command; written, not compiled.
 - Additive, moved from a host. `switcher_card::Switcher`: the list refresh and press sequence behind a Claude Desktop account card; the host implements `SwitcherHost`. Not compiled or run.
 - Additive, moved from a host: `runs` (accounts listed within a wait, automatic sync with repointing, apply across the account folders) and `published_usage::report` with `shared_accounts`. Not compiled.

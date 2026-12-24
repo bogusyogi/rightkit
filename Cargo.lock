@@ -10878,6 +10878,7 @@ dependencies = [
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-env",
+ "rightkit-file-watch",
  "rightkit-fs",
  "rightkit-http",
  "rightkit-launcher",
@@ -10976,6 +10977,7 @@ version = "0.3.0"
 dependencies = [
  "libc 0.2.191",
  "rightkit-app-cli",
+ "rightkit-app-icon",
  "rightkit-child-process",
  "rightkit-db",
  "rightkit-disk-cleanup",
@@ -11082,6 +11084,7 @@ dependencies = [
  "rightkit-agent-task-contract",
  "rightkit-app-cli",
  "rightkit-fs",
+ "rightkit-google-apis",
  "rightkit-sync",
  "rightkit-time",
  "rightkit-wait",
@@ -11226,7 +11229,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-cache"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "rightkit-child-process",
  "rightkit-fs",
@@ -11581,6 +11584,7 @@ dependencies = [
  "rightkit-fs",
  "rightkit-hooks",
  "rightkit-logs",
+ "rightkit-memory-client",
  "rightkit-memory-core",
  "rightkit-memory-store",
  "rightkit-models",
@@ -11715,6 +11719,7 @@ dependencies = [
  "rightkit-roots",
  "rightkit-sidecar",
  "rightkit-sys",
+ "rightkit-system-monitor",
  "rightkit-wait",
  "security-framework",
  "serde",
@@ -12826,6 +12831,7 @@ dependencies = [
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-fs",
+ "rightkit-time",
  "serde",
  "serde_json",
  "tempfile",
@@ -13149,8 +13155,12 @@ dependencies = [
  "rightkit-agent-engine-runtime-resources",
  "rightkit-agent-policy",
  "rightkit-child-process",
+ "rightkit-context-client",
+ "rightkit-context-protocol",
  "rightkit-crypto",
+ "rightkit-daemon",
  "rightkit-fs",
+ "rightkit-logs",
  "rightkit-memory-core",
  "rightkit-time",
  "serde",
@@ -13565,6 +13575,7 @@ version = "0.1.3"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-fs",
+ "rightkit-sync",
  "rightkit-time",
  "serde",
  "serde_json",

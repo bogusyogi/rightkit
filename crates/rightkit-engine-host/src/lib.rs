@@ -31,6 +31,7 @@ pub mod data_folder;
 pub mod env;
 pub mod events;
 pub mod gate;
+pub mod host;
 pub mod methods;
 pub mod params;
 pub mod registry;

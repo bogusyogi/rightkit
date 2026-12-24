@@ -18,6 +18,8 @@ mod secret;
 #[cfg(feature = "sql")]
 mod sql;
 mod store;
+mod view;
+pub use view::SettingsView;
 
 #[cfg(feature = "sql")]
 pub use sql::{SqlError, SqlSettings};

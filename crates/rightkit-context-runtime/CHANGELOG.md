@@ -3,6 +3,7 @@
 ## 0.2.0 (unpublished)
 
 - Fixed (data loss): kept chat history is no longer deleted because the source manifest stopped listing its folder (deleted, renamed, on a disk that is not mounted). It stays, is reported as `source_unavailable`, and can be read once the source is listed again. Deletion for a withdrawn permission needs the new manifest field `revoked` (source ids). A host that relied on leaving a source out to delete it must send it. Not compiled.
+- The registry path comes from `rightkit_memory_client::enrolment::registry_file` (same path). Written, not compiled.
 - **Breaking:** `adapt recall` uses its query, which was ignored: only records whose rule shares a whole word with it are returned, and the others are reported as `query_nonmatch`. `adapt_service::inspect_preferences` takes the query.
 - Fixed: git reads run with `GIT_OPTIONAL_LOCKS=0`, so one killed at its deadline no longer leaves an empty `.git/index.lock` in the user's repository.
 - **Breaking:** requires `rightkit-context-federation` 0.3 and `rightkit-memory-store` 0.3, and `rightkit-repo-graph` 0.5 is in the public API.

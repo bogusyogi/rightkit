@@ -2,6 +2,7 @@
 
 ## 0.4.8
 
+- Additive, from a host: `activity`, `line_log`, `switch_log`. Written, not compiled.
 - Additive, moved from a host: `read_last_lines`, the last lines of a log, each cut to a length, and `read_capped_text`, a size-limited read of a file or of its end. Not compiled or run.
 
 - Acceptance tests for per-class retention with the privacy scan (#1278) and for child-process snapshots and pid reuse (#1279). Fixed: on macOS `handle_count` reported the size of the descriptor table, not the open descriptors.
