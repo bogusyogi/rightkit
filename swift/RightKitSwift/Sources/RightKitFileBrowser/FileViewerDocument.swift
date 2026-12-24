@@ -125,11 +125,12 @@ extension FileViewerDocument {
         return FileWriteRequest(path: filePath, content: content, expectedEtag: nil)
     }
 
-    public mutating func saved(etag newEtag: String) {
+    /// - Parameter written: the text the write sent. Text typed since then stays unsaved.
+    public mutating func saved(etag newEtag: String, written: String? = nil) {
         isSaving = false
         etag = newEtag
-        originalContent = content
-        if exitEditingAfterSave {
+        originalContent = written ?? content
+        if exitEditingAfterSave, !isDirty {
             isEditing = false
             showDiff = false
         }

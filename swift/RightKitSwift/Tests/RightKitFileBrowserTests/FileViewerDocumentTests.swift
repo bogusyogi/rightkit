@@ -42,6 +42,23 @@ final class FileViewerDocumentTests: XCTestCase {
         XCTAssertEqual(document.etag, "e3")
     }
 
+    func testTextTypedWhileSavingStaysUnsaved() {
+        var document = Document()
+        document.content = "b"
+        let steps = document.handle(.saveAndExitTapped, rootPath: "/w", keptCache: { $0 })
+        guard case let .write(_, request)? = steps.first else { return XCTFail("no write") }
+        document.content = "bc"
+        let response = FileWriteResponse(
+            data: FileWritePayload(path: "/w/notes.md", size: 1, modifiedAt: "", etag: "e2"))
+        let after = document.handle(
+            .written(.success(response), sent: request.content), rootPath: "/w", keptCache: { $0 })
+        XCTAssertEqual(document.originalContent, "b")
+        XCTAssertTrue(document.isDirty)
+        XCTAssertTrue(document.isEditing)
+        guard case let .recordSaved(_, _, recorded)? = after.first else { return XCTFail("not recorded") }
+        XCTAssertEqual(recorded, "b")
+    }
+
     func testSimpleDiffMarksRemovedAndInsertedLines() {
         XCTAssertEqual(makeSimpleDiff(oldText: "a\nb", newText: "a\nc"), "  a\n- b\n+ c")
     }

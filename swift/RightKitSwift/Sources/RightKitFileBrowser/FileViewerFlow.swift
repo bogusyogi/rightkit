@@ -10,7 +10,7 @@ public enum FileViewerEvent: Sendable {
     case contentChanged(String)
     case saveTapped
     case saveAndExitTapped
-    case written(Result<FileWriteResponse, FilePreviewError>)
+    case written(Result<FileWriteResponse, FilePreviewError>, sent: String)
     case cancelEditingTapped
     case setEditing(Bool)
     case toggleDiff(Bool)
@@ -57,7 +57,7 @@ public enum FileViewerStep: Sendable {
             let result = await filePreviewResult {
                 try await fileSystem.writeFile(rootPath: rootPath, request: request)
             }
-            return .written(result)
+            return .written(result, sent: request.content)
         case let .recordLoaded(rootPath, payload):
             return .revisionsListed(
                 await fileSystem.recordLoaded(rootPath: rootPath, payload: payload, revisionCache: revisionCache))
@@ -101,10 +101,10 @@ extension FileViewerDocument {
             return writeSteps(beginSave(andExit: false), rootPath: rootPath)
         case .saveAndExitTapped:
             return writeSteps(beginSave(andExit: true), rootPath: rootPath)
-        case let .written(.success(response)):
-            saved(etag: response.data.etag)
-            return [.recordSaved(path: filePath, etag: etag, content: content)]
-        case let .written(.failure(error)):
+        case let .written(.success(response), sent):
+            saved(etag: response.data.etag, written: sent)
+            return [.recordSaved(path: filePath, etag: etag, content: sent)]
+        case let .written(.failure(error), _):
             saveFailed(error)
         case .cancelEditingTapped:
             cancelEditing()
