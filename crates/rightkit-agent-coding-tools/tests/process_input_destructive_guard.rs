@@ -5,14 +5,14 @@
 use rightkit_agent_coding_tools::background_shell::{spawn_background, BgStore, ProcessTool};
 use rightkit_agent_coding_tools::context::ToolContext;
 use rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile;
-use rightkit_agent_coding_tools::tool_trait::Tool;
+use rightkit_agent_coding_tools::tool_trait::{Tool, ToolResult};
 use rightkit_agent_engine_runtime_resources::ResourceProfile;
 use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
 
-#[tokio::test]
-async fn typed_input_with_a_catastrophic_command_is_refused_in_bypass() {
+/// Types `input` into a live `cat` process in Bypass mode and returns the tool's answer.
+async fn type_into_background_shell(name: &str, input: &str) -> ToolResult {
     let _ = install_process_resource_profile(ResourceProfile::Expanded);
-    let root = std::env::temp_dir().join(format!("rk-process-input-guard-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("rk-process-input-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let store = BgStore::default();
     // `cat` stays open on its stdin, so only the guard can stop the typed line.
@@ -31,7 +31,7 @@ async fn typed_input_with_a_catastrophic_command_is_refused_in_bypass() {
             serde_json::json!({
                 "operation": "input",
                 "process_id": process_id,
-                "input": "rm -rf /\n",
+                "input": input,
                 "lease_epoch": 1,
                 "input_sequence": 0,
             }),
@@ -39,7 +39,24 @@ async fn typed_input_with_a_catastrophic_command_is_refused_in_bypass() {
         )
         .await;
     let _ = std::fs::remove_dir_all(&root);
+    result
+}
 
+#[tokio::test]
+async fn typed_input_with_a_catastrophic_command_is_refused_in_bypass() {
+    let result = type_into_background_shell("plain", "rm -rf /\n").await;
+    assert!(result.is_error, "{}", result.content);
+    assert!(
+        result.content.contains("Blocked by destructive guard"),
+        "{}",
+        result.content
+    );
+}
+
+#[tokio::test]
+async fn control_keys_before_a_catastrophic_command_do_not_hide_it() {
+    // Ctrl-C ahead of the line: the shell still runs the command, so the guard must see it.
+    let result = type_into_background_shell("control", "\u{3}rm -rf /\n").await;
     assert!(result.is_error, "{}", result.content);
     assert!(
         result.content.contains("Blocked by destructive guard"),

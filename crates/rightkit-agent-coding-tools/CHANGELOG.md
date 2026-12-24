@@ -11,7 +11,7 @@
 - Data loss fixed, not compiled: with a command in the background, a rewind could undo earlier turns' work and your own edits. Each turn is recorded from its own start; what changes between turns is named and left alone. Hosts must call `begin_turn_file_tracking`, `background_changes_since_turn` and `rebase_background_file_tracking`.
 - Data loss fixed, not compiled: with more than 400 configuration files the guard could remove one that had always been there.
 - Fixed, not compiled: a PTY command's changes are recorded; the verifier's read-only shell and the configuration guard refuse background and PTY commands; a command does not run when its `workdir` cannot be entered; a retired skill serves none of its files.
-- Security fixed, not compiled: typed input (`process` `input`) to a background shell skipped the destructive guard, so a refused command such as `rm -rf /` ran when typed into a running shell in Bypass. The guard now refuses that input with "Blocked by destructive guard". Not compiled.
+- Security fixed, not compiled: typed input (`process` `input`) to a background shell skipped the destructive guard, so a refused command such as `rm -rf /` ran when typed into a running shell in Bypass. The guard now refuses that input with "Blocked by destructive guard", also when control keys such as Ctrl-C come first, and the daemon self-protection check applies to it. Not compiled.
 - Fixed, not compiled: `browser_fetch` ran HTML extraction on every text type, so raw source, JSON and plain text lost their tags and indentation and were joined onto one line. Only HTML and XHTML go through the reader now. Not compiled.
 
 ## 0.3.0

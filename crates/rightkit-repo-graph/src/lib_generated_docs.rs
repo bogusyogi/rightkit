@@ -453,7 +453,7 @@ fn component_workflow_mermaid(architecture: &Value) -> Option<String> {
 
     let mut lines = vec![
         "flowchart LR".to_string(),
-        "  %% component workflow from .agent/understanding.json".to_string(),
+        "  %% component workflow from phase2/understanding.json".to_string(),
     ];
     lines.extend(
         ids.iter()
@@ -627,7 +627,7 @@ fn architecture_sections(
         lines.push(w.clone());
         lines.push("```".to_string());
         lines.push(String::new());
-        lines.push("_(source: .agent/understanding.json:architecture.dataFlow)_".to_string());
+        lines.push("_(source: phase2/understanding.json:architecture.dataFlow)_".to_string());
     } else {
         lines.push(
             "_No synthesized component workflow yet; run Blueprint Phase 2 synthesis._".to_string(),
@@ -662,8 +662,8 @@ fn architecture_sections(
         "- Missing references: **{}** _(source: .agent/stale.json:missingReferences)_",
         missing_count
     ));
-    lines.push("- Detailed health and security findings live in `.agent/understanding.json`; every synthesized".to_string());
-    lines.push("  component and flow above retains its recorded evidence. _(source: .agent/understanding.json)_".to_string());
+    lines.push("- Detailed health and security findings live in `phase2/understanding.json`; every synthesized".to_string());
+    lines.push("  component and flow above retains its recorded evidence. _(source: phase2/understanding.json)_".to_string());
     lines.push(String::new());
     lines.push("## Status".to_string());
     lines.push(String::new());

@@ -196,13 +196,34 @@ impl Tool for ProcessTool {
                     Ok(bytes) => bytes,
                     Err(error) => return ToolResult::error(error),
                 };
-                // The shell reads typed text as a command, so the destructive guard applies here too.
-                if let Some(reason) =
-                    rightkit_agent_policy::catastrophic_reason(&String::from_utf8_lossy(&bytes))
-                {
+                // The shell reads typed text as commands, so the same guards apply as to a shell command.
+                let typed = typed_command_text(&String::from_utf8_lossy(&bytes));
+                if let Some(reason) = rightkit_agent_policy::catastrophic_reason(&typed) {
                     return ToolResult::error(format!(
                         "Blocked by destructive guard ({reason}): this input is refused in any mode."
                     ));
+                }
+                if rightkit_agent_policy::daemon_self_protection() {
+                    let owner = rightkit_agent_policy::OwningProcess::current();
+                    if let Some(reason) =
+                        rightkit_agent_policy::daemon_self_protection_reason(&typed, &owner)
+                    {
+                        return ToolResult::error(format!(
+                            "Permission denied: {reason} (policy: shell-command:daemon-self-protection, typed into a process)"
+                        ));
+                    }
+                    for (program, program_args) in crate::shell::clause_programs(&typed) {
+                        if let Some(reason) = rightkit_agent_policy::daemon_self_protection_exec_reason(
+                            &program,
+                            &program_args,
+                            &ctx.workspace_root,
+                            &owner,
+                        ) {
+                            return ToolResult::error(format!(
+                                "Permission denied: {reason} (policy: shell-command:daemon-self-protection, in a file this input runs)"
+                            ));
+                        }
+                    }
                 }
                 // #291: a human attached to this PTY always wins the input.
                 match shell.write_agent_input_with_lease(&bytes, epoch, sequence).await {
@@ -556,6 +577,16 @@ impl Tool for KillShellTool {
             None => ToolResult::error(format!("No background shell with id '{shell_id}'.")),
         }
     }
+}
+
+/// The command text a shell will read from typed input. Control keys (Ctrl-C and the like) do not
+/// stop a command from running, so they are dropped first, and a CR ends a line like LF does.
+fn typed_command_text(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
+        .collect()
 }
 
 fn decode_process_input(args: &Value) -> Result<Vec<u8>, String> {

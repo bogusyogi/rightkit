@@ -431,7 +431,7 @@ async fn execute_shell_guarded(args: Value, ctx: &ToolContext, flavor: ShellFlav
 /// backslash escapes honoured, quotes removed). Leading `NAME=value` words and leading
 /// wrapper words are dropped; `source X` and `. X` become `("sh", [X])`; otherwise the first
 /// remaining word is the program and the rest are its arguments.
-fn clause_programs(cmd: &str) -> Vec<(String, Vec<String>)> {
+pub(crate) fn clause_programs(cmd: &str) -> Vec<(String, Vec<String>)> {
     fn flush_word(words: &mut Vec<String>, word: &mut String, in_word: &mut bool) {
         if *in_word {
             words.push(std::mem::take(word));
