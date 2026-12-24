@@ -1,34 +1,17 @@
-// @rightkit/library-ui: one library contract (`LibrarySource`, `LibraryRow`, `LibraryDetail`), the
-// list (HeardRight's History as the reference) and the reader (ScrapeRight's Detail as the
-// reference). This entry holds no IPC: the host supplies the source. The logic of a download queue is on
+// @rightkit/library-ui: one library contract (`LibrarySource`, `LibraryRow`, `LibraryDetail`) and the
+// hooks, rules and data of a library list and reader, with no screens, styles or icons: the host draws
+// its own. This entry holds no IPC: the host supplies the source. The logic of a download queue is on
 // the `./queue` entry, which imports Tauri.
 
 export * from "./contract.js";
 export * from "./host.js";
 export * from "./list/format.js";
-export * from "./list/LibraryChrome.js";
-export * from "./list/LibraryRows.js";
-export * from "./list/LibraryScreen.js";
-export * from "./list/OriginIcon.js";
-export * from "./list/RecoveryBanner.js";
 export * from "./list/useGroupSelection.js";
 export * from "./list/useLibraryQuery.js";
 export * from "./list/useLibrarySelection.js";
+export * from "./list/useOriginIcon.js";
 export * from "./reader/find.js";
-export * from "./reader/LibraryReader.js";
-export * from "./reader/ReaderChrome.js";
-export {
-  CarouselLayout,
-  countWords,
-  type DetailTab,
-  FindBar,
-  ImageGrid,
-  MediaPlayer,
-  readingMinutes,
-  splitSlideText,
-  textForTab,
-  TranscriptBody,
-} from "./reader/ReaderParts.js";
+export * from "./reader/text.js";
 export * from "./home/metrics.js";
 export * from "./home/recent.js";
 export * from "./home/recent-rows.js";
