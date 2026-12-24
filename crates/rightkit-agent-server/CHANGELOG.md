@@ -2,13 +2,36 @@
 
 ## Unreleased
 
+- A coding worker still at work after 5 minutes was stopped and started again on its half-done edits, up to the retry limit. It now has the configured `max-wall-clock-minutes`. Not compiled.
+- A cron schedule with a set hour ran twice when the clocks went back and was skipped when they went forward. It now runs once each time. Not compiled.
+- Deleting, killing, archiving, evicting or restarting a session now ends its background shells itself, those of finished turns too; interactive terminals are left alone. The engine's stop no longer ends a finished turn's shells. Not compiled. (audit viewright-005-7)
 - **Data loss:** closing the app or losing the connection while a prompt was being sent left its turn open, and a later rewind could undo your own edits. The turn now ends with the request. Not compiled.
 - A late turn end, an old driver process or a second agent could end the running turn, which then lost restore points. Each end now closes its own turn. Not compiled.
 - A file rewind or redo names the folder that keeps what it replaced (`keptDir` in the reply, a line in the terminal). Not compiled.
 - **Data loss:** with a command in the background, a rewind after a driver turn (driver, agent-runtime or vendor CLI) could undo your own edits. Each such turn is now recorded from its own start to its end. Not compiled.
 - A rewind names the files changed after the last turn while a background command runs, and leaves them. Not compiled.
+- **Security:** an MCP hook could run a server that does not allow the session's channel. It is now refused and logged. Not compiled.
+- A sub-agent whose caller stopped waiting (a juror or coder that timed out) was never reported as finished, stayed unfinished on the agent rail and lost its worktree cleanup, while its slot was freed although it could still be running. It is now interrupted, reported and cleaned up, and its slot is freed once it has stopped. Not compiled. (audit viewright-009-2)
+- A sub-agent that printed two command lines in a row was marked as looping, which kept its run out of the qualifying records. Only a repeated line counts now. Not compiled. (audit viewright-001-2)
+- With URL and MCP hooks together, events published while the MCP servers loaded reached neither, and a missing process governor also dropped the URL hooks. URL hooks now start at once and MCP hooks receive the held events. Not compiled. (audit viewright-009-6)
+- A session on a user-declared Direct model could not resume after the model listing failed, or after a server changed a listing field such as `created`. The fingerprint now covers the model's identity only. Sessions bound by an earlier version are refused once. Not compiled. (audit viewright-009-7)
+- `http://[::1]` was refused as needing TLS, and a private IPv6 address was saved without approval. IPv6 addresses are now judged as IPv4 ones are. Not compiled. (audit viewright-009-8)
+- A hook file that was invalid or changed since approval showed as no hooks in the status, list and test routes. They now return the error. Not compiled. (audit viewright-009-10)
 
 ## 0.4.0
+- **Security, breaking:** a running session switched to bypass (`/yolo`, Shift+Tab, the `permission-mode` route) went on working in your folder, without the worktree a bypass session gets. In a repository with a commit the switch is now refused (403, `bypass_refused_not_isolated`) unless the session has its own worktree; start a new session in bypass mode. Sandboxed workspaces, and folders that are no repository or have no commit, switch as before. Not compiled.
+- **Security, breaking:** a bypass session in a repository with a commit whose worktree git could not make (a submodule, Linux without Landlock) ran in the workspace itself. It is now refused: every prompt, scheduled run or sub-agent task is answered with "Session refused" and the reason, and no engine starts. A folder that is no git repository or has no commit runs in place, as before. Not compiled.
+- **Security:** `run --worktree` and `apply` went to whatever repository the folder's git config named, and `run --worktree` made folders there and added to its `info/exclude` outside the sandbox. A repository other than the one whose `.git` is nearest above the folder is now refused, and `info/exclude` is written only after the sandboxed `git worktree add` has succeeded. Not compiled.
+- Fixed: a conductor run's goal and summary were remembered in global scope, so another repository could recall them. They are now kept in the run's workspace scope. Not compiled.
+- Fixed: the terminal's live shell output stopped updating after 64 KiB. It now follows the command to its end. Not compiled.
+- Fixed: `--oss` and `--local-provider` without a subcommand were usage errors. They now start the session, also with `-p`. Not compiled.
+- Fixed: on Windows, `-p "text"` dropped piped input without saying so. A piped or redirected input is now appended to the prompt. Not compiled.
+- Fixed: `run --continue` continued the newest session of any workspace, running it against this one. It now takes the newest session of the run's workspace. Not compiled.
+- Fixed: in a sub-agent chat an approval or question was never shown, so the turn waited forever and stopping it left the agent running. It is now refused at once and the chat says so; stopping the turn stops the agent, and a second press still waits for it when the first gave up. Not compiled.
+- Fixed: after a sub-agent turn that failed before it started, or did not settle, Stop returned without stopping the chat's own turn. Both are now stopped. Not compiled.
+- Fixed: `/new` in a chat whose folder has no repository entry started the new chat in the launch directory. It now starts in that chat's folder. Not compiled.
+- Fixed: after switching chats during a turn, typed text was pushed into the old chat's turn and its streamed reply appeared in the new chat. Such text is now queued and the reply stays with its own chat. Not compiled.
+- Fixed: `/model <route>::<model>` and `/preset` accepted a model that a declared route does not list, then failed with "unknown route". The model is now selected, as with `--model`. Not compiled.
 - **Security:** a command could replace a session's isolation worktree with a link to another repository's worktree, and the next resume worked there with the workspace's trust. Such a link is now refused and the session runs in the workspace folder. Not compiled.
 - **Security:** a sub-agent stored its parent's worktree, or a worktree at a path the caller named, as its own folder, so a resume followed a link a command had put there, out of the workspace. It is now not resumed when that folder, under its top session's workspace or in an engine worktree, is missing or reached through a link. Not compiled.
 - **Security:** a sub-agent given a relative worktree path such as `wt` stored it as written, so a resume followed a link later put at that name. The full path is now stored; an older relative one is resumed from the top session's workspace and refused when it does not lie under it or is not that session's direct child. Not compiled.
