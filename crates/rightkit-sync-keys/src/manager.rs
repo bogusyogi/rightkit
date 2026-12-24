@@ -18,6 +18,22 @@ use crate::util::{hex_decode, hex_encode};
 use rightkit_credentials::{Secret, Store, WriteIntent};
 use zeroize::Zeroizing;
 
+/// Key versions run in lines this wide: the first key's from 1, and each key that replaces a
+/// lost one starts the next line that nothing was sealed in, from 129, 257 and so on. What is
+/// sealed under a lost key is then older than the replacement and its rotations: never taken for
+/// a newer key this device has yet to receive, and never met by a later rotation. The version is
+/// what tells, so it holds after a restart and on every device the key is transferred to.
+const LINE: u32 = 128;
+
+/// Signing out and looking for older keys walk every version number, and a record's clear header
+/// is not authenticated, so no line is started above a version past this.
+const HIGHEST_REPLACEABLE: u32 = 64 * LINE;
+
+/// The first version of the key line that `version` belongs to.
+pub(crate) fn first_version(version: u32) -> u32 {
+    version.saturating_sub(1) / LINE * LINE + 1
+}
+
 /// What [`KeyManager::install`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallOutcome {
@@ -207,19 +223,38 @@ impl KeyManager {
     /// First-device enable: return the current key, generating version 1 when none exists.
     /// `Ok((key, true))` when this call generated it. Concurrent callers adopt the winner.
     pub fn create_if_absent(&self) -> Result<(DataKey, bool)> {
+        self.create_at(1)
+    }
+
+    /// [`KeyManager::create_if_absent`] for a key that replaces one the owner gave up as lost.
+    /// `above` is the highest version any stored record says it is sealed under: the new key
+    /// starts the first line past it, and never below 129. A key this device holds is returned
+    /// unchanged, as there.
+    pub fn create_replacement(&self, above: u32) -> Result<(DataKey, bool)> {
+        if above > HIGHEST_REPLACEABLE {
+            return Err(Error::Invalid {
+                what: "key version",
+                reason: "a stored record names a version no key can have reached".into(),
+            });
+        }
+        self.create_at(first_version(above.max(LINE)) + LINE)
+    }
+
+    fn create_at(&self, version: u32) -> Result<(DataKey, bool)> {
         if let Some(k) = self.current()? {
             return Ok((k, false));
         }
-        // No pointer. An orphan v1 (an interrupted first enable) is adopted, never replaced.
-        let fresh = DataKey::generate(1)?;
+        // No pointer. An orphan of this version (an interrupted first enable) is adopted, never
+        // replaced.
+        let fresh = DataKey::generate(version)?;
         let created = self.write_version(&fresh, WriteIntent::CreateOnly)?;
-        if !created && self.read_version(1)?.is_none() {
+        if !created && self.read_version(version)?.is_none() {
             return Err(Error::Corrupt);
         }
         // Pointer last, create-only: a concurrent first enable keeps the earlier pointer.
         let _ = self.store.put(
             &self.pointer_name(),
-            &Secret::from_string("1"),
+            &Secret::from_string(&version.to_string()),
             WriteIntent::CreateOnly,
         )?;
         let key = self.current()?.ok_or(Error::Corrupt)?;
@@ -425,6 +460,62 @@ mod tests {
         let k4 = DataKey::generate(4).unwrap();
         assert_eq!(m.install(&k4, false).unwrap(), InstallOutcome::Advanced);
         assert!(m.get_version(3).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_replacement_key_stays_marked_across_a_restart_a_transfer_and_a_rotation() {
+        let account = acct("replacement");
+        let (first, restarted) = pair(&account);
+        let (key, made) = first.create_replacement(0).unwrap();
+        assert!(made);
+        assert_eq!(key.version(), 129);
+        assert_eq!(restarted.require_current().unwrap().version(), 129);
+
+        // A paired computer: what it installs is what the approver sends, version and bytes.
+        let paired = manager(&account);
+        assert_eq!(
+            paired.install(&key, false).unwrap(),
+            InstallOutcome::Advanced
+        );
+        assert_eq!(paired.rotate().unwrap().version(), 130);
+        assert!(paired.get_version(2).unwrap().is_none());
+
+        // A key already held is never replaced.
+        let held = manager(&acct("held"));
+        held.create_if_absent().unwrap();
+        let (kept, made) = held.create_replacement(0).unwrap();
+        assert!(!made);
+        assert_eq!(kept.version(), 1);
+    }
+
+    #[test]
+    fn a_second_replacement_starts_above_the_rotated_first_one() {
+        let first = manager(&acct("replaced-once"));
+        assert_eq!(first.create_replacement(1).unwrap().0.version(), 129);
+        assert_eq!(first.rotate().unwrap().version(), 130);
+        // That one is lost as well, with records sealed under 130.
+        let second = manager(&acct("replaced-twice"));
+        let (key, made) = second.create_replacement(130).unwrap();
+        assert!(made);
+        assert_eq!(key.version(), 257);
+        // Above 255 the version still crosses a transfer whole.
+        let paired = manager(&acct("replaced-twice"));
+        assert_eq!(
+            paired.install(&key, false).unwrap(),
+            InstallOutcome::Advanced
+        );
+        assert_eq!(paired.require_current().unwrap().version(), 257);
+        for (above, start) in [(128, 129), (129, 257), (256, 257), (257, 385)] {
+            let next = manager(&acct("line-edge"));
+            assert_eq!(next.create_replacement(above).unwrap().0.version(), start);
+        }
+        assert_eq!(
+            [1, 128, 129, 256, 257].map(first_version),
+            [1, 1, 129, 129, 257]
+        );
+        let none = manager(&acct("forged-header"));
+        assert!(none.create_replacement(u32::MAX).is_err());
+        assert!(!none.is_enrolled().unwrap());
     }
 
     #[test]

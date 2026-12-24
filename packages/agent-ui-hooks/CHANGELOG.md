@@ -12,6 +12,7 @@
 - After a failed save, Save stayed disabled until another edit; `useEditorBuffer` returns `saveFailed` so it can be tried again. Not compiled.
 
 - Editing a sent or queued message keeps the unsent draft, its attachments and references: the message goes ahead of it instead of replacing it. Not compiled.
+- `useDictation` stops at the ten minute recording limit and hands over the text. It stayed on "recording" while nothing more was recorded.
 - One edit turned every CRLF of a memory file into LF; a file that is all CRLF now stays so. Not compiled.
 - A save the server refused (403, 404, 413, 415) said nothing; `useEditorBuffer` now keeps the reason in `status` and `reason` until the next edit. Not compiled.
 - A file that stopped being text under an open draft was set "ready"; it is now flagged. Not compiled.

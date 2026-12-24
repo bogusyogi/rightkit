@@ -11,6 +11,7 @@
   - Kept: `useOriginIcon`, `countWords`, `readingMinutes`, `textForTab`, `splitSlideText`, `DetailTab`, every list hook and helper, the find rules, and all of `./queue`, `./delivery`, `./host` and `./tauri`.
 
 ## 0.3.0 (unpublished; 0.2.7 was never published)
+- `useRecentDashboard` option `wordsSince`: the host counts the words of the week in its store, so "this week" and the time saved are no longer short past the recent rows. Without the option nothing changes. Additive. Not compiled.
 - `useHistoryStats`, `useHistoryChanges`, `createHistoryExport`, and `showsOriginal` / `shownText` from `useDeliveryHistory`. Moved from an app; additive. Written, not compiled.
 - A save that works clears the error of the one that failed before it. Not compiled.
 - A row is listed once when new rows arrive between two pages of the list. Not compiled.

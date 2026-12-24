@@ -6529,6 +6529,7 @@ dependencies = [
  "libc",
  "memchr",
  "memmap2",
+ "unicode-normalization",
  "windows 0.62.2",
 ]
 

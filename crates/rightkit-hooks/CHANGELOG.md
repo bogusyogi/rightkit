@@ -2,6 +2,8 @@
 
 ## 0.4.1
 
+- Fixed: a large staged diff no longer keeps every `PreCommit` hook from starting. The diff is `diff` in the event JSON; one too large for the environment reaches a hook that declares `"stdin": true`, and any other denies the commit naming the size. On Windows `RIGHTKIT_HOOK_RESULT` is cut to the size a variable may have. Not compiled.
+- Fixed: the hook dry run (`POST /hooks/test`) reads the answer as a session does: a denial or stop given as JSON with exit 0 was shown as proceeding. Not compiled.
 - Added to `forward`, moved from a host: `Route`, `dispatch` and `started_as`. Not compiled or run.
 - Added feature `forward`: `forward::Program` locates an installed program's binary, and `forward::run` hands a hook to it with the Windows user folders restored, optionally failing open.
 

@@ -2,13 +2,15 @@
 //! applies what is newer and from a paired device, pushes this device's own changes, and keeps the
 //! cursors in a file. The zone, the record type and the backend are the host's. When the paired devices
 //! cannot be read the round ends with an error and no cursor moves past what was not carried.
+//! A record under a key this computer does not hold and cannot be behind (a replaced, lost key)
+//! is skipped and never written over.
 
 use crate::{Journal, JournalRecordStore, RecordSeal, SYNC_COLLECTIONS};
 use rightkit_mesh::{MeshError, PeerInfo, PeerTrust, RecordStore};
-use rightkit_sync::{Backend, FieldValue, RawRecord, SavePolicy, SyncError};
+use rightkit_sync::{Backend, FieldValue, RawRecord, SavePolicy, SyncError, UnreadableKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -55,6 +57,9 @@ struct Cursors {
     push: BTreeMap<String, u64>,
     #[serde(default)]
     token: Option<String>,
+    /// Names of records the pull could not read. The push leaves them as they are.
+    #[serde(default)]
+    unreadable: BTreeSet<String>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -173,7 +178,7 @@ impl Carrier {
     fn pull(&mut self, report: &mut CarrierReport) -> Result<(), SyncError> {
         for _ in 0..PAGES_PER_ROUND {
             let token = self.cursors.token.as_deref().and_then(unhex);
-            let page = match self.backend.fetch_changes(token.as_deref()) {
+            let (page, unreadable) = match self.backend.fetch_readable_changes(token.as_deref()) {
                 Ok(page) => page,
                 Err(SyncError::TokenExpired) => {
                     self.cursors.token = None;
@@ -181,13 +186,30 @@ impl Carrier {
                     return Ok(());
                 }
                 Err(SyncError::ZoneMissing) => {
+                    // The records set aside went with the zone, so their names are free again.
+                    self.cursors.unreadable.clear();
+                    self.save_cursors();
                     self.backend.prepare()?;
                     return Ok(());
                 }
                 Err(error) => return Err(error),
             };
+            // A newer key than this computer's: it has to be approved again before it goes on.
+            for record in &unreadable {
+                if self.backend.unreadable_key(record)? != UnreadableKey::Missing {
+                    return Err(SyncError::Unavailable(format!(
+                        "journal records are sealed with key version {}, which this device does not hold yet",
+                        record.key_version
+                    )));
+                }
+            }
+            for record in unreadable {
+                report.skipped += 1;
+                self.cursors.unreadable.insert(record.record_name);
+            }
             let mut clean = true;
             for record in &page.records {
+                self.cursors.unreadable.remove(&record.record_name);
                 if !self.apply(record, report)? {
                     clean = false;
                 }
@@ -295,6 +317,10 @@ impl Carrier {
                 for change in &changes {
                     last = last.max(change.seq);
                     let name = record_name(collection, &change.id);
+                    if self.cursors.unreadable.contains(&name) {
+                        report.skipped += 1;
+                        continue;
+                    }
                     if self
                         .seen
                         .get(&name)
@@ -383,7 +409,7 @@ mod tests {
     use rightkit_job_queue::JobResult;
     use rightkit_mesh::devicelink::RegistryStore;
     use rightkit_mesh::RegistryTrust;
-    use rightkit_sync::{ChangePage, RecordOutcome, SyncResult};
+    use rightkit_sync::{ChangePage, RecordOutcome, SyncResult, UnreadableRecord};
     use serde_json::json;
     use std::path::Path;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -548,6 +574,101 @@ mod tests {
                 std::fs::write(path, &whole[..whole.len() / 2]).unwrap();
             }
         }
+    }
+
+    /// `Zone` with one more record, under this computer's own name and a key that is not held.
+    struct Sealed(UnreadableKey);
+
+    impl Backend for Sealed {
+        fn prepare(&self) -> SyncResult<()> {
+            Ok(())
+        }
+        fn fetch_changes(&self, _: Option<&[u8]>) -> SyncResult<ChangePage> {
+            Err(SyncError::Unavailable("key not held".into()))
+        }
+        fn fetch_readable_changes(
+            &self,
+            since: Option<&[u8]>,
+        ) -> SyncResult<(ChangePage, Vec<UnreadableRecord>)> {
+            let sealed = UnreadableRecord {
+                record_name: record_name("thread", "ours"),
+                key_version: 2,
+                key_id: None,
+            };
+            Ok((Zone.fetch_changes(since)?, vec![sealed]))
+        }
+        fn unreadable_key(&self, _: &UnreadableRecord) -> SyncResult<UnreadableKey> {
+            Ok(self.0)
+        }
+        fn fetch_record(&self, _: &str) -> SyncResult<Option<RawRecord>> {
+            Ok(None)
+        }
+        fn save_records(
+            &self,
+            records: &[RawRecord],
+            policy: SavePolicy,
+        ) -> SyncResult<Vec<RecordOutcome>> {
+            Zone.save_records(records, policy)
+        }
+    }
+
+    #[test]
+    fn a_record_under_a_lost_key_is_skipped_and_never_written_over() {
+        let (mut carrier, _) = carrier();
+        carrier.backend = Arc::new(Sealed(UnreadableKey::Missing));
+        let report = carrier.round().unwrap();
+        // One for the record not read, one for the local change not sent over it.
+        assert_eq!((report.applied, report.pushed, report.skipped), (1, 0, 2));
+        assert!(carrier.cursors.token.is_some());
+        let saved: Cursors =
+            serde_json::from_slice(&std::fs::read(&carrier.path).unwrap()).unwrap();
+        assert!(saved.unreadable.contains(&record_name("thread", "ours")));
+    }
+
+    /// `Zone` after it was removed from the store.
+    struct Gone;
+
+    impl Backend for Gone {
+        fn prepare(&self) -> SyncResult<()> {
+            Ok(())
+        }
+        fn fetch_changes(&self, _: Option<&[u8]>) -> SyncResult<ChangePage> {
+            Err(SyncError::ZoneMissing)
+        }
+        fn fetch_record(&self, _: &str) -> SyncResult<Option<RawRecord>> {
+            Ok(None)
+        }
+        fn save_records(
+            &self,
+            records: &[RawRecord],
+            policy: SavePolicy,
+        ) -> SyncResult<Vec<RecordOutcome>> {
+            Zone.save_records(records, policy)
+        }
+    }
+
+    #[test]
+    fn a_missing_zone_frees_the_names_set_aside_in_it() {
+        let (mut carrier, _) = carrier();
+        carrier.backend = Arc::new(Gone);
+        carrier
+            .cursors
+            .unreadable
+            .insert(record_name("thread", "ours"));
+        let report = carrier.round().unwrap();
+        assert_eq!((report.pushed, report.skipped), (1, 0));
+        let saved: Cursors =
+            serde_json::from_slice(&std::fs::read(&carrier.path).unwrap()).unwrap();
+        assert!(saved.unreadable.is_empty());
+    }
+
+    #[test]
+    fn a_record_under_a_newer_key_stops_the_round() {
+        let (mut carrier, _) = carrier();
+        carrier.backend = Arc::new(Sealed(UnreadableKey::Newer));
+        assert!(matches!(carrier.round(), Err(SyncError::Unavailable(_))));
+        assert!(carrier.cursors.token.is_none());
+        assert!(carrier.cursors.push.is_empty());
     }
 
     #[test]
