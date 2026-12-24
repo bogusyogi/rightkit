@@ -17,8 +17,8 @@
 //!
 //! The tables are the host app's.
 
-pub mod caption;
 pub mod calendar;
+pub mod caption;
 pub mod draft_store;
 pub mod drafts;
 pub mod hook_test;
