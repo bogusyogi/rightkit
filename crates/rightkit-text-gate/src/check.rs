@@ -343,7 +343,6 @@ fn evaluate<H: GateHost + ?Sized>(
             &policy,
             &hash,
             &findings,
-            overall,
             stamp,
         )?),
         None => None,
@@ -366,7 +365,6 @@ fn evaluate<H: GateHost + ?Sized>(
 /// revision, the artifact id is the subject id, there is one attempt (no repair loop runs), and a block
 /// carries `repair_cap_reached` because `rightkit-review` has no other stop reason for a candidate that
 /// still blocks.
-#[allow(clippy::too_many_arguments)]
 fn store_record(
     conn: &Connection,
     request: &CheckRequest<'_>,
@@ -374,9 +372,9 @@ fn store_record(
     policy: &GatePolicy,
     hash: &str,
     findings: &[Finding],
-    overall: Disposition,
     stamp: &str,
 ) -> Result<i64, GateError> {
+    let overall = disposition(findings);
     let stop = match overall {
         Disposition::Pass => StopReason::Passed,
         Disposition::Hold => StopReason::Held,
