@@ -50,6 +50,11 @@ public enum SettingsGauges {
         gauges.filter { $0.connected == true }.count
     }
 
+    /// A connected gauge that is the only one left on cannot be turned off.
+    public static func isLastOn(connected: Bool, connectedCount: Int) -> Bool {
+        connected && connectedCount <= 1
+    }
+
     /// The ids with the one at `index` swapped one step by `offset`, or nil when that step is off the list.
     public static func moved(_ ids: [String], at index: Int, by offset: Int) -> [String]? {
         let target = index + offset
@@ -389,6 +394,15 @@ extension SettingsAccount {
     /// The summary, or how to sign in when there is none.
     public var summaryText: String { hasSummary ? summary ?? "" : signInExplanation ?? "" }
 
+    /// The provider refused this computer's saved sign-in.
+    public var accessRefused: Bool { refusedAccess == true }
+    public var signInNeeded: Bool { needsRenewal == true }
+    /// Signing in is offered while nothing has been read and the provider names a way to.
+    public var offersSignIn: Bool { !hasSummary && signInTitle != nil }
+    /// A keychain item that was refused can be asked for again.
+    public var offersKeychainAccess: Bool { usesKeychain == true && accessRefused }
+    public var offersForget: Bool { hasSummary }
+
     /// - Parameter quiet: An age up to this many seconds says nothing.
     public func freshness(now: Date, quiet: Double = 10 * 60) -> SettingsReadingFreshness? {
         if needsRenewal == true { return nil }
@@ -445,6 +459,10 @@ public enum SettingsAccountRules {
             Column(kind: kind, window: found.first { $0.kind == kind }?.window)
         }
     }
+
+    /// Where a usage bar of an account row turns to warning and to problem, as fractions.
+    public static let usageWarnFraction = 0.6
+    public static let usageProblemFraction = 0.85
 
     /// How full a usage window reads. The thresholds are the host's, as fractions.
     public static func usageTone(_ fraction: Double, warn: Double, problem: Double) -> DisplayTone {
@@ -530,6 +548,9 @@ public struct SettingsChatSection: Sendable, Equatable {
 
 /// The orders and names of the nearby page.
 public enum SettingsNearbyRules {
+    /// The most Codex chats one computer's section lists.
+    public static let codexListLimit = 8
+
     /// Present devices first, then the most recently seen.
     public static func trustedOrder(_ devices: [SettingsTrustDevice]) -> [SettingsTrustDevice] {
         devices.sorted { left, right in
@@ -556,7 +577,7 @@ public enum SettingsNearbyRules {
         return local + seen.filter { !local.contains($0) }
     }
 
-    public static func sections(_ chats: [SettingsChatRow], codexLimit: Int) -> [SettingsChatSection] {
+    public static func sections(_ chats: [SettingsChatRow], codexLimit: Int = codexListLimit) -> [SettingsChatSection] {
         chatDevices(chats).map { device in
             let here = chats.filter { ($0.device ?? "") == device }
             let codex = here.filter { $0.kind == "codex" }

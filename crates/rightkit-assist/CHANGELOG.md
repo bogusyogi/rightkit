@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.3
+- Additive, written, not compiled: `methods` (the `assist.*`, `duty.*`, `schedule.*` and `rule.*` names, `changes_things`, `owner_ui_only`) and `rule_runner::{raise_run, FinishedRun}`.
+- Additive, moved from a host, not compiled: `cli`, the `assist` command (dispatch, engine methods, answer reading, the two-step brief, the tool each subcommand is admitted as).
 - Additive, from a host: `google`, `host_pass`, and additions to `rule_admin`, `rule_runner` and `synced`. Written, not compiled.
 - Additive: `cli_request`, command-line words read into schedule, rule, sender, brief, signal and fact params; written, not compiled.
 - `synced`: a mail cursor that could not be saved is offered again, and one that cannot be read no longer stops the family's sync for good.

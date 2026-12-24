@@ -14,9 +14,9 @@ pub use engine::{
     UsageConfig, UsageEngine, UsageHost, backoff_seconds, now_secs,
 };
 pub use model::{
-    Age, Block, DAILY_PACE_KEY, Extras, LimitWindow, Pace, Provider, Status, Summary, Usage,
-    Wording, age, claude_windows, codex_credits_text, codex_windows, daily_pace, pace_figure,
-    unknown_past_reset,
+    Age, Block, DAILY_PACE_KEY, Extras, LimitName, LimitWindow, Pace, Provider, Status, Summary,
+    Usage, Wording, age, claude_windows, codex_credits_text, codex_windows, daily_pace,
+    pace_figure, unknown_past_reset,
 };
 pub use saved::{last_saved_reading, record_reading};
 pub use sources::{

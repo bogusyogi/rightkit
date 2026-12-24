@@ -1,5 +1,31 @@
 //! Where a one-line strip of equal cards is scrolled to, and how it follows the selected card.
 //! Lengths are along the strip, in the host's pixels. The host animates and draws.
+//! [`Surface`] says which of the host's two views of the history its switches open.
+
+/// The view that shows the clipboard history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    /// The strip; its shortcut is registered only then.
+    Strip,
+    /// The launcher's clipboard list.
+    Launcher,
+    Off,
+}
+
+impl Surface {
+    /// From the host's switches: history, strip and launcher.
+    pub fn of(history: bool, strip: bool, launcher: bool) -> Self {
+        if !history {
+            Surface::Off
+        } else if strip {
+            Surface::Strip
+        } else if launcher {
+            Surface::Launcher
+        } else {
+            Surface::Off
+        }
+    }
+}
 
 /// The cards in the strip and the space they scroll in.
 #[derive(Clone, Copy, Debug)]

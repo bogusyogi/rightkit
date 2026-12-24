@@ -12,6 +12,23 @@ pub enum TrustVerb {
     Default,
 }
 
+impl TrustVerb {
+    /// The engine method that makes this change.
+    pub fn method(self) -> &'static str {
+        match self {
+            Self::Set => "share_trust_set",
+            Self::Label => "share_trust_label",
+            Self::Forget => "share_trust_forget",
+            Self::Default => "share_trust_default",
+        }
+    }
+}
+
+/// [`trust_request`] as the engine method and its params.
+pub fn trust_call(verb: &str, arguments: &[String]) -> Option<(&'static str, Value)> {
+    trust_request(verb, arguments).map(|(verb, params)| (verb.method(), params))
+}
+
 /// `set <fingerprint> <state>`, `label <fingerprint> <name>`, `forget <fingerprint>` or
 /// `default <state>`, where a state is `allow`, `ask` or `deny`; `None` for anything else.
 pub fn trust_request(verb: &str, arguments: &[String]) -> Option<(TrustVerb, Value)> {

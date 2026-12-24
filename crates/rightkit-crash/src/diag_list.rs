@@ -312,6 +312,67 @@ fn log_rows(listing: &Listing) -> (Vec<Value>, Value) {
     (rows, source_status(source, state, count, None))
 }
 
+/// How many rows a reader asks for when it names no limit, and the most a list holds.
+pub const DEFAULT_ROWS: usize = 100;
+pub const MAX_ROWS: usize = 200;
+
+/// The engine method that answers with [`list`].
+pub const METHOD: &str = "diag_list";
+
+/// The params of [`METHOD`] for `limit` rows, within the list's bounds.
+pub fn params(limit: usize) -> Value {
+    json!({ "limit": limit.clamp(1, MAX_ROWS) })
+}
+
+/// One row of a [`list`] answer, as a reader shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Row<'a> {
+    /// Whole minutes between the row and the answer.
+    pub minutes_ago: i64,
+    pub process: &'a str,
+    pub kind: &'a str,
+    pub source: &'a str,
+    pub summary: &'a str,
+}
+
+/// One source of a [`list`] answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Source<'a> {
+    pub source: &'a str,
+    pub state: &'a str,
+    pub reason: Option<&'a str>,
+}
+
+fn items<'a>(answer: &'a Value, key: &str) -> &'a [Value] {
+    answer[key].as_array().map(Vec::as_slice).unwrap_or(&[])
+}
+
+/// The rows of a [`list`] answer; a field it does not carry reads as `?`, the summary as empty.
+pub fn rows(answer: &Value) -> Vec<Row<'_>> {
+    let now = answer["generatedMs"].as_i64().unwrap_or(0);
+    items(answer, "rows")
+        .iter()
+        .map(|row| Row {
+            minutes_ago: (now - row["timeMs"].as_i64().unwrap_or(now)).max(0) / 60_000,
+            process: row["process"].as_str().unwrap_or("?"),
+            kind: row["kind"].as_str().unwrap_or("?"),
+            source: row["source"].as_str().unwrap_or("?"),
+            summary: row["summary"].as_str().unwrap_or(""),
+        })
+        .collect()
+}
+
+pub fn sources(answer: &Value) -> Vec<Source<'_>> {
+    items(answer, "sources")
+        .iter()
+        .map(|source| Source {
+            source: source["source"].as_str().unwrap_or("?"),
+            state: source["state"].as_str().unwrap_or("?"),
+            reason: source["reason"].as_str(),
+        })
+        .collect()
+}
+
 /// The newest `limit` rows (1 to 200) of the crash reports, the OS's reports and the log's
 /// warnings and errors, with each source's state.
 pub fn list(listing: &Listing, limit: usize) -> Value {
@@ -321,7 +382,7 @@ pub fn list(listing: &Listing, limit: usize) -> Value {
     rows.extend(os);
     rows.extend(log);
     rows.sort_by_key(|r| std::cmp::Reverse(r["timeMs"].as_i64().unwrap_or(0)));
-    rows.truncate(limit.clamp(1, 200));
+    rows.truncate(limit.clamp(1, MAX_ROWS));
     let mut sources = vec![crash, os_status, log_status];
     sources.extend(
         listing
@@ -344,5 +405,43 @@ pub fn os_report_folder(home: &Path) -> Option<PathBuf> {
         os_reports::wer_report_dirs()
             .into_iter()
             .find(|dir| dir.is_dir())
+    }
+}
+
+/// How often [`watch`] looks for new OS crash reports.
+pub const SCAN_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// One [`scan`] against the seen state the host keeps: `previous` is what it stored last time and
+/// `store` writes what to store now.
+///
+/// # Errors
+///
+/// `store`'s failure.
+pub fn pass(
+    previous: Option<Vec<u8>>,
+    home: &Path,
+    prefixes: &[&str],
+    found: impl FnMut(&OsReport),
+    store: impl FnOnce(&[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let body = scan(previous.as_deref(), home, prefixes, found);
+    match serde_json::to_vec(&body) {
+        Ok(bytes) => store(&bytes),
+        Err(_) => Ok(()),
+    }
+}
+
+/// Runs `pass` at once and then every [`SCAN_EVERY`] for as long as the thread lives, while
+/// `enabled` says so. `pause` waits out one interval.
+pub fn watch(
+    enabled: impl Fn() -> bool,
+    pause: impl Fn(std::time::Duration),
+    mut pass: impl FnMut(),
+) -> ! {
+    loop {
+        if enabled() {
+            pass();
+        }
+        pause(SCAN_EVERY);
     }
 }

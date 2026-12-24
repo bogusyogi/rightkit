@@ -9,6 +9,25 @@ pub fn panic_location(info: &PanicHookInfo<'_>) -> String {
         .map_or_else(String::new, |at| format!("{}:{}", at.file(), at.line()))
 }
 
+/// Puts a panic hook in front of those installed so far: a panic on a thread `contained` names
+/// is only logged, as `("error", "panic", [thread, at])` with `thread` as its name; every other
+/// panic goes on to the earlier hooks.
+pub fn contain_panics(
+    contained: fn() -> bool,
+    thread: &'static str,
+    log: fn(&str, &str, &[(&str, &str)]),
+) {
+    let earlier = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if contained() {
+            let at = panic_location(info);
+            log("error", "panic", &[("thread", thread), ("at", &at)]);
+            return;
+        }
+        earlier(info);
+    }));
+}
+
 /// `thread=<t> loc=<l> msg_len=<n>` for a panic report; the message is counted, never copied.
 pub fn panic_log_line(report: &Value) -> String {
     let field = |name: &str| report.get(name).and_then(|v| v.as_str()).unwrap_or("");

@@ -63,6 +63,17 @@ public final class RightKitTapFeatures {
     }
 }
 
+extension RightKitFnCommandTap.Status {
+    /// The state and detail a host publishes to other processes.
+    public var published: (state: String, detail: String) {
+        switch self {
+        case .refused: ("failed", "could not create the HID event tap")
+        case .notRunning: ("failed", "the key tap is not running")
+        default: (rawValue, "")
+        }
+    }
+}
+
 /// Runs a ``RightKitFnCommandRemap`` on a tap of its own. It needs Input Monitoring as well as
 /// Accessibility.
 @MainActor

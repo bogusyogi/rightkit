@@ -124,10 +124,15 @@ public struct RightKitShareTimings: Sendable {
     public var heldSend: TimeInterval
     /// How long a sent text waits for its transfer to finish.
     public var receipt: TimeInterval
+    /// How long the card of files copied from a device's clipboard stays.
+    public var savedClipboard: TimeInterval
+    /// How long the card of received files stays.
+    public var savedFiles: TimeInterval
 
     public init(choose: TimeInterval, sendStart: TimeInterval, sendProblem: TimeInterval,
                 noteProblem: TimeInterval, note: TimeInterval, afterHover: TimeInterval,
-                heldSend: TimeInterval, receipt: TimeInterval) {
+                heldSend: TimeInterval, receipt: TimeInterval,
+                savedClipboard: TimeInterval = 4, savedFiles: TimeInterval = 6) {
         self.choose = choose
         self.sendStart = sendStart
         self.sendProblem = sendProblem
@@ -136,7 +141,19 @@ public struct RightKitShareTimings: Sendable {
         self.afterHover = afterHover
         self.heldSend = heldSend
         self.receipt = receipt
+        self.savedClipboard = savedClipboard
+        self.savedFiles = savedFiles
     }
+}
+
+/// What a host does with a finished transfer.
+public struct RightKitShareAnnouncement: Equatable, Sendable {
+    /// Whether the gauge flashes.
+    public let rings: Bool
+    /// Whether the note or card is put up.
+    public let shows: Bool
+    /// How long a saved-files card stays; nil for one that is timed by its kind.
+    public let seconds: TimeInterval?
 }
 
 /// The cards, words and effects behind a ``RightKitShareSession``.
@@ -506,6 +523,23 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
     }
 
     // MARK: Cards
+
+    /// What arrived from another device is shown only while the person wants this computer to announce
+    /// things; a message is a question, so it is always shown.
+    public func announcement(of outcome: RightKitShareOutcome, notificationsOn: Bool) -> RightKitShareAnnouncement {
+        switch outcome {
+        case .clipboardText:
+            RightKitShareAnnouncement(rings: true, shows: notificationsOn, seconds: nil)
+        case .clipboardFiles:
+            RightKitShareAnnouncement(rings: notificationsOn, shows: notificationsOn, seconds: timings.savedClipboard)
+        case .files:
+            RightKitShareAnnouncement(rings: notificationsOn, shows: notificationsOn, seconds: timings.savedFiles)
+        case .sent:
+            RightKitShareAnnouncement(rings: true, shows: true, seconds: nil)
+        case .message, .declined, .failed:
+            RightKitShareAnnouncement(rings: false, shows: true, seconds: nil)
+        }
+    }
 
     /// Puts up a card, for `seconds` when given.
     public func show(_ prompt: Host.Prompt, as next: RightKitShareCard, for seconds: TimeInterval? = nil) {

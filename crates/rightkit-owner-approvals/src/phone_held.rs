@@ -374,3 +374,25 @@ pub fn waiting_ids<L: ApprovalLists>(lists: &L, safe: impl Fn(&str) -> String) -
     }
     ids
 }
+
+/// Answers one of the held, schedule or rule methods; `None` for any other method.
+pub fn route<L: ApprovalLists, H: PhoneApprovals<Error = L::Error>>(
+    lists: &L,
+    host: &H,
+    method: &str,
+    params: &Value,
+) -> Option<Result<Value, L::Error>> {
+    Some(match method {
+        "held.list" => held_list(lists),
+        "held.challenge" => held_challenge(lists, host, params),
+        "held.approve" => held_approve(lists, host, params),
+        "held.deny" => held_deny(lists, host, params),
+        "schedule.pending" => schedule_pending(lists),
+        "schedule.confirm.challenge" => schedule_challenge(lists, host, params),
+        "schedule.confirm" => schedule_confirm(lists, host, params),
+        "rule.pending" => rule_pending(lists),
+        "rule.approve.challenge" => rule_challenge(lists, host, params),
+        "rule.approve" => rule_approve(lists, host, params),
+        _ => return None,
+    })
+}

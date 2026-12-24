@@ -342,3 +342,18 @@ pub fn forward(_: &mesh::Caller, _: &str, _: &Value) -> Result<Option<Value>, St
 pub fn engine_call(_: &str, _: &Value) -> Result<Option<Value>, String> {
     Ok(None)
 }
+
+/// An engine call by whichever way applies: across users where [`engine_call`] takes it, else
+/// `local`. A call that crossed and failed is `unknown`: it may have run.
+pub fn engine_call_or<E>(
+    method: &str,
+    params: Value,
+    unknown: impl FnOnce(String) -> E,
+    local: impl FnOnce(Value) -> Result<Value, E>,
+) -> Result<Value, E> {
+    match engine_call(method, &params) {
+        Ok(Some(answer)) => Ok(answer),
+        Ok(None) => local(params),
+        Err(message) => Err(unknown(message)),
+    }
+}

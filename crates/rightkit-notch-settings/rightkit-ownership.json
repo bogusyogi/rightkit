@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-notch-settings",
+  "capabilities": [
+    {
+      "capability": "notch-app-settings",
+      "summary": "The settings file of a notch app: schema, limits, persisted words, rules and live copy",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

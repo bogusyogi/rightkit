@@ -383,3 +383,61 @@ pub fn compress_path(
     )
     .map_err(CompressPathError::Run)
 }
+
+/// The quality used when the caller names none.
+pub const DEFAULT_QUALITY: u8 = 75;
+/// How long one video compression may run.
+pub const VIDEO_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// What an app answers when asked whether it can compress.
+#[derive(serde::Serialize)]
+pub struct CompressStatus {
+    pub enabled: bool,
+    pub available: bool,
+    pub formats: Vec<&'static str>,
+    pub note: Option<String>,
+}
+
+/// Compression is available when the owner switched it on and FFmpeg resolves. `off_note` is the
+/// host's sentence while it is off; FFmpeg is not looked for then.
+pub fn compress_status(
+    enabled: bool,
+    off_note: &str,
+    ffmpeg: impl FnOnce() -> Result<VerifiedFfmpeg, String>,
+) -> CompressStatus {
+    let (available, note) = if !enabled {
+        (false, Some(off_note.to_string()))
+    } else {
+        match ffmpeg() {
+            Ok(_) => (true, None),
+            Err(message) => (false, Some(message)),
+        }
+    };
+    CompressStatus {
+        enabled,
+        available,
+        formats: FORMATS.to_vec(),
+        note,
+    }
+}
+
+/// Why no FFmpeg could be used.
+pub enum FfmpegMissing {
+    /// The program's own path could not be read.
+    OwnPath(std::io::Error),
+    Resolve(rightkit_ffmpeg::MediaError),
+}
+
+/// The approved FFmpeg beside the running program, of the variant [`HOST_VARIANT`].
+///
+/// # Errors
+///
+/// Why there is none.
+pub fn ffmpeg_beside_app() -> Result<VerifiedFfmpeg, FfmpegMissing> {
+    let exe = std::env::current_exe().map_err(FfmpegMissing::OwnPath)?;
+    let handle =
+        rightkit_ffmpeg::resolve_ffmpeg_handle(&exe, HOST_VARIANT, Duration::from_secs(10))
+            .map_err(FfmpegMissing::Resolve)?;
+    let rightkit_ffmpeg::ToolHandle::Verified(verified) = handle;
+    Ok(verified)
+}

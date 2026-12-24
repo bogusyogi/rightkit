@@ -2516,6 +2516,15 @@
     }
   },
   "cargo": {
+    "rightkit-notch-settings": {
+      "pkId": "PK310",
+      "id": "ci/consumers/rightkit-notch-settings/src/main.rs",
+      "files": {
+        "Cargo.toml": "5da815ad23301ed730ce6609053329310f1801cd5084c815902412ce9c9977f0",
+        "README.md": "7efccdde82c5aa902caab1a69e2e3a509acca39d8250a083081de9d84a96ef0b",
+        "src/main.rs": "85973e7f1e18144cd9e775e298fa643f33994d89f6ca51bfad1988d83c2abcf6"
+      }
+    },
     "rightkit-fs": {
       "pkId": "PK01",
       "id": "ci/consumers/rightkit-fs/src/main.rs",

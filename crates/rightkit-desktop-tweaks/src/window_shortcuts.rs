@@ -97,6 +97,11 @@ impl WindowShortcuts {
         portable::is_for(entry, self.host.extra_id())
     }
 
+    /// Clears every window shortcut; the extra one stays.
+    pub fn clear_windows(&self, chosen: &mut Vec<String>) {
+        chosen.retain(|entry| self.is_extra(entry));
+    }
+
     /// `{"shortcut","display","error"}` of the extra shortcut.
     pub fn extra_json(&self, chosen: &[String]) -> String {
         let (shortcut, display) = self

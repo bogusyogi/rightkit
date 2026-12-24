@@ -110,6 +110,62 @@ impl Default for FileChanges {
     }
 }
 
+/// Whether the published state at `path` says the switch `key` is off. A state that cannot be read
+/// switches nothing off.
+pub fn switched_off(path: &Path, key: &str) -> bool {
+    read_published_state(path).is_some_and(|state| state["settings"][key] == false)
+}
+
+/// A rule that is on unless `object[key]` is published as false.
+pub fn on_unless_off(object: &Value, key: &str) -> bool {
+    object[key].as_bool() != Some(false)
+}
+
+/// The documents a frontend may keep beside the published state: only the named ones, each in
+/// `<kind>-<name>.json` under the namespace `<namespace>-<name>`.
+#[derive(Clone, Copy, Debug)]
+pub struct FrontendDocuments<'a> {
+    pub kind: &'a str,
+    pub namespace: &'a str,
+    pub names: &'a [&'a str],
+}
+
+impl FrontendDocuments<'_> {
+    fn path(&self, directory: &Path, name: &str) -> Result<std::path::PathBuf, String> {
+        if !self.names.contains(&name) {
+            return Err(format!("unknown {} document {name}", self.kind));
+        }
+        Ok(directory.join(format!("{}-{name}.json", self.kind)))
+    }
+
+    /// [`load_frontend_document`] of a named document.
+    pub fn load(&self, directory: &Path, name: &str) -> Result<Value, String> {
+        load_frontend_document(
+            &self.path(directory, name)?,
+            &format!("{}-{name}", self.namespace),
+        )
+    }
+
+    /// [`patch_frontend_document`] of a named document.
+    pub fn patch(&self, directory: &Path, name: &str, patch: &Value) -> Result<Value, String> {
+        patch_frontend_document(
+            &self.path(directory, name)?,
+            &format!("{}-{name}", self.namespace),
+            patch,
+        )
+    }
+
+    /// What a named document holds under `keys`, or `None` when it cannot be read or holds nothing
+    /// there.
+    pub fn value(&self, directory: &Path, name: &str, keys: &[&str]) -> Option<Value> {
+        let snapshot = self.load(directory, name).ok()?;
+        let found = keys
+            .iter()
+            .fold(&snapshot["values"], |value, key| &value[*key]);
+        (!found.is_null()).then(|| found.clone())
+    }
+}
+
 /// A frontend-owned envelope document at `path` under `namespace`.
 pub fn open_frontend_document(path: &Path, namespace: &str) -> Result<Document, String> {
     Document::open_path(path, namespace).map_err(|error| error.to_string())
@@ -283,6 +339,17 @@ pub fn push_json_named<S: AsRef<str>>(out: &mut String, items: &[(S, S)]) {
         out.push('}');
     }
     out.push(']');
+}
+
+/// The published state at `path` under other names: each `(name, keys)` takes the value found by
+/// following `keys` into the object, `null` when the file or the value is missing.
+pub fn read_published_as(path: &Path, names: &[(&str, &[&str])]) -> Value {
+    let file = read_published_state(path).unwrap_or(Value::Null);
+    let mapped = names.iter().map(|(name, keys)| {
+        let value = keys.iter().fold(&file, |value, key| &value[*key]);
+        ((*name).to_string(), value.clone())
+    });
+    Value::Object(mapped.collect())
 }
 
 #[cfg(test)]

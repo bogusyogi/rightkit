@@ -43,6 +43,9 @@ doctor = ["dep:rightkit-child-process"]
 # `read_worker`, the read-only worker served that way (gates `rightkit-child-process`).
 # Implies `contract`.
 service = ["contract", "dep:rightkit-daemon", "dep:rightkit-child-process", "dep:rightkit-app-cli"]
+# Off by default. `inventory_worker`: the read worker's status, processes and scan operations (gates
+# `rightkit-system-monitor` and `rightkit-disk-cleanup`). Implies `service`.
+inventory = ["service", "dep:rightkit-system-monitor", "dep:rightkit-disk-cleanup"]
 # Off by default. `CrashExitObserver`: record abnormal engine exits through
 # `rightkit_crash::record_helper_exit` (gates `rightkit-crash`, without its support bundle).
 # Implies `supervisor`.
@@ -62,6 +65,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli", optional = true }
 serde_json = "1.0.154"
 uuid = { version = "1", features = ["v4"], optional = true }
+rightkit-system-monitor = { version = "0.3.6", path = "../rightkit-system-monitor", optional = true }
+rightkit-disk-cleanup = { version = "0.2.8", path = "../rightkit-disk-cleanup", optional = true }
 zeroize = { version = "1.9", optional = true }
 
 [dev-dependencies]

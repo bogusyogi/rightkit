@@ -227,6 +227,13 @@ public struct MacSwapInstaller: Sendable {
         return directory
     }
 
+    /// The same key for the running copy, from what its bundle holds in memory.
+    public static func runningBuildKey(of bundle: Bundle = .main) -> String {
+        let short = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        return "\(short)+\(build)"
+    }
+
     /// `CFBundleShortVersionString+CFBundleVersion`, read from disk (not from a cached `Bundle`).
     public static func buildKey(of bundle: URL) -> String? {
         let plist = bundle.appendingPathComponent("Contents/Info.plist")

@@ -2,6 +2,7 @@
 
 ## 0.1.0 (unpublished)
 
+- Additive, moved from an app, not compiled: `args::bad_argument`, the sentences for a refused argument.
 - Moved from an app, written, not compiled:
   - `args`: `sole`, `none_left`, `whole_number`, `take_paging`, `parse_options`, `named_options`, `split_literal`, `take_machine_flag` and `CliFailure`. `take_long_value` now refuses with `BadArgument`, which names the option.
   - `engine`: `print_answer`, `print_said`, `print_receipt`, `refused`, `failed`, `dry_run`, `act`, `Failure::engine_body` and `StepFailure::report`; `out::error_body`; `devices::active_device`.

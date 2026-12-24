@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+- Rules moved from an app, not compiled: `./remote-access-logic` `remoteSwitchBlocked`; `switchOn`; `requestPermission`; `SECURE_BOX_LIMITS` and `useSecureBox().managersBlocked`; `VOCABULARY_LIMITS`; `defaultDictationChords`, `polishSwitchBlocked`, `useLocalModelStep`; `chatSwitchOn`, `hookDeliveryMode`; `useDeviceKeySync().untold` with `revokeUntold`.
 ## 0.9.1
 
 - Fix: `licenseSection`: a first licence read that fails no longer shows "Free", the plan panel or the purchase row. The status says the licence is unknown; the key row keeps the read's error.

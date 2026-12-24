@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- Additive, moved from a host, not compiled: `cli::pages` (the command router over a hub's pages), `cli::dry_run_uninstall` and `cli::UNINSTALL_APPLY_UNIX_ONLY`.
 - Additive, moved from a host, written, not compiled: `apps_windows::github_update::GithubUpdate` (the feed request and the verify-then-start of the pinned installer), `apps_windows::signed_parent::signed_sibling_parent`, `self_update::Snapshot::to_json`, `Phase::download_percent` and `Phase::progress`, `permissions::PermissionCache` and `local_network_state`. Adds `rightkit-time`, `rightkit-launcher` and, on Windows, `rightkit-win-ui`.
 
 - Additive, from a host: `apps::jobs` additions, `apps_windows::{pages, update_jobs}`. Written, not compiled.

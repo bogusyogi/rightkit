@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.2.8
+- Additive, written, not compiled: `compress_run::{compress_status, CompressStatus, ffmpeg_beside_app, FfmpegMissing, DEFAULT_QUALITY, VIDEO_LIMIT}`.
+- Rule pack 2: 276 cleanup rules ported from Kudu's rule data (macOS and Windows per-user caches and logs; 92 safe, 184 review), reviewed per bogusyogi/rightkit#1530; Kudu's MIT notice ships in `NOTICE`.
+- `volume_usage`: sysinfo 0.40 returns the disk list as a `Result`; an unreadable list leaves the usage unknown (it no longer fails to compile).
+- Additive, moved from a host, not compiled: `cli::cleanup::{LONG_CALL_WAIT, is_long_call, supported_home, scan_report}`.
 - Fixed (Windows): a drive whose Recycle Bin cannot be read (a locked one) no longer fails the undo and the history of items on another drive. Needs `rightkit-fs` 0.5.6. Written, not compiled.
 - Fixed, not compiled: `cleanup_scan` apply measured an item's size after its liveness checks, so a program that started during a long measure could have its folder moved to Trash while in use. The measure now runs first, and the process list is read right before the checks that use it.
 - Additive, from a host: `drive_list` and additions to `cleanup_runs`, `compress_run`, `storage_index` and `cli::volumes`. Written, not compiled.
@@ -68,11 +72,6 @@
 ## 0.2.0
 
 - Breaking for dependents: dependency requirements `rightkit-app-settings` 0.3 -> 0.4. 0.1.2 was published before these requirements were raised; a semver-breaking dependency is a breaking change, so they ship as 0.2.0 instead of changing 0.1.2 in place (#1572). No source change in this crate since 0.1.2.
-
-## Unreleased
-
-- Rule pack 2: 276 cleanup rules ported from Kudu's rule data (macOS and Windows per-user caches and logs; 92 safe, 184 review), reviewed per bogusyogi/rightkit#1530; Kudu's MIT notice ships in `NOTICE`.
-- `volume_usage`: sysinfo 0.40 returns the disk list as a `Result`; an unreadable list leaves the usage unknown (it no longer fails to compile).
 
 ## 0.1.2 (unpublished)
 

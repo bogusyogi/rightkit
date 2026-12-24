@@ -23,6 +23,22 @@ export interface DeviceKeySyncStatus {
   lastError: string | null;
 }
 
+/** What the host answers a revoke with. */
+export interface KeyRevokeAnswer {
+  /** The computer was told to erase. */
+  notified: boolean;
+  /** False when no notice could be saved for it to read later. */
+  published?: boolean;
+  /** It holds keys from before notices were saved. */
+  olderKeysMissing?: boolean;
+}
+
+/** Why a revoked computer was never told to erase; null when it was told or will read a saved notice. */
+export type RevokeUntold = "olderKeys" | "notSaved" | null;
+
+export const revokeUntold = (answer: KeyRevokeAnswer): RevokeUntold =>
+  answer.notified || answer.published !== false ? null : answer.olderKeysMissing ? "olderKeys" : "notSaved";
+
 /** The devices that can hold a sync key: every one but a phone. */
 export const keyComputers = <D extends { platform: string }>(devices: readonly D[]): D[] =>
   devices.filter((d) => d.platform !== "ios" && d.platform !== "android");
@@ -37,7 +53,7 @@ export interface DeviceKeySyncClient<S, D> {
   acceptKey(typedCode: string): Promise<{ installed?: boolean; pending?: boolean }>;
   showRequest(): Promise<KeyRequest>;
   approveKey(typedCode: string): Promise<unknown>;
-  revoke(device: string): Promise<{ notified: boolean }>;
+  revoke(device: string): Promise<KeyRevokeAnswer>;
 }
 
 export function useDeviceKeySync<S, D>(client: DeviceKeySyncClient<S, D>) {
@@ -46,6 +62,7 @@ export function useDeviceKeySync<S, D>(client: DeviceKeySyncClient<S, D>) {
   const [status, setStatus] = useState<S | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<KeySyncNotice | null>(null);
+  const [untold, setUntold] = useState<RevokeUntold>(null);
   const [devices, setDevices] = useState<D[]>([]);
   const [device, setDevice] = useState("");
   const [myCode, setMyCode] = useState<string | null>(null);
@@ -80,6 +97,7 @@ export function useDeviceKeySync<S, D>(client: DeviceKeySyncClient<S, D>) {
   }, []);
 
   return {
+    untold,
     status,
     error,
     notice,
@@ -129,6 +147,7 @@ export function useDeviceKeySync<S, D>(client: DeviceKeySyncClient<S, D>) {
         () => latest.current.revoke(device),
         (r) => {
           setNotice(r.notified ? "revoked" : "revokeNoAnswer");
+          setUntold(revokeUntold(r));
           void load();
         },
       ),

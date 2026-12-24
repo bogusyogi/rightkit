@@ -23,6 +23,15 @@ pub enum Provider {
 impl Provider {
     pub const ALL: [Provider; 2] = [Provider::Claude, Provider::Codex];
 
+    /// The provider of a published account row's id, `claude` or `codex`.
+    pub fn from_id(id: &str) -> Option<Provider> {
+        match id {
+            "claude" => Some(Provider::Claude),
+            "codex" => Some(Provider::Codex),
+            _ => None,
+        }
+    }
+
     pub fn index(self) -> usize {
         match self {
             Provider::Claude => 0,
@@ -64,7 +73,32 @@ pub struct LimitWindow {
 
 pub const DAILY_PACE_KEY: &str = "daily_pace";
 
+/// What a spent limit window is called.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LimitName<'a> {
+    FiveHour,
+    Session,
+    Weekly,
+    /// The window's own label.
+    Label(&'a str),
+}
+
 impl LimitWindow {
+    /// Whether an alert reads the window: the account's own, with a figure still known.
+    pub fn is_counted(&self) -> bool {
+        !self.unknown && self.group.is_none()
+    }
+
+    /// `session` says the session limit was reached, otherwise a longer one.
+    pub fn limit_name(&self, session: bool) -> LimitName<'_> {
+        match self.key.as_str() {
+            _ if session && self.seconds() == Some(5 * 3600) => LimitName::FiveHour,
+            _ if session => LimitName::Session,
+            "weekly_all" | "secondary" => LimitName::Weekly,
+            _ => LimitName::Label(&self.label),
+        }
+    }
+
     pub fn is_plan_window(&self) -> bool {
         self.group.is_none()
             && matches!(
@@ -309,6 +343,11 @@ impl Usage {
 
     pub fn is_stale(&self) -> bool {
         self.status != Status::Ok && !self.windows.is_empty()
+    }
+
+    /// The day's pace window, when there is one.
+    pub fn daily_pace(&self) -> Option<&LimitWindow> {
+        self.windows.iter().find(|w| w.key == DAILY_PACE_KEY)
     }
 }
 

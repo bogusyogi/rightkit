@@ -82,7 +82,7 @@ export function useVocabulary<E extends VocabularyTerm, S extends VocabularySugg
   const {
     removeButtonSelector,
     notFoundMessage = "Vocabulary entry was not found.",
-    maxImportTermLength = 200,
+    maxImportTermLength = VOCABULARY_LIMITS.term,
     undoWindowMs,
   } = options;
   const portRef = useRef(port);
@@ -257,3 +257,6 @@ export function useVocabulary<E extends VocabularyTerm, S extends VocabularySugg
     newTermInputRef,
   };
 }
+
+/** The longest text of a term, its sounds-like list and each side of a replacement. */
+export const VOCABULARY_LIMITS = { term: 200, alias: 1000, replacementFrom: 64, replacementTo: 256 } as const;

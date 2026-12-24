@@ -16,6 +16,40 @@ use crate::admin_keys::{self, BadOffer, OfferedKey};
 #[cfg(windows)]
 use crate::admin_win::{InstallFailure, KeyEditFailure, WindowsService};
 
+/// The command-line program shipped with the running app, or `None` when it is not there:
+/// `Helpers\<name>.exe` beside the program on Windows, else `<name>` four folders up, which is
+/// `Contents/Helpers` for a helper app inside it.
+pub fn bundled_cli(name: &str) -> std::io::Result<Option<std::path::PathBuf>> {
+    let exe = std::env::current_exe()?;
+    #[cfg(windows)]
+    let path = exe
+        .parent()
+        .map(|dir| dir.join("Helpers").join(format!("{name}.exe")));
+    #[cfg(not(windows))]
+    let path = exe.ancestors().nth(4).map(|dir| dir.join(name));
+    Ok(path.filter(|path| path.is_file()))
+}
+
+/// What taking a device's admin right away does first: unless `allow`, its approval key is revoked
+/// through the bundled command line (`admin revoke --prompt --device`), so a failed revoke leaves
+/// the right in place. `missing` is the error when the command line is not there.
+pub fn revoke_before_admin_change(
+    allow: bool,
+    device_id: &str,
+    cli: &str,
+    missing: &str,
+) -> Result<(), String> {
+    if allow {
+        return Ok(());
+    }
+    let helper = bundled_cli(cli)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| missing.to_string())?;
+    let mut command = rightkit_child_process::command_std(helper);
+    command.args(["admin", "revoke", "--prompt", "--device", device_id]);
+    rightkit_child_process::run_or_stderr(&mut command).map(|_| ())
+}
+
 /// The parameters that file one command to run as root, after the owner approves it.
 pub fn run_params(
     on: &str,
@@ -287,12 +321,122 @@ pub fn key_command(
     })
 }
 
-#[cfg(windows)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServiceVerb {
     Status,
     Install,
     Uninstall,
+}
+
+impl ServiceVerb {
+    pub fn parse(word: &str) -> Option<ServiceVerb> {
+        match word {
+            "status" => Some(Self::Status),
+            "install-service" => Some(Self::Install),
+            "uninstall-service" => Some(Self::Uninstall),
+            _ => None,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Status => "status",
+            Self::Install => "install-service",
+            Self::Uninstall => "uninstall-service",
+        }
+    }
+}
+
+/// What `admin run` asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunRequest {
+    pub on: String,
+    pub reason: String,
+    pub cwd: Option<String>,
+    pub from: Option<String>,
+    pub argv: Vec<String>,
+}
+
+/// What an `admin` command line asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AdminCommand {
+    Help,
+    Service(ServiceVerb),
+    /// A key command and the words after it.
+    Key(KeyVerb, Vec<String>),
+    Run(RunRequest),
+}
+
+/// Why an `admin` command line was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BadAdmin {
+    Unknown(String),
+    /// Nothing after `--`.
+    NoCommand,
+    UnknownOption(String),
+    NoValue(String),
+    /// `run` without `--on` or `--reason`.
+    Incomplete,
+}
+
+/// Reads the words after `admin`; everything after `--` is the command to run, as typed.
+pub fn route(arguments: &[String]) -> Result<AdminCommand, BadAdmin> {
+    let (before, tail) = args::split_literal(arguments);
+    if before.is_empty()
+        || before
+            .iter()
+            .any(|a| matches!(a.as_str(), "help" | "--help" | "-h"))
+    {
+        return Ok(AdminCommand::Help);
+    }
+    if let Some(verb) = ServiceVerb::parse(&before[0]) {
+        return Ok(AdminCommand::Service(verb));
+    }
+    if let Some(verb) = KeyVerb::parse(&before[0]) {
+        return Ok(AdminCommand::Key(verb, before[1..].to_vec()));
+    }
+    if before[0] != "run" {
+        return Err(BadAdmin::Unknown(before[0].clone()));
+    }
+    let argv: Vec<String> = tail.map(<[String]>::to_vec).unwrap_or_default();
+    if argv.is_empty() {
+        return Err(BadAdmin::NoCommand);
+    }
+    let [on, reason, cwd, from] =
+        args::named_values(&before[1..], ["--on", "--reason", "--cwd", "--from"]).map_err(
+            |bad| match bad {
+                BadOption::Unknown(other) => BadAdmin::UnknownOption(other),
+                BadOption::NoValue(flag) => BadAdmin::NoValue(flag),
+            },
+        )?;
+    let (Some(on), Some(reason)) = (on, reason) else {
+        return Err(BadAdmin::Incomplete);
+    };
+    Ok(AdminCommand::Run(RunRequest {
+        on,
+        reason,
+        cwd,
+        from,
+        argv,
+    }))
+}
+
+/// The nonce of a run that started this program as its `sudo -A` password helper: the program was
+/// given no argument and `variable` is set. The nonce is taken out of the environment; the second
+/// value says why it could not be.
+#[cfg(unix)]
+pub fn take_askpass_nonce(
+    arguments: &[String],
+    variable: &str,
+) -> Option<(String, Option<String>)> {
+    if !arguments.is_empty() {
+        return None;
+    }
+    let nonce = rightkit_env::var_result(variable).ok()?;
+    let kept = rightkit_sys::host::remove_var(variable)
+        .err()
+        .map(|why| format!("{why:?}"));
+    Some((nonce, kept))
 }
 
 #[cfg(windows)]

@@ -20,6 +20,137 @@ pub struct Methods<'a> {
     pub role_set: &'a str,
 }
 
+/// The `device.*` methods the pairing commands call.
+pub const DEVICE_METHODS: Methods<'static> = Methods {
+    identity: "device.identity",
+    join_request: "device.join.request",
+    join_status: "device.join.request.status",
+    join: "device.join",
+    pair_join: "device.pair.join",
+    pair_code: "device.pair.code",
+    role_set: "device.role.set",
+};
+
+/// How long an unseen invite is waited on.
+pub const UNSEEN_AFTER: Duration = Duration::from_secs(25);
+/// The wait for one join call's answer.
+pub const JOIN_WAIT: Duration = Duration::from_secs(100);
+
+/// What a `device` command line asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeviceCommand<'a> {
+    Help,
+    /// This device's identity, as the engine answers it.
+    Identity,
+    /// This device's endpoint id alone.
+    RelayId,
+    List,
+    Guests,
+    GuestsStopAll,
+    Invite,
+    Join(&'a str),
+    Reject(&'a str),
+    Revoke(&'a str),
+    Role {
+        device: &'a str,
+        role: &'a str,
+    },
+}
+
+/// Why a `device` command line was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BadDevice<'a> {
+    /// `command` takes no arguments.
+    Arguments(&'a str),
+    Guests,
+    /// There is no `pair` command: an invite adds a device.
+    Pair,
+    /// There is no `approve` command: the owner approves on the host.
+    Approve,
+    Join,
+    Reject,
+    Revoke,
+    Role,
+    Unknown(&'a str),
+}
+
+impl<'a> DeviceCommand<'a> {
+    /// Reads the words after `device`.
+    pub fn parse(arguments: &'a [String]) -> Result<Self, BadDevice<'a>> {
+        let help = |word: &String| matches!(word.as_str(), "--help" | "-h");
+        let Some((command, rest)) = arguments.split_first() else {
+            return Ok(Self::Help);
+        };
+        let command = command.as_str();
+        if matches!(command, "help" | "--help" | "-h") || rest.iter().any(help) {
+            return Ok(Self::Help);
+        }
+        let none = |parsed: Self| {
+            if rest.is_empty() {
+                Ok(parsed)
+            } else {
+                Err(BadDevice::Arguments(command))
+            }
+        };
+        let one = |bad: BadDevice<'a>| match rest {
+            [word] => Ok(word.as_str()),
+            _ => Err(bad),
+        };
+        match command {
+            "id" => none(Self::Identity),
+            "relay-id" => none(Self::RelayId),
+            "list" => none(Self::List),
+            "guests" => match rest {
+                [] => Ok(Self::Guests),
+                [verb] if verb == "stop-all" => Ok(Self::GuestsStopAll),
+                _ => Err(BadDevice::Guests),
+            },
+            "invite" => none(Self::Invite),
+            "pair" => Err(BadDevice::Pair),
+            "join" => one(BadDevice::Join).map(Self::Join),
+            "reject" => one(BadDevice::Reject).map(Self::Reject),
+            "revoke" => one(BadDevice::Revoke).map(Self::Revoke),
+            "role" => match rest {
+                [device, role] if matches!(role.as_str(), "server" | "computer") => {
+                    Ok(Self::Role { device, role })
+                }
+                _ => Err(BadDevice::Role),
+            },
+            "approve" => Err(BadDevice::Approve),
+            other => Err(BadDevice::Unknown(other)),
+        }
+    }
+
+    /// The method and params of a command that is one plain engine call.
+    pub fn request(&self) -> Option<(&'static str, Value)> {
+        Some(match self {
+            Self::Identity => ("device.identity", json!({})),
+            Self::List => ("device.list", json!({})),
+            Self::Guests => ("device.guest.list", json!({})),
+            Self::GuestsStopAll => ("device.guest.stop_all", json!({})),
+            Self::Reject(id) => ("device.pair.reject", json!({ "pairingId": id })),
+            Self::Revoke(id) => ("device.revoke", json!({ "deviceId": id })),
+            _ => return None,
+        })
+    }
+}
+
+/// Where a join by code stands, from the host's answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JoinState<'a> {
+    Paired,
+    AwaitingApproval,
+    Other(Option<&'a str>),
+}
+
+pub fn join_state(answer: &Value) -> JoinState<'_> {
+    match answer.get("state").and_then(Value::as_str) {
+        Some("paired") => JoinState::Paired,
+        Some("awaiting-approval") => JoinState::AwaitingApproval,
+        other => JoinState::Other(other),
+    }
+}
+
 /// One engine call; the last value replaces the usual wait for the answer.
 pub type EngineCall<'a> = dyn Fn(&str, Value, Option<Duration>) -> Result<Value, Failure> + 'a;
 

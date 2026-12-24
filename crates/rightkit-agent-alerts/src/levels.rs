@@ -130,6 +130,13 @@ pub enum DriveRise<'a> {
     Health { name: &'a str },
 }
 
+/// While the hub runs its own drive health check the notch raises no health warning.
+pub fn drop_hub_owned_warnings<T>(warnings: &mut Vec<T>, hub_checks: impl FnOnce() -> bool) {
+    if !warnings.is_empty() && hub_checks() {
+        warnings.clear();
+    }
+}
+
 /// One pass over the volumes (root and used share) and the failing drives. A share of `full` or
 /// more is full, of `filling` or more is filling.
 pub fn drive_rises<'a>(

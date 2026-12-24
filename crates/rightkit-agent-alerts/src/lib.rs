@@ -4,6 +4,7 @@
 pub mod center;
 pub mod home;
 pub mod levels;
+pub mod notice;
 pub mod plugin_asks;
 pub mod queue;
 pub mod session_watch;

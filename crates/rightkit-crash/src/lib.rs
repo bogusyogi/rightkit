@@ -73,7 +73,7 @@ pub use native::{capture_native, set_dump_helper, NativeCapture, DEFAULT_DUMP_HE
 pub use pending::{enqueue_pending, list_pending, EnqueueSummary, CRASH_EVENT_TYPE};
 pub use report::{CrashReport, CRASH_SCHEMA_VERSION};
 pub use retention::{prune, Retention};
-pub use summary::{panic_location, panic_log_line, window_error_log_line};
+pub use summary::{contain_panics, panic_location, panic_log_line, window_error_log_line};
 #[cfg(feature = "window-errors")]
 pub use window::{
     record_window_error, WindowErrorGate, WindowErrorReport, MAX_WINDOW_MESSAGE_CHARS,

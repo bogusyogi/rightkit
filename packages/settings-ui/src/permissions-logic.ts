@@ -114,3 +114,17 @@ export function useStaleGrants(client: StaleGrantsClient) {
     failed: results?.filter((r) => !r.ok) ?? [],
   };
 }
+
+/** The ways a permission is asked for; each call is the host's own command. */
+export interface PermissionRequestPorts<T> {
+  /** Opens that permission's Windows settings page. Absent where the page is never shown on Windows. */
+  windowsSettings?(id: string): T;
+  fullDiskAccess(): T;
+  other(id: string): T;
+}
+
+/** Windows asks in the system's settings; Full Disk Access has its own request; the rest are asked by id. */
+export function requestPermission<T>(id: string, windows: boolean, fullDiskAccessId: string, ports: PermissionRequestPorts<T>): T {
+  if (windows && ports.windowsSettings) return ports.windowsSettings(id);
+  return id === fullDiskAccessId ? ports.fullDiskAccess() : ports.other(id);
+}

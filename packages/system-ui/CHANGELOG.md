@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- `./inbox` `inboxLive`, `openActions`, `doneActions` and `needsSignedApproval`, moved from an app. Not compiled.
+
 ## 0.3.0
 - `./inbox` `useActiveInbox`; `./cleanupScreen` `runProblems` and `freeSpaceChange`; `./memoryEngine` `openConditions`; `./monitorModel` `batteryParts`; `./storageScreen` `tileLabel`; `JoinedHost` and optional wire fields on the device, pairing and guest types. Moved from an app; additive. Written, not compiled.
 - `./needsYou` `approvalAnswers`, `useNeedsCount` and `NeedsWake`; `./askState` `useSingleAsk`; `./chartGeometry` `seriesSummary`, `sparkRuns` and `useTimeChart`; `./browserLogins` `listAnswer`; `DeviceRecord.role`. Moved from an app; additive. Written, not compiled.

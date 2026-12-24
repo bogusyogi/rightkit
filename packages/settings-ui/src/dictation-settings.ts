@@ -72,3 +72,12 @@ export const pushToTalkKeyOf = (s: DictationSettingsBlob | null, mac: boolean) =
   mac
     ? { setting: "mac_push_to_talk_key" as const, key: s?.mac_push_to_talk_key ?? "ctrl" }
     : { setting: "push_to_talk_key" as const, key: s?.push_to_talk_key ?? "ralt" };
+
+/** The chord each dictation action has until the person records another. `send` has no stored setting. */
+export const defaultDictationChords = (mac: boolean) =>
+  mac
+    ? { toggle: "Fn+Space", send: "Fn+Shift+Space", cancel: "Fn+Esc", hub: "Cmd+," }
+    : { toggle: "Ctrl+Shift+V", send: "Ctrl+Alt+Shift+V", cancel: "Ctrl+Esc", hub: "Ctrl+," };
+
+/** AI polish can be switched on only with a saved key; it can always be switched off. */
+export const polishSwitchBlocked = (polish: boolean, keySaved: boolean): boolean => !polish && !keySaved;

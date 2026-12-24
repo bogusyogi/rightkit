@@ -184,6 +184,14 @@ pub enum HotkeyStatus {
     CtrlRefused,
 }
 
+impl HotkeyStatus {
+    /// Whether the person still has something to settle: the shortcut neither works nor was
+    /// left to the other program.
+    pub fn is_problem(self) -> bool {
+        matches!(self, HotkeyStatus::AltUndecided | HotkeyStatus::CtrlRefused)
+    }
+}
+
 /// What a row holds that the panel can pin or delete.
 #[derive(Clone)]
 pub enum Kept {

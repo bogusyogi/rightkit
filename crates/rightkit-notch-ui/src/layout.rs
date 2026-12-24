@@ -486,6 +486,12 @@ pub fn warning_line() -> Option<String> {
     WARNING.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// Whether the notch is minimised while a gauge is past its warning level, so the anchor cell
+/// carries the warning.
+pub fn minimised_warning() -> bool {
+    minimised() && warning_line().is_some()
+}
+
 // ---- orientation: the notch on any screen edge ----------------------------------------------
 
 /// Notch body size in device pixels on `edge`. Top and bottom keep the horizontal row; left

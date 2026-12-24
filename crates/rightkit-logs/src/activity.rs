@@ -696,3 +696,95 @@ fn version_parts(version: &str) -> Vec<u64> {
         .map_while(|part| part.trim().parse().ok())
         .collect()
 }
+
+/// What a source of actions that moved files holds: the newest first, up to the cap asked.
+#[derive(Default)]
+pub struct Moves {
+    pub rows: Vec<Row>,
+    /// When each action that moved something ran, and how many bytes it moved.
+    pub moved: Vec<(i64, u64)>,
+    pub warnings: Vec<String>,
+}
+
+/// One place a history is read from. `label` names it in [`Timeline::unreadable`].
+pub enum Source<'a> {
+    /// Read by the host's own store, given the per-source cap.
+    Moves {
+        label: &'a str,
+        read: &'a dyn Fn(usize) -> Result<Moves, ()>,
+    },
+    /// A JSON array of entries.
+    Entries {
+        label: &'a str,
+        path: PathBuf,
+        row: fn(&Value) -> Option<Row>,
+    },
+    /// A published drive health file: its alerts are at `data.alerts`.
+    DriveAlerts {
+        label: &'a str,
+        path: PathBuf,
+        row: fn(&Value) -> Option<Row>,
+    },
+    /// Line logs, oldest first; `None` when their folder cannot be named.
+    Lines {
+        label: &'a str,
+        paths: Option<Vec<PathBuf>>,
+        row: fn(&str) -> Option<Row>,
+    },
+    /// The host's own event log, already read.
+    Log {
+        label: &'a str,
+        lines: std::io::Result<Vec<String>>,
+        row: fn(&str) -> Option<Row>,
+    },
+}
+
+/// Reads `sources` in order into one timeline.
+pub fn assemble(
+    per_source: usize,
+    max_file_bytes: u64,
+    transfer_kind: &str,
+    sources: Vec<Source<'_>>,
+) -> Timeline {
+    let mut all = Collector::new(per_source, max_file_bytes);
+    for source in sources {
+        match source {
+            Source::Moves { label, read } => match read(per_source) {
+                Ok(found) => {
+                    for (at, bytes) in found.moved {
+                        all.moved(at, bytes);
+                    }
+                    all.add(found.rows);
+                    for warning in &found.warnings {
+                        all.unreadable(format!("{label}: {warning}"));
+                    }
+                }
+                Err(()) => all.unreadable(label),
+            },
+            Source::Entries { label, path, row } => {
+                all.json_file(label, &path, |entries: Vec<Value>| {
+                    entries.iter().filter_map(row).collect()
+                });
+            }
+            Source::DriveAlerts { label, path, row } => {
+                all.json_file(label, &path, |saved: Value| {
+                    saved["data"]["alerts"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(row)
+                        .collect()
+                });
+            }
+            Source::Lines { label, paths, row } => match paths {
+                Some(paths) => all.line_files(label, &paths, row),
+                None => all.unreadable(label),
+            },
+            Source::Log { label, lines, row } => match lines {
+                Ok(lines) => all.add(lines.iter().filter_map(|line| row(line)).collect()),
+                Err(_) => all.unreadable(label),
+            },
+        }
+    }
+    all.finish(transfer_kind)
+}

@@ -79,6 +79,10 @@
       "types": "./dist/owner-pin-logic.d.ts",
       "import": "./dist/owner-pin-logic.js"
     },
+    "./remote-access-logic": {
+      "types": "./dist/remote-access-logic.d.ts",
+      "import": "./dist/remote-access-logic.js"
+    },
     "./remote-approvals-logic": {
       "types": "./dist/remote-approvals-logic.d.ts",
       "import": "./dist/remote-approvals-logic.js"

@@ -529,3 +529,8 @@ impl<H: MeshHost> Mesh<H> {
         })
     }
 }
+
+/// The usual [`MeshRules::send_confirm_wait`]: two minutes, and a second more for every 50 MiB.
+pub fn confirm_wait_for_size(size: u64) -> Duration {
+    Duration::from_secs(120 + size / (50 * 1024 * 1024))
+}

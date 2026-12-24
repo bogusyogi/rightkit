@@ -2,8 +2,11 @@
 
 ## 0.2.7
 
+- Additive, moved from a host, not compiled: `placement::PlacementInputs`, the settings that move the docked windows.
 - `CardHost::notice_clicked_on`: a notice click with the panel the press landed on, so a queued approval is answered from the card that was drawn; by default it calls `notice_clicked`. A release with no press on the notice, on another button than the press, or over a notice that changed or gave way to another card since the press, or after the pointer left the card, is ignored. Not compiled.
+- Additive, moved from a host, not compiled: `tick` and `owner_dock` (Windows); `gauges::{Gauge, RingRole, usage_roles, processor_roles, disk_roles, pressure_band, Severity, ring_severity, TransferState, transfer_state, transfer_severity}`; `layout::minimised_warning`; `card::{device_state, popup_by_precedence}`; `wheel::{ToolNeed, ToolSwitches}`.
 - `interaction` (Windows): the pointer on the docked windows (`PointerHost`, `panel_proc`, `controller_message`, `settings_changed`): hover grace, handle and caption, minimise preview and commit, presses, dragging to another edge, drops and paste-burst dots. `dock` gains `redraw_shown`, `badges_changed` and `message_loop`; `DockHost` extends `PointerHost`, gains `REFRESH_TIMER` and loses `pointer`, `folded`, `fold_holds` and `before_resize`; `Pointer` is private. Moved from a host. Not compiled.
+- Additive, moved from a host. `host::WeeklyRing::{as_str, parse}`, the stored word of the choice. Not compiled.
 - `card_window` (Windows): the one card window beside the docked windows (`CardHost`, `Cards`, `card_proc`): which card wins, placement, open, glide and close frames, hit test, pressed and hot state, drag-out and the menu. `interaction` holds the pointer's state. `Dock` takes the host's action type and holds both; `DockHost` extends `CardHost`, gains `HOST` and loses `sync_card`, `card_window`, `dismiss_card_for` and `Reading`. Moved from a host. Not compiled.
 - `card_flow::place`: where a hover card goes beside its notch, and its tail. Moved from a host. Not compiled.
 - `card::push_windows` and `Panel::session_actions`: grouping of usage windows with their detail rows, and the actions of session rows. Moved from a host. Not compiled.

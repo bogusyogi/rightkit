@@ -12,6 +12,8 @@ pub mod fields;
 mod handle;
 mod hub_commands;
 mod manifest;
+mod notch_commands;
+mod notch_state;
 mod options;
 mod owner_change;
 mod published;
@@ -38,7 +40,7 @@ pub use backend::{
 };
 pub use checked::{persist_change, CheckedFile, LoadOutcome, Persisted, SettingsPaths};
 pub use command_channel::{
-    ChannelFault, CommandChannel, CommandHost, CommandPolicy, CommandQueues, Outcome,
+    ChannelFault, CommandChannel, CommandHost, CommandPolicy, CommandQueues, Outcome, StateFile,
 };
 pub use document::{Document, DocumentState};
 pub use fields::{FileStoreError, ParseError};
@@ -54,6 +56,11 @@ pub use hub_commands::{
 };
 pub use hub_commands::{is_hidden_char, CommandQueue, QueueHost, QueueRefusal, Safer};
 pub use manifest::{Kind, Manifest, ManifestError, Mismatch, Setting, Target};
+pub use notch_commands::{
+    apply_switches, parse_drive_alert, NotchCommand, SettingsChange, SwitchEffects, SystemSwitches,
+    VoiceNotice, NOTCH_OWNER_COMMANDS,
+};
+pub use notch_state::{GaugeRow, Members, NotchState, PermissionRow, NOTCH_STATE_LIVE_MARKER};
 pub use options::{
     migrated_default, DefaultsProvider, FileFormat, FlatMigration, KeyOrder, KeyValidator,
     NullMeans, OnCorrupt, OnRefused, QuarantineName, ReadOptions, ReplaceMode, SharingRetry,
@@ -67,9 +74,11 @@ pub use owner_change::{
 pub use published::{
     document_snapshot, load_frontend_document, needs_confirmation, open_frontend_document,
     open_published_state, patch_frontend_document, push_json_named, push_json_optional,
-    push_json_string, push_json_strings, read_published_state, read_published_state_of,
-    read_published_state_strict, FileChanges, StatePublisher, PUBLISHED_MAX_BYTES,
+    push_json_string, push_json_strings, read_published_as, read_published_state,
+    read_published_state_of, read_published_state_strict, FileChanges, StatePublisher,
+    PUBLISHED_MAX_BYTES,
 };
+pub use published::{on_unless_off, switched_off, FrontendDocuments};
 pub use request::{ChangeRequest, ChangeRequestQueue, RequestOutcome, RequestPolicy};
 pub use rightkit_fs::PublicationDurability;
 pub use secret::{Presence, SecretProbe, SecretRef};

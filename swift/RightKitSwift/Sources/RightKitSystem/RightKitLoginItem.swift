@@ -153,6 +153,36 @@ public struct RightKitLoginItem: Sendable {
     }
 }
 
+/// What happened while retiring an agent an earlier build registered.
+public enum RightKitRetiredAgentEvent: Equatable, Sendable {
+    case retired
+    /// Unregistering failed; the job is then booted out of launchd.
+    case unregisterFailed(String)
+    case bootedOut(Bool)
+}
+
+extension RightKitLoginItem {
+    /// Removes the launch agent `label` an earlier build registered. Does nothing when it is not
+    /// registered. `environment` and `note` may run off the main thread.
+    @MainActor
+    public static func retireAgent(
+        label: String, environment: @escaping @Sendable () -> [String: String],
+        note: @escaping @Sendable (RightKitRetiredAgentEvent) -> Void
+    ) {
+        let agent = RightKitLoginItem(kind: .agent(plistName: "\(label).plist"))
+        let before = agent.status
+        guard before == .enabled || before == .requiresApproval else { return }
+        guard let failure = (try? agent.setEnabled(false, reportsUnlessUnregistered: true))?.error else {
+            note(.retired)
+            return
+        }
+        note(.unregisterFailed(failure))
+        Task.detached(priority: .utility) {
+            note(.bootedOut(RightKitLaunchAgent().bootOut(label: label, environment: environment())))
+        }
+    }
+}
+
 /// Follows a login item that waits for the person's approval until it is settled.
 @MainActor
 public final class RightKitLoginItemWatch {

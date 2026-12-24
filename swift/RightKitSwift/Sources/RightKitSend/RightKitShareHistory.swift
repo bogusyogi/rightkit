@@ -30,6 +30,13 @@ public struct RightKitShareShelfEntry: Codable, Equatable, Sendable {
     }
 }
 
+extension RightKitShareShelfEntry {
+    /// The size of a received file as it stands on disk, nil when it cannot be read.
+    public static func byteCount(atPath path: String) -> Int? {
+        (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+    }
+}
+
 /// A received file or piece of text still to hand.
 public struct RightKitShareTile: Identifiable, Equatable, Sendable {
     public let id: String
