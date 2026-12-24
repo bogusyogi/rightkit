@@ -10,6 +10,8 @@
 //! - [`prefix`]: stable-prefix prompt-cache keys and break tracking from CodeRight.
 
 pub mod disk;
+#[cfg(feature = "json")]
+pub mod entry;
 pub mod key;
 pub mod prefix;
 pub mod reservation;

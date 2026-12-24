@@ -1,0 +1,233 @@
+//! What a host does around [`crate::noticing`]: one pass at a time with its ends reported,
+//! delivering a run's findings to the Inbox by what may be written, the periodic recheck and the
+//! replies a replay and a status read give.
+
+use std::path::Path;
+use std::sync::Mutex;
+
+use rightkit_agent_engine_attention::inbox::{
+    ApprovalNeed, InboxAction, NewInboxItem, RaiseOutcome,
+};
+use serde_json::{json, Value};
+
+use crate::instruction::FireOutcome;
+use crate::noticing::{self, Recheck};
+use crate::owner_api;
+use crate::pipeline::RunReport;
+use crate::poll::{category_word, state_word, Counts, Outcome, PollHost, PollState};
+use crate::state::{AssistState, AssistStore};
+
+/// What a pass reports.
+pub enum PassNote<'a> {
+    Polled(&'a Counts),
+    PollFailed(&'a str),
+    StateUnread(String),
+    CalendarFailed(String),
+    SaveFailed(String),
+}
+
+/// One pass under `lock`; `after` runs, still under the lock, once a pass has ended.
+pub fn reported_pass<H: PollHost, S: AssistStore>(
+    lock: &Mutex<()>,
+    host: &H,
+    store: &S,
+    dir: &Path,
+    now: impl FnOnce() -> i64,
+    sign_in: &str,
+    mut report: impl FnMut(PassNote<'_>),
+    after: impl FnOnce(i64),
+) {
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let now = now();
+    let ran = noticing::run_pass(host, store, dir, now, sign_in, |mailed| match mailed {
+        Ok(counts) => report(PassNote::Polled(counts)),
+        Err(code) => report(PassNote::PollFailed(code)),
+    });
+    let end = match ran {
+        Ok(Some(end)) => end,
+        Ok(None) => return,
+        Err(error) => {
+            report(PassNote::StateUnread(error));
+            return;
+        }
+    };
+    if let Some(code) = end.calendar_error {
+        report(PassNote::CalendarFailed(code));
+    }
+    if let Some(error) = end.save_error {
+        report(PassNote::SaveFailed(error));
+    }
+    after(now);
+}
+
+/// The actions whose presence depends on whether the host may write to the account.
+#[derive(Clone, Copy)]
+pub struct WriteActions {
+    /// Offered on a trip date finding when writing is allowed.
+    pub draft_id: &'static str,
+    pub draft_label: &'static str,
+    /// Removed from every finding when writing is not allowed.
+    pub add_calendar_id: &'static str,
+}
+
+/// What a delivery or a recheck reports.
+pub enum DeliveryNote<'a> {
+    Raised(String),
+    RaiseFailed(String),
+    Fired(&'a FireOutcome),
+    Settled(Value),
+}
+
+fn raise_counted(
+    item: NewInboxItem,
+    raise: &mut impl FnMut(NewInboxItem) -> Result<RaiseOutcome, String>,
+    note: &mut impl FnMut(DeliveryNote<'_>),
+    created: &mut usize,
+) {
+    match raise(item) {
+        Ok(RaiseOutcome::Created { id }) => {
+            *created += 1;
+            note(DeliveryNote::Raised(id));
+        }
+        Ok(_) => {}
+        Err(error) => note(DeliveryNote::RaiseFailed(error)),
+    }
+}
+
+/// Raises the run's findings, hands on its instruction firings and reports the settled signal.
+/// Returns how many items are new.
+pub fn deliver(
+    report: RunReport,
+    can_write: bool,
+    actions: WriteActions,
+    mut raise: impl FnMut(NewInboxItem) -> Result<RaiseOutcome, String>,
+    mut note: impl FnMut(DeliveryNote<'_>),
+) -> usize {
+    let mut created = 0;
+    for mut item in report.findings.iter().cloned() {
+        if can_write
+            && item.check_id == crate::checks::TRIP_DATES
+            && !item
+                .proposed_actions
+                .iter()
+                .any(|a| a.id == actions.draft_id)
+        {
+            item.proposed_actions.push(InboxAction {
+                id: actions.draft_id.to_string(),
+                label: actions.draft_label.to_string(),
+                approval: ApprovalNeed::None,
+                done: false,
+            });
+        }
+        if !can_write {
+            item.proposed_actions
+                .retain(|a| a.id != actions.add_calendar_id);
+        }
+        raise_counted(item, &mut raise, &mut note, &mut created);
+    }
+    for outcome in &report.fired {
+        note(DeliveryNote::Fired(outcome));
+    }
+    note(DeliveryNote::Settled(json!({
+        "signal": report.signal_id,
+        "state": state_word(report.state),
+        "category": report.category.map(category_word),
+        "usedModel": report.used_model,
+        "facts": report.facts_added.len(),
+        "findings": report.findings.len(),
+        "newItems": created,
+    })));
+    created
+}
+
+pub struct RecheckReport {
+    pub facts: usize,
+    pub findings: usize,
+    pub new_items: usize,
+    pub mark_error: Option<String>,
+}
+
+/// The recheck of the stored facts when the host's switch is on and one is due. `Ok(None)` when
+/// it did not run.
+pub fn recheck_when_on<S: AssistStore>(
+    recheck: &Recheck,
+    on: bool,
+    store: &S,
+    dir: &Path,
+    now: i64,
+    mut raise: impl FnMut(NewInboxItem) -> Result<RaiseOutcome, String>,
+    mut note: impl FnMut(DeliveryNote<'_>),
+) -> Result<Option<RecheckReport>, String> {
+    if !on || !recheck.due(dir, now) {
+        return Ok(None);
+    }
+    let mut created = 0usize;
+    let done = recheck.run(store, dir, now, |item| {
+        raise_counted(item, &mut raise, &mut note, &mut created)
+    })?;
+    Ok(Some(RecheckReport {
+        facts: done.facts,
+        findings: done.findings,
+        new_items: created,
+        mark_error: done.mark_error,
+    }))
+}
+
+/// What the host adds to a status read.
+pub struct StatusHost {
+    pub enabled: bool,
+    pub ready: bool,
+    pub built: bool,
+    pub poll_seconds: u64,
+    pub model_calls_max: u32,
+}
+
+pub fn status_reply(host: StatusHost, poll: &PollState, state: &AssistState, now: i64) -> Value {
+    let calls_today = poll.calls_on(now);
+    json!({
+        "enabled": host.enabled,
+        "ready": host.ready,
+        "built": host.built,
+        "pollSeconds": host.poll_seconds,
+        "baselineTaken": poll.cursor.is_some(),
+        "lastPollAt": poll.last_poll_at,
+        "lastOkAt": poll.last_ok_at,
+        "lastError": poll.last_error,
+        "pausedUntil": (poll.pause_until > now).then_some(poll.pause_until),
+        "modelCallsToday": calls_today,
+        "modelCallsMax": host.model_calls_max,
+        "signals": owner_api::signals_by_state(state),
+        "factCount": state.facts.len(),
+        "senderCount": state.sender_lists.entries.len(),
+    })
+}
+
+/// The reply of a replayed signal; a finished run is delivered first.
+pub fn replay_reply(
+    signal_id: &str,
+    outcome: Outcome,
+    deliver: impl FnOnce(RunReport) -> usize,
+) -> Value {
+    match outcome {
+        Outcome::Waiting(code) => json!({
+            "signal": signal_id,
+            "state": "sorted",
+            "waiting": code,
+        }),
+        Outcome::Finished(report) => {
+            let facts_added = report.facts_added.len();
+            let findings = report.findings.len();
+            let used_model = report.used_model;
+            let state = state_word(report.state);
+            let new_items = deliver(*report);
+            json!({
+                "signal": signal_id,
+                "state": state,
+                "usedModel": used_model,
+                "factsAdded": facts_added,
+                "findings": findings,
+                "newItems": new_items,
+            })
+        }
+    }
+}

@@ -4,8 +4,10 @@
 - Fixed (Windows): crash and diagnostic reports named Windows 11 as "Windows 10". A build from 22000 is now named Windows 11. Not compiled.
 - Additive, moved from a host: `EventFile`, a capped JSONL event file written off the calling thread, and `stderr_sink`, a child's standard error into a rotating file. Not compiled or run.
 
+- Additive, from a host: `activity`, `line_log`, `switch_log`. Written, not compiled.
 - Additive, moved from a host: `kv`, `key=value` event lines and a note when a log rotation fails. Not compiled or run.
 - Additive, moved from a host: `ChangedLines`, which writes a line only when it differs from the last one under its key. Not compiled or run.
+- Security: `redact_json_pairs` and `redact_json_pairs_with_marker` missed a secret when an earlier quote in the text opened nothing (`the 5" disk: {"access_token": ...`), and `redact_json_pairs` left a value that was cut off before its closing quote readable. Both now share one scan. Not compiled or run.
 - Additive, moved from a host: `read_last_lines`, the last lines of a log, each cut to a length, and `read_capped_text`, a size-limited read of a file or of its end. Not compiled or run.
 
 - Acceptance tests for per-class retention with the privacy scan (#1278) and for child-process snapshots and pid reuse (#1279). Fixed: on macOS `handle_count` reported the size of the descriptor table, not the open descriptors.

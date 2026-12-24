@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-cache"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2021"
 rust-version = "1.98.0"
 license = "MIT OR Apache-2.0"
@@ -11,9 +11,15 @@ include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "
 
 [dependencies]
 sha2 = "0.11"
+serde = { version = "1", optional = true }
+serde_json = { version = "1", optional = true }
 # Pid liveness for the temp-file sweep on open (`process_alive`).
 rightkit-fs = { path = "../rightkit-fs", version = "0.5.0", default-features = false, features = ["fs"] }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
+
+[features]
+# Typed, versioned JSON entries (`entry`).
+json = ["dep:serde", "dep:serde_json"]
 
 [[bench]]
 name = "budget"

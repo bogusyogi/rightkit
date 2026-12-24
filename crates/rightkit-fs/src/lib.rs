@@ -92,7 +92,11 @@ pub mod lock;
 pub mod malware_scan;
 #[cfg(feature = "fs")]
 pub mod migrate;
+#[cfg(feature = "fs")]
+pub mod named;
 pub mod names;
+#[cfg(feature = "fs")]
+pub use named::NamedFiles;
 #[cfg(feature = "fs")]
 pub mod netfs;
 #[cfg(feature = "fs")]
@@ -248,7 +252,9 @@ pub use transaction::{
 #[cfg(feature = "fs")]
 pub use trash::{move_to_trash, TrashEntry, TrashIdentity};
 #[cfg(feature = "fs")]
-pub use tree::{copy_tree, remove_tree, CopyOptions, RemoveOptions, RemoveReport};
+pub use tree::{
+    copy_tree, remove_tree, remove_tree_fully, CopyOptions, RemoveOptions, RemoveReport,
+};
 #[cfg(all(feature = "fs", feature = "digest"))]
 pub use verified::{copy_verified, copy_verified_with_progress, VerifiedCopy};
 #[cfg(all(feature = "fs", any(feature = "digest", feature = "blake3")))]
