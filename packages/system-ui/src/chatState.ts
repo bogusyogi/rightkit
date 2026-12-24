@@ -96,7 +96,7 @@ export function linkReading(link: ChatLink, now: number): { online: boolean; rea
 }
 
 /** What the status line says: not read yet, chat switched off, or the chats here and whether the host's hub is down. */
-export function chatStatusReading(status: ChatStatus | null): { kind: "reading" | "off" } | { kind: "on"; chatsHere: number; device: string; hubDown: boolean; links: ChatLink[] } {
+export function chatStatusReading(status: ChatStatus | null): { kind: "reading" } | { kind: "off" } | { kind: "on"; chatsHere: number; device: string; hubDown: boolean; links: ChatLink[] } {
   if (!status) return { kind: "reading" };
   if (!status.enabled) return { kind: "off" };
   return { kind: "on", chatsHere: status.chatsHere, device: status.device, hubDown: !status.hubRunning, links: status.links };

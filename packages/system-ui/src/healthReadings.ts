@@ -31,7 +31,9 @@ export const alertsOf = (alerts: readonly HealthAlert[], disk: HealthAlert["disk
   alerts.filter((alert) => alert.disk === disk).slice(0, limit);
 
 export type DriveLine =
-  | { kind: "notRead" | "notReadYet" | "installTool" }
+  | { kind: "notRead" }
+  | { kind: "notReadYet" }
+  | { kind: "installTool" }
   | { kind: "unavailable"; latest: HealthReading | null }
   | { kind: "reading"; warning: boolean; latest: HealthReading; lacksMetrics: boolean };
 
@@ -39,7 +41,7 @@ export type DriveLine =
 export function driveLine(card: DriveCard | undefined, toolAvailable: boolean): DriveLine | null {
   if (!card) return null;
   if (!card.disk) return { kind: "notRead" };
-  if (card.status === "unknown") return { kind: toolAvailable ? "notReadYet" : "installTool" };
+  if (card.status === "unknown") return toolAvailable ? { kind: "notReadYet" } : { kind: "installTool" };
   if (card.status === "unavailable") return { kind: "unavailable", latest: card.latest ?? null };
   if (!card.latest) return null;
   return { kind: "reading", warning: card.status === "warning", latest: card.latest, lacksMetrics: lacksMetrics(card.latest) };

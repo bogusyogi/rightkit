@@ -155,7 +155,9 @@ export function scopeWideAllowed(effectClass: string | undefined): boolean {
 export const answerChoices = (wide: boolean): Answer[] => (wide ? ["once", "conversation", "always", "deny"] : ["once", "deny"]);
 
 export type FieldControl =
-  | { control: "checkbox" | "select" | "textarea" }
+  | { control: "checkbox" }
+  | { control: "select" }
+  | { control: "textarea" }
   | { control: "input"; type: "number" | "date" | "datetime-local" | "text"; file: boolean };
 
 /** How a requested field is filled in. A file is typed as a reference, in a text box. */

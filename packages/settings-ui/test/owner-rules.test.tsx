@@ -36,6 +36,33 @@ it("approves only with a PIN typed, and not an unlock without a PIN set", async 
   expect(decideUnlock).toHaveBeenCalledWith(unlock, true, "1234");
 });
 
+it("sends no second decision while one is on its way", async () => {
+  const first = { id: "1", kind: "session", scope: "terminal" } as RemoteApproval;
+  const second = { id: "2", kind: "session", scope: "terminal" } as RemoteApproval;
+  let answered!: () => void;
+  const decide = vi.fn(() => new Promise<void>((resolve) => { answered = resolve; }));
+  const items = [first, second];
+  const client: RemoteApprovalsClient = {
+    pending: async () => ({ items }),
+    decide,
+    decideUnlock: async () => undefined,
+    pinStatus: async () => ({ set: true }),
+    poll: () => () => undefined,
+  };
+  const { result } = renderHook(() => useRemoteApprovals(client, { shapeError: "bad", noPinSetError: "set one" }));
+  await waitFor(() => expect(result.current.items).toHaveLength(2));
+  expect(result.current.canDecide).toBe(true);
+  act(() => result.current.setPin("2", "5678"));
+  act(() => result.current.decide(first, false));
+  expect(result.current.canDecide).toBe(false);
+  expect(result.current.canApprove(second)).toBe(false);
+  act(() => result.current.approve(second));
+  expect(decide).toHaveBeenCalledTimes(1);
+  await act(async () => answered());
+  await waitFor(() => expect(result.current.canDecide).toBe(true));
+  expect(result.current.canApprove(second)).toBe(true);
+});
+
 it("says there was no answer, else the reason", () => {
   const words = { noAnswer: "none", notSaved: (why: string | undefined) => `no: ${why}` };
   expect(notSavedText(null, words)).toBe("none");
