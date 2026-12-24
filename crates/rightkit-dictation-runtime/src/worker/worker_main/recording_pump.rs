@@ -137,7 +137,7 @@ impl Worker {
     /// The microphone is gone and cannot be repaired. What was captured before
     /// is transcribed and kept: in History with `message` as its warning, or
     /// delivered as usual when the user had already stopped. Only a recording
-    /// without any sound is reported as a plain capture failure.
+    /// without any sound is reported as a failure.
     pub(super) fn end_failed_recording(&mut self, message: String) {
         let Some(session) = self.session.as_mut() else {
             return;
@@ -154,12 +154,28 @@ impl Worker {
                 .retire_session(Decoding::Keep)
                 .expect("recording session");
             self.finish_auto_stop(session, final_generation, false);
-        } else if let Some((session, _)) = self.retire_session(Decoding::Cancel) {
-            let _ = self.event_tx.send(WorkerEvent::CaptureFailed {
-                session_id: session.id,
-                message,
-            });
+        } else {
+            self.end_soundless_recording(message);
         }
+    }
+
+    /// End a recording in which nothing was captured, with `message` as its
+    /// error. A terminal finalize, not `CaptureFailed`: a concurrent stop may
+    /// already have moved the runtime into Transcribing.
+    fn end_soundless_recording(&mut self, message: String) {
+        let Some((session, _)) = self.retire_session(Decoding::Cancel) else {
+            return;
+        };
+        let _ = self.event_tx.send(WorkerEvent::AutoCancelBegin {
+            session_id: session.id.clone(),
+        });
+        let _ = self.event_tx.send(WorkerEvent::TranscriptFinal {
+            session_id: session.id,
+            result: Err(message),
+            capture_warning: None,
+            audio_secs: None,
+            stage_metrics: RecordingStageMetrics::default(),
+        });
     }
 
     /// One reopen for a stream delivering only digital zeros. Returns false
@@ -211,21 +227,7 @@ impl Worker {
                 if has_captured_sound(&session.buffer) {
                     return true;
                 }
-                let (session, _) = self
-                    .retire_session(Decoding::Cancel)
-                    .expect("zero recovery needs a session");
-                // Use terminal finalize even if a concurrent Stop
-                // already moved runtime into Transcribing.
-                let _ = self.event_tx.send(WorkerEvent::AutoCancelBegin {
-                    session_id: session.id.clone(),
-                });
-                let _ = self.event_tx.send(WorkerEvent::TranscriptFinal {
-                    session_id: session.id,
-                    result: Err(CAPTURE_NO_AUDIO_MESSAGE.to_string()),
-                    capture_warning: None,
-                    audio_secs: None,
-                    stage_metrics: RecordingStageMetrics::default(),
-                });
+                self.end_soundless_recording(CAPTURE_NO_AUDIO_MESSAGE.to_string());
                 false
             }
         }
