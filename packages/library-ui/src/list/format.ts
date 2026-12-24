@@ -19,6 +19,7 @@ export type PendingConfirm =
   | { kind: "delete"; row: LibraryRow }
   | { kind: "clear"; count: number }
   | { kind: "selected"; ids: string[] }
+  | { kind: "retention"; value: string; count: number }
   | null;
 
 export function startOfDay(ms: number) {

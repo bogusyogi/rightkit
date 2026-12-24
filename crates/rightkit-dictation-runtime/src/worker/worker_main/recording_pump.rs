@@ -122,7 +122,7 @@ impl Worker {
     }
 
     /// The live stream failed mid-recording: drop it (the next start reopens)
-    /// and discard the recording.
+    /// and end the recording with the words it already has.
     fn fail_live_capture(&mut self, message: String) {
         abandon_replaced_input(
             self.capture.saved_device.as_deref(),
@@ -130,13 +130,52 @@ impl Worker {
         );
         self.capture.pause();
         self.capture.stream = None;
-        if let Some((session, _)) = self.retire_session(Decoding::Cancel) {
-            let _ = self.event_tx.send(WorkerEvent::CaptureFailed {
-                session_id: session.id,
-                message,
-            });
-        }
+        self.end_failed_recording(message);
         self.reset_kws_stream();
+    }
+
+    /// The microphone is gone and cannot be repaired. What was captured before
+    /// is transcribed and kept: in History with `message` as its warning, or
+    /// delivered as usual when the user had already stopped. Only a recording
+    /// without any sound is reported as a failure.
+    pub(super) fn end_failed_recording(&mut self, message: String) {
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        if has_captured_sound(&session.buffer) {
+            if self.session_sealed || self.session_seal_failed {
+                // The user has released the shortcut and the clip is complete:
+                // the stop on its way finishes it as usual.
+                return;
+            }
+            session.previous_capture_block = None;
+            session.capture_failure = Some(message);
+            let (session, final_generation) = self
+                .retire_session(Decoding::Keep)
+                .expect("recording session");
+            self.finish_auto_stop(session, final_generation, false);
+        } else {
+            self.end_soundless_recording(message);
+        }
+    }
+
+    /// End a recording in which nothing was captured, with `message` as its
+    /// error. A terminal finalize, not `CaptureFailed`: a concurrent stop may
+    /// already have moved the runtime into Transcribing.
+    fn end_soundless_recording(&mut self, message: String) {
+        let Some((session, _)) = self.retire_session(Decoding::Cancel) else {
+            return;
+        };
+        let _ = self.event_tx.send(WorkerEvent::AutoCancelBegin {
+            session_id: session.id.clone(),
+        });
+        let _ = self.event_tx.send(WorkerEvent::TranscriptFinal {
+            session_id: session.id,
+            result: Err(message),
+            capture_warning: None,
+            audio_secs: None,
+            stage_metrics: RecordingStageMetrics::default(),
+        });
     }
 
     /// One reopen for a stream delivering only digital zeros. Returns false
@@ -180,29 +219,15 @@ impl Worker {
                 self.capture.pause();
                 self.capture.stream = None;
                 session.previous_capture_block = None;
-                session.capture_zero_failure = Some(CAPTURE_NO_AUDIO_MESSAGE.to_string());
+                session.capture_failure = Some(CAPTURE_NO_AUDIO_MESSAGE.to_string());
                 // Nothing useful exists to transcribe when every sample
                 // was zero. A nonzero prefix follows history-only finalize
                 // in the auto-stop pass, retaining speech without an
                 // unsolicited paste.
-                if session.buffer.iter().any(|sample| *sample != 0.0) {
+                if has_captured_sound(&session.buffer) {
                     return true;
                 }
-                let (session, _) = self
-                    .retire_session(Decoding::Cancel)
-                    .expect("zero recovery needs a session");
-                // Use terminal finalize even if a concurrent Stop
-                // already moved runtime into Transcribing.
-                let _ = self.event_tx.send(WorkerEvent::AutoCancelBegin {
-                    session_id: session.id.clone(),
-                });
-                let _ = self.event_tx.send(WorkerEvent::TranscriptFinal {
-                    session_id: session.id,
-                    result: Err(CAPTURE_NO_AUDIO_MESSAGE.to_string()),
-                    capture_warning: None,
-                    audio_secs: None,
-                    stage_metrics: RecordingStageMetrics::default(),
-                });
+                self.end_soundless_recording(CAPTURE_NO_AUDIO_MESSAGE.to_string());
                 false
             }
         }
@@ -305,7 +330,7 @@ impl Worker {
         let reload_ready = self.reload_ready_generation == Some(self.recording_generation);
 
         if !session.auto_stop_fired
-            && session.capture_zero_failure.is_none()
+            && session.capture_failure.is_none()
             && !self.asr_executor_failed
             && reload_ready
             && !session.buffer.is_empty()
@@ -385,7 +410,7 @@ impl Worker {
         }
 
         if reload_ready
-            && session.capture_zero_failure.is_none()
+            && session.capture_failure.is_none()
             && self.asr_executor.scheduled_static15_enabled()
         {
             if let Some(segment) = scheduled_static15_ready_segment(
@@ -405,7 +430,7 @@ impl Worker {
         }
 
         if vad_ready
-            && session.capture_zero_failure.is_none()
+            && session.capture_failure.is_none()
             && !session.auto_stop_fired
             && silence_decision(
                 session.speech.heard_voice,
@@ -437,17 +462,17 @@ impl Worker {
         }
 
         let duration_cap_hit = recording_duration_cap_exceeded(session.buffer.len());
-        let zero_failure = session.capture_zero_failure.is_some();
+        let capture_failed = session.capture_failure.is_some();
         if !session.auto_stop_fired
             && ((vad_ready && session.post_speech_stop(decision_now))
                 || duration_cap_hit
-                || zero_failure)
+                || capture_failed)
         {
             // A silence decision is provisional until device-ring tail is
             // consumed. A renewed word may already be queued behind the
             // last callback that VAD observed; keep this interaction live
             // if that tail re-opens speech.
-            if !duration_cap_hit && !zero_failure {
+            if !duration_cap_hit && !capture_failed {
                 if let Some(cap) = &mut self.capture.stream {
                     if let Ok(tail) = cap.read_f32(usize::MAX) {
                         if !tail.is_empty() {

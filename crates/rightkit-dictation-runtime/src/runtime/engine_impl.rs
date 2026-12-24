@@ -28,7 +28,6 @@ impl EngineRuntime {
             pending_local_only: false,
             stop_started_at: None,
             yielding: false,
-            pending_takeover: false,
             unsent_final: None,
         }
     }
