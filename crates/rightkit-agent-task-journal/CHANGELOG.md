@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
-- `Carrier` no longer stops for good on a record sealed under a lost, replaced sync key: it skips it, counts it and never writes over it. A record under a newer key still ends the round. Written, not compiled.
+- `Carrier` no longer stops for good on a record sealed under a lost, replaced sync key: it skips it, counts it and never writes over it, and counts each local change to that name it does not send. The names are dropped with the zone that held them. A record under a newer key still ends the round. Written, not compiled.
 - `JournalService::resume_answered` hands an answer on again for a task that is `waiting-device` or `cancel-requested`; only `accepted`, `leased`, `running` and `waiting-user` hold it back. Written, not compiled.
 - Additive: `Journal::erase`, for the wipe of a revoked computer: every task, record and event of the open journal, and their traces in its files. Only link requests that have not expired keep their row of ids, so none runs twice. Written, not compiled.
 

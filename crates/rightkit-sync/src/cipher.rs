@@ -560,6 +560,15 @@ impl RecordCipher {
     }
 }
 
+/// The key version `record` says in the clear it is sealed under, `None` when it carries no
+/// sealed payload this crate reads. Nothing is authenticated until the record is opened.
+pub fn sealed_version(record: &RawRecord) -> Option<u32> {
+    let FieldValue::Bytes(envelope) = record.fields.get(ENC_FIELD)? else {
+        return None;
+    };
+    sealed_header(envelope).ok().map(|(version, ..)| version)
+}
+
 /// Key version, key id (never empty) and the offset of the salt of a sealed payload.
 fn sealed_header(envelope: &[u8]) -> Result<(u32, Option<&str>, usize), OpenError> {
     if envelope.len() < HEADER_LEN + TAG_LEN {

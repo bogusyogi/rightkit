@@ -78,9 +78,9 @@ impl HostKeys {
 
     /// [`HostKeys::create`] for a key that replaces one the owner gave up as lost
     /// ([`crate::KeyManager::create_replacement`]).
-    pub fn create_replacement(&self) -> Result<bool, String> {
+    pub fn create_replacement(&self, above: u32) -> Result<bool, String> {
         self.manager()?
-            .create_replacement()
+            .create_replacement(above)
             .map(|(_, created)| created)
             .map_err(|e| e.to_string())
     }

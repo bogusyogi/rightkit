@@ -12,15 +12,15 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rightkit_sync::adapter::Rows;
-use rightkit_sync::cipher::{CipherKey, EncryptingBackend, VersionedKeyProvider};
+use rightkit_sync::cipher::{sealed_version, CipherKey, EncryptingBackend, VersionedKeyProvider};
 use rightkit_sync::drive::{DriveAuth, DriveBackend, DriveConfig, DriveTokenSource};
 use rightkit_sync::families::{sync_config, Family, FamilyItem, FamilyMapper};
 use rightkit_sync::runtime::{
     family_word, outcome_word, spawn_pass_thread, ConsentError, KeyedAuth, SharedStatus,
 };
 use rightkit_sync::{
-    Backend, ConsentChoice, FileStorage, LocalStore, PassOutcome, SyncConfig, SyncEngine,
-    SyncEngineBuilder, SyncError, SyncResult,
+    Backend, ConsentChoice, FileStorage, LocalStore, PassOutcome, RawRecord, SyncConfig,
+    SyncEngine, SyncEngineBuilder, SyncError, SyncResult,
 };
 use serde_json::{json, Value};
 
@@ -700,10 +700,11 @@ impl SyncRuntime {
 
     /// The host's UI and command-line calls. Which of them need the owner is the host's to enforce before it calls.
     ///
-    /// `sync.key.create` takes `replace` (a boolean, `false` when left out). Without it, no key is made for an account whose
-    /// Drive holds sync records (`sync_key_elsewhere`). `true` makes one without asking Drive: the host sends it only after the
-    /// owner confirmed that no computer holds the old key. It never replaces a key this computer holds, and removes nothing
-    /// from Drive; a record left there under the old key is set aside and left as it is (CHANGELOG).
+    /// `sync.key.create` takes `replace` (a boolean, `false` when left out). No key is made while Drive cannot be read. Without
+    /// `replace`, none is made for an account whose Drive holds sync records (`sync_key_elsewhere`). The host sends `true` only
+    /// after the owner confirmed that no computer holds the old key; the new key then starts above every version those records
+    /// say they are sealed under. It never replaces a key this computer holds, and removes nothing from Drive; a record left
+    /// there under the old key is set aside and left as it is (CHANGELOG).
     pub fn call(&self, method: &str, params: &Value) -> Result<Value, Failure> {
         match method {
             "sync.status" => Ok(self.status_json()),
@@ -814,7 +815,9 @@ impl SyncRuntime {
                 .ok_or_else(|| fail("invalid_request", "replace must be true or false"))?,
         };
         let keys = self.keys();
-        if !replace && !keys.enrolled() {
+        // A key this computer holds is kept whatever Drive says, so Drive is read only to make one.
+        let mut above = 0;
+        if !keys.enrolled() {
             // Says why when this computer is not signed in.
             self.host.access_token()?;
             let (client, tokens) = (drive_client(), Arc::new(CachedTokens::new(self.host)));
@@ -829,7 +832,10 @@ impl SyncRuntime {
                         DriveBackend::new(client.clone(), tokens.clone(), DriveConfig::new(zone));
                     Arc::new(drive) as Arc<dyn Backend>
                 });
-            if holds_records(zones).map_err(|e| fail("drive_unreachable", e.to_string()))? {
+            let unread = |e: SyncError| fail("drive_unreachable", e.to_string());
+            if replace {
+                above = highest_sealed_version(zones).map_err(unread)?;
+            } else if holds_records(zones).map_err(unread)? {
                 return Err(fail(
                     "sync_key_elsewhere",
                     "another of your computers already made the sync key: ask it to approve this one",
@@ -837,7 +843,7 @@ impl SyncRuntime {
             }
         }
         let made = if replace {
-            keys.create_replacement()
+            keys.create_replacement(above)
         } else {
             keys.create()
         };
@@ -1048,6 +1054,25 @@ impl SyncRuntime {
 
 /// Whether any of the zones holds a record. A zone that was never made holds none.
 fn holds_records(zones: impl Iterator<Item = Arc<dyn Backend>>) -> SyncResult<bool> {
+    any_record(zones, |_| true)
+}
+
+/// The highest key version a record in the zones says it is sealed under, 0 when none does. A zone that cannot be read is an
+/// error, never a lower answer.
+fn highest_sealed_version(zones: impl Iterator<Item = Arc<dyn Backend>>) -> SyncResult<u32> {
+    let mut highest = 0;
+    any_record(zones, |record| {
+        highest = highest.max(sealed_version(record).unwrap_or(0));
+        false
+    })?;
+    Ok(highest)
+}
+
+/// Reads the zones' records until `found` answers true.
+fn any_record(
+    zones: impl Iterator<Item = Arc<dyn Backend>>,
+    mut found: impl FnMut(&RawRecord) -> bool,
+) -> SyncResult<bool> {
     for zone in zones {
         let mut cursor = None;
         loop {
@@ -1056,7 +1081,7 @@ fn holds_records(zones: impl Iterator<Item = Arc<dyn Backend>>) -> SyncResult<bo
                 Err(SyncError::ZoneMissing) => break,
                 Err(error) => return Err(error),
             };
-            if !page.records.is_empty() {
+            if page.records.iter().any(&mut found) {
                 return Ok(true);
             }
             if !page.more_coming || page.new_token.is_none() {

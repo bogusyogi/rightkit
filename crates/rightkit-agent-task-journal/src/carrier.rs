@@ -186,6 +186,9 @@ impl Carrier {
                     return Ok(());
                 }
                 Err(SyncError::ZoneMissing) => {
+                    // The records set aside went with the zone, so their names are free again.
+                    self.cursors.unreadable.clear();
+                    self.save_cursors();
                     self.backend.prepare()?;
                     return Ok(());
                 }
@@ -314,11 +317,14 @@ impl Carrier {
                 for change in &changes {
                     last = last.max(change.seq);
                     let name = record_name(collection, &change.id);
-                    if self.cursors.unreadable.contains(&name)
-                        || self
-                            .seen
-                            .get(&name)
-                            .is_some_and(|version| *version >= change.version)
+                    if self.cursors.unreadable.contains(&name) {
+                        report.skipped += 1;
+                        continue;
+                    }
+                    if self
+                        .seen
+                        .get(&name)
+                        .is_some_and(|version| *version >= change.version)
                     {
                         continue;
                     }
@@ -611,11 +617,49 @@ mod tests {
         let (mut carrier, _) = carrier();
         carrier.backend = Arc::new(Sealed(UnreadableKey::Missing));
         let report = carrier.round().unwrap();
-        assert_eq!((report.applied, report.pushed, report.skipped), (1, 0, 1));
+        // One for the record not read, one for the local change not sent over it.
+        assert_eq!((report.applied, report.pushed, report.skipped), (1, 0, 2));
         assert!(carrier.cursors.token.is_some());
         let saved: Cursors =
             serde_json::from_slice(&std::fs::read(&carrier.path).unwrap()).unwrap();
         assert!(saved.unreadable.contains(&record_name("thread", "ours")));
+    }
+
+    /// `Zone` after it was removed from the store.
+    struct Gone;
+
+    impl Backend for Gone {
+        fn prepare(&self) -> SyncResult<()> {
+            Ok(())
+        }
+        fn fetch_changes(&self, _: Option<&[u8]>) -> SyncResult<ChangePage> {
+            Err(SyncError::ZoneMissing)
+        }
+        fn fetch_record(&self, _: &str) -> SyncResult<Option<RawRecord>> {
+            Ok(None)
+        }
+        fn save_records(
+            &self,
+            records: &[RawRecord],
+            policy: SavePolicy,
+        ) -> SyncResult<Vec<RecordOutcome>> {
+            Zone.save_records(records, policy)
+        }
+    }
+
+    #[test]
+    fn a_missing_zone_frees_the_names_set_aside_in_it() {
+        let (mut carrier, _) = carrier();
+        carrier.backend = Arc::new(Gone);
+        carrier
+            .cursors
+            .unreadable
+            .insert(record_name("thread", "ours"));
+        let report = carrier.round().unwrap();
+        assert_eq!((report.pushed, report.skipped), (1, 0));
+        let saved: Cursors =
+            serde_json::from_slice(&std::fs::read(&carrier.path).unwrap()).unwrap();
+        assert!(saved.unreadable.is_empty());
     }
 
     #[test]

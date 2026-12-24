@@ -4,7 +4,8 @@
 use super::*;
 use crate::test_backend::MemoryBackend;
 use rightkit_credentials::{Config, Namespace, Store};
-use rightkit_sync::{ChangePage, RawRecord, RecordOutcome, SavePolicy};
+use rightkit_sync::cipher::ENC_FIELD;
+use rightkit_sync::{ChangePage, FieldValue, RawRecord, RecordOutcome, SavePolicy};
 use std::collections::HashMap;
 use std::sync::atomic::AtomicU32;
 
@@ -372,6 +373,60 @@ fn a_record_in_any_zone_means_the_account_has_a_key() {
     assert!(holds(&[None, Some(0), Some(1)]));
 }
 
+/// A zone of one page, a record headed as each version seals; `None` is a zone that cannot be read.
+struct Headed(Option<Vec<u32>>);
+
+impl Backend for Headed {
+    fn prepare(&self) -> SyncResult<()> {
+        Ok(())
+    }
+    fn fetch_changes(&self, _: Option<&[u8]>) -> SyncResult<ChangePage> {
+        let Some(versions) = &self.0 else {
+            return Err(SyncError::Unavailable("not reached".into()));
+        };
+        let records = versions.iter().map(|version| {
+            let mut sealed = match u8::try_from(*version) {
+                Ok(short) => vec![1, short],
+                Err(_) => [&[2][..], &version.to_be_bytes(), &[0]].concat(),
+            };
+            sealed.resize(64, 0);
+            RawRecord {
+                record_type: "item".into(),
+                record_name: version.to_string(),
+                fields: [(ENC_FIELD.to_string(), FieldValue::Bytes(sealed))].into(),
+                modified_ms: None,
+                created_ms: None,
+                change_tag: None,
+            }
+        });
+        Ok(ChangePage {
+            records: records.collect(),
+            deleted_record_names: Vec::new(),
+            new_token: None,
+            more_coming: false,
+        })
+    }
+    fn fetch_record(&self, _: &str) -> SyncResult<Option<RawRecord>> {
+        unreachable!("only the listing is read")
+    }
+    fn save_records(&self, _: &[RawRecord], _: SavePolicy) -> SyncResult<Vec<RecordOutcome>> {
+        unreachable!("only the listing is read")
+    }
+}
+
+#[test]
+fn a_replacement_starts_above_every_version_the_zones_name() {
+    let zone = |versions| Arc::new(Headed(versions)) as Arc<dyn Backend>;
+    let highest = |zones: Vec<Arc<dyn Backend>>| highest_sealed_version(zones.into_iter());
+    let zones = vec![
+        Arc::new(Listing(None)) as Arc<dyn Backend>,
+        zone(Some(vec![130, 1])),
+        zone(Some(vec![300, 2])),
+    ];
+    assert_eq!(highest(zones).unwrap(), 300);
+    assert!(highest(vec![zone(Some(vec![3])), zone(None)]).is_err());
+}
+
 #[test]
 fn no_key_is_made_while_drive_cannot_say_whether_one_exists() {
     let (host, runtime) = computer("second-key");
@@ -389,12 +444,13 @@ fn the_owner_can_replace_a_lost_key() {
     let create = |replace: Value| runtime.call("sync.key.create", &json!({ "replace": replace }));
     assert_eq!(create(json!("true")).unwrap_err().0, "invalid_request");
     assert_eq!(create(json!(false)).unwrap_err().0, SIGN_IN_AGAIN);
+    // The new key has to start above what Drive holds, so a signed-out computer makes none.
+    assert_eq!(create(json!(true)).unwrap_err().0, SIGN_IN_AGAIN);
     assert!(!host.keys.enrolled());
 
-    // Drive is not asked: this computer is signed out, and without `replace` that refuses the key.
-    assert_eq!(create(json!(true)).unwrap()["created"], true);
+    // A key already held is kept, and Drive is not asked about it.
+    host.keys.create_replacement(0).unwrap();
     let key = host.keys.manager().unwrap().require_current().unwrap();
-    assert_eq!(key.version(), 129, "above every version of the lost key");
     assert_eq!(create(json!(true)).unwrap()["created"], false);
     let kept = host.keys.manager().unwrap().require_current().unwrap();
     assert_eq!(kept.key_id(), key.key_id());
@@ -538,7 +594,7 @@ fn a_computer_approved_again_does_not_obey_the_revoke_it_wiped_for() {
 #[test]
 fn a_paired_computer_gets_the_replacement_version_and_misses_no_older_key() {
     let ((owner, _), (paired, _)) = (computer("new-line-owner"), computer("new-line"));
-    owner.keys.create_replacement().unwrap();
+    owner.keys.create_replacement(0).unwrap();
     share_key(owner, paired);
     let manager = paired.keys.manager().unwrap();
     assert_eq!(manager.require_current().unwrap().version(), 129);
