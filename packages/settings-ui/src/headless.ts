@@ -70,7 +70,7 @@ export { useResolvedMicLabel } from "./mic-devices.js";
 export { WHISPER_LANGUAGE_CODES, DEFAULT_LANGUAGE_NAME_OVERRIDES, languageDisplayName, languageOptions } from "./languages.js";
 export { useConfirmedAction } from "./confirmed-action.js";
 export type { ConfirmedAction, ConfirmedActionMessages, ConfirmedActionResult, UseConfirmedActionOptions } from "./confirmed-action.js";
-export { useHostSnapshot, createGuardedSend, createProtectedSettings, notSavedText, ownerKeyDigest, ownerKeyProof, useOwnerKey } from "./host-settings.js";
+export { useHostSnapshot, createGuardedSend, createProtectedSettings, needsInputMonitoring, notSavedText, ownerKeyDigest, ownerKeyProof, useOwnerKey } from "./host-settings.js";
 export type { DesktopHostState, GaugeRow, HostConveniences, HostSnapshotClient, HostCommand, GuardedSendClient, OwnerCheckMode, ProtectedSettingsHost, ProtectedSettingsWords, SettingAnswer, OwnerKeyFields, OwnerKeyPlan, OwnerKeyClient } from "./host-settings.js";
 export { useHostRead, useHostAction } from "./host-read.js";
 export type { UseHostReadOptions } from "./host-read.js";

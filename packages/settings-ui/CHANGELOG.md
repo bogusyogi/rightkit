@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Rules moved from an app, additive, not compiled: `./account-logins-logic` `cachedAt`, `canForget`, `accountActions`; `needsInputMonitoring`; `rowPresence`; `updatesView().restore`.
 - Rules moved from an app, additive, not compiled: `./remote-approvals-logic` `decisionPin`, and `canDecide`, `canApprove`, `approve`, `lacksPin` from `useRemoteApprovals`; `notSavedText`; `useOwnerPinEntry` `ready` and `submit`; `useCapDraft` `shownText` and `canSave` (its words now take `noAmount` too).
 - `useModelUpdateTriggers` takes `onNavigateRequest`, run when a navigation request names the prompt's model, so a host no longer matches that request a second time. Additive. Written, not compiled.
 - Fix: `licenseSection`: `onActivated` fired after "Verify purchase" on an active licence. It now follows an activation only; `useLicenseSection` takes `onActivated`.

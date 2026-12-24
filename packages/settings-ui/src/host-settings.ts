@@ -25,6 +25,10 @@ export interface HostConveniences {
   settingsHotkey?: { shortcut: string; display: string; error: string };
 }
 
+/** A habit that reads the keyboard is on and accessibility is granted, but input monitoring is still missing. */
+export const needsInputMonitoring = (on: unknown, host: Pick<HostConveniences, "accessibility" | "inputMonitoring">): boolean =>
+  Boolean(on) && host.accessibility && !host.inputMonitoring;
+
 /** The snapshot a desktop host publishes for its settings pages. */
 export interface DesktopHostState {
   platform?: string;
