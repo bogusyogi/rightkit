@@ -1,6 +1,6 @@
 // The arithmetic behind the calendar grids and the event editor: which events fall in which cell, how overlapping
 // events share a column, and how the form's fields change. No markup, sizes or colours.
-import type { CalEvent, EventForm } from "../client.js";
+import type { CalEvent, EventForm, EventPatch } from "../client.js";
 import type { CalendarLabels } from "../models/labels.js";
 import { WEEKDAYS, addDays, eventDay, hhmm, sameDay, startOfWeek } from "./calendarUtils.js";
 
@@ -196,4 +196,80 @@ export function eventFormModel(form: EventForm, setForm: (form: EventForm | null
     showAvailability: !!form.attendees.trim(),
     cancel: () => setForm(null),
   };
+}
+
+/** The RRULE line of the form's repeat fields; null when it does not repeat. */
+export function repeatRule(f: EventForm): string | null {
+  if (!f.recurrence) return null;
+  const parts = [`FREQ=${f.recurrence}`];
+  if (f.recurrence === "WEEKLY" && f.recurByday.length > 0) parts.push(`BYDAY=${f.recurByday.join(",")}`);
+  if (f.recurEnd === "until" && f.recurUntil) {
+    const ymd = f.recurUntil.replace(/-/g, "");
+    parts.push(f.allDay ? `UNTIL=${ymd}` : `UNTIL=${ymd}T235959Z`);
+  } else if (f.recurEnd === "count") {
+    const n = Math.max(1, parseInt(f.recurCount, 10) || 0);
+    if (n > 0) parts.push(`COUNT=${n}`);
+  }
+  return `RRULE:${parts.join(";")}`;
+}
+
+const DAY_MS = 86_400_000;
+/** Milliseconds of a form value read as the clock on the wall, whatever the time zone. */
+const wallMs = (value: string) => Date.parse(`${value.length === 10 ? `${value}T00:00` : value}Z`);
+/** `YYYY-MM-DD` moved by whole days. */
+export const shiftDay = (day: string, days: number) => new Date(wallMs(day.slice(0, 10)) + days * DAY_MS).toISOString().slice(0, 10);
+
+/** The form's times as the calendar takes them: instants, or dates for an all-day event, whose end is the
+ *  day after its last one. */
+export function eventTimes(form: EventForm): { startRfc3339: string; endRfc3339: string } {
+  if (!form.allDay) {
+    return { startRfc3339: new Date(form.start).toISOString(), endRfc3339: new Date(form.end || form.start).toISOString() };
+  }
+  const start = form.start.slice(0, 10);
+  const last = form.end.slice(0, 10);
+  return { startRfc3339: start, endRfc3339: shiftDay(last > start ? last : start, 1) };
+}
+
+/** What an edit changed against the form as it opened; empty when nothing did. */
+export function eventPatch(form: EventForm, timeZone: string): EventPatch {
+  if (!form.original) throw new Error("This event was opened without its original values.");
+  const { form: before, series } = form.original;
+  const patch: EventPatch = {};
+  if (form.summary !== before.summary) patch.summary = form.summary;
+
+  const now = eventTimes(form);
+  const then = eventTimes(before);
+  const startMoved = now.startRfc3339 !== then.startRfc3339;
+  const endMoved = now.endRfc3339 !== then.endRfc3339;
+  if (startMoved || endMoved) patch.allDay = form.allDay;
+  if (series) {
+    if (form.allDay !== before.allDay) throw new Error("A whole series cannot change between all day and set times.");
+    const at = (day: string, time: string) => wallMs(form.allDay ? day : time) / 1000;
+    if (startMoved || endMoved) {
+      patch.series = {
+        startShift: at(now.startRfc3339, form.start) - at(then.startRfc3339, before.start),
+        endShift: at(now.endRfc3339, form.end || form.start) - at(then.endRfc3339, before.end || before.start),
+      };
+    }
+  } else {
+    if (startMoved) patch.startRfc3339 = now.startRfc3339;
+    if (endMoved) patch.endRfc3339 = now.endRfc3339;
+    if (before.allDay && !form.allDay) patch.timeZone = timeZone;
+  }
+
+  const guests = splitGuests(form.attendees);
+  const invited = splitGuests(before.attendees);
+  const without = (list: string[], other: string[]) =>
+    list.filter((email) => !other.some((known) => known.toLowerCase() === email.toLowerCase()));
+  const added = without(guests, invited);
+  const removed = without(invited, guests);
+  if (added.length > 0) patch.addAttendees = added;
+  if (removed.length > 0) patch.removeAttendees = removed;
+
+  if (form.reminderMinutes !== before.reminderMinutes && form.reminderMinutes) patch.reminderMinutes = Number(form.reminderMinutes);
+  if (form.addMeet !== before.addMeet) patch.addMeet = form.addMeet;
+  const rule = repeatRule(form);
+  if (rule) patch.recurrence = rule;
+  if (series && Object.keys(patch).length > 0) patch.series ??= { startShift: 0, endShift: 0 };
+  return patch;
 }

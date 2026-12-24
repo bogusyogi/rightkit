@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.4.6
+## 0.5.0
+- The `@rightkit/workspace-ui` peer is `>=0.5.0`.
+- **Breaking**, fix: `updateEvent` sends an `EventPatch`, only what the user changed in a calendar event.
 - Fix: Delete on a received conversation that holds an unsent reply deleted the reply for good and left the conversation. The conversation goes to Trash now, with Undo; only a thread of drafts alone is discarded. One trashed message no longer stops Delete on the rest.
 - Changed: the default `downloadClean` text says "no threat found" instead of "scanned clean": the scanner may report nothing for a file it did not read.
 - Fix: a closed recipient list stays closed when a search answers late; Escape closes only that list, not the message. Removing a recipient keeps what is being typed. An open draft always has its own account's From addresses, contact groups and recipient search, also after restore or Undo; its groups (`composeGroups`) are apart from the Contacts screen's. An AI rewrite does not replace text typed while it ran. (bogusyogi/mailright#81)
