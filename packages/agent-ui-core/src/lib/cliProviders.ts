@@ -406,3 +406,9 @@ export function capabilityDisabledReason(
   const version = report.vendorVersion ? ` ${report.vendorVersion}` : "";
   return `${report.delegate}${version}: ${capability} is ${entry.support} (${entry.probe}).`;
 }
+
+/** Which isolation a harness reports: this host's exclusive gateway, the read-only fallback, or another. */
+export function harnessIsolationKind(mode: string): "gateway" | "readOnlyCompatibility" | "other" {
+  if (mode === `exclusive_${hostAppSlug()}_gateway`) return "gateway";
+  return mode === "native_read_only_compatibility" ? "readOnlyCompatibility" : "other";
+}

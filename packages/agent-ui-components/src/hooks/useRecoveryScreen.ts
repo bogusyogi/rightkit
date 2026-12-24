@@ -112,6 +112,7 @@ export function useRecoveryScreen<Config>({
     handleLocal,
     handleRemote,
     submitRemote,
+    canSubmitRemote: Boolean(remoteUrl.trim()),
     remoteUrlInputRef,
   };
 }

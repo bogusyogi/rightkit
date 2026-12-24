@@ -576,3 +576,18 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
 }
+
+export type FileTypeFamily = "folder" | "python" | "typescript" | "data" | "other";
+
+/** The short type badge for a suffix and the family a host colours it by; no suffix is a folder. */
+export function fileTypeBadge(suffix: string | null | undefined): { family: FileTypeFamily; label: string } {
+  if (!suffix) return { family: "folder", label: "" };
+  if (suffix === ".py" || suffix === ".ipynb") return { family: "python", label: "py" };
+  if (suffix === ".ts" || suffix === ".tsx") return { family: "typescript", label: "ts" };
+  const data = [".json", ".md", ".toml", ".yaml", ".yml", ".csv"].includes(suffix);
+  return { family: data ? "data" : "other", label: suffix.slice(1) };
+}
+
+export function canRetryFilesStatus(status: FilesPanelStatus): boolean {
+  return status === "error" || status === "unavailable";
+}

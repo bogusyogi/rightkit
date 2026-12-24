@@ -71,3 +71,12 @@ export function hasTurnUsage(usage: TurnUsageProjection): boolean {
     usage.costUsd > 0
   );
 }
+
+export function hasCacheUsage(usage: TurnUsageProjection): boolean {
+  return usage.cacheReadTokens > 0 || usage.cacheCreationTokens > 0;
+}
+
+/** The context reading as a whole percentage. */
+export function turnContextPercent(usage: TurnUsageProjection): number {
+  return Math.round(usage.contextPercent * 100);
+}
