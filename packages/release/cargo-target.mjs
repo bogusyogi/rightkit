@@ -40,7 +40,14 @@ export function resolveTargetRoot(manifestPath, options = {}) {
   return path.resolve(directory);
 }
 
-const realOrSelf = (file) => { try { return realpathSync(file); } catch { return path.resolve(file); } };
+/** Where the macOS `.app` of the workspace that owns `manifestPath` is bundled. */
+export function macBundleAppPath(manifestPath, { profile = "release", target = null, product }) {
+  const root = resolveTargetRoot(manifestPath);
+  const base = target ? path.join(root, target, profile) : path.join(root, profile);
+  return path.join(base, "bundle", "macos", `${product}.app`);
+}
+
+const realOrSelf = (file) =>{ try { return realpathSync(file); } catch { return path.resolve(file); } };
 if (process.argv[1] && realOrSelf(process.argv[1]) === realOrSelf(fileURLToPath(import.meta.url))) {
   const manifestPath = process.argv[2];
   if (!manifestPath) {
