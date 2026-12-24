@@ -108,6 +108,11 @@ public struct MemorySyncConsentParams: Encodable, Sendable {
     }
 }
 
+/// The key-create command with `replace`: a new key for an account whose old one is lost.
+private struct MemorySyncReplaceParams: Encodable, Sendable {
+    let replace = true
+}
+
 /// The engine command names the sync flow uses. The host app supplies them.
 public struct MemorySyncMethods: Sendable {
     public let status: String
@@ -175,6 +180,9 @@ public final class MemorySyncModel {
     public private(set) var computers: [MemorySyncComputer] = []
     public private(set) var busy = false
     public private(set) var myCode: String?
+    /// True once `makeKey` was refused because another computer made the key. Only then offer `replaceKey`, behind a
+    /// confirmation. The next status read drops it, since the account or the key may have changed.
+    public private(set) var keyElsewhere = false
     public private(set) var asking: MemorySyncAsking?
     public var device = ""
     public var typed = ""
@@ -188,6 +196,7 @@ public final class MemorySyncModel {
     public func load() async {
         do {
             status = try await engine.call(methods.status, EngineEmpty(), as: MemorySyncStatus.self, timeout: .seconds(10))
+            keyElsewhere = false
             let list = try? await engine.call(methods.devices, EngineEmpty(), as: MemorySyncComputers.self, timeout: .seconds(10))
             computers = (list?.devices ?? []).filter { $0.platform != "ios" && $0.platform != "android" }
             error = nil
@@ -208,8 +217,28 @@ public final class MemorySyncModel {
     }
 
     public func makeKey() async {
+        guard !busy else { return }
         await attempt {
-            _ = try await engine.call(methods.keyCreate, EngineEmpty(), as: MemoryJSON.self, timeout: .seconds(20))
+            do {
+                // The engine reads Drive before it makes a key.
+                _ = try await engine.call(methods.keyCreate, EngineEmpty(), as: MemoryJSON.self, timeout: .seconds(60))
+            } catch let failure as EngineError where failure.code == "sync_key_elsewhere" {
+                keyElsewhere = true
+                throw failure
+            }
+            note = notes.keyMade
+            await load()
+        }
+    }
+
+    /// Makes a new key although another computer made one. Call it only after the owner confirmed that the old key is lost.
+    /// Does nothing unless `keyElsewhere`.
+    public func replaceKey() async {
+        guard keyElsewhere, !busy else { return }
+        await attempt {
+            // The engine reads every record already in Drive before it makes the key.
+            _ = try await engine.call(methods.keyCreate, MemorySyncReplaceParams(), as: MemoryJSON.self, timeout: .seconds(300))
+            keyElsewhere = false
             note = notes.keyMade
             await load()
         }

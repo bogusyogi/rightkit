@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `useDeviceKeySync`: `keyElsewhere` after `createKey` is refused with `sync_key_elsewhere`, and `replaceKey`, from the optional `DeviceKeySyncClient.replaceKey`, for a key that is lost; the next status read drops the offer. Moved from an app (bogusyogi/prana#774). Additive, not compiled.
 - Rules moved from an app, not compiled: `./remote-access-logic` `remoteSwitchBlocked`; `switchOn`; `requestPermission`; `SECURE_BOX_LIMITS` and `useSecureBox().managersBlocked`; `VOCABULARY_LIMITS`; `defaultDictationChords`, `polishSwitchBlocked`, `useLocalModelStep`; `chatSwitchOn`, `hookDeliveryMode`; `useDeviceKeySync().untold` with `revokeUntold`.
 ## 0.9.1
 
