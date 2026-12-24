@@ -365,11 +365,7 @@ pub(crate) async fn mcp_transport_from_config(
             let oauth = rightkit_mcp::agent_mcp::McpOAuthCredentialStore::get(name)
                 .ok()
                 .flatten()
-                .filter(|stored| {
-                    stored.token_type.eq_ignore_ascii_case("bearer")
-                        && stored.issued_for_server(&c.url)
-                })
-                .map(|stored| stored.access_token);
+                .and_then(|stored| stored.bearer_for_server(&c.url));
             // An unresolvable credential becomes a transport that fails with the
             // message, so the probe reports it instead of calling unauthenticated.
             let transport = match rightkit_mcp::agent_mcp::resolve_http_bearer_with_command(

@@ -214,6 +214,7 @@ fn insert_skill_openapi_core_components(schemas: &mut Map<String, Value>) {
                 "version": {"type": "integer"},
                 "contentHash": {"type": "string"},
                 "parentHash": {"type": "string"},
+                "previousContent": {"type": "string"},
                 "proposalId": {"type": "string"},
                 "changeReason": {"type": "string"},
                 "createdAtUnixSecs": {"type": "integer"}
