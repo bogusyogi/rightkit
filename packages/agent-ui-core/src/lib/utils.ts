@@ -133,6 +133,11 @@ export function quietProcessMs(quietSeconds: number | undefined): number | null 
   return typeof quietSeconds === "number" && quietSeconds >= 60 ? quietSeconds * 1000 : null;
 }
 
+/** A score, confidence or rate as it is shown: a fixed number of decimals. */
+export function formatScore(value: number, digits = 2): string {
+  return value.toFixed(digits);
+}
+
 /** The latest line a process wrote, under whichever name the engine gave it. */
 export function processOutputLine(process: { lastLine?: string; lastOutputLine?: string }): string | undefined {
   return process.lastLine || process.lastOutputLine;

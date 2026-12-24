@@ -8,8 +8,8 @@ const recipeId = 'terminal-ui-root-export-consumer';
 const result = { recipeId, schemaVersion: 1, ok: false, host: { platform: process.platform, arch: process.arch, node: process.version }, artifact: null, scenarios: [], errors: [], nativeHostQualified: false };
 const failure = error => ({ name: error?.name ?? 'Error', message: String(error?.message ?? error) });
 const required = name => { assert(process.env[name], `${name} is required`); return process.env[name]; };
-const surface = [".", "./components/PersistentTerminal", "./components/TerminalPane", "./components/terminalSlot", "./hooks/useTerminalOverlay", "./hooks/useTerminalPaneLayout", "./package.json"];
-const expected = ["TerminalSlot", "PersistentTerminal", "usePersistentTerminal"];
+const surface = [".", "./components/terminalSlot", "./hooks/useTerminalOverlay", "./hooks/useTerminalPaneLayout", "./package.json"];
+const expected = ["usePersistentTerminal"];
 
 try {
   const archive = path.resolve(required('RIGHTKIT_CONSUMER_ARTIFACT'));

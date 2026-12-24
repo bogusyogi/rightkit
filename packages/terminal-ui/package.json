@@ -11,14 +11,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./components/PersistentTerminal": {
-      "types": "./dist/components/PersistentTerminal.d.ts",
-      "import": "./dist/components/PersistentTerminal.js"
-    },
-    "./components/TerminalPane": {
-      "types": "./dist/components/TerminalPane.d.ts",
-      "import": "./dist/components/TerminalPane.js"
-    },
     "./components/terminalSlot": {
       "types": "./dist/components/terminalSlot.d.ts",
       "import": "./dist/components/terminalSlot.js"

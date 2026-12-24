@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { isRemovableAccount } from "../dist/lib/accounts/accounts.js";
 import { newSessionRequest } from "../dist/hooks/useNewSessionForm.js";
-import { processOutputLine } from "../dist/lib/utils.js";
+import { formatScore, processOutputLine } from "../dist/lib/utils.js";
 
 test("only a folder the person added can be removed", () => {
   assert.equal(isRemovableAccount({ source: "linked" }), true);
@@ -27,4 +27,9 @@ test("a process line is read under either name", () => {
   assert.equal(processOutputLine({ lastLine: "new", lastOutputLine: "old" }), "new");
   assert.equal(processOutputLine({ lastLine: "", lastOutputLine: "old" }), "old");
   assert.equal(processOutputLine({}), undefined);
+});
+
+test("a score is shown with two decimals unless the host asks for more", () => {
+  assert.equal(formatScore(0.5), "0.50");
+  assert.equal(formatScore(-0.12345, 3), "-0.123");
 });

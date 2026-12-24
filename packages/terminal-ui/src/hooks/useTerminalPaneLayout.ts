@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { reportFailure, writeStored } from "@rightkit/agent-ui-core/lib/failures";
-import type { ExecutionProcessRow } from "@rightkit/agent-ui-core/lib/types";
+import type { ExecutionProcessLogs, ExecutionProcessRow, SessionRow } from "@rightkit/agent-ui-core/lib/types";
 
 export const MIN_PANE_WIDTH = 260;
 const MAX_PANE_WIDTH = 560;
@@ -34,6 +34,25 @@ function readPersistedPaneWidth(storageKey: string) {
 
 function persistPaneWidth(storageKey: string, width: number) {
   writeStored(storageKey, String(Math.round(width)));
+}
+
+/** What a host hands the terminal pane it draws. */
+export interface TerminalPaneProps {
+  selectedSession: SessionRow | null;
+  workspaceRoot: string;
+  processes: ExecutionProcessRow[];
+  selectedProcessId: string | null;
+  logs: ExecutionProcessLogs | null;
+  input: string;
+  actionPending: string | null;
+  loading: boolean;
+  error: string | null;
+  onSelectProcess: (id: string) => void;
+  onInput: (value: string) => void;
+  onCreateTerminal: () => void;
+  onRefresh: () => void;
+  onSendInput: () => void;
+  onStopProcess: (id: string) => void;
 }
 
 /** The selected process, or the first one when the selection is unknown. */
