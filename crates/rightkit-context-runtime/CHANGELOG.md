@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Fixed: `blueprint path A B` answered found with an empty path; the two words are now its `from` and `to`.
 
 - `ledger::doc_spine::recall_in_root` searches one registered repository root inside the query, before its row limit.
 - Fixed (data loss): a memory that differs from another only in a number, path, identifier, negation or the case of an identifier was dropped as its duplicate and reported as stored. It is now kept in quarantine and the error names both. One that says what it replaces (`supersedes`) is not held against that memory, and restoring from quarantine now puts the text beside the one it differs from. Answers name the memory a text joined: `memory push` gives `already-stored` (same text) or `deduplicated`, with `dedup.joinedTo`; `put` gives `joined`; the lifecycle receipt `joined`; `import` counts `imported`, `joined` and `inQuarantine` and no longer stops at a conflict. Not compiled.
