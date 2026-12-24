@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- `SkillVersionRecord` has `previousContent`, the text a quarantine replaced.
 - Added `runCommand` and `CommandActionHandlers` (run a slash command, carry out its action, and say what output to show), `parseToolList`, and an optional deadline on `executeCommand`.
 - `useTelegramStore` keeps the reads that succeed when another fails, exposes `failures` per read and `reset()`, and drops answers overtaken by a newer load. Telegram and remote channel reads now fail after 30 seconds without an answer.
 - New `usePaletteView`, `atLeastZero`, `SCHEDULE_DELIVERY_KINDS`, `toScheduleMode`, `scheduleIsDelivered` and `scheduleHasMaxRuntime`.

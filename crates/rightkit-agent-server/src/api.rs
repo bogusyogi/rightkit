@@ -70,7 +70,7 @@
 //!   PATCH /schedules/{id}                               → patch a workspace schedule
 //!   GET  /skills                                       → managed local skill inventory
 //!   GET  /skills/{slug}                                 → read a managed local skill
-//!   POST /skills/install                               → install/update a local skill
+//!   POST /skills/install                               → install a local skill (409 when another has its name)
 //!   GET  /plugins/marketplace                          → list/search plugin marketplace catalog
 //!   POST /plugins/marketplace/sync                     → trusted checksum-pinned marketplace sync
 //!   POST /plugins/marketplace/{id}/install              → trusted checksum-pinned marketplace install

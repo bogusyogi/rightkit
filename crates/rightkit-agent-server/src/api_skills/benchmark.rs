@@ -8,6 +8,7 @@ async fn run_skill_proposal_benchmark_handler(
     let id = normalize_skill_slug(&id).ok_or(StatusCode::BAD_REQUEST)?;
     let proposal = {
         let path = skill_governance_store_path(&state.skill_dirs)?;
+        let _changes = lock_skill_changes(&state.skill_dirs)?;
         let store = load_skill_governance_store(&path);
         store
             .proposals

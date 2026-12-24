@@ -29,6 +29,7 @@ async fn save_skill_handler(
     if body.content.trim().is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
+    let _changes = lock_skill_changes(&state.skill_dirs)?;
     let (item, _) = find_skill_item(&state.skill_dirs, &slug).ok_or(StatusCode::NOT_FOUND)?;
     ensure_skill_path_is_managed(&state.skill_dirs, &item.path)?;
     let content = if let Some(enabled) = body.enabled {
@@ -36,7 +37,9 @@ async fn save_skill_handler(
     } else {
         body.content
     };
-    std::fs::write(&item.path, content).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    refuse_oversized_skill(&content)?;
+    crate::store_write::write_store_file(&item.path, content.as_bytes())
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let (item, content) = load_skill_item(&slug, &item.path, &item.directory, &item.kind)
         .ok_or(StatusCode::NOT_FOUND)?;
     Ok(Json(serde_json::json!({
@@ -53,6 +56,7 @@ async fn delete_skill_handler(
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
     let slug = normalize_skill_slug(&slug).ok_or(StatusCode::BAD_REQUEST)?;
+    let _changes = lock_skill_changes(&state.skill_dirs)?;
     let (item, _) = find_skill_item(&state.skill_dirs, &slug).ok_or(StatusCode::NOT_FOUND)?;
     ensure_skill_path_is_managed(&state.skill_dirs, &item.path)?;
     if item.kind == "directory" {
@@ -79,16 +83,12 @@ async fn install_skill_handler(
     if body.content.trim().is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let dir = state
-        .skill_dirs
-        .first()
-        .cloned()
-        .or_else(|| default_skills_dirs().into_iter().next())
-        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    let dir = managed_skill_dir(&state.skill_dirs)?;
     std::fs::create_dir_all(&dir).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let path = dir.join(format!("{slug}.md"));
-    let content = render_installed_skill(&slug, body);
-    std::fs::write(&path, content).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    ensure_skill_path_is_managed(std::slice::from_ref(&dir), &dir.join(format!("{slug}.md")))?;
+    let _changes = lock_skill_changes(&state.skill_dirs)?;
+    refuse_hiding_a_skill(&state.skill_dirs, &dir, &slug)?;
+    let path = create_skill_file(&dir, &slug, &render_installed_skill(&slug, body))?;
     let (item, _) = load_skill_item(&slug, &path, &dir, "file").ok_or(StatusCode::NOT_FOUND)?;
     Ok(Json(serde_json::json!({
         "installed": true,
