@@ -899,6 +899,7 @@
     "rightkit-elevated-service": "0.1.0",
     "rightkit-email-alias": "0.1.0",
     "rightkit-embed": "0.7.2",
+    "rightkit-engine-dispatch": "0.1.0",
     "rightkit-engine-host": "0.2.3",
     "rightkit-env": "0.1.0",
     "rightkit-evidence": "0.1.1",

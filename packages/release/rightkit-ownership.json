@@ -2339,6 +2339,17 @@
       ]
     },
     {
+      "package": "rightkit-engine-dispatch",
+      "capability": "engine-dispatch",
+      "summary": "An outgoing content brief run by an external editor engine as an owned process: attempt rows behind a host port, an identity-checked leftover sweep and the delivery judge.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-engine-host",
       "capability": "engine-host",
       "summary": "Engine CLI and stdio sidecar framework; declaration-only detection (no precise implementation fingerprint)",

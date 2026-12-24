@@ -12290,6 +12290,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-engine-dispatch"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-contracts",
+ "rightkit-daemon",
+ "rightkit-fs",
+ "rightkit-social-publish",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-engine-host"
 version = "0.2.3"
 dependencies = [

@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (274)
+## Rust crates (275)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -140,6 +140,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-elevated-service` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | elevated-runner-service | Windows elevated runner service: runs one owner-approved, pinned command at a time under the owner's elevated token. |
 | `rightkit-email-alias` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | email-alias | Create and remove email aliases at SimpleLogin, Addy.io and Fastmail (masked email) through typed calls: one fixed host per provider, an owner approval for every change, checked inputs, strict replies and fixed-text errors. |
 | `rightkit-embed` | crates.io | 0.7.2 | 0.7.2 | 0.7.2 | ok | embeddings | Product-neutral local text embeddings and persistent cosine vector store. |
+| `rightkit-engine-dispatch` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | engine-dispatch | Dispatch of an outgoing content brief to an editor engine run as an owned external process: attempt rows behind a host port, a bounded child with an identity-checked leftover sweep, and the delivery judge. |
 | `rightkit-engine-host` | crates.io | 0.2.3 | 0.2.2 | 0.2.3 | staged, not yet published | engine-host | Engine binary framework: one command registry served as a headless JSON CLI and as a stdio sidecar, shared wire types, contract and TypeScript export, and the caller side of the same CLI for engine-to-engine calls |
 | `rightkit-env` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | env | One owner of process environment reads: text, OS-string, non-empty and presence reads, and the full variable list. |
 | `rightkit-evidence` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | evidence | Evidence and spec records: requirement specs, acceptance evidence and verification status for agent work |
