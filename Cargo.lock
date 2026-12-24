@@ -11687,6 +11687,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-creator-acquisition"
+version = "0.1.0"
+dependencies = [
+ "rightkit-fs",
+ "rightkit-social-publish",
+ "rightkit-transcript",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-credentials"
 version = "0.5.18"
 dependencies = [
@@ -14293,7 +14304,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-transcript"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde",
  "serde_json",

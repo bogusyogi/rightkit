@@ -9,7 +9,7 @@ Owners come from `packages/release/rightkit-ownership.json`, which the ownership
 - Published availability: `published` means a registry version is recorded. `staged` means a version is prepared and unverified on the registry.
 - Hosted sync: the `rightkit-sync` `http` feature and `@rightkit/sync-worker` are live and supported (rightkit#967).
 
-Capabilities: 335 (57 with fingerprints, 278 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 336 (57 with fingerprints, 279 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -110,6 +110,7 @@ Capabilities: 335 (57 with fingerprints, 278 declaration-only). Internal owners 
 | context-runtime | `rightkit-context-runtime` | none | declaration-only | 0 | rightkit-context-runtime: published 0.1.10 (crates.io) |
 | control | `rightkit-control` | none | declaration-only | 0 | rightkit-control: published 0.6.12 (crates.io) |
 | crash-reporting | `rightkit-crash` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-crash: published 0.4.5 (crates.io) |
+| creator-acquisition | `rightkit-creator-acquisition` | none | declaration-only | 0 | rightkit-creator-acquisition: staged 0.1.0, not published |
 | crypto-primitives | `rightkit-crypto` | none | declaration-only | 0 | rightkit-crypto: published 0.1.4 (crates.io) |
 | daemon-remote | `rightkit-daemon-remote` | none | declaration-only | 0 | rightkit-daemon-remote: published 0.1.0 (crates.io) |
 | decimal-compare | `rightkit-decimal` | none | declaration-only | 0 | rightkit-decimal: published 0.1.0 (crates.io) |

@@ -1608,6 +1608,17 @@
       ]
     },
     {
+      "package": "rightkit-creator-acquisition",
+      "capability": "creator-acquisition",
+      "summary": "Creator acquisition rules: approved catalogue runs, counter provenance, media retention and reference-media refusal, grounded labels, correlation, playbook medians and the staged run, over a host store port.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-credentials",
       "capability": "os-credential-store",
       "summary": "Keychain / Credential Manager access with per-app namespaces and test guards",

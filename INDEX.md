@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (274)
+## Rust crates (275)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -108,6 +108,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-contrast` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | color-contrast | Colour contrast owner: WCAG relative luminance, contrast ratio and readable ink on a background for sRGB colours, std only. |
 | `rightkit-control` | crates.io | 0.6.13 | 0.6.12 | 0.6.13 | staged, not yet published | control | One control service in every Right app: a public door for product commands and an owner door for QA, opened only by an owner pass signed in this computer's security chip. |
 | `rightkit-crash` | crates.io | 0.4.6 | 0.4.5 | 0.4.6 | staged, not yet published | crash-reporting | Privacy-first panic capture, redacted crash reports, native dumps and support bundles for Right Suite apps. |
+| `rightkit-creator-acquisition` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | creator-acquisition | Store-free creator acquisition rules: approved catalogue runs, counter provenance, media retention and reference-media refusal, grounded labels, correlation, playbook medians and the staged run model. Storage is a port the host implements. |
 | `rightkit-credentials` | crates.io | 0.5.18 | 0.5.17 | 0.5.18 | staged, not yet published | os-credential-store | Per-app OS credential storage for Right Suite apps: Keychain / Credential Manager / Linux Secret Service / Android Keystore, passive presence checks, non-interactive mode, guards that deny, DB-key provisioning, and migration. |
 | `rightkit-crypto` | crates.io | 0.1.4 | 0.1.4 | 0.1.4 | ok | crypto-primitives | Neutral crypto primitives: SHA-256, HMAC, constant-time compare, base64/base64url, hex, BLAKE3, canonical JSON, approval tokens, Ed25519, ECDSA/RSA verify, AES-GCM and ChaCha20-Poly1305, HKDF, PBKDF2, TOTP, RNG and a wiped secret. |
 | `rightkit-daemon` | crates.io | 0.9.11 | 0.9.8 | 0.9.11 | staged, not yet published | local-services | One discovery/auth convention for Right Suite local services: service.json, ranking and takeover, current-user-only Unix socket / named pipe, per-app request allowlist. |
@@ -261,7 +262,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-theme` | crates.io | 0.1.2 | 0.1.2 | 0.1.2 | ok | theme-tokens | Resolved theme tokens for non-web UIs: the @rightkit/theme brand resolver (derived dark accent, WCAG contrast repair) in Rust, emitting per-mode W3C design-token JSON. |
 | `rightkit-time` | crates.io | 0.1.6 | 0.1.5 | 0.1.6 | staged, not yet published | time-civil | Time owner: RFC 3339 parse and format, fixed UTC offsets, civil date math and HTTP-date formatting, std only. |
 | `rightkit-timeline` | crates.io | 0.1.2 | 0.1.2 | 0.1.2 | ok | video-timeline | Portable video timeline core: tracks, clips, rational time, revisions, ripple edits, titles and visuals, and the render-plan compiler with its FFmpeg argument builder. Pure computation. |
-| `rightkit-transcript` | crates.io | 0.4.2 | 0.4.2 | 0.4.2 | ok | timed-transcripts | Product-neutral word-timed transcript contract, cue segmentation, and SRT/VTT/JSON import and export for Right Suite applications |
+| `rightkit-transcript` | crates.io | 0.4.3 | 0.4.2 | 0.4.3 | staged, not yet published | timed-transcripts | Product-neutral word-timed transcript contract, cue segmentation, and SRT/VTT/JSON import and export for Right Suite applications |
 | `rightkit-transcript-library` | crates.io | 0.1.11 | 0.1.10 | 0.1.11 | staged, not yet published | transcript-library | Transcript library: delivery records (outcome, target, timings, source), history store contract with filters, paging, retention, scoped deletes and an in-memory store. |
 | `rightkit-tts` | crates.io | 0.3.2 | 0.3.2 | 0.3.2 | ok | text-to-speech | Shared local text-to-speech for Right Suite apps: OS voices (say / SAPI) and a Qwen3-TTS QTS worker client |
 | `rightkit-tts-qwen` | crates.io | 0.3.1 | 0.3.0 | 0.3.1 | staged, not yet published | text-to-speech | Qwen3 TTS inference (GGUF + GGML), vendored from yet-another-ai/qts v0.2.0 for RightKit |
