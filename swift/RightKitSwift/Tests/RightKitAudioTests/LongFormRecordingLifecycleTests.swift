@@ -34,6 +34,17 @@ final class LongFormRecordingLifecycleTests: XCTestCase {
         XCTAssertTrue(lifecycle.activeSessionIDs.isEmpty)
     }
 
+    func testUnsealedJournalStaysRecoverableUntilSealed() async {
+        let store = RecordingCheckpointStore(root: root)
+        let lifecycle = LongFormRecordingLifecycle(store: store)
+        let capture = FakeSamples()
+        lifecycle.start(sessionID: "s", capture: capture)
+        await lifecycle.finish(samples: capture.all, seal: false)
+        XCTAssertEqual(store.recoverable().map(\.sessionID), ["s"])
+        await lifecycle.finish(samples: capture.all)
+        XCTAssertTrue(store.recoverable().isEmpty)
+    }
+
     func testCancelRemovesTheJournal() async {
         let store = RecordingCheckpointStore(root: root)
         let lifecycle = LongFormRecordingLifecycle(store: store)
