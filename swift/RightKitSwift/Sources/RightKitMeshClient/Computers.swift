@@ -128,6 +128,11 @@ public final class ComputerList<Client> {
         self.order = UserDefaults.standard.stringArray(forKey: orderKey) ?? []
     }
 
+    /// Tells the owner about replies from the computers in `ids` until cancelled.
+    public func watchReplies(_ ids: [String], notifier: ReplyNotifier) async {
+        await notifier.watch(feeds: ids.compactMap { feeds[$0] }, client: mesh)
+    }
+
     public var orderedPeers: [Peer] {
         let rank = Dictionary(order.enumerated().map { (id: $0.element, rank: $0.offset) },
                               uniquingKeysWith: { first, _ in first })

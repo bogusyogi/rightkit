@@ -326,7 +326,7 @@ let package = Package(
         .testTarget(name: "RightKitMeshClientTests", dependencies: ["RightKitMeshClient"]),
         .testTarget(name: "RightKitAssistantClientTests", dependencies: ["RightKitAssistantClient"]),
         .testTarget(name: "RightKitDesignTests", dependencies: ["RightKitDesign"]),
-        .target(name: "RightKitAssistantClient", dependencies: ["RightKitMeshClient", "RightKitNotifications", "RightKitPresentation"]),
+        .target(name: "RightKitAssistantClient", dependencies: ["RightKitCredentials", "RightKitMeshClient", "RightKitNotifications", "RightKitPresentation"]),
         .target(name: "RightKitAgentLoop", dependencies: ["RightKitAssistantClient", "RightKitLLM", "RightKitMeshClient", "RightKitPresentation"]),
         .testTarget(name: "RightKitAgentLoopTests", dependencies: ["RightKitAgentLoop"]),
         .testTarget(name: "RightKitMonitorClientTests", dependencies: ["RightKitMonitorClient"]),

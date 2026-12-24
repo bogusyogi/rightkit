@@ -64,6 +64,14 @@ extension ComputerFeed {
 }
 
 extension ComputerList {
+    /// The first read of the list, then of the circle. `setUp` runs when a computer is already paired, so
+    /// first-run setup counts as done.
+    public func start(setUp: @MainActor () -> Void) async {
+        await reload()
+        await syncCircle()
+        if isSetUp { setUp() }
+    }
+
     /// Looks for a takeover on every reachable desktop every 5 seconds until cancelled.
     public func watchSpots(client: any ComputerClient, locked: @MainActor () -> Bool) async {
         while !Task.isCancelled {

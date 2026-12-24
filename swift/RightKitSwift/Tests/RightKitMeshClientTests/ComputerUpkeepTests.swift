@@ -63,3 +63,29 @@ final class ComputerUpkeepTests: XCTestCase {
         XCTAssertEqual(calls, ["chats", "received"])
     }
 }
+
+@MainActor
+final class ComputerStartTests: XCTestCase {
+    private func list(_ client: RecordingComputerClient) -> ComputerList<RecordingComputerClient> {
+        ComputerList(
+            client: client, mesh: client,
+            store: ReceivedStore(location: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)),
+            orderKey: "test.order.\(UUID().uuidString)",
+            wording: ComputerListWording(pickupFailed: "", pairingFailed: { $0 }))
+    }
+
+    func testAPairedComputerCountsAsSetUpAfterTheListAndCircleAreRead() async {
+        let client = RecordingComputerClient(paired: [Peer(id: "p", name: "Desk", platform: .mac, online: true)])
+        var setUp = 0
+        await list(client).start { setUp += 1 }
+        let calls = await client.calls
+        XCTAssertEqual(calls, ["peers", "sync"])
+        XCTAssertEqual(setUp, 1)
+    }
+
+    func testNoComputerLeavesSetupOpen() async {
+        var setUp = 0
+        await list(RecordingComputerClient()).start { setUp += 1 }
+        XCTAssertEqual(setUp, 0)
+    }
+}
