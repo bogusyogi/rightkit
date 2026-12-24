@@ -44,11 +44,33 @@ const TAIL_WINDOW: u64 = 256 * 1024;
 /// Largest file `files.info` `sha256` hashes.
 const HASH_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 
+/// Reads on until the end, or until a secret has gone by.
+struct Watched<R> {
+    inner: R,
+    scan: redact::SecretScan,
+}
+
+impl<R: Read> Read for Watched<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if self.scan.found() || buffer.is_empty() {
+            return Ok(0);
+        }
+        let count = self.inner.read(buffer)?;
+        if count == 0 {
+            self.scan.finish();
+        } else {
+            self.scan.push(&buffer[..count]);
+        }
+        Ok(count)
+    }
+}
+
 /// `files.info`: kind, size, modification time and read-only flag, no contents; with `args`
 /// `tail` (the last N lines of a text file, N from 1 to 1000, read from the end of the last
 /// 256 KiB) and/or `sha256: true` (the SHA-256 of a file up to 1 GiB) it also returns those.
 /// A secret-named file gets neither (they would return or confirm its content, `sensitive_path`)
 /// on any door, and tail text passes `redact`; `_gateway` no longer changes either (#578 D5).
+/// A file with a secret in it gets no hash either: `sha256Withheld` says so.
 pub fn info(settings: &Settings, path: &str, args: &Value, _gateway: bool) -> Result<Value> {
     let tail = match &args["tail"] {
         Value::Null => None,
@@ -103,19 +125,33 @@ pub fn info(settings: &Settings, path: &str, args: &Value, _gateway: bool) -> Re
             ));
         }
         let mut limited = (&mut handle).take(HASH_MAX_BYTES + 1);
-        let digest = rightkit_fs::digest::sha256_reader(&mut limited)
+        let mut watched = Watched {
+            inner: &mut limited,
+            scan: redact::SecretScan::default(),
+        };
+        let digest = rightkit_fs::digest::sha256_reader(&mut watched)
             .map_err(|e| Refusal::new("read_failed", format!("could not read: {}", e.kind())))?;
-        if limited.limit() == 0 {
+        let secret = watched.scan.found();
+        if !secret && limited.limit() == 0 {
             return Err(Refusal::new(
                 "too_large",
                 format!("the file grew past {HASH_MAX_BYTES} bytes while it was hashed"),
             ));
         }
-        extra.insert("sha256".into(), json!(digest));
-        extra.insert(
-            "hashedBytes".into(),
-            json!(HASH_MAX_BYTES + 1 - limited.limit()),
-        );
+        if secret {
+            extra.insert(
+                "sha256Withheld".into(),
+                json!(
+                    "no SHA-256: the file holds what looks like a secret, and a hash would confirm a guess at it"
+                ),
+            );
+        } else {
+            extra.insert("sha256".into(), json!(digest));
+            extra.insert(
+                "hashedBytes".into(),
+                json!(HASH_MAX_BYTES + 1 - limited.limit()),
+            );
+        }
     }
     if let Some(wanted) = tail {
         let size = meta.len();
