@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Added `shortcutActionLabel`, `groupShortcutActions` and `cloudPlatformLabel`, moved from the desktop app. New subpath `lib/executionPending` holds the execution store's pending keys and reads them back. Not compiled.
 - Added rules moved from the desktop app: `harnessIsolationKind`, `visibleStatusBarItems`, `sessionActionBadgeValue`, `blockingReadinessRows`, `readinessRowFix`, `capitalizeFirst`, `accountSwitchTarget`, `worktreeEmptyState`, `worktreeName`, `hasCacheUsage`, `turnContextPercent`, `formatCostEstimate`, `transcriptGroupKey` and `usePaletteOpenState`. Not compiled.
 - **Breaking:** the host must register its icon component with `setHostIcon` (from `components/Icon`) once at startup. `Icon` keeps `IconName` and draws with that component; the glyphs and the `@phosphor-icons/react` dependency are gone. Without a registration icons draw nothing and the console says so once.
 - The composer's `clear()` also leaves prompt history, so the next arrow key no longer brings the old draft back. Not compiled.

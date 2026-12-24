@@ -14,7 +14,7 @@ import type {
 
 export type SkillLifecycleAction = "quarantine" | "activate" | "retire";
 
-export type SkillsView = "installed" | "proposals" | "training";
+export type { SkillsView } from "@rightkit/agent-ui-settings/components/settings/tabs/skills/useSkillsView";
 
 export interface SkillProposalStat {
   label: string;

@@ -46,6 +46,17 @@ export function isInstalled(
     : false;
 }
 
+export function mcpRowState(
+  server: McpRegistryServer,
+  installedServers: ConfiguredMcpServerProjection[],
+  agent: McpInstallAgent,
+  operationLoading: string | null,
+) {
+  const installed = isInstalled(server, installedServers, agent);
+  const pending = operationLoading === server.name;
+  return { installed, pending, canInstall: !installed && !pending };
+}
+
 export interface McpDiscoverPanelProps {
   projectCwd?: string;
   query: string;

@@ -493,6 +493,10 @@
       "types": "./dist/state/environmentsStore.d.ts",
       "import": "./dist/state/environmentsStore.js"
     },
+    "./lib/executionPending": {
+      "types": "./dist/lib/executionPending.d.ts",
+      "import": "./dist/lib/executionPending.js"
+    },
     "./state/executionStore": {
       "types": "./dist/state/executionStore.d.ts",
       "import": "./dist/state/executionStore.js"
