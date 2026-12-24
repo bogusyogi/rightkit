@@ -5205,7 +5205,7 @@
       }
     },
     "rightkit-content-records": {
-      "pkId": "PK300",
+      "pkId": "PK306",
       "id": "ci/consumers/rightkit-content-records/src/main.rs",
       "files": {
         "Cargo.toml": "87140868b739bb8902e87dda7fd29f238d53056bee89937bc3ac8e98683d6a6e",
