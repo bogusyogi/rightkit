@@ -126,16 +126,20 @@ impl Door {
         method: &str,
         params: &'p Value,
     ) -> Cow<'p, Value> {
-        self.owner_params
-            .iter()
-            .filter(|(reserved, _)| *reserved == method)
-            .fold(
-                Cow::Borrowed(params),
-                |params, (_, field)| match scrub_field(&params, field, || self.gates.is_owner(cx)) {
-                    Cow::Borrowed(_) => params,
-                    Cow::Owned(scrubbed) => Cow::Owned(scrubbed),
-                },
-            )
+        let mut sent = Cow::Borrowed(params);
+        for (reserved, field) in self.owner_params {
+            if *reserved != method {
+                continue;
+            }
+            let scrubbed = match scrub_field(&sent, field, || self.gates.is_owner(cx)) {
+                Cow::Owned(scrubbed) => Some(scrubbed),
+                Cow::Borrowed(_) => None,
+            };
+            if let Some(scrubbed) = scrubbed {
+                sent = Cow::Owned(scrubbed);
+            }
+        }
+        sent
     }
 
     /// The first checks of a request: the allowlist, the owner checks of device and remote-owner

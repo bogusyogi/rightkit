@@ -428,6 +428,12 @@ pub fn run_resident<A: ResidentApp>(spec: &'static ResidentSpec, app: &mut A) ->
     0
 }
 
+/// Whether a resident engine stays up with no client: only on Linux, and only when `switch`, the
+/// value of the host's always-on variable, is `1`.
+pub fn always_on_switch(switch: Option<&str>) -> bool {
+    cfg!(target_os = "linux") && switch == Some("1")
+}
+
 #[cfg(test)]
 mod health_tests {
     use super::*;
@@ -443,12 +449,6 @@ mod health_tests {
             (false, Some("stalled".to_string()))
         );
     }
-}
-
-/// Whether a resident engine stays up with no client: only on Linux, and only when `switch`, the
-/// value of the host's always-on variable, is `1`.
-pub fn always_on_switch(switch: Option<&str>) -> bool {
-    cfg!(target_os = "linux") && switch == Some("1")
 }
 
 #[cfg(test)]
