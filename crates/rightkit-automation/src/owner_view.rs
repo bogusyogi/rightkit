@@ -118,6 +118,7 @@ impl Frames {
     }
 
     /// The window's last frame as a PNG with straight alpha, within the limits.
+    #[cfg(windows)]
     fn png(&self, window: isize) -> Option<Vec<u8>> {
         let last = self.last.lock().ok()?;
         let frame = last.as_ref()?;

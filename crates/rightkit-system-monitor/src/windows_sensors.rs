@@ -867,6 +867,19 @@ fn with_cpu_temperature(host: &'static Host, gpu: Reading<Vec<Temp>>) -> Reading
     Reading::Value(temps)
 }
 
+/// Windows PowerShell in the system folder: a bare name could start a program of that name from
+/// this app's folder or `PATH`.
+fn system_powershell() -> Option<std::path::PathBuf> {
+    let mut buffer = [0u16; 260];
+    // SAFETY: Windows writes at most the buffer's length and returns how much it wrote.
+    let length = unsafe {
+        windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut buffer))
+    } as usize;
+    let folder = String::from_utf16(buffer.get(..length)?).ok()?;
+    (length > 0)
+        .then(|| std::path::Path::new(&folder).join("WindowsPowerShell\\v1.0\\powershell.exe"))
+}
+
 fn cpu_temperature_loop(host: &Host) {
     const SCRIPT: &str = "$ErrorActionPreference='Stop'; \
         (Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature | \
@@ -879,15 +892,18 @@ fn cpu_temperature_loop(host: &Host) {
         let options = rightkit_child_process::RunOptions::new(Duration::from_secs(20))
             .stdout_cap(4096)
             .stderr_cap(0);
-        let tenths_kelvin = rightkit_child_process::run(
-            "powershell.exe",
-            ["-NoProfile", "-NonInteractive", "-Command", SCRIPT],
-            &options,
-        )
-        .ok()
-        .filter(|done| !done.timed_out && done.status.success())
-        .and_then(|done| String::from_utf8(done.stdout.bytes).ok())
-        .and_then(|t| t.trim().parse::<f32>().ok());
+        let tenths_kelvin = system_powershell()
+            .and_then(|program| {
+                rightkit_child_process::run(
+                    program,
+                    ["-NoProfile", "-NonInteractive", "-Command", SCRIPT],
+                    &options,
+                )
+                .ok()
+            })
+            .filter(|done| !done.timed_out && done.status.success())
+            .and_then(|done| String::from_utf8(done.stdout.bytes).ok())
+            .and_then(|t| t.trim().parse::<f32>().ok());
         let celsius = tenths_kelvin.map(|t| t / 10.0 - 273.15);
         match celsius.filter(|c| (1.0..150.0).contains(c)) {
             Some(c) => {

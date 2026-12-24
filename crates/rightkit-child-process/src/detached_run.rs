@@ -1,7 +1,7 @@
 //! Running a command outside any job, so what it starts for the user stays running, while the
 //! command itself has a deadline, a bounded answer and its tree ended when it overruns.
 
-use crate::{read_bounded, OwnedChild, OwnedCommand};
+use crate::{OutputCapture, OwnedChild, OwnedCommand};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -37,7 +37,12 @@ pub fn status_detached_within(
         .is_ok_and(|child| finish(child, limit, reap, reap_failed))
 }
 
+/// How long the rest of an exited command's output may take to arrive.
+const OUTPUT_TAIL: Duration = Duration::from_secs(1);
+
 /// The first `max_bytes` bytes `command` printed, when it exited successfully within `limit`.
+/// Something it left running may keep the pipe open: that never holds up the caller, who gets what
+/// was printed until then.
 pub fn output_detached_within(
     mut command: Command,
     limit: Duration,
@@ -50,11 +55,12 @@ pub fn output_detached_within(
         .spawn_uncontained_detached()
         .ok()?;
     let pipe = child.take_stdout()?;
-    let reader = std::thread::spawn(move || read_bounded(pipe, max_bytes));
+    let mut output = OutputCapture::try_capture(pipe, max_bytes).ok()?;
     if !finish(child, limit, reap, reap_failed) {
         return None;
     }
-    reader.join().ok()?.ok().map(|captured| captured.bytes)
+    let captured = output.finish_within(OUTPUT_TAIL);
+    output.take_error().is_none().then_some(captured.bytes)
 }
 
 fn finish(
