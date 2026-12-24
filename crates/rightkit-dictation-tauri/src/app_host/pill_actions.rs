@@ -32,6 +32,10 @@ pub struct PillActions<R: Runtime> {
     pub log: fn(&str, &str),
 }
 
+fn accepted(result: Option<Result<(), String>>) -> bool {
+    result.is_none_or(|result| result.is_ok())
+}
+
 /// What one press of a pill button asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PillPress {
@@ -131,6 +135,68 @@ impl<R: Runtime> PillActions<R> {
 
     pub fn copy_text(&self, text: String) -> bool {
         control::copy_text_to_clipboard_inner(text).is_ok()
+    }
+
+    /// [`Self::copy_text`], logging `event` (`outcome=failed`) when it did not copy.
+    pub fn copy_text_or_log(&self, text: String, event: &str) -> bool {
+        let copied = self.copy_text(text);
+        if !copied {
+            (self.log)(event, "outcome=failed");
+        }
+        copied
+    }
+
+    /// [`Self::start`] for a view that takes yes or no: with no app there is nothing to fail (also
+    /// for the stop and cancel forms).
+    pub fn start_for_view(&self) -> bool {
+        accepted(self.start())
+    }
+
+    pub fn stop_for_view(&self) -> bool {
+        accepted(self.stop())
+    }
+
+    pub fn stop_and_send_for_view(&self) -> bool {
+        accepted(self.stop_and_send())
+    }
+
+    pub fn cancel_for_view(&self) -> bool {
+        accepted(self.cancel())
+    }
+
+    /// [`Self::press`] for what a control of the application's own view asks for; `Failed` for no
+    /// control or one the pill handles itself.
+    pub fn press_control(
+        &self,
+        events: &PillPressEvents,
+        control: Option<Control>,
+        window: &'static str,
+        history: &'static str,
+    ) -> ActionOutcome {
+        control
+            .and_then(|control| PillPress::for_control(control, window, history))
+            .map_or(ActionOutcome::Failed, |press| self.press(events, press))
+    }
+
+    /// Run the application's open-the-clip-card command without waiting, logging `error_event`
+    /// (`outcome=failed`) when it fails. Nothing runs before the app is ready.
+    pub fn open_clip_later<F>(
+        &self,
+        open: impl FnOnce(AppHandle<R>) -> F,
+        error_event: &'static str,
+    ) where
+        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let Some(app) = (self.app)() else {
+            return;
+        };
+        let opening = open(app);
+        let log = self.log;
+        tauri::async_runtime::spawn(async move {
+            if opening.await.is_err() {
+                log(error_event, "outcome=failed");
+            }
+        });
     }
 
     pub fn set_screenshot_destination(&self, destination: &str) -> Result<(), String> {

@@ -33,6 +33,8 @@ use crate::PillEvent;
 pub struct SessionFlags {
     active: AtomicBool,
     fullscreen_suppressed: AtomicBool,
+    /// Single flight of [`reveal_after_splash_overlay`].
+    reveal_pending: AtomicBool,
 }
 
 impl Default for SessionFlags {
@@ -46,6 +48,7 @@ impl SessionFlags {
         SessionFlags {
             active: AtomicBool::new(false),
             fullscreen_suppressed: AtomicBool::new(false),
+            reveal_pending: AtomicBool::new(false),
         }
     }
 
@@ -120,6 +123,13 @@ pub struct Policy {
 impl Policy {
     fn always(&self) -> bool {
         (self.facts.always_show_resting)()
+    }
+
+    /// Ask the host for a reveal after the splash; dropped while it has no app handle.
+    fn reveal_later(&self, reason: &'static str, with_intro: bool) {
+        if (self.facts.app_ready)() {
+            (self.schedule_reveal_after_splash)(reason, with_intro);
+        }
     }
 
     /// The event the pill shows for `event` under the resting-pill setting.
@@ -232,7 +242,7 @@ pub fn show_event_overlay(
                 ),
             );
         }
-        (policy.schedule_reveal_after_splash)("webview_show_event", false);
+        policy.reveal_later("webview_show_event", false);
         return;
     }
     if !is_voice {
@@ -290,7 +300,7 @@ pub fn reveal_overlay(policy: &Policy, overlay: &Overlay) {
     policy.flags.set_active_for(&event);
     show_event_overlay(policy, overlay, &event, policy.always());
     if (policy.facts.splash_present)() {
-        (policy.schedule_reveal_after_splash)("intro_deferred", false);
+        policy.reveal_later("intro_deferred", false);
     }
 }
 
@@ -302,7 +312,7 @@ pub fn reveal_preserving_active_overlay(policy: &Policy, overlay: &Overlay) {
             "pill_reveal_deferred",
             "reason=splash_active path=preserve_active",
         );
-        (policy.schedule_reveal_after_splash)("preserve_active", false);
+        policy.reveal_later("preserve_active", false);
         return;
     }
     // A late launch re-reveal can happen while dictation is already recording (post-crash or
@@ -323,7 +333,7 @@ pub fn reveal_preserving_active_overlay(policy: &Policy, overlay: &Overlay) {
 /// stay silent). Nothing waits and no thread is started.
 pub fn reveal_with_intro_overlay(policy: &'static Policy, overlay: &'static Overlay) {
     if (policy.facts.splash_present)() {
-        (policy.schedule_reveal_after_splash)("intro_handoff", true);
+        policy.reveal_later("intro_handoff", true);
         return;
     }
     reveal_preserving_active_overlay(policy, overlay);
@@ -333,17 +343,17 @@ pub fn reveal_with_intro_overlay(policy: &'static Policy, overlay: &'static Over
 
 /// The deferred reveal for a splash that reports its close: hide the pill, wait through
 /// `when_closed`, then reveal with the launch bloom (`with_intro`) or keep an active pill up.
-/// `pending` makes it single flight.
+/// Single flight: while one wait is pending a second call does nothing.
 pub fn reveal_after_splash_overlay(
     policy: &'static Policy,
     overlay: &'static Overlay,
-    pending: &'static AtomicBool,
     when_closed: impl FnOnce(Box<dyn FnOnce() + Send>),
     reason: &'static str,
     with_intro: bool,
 ) {
+    let flags: &'static SessionFlags = policy.flags;
     crate::splash_reveal::reveal_when_closed(
-        pending,
+        &flags.reveal_pending,
         policy.log,
         reason,
         || (overlay.set_visibility)(Visibility::Hide),
@@ -750,14 +760,12 @@ mod splash_close_tests {
 
     #[test]
     fn the_pill_hides_until_the_splash_closes_and_blooms_only_with_an_intro() {
-        static PENDING: AtomicBool = AtomicBool::new(false);
         for with_intro in [false, true] {
             STEPS.lock().unwrap().clear();
             let mut held = None;
             reveal_after_splash_overlay(
                 &POLICY,
                 &OVERLAY,
-                &PENDING,
                 |task| held = Some(task),
                 "test",
                 with_intro,
