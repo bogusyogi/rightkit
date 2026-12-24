@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, opendirSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, appendFileSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, opendirSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, appendFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -728,26 +728,31 @@ export function holdingBases(candidate, { policy, platform = process.platform, e
 
 export function pickHolding(candidate, { policy, platform = process.platform, env = process.env, home = os.homedir(), date = new Date(), bases, isMounted = defaultMounted } = {}) {
   const dev = deviceOf(path.dirname(candidate));
+  let refused = null;
   for (const entry of bases ?? holdingBases(candidate, { policy, platform, env, home })) {
     const base = typeof entry === "string" ? entry : entry.path;
     const mount = typeof entry === "string" ? undefined : entry.mount;
     try {
       if (mount ? !isMounted(mount, dev) : deviceOf(base) !== dev) continue;
       mkdirSync(base, { recursive: true });
-      if (lstatSync(base).isSymbolicLink() || (!mount && deviceOf(base) !== dev)) continue;
+      if (lstatSync(base).isSymbolicLink()) throw new Error(`holding base ${base} is a symlink`);
+      if (!mount && deviceOf(base) !== dev) continue;
       const marker = path.join(base, HOLDING_MARKER);
       if (!existsSync(marker)) writeFileSync(marker, "created by right-release disk; date-named children are purged after the retention window\n");
       const dir = path.join(base, date.toISOString().slice(0, 10));
       mkdirSync(dir, { recursive: true });
       return dir;
-    } catch {  }
+    } catch (error) { refused = error; }
   }
+  // null lets the caller delete for good, so it means "no base on this volume", never "a base failed".
+  if (refused) throw refused;
   return null;
 }
 
 export function treeStats(root) {
   let entries = 0;
   let bytes = 0;
+  let fileBytes = 0;
   const stack = [root];
   while (stack.length) {
     const dir = stack.pop();
@@ -755,28 +760,30 @@ export function treeStats(root) {
     try { st = lstatSync(dir); } catch { continue; }
     entries += 1;
     bytes += st.blocks ? st.blocks * 512 : st.size;
+    if (st.isFile()) fileBytes += st.size;
     if (!st.isDirectory()) continue;
     let names = [];
     try { names = readdirSync(dir); } catch { continue; }
     for (const name of names) stack.push(path.join(dir, name));
   }
-  return { entries, bytes };
+  return { entries, bytes, fileBytes };
 }
 
 const pathExists = (p) => { try { lstatSync(p); return true; } catch { return false; } };
 
-export function moveEntry(source, destination) {
+export function moveEntry(source, destination, { rename = renameSync, copy = cpSync } = {}) {
   mkdirSync(path.dirname(destination), { recursive: true });
-  try { renameSync(source, destination); return "rename"; } catch (error) {
+  try { rename(source, destination); return "rename"; } catch (error) {
     if (error.code !== "EXDEV") throw error;
   }
   if (pathExists(destination)) throw new Error(`destination exists: ${destination}; source kept`);
   const before = treeStats(source);
   try {
-    cpSync(source, destination, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+    copy(source, destination, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, errorOnExist: true, force: false });
     const after = treeStats(destination);
-    if (after.entries !== before.entries || after.bytes < before.bytes) {
-      throw new Error(`copy verification failed for ${source} (entries ${before.entries} -> ${after.entries}, bytes ${before.bytes} -> ${after.bytes}); source kept`);
+    // File sizes, not allocated blocks: two volumes can store the same file in different numbers of blocks.
+    if (after.entries !== before.entries || after.fileBytes !== before.fileBytes) {
+      throw new Error(`copy verification failed for ${source} (entries ${before.entries} -> ${after.entries}, bytes ${before.fileBytes} -> ${after.fileBytes}); source kept`);
     }
   } catch (error) {
     rmSync(destination, { recursive: true, force: true });
@@ -829,11 +836,36 @@ export function lastEvent(logFile, names, { maxBytes, accept = () => true, windo
   return null;
 }
 
+const LOG_MAX_BYTES = 1 << 24;
+
+// What later runs still need from the old log: the calibration an emergency purge requires, the last full run, the last report.
+const CARRIED_EVENTS = [
+  (e) => e.event === "disk.calibrated",
+  (e) => (e.event === "disk.run.ok" || e.event === "disk.floor.warn") && e.pass !== "light",
+  (e) => e.event === "disk.report",
+];
+
+// The log is replaced by one rename, so it is never missing, and it stays as it was if any earlier step fails.
+function rotateLog(logFile) {
+  let st;
+  try { st = statSync(logFile); } catch (error) { if (error.code === "ENOENT") return; throw error; }
+  if (!st.isFile() || st.size < LOG_MAX_BYTES) return;
+  const { events } = readLogTail(logFile, EVENT_SCAN_WINDOWS.at(-1));
+  const carried = new Set(CARRIED_EVENTS.map((match) => events.findLast(match)));
+  const temp = `${logFile}.tmp-${process.pid}`;
+  try {
+    writeFileSync(temp, events.filter((e) => carried.has(e)).map((e) => `${JSON.stringify(e)}\n`).join(""));
+    copyFileSync(logFile, `${logFile}.1`);
+    renameSync(temp, logFile);
+  } finally { rmSync(temp, { force: true }); }
+}
+
 export function logEvent(logFile, event) {
   try {
     mkdirSync(path.dirname(logFile), { recursive: true });
+    try { rotateLog(logFile); } catch (error) { console.error(`disk: cannot rotate ${logFile}: ${error.message}`); }
     appendFileSync(logFile, `${JSON.stringify({ ts: new Date().toISOString(), ...event })}\n`);
-  } catch {  }
+  } catch (error) { console.error(`disk: cannot write ${logFile}: ${error.message}`); }
 }
 
 function recheckSweep(c, { policy, now }) {

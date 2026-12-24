@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, existsSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, lstatSync, readdirSync, realpathSync } from "node:fs";
+import { appendFileSync, chmodSync, truncateSync, existsSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -11,8 +11,8 @@ const NEEDS_HDIUTIL = needsRealHost("creates and attaches a disk image with hdiu
 const execFileSync = (cmd, args) => { const r = spawnSync(cmd, args, { encoding: "utf8" }); if (r.status !== 0) throw new Error(`${cmd} failed: ${r.stderr}`); };
 import { CACHEDIR_SIGNATURE, KEEP_MARKER, MAX_LEASE_DAYS, RUN_LEASE_FILE, createRunRoot, ensureScratchRoots, leasedByRunRoot, readRunLease, readRustrightBudget, releaseRunRoot, findStrayTargets, keptByMarker, scanWorkspaceRoots, workspaceSweepAllowed, workspaceTracked } from "./disk-policy.mjs";
 import { collectDependencies, evaluateBinding, installStableRoot, isUnderStable, readScheduleBinding, selfCheck, stableCliPath, stableRootPath } from "./disk-stable-root.mjs";
-import { cliFromGlobalRoots, cliFromPathBin, evaluateRunAge, fullPassDue, insideGitCheckout, renderCheck, resolveInstalledCli, runDiskCommand as productDiskCommand, scheduleSpec, renderSweep } from "./disk-command.mjs";
-import { HOLDING_MARKER, applySweep, checkDisk, defaultMounted, deviceOf, evaluateFloor, expandGlob, floorList, holdingBases, holdingBasesOnVolume, lastEvent, inUseByOpenPaths, literalRoot, moveEntry, pickHolding, planSweep, purgeHoldings, readDiskPolicy, readRecentEvents, symlinkAncestor, treeStats, volumeRoot, writerCoversPath, writerTouchesPath } from "./disk-policy.mjs";
+import { cliFromGlobalRoots, cliFromPathBin, evaluateRunAge, fullPassDue, insideGitCheckout, renderCheck, resolveInstalledCli, calibrationGap, runDiskCommand as productDiskCommand, scheduleSpec, renderSweep } from "./disk-command.mjs";
+import { HOLDING_MARKER, applySweep, checkDisk, defaultMounted, deviceOf, evaluateFloor, expandGlob, floorList, holdingBases, holdingBasesOnVolume, lastEvent, logEvent, inUseByOpenPaths, literalRoot, moveEntry, pickHolding, planSweep, purgeHoldings, readDiskPolicy, readRecentEvents, symlinkAncestor, treeStats, volumeRoot, writerCoversPath, writerTouchesPath } from "./disk-policy.mjs";
 
 const OLD = Date.now() - 30 * 86400_000;
 
@@ -329,6 +329,22 @@ test("no holding dir possible on the volume: the item is deleted directly, and t
   assert.match(readFileSync(path.join(heavy, "disk-hygiene.jsonl"), "utf8"), /no holding dir possible/);
 });
 
+test("an item whose only holding base cannot be made or is a symlink is kept and reported, never deleted", () => {
+  const { root, heavy, policy } = fixture();
+  file(path.join(root, "cache", "old", "f"), 10, OLD);
+  writeFileSync(path.join(root, "plain"), "x");
+  mkdirSync(path.join(root, "elsewhere"));
+  symlinkSync(path.join(root, "elsewhere"), path.join(root, "linked"));
+  const plan = planSweep({ policy, platform: "darwin", openPaths: [], size: () => 10 });
+  for (const base of [path.join(root, "plain", "hold"), path.join(root, "linked")]) {
+    const applied = applySweep({ plan, policy, platform: "darwin", pick: (p, o) => pickHolding(p, { ...o, bases: [base] }) });
+    assert.equal(applied.results[0].ok, false, base);
+    assert.equal(applied.results[0].action, "move", base);
+    assert.equal(existsSync(path.join(root, "cache", "old", "f")), true, base);
+  }
+  assert.match(readFileSync(path.join(heavy, "disk-hygiene.jsonl"), "utf8"), /disk\.sweep\.error/);
+});
+
 // Folder mtimes matter to the purge now (a dir something was moved into within the window stays), so these fixtures age every
 // dated folder and its content explicitly instead of leaving the current clock on them.
 test("purge: only tool-created, date-named holding dirs a full 3 days past their date go (2026-10-12 now goes too: its date + 3 days has passed)", () => {
@@ -547,6 +563,33 @@ test("copy-verify-remove across volumes (macOS disk image): the source goes only
     try { execFileSync("hdiutil", ["detach", mount, "-force", "-quiet"]); } catch { /* ignore */ }
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// The injected rename stands for a move to another volume; the injected copy for what that volume stores.
+const otherVolume = () => { throw Object.assign(new Error("EXDEV"), { code: "EXDEV" }); };
+
+test("copy verification compares file sizes, not allocated blocks: a copy stored in fewer blocks is accepted", { skip: process.platform === "win32" }, () => {
+  const { root } = fixture();
+  const src = path.join(root, "src");
+  file(path.join(src, "f.bin"), 1 << 20);
+  const before = treeStats(src);
+  const dst = path.join(root, "dst");
+  let after;
+  const sparse = (from, to) => { file(path.join(to, "f.bin"), 0); truncateSync(path.join(to, "f.bin"), 1 << 20); after = treeStats(to); };
+  assert.equal(moveEntry(src, dst, { rename: otherVolume, copy: sparse }), "copy-verify-remove");
+  assert.ok(after.bytes < before.bytes, "the copy really takes fewer blocks");
+  assert.equal(existsSync(src), false);
+});
+
+test("copy verification: a copy one byte short, within the same blocks, keeps the source", () => {
+  const { root } = fixture();
+  const src = path.join(root, "src");
+  file(path.join(src, "f.bin"), 100);
+  const dst = path.join(root, "dst");
+  const short = (from, to) => file(path.join(to, "f.bin"), 99);
+  assert.throws(() => moveEntry(src, dst, { rename: otherVolume, copy: short }), /copy verification failed/);
+  assert.equal(readFileSync(path.join(src, "f.bin")).length, 100);
+  assert.equal(existsSync(dst), false);
 });
 
 test("symlinkAncestor: a symlinked directory between the literal root and the unit is refused", () => {
@@ -2607,4 +2650,50 @@ test("the scheduled job runs the real node file, never a version manager's link 
   const text = JSON.stringify(spec);
   const real = realpathSync.native(process.execPath);
   assert.ok(text.includes(JSON.stringify(real).slice(1, -1)), `the job names ${real}`);
+});
+
+test("run: a failed move is counted in the run event and exits with a warning, in the full and the light pass", async () => {
+  for (const args of [[], ["--light"]]) {
+    const { root, run, events } = lightFixture();
+    // not the agent volume, so no uncovered-entry warning: only the failed moves can change the exit code
+    const pf = path.join(root, "policy.json");
+    const policy = JSON.parse(readFileSync(pf, "utf8"));
+    delete policy.floors.mac[0].agentVolume;
+    writeFileSync(pf, JSON.stringify(policy));
+    const apply = { pick: () => path.join(root, "hold", "failing"), move: () => { throw new Error("cannot move"); } };
+    const r = await run(args, { apply, plan: { size: () => 10 }, check: { size: () => 0, space: () => ({ freeBytes: 5000, totalBytes: 10000 }) } });
+    assert.equal(r.exitCode, 3, r.pass);
+    const done = events().find((e) => e.event === (args.length ? "disk.run.light" : "disk.run.ok"));
+    assert.ok(done.failed > 0, r.pass);
+    assert.equal(done.failed, events().filter((e) => e.event === "disk.sweep.error").length, r.pass);
+  }
+});
+
+test("logEvent rotates a full log and carries forward the calibration, the last full run and the last report", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "rk-rotate-"));
+  const log = path.join(dir, "disk-hygiene.jsonl");
+  const ts = "2026-10-24T04:05:00.000Z";
+  const carried = [
+    calibrationLine(),
+    `${JSON.stringify({ ts, event: "disk.floor.warn", pass: "full" })}\n`,
+    `${JSON.stringify({ ts, event: "disk.report" })}\n`,
+  ].join("");
+  writeFileSync(log, `${carried}${fillerLine(ts).repeat(40000)}`);
+  const oldSize = statSync(log).size;
+  logEvent(log, { event: "disk.run.light", pass: "light" });
+  assert.ok(statSync(log).size < 4096);
+  assert.equal(statSync(`${log}.1`).size, oldSize);
+  assert.equal(calibrationGap({ logFile: log, floors: [{ id: "d", thresholdBytes: 1000, agentVolume: true }] }), null);
+  assert.equal(lastEvent(log, ["disk.run.ok", "disk.floor.warn"], { accept: (e) => e.pass !== "light" })?.ts, ts);
+  assert.equal(lastEvent(log, ["disk.report"])?.ts, ts);
+  assert.equal(lastEvent(log, ["disk.run.light"])?.event, "disk.run.light");
+  assert.deepEqual(readdirSync(dir).sort(), ["disk-hygiene.jsonl", "disk-hygiene.jsonl.1"]);
+});
+
+test("logEvent says on stderr when the log cannot be written", (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "rk-log-"));
+  writeFileSync(path.join(dir, "plain"), "x");
+  const errors = t.mock.method(console, "error", () => {});
+  logEvent(path.join(dir, "plain", "disk-hygiene.jsonl"), { event: "disk.run.ok" });
+  assert.match(String(errors.mock.calls.at(-1)?.arguments[0]), /cannot write/);
 });
