@@ -48,8 +48,9 @@ pub const HUB_COMMAND_PREFIX: &str = "hubCommand.";
 /// The owner app commands that delete data, change an account, the privileged helper, install or
 /// undo an update or quit the host app (#190). The notches refuse them from a `hub-commands` file, which any
 /// process of the user can write; they arrive only as `hubCommand.<id>` through this queue, after
-/// the resident engine checked that the caller is the host app hub's executable. The Mac owner app keeps
-/// the same list (`HubBridge.ownerCommands`), as does the Windows owner app (`bridge::OWNER_COMMANDS`).
+/// the resident engine checked that the caller is the host app hub's executable. The Mac owner app takes
+/// the same list from `RightKitApprovals/RemoteGatewayPolicy.swift`; the Windows owner app keeps it too
+/// (`bridge::OWNER_COMMANDS`).
 /// `permissionRequest` belongs here only for the privileged helper (`is_owner_command`).
 pub const OWNER_COMMANDS: &[&str] = &[
     "forgetClaudeAccount",
