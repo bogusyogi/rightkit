@@ -307,6 +307,21 @@ impl HistoryStore {
         self.record_after_fingerprint(path, now)
     }
 
+    /// Whether the newest restore point of `path` was written at or after `since_ns` (nanoseconds
+    /// since the Unix epoch) with `content` as its post-edit state (`None`: deleted). A caller
+    /// that compares whole workspaces then need not record the same change again.
+    pub fn change_is_recorded(&self, path: &Path, since_ns: u128, content: Option<&[u8]>) -> bool {
+        let dir = self.slot_dir(path);
+        let newest = Self::entries_in_dir(&dir)
+            .ok()
+            .and_then(|mut entries| entries.pop());
+        newest.is_some_and(|(stem, _)| {
+            Self::stem_at_or_after(&stem, since_ns)
+                && std::fs::read_to_string(dir.join(format!("{stem}.after")))
+                    .is_ok_and(|recorded| recorded.trim() == fingerprint(content))
+        })
+    }
+
     fn record_after_fingerprint(&self, path: &Path, now: String) -> std::io::Result<()> {
         let dir = self.slot_dir(path);
         let Some((stem, kind)) = Self::entries_in_dir(&dir)?.pop() else {

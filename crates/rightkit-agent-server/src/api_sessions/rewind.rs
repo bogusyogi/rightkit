@@ -573,9 +573,9 @@ async fn rewind_now(
                 point.created_at
             ));
         };
-        // A background command may have written after its turn ended: give what it changed so
-        // far a restore point before restoring.
         rightkit_agent_coding_tools::shell::settle_background_file_tracking(session_id).await;
+        let changed_since =
+            rightkit_agent_coding_tools::shell::background_changes_since_turn(session_id).await;
         let workspace_root = live.workspace_root.clone();
         let session = session_id.to_string();
         let restored = tokio::task::spawn_blocking(move || {
@@ -588,8 +588,21 @@ async fn rewind_now(
         })
         .await
         .map_err(|error| format!("file restore task failed: {error}"))?;
+        rightkit_agent_coding_tools::shell::rebase_background_file_tracking(session_id).await;
         report.files_restored = restored.restored;
         report.file_conflicts = restored.failed;
+        for path in changed_since {
+            let path = path.to_string_lossy().into_owned();
+            let named = report.files_restored.contains(&path)
+                || report.file_conflicts.iter().any(|(name, _)| *name == path);
+            if !named {
+                report.file_conflicts.push((
+                    path,
+                    "changed after the last turn, by you or by a command running in the background; left as it is"
+                        .to_string(),
+                ));
+            }
+        }
         let mut running: Vec<(String, String)> =
             lock_recover(&live.background_shells, "session.background_shells")
                 .iter()
@@ -759,6 +772,7 @@ async fn redo_now(state: &DaemonState, session_id: &str) -> Result<RewindReport,
     })
     .await
     .map_err(|error| RedoRefusal::Unavailable(format!("file redo task failed: {error}")))?;
+    rightkit_agent_coding_tools::shell::rebase_background_file_tracking(session_id).await;
     report.files_restored = redone.restored;
     report.file_conflicts = redone.failed;
     let preview: String = text.chars().take(80).collect();

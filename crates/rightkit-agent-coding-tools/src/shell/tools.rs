@@ -219,19 +219,30 @@ const PROTECTED_SNAPSHOT_MAX_BYTES: u64 = 2 * 1024 * 1024;
 type ProtectedFiles = std::collections::BTreeMap<std::path::PathBuf, Option<Vec<u8>>>;
 
 /// State of the protected paths before a shell command, so changes made by the command can be
-/// undone. `None` content means the file was too large to hold; such a file is left alone.
+/// undone. `None` content means the file was too large, or past the file limit, to hold; such a
+/// file is left alone. Every file is named all the same: one that is not named here counts as
+/// created by the command.
 struct ProtectedSnapshot {
     files: ProtectedFiles,
+    /// Paths that could not be listed. Nothing under one is removed.
+    blind: Vec<std::path::PathBuf>,
 }
 
 impl ProtectedSnapshot {
-    fn collect(workspace: &std::path::Path) -> ProtectedFiles {
-        fn walk(path: &std::path::Path, out: &mut ProtectedFiles) {
-            if out.len() >= PROTECTED_SNAPSHOT_MAX_FILES {
-                return;
-            }
-            let Ok(meta) = std::fs::symlink_metadata(path) else {
-                return;
+    fn collect(workspace: &std::path::Path) -> (ProtectedFiles, Vec<std::path::PathBuf>) {
+        fn walk(
+            path: &std::path::Path,
+            out: &mut ProtectedFiles,
+            blind: &mut Vec<std::path::PathBuf>,
+        ) {
+            let meta = match std::fs::symlink_metadata(path) {
+                Ok(meta) => meta,
+                Err(error) => {
+                    if error.kind() != std::io::ErrorKind::NotFound {
+                        blind.push(path.to_path_buf());
+                    }
+                    return;
+                }
             };
             if meta.file_type().is_symlink() {
                 // A link is recorded by its target, never followed: a command must not be able
@@ -245,35 +256,46 @@ impl ProtectedSnapshot {
                 );
             } else if meta.is_dir() {
                 let Ok(entries) = std::fs::read_dir(path) else {
+                    blind.push(path.to_path_buf());
                     return;
                 };
-                for entry in entries.flatten() {
-                    walk(&entry.path(), out);
+                for entry in entries {
+                    match entry {
+                        Ok(entry) => walk(&entry.path(), out, blind),
+                        Err(_) => blind.push(path.to_path_buf()),
+                    }
                 }
             } else if meta.is_file() {
-                let content = (meta.len() <= PROTECTED_SNAPSHOT_MAX_BYTES)
+                let content = (out.len() < PROTECTED_SNAPSHOT_MAX_FILES
+                    && meta.len() <= PROTECTED_SNAPSHOT_MAX_BYTES)
                     .then(|| std::fs::read(path).ok())
                     .flatten();
                 out.insert(path.to_path_buf(), content);
             }
         }
         let mut out = std::collections::BTreeMap::new();
-        for relative in protected_paths() {
-            walk(&workspace.join(relative), &mut out);
+        let mut blind = Vec::new();
+        // Single files first, so a full folder does not use up the limit before them.
+        let mut paths: Vec<std::path::PathBuf> = protected_paths()
+            .iter()
+            .map(|relative| workspace.join(relative))
+            .collect();
+        paths.sort_by_key(|path| path.is_dir());
+        for path in paths {
+            walk(&path, &mut out, &mut blind);
         }
-        out
+        (out, blind)
     }
 
     fn take(workspace: &std::path::Path) -> Self {
-        Self {
-            files: Self::collect(workspace),
-        }
+        let (files, blind) = Self::collect(workspace);
+        Self { files, blind }
     }
 
     /// Put every protected file back as it was and remove ones the command created. Returns the
     /// workspace-relative paths that had been changed.
     fn undo_changes(&self, workspace: &std::path::Path) -> Vec<String> {
-        let after = Self::collect(workspace);
+        let (after, _) = Self::collect(workspace);
         let mut changed = Vec::new();
         let name = |path: &std::path::Path| {
             path.strip_prefix(workspace)
@@ -284,6 +306,12 @@ impl ProtectedSnapshot {
         for (path, now) in &after {
             match self.files.get(path) {
                 // Created by the command.
+                None if self.blind.iter().any(|folder| path.starts_with(folder)) => {
+                    changed.push(format!(
+                        "{} (not removed: its folder could not be listed before the command)",
+                        name(path)
+                    ));
+                }
                 None => {
                     let _ = std::fs::remove_file(path);
                     changed.push(name(path));
@@ -320,9 +348,15 @@ impl ProtectedSnapshot {
 /// this session is not the user's word (the state in which a typed write to these files is
 /// refused), a change the command made to a protected file is undone and reported.
 ///
-/// This covers a foreground command, checked when it returns. It does not stop a process the
-/// command leaves running, or a `run_in_background` command, from writing later: that needs the
-/// sandbox to deny the paths.
+/// The check is made when the command returns, so while this guard applies a command runs in the
+/// foreground only. It does not stop a process a foreground command leaves running from writing
+/// later: that needs the sandbox to deny the paths.
+/// Whether the command goes on after the call returns: in the background or in a terminal.
+fn shell_outlives_call(args: &Value) -> bool {
+    args["run_in_background"].as_bool().unwrap_or(false)
+        || args["execution_channel"].as_str() == Some("pty")
+}
+
 pub(crate) async fn execute_shell(
     args: Value,
     ctx: &ToolContext,
@@ -353,6 +387,13 @@ async fn execute_shell_guarded(args: Value, ctx: &ToolContext, flavor: ShellFlav
             &ctx.content_provenance,
             ctx.durable_write_approved,
         );
+    if guarded && shell_outlives_call(&args) {
+        return ToolResult::error(format!(
+            "content read earlier in this session ({} from '{}') is not the user's instruction, so the command's changes to configuration files are checked when it returns. Run it in the foreground, without run_in_background or a PTY.",
+            ctx.content_provenance.origin.label(),
+            ctx.content_provenance.source
+        ));
+    }
     let snapshot = guarded.then(|| ProtectedSnapshot::take(&ctx.workspace_root));
     let result = execute_shell_unguarded(args, ctx, flavor).await;
     let Some(snapshot) = snapshot else {
@@ -787,10 +828,20 @@ async fn execute_shell_unguarded(
             dir.display().to_string().replace('\'', "''")
         ),
         Some(dir) => format!(
-            "cd '{}' && {cmd}",
+            "cd '{}' || exit 1\n{cmd}",
             dir.display().to_string().replace('\'', "'\\''")
         ),
     };
+
+    // With `set_shell_verifier_read_only` the verifier role runs checks with a read-only shell.
+    // Only the foreground launch below withholds the write access, so nothing else is allowed.
+    let verifier_read_only =
+        shell_verifier_read_only() && ctx.toolset.as_deref() == Some("verifier");
+    if verifier_read_only && shell_outlives_call(&args) {
+        return ToolResult::error(
+            "the verifier role's shell is read-only and runs in the foreground only: run the command without run_in_background or a PTY",
+        );
+    }
 
     // PTY selection follows the SAME shell validation, destructive guard,
     // provenance gate and permission/approval decision as ordinary pipes.
@@ -941,8 +992,6 @@ async fn execute_shell_unguarded(
     // With `set_shell_verifier_read_only` the verifier role runs checks with a read-only shell:
     // its workspace write access is withheld (it stays readable); temp paths stay writable.
     // Without an enforcing sandbox the command is refused rather than run writable.
-    let verifier_read_only =
-        shell_verifier_read_only() && ctx.toolset.as_deref() == Some("verifier");
     if verifier_read_only {
         // Only the Linux Landlock path enforces the withheld write roots so far.
         #[cfg(not(target_os = "linux"))]
@@ -1578,5 +1627,27 @@ mod shell_restored_tests {
         assert_eq!(seen.lock().unwrap().concat(), "hi");
         drop(tx);
         drain.finish().await;
+    }
+}
+
+#[cfg(test)]
+mod protected_snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn a_file_past_the_protected_limit_is_never_removed() {
+        let workspace = tempfile::tempdir().unwrap();
+        let skills = workspace.path().join(".claude/skills");
+        std::fs::create_dir_all(&skills).unwrap();
+        let files: Vec<_> = (0..PROTECTED_SNAPSHOT_MAX_FILES + 50)
+            .map(|number| skills.join(format!("skill-{number:04}.md")))
+            .collect();
+        for file in &files {
+            std::fs::write(file, "text").unwrap();
+        }
+        let snapshot = ProtectedSnapshot::take(workspace.path());
+        std::fs::remove_file(&files[0]).unwrap();
+        snapshot.undo_changes(workspace.path());
+        assert!(files[1..].iter().all(|file| file.exists()));
     }
 }

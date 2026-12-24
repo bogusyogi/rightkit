@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `HistoryStore::change_is_recorded`, so a change is not given a second restore point. Additive. Not compiled.
+
 ## 0.1.6
 
 `snapshot_targets` and `record_after_targets` are byte-exact, as the rest of the store has been since 0.1.3. No public item is added, renamed or removed; a patch in this 0.x crate.

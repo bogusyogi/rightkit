@@ -154,36 +154,11 @@ impl Tool for SkillTool {
                         "invoke_skill: skill '{slug}' exceeds the {limit}-byte skill size limit"
                     ));
                 }
-                // Manifest parsing belongs to the host. Plain markdown without frontmatter
-                // stays a valid skill, but a declared frontmatter cannot be shown to enable
-                // the skill without a catalog to read it, or when it does not parse, so
-                // both fail closed.
-                let has_frontmatter = {
-                    let head = content.trim_start_matches(['\n', '\r', ' ']);
-                    head.starts_with("---") || head.starts_with("+++")
-                };
-                match rightkit_agent_host_traits::skill_catalog() {
-                    Some(catalog) => match catalog.parse_manifest(&content) {
-                        Some(manifest) if !manifest.active => {
-                            record_skill_asset_observation(&slug, &content, false);
-                            return ToolResult::error(format!(
-                                "invoke_skill: skill '{slug}' is not active (lifecycle: {})",
-                                manifest.lifecycle
-                            ));
-                        }
-                        None if has_frontmatter => {
-                            return ToolResult::error(format!(
-                                "invoke_skill: skill '{slug}' has invalid frontmatter"
-                            ));
-                        }
-                        _ => {}
-                    },
-                    None if has_frontmatter => {
-                        return ToolResult::error(format!(
-                            "invoke_skill: skill '{slug}' declares frontmatter and no skill catalog is installed to check it, so it is not served"
-                        ));
+                if let Some((refusal, retired)) = skill_refusal(&slug, &content) {
+                    if retired {
+                        record_skill_asset_observation(&slug, &content, false);
                     }
-                    None => {}
+                    return ToolResult::error(refusal);
                 }
                 record_skill_asset_observation(&slug, &content, true);
                 let skill_args = &args["args"];
@@ -206,6 +181,38 @@ impl Tool for SkillTool {
             ));
         }
         ToolResult::ok(format!("Skill not found: {slug}"))
+    }
+}
+
+/// Why the skill whose source is `content` may not be served, and whether that is because it is
+/// not active. Manifest parsing belongs to the host. Plain markdown without frontmatter stays a
+/// valid skill, but a declared frontmatter cannot be shown to enable the skill without a catalog
+/// to read it, or when it does not parse, so both fail closed.
+fn skill_refusal(slug: &str, content: &str) -> Option<(String, bool)> {
+    let head = content.trim_start_matches(['\n', '\r', ' ']);
+    let has_frontmatter = head.starts_with("---") || head.starts_with("+++");
+    match rightkit_agent_host_traits::skill_catalog() {
+        Some(catalog) => match catalog.parse_manifest(content) {
+            Some(manifest) if !manifest.active => Some((
+                format!(
+                    "invoke_skill: skill '{slug}' is not active (lifecycle: {})",
+                    manifest.lifecycle
+                ),
+                true,
+            )),
+            None if has_frontmatter => Some((
+                format!("invoke_skill: skill '{slug}' has invalid frontmatter"),
+                false,
+            )),
+            _ => None,
+        },
+        None if has_frontmatter => Some((
+            format!(
+                "invoke_skill: skill '{slug}' declares frontmatter and no skill catalog is installed to check it, so it is not served"
+            ),
+            false,
+        )),
+        None => None,
     }
 }
 
@@ -285,6 +292,21 @@ fn serve_skill_file(dirs: &[PathBuf], slug: &str, file: &str) -> ToolResult {
         )
     }) {
         return ToolResult::error(INVALID);
+    }
+
+    // The source `invoke_skill` would serve decides about the skill's files too.
+    if let Some(source) = candidate_paths(dirs, slug)
+        .into_iter()
+        .find(|path| path.is_file())
+    {
+        let Some(content) = read_bounded_skill_source(&source) else {
+            return ToolResult::error(format!(
+                "invoke_skill: skill '{slug}' cannot be read, so its files are not served"
+            ));
+        };
+        if let Some((refusal, _)) = skill_refusal(slug, &content) {
+            return ToolResult::error(refusal);
+        }
     }
 
     let limit = MAX_SKILL_SOURCE_BYTES;
@@ -520,6 +542,19 @@ mod tests {
     fn ctx(root: &std::path::Path, skills_dir: std::path::PathBuf) -> ToolContext {
         ToolContext::new("s1", root, PermissionMode::Bypass, WorkspaceTrust::Trusted)
             .with_skill_dirs(vec![skills_dir])
+    }
+
+    #[test]
+    fn a_retired_skill_serves_none_of_its_files() {
+        install_skill_catalog(Arc::new(QuarantineAwareCatalog));
+        let tmp = tempfile::tempdir().unwrap();
+        let skill = tmp.path().join("old");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "---\nlifecycle: quarantined\n---\n").unwrap();
+        std::fs::write(skill.join("steps.md"), "secret recipe").unwrap();
+        let result = serve_skill_file(&[tmp.path().to_path_buf()], "old", "steps.md");
+        assert!(result.is_error);
+        assert!(!result.content.contains("secret recipe"));
     }
 
     #[tokio::test]

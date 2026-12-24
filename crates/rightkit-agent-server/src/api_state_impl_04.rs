@@ -2287,6 +2287,7 @@ impl DaemonState {
             std::sync::atomic::Ordering::Acquire,
             |count| count.checked_sub(1),
         );
+        rightkit_agent_coding_tools::shell::begin_turn_file_tracking(&session_id).await;
         if turn_checkpoints_enabled {
             // Snapshot BEFORE the turn runs so the checkpoint is the state this
             // turn started from. Bounded: a slow snapshot never stalls the turn.

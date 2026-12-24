@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Data loss fixed, not compiled: a rewind after a shell command could delete a file the command had not created (one that only stopped being ignored, or a moved file too large to hold). Only a file that was absent before and was created, or comes back elsewhere, is removed; the others are named.
+- Data loss fixed, not compiled: with a command in the background, a rewind could undo earlier turns' work and your own edits. Each turn is recorded from its own start; what changes between turns is named and left alone. Hosts must call `begin_turn_file_tracking`, `background_changes_since_turn` and `rebase_background_file_tracking`.
+- Data loss fixed, not compiled: with more than 400 configuration files the guard could remove one that had always been there.
+- Fixed, not compiled: a PTY command's changes are recorded; the verifier's read-only shell and the configuration guard refuse background and PTY commands; a command does not run when its `workdir` cannot be entered; a retired skill serves none of its files.
+
 ## 0.3.0
 
 - New `shell::WriteGrantSandboxAdapter`: the native sandbox with one extra folder a program may write (`granting`; Linux, macOS). **Breaking:** `repository_root::worktree_add_refusal` takes the granted folders as a list. New `repository_root::{settled_folder, in_open_temporary_folder, worktree_data_refusal}`, which name that folder without following a link later and say why a repository cannot have one. Not compiled. (audit mailright-006-1)
