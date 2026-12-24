@@ -25,6 +25,14 @@ pub enum SyncError {
 }
 
 impl SyncError {
+    /// The backend did not take this call; nothing else about the pass is wrong.
+    pub(crate) fn is_refusal(&self) -> bool {
+        matches!(
+            self,
+            Self::Unavailable(_) | Self::RetryAfter { .. } | Self::Transient(_)
+        )
+    }
+
     pub fn retry_hint_secs(&self) -> Option<f64> {
         match self {
             Self::RetryAfter { secs, .. } if secs.is_finite() && *secs > 0.0 => Some(*secs),

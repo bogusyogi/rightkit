@@ -1270,6 +1270,9 @@ where
         }
 
         let mut blocked_new = false;
+        // The backend takes no uploads now (its storage is full, say). What it sent is applied all
+        // the same, and the pass reports this at its end.
+        let mut refused: Option<SyncError> = None;
         for (ordered_new, chunk) in chunks {
             if ordered_new && blocked_new {
                 continue;
@@ -1296,9 +1299,16 @@ where
             }
             // Conditional: an edit based on a stale change tag (or an insert of
             // a name that now exists) is refused, never overwritten.
-            let outcomes = self
+            let outcomes = match self
                 .backend
-                .save_records(&records, SavePolicy::IfServerUnchanged)?;
+                .save_records(&records, SavePolicy::IfServerUnchanged)
+            {
+                Err(error) if error.is_refusal() => {
+                    refused = Some(error);
+                    break;
+                }
+                outcomes => outcomes?,
+            };
             let mut saved: Vec<(String, String, i64)> = Vec::new();
             let mut chunk_failed = false;
             for o in outcomes {
@@ -1313,14 +1323,22 @@ where
                             .find(|u| self.mapper.record_name(&u.header.id) == o.record_name)
                             .expect("outcome names an upload of this chunk");
                         let (header, item) = (upload.header.clone(), upload.item.clone());
-                        match self.resolve_conflict(
+                        let resolved = match self.resolve_conflict(
                             &header,
                             &item,
                             &o.record_name,
                             o.server_record,
                             generation,
                             rep,
-                        )? {
+                        ) {
+                            Err(error) if error.is_refusal() => {
+                                let why = error.to_string();
+                                refused = Some(error);
+                                Resolved::Failed(why)
+                            }
+                            resolved => resolved?,
+                        };
+                        match resolved {
                             Resolved::Saved => {
                                 saved.push((id.clone(), o.record_name.clone(), *version))
                             }
@@ -1364,6 +1382,9 @@ where
                     );
                 }
             })?;
+            if refused.is_some() {
+                break;
+            }
         }
         if failed_uploads > 0 {
             pending.push(format!("{failed_uploads} upload(s) pending"));
@@ -1562,6 +1583,9 @@ where
         if rep.blocked_reuploads > 0 {
             self.observer
                 .event("blocked_reupload", &rep.blocked_reuploads.to_string());
+        }
+        if let Some(error) = refused {
+            return Err(error);
         }
         Ok(if pending.is_empty() {
             None

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.7
+- Fixed, not compiled: a backend that takes no uploads (a full Google Drive) no longer stops the downloads of the same pass. The pass still reports the error and is retried as before.
 - Data loss fixed: `infer_local_deletions` took every published row the local store did not list for one the owner had deleted here, and deleted it on every device. Now only a row this store listed itself in an earlier pass counts (`Ledger::listed`, new), and when none of those is left the store is taken for lost or emptied: nothing is inferred (event `local_deletions_held`) and only `note_deleted` deletes the rows elsewhere. So the deletion of a store's last row no longer travels by itself, and that row can come back here. A row deleted while a newer version of it waited, or after a save whose answer was lost, is now deleted everywhere instead of coming back. In the first pass after the update no deletion is inferred.
 - Additive: `adapter::Rows::land`, `put` with one answer per row, so a store without room can ask for the row again later. The default calls `put` and settles every row, as before.
 - `memory_rows`: an export line that cannot be read fails the pass, instead of counting as a deleted memory, and a Membrane that lost its memories is seen as lost also when the book holds refused rows.
