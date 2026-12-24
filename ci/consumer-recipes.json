@@ -118,6 +118,7 @@
         "./path-lists-logic",
         "./permissions-logic",
         "./pin-rows-logic",
+        "./remote-access-logic",
         "./remote-approvals-logic",
         "./rows-logic",
         "./secure-box-logic",
@@ -231,6 +232,7 @@
           "react": "19.3.1",
           "react-dom": "19.3.1"
         },
+        "./remote-access-logic": {},
         "./remote-approvals-logic": {
           "react": "19.3.1",
           "react-dom": "19.3.1"
@@ -459,6 +461,7 @@
         "./github-release.mjs",
         "./installer-art.mjs",
         "./legal-contract.mjs",
+        "./linux-guest.mjs",
         "./linux-setup.mjs",
         "./macos-file-evidence.mjs",
         "./macos-notarization.mjs",
