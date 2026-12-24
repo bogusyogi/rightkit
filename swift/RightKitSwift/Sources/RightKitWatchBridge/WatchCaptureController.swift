@@ -26,6 +26,8 @@ public final class WatchCaptureController: ObservableObject {
     private let journal: WatchCaptureJournal
     private let library: WatchCaptureLibrary
     private var recorder: AVAudioRecorder?
+    /// Set once the recorder runs; unlike `startedAt` it does not move with the wall clock.
+    private var recordingSince: ContinuousClock.Instant?
     private var currentID: UUID?
     private var isStarting = false
     private var meterTimer: Timer?
@@ -164,9 +166,14 @@ public final class WatchCaptureController: ObservableObject {
             }
 
             recorder = nextRecorder
+            recordingSince = ContinuousClock.now
             currentID = id
             startedAt = start
             isRecording = true
+            // Until it is stopped: an app that ends meanwhile finds the file again at the next launch.
+            journal.savePendingFinalization(WatchFinalizationRecord(
+                id: id, fileName: fileURL.lastPathComponent, startedAt: start, duration: 0
+            ))
             configuration.stateStore?.setRecording(true, startedAt: start)
             reloadWidgets()
             let delivery = configuration.delivery
@@ -221,18 +228,22 @@ public final class WatchCaptureController: ObservableObject {
             "source": source,
             "recording_id": id.uuidString,
         ])
-        let duration = recorder.currentTime
+        let clock = recordingSince.map { (ContinuousClock.now - $0) / .seconds(1) }
+            ?? Date().timeIntervalSince(startedAt)
         let fileURL = recorder.url
         journal.savePendingFinalization(WatchFinalizationRecord(
             id: id,
             fileName: fileURL.lastPathComponent,
             startedAt: startedAt,
-            duration: duration
+            duration: WatchCaptureLength(file: nil, clock: clock)
+                .reported(maximum: configuration.delivery.maximumDuration)
         ))
         recorder.stop()
         await finishCapture()
 
-        guard duration >= configuration.delivery.minimumDuration else {
+        let length = WatchCaptureLength(file: WatchCaptureLength.seconds(in: fileURL), clock: clock)
+        let duration = length.reported(maximum: configuration.delivery.maximumDuration)
+        guard !length.isTooShort(minimum: configuration.delivery.minimumDuration) else {
             try? FileManager.default.removeItem(at: fileURL)
             journal.clearPendingFinalization(id: id)
             errorMessage = failure(.tooShort).localizedDescription
@@ -284,6 +295,8 @@ public final class WatchCaptureController: ObservableObject {
     public func cancel(source: String) async throws {
         guard let recorder, let id = currentID else { return }
         let fileURL = recorder.url
+        // First, so that a cancelled recording is never sent, whatever happens next.
+        journal.clearPendingFinalization(id: id)
         recorder.stop()
         await finishCapture()
         do {
@@ -331,6 +344,7 @@ public final class WatchCaptureController: ObservableObject {
         meterTimer = nil
         meterLevels = Array(repeating: 0, count: 17)
         self.recorder = nil
+        recordingSince = nil
         currentID = nil
         self.startedAt = nil
         isRecording = false
@@ -583,7 +597,7 @@ public final class WatchCaptureController: ObservableObject {
         do {
             try await stop(source: "audio_session_inactive")
         } catch {
-            try? await cancel(source: "audio_session_inactive")
+            reportStopError(error)
         }
     }
 
@@ -599,7 +613,7 @@ public final class WatchCaptureController: ObservableObject {
         do {
             try await stop(source: "audio_session_interruption")
         } catch {
-            try? await cancel(source: "audio_session_interruption")
+            reportStopError(error)
         }
     }
 
@@ -619,6 +633,7 @@ public final class WatchCaptureController: ObservableObject {
     private func recoverPendingFinalization() {
         library.recover(
             into: &recordings,
+            maximumDuration: configuration.delivery.maximumDuration,
             enqueue: { transfer.enqueue(recording: $0, fileURL: $1) },
             record: { record($0, fields: $1) }
         )

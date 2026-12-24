@@ -169,9 +169,12 @@ export function LibraryScreen({
     clearSelection,
   } = useLibrarySelection({ visibleRows: visibleItems, groupSelection: sourceSelection });
 
-  /** Every row matching the current search/date/origin/variant filter, ignoring group visibility: the
-   *  exact owned set "Delete all" removes, never understated by a partly loaded list. */
-  const collectAllMatching = useCallback(() => collectAllRows(source, filter), [source, filter]);
+  /** Every row the list shows once it is loaded to the end: all matches of the filter, without the
+   *  rows of a source that is unchecked. */
+  const collectAllMatching = useCallback(
+    async () => (await collectAllRows(source, filter)).filter((row) => sourceSelection[row.group ?? ""] !== false),
+    [source, filter, sourceSelection],
+  );
 
   useEffect(() => {
     if (!source.retention) return;
@@ -417,7 +420,8 @@ export function LibraryScreen({
   const requestDeleteAll = useCallback(async () => {
     try {
       const matching = await collectAllMatching();
-      const targets = matching.filter((row) => !row.readOnly).map((row) => row.id);
+      // A row that arrives while the pages are read moves another one onto the next page.
+      const targets = [...new Set(matching.filter((row) => !row.readOnly).map((row) => row.id))];
       if (targets.length === 0) return;
       pendingDeleteAllIds.current = targets;
       setDontAskAgain(false);

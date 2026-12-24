@@ -211,7 +211,10 @@ function islandEditRoom(island: PdfTextIsland, graph: PdfPageGraph): PdfRect {
 /** Screen box of a black-out area on this page, in CSS pixels relative to the page slot. */
 /** About 6 cm, the width of a signature on paper. */
 const SIGNATURE_WIDTH_PT = 170;
+const NO_FORM_FIELDS: PdfFormField[] = [];
 const FORM_NOT_SAVED = "Save or discard the form values first.";
+const FORM_AND_EDITS =
+  "The form has unsaved values and the pages have unsaved changes. Undo the page changes, save the form, then make them again.";
 
 function redactCssBox(area: RedactArea, viewport: PageViewport): CssBox {
   const box = pdfRectToViewport(area.rect, viewport);
@@ -381,9 +384,6 @@ export function PdfViewer({
   const [writeError, setWriteError] = useState<string | null>(null);
   const [viewerProblem, setViewerProblem] = useState<string | null>(null);
   const [notesRevision, setNotesRevision] = useState(0);
-  const [formFields, setFormFields] = useState<PdfFormField[]>([]);
-  const formDrafts = usePdfFormDrafts(formFields);
-  const formDirty = formDrafts.changed.length > 0;
   // Save (Cmd+S, or on closing the tab) while form values are waiting: saves the form.
   const formSavePlanRef = useRef<(() => Promise<PdfSavePlan>) | null>(null);
   const registerSavePlan = useCallback(
@@ -436,6 +436,16 @@ export function PdfViewer({
     setRotation,
     setFitMode,
   });
+
+  // The fields belong to the loaded document they were read from. They stay when Edit is left or they
+  // are read again: they hold up the typed values that are not saved yet.
+  const [formListing, setFormListing] = useState<{ source: unknown; fields: PdfFormField[] }>({
+    source: null,
+    fields: NO_FORM_FIELDS,
+  });
+  const formFields = formListing.source === pdfDoc ? formListing.fields : NO_FORM_FIELDS;
+  const formDrafts = usePdfFormDrafts(formFields, pdfDoc);
+  const formDirty = formDrafts.changed.length > 0;
   // The panel choice carries over between files. A PDF without an outline shows no empty panel.
   const hasOutline = !!outline && outline.length > 0;
   const shownPanel = panel === "outline" && !hasOutline ? null : panel;
@@ -888,7 +898,9 @@ export function PdfViewer({
   const openSidePanel = useCallback(
     (kind: PdfSidePanelKind) => {
       if (formDirty) return setWriteError(FORM_NOT_SAVED);
+      // Typed values and marks on the page cannot be saved together, so the tools go off.
       if (kind === "forms" && editSession.session.mode === "edit") setTextEditActive(false);
+      if (kind === "forms" && pdfEditor.mode !== "none") pdfEditor.setMode("none");
       setWriteError(null);
       setPanelSha(null);
       setSidePanel((current) => (current === kind ? null : kind));
@@ -898,12 +910,18 @@ export function PdfViewer({
         );
       }
     },
-    [currentSha, editSession.session.mode, formDirty, setTextEditActive],
+    [currentSha, editSession.session.mode, formDirty, pdfEditor, setTextEditActive],
   );
 
   useEffect(() => {
     if (!formDirty) setWriteError((message) => (message === FORM_NOT_SAVED ? null : message));
   }, [formDirty]);
+  // Values are typed while a page tool is still on: turn it off, as nothing may be marked now.
+  useEffect(() => {
+    if (!formDirty) return;
+    if (pdfEditor.mode !== "none") pdfEditor.setMode("none");
+    if (editSession.session.mode === "edit") setTextEditActive(false);
+  }, [formDirty, pdfEditor, editSession.session.mode, setTextEditActive]);
   const closeSidePanel = useCallback(() => {
     if (formDirty) return setWriteError(FORM_NOT_SAVED);
     setSidePanel(null);
@@ -930,14 +948,14 @@ export function PdfViewer({
     return () => window.removeEventListener("keydown", onKey);
   }, [closeSidePanel, sidePanel, signatureOpen, presenting]);
 
+  const needsFormFields = !readOnly || sidePanel === "forms";
   // Fillable fields decide whether "Fill form" is offered. An unreadable file offers nothing.
   useEffect(() => {
     let live = true;
-    setFormFields([]);
-    if (readOnly || !pdfDoc) return;
+    if (!needsFormFields || !pdfDoc) return;
     listPdfFormFields(documentPath).then((fields) => labelFormFields(fields, pdfDoc)).then(
       (fields) => {
-        if (live) setFormFields(fields);
+        if (live) setFormListing({ source: pdfDoc, fields });
       },
       () => {
         logError("pdf:forms-list");
@@ -946,7 +964,7 @@ export function PdfViewer({
     return () => {
       live = false;
     };
-  }, [documentPath, pdfDoc, readOnly, notesRevision]);
+  }, [documentPath, pdfDoc, needsFormFields, notesRevision]);
 
   // Reload the saved revision from disk after one of this viewer's own saves (see usePdfSavePlan).
   const reloadAfterOwnSave = async (result: PdfCommitResult): Promise<void> => {
@@ -1024,16 +1042,29 @@ export function PdfViewer({
     });
   };
 
-  formSavePlanRef.current = !formDirty || pendingEdits
+  // A save writes the form or the edits and then loads the file anew, so it never runs with both.
+  formSavePlanRef.current = !formDirty
     ? null
     : async () => {
-        const sha = await currentSha();
-        const staged = await prepareFormFillSave(documentPath, sha, formDrafts.changed);
+        if (pendingEdits) throw new Error(FORM_AND_EDITS);
+        // Locked until the saved file is loaded: that starts the form clean, so nothing may be typed.
+        setSaveLocked(true);
+        let staged: Awaited<ReturnType<typeof prepareFormFillSave>>;
+        try {
+          staged = await prepareFormFillSave(documentPath, await currentSha(), formDrafts.changed);
+        } catch (error) {
+          setSaveLocked(false);
+          throw error;
+        }
         return {
           commit: async (targetPath) => {
-            const result = await saveStagedPdfForm(staged.token, targetPath);
-            await reloadAfterOwnSave(result);
-            return result;
+            try {
+              const result = await saveStagedPdfForm(staged.token, targetPath);
+              await reloadAfterOwnSave(result);
+              return result;
+            } finally {
+              setSaveLocked(false);
+            }
           },
           didCommit: async () => {},
         };
@@ -2045,7 +2076,7 @@ export function PdfViewer({
           onPresent={() => setPresenting(true)}
           onMarkSelection={readOnly ? undefined : unlessFormWaits(markSelection)}
           onOpenSignature={readOnly ? undefined : unlessFormWaits(() => setSignatureOpen(true))}
-          hasFormFields={formFields.length > 0}
+          hasFormFields={!readOnly && formFields.length > 0}
           textEditActive={editSession.session.mode === "edit"}
           onToggleTextEdit={
             readOnly ? undefined : () => setTextEditActive(editSession.session.mode !== "edit")
@@ -2077,7 +2108,9 @@ export function PdfViewer({
             {sidePanel === "notes" && <PdfNotesPanel state={notes} onJump={goToPage} />}
             {sidePanel !== "notes" && pendingEdits && (
               <p role="alert" className="pt-2 text-sm">
-                Save or discard your unsaved edits first, then open this tool again.
+                {formDirty
+                  ? FORM_AND_EDITS
+                  : "Save or discard your unsaved edits first, then open this tool again."}
               </p>
             )}
             {sidePanel !== "notes" && !pendingEdits && panelSha === null && (
@@ -2109,6 +2142,7 @@ export function PdfViewer({
                   key={documentPath}
                   fields={formFields}
                   drafts={formDrafts}
+                  readOnly={readOnly}
                   busy={writeBusy}
                   error={writeError}
                   onSave={() => void saveForm()}
@@ -2249,7 +2283,7 @@ export function PdfViewer({
                   )
                 }
                 scale={viewport.scale}
-                disabled={writeBusy}
+                disabled={writeBusy || readOnly}
               />,
               slot,
             );

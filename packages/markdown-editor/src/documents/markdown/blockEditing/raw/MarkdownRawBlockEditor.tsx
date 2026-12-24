@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { MarkdownDocumentCore } from "../../core/MarkdownDocumentCore.js";
-import { useMarkdownBlockDraft } from "../useMarkdownBlockDraft.js";
+import { useBlockTextAtOpen, useMarkdownBlockDraft } from "../useMarkdownBlockDraft.js";
 import { MarkdownBlockDraftStatus } from "../MarkdownBlockDraftStatus.js";
 
 export function MarkdownRawBlockEditor({
@@ -12,10 +12,7 @@ export function MarkdownRawBlockEditor({
   range: { from: number; to: number };
   onClose?: () => void;
 }) {
-  const initial = useMemo(
-    () => core.snapshot().logicalSource.slice(range.from, range.to),
-    [core, range.from, range.to],
-  );
+  const initial = useBlockTextAtOpen(core, range);
   const [text, setText] = useState(initial);
   const draft = useMarkdownBlockDraft(core, "raw", range);
 
