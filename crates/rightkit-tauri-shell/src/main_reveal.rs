@@ -23,6 +23,18 @@ pub struct FirstWindow {
     pub report: fn(&AppHandle<Wry>, FirstWindowEvent),
 }
 
+impl FirstWindow {
+    /// The window to show once setup finishes: the main one, none on a launch that shows no window.
+    #[must_use]
+    pub fn reveal_after_setup(&self) -> Option<&'static str> {
+        window_after_setup((self.hidden)(), self.main_label)
+    }
+}
+
+fn window_after_setup(hidden: bool, main_label: &'static str) -> Option<&'static str> {
+    (!hidden).then_some(main_label)
+}
+
 /// What happened to the first window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FirstWindowEvent {
@@ -232,6 +244,14 @@ impl MainReveal {
         }
     }
 
+    /// The page of the window `window_label` reports that it is ready: reveal the main window if
+    /// its reveal was waiting for this.
+    pub fn shell_ready(&self, app: &AppHandle<Wry>, window_label: &str, host: &FirstWindow) {
+        if self.page_ready(window_label, host.main_label, (host.hidden)()) {
+            self.reveal_restored(app, host);
+        }
+    }
+
     /// Restore the main window's placement and [`present`](Self::present) it.
     pub fn reveal_restored(&self, app: &AppHandle<Wry>, host: &FirstWindow) {
         let restored = (host.restore)(app, host.main_label, true);
@@ -306,5 +326,20 @@ mod tests {
                 vec![("outcome", "deferred")]
             )
         );
+    }
+    #[test]
+    fn a_ready_page_reveals_only_a_waiting_main_window_of_a_shown_launch() {
+        let reveal = MainReveal::new();
+        assert!(!reveal.page_ready("main", "main", false));
+        reveal.wanted.store(true, SeqCst);
+        assert!(!reveal.page_ready("setup", "main", false));
+        assert!(!reveal.page_ready("main", "main", true));
+        assert!(reveal.page_ready("main", "main", false));
+    }
+
+    #[test]
+    fn setup_finishes_into_the_main_window_unless_the_launch_is_hidden() {
+        assert_eq!(window_after_setup(false, "main"), Some("main"));
+        assert_eq!(window_after_setup(true, "main"), None);
     }
 }

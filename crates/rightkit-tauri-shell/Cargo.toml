@@ -57,6 +57,8 @@ models = ["host-services", "dep:rightkit-models"]
 # found on macOS). Adds `rightkit-credentials`; `rightkit-fs` also serves restart markers.
 pro-bridge = ["license", "dep:rightkit-credentials"]
 app-lock = ["host-services", "dep:rightkit-credentials", "rightkit-credentials/os-auth"]
+# `dictation_commands`: push-to-talk commands over the rightkit-speech-client dictation session.
+dictation = ["logs", "dep:rightkit-speech-client", "rightkit-speech-client/dictation"]
 # `daemon_host`: supervisor for a detached loopback daemon (start, log capture, presence, restart, quit).
 daemon-host = ["rightkit-daemon/app-client", "dep:rightkit-logs", "dep:rightkit-sidecar", "tokio/sync", "tokio/time", "tokio/signal"]
 # `daemon_stream`: Tauri commands that forward a loopback daemon's session events to the webview.
@@ -103,6 +105,7 @@ rightkit-notifications = { version = "0.1.0", path = "../rightkit-notifications"
 rightkit-signal = { version = "0.1.0", path = "../rightkit-signal" }
 rightkit-app-update = { version = "0.2.0", path = "../rightkit-app-update", optional = true }
 rightkit-credentials = { version = "0.5.3", path = "../rightkit-credentials", optional = true }
+rightkit-speech-client = { version = "0.5.5", path = "../rightkit-speech-client", optional = true }
 rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

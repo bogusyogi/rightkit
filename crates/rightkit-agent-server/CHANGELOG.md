@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The web client core keeps the page state a host page kept and the rules over it: `pageState`, `handleEvent`, `applyChange`, `openSession`, `refreshSessions`, `enter`, `signInWith`, `start`, `answerCard`, the settle rules, `stopTurn`, `browseAt` and `fileText`. Moved from a host, not compiled.
 - The web client core keeps a transcript at the bottom only for a reader who is near it (`keepAtBottom`).
 - The web client core has the rules a host page kept: `keepRenewed`, `canWrite`, `canStop`, `settleFirst`, `listSessions`, `defaultWorkspace`, `sessionRow`, `keepSessionAddress`, `usageParts`, `runSlash`, `browseRoot`, `forkBefore`, `rewindTo`, `undoTurn`, `redoTurn` and `pickMode`. Not compiled.
 

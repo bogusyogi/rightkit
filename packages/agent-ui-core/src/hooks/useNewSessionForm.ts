@@ -22,6 +22,11 @@ export function newSessionRequest<Effort extends string>(draft: NewSessionDraft<
   };
 }
 
+/** A session needs a folder, and only one is created at a time. */
+export function canCreateSession(draft: { workspaceRoot: string }, pending: boolean): boolean {
+  return !pending && draft.workspaceRoot.trim() !== "";
+}
+
 /** The draft of a new session, whether it is being created, and the request it becomes. */
 export function useNewSessionForm<Effort extends string>(
   workspaceRoot: string,
@@ -48,5 +53,5 @@ export function useNewSessionForm<Effort extends string>(
     }
   }
 
-  return { draft, setDraft, pending, create };
+  return { draft, setDraft, pending, canCreate: canCreateSession(draft, pending), create };
 }

@@ -512,6 +512,30 @@ pub fn user_name(var: impl Fn(&str) -> Option<String>, fallback: &str) -> String
         .unwrap_or_else(|| fallback.to_string())
 }
 
+/// [`user_name`] of this process, `User` when its environment names none.
+#[tauri::command]
+pub fn get_username() -> String {
+    user_name(|name| std::env::var(name).ok(), "User")
+}
+
+#[cfg(test)]
+mod user_name_tests {
+    use super::user_name;
+
+    #[test]
+    fn the_windows_name_is_read_before_the_unix_one_then_the_fallback() {
+        assert_eq!(
+            user_name(|name| Some(name.to_string()), "User"),
+            "USERNAME"
+        );
+        assert_eq!(
+            user_name(|name| (name == "USER").then(|| "unix".to_string()), "User"),
+            "unix"
+        );
+        assert_eq!(user_name(|_| None, "User"), "User");
+    }
+}
+
 #[cfg(test)]
 mod network_folder_tests {
     use super::opened_by_user;

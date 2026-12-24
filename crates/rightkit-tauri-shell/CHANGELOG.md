@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.8.24
+- Additive, moved from a host, not compiled: `dictation_commands` (feature `dictation`, the five `voice_*` commands), `supported_pro_bridge_commands!`, `device_link_commands!`, `competing_results_command!`, `daemon_host::daemon_commands!` (`start_daemon`, `restart_daemon`, `stream_transport_connect`) and the `get_username` command; `MainReveal::shell_ready`, `FirstWindow::reveal_after_setup` and `SetupFinish::log_entry`. (bogusyogi/coderight#567)
 - Additive (feature `logs`), moved from a host, not compiled: `FirstWindowEvent::log_entry` gives the log level, event name and fields for each first-window outcome.
 - Fix: require `rightkit-license` 0.3.7; this crate calls what 0.3.6 does not have, so a kept lock could not compile.
 - Additive, not compiled: `bundled_program::bundled_program_path` (feature `engine`) finds a bundled `externalBin` program beside the executable, else in the resource folder, and `host::SettingsHostService::open_keyed` opens a settings document that allows only the listed keys. Moved from RightPass. Requires `rightkit-daemon` 0.9.10.
