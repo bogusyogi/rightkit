@@ -2,7 +2,7 @@
 set -eu
 NAME=@HOST@
 RELAY_DIR=@CONFIG_DIR@
-NGINX_DIR=@NGINX_CERTS@
+NGINX_DIR=@NGINX_DIR@/@NGINX_CERTS@
 SRC=${RENEWED_LINEAGE:?set by certbot}
 
 die() { echo "relay-cert-deploy: $*" >&2; exit 1; }

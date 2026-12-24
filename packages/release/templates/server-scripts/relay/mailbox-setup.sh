@@ -26,7 +26,7 @@ say "preflight"
 [[ -f $CONF ]] || die "missing $CONF"
 [[ -f $KIT/$UNIT ]] || die "missing $KIT/$UNIT"
 grep -Eq '^access = \{ (allowlist = \[|http = )' "$CONF" || die "$CONF admits neither by allowlist nor by the callback"
-systemctl is-active --quiet @UNIT@ || die "@UNIT@ is not running"
+systemctl is-active --quiet @UNIT_NAME@ || die "@UNIT_NAME@ is not running"
 if [[ ! -f $HARDENING ]]; then
   say "relay hardening is missing: applying it"
   bash "$KIT/harden-live-relay.sh" || die "harden-live-relay.sh failed"
@@ -49,9 +49,9 @@ rollback() {
     if [[ -e $BACKUP$f ]]; then cp -a "$BACKUP$f" "$f"; else rm -f "$f"; fi
   done
   systemctl daemon-reload
-  systemctl restart @UNIT@
+  systemctl restart @UNIT_NAME@
   [[ $was_enabled == 1 ]] && systemctl enable --now "$UNIT"
-  systemctl is-active @UNIT@ && echo "relay restored"
+  systemctl is-active @UNIT_NAME@ && echo "relay restored"
   exit 1
 }
 trap rollback ERR
@@ -108,9 +108,9 @@ if ! grep -q "^$MAILBOX_ID" "$LIST"; then
   printf '\n%s  # mailbox\n' "$MAILBOX_ID" >>"$LIST.new"
   mv -f "$LIST.new" "$LIST"
 fi
-systemctl restart @UNIT@
+systemctl restart @UNIT_NAME@
 sleep 3
-systemctl is-active --quiet @UNIT@ || fail "the relay did not restart"
+systemctl is-active --quiet @UNIT_NAME@ || fail "the relay did not restart"
 code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$RELAY_URL/ping") || code=000
 [[ $code == 200 ]] || fail "the relay answers $code"
 start_mailbox || fail "the mailbox did not restart"

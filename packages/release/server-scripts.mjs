@@ -17,6 +17,8 @@ const UNIT = /^[A-Za-z0-9_-]+\.service$/;
 // An absolute path with no space, no "..", and no hidden folder.
 const SEGMENTS = String.raw`(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)+`;
 const PATH = new RegExp(`^${SEGMENTS}$`);
+// A path inside a folder another value names.
+const INSIDE = /^[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/;
 const PATHS = new RegExp(`^${SEGMENTS}(?: ${SEGMENTS})*$`);
 // systemd InaccessiblePaths: a leading "-" allows a path that does not exist.
 const HIDDEN = new RegExp(`^-?${SEGMENTS}(?: -?${SEGMENTS})*$`);
@@ -51,9 +53,11 @@ export const SERVER_SCRIPT_SETS = Object.freeze({
       admitGroup: NOT_ROOT_ACCOUNT,
       siteUser: NOT_ROOT_ACCOUNT,
       binDir: PATH,
-      nginxConf: PATH,
-      nginxCerts: PATH,
-      webroot: PATH,
+      nginxDir: PATH,
+      // These three are inside nginxDir.
+      nginxConf: INSIDE,
+      nginxCerts: INSIDE,
+      webroot: INSIDE,
       nginxReload: PATH,
       container: CONTAINER,
       hiddenPaths: HIDDEN,
@@ -122,13 +126,20 @@ export function checkServerScriptValues(set, values) {
   return values;
 }
 
-// A template line holding @SITE@ is written once for each entry of `sites`. @NAME_UPPER@ is `name` in capitals.
+// Tokens worked out from a value: `name` in capitals, `unit` without its suffix, the folder of `nginxConf`.
+const DERIVED = Object.freeze({
+  nameUpper: ["name", (name) => name.toUpperCase()],
+  unitName: ["unit", (unit) => unit.replace(/\.service$/, "")],
+  nginxConfFolder: ["nginxConf", (file) => path.posix.dirname(file)],
+});
+
+// A template line holding @SITE@ is written once for each entry of `sites`.
 export function renderServerScript(set, template, values) {
   checkServerScriptValues(set, values);
   const fill = (line, site) => line.replace(/@([A-Z_]+)@/g, (_, token) => {
     const key = keyOf(token);
     if (key === "site" && site !== undefined) return site;
-    if (key === "nameUpper" && Object.hasOwn(values, "name")) return values.name.toUpperCase();
+    if (Object.hasOwn(DERIVED, key) && Object.hasOwn(values, DERIVED[key][0])) return DERIVED[key][1](values[DERIVED[key][0]]);
     if (!Object.hasOwn(values, key) || typeof values[key] !== "string") throw new Error(`server scripts: the template asks for an unknown value @${token}@`);
     return values[key];
   });

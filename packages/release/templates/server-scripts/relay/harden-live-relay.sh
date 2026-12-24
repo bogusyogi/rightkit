@@ -12,9 +12,9 @@ DROPIN=$UNITS/$RELAY.d/10-@NAME@-hardening.conf
 NFT=/etc/nftables.d/@NAME@-relay.nft
 NFT_UNIT=@NAME@-relay-nft.service
 SITE_USER=@SITE_USER@
-WEBROOT=@WEBROOT@
-NGINX_CONF=@NGINX_CONF@
-NGINX_CERTS=@NGINX_CERTS@
+NGINX=@NGINX_DIR@
+NGINX_CONF=$NGINX/@NGINX_CONF@
+NGINX_CERTS=$NGINX/@NGINX_CERTS@
 NGINX_RELOAD=@NGINX_RELOAD@
 LINEAGE=/etc/letsencrypt/live/$HOST
 BACKUPS=/var/backups/@NAME@-relay-harden
@@ -108,7 +108,7 @@ say "preflight"
 for tool in nft curl openssl certbot runuser docker "$NGINX_RELOAD"; do command -v "$tool" >/dev/null || die "missing $tool"; done
 for f in relay.nginx.conf "${SCRIPTS[@]}" "${KIT_UNITS[@]}"; do [[ -f $KIT/$f ]] || die "missing $KIT/$f"; done
 for f in "${CERTS[@]}"; do [[ -f $f ]] || die "missing $f"; done
-for f in "$BIN" "$(dirname "$NGINX_CONF")" "$WEBROOT"; do [[ -d $f ]] || die "missing folder $f"; done
+for f in "$BIN" "$NGINX/@NGINX_CONF_FOLDER@" "$NGINX/@WEBROOT@"; do [[ -d $f ]] || die "missing folder $f"; done
 grep -Fq "access = { http = { url = \"$CALLBACK\" } }" "$CONF_DIR/relay.toml" || die "relay.toml does not admit by the callback; @ADMISSION_HINT@"
 [[ ! -e $CONF_DIR/relay-disabled ]] || die "the relay is switched off by $CONF_DIR/relay-disabled"
 systemctl is-active --quiet "$RELAY" || die "$RELAY is not running"
@@ -247,7 +247,7 @@ systemd-analyze security "$RELAY" --no-pager | tail -1 || true
 PHASE=certificate
 say "certificate renewal"
 if [[ ! -f /etc/letsencrypt/renewal/$HOST.conf ]]; then
-  certbot certonly --non-interactive --account "$ACCOUNT" --webroot -w "$WEBROOT" -d "$HOST" --cert-name "$HOST" \
+  certbot certonly --non-interactive --account "$ACCOUNT" --webroot -w "$NGINX/@WEBROOT@" -d "$HOST" --cert-name "$HOST" \
     --key-type ecdsa --deploy-hook "$BIN/relay-cert-deploy.sh"
 fi
 certbot renew --cert-name "$HOST" --dry-run --run-deploy-hooks --no-directory-hooks --no-random-sleep-on-renew \

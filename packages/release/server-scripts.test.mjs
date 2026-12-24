@@ -25,9 +25,10 @@ const RELAY = Object.freeze({
   admitGroup: "admit",
   siteUser: "web",
   binDir: "/opt/mesh/bin",
-  nginxConf: "/srv/nginx/conf.d/relay.conf",
-  nginxCerts: "/srv/nginx/certs/relay",
-  webroot: "/srv/nginx/webroot",
+  nginxDir: "/srv/nginx",
+  nginxConf: "conf.d/relay.conf",
+  nginxCerts: "certs/relay",
+  webroot: "challenge",
   nginxReload: "/usr/local/sbin/nginx-reload",
   container: "nginx-front",
   hiddenPaths: "-/srv -/root",
@@ -109,6 +110,21 @@ test("root and unsafe text are refused", () => {
   }
   assert.throws(() => checkServerScriptValues("relay", { ...RELAY, container: "a; id" }), /container/);
   assert.throws(() => checkServerScriptValues("relay", { ...RELAY, admissionHint: "$(id)" }), /admissionHint/);
+  for (const key of ["nginxConf", "nginxCerts", "webroot"]) {
+    for (const path of ["/etc/passwd", "../up", "a/../b"]) assert.throws(() => checkServerScriptValues("relay", { ...RELAY, [key]: path }), new RegExp(key));
+  }
+});
+
+test("the nginx paths sit under the one folder and the mailbox names the unit without its suffix", (t) => {
+  const rendered = render(t, "relay", RELAY);
+  const harden = rendered.text("harden-live-relay.sh");
+  assert.match(harden, /^NGINX=\/srv\/nginx\nNGINX_CONF=\$NGINX\/conf\.d\/relay\.conf\nNGINX_CERTS=\$NGINX\/certs\/relay$/m);
+  assert.match(harden, /"\$NGINX\/conf\.d" "\$NGINX\/challenge"/);
+  assert.match(harden, /-w "\$NGINX\/challenge" /);
+  assert.match(rendered.text("relay-cert-deploy.sh"), /^NGINX_DIR=\/srv\/nginx\/certs\/relay$/m);
+  const mailbox = rendered.text("mailbox-setup.sh");
+  assert.match(mailbox, /^systemctl restart relay$/m);
+  assert.match(mailbox, /relay\.service\.d\/10-tool-hardening\.conf/);
 });
 
 test("the certificate is installed only after its checks, renewal enabled only after it is served", (t) => {
@@ -186,4 +202,104 @@ test("a restore puts a saved file back, removes a new one and leaves the rest", 
   assert.equal(fs.readFileSync(saved, "utf8"), "before");
   assert.equal(fs.existsSync(added), false);
   assert.equal(fs.readFileSync(other, "utf8"), "after");
+});
+
+// relay-revoke reads two files and keeps what it saw; it calls systemctl only to restart.
+function revoke(t) {
+  const root = scratch(t);
+  const paths = { allowList: path.join(root, "allowed"), grants: path.join(root, "grants"), revokeStateDir: path.join(root, "state") };
+  fs.mkdirSync(paths.revokeStateDir);
+  const script = path.join(render(t, "relay", { ...RELAY, ...paths }).out, "relay-revoke.sh");
+  const state = (name) => path.join(paths.revokeStateDir, name);
+  const run = (list, grants) => {
+    fs.writeFileSync(paths.allowList, list);
+    fs.writeFileSync(paths.grants, grants);
+    return spawnSync("sh", [script], { env: { PATH: process.env.PATH }, encoding: "utf8" });
+  };
+  const seen = () => fs.readFileSync(state("seen"), "utf8");
+  return { run, seen, state };
+}
+const KEPT = "a".repeat(64);
+const GONE = "b".repeat(64);
+const GUEST = "c".repeat(64);
+
+test("a removed endpoint waits out the restart gap and stays pending", linuxOnly, (t) => {
+  const { run, seen, state } = revoke(t);
+  assert.equal(run(`${KEPT}\n${GONE}\n`, "").status, 0);
+  const before = seen();
+  fs.writeFileSync(state("restarted"), `${Math.floor(Date.now() / 1000)}\n`);
+  const result = run(`${KEPT}\n`, "");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /1 removed, waiting/);
+  assert.equal(seen(), before);
+});
+
+test("a guest link that ends restarts nothing, and a bad line decides nothing", linuxOnly, (t) => {
+  const { run, seen } = revoke(t);
+  assert.equal(run(`${KEPT}\n`, `${GUEST} ${Date.now() + 60000}\n`).status, 0);
+  const ended = run(`${KEPT}\n`, "");
+  assert.equal(ended.status, 0, ended.stderr);
+  assert.equal(ended.stdout, "");
+  assert.ok(!seen().includes(GUEST));
+  const before = seen();
+  const bad = run("not an id\n", "");
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /nothing decided/);
+  assert.equal(seen(), before);
+});
+
+test("the byte cutoff starts a month from zero and reads nothing while switched off", linuxOnly, (t) => {
+  const root = scratch(t);
+  const values = { ...RELAY, configDir: root, cutoffStateDir: path.join(root, "state") };
+  const script = path.join(render(t, "relay", values).out, "relay-cutoff.sh");
+  const run = () => spawnSync("sh", [script], { env: { PATH: process.env.PATH }, encoding: "utf8" });
+  assert.equal(run().status, 0);
+  const carry = fs.readFileSync(path.join(root, "state", "carry"), "utf8");
+  assert.match(carry, /^\d{4}-\d{2} 0 0\n$/);
+  fs.writeFileSync(path.join(root, "relay-disabled"), "");
+  assert.equal(run().status, 0);
+  assert.equal(fs.readFileSync(path.join(root, "state", "carry"), "utf8"), carry);
+  const text = fs.readFileSync(script, "utf8");
+  assert.ok(text.indexOf('touch "$FLAG"') < text.indexOf('systemctl stop "$UNIT"'));
+});
+
+test("newer state is never overwritten, and old state goes only after the copy is proven", linuxOnly, (t) => {
+  const user = render(t, "engine", ENGINE).text("tool-user.sh");
+  const move = lines(user, 'if [[ -f "$NEW_HOME/.chat-state-separated" && -d "$NEW_STATE" ]]; then', "fi");
+  const root = scratch(t);
+  const [OLD_STATE, NEW_STATE] = ["old", "new"].map((name) => path.join(root, name));
+  for (const dir of [OLD_STATE, NEW_STATE]) {
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, "device.key"), dir);
+  }
+  const result = bash(`set -euo pipefail\n${move}`, { OLD_STATE, NEW_STATE, NEW_HOME: root });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /Refusing to merge or overwrite/);
+  for (const dir of [OLD_STATE, NEW_STATE]) assert.equal(fs.readFileSync(path.join(dir, "device.key"), "utf8"), dir);
+  const order = ['cp -a "$OLD_STATE" "$BACKUP/state"', "rsync -a", "diff -rq", 'rm -rf --one-file-system "$OLD_STATE"'].map((step) => move.indexOf(step));
+  assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1])), String(order));
+});
+
+test("only a device id may be set to allow, checked before anything changes and confirmed after", onWindows, (t) => {
+  const inbox = render(t, "engine", ENGINE).text("tool-inbox.sh");
+  const check = lines(inbox, "for id in $ALLOW; do", "done");
+  const bad = bash(`die() { echo "$*" >&2; exit 1; }\n${check}`, { ALLOW: "dev_zz" });
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /is not a device id/);
+  assert.equal(bash(`die() { exit 1; }\n${check}`, { ALLOW: `dev_${"0".repeat(32)}` }).status, 0);
+  const order = ["is not a device id", "is not a paired device here", 'install -d -m 0750', "share trust set", "was not recorded as allow"].map((step) => inbox.indexOf(step));
+  assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1])), String(order));
+});
+
+test("an api key is read only from a private file and is never written into the unit", linuxOnly, (t) => {
+  const alwaysOn = render(t, "engine", ENGINE).text("tool-always-on.sh");
+  const route = lines(alwaysOn, 'case "$ROUTE" in', "esac");
+  const key = path.join(scratch(t), "key");
+  fs.writeFileSync(key, "secret");
+  fs.chmodSync(key, 0o644);
+  const run = (env) => bash(`set -eu\ndie() { echo "$*" >&2; exit 1; }\n${route}`, env);
+  assert.match(run({ ROUTE: "cloud" }).stderr, /ROUTE is plan, api-key or local/);
+  assert.match(run({ ROUTE: "api-key", CRED_FILE: "", CRED_NAME: "tool-key" }).stderr, /needs CRED_FILE/);
+  assert.match(run({ ROUTE: "api-key", CRED_FILE: key, CRED_NAME: "tool-key" }).stderr, /mode 400 or 600/);
+  assert.match(route, /ROUTE_LINE="LoadCredentialEncrypted=\$CRED_NAME:\/etc\/tool\/credentials\/\$CRED_NAME\.cred"/);
 });
