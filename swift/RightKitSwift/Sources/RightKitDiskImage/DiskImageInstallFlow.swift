@@ -38,6 +38,8 @@ public enum DiskImageInstallCard {
     case several(mount: URL)
     case unsupported(mount: URL, reason: DiskImageUnsupportedReason)
     case nameTaken(DiskImageApp)
+    /// Another developer team signed the image, so the running app is not replaced by it.
+    case cannotReplaceItself(DiskImageApp)
     case question(DiskImageApp, choice: Choice, warning: Warning?)
     case alreadyInstalled(DiskImageApp, at: URL, ejected: Bool, downloadTrashed: Bool)
     case working(DiskImageApp, cancellable: Bool)
@@ -286,6 +288,10 @@ public final class DiskImageInstallFlow {
         host.record(.app(installed: app.copies.count, running: running.count,
                          signed: app.signatureValid, notarized: app.notarized,
                          auto: settings.installNewWithoutAsking, autoUpdate: settings.updateWithoutAsking))
+        if app.refusedByRunningApp {
+            ask(.cannotReplaceItself(app))
+            return
+        }
         if app.copies.isEmpty {
             if settings.installNewWithoutAsking, app.trusted, running.isEmpty {
                 runInstall(app, replacing: false)
@@ -296,7 +302,7 @@ public final class DiskImageInstallFlow {
             let installedNewest = app.copies.map(\.version).reduce(app.copies[0].version) {
                 $1.isNewer(than: $0) ? $1 : $0
             }
-            if settings.updateWithoutAsking, app.trusted, !app.differentPublisher,
+            if settings.updateWithoutAsking, app.trusted, !app.differentPublisher, !app.publisherUnknown,
                app.version.isNewer(than: installedNewest) {
                 runInstall(app, replacing: true)
             } else {

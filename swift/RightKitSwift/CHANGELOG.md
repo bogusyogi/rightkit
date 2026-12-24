@@ -3,6 +3,9 @@
 ## 0.13.1 - 2026-12-23
 - Fixed: the dictation pill could stay hovered when the pointer left just as its state or hint changed, so the capsule stayed expanded and an error stayed on screen. The hover is now read from the pointer. Not compiled.
 - Security fix: a disk image from another developer team with the same bundle id as an installed app was offered as Replace with no warning, or replaced it silently with update-without-asking on. It is now asked about with the `DiskImageInstallCard.Warning.differentPublisher` warning (source-breaking for an exhaustive switch), and an app never replaces itself with one. Not compiled.
+- Security fix: with update-without-asking on, a disk image replaced an installed copy whose developer team could not be read (unsigned, ad-hoc) without a question. It is now asked about. Not compiled.
+- Security fix: a disk image naming the app differently (`Name 2.app`, same bundle id) could, after Replace, trash the running app and install another team's. The install is now refused. Not compiled.
+- Fixed: after a change of developer team, or for an unsigned build, an app was offered Replace for itself and then always failed. It now gets the `DiskImageInstallCard.cannotReplaceItself` card instead (source-breaking for an exhaustive switch). Not compiled.
 - Fixed: transcripts already in history could count as new successes toward the review prompt when they loaded during `DictationLifecycleFlow` launch. Nothing counts until launch has noted the history. Not compiled.
 - Written, not compiled. RightKitAIUsage: `UsageArchive.readings(_:without:nicknames:)`, the readings a launch shows before its first fetch.
 - Fixed, not compiled: `RightKitToolLocator.isInstalled` put the tool name into the login-shell script, so a name from a folder such as `$(…)` ran as a command. It is passed as an argument now.

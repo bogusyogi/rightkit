@@ -73,6 +73,10 @@ public struct DiskImageApp: Sendable {
     public let notarized: Bool
     /// An installed copy is signed by a developer team that did not sign this app.
     public let differentPublisher: Bool
+    /// An installed copy names no developer team, so who published it cannot be compared.
+    public let publisherUnknown: Bool
+    /// Installing this would take the place of the running app, which another team signed.
+    public let refusedByRunningApp: Bool
     public let copies: [DiskImageInstalledCopy]
     public let nameTaken: Bool
     public let destinationURL: URL
@@ -182,6 +186,7 @@ public final class DiskImageInstallControl: @unchecked Sendable {
 /// into the applications folder, with replaced copies moved to the Trash.
 public struct DiskImageEngine: Sendable {
     public let applicationsFolder: URL
+    var runningApp = Bundle.main.bundleURL
     private let selfInstallPrefix: String
     private let releaseVolume: @Sendable (URL) async -> Void
     private let notice: @Sendable (DiskImageArbiterNotice) -> Void
@@ -268,7 +273,7 @@ public struct DiskImageEngine: Sendable {
         return nil
     }
 
-    private func describe(_ appURL: URL, on mountURL: URL, image imageURL: URL) -> DiskImageApp {
+    func describe(_ appURL: URL, on mountURL: URL, image imageURL: URL) -> DiskImageApp {
         let info = infoDictionary(of: appURL)
         let bundleID = info["CFBundleIdentifier"] as? String
         let name = (info["CFBundleDisplayName"] as? String)
@@ -288,6 +293,8 @@ public struct DiskImageEngine: Sendable {
             name: name, bundleID: bundleID, version: version(from: info),
             signatureValid: signature, notarized: notarized,
             differentPublisher: isFromDifferentPublisher(appURL, than: copies.map(\.url)),
+            publisherUnknown: copies.contains { teamIdentifier(of: $0.url) == nil },
+            refusedByRunningApp: isFromDifferentPublisher(appURL, than: copies.map(\.url).filter(isRunningApp)),
             copies: copies, nameTaken: occupied && !isCopy, destinationURL: destination)
     }
 
@@ -339,8 +346,12 @@ public struct DiskImageEngine: Sendable {
         }
     }
 
+    private func isRunningApp(_ url: URL) -> Bool {
+        url.resolvingSymlinksInPath().path == runningApp.resolvingSymlinksInPath().path
+    }
+
     /// Checked against Apple's certificate chain: the team an app merely claims can be made up.
-    private func isSigned(_ appURL: URL, byTeam team: String) -> Bool {
+    func isSigned(_ appURL: URL, byTeam team: String) -> Bool {
         guard team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return false }
         let text = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
         var code: SecStaticCode?
@@ -388,7 +399,9 @@ public struct DiskImageEngine: Sendable {
         if passes && app.signatureValid { passes = signatureIsValid(staged) }
         if passes && app.trusted { passes = gatekeeperNotarizes(staged, control: control) }
         // A different publisher already reported was put to the user, who chose to replace anyway.
-        if passes && !app.differentPublisher { passes = !isFromDifferentPublisher(staged, than: copies.map(\.url)) }
+        // That choice never covers the running app, whatever name the image gives its copy.
+        let compared = copies.map(\.url).filter { !app.differentPublisher || isRunningApp($0) }
+        if passes { passes = !isFromDifferentPublisher(staged, than: compared) }
         if control.isCancelled { discard(staging); return .init(outcome: .cancelled) }
         guard passes else { discard(staging); return .init(outcome: .failed(.verification)) }
 
