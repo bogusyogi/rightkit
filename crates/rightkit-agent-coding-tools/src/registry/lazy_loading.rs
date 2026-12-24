@@ -171,9 +171,9 @@ impl PromotedToolState {
     /// Evaluate one turn boundary: scan `messages` for `tool_search` results
     /// and fold any newly-discovered tool names into the accumulated set.
     /// Idempotent for an unchanged message list — calling it twice with the
-    /// same `messages` yields the same state and an empty event list the
-    /// second time. Returns every promotion (or promotion-refused-by-ceiling)
-    /// event recorded this turn.
+    /// same `messages` yields the same state and no new promotion (a name the
+    /// ceiling refused is reported again). Returns every promotion (or
+    /// promotion-refused-by-ceiling) event recorded this turn.
     ///
     /// `scoped_deferred_tool_names` is deterministic (transcript order, then
     /// name order within one result), so `order` never depends on HashSet
@@ -234,9 +234,18 @@ impl PromotedToolState {
     /// cap — the most recently scoped tools win slots, so a promotion beyond
     /// the cap still ships and re-scoping a starved-out tool restores it.
     pub fn scoped_for_request(&self) -> std::collections::HashSet<String> {
+        self.recent_without(|_| false)
+    }
+
+    /// [`Self::scoped_for_request`], giving no slot to a name `ships_anyway` answers for.
+    fn recent_without(
+        &self,
+        ships_anyway: impl Fn(&str) -> bool,
+    ) -> std::collections::HashSet<String> {
         self.order
             .iter()
             .rev()
+            .filter(|name| !ships_anyway(name))
             .take(MAX_SCOPED_DEFERRED_TOOL_SCHEMAS)
             .cloned()
             .collect()
@@ -300,13 +309,16 @@ fn scoped_deferred_tool_names(
     names
 }
 
+/// The names a queried `tool_search` found. The no-query name index (its entries carry a
+/// `category`) asks for nothing, and a core tool already ships in every request.
 fn tool_names_from_tool_search_result(summary: &str) -> Option<std::collections::HashSet<String>> {
     let values = serde_json::from_str::<serde_json::Value>(summary).ok()?;
     let names = values
         .as_array()?
         .iter()
+        .filter(|item| item.get("category").is_none())
         .filter_map(|item| item.get("name").and_then(|name| name.as_str()))
-        .filter(|name| !name.trim().is_empty())
+        .filter(|name| !name.trim().is_empty() && !is_core_tool(name))
         .map(|name| name.to_string())
         .collect::<std::collections::HashSet<_>>();
     Some(names)
@@ -372,7 +384,7 @@ pub fn tool_defs_for_messages(
     if tools.model_interface() == ModelToolInterface::FixedV1 {
         return fixed_v1_tool_defs(tools);
     }
-    let scoped_deferred_tools = promoted.scoped_for_request();
+    let scoped_deferred_tools = promoted.recent_without(|name| tools.is_eager_tool(name));
     // `Some(rank)` for a deferred tool shipped because `tool_search` promoted it, `None` for a
     // tool that ships on its own (prelude or eager).
     let promoted_rank = |tool: &dyn Tool| {
@@ -645,6 +657,36 @@ mod lazy_loading_tests {
 
         // Re-accumulating the same window is idempotent — no new events.
         assert!(state.accumulate(&turn2).is_empty());
+    }
+
+    #[tokio::test]
+    async fn only_a_queried_tool_search_promotes_and_never_a_core_tool() {
+        let workspace = tempfile::tempdir().unwrap();
+        let ctx = crate::context::ToolContext::new(
+            "s1",
+            workspace.path(),
+            rightkit_agent_policy::PermissionMode::Bypass,
+            rightkit_agent_policy::WorkspaceTrust::Trusted,
+        );
+        let index = crate::tool_search::ToolSearchTool::with_defaults()
+            .execute(serde_json::json!({}), &ctx)
+            .await;
+        let mut messages = tool_search_turn("s1", &[]);
+        if let rightkit_agent_engine_protocol::TranscriptMessage::Tool { summary, .. } =
+            &mut messages[1]
+        {
+            *summary = index.content;
+        }
+        let mut state = PromotedToolState::new();
+        assert!(state.accumulate(&messages).is_empty());
+
+        messages.extend(tool_search_turn(
+            "s2",
+            &["read_file".to_string(), "web_search".to_string()],
+        ));
+        state.accumulate(&messages);
+        assert_eq!(state.promoted_count(), 1);
+        assert!(state.promoted_names().contains("web_search"));
     }
 
     #[test]

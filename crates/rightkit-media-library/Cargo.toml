@@ -1,0 +1,35 @@
+[package]
+name = "rightkit-media-library"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+description = "Media library on SQLite: opened-history, watchlist, playback progress and unified search with optional TMDB watch providers."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_media_library"
+path = "src/lib.rs"
+
+[dependencies]
+# SQLite through rightkit-db (its re-exported rusqlite, bundled SQLite on every OS).
+rightkit-db = { version = "0.5.12", path = "../rightkit-db", features = ["bundled"] }
+# The TMDB key lives in the OS credential store the app passes in.
+rightkit-credentials = { version = "0.5.14", path = "../rightkit-credentials" }
+# TMDB calls, first-party to api.themoviedb.org.
+rightkit-http = { version = "0.4.2", path = "../rightkit-http", default-features = false }
+serde_json = "1"
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "thread-spawn: unified() looks up watch providers on scoped threads, at most Limits::provider_lookups, all joined before it returns; no timer, watcher or long-lived memory"

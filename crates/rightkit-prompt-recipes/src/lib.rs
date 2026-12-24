@@ -14,6 +14,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[cfg(feature = "commands")]
+pub mod brand_commands;
 pub mod brands;
 pub mod catalog;
 pub mod characters;
@@ -98,6 +100,7 @@ pub fn commands() -> Vec<&'static str> {
     all.extend_from_slice(characters::COMMANDS);
     all.extend_from_slice(recipe_catalogue::COMMANDS);
     all.extend_from_slice(swap_templates::COMMANDS);
+    all.extend_from_slice(brand_commands::COMMANDS);
     all
 }
 
@@ -142,6 +145,8 @@ pub fn dispatch(
         recipe_catalogue::handle(ctx, name, input)
     } else if swap_templates::COMMANDS.contains(&name) {
         swap_templates::handle(ctx, name, input)
+    } else if brand_commands::COMMANDS.contains(&name) {
+        brand_commands::handle(ctx, name, input)
     } else {
         return None;
     };

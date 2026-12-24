@@ -1,0 +1,11 @@
+# Changelog
+
+## 0.1.0
+
+- mpv helper (launch policy, typed controls, state reducer) and the Windows video child window, from an app.
+- A loopback URL must name exactly `127.0.0.1:<port>`; userinfo and other hosts after the prefix are refused.
+- `surface::place` and `surface::destroy` refuse windows that `surface::create_child` did not make.
+- Lines from mpv are limited to 8 MiB; a longer one is dropped.
+- A `load` that cannot reach the helper ends in the `helper_exited` error state, not in loading.
+- `--load-unsafe-playlists` is refused as an extra flag.
+- Written, not compiled.

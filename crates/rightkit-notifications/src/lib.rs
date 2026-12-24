@@ -39,12 +39,14 @@
 //! # Phone push
 //!
 //! [`push`] holds the network-free half of APNs phone alerts (alert shape, ES256 provider token,
-//! request description, response policy, device token registry). The HTTP/2 transport is the
-//! host's [`push::PushTransport`] and waits on the rightkit-http HTTP/2 decision.
+//! request description, response policy, device token registry). The HTTP/2 transport is a
+//! [`push::PushTransport`]: the host's own, or `push::HttpPushTransport` (feature `apns-http`).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[cfg(windows)]
+pub mod background;
 #[cfg(windows)]
 pub mod media_sound;
 mod platform;

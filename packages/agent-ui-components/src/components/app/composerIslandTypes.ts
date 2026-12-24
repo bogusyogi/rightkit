@@ -47,7 +47,7 @@ export interface ComposerIslandProps {
   cacheReadTokens: number;
   usageCacheCreationTokens: number;
   usageNote?: string;
-  permissionMode: PermissionMode;
+  permissionMode: PermissionMode | null;
   /** Compact the conversation. Rendered only when there is something to compact. */
   onCompact?: () => void;
   canCompact?: boolean;

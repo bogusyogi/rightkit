@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.11
+- Additive, moved from a host, not compiled: `ResidentSupervisor::supervise` (the tick thread), `resident_supervisor::installed_beside`, `spawn_engine` and `reason_line`.
 - Additive, moved from a host: `host_link::HostLink`, a program's calls to its own host (checked executable, kept poll connection, unreachable, unknown or refused), and `WindowsPublisherRefusal::reason_code`. Not compiled.
 - Additive, moved from a host: `instance_mutex::is_restricted_path`. Not compiled.
 - Additive, moved from a host, not compiled: `helper_status::HelperStatus`, one status line for a helper and a watch that reports its changes.
