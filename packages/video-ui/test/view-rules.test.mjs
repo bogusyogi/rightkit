@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { demoActive } from "../dist/app/demo/view.js";
+import { videoFinishingSettings } from "../dist/app/hooks/useVideoSettings.js";
+import { durationField, modelKey } from "../dist/app/lib/models.js";
+import { FINISHING_DEFAULTS, musicChoiceId, recipeStages } from "../dist/lib/presets.js";
 import { dragPreview } from "../dist/editor/gesture.js";
 import { readinessCheck } from "../dist/lib/readiness.js";
-import { qaVerdict, renderAspect, renderLoudness } from "../dist/lib/renderCard.js";
-import { retentionAt } from "../dist/lib/retention.js";
+import { qaVerdict, renderAspect, renderLoudness, shortsPlatform } from "../dist/lib/renderCard.js";
+import { retentionAt, retentionChart } from "../dist/lib/retention.js";
 
 // Fixed fault: a square render was labelled 16:9.
 test("each render preset reports its own frame shape", () => {
@@ -60,4 +63,45 @@ test("a render without captions still passes", () => {
   const verdict = qaVerdict({ render_hash: "h", status: "pass", issues: 0, checks });
   assert.equal(verdict.passed, true);
   assert.deepEqual(verdict.failed, []);
+});
+
+// Fixed fault: a free duration stopped at 30 s in one screen and 600 s in another.
+test("a model without limits offers what the engine accepts", () => {
+  assert.deepEqual(durationField({ type: "free", initial: 4 }), { type: "number", min: 1, max: 600, step: 0.5 });
+  assert.deepEqual(durationField({ type: "range", min: 2, max: 8, initial: 2 }), { type: "number", min: 2, max: 8, step: 1 });
+  assert.equal(modelKey({ provider: "p", model: "m" }), "p/m");
+});
+
+test("a recipe run lists its stages, then one render per format", () => {
+  const ids = recipeStages(["16:9", "9:16"]).map((row) => row.id);
+  assert.deepEqual(ids, ["transcribe", "analyse", "takes", "cut", "captions", "framing", "colour", "audio", "music", "render:16:9", "render:9:16"]);
+  assert.equal(musicChoiceId({ assetId: "a", sourceId: "s" }), "s");
+  assert.equal(musicChoiceId({ assetId: "a", sourceId: null }), "a");
+});
+
+test("a retention plot holds values to 0..100 and marks drops on the curve", () => {
+  const frame = { width: 110, height: 100, left: 10, right: 0, top: 0, bottom: 0 };
+  const chart = retentionChart([{ out_ms: 0, retention: 140 }, { out_ms: 1000, retention: -5 }], [{ out_start_ms: 1000 }], frame);
+  assert.equal(chart.path, "M10.0,0.0 L110.0,100.0");
+  assert.deepEqual([chart.markers[0].x, chart.markers[0].y, chart.maxMs], [110, 100, 1000]);
+  assert.equal(retentionChart([], [], frame).maxMs, 1);
+});
+
+test("a platform id is classed by the name in it", () => {
+  assert.equal(shortsPlatform("youtube-shorts"), "shorts");
+  assert.equal(shortsPlatform("vertical-short"), "shorts");
+  assert.equal(shortsPlatform("instagram-reels"), "reels");
+  assert.equal(shortsPlatform("TikTok"), "tiktok");
+  assert.equal(shortsPlatform("youtube"), null);
+});
+
+test("unset finishing settings read as the recipe's defaults", () => {
+  const unset = videoFinishingSettings({}, async () => {});
+  assert.deepEqual(
+    [unset.colorPreset, unset.audioPreset, unset.lutIntensity, unset.matchShots, unset.burnCaptions, unset.hdrPresetInUse],
+    [FINISHING_DEFAULTS.color, FINISHING_DEFAULTS.audio, "100", true, true, false],
+  );
+  // "None" for audio is a saved choice, not an unset one.
+  assert.equal(videoFinishingSettings({ audio_preset: "" }, async () => {}).audioPreset, "");
+  assert.equal(videoFinishingSettings({ color_preset: "hdr-soft" }, async () => {}).hdrPresetInUse, true);
 });

@@ -16,7 +16,10 @@ mod post;
 #[cfg(feature = "engine-commands")]
 pub(crate) use post::parse_stored_grade;
 #[cfg(feature = "engine-commands")]
-pub use post::{automatic_framing, saved_encoder, FinishRequest, Finishing, OneSource, PostFinish};
+pub use post::{
+    automatic_framing, framing_auto_approves, saved_encoder, FinishRequest, Finishing, OneSource,
+    PostFinish,
+};
 
 /// The value a project's saved recipe supplies for one finishing key. Recipe `finish` holds
 /// colour, audio, LUT and match settings; recipe `captions` holds the caption style and the burn

@@ -5,7 +5,7 @@ import { captionsShow, settingsSet, SETTINGS_CHANGED, type CaptionCue } from "..
 import { useMediaPlaybackId } from "../../lib/mediaAdapters.js";
 import { pickFile } from "../lib/dialog.js";
 import { genRightCallFailed, interpretAssetLibrary, interpretHost, interpretJobs, interpretRecover, placeModesFor, type GeneratedAsset, type HostInfo, type HostJob, type PlaceMode } from "../lib/genright.js";
-import { durationControl, ofKind, parseCatalog, pickModel, type CatalogKind, type ModelRow } from "../lib/models.js";
+import { durationControl, durationField, MAX_DURATION_S, modelKey, ofKind, parseCatalog, pickModel, type CatalogKind, type ModelRow } from "../lib/models.js";
 
 export type VideoAssetFilter = "all" | "broll" | "image" | "voice" | "music" | "sfx";
 export function videoAssetMatches(kind: string | null, filter: VideoAssetFilter): boolean {
@@ -219,7 +219,10 @@ export function useVideoAssets({ dir, onChanged, onRecovered, onActionError, onL
     try { await revealPath(videoAssetPath(dir, asset)); }
     catch (e) { if (stillSelected()) reportActionError(e, token); }
   };
-  return { host, jobs, assets, preview, setPreview, previewPath, previewPlaybackId, filter, setFilter, shown: (assets ?? []).filter((asset) => videoAssetMatches(asset.kind, filter)), busy, error, recovered, jobsActive, checkStatus, refresh, locate, jobAction, relink, reveal, isActive };
+  // Taken at render: a notice raised after the person moved to another project is dropped.
+  const stillCurrent = captureSelection?.() ?? isActive;
+  const ifCurrent = (report: () => void) => { if (stillCurrent()) report(); };
+  return { host, jobs, assets, preview, setPreview, previewPath, previewPlaybackId, filter, setFilter, shown: (assets ?? []).filter((asset) => videoAssetMatches(asset.kind, filter)), busy, error, recovered, jobsActive, checkStatus, refresh, locate, jobAction, relink, reveal, isActive, ifCurrent };
 }
 
 export function useVideoAssetPlacement({ dir, asset, onChanged, onPlaced, onError }: {
@@ -347,9 +350,9 @@ export function useVideoAssetGeneration({ dir, open, onChanged, onSucceeded, onE
   useEffect(() => { const next = models ? pickModel({ models, structuredDurations: true }, kind) : undefined; setModelState(next ?? null); setDuration(next ? durationControl(next).initial : undefined); }, [kind, models]);
   const setModel = (value: ModelRow | null) => { setModelState(value); setDuration(value ? durationControl(value).initial : undefined); };
   const shownModels = models ? ofKind({ models, structuredDurations: true }, kind) : [];
-  const chooseModel = (key: string) => setModel(shownModels.find((row) => `${row.provider}/${row.model}` === key) ?? null);
+  const chooseModel = (key: string) => setModel(shownModels.find((row) => modelKey(row) === key) ?? null);
   const needsSource = kind === "upscale" || kind === "lipsync";
-  const validDuration = duration === undefined || (Number.isFinite(duration) && duration > 0 && duration <= 600);
+  const validDuration = duration === undefined || (Number.isFinite(duration) && duration > 0 && duration <= MAX_DURATION_S);
   const canSubmit = open && !!model && shownModels.includes(model) && !!prompt.trim() && !needsSource && validDuration && !busy;
   const submit = async () => {
     const token = scope.current;
@@ -383,6 +386,6 @@ export function useVideoAssetGeneration({ dir, open, onChanged, onSucceeded, onE
       });
     }
   };
-  return { kind, setKind, prompt, setPrompt, models, model, setModel, chooseModel, shownModels, duration, setDuration, durationControl: durationControl(model ?? undefined), needsSource, busy, error, canSubmit, submit };
+  return { kind, setKind, prompt, setPrompt, models, model, setModel, chooseModel, shownModels, duration, setDuration, durationControl: durationControl(model ?? undefined), durationField: durationField(durationControl(model ?? undefined)), needsSource, busy, error, canSubmit, submit };
 }
 

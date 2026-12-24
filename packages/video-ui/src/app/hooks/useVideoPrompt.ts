@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { engineCall, errorMessage } from "../../lib/engine.js";
 import { genRightCallFailed, interpretHost, type HostInfo } from "../lib/genright.js";
-import { durationControl, findModel, ofKind, parseCatalog, pickModel, providersOf, spendTotal, type DurationControl, type ModelCatalog, type ModelKind, type ModelRow } from "../lib/models.js";
+import { durationControl, durationField, findModel, ofKind, parseCatalog, pickModel, providersOf, spendTotal, type DurationControl, type DurationField, type ModelCatalog, type ModelKind, type ModelRow } from "../lib/models.js";
 import type { AssembleForm, ShotInput, TitleDraft } from "../lib/assemble.js";
 
 const defaults = {
@@ -19,7 +19,7 @@ export const videoPromptOptions = {
   presets: ["youtube", "reels"],
 } as const;
 export type VideoPromptShot = ShotInput & { prompt: string };
-export type VideoPromptDuration = Extract<DurationControl, { type: "set" }> | { type: "number"; min: number; max: number; step: number };
+export type VideoPromptDuration = DurationField;
 
 export const videoPromptTitleHasSubtitle = (template: TitleDraft["template"]) => template === "lower_third";
 
@@ -126,14 +126,9 @@ export function useVideoPrompt({ busy, onSubmit }: { busy: boolean; onSubmit: (f
   const chooseModel = (kind: ModelKind, provider: string, model?: string) => catalog
     ? ofKind(catalog, kind).find((row) => row.provider === provider && (model === undefined || row.model === model))
     : undefined;
-  const shotDuration = (shot: VideoPromptShot): VideoPromptDuration => {
-    if (shot.kind === "video") {
-      const control = durationControl(findModel(catalog, shot.provider, shot.model));
-      if (control.type === "set") return control;
-      if (control.type === "range") return { type: "number", min: control.min, max: control.max, step: 1 };
-    }
-    return { type: "number", min: 1, max: 30, step: 0.5 };
-  };
+  // A still has no model limits: it takes the free field.
+  const shotDuration = (shot: VideoPromptShot): VideoPromptDuration =>
+    durationField(durationControl(shot.kind === "video" ? findModel(catalog, shot.provider, shot.model) : undefined));
   const form = useMemo<AssembleForm>(() => ({
     prompt, shots, narration: narrate ? { text: narration, ...voice } : null, titles, preset, render,
   }), [prompt, shots, narrate, narration, voice, titles, preset, render]);

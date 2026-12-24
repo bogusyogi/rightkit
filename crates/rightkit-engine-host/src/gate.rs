@@ -125,6 +125,59 @@ pub fn is_long<H>(table: &[Command<H>], method: &str, also_long: &[&str]) -> boo
     also_long.contains(&method) || find(table, method).is_some_and(|command| command.long)
 }
 
+/// The methods of the shared video engine commands that may run long: a host serves each on its own
+/// thread, so cancels and status calls stay live.
+pub const VIDEO_LONG_METHODS: &[&str] = &[
+    "render",
+    "generate",
+    "assemble",
+    "mic.align",
+    "motion.score",
+    "motion.storyboard",
+    "audio.reverb_throw",
+    "brief.run",
+    "colour.scopes",
+    "batch.run",
+    "bundle.export",
+    "bundle.import",
+    "broll.cover_silence",
+    "transcribe",
+    "autoedit.apply",
+    "shorts.accept",
+    "qa.run",
+    "package.build",
+    "source.verify",
+    "reframe.analyze",
+    "reframe.analyze_missing",
+    "reframe.render",
+    "recipe.run",
+    "clip.export",
+    "models.install",
+];
+
+/// The params that name the target of each shared video cancel method, most preferred first, for
+/// its dry run; `None` for a method that cancels nothing.
+pub fn video_cancel_keys(method: &str) -> Option<&'static [&'static str]> {
+    match method {
+        "genright.cancel" => Some(&["request_id"]),
+        "assemble.cancel" => Some(&["job", "assemble_id"]),
+        "render.cancel" | "transcribe.cancel" | "recipe.cancel" => Some(&["job"]),
+        _ => None,
+    }
+}
+
+/// The capabilities a method list adds to a doctor report: every method except a `*.cancel`, at
+/// version 1.
+pub fn method_capabilities<'a>(
+    methods: impl IntoIterator<Item = &'a &'a str>,
+) -> Vec<(String, u32)> {
+    methods
+        .into_iter()
+        .filter(|method| !method.ends_with(".cancel"))
+        .map(|method| (method.to_string(), 1))
+        .collect()
+}
+
 /// The names of the table's rows that are not long.
 pub fn quick_names<H>(table: &[Command<H>]) -> HashSet<&'static str> {
     table
@@ -149,6 +202,26 @@ mod tests {
         assert!(GATE.owned_unless(&["a.read"], "a.read").is_ok());
         let refused = GATE.owned_unless(&["a.read"], "a.write").unwrap_err();
         assert_eq!(refused.code, "read_only");
+    }
+
+    #[test]
+    fn a_cancel_is_never_long_and_never_a_capability() {
+        for cancel in [
+            "genright.cancel",
+            "assemble.cancel",
+            "render.cancel",
+            "transcribe.cancel",
+            "recipe.cancel",
+        ] {
+            assert!(video_cancel_keys(cancel).is_some());
+            assert!(!VIDEO_LONG_METHODS.contains(&cancel));
+            assert!(method_capabilities(&[cancel]).is_empty());
+        }
+        assert_eq!(video_cancel_keys("render"), None);
+        assert_eq!(
+            method_capabilities(&["render", "render.cancel"]),
+            [("render".to_string(), 1)]
+        );
     }
 
     #[test]

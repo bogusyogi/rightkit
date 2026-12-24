@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { assetUrl } from "../../lib/asset.js";
+import { BATCH_PRESETS } from "../../lib/presets.js";
 import { errorCode, errorMessage, onEngineEvent } from "../../lib/engine.js";
 import {
   batchCover, batchCreate, batchList, batchRun, batchStatus, recipeCancel, SETTINGS_CHANGED, variantsList,
@@ -42,8 +43,6 @@ function publish(dir: string, changes: Partial<ProjectState>) {
   for (const listener of subscriptions.get(dir) ?? []) listener();
 }
 
-const presetOrder: readonly BatchPreset[] = ["youtube", "reels", "tiktok", "square"];
-
 function toggle<T>(old: Set<T>, value: T, enabled: boolean) {
   const next = new Set(old);
   if (enabled) next.add(value);
@@ -67,7 +66,7 @@ type Selection = {
 type Detail = { doc: BatchDocument | null; reading: boolean; drift?: string[]; compareError?: string; readError?: string };
 const emptyDetail: Detail = { doc: null, reading: false };
 
-export function useVideoBatchDelivery({ dir, onChanged }: { dir: string; onChanged?: (dir: string) => void | Promise<void> }) {
+export function useVideoBatchDelivery({ dir, onChanged, captureSelection }: { dir: string; onChanged?: (dir: string) => void | Promise<void>; captureSelection?: () => () => boolean }) {
   const [variants, setVariants] = useState<string[]>([]);
   const [presets, setPresets] = useState<Set<BatchPreset>>(() => new Set(["youtube"]));
   const [timelines, setTimelines] = useState<Set<string>>(() => new Set([""]));
@@ -212,7 +211,7 @@ export function useVideoBatchDelivery({ dir, onChanged }: { dir: string; onChang
 
   const timelineOptions = ["", ...variants];
   const planned = timelineOptions.filter((variant) => timelines.has(variant)).flatMap((variant) =>
-    presetOrder.filter((preset) => presets.has(preset)).map((preset) => ({ variant: variant || undefined, preset })),
+    BATCH_PRESETS.filter((preset) => presets.has(preset)).map((preset) => ({ variant: variant || undefined, preset })),
   );
   const canCreate = planned.length > 0 && !writing && !running;
 
@@ -236,9 +235,12 @@ export function useVideoBatchDelivery({ dir, onChanged }: { dir: string; onChang
     }
   };
 
-  const create = async () => {
+  /** `onCreated` runs only when the person is still on the selection they created from. */
+  const create = async (onCreated?: (id: string) => void) => {
     if (!canCreate) return;
+    const stillSelected = captureSelection?.();
     const created = await write("create", () => batchCreate(dir, planned), (document, token) => select(token, document.id, document));
+    if (created?.id && (stillSelected?.() ?? true)) onCreated?.(created.id);
     return created?.id;
   };
 

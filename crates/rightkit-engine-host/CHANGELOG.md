@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.3
+- Additive, moved from CutRight, not compiled: `is_dry_run`, and in `gate` the shared video engine's `VIDEO_LONG_METHODS`, `video_cancel_keys` and `method_capabilities`.
 - Additive, written, not compiled: `access` (`Apps`, `Methods`, `Family`, `may_call`, `owner_ui_required`, `ChatStart`), who may call what on a resident engine and the chat start gate (bogusyogi/prana#774).
 - Additive, written, not compiled: `sync_methods` (the `sync.*` method sets and `profile_call_deletes`).
 - Additive, from a host: `env::Env::for_app_or_exit`, the running engine's environment for an app id and data folder. Adds `rightkit-fs` (`app-dirs`). Written, not compiled.

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.6 (unpublished)
+- Moved from CutRight, not compiled: `engine::cancel_job` (the `{job}` cancel reply) and `finishing::framing_auto_approves` (a dry run never approves framing). `cmd::render::RenderHost` now gives its `Finishing` and `face_tracks` instead of building the finished look, so only `cmd::render` places captions: `FinishRequest::place_captions` is gone, and `Finishing::render_finish`, the look of a derived render, passes `face_tracks` whether to approve.
 - New, moved from CutRight's cutaway and finish skills: `keeplist` (the `START END label` list an editor writes) and `cmd::reverb` (`audio.reverb_throw`: a dry clip whose last 0.7 s bloom into a SoX Freeverb tail, peak -3 dB). Needs `sox` on PATH. Not compiled.
 - Additive, moved from CutRight, not compiled: under `engine-commands`, `cmd::settings` (`settings.get`/`set` with revision, compare-and-set and the library caption-style copy; the host supplies its `recipe` check), `cmd::export` (`export.fcpxml`, `export.otio`) and `cmd::transcript` (`transcript.show`); with no feature, `project::default_project_home`, which `cmd::storage::default_project_root` now calls. Requires `rightkit-app-settings` 0.4.7.
 - New, moved from CutRight: `cmd::render` (the project `render` over a host's `RenderHost`, with the automatic caption placement and its saved evidence), `render::{RenderFinish, next_job_id}`, `Finishing::render_finish`, `source::{verify_id, verify_timeline, verify_placed}` and `captions::music_duck_windows`. Not compiled.

@@ -41,11 +41,8 @@ pub struct Finishing {
 pub struct FinishRequest<'a> {
     pub timeline: &'a Timeline,
     pub preset: Preset,
-    /// As in [`Finishing::filters`].
+    /// As in [`Finishing::filters`]; `false` is a dry run.
     pub write: bool,
-    /// Choose a caption style from the picture when captions burn and none is set, before the
-    /// filters are built.
-    pub place_captions: bool,
 }
 
 /// Finishing filters for one timeline.
@@ -81,6 +78,12 @@ pub fn automatic_framing(dir: &Path, env: &Env) -> Result<bool, ProjectError> {
         }
     }
     Ok(false)
+}
+
+/// Whether this request approves framing without a reviewer: as [`automatic_framing`] says, and
+/// never for a dry run.
+pub fn framing_auto_approves(dir: &Path, env: &Env, dry_run: bool) -> Result<bool, ProjectError> {
+    Ok(!dry_run && automatic_framing(dir, env)?)
 }
 
 /// The saved export encoder: the project's value, then the app's, then `auto`.
@@ -356,21 +359,49 @@ impl Finishing {
 
     /// The finished look of `request.timeline` at `request.preset`, from the project's settings in
     /// force: its captions, its filters and the room-tone choice, with the encoder left automatic.
-    /// `face_tracks` is the host's framing; it runs after captions and before the filters, so a refused one
+    /// `face_tracks` is the host's framing, told whether to approve it without a reviewer
+    /// ([`framing_auto_approves`]); it runs after captions and before the filters, so a refused one
     /// writes nothing.
+    ///
+    /// This is the look of a render derived from the main one (a variant, a short, a clip). The
+    /// project's own render is `cmd::render`, which alone also places captions from the picture.
     pub fn render_finish(
         &self,
         env: &Env,
         p: &Project,
         tools: &MediaTools,
         request: FinishRequest<'_>,
-        face_tracks: impl FnOnce() -> Result<Option<FaceTracks>, ProjectError>,
+        face_tracks: impl FnOnce(bool) -> Result<Option<FaceTracks>, ProjectError>,
+    ) -> Result<RenderFinish, ProjectError> {
+        self.assemble(env, p, tools, request, false, face_tracks)
+    }
+
+    /// [`Finishing::render_finish`] for the main render: when captions burn and no style is set,
+    /// one is chosen from the picture, before the framing and the filters.
+    pub(crate) fn main_render_finish(
+        &self,
+        env: &Env,
+        p: &Project,
+        tools: &MediaTools,
+        request: FinishRequest<'_>,
+        face_tracks: impl FnOnce(bool) -> Result<Option<FaceTracks>, ProjectError>,
+    ) -> Result<RenderFinish, ProjectError> {
+        self.assemble(env, p, tools, request, true, face_tracks)
+    }
+
+    fn assemble(
+        &self,
+        env: &Env,
+        p: &Project,
+        tools: &MediaTools,
+        request: FinishRequest<'_>,
+        place_captions: bool,
+        face_tracks: impl FnOnce(bool) -> Result<Option<FaceTracks>, ProjectError>,
     ) -> Result<RenderFinish, ProjectError> {
         let FinishRequest {
             timeline: tl,
             preset,
             write,
-            place_captions,
         } = request;
         let settings = self.settings(env, &p.dir)?;
         let track = captions::burn_track(&p.dir, tl, preset, captions_burn(&settings))?;
@@ -379,7 +410,7 @@ impl Finishing {
         if place_captions && !track.cues.is_empty() && caption_style.is_none() {
             (caption_style, caption_placement) = captions::placement::choose(p, tools, preset)?;
         }
-        let face_tracks = face_tracks()?;
+        let face_tracks = face_tracks(framing_auto_approves(&p.dir, env, !write)?)?;
         let color_dir = p.dir.join(RENDERS_DIR).join(".color");
         let out = BuildEnv {
             work_dir: &color_dir,

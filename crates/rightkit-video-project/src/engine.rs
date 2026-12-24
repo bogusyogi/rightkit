@@ -48,6 +48,18 @@ pub fn bad(msg: impl Into<String>) -> ProjectError {
     ProjectError::BadInput(msg.into())
 }
 
+/// A `*.cancel {job}` method: asks `cancel` to stop job `job`, and answers whether it was running.
+pub fn cancel_job(
+    params: &Value,
+    cancel: impl FnOnce(&str) -> bool,
+) -> Result<Value, ProjectError> {
+    let job = params
+        .get("job")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("missing param: job"))?;
+    Ok(json!({"job": job, "cancelled": cancel(job)}))
+}
+
 pub fn io_err(context: String) -> impl FnOnce(std::io::Error) -> ProjectError {
     move |e| ProjectError::io(context.clone(), e)
 }
@@ -504,4 +516,17 @@ pub fn parse_fps(text: &str) -> Result<Fps, ProjectError> {
         },
     };
     Fps::new(num, den).map_err(|_| bad())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cancel_needs_a_job_and_says_whether_it_was_running() {
+        let reply = cancel_job(&json!({"job": "r1"}), |job| job == "r1").expect("a reply");
+        assert_eq!(reply, json!({"job": "r1", "cancelled": true}));
+        let error = cancel_job(&json!({}), |_| panic!("nothing to cancel")).unwrap_err();
+        assert!(matches!(error, ProjectError::BadInput(m) if m == "missing param: job"));
+    }
 }

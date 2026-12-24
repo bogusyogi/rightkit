@@ -24,3 +24,12 @@ export const qaVerdict = (report: QaReportRow) => ({
   passed: report.status === "pass" && report.issues === 0,
   failed: failedQaChecks(report.checks),
 });
+
+/** Which short-form platform an engine platform id is for; null when it names none of them. */
+export function shortsPlatform(id: string): "shorts" | "reels" | "tiktok" | null {
+  const s = id.toLowerCase();
+  if (s.includes("short")) return "shorts";
+  if (s.includes("reel")) return "reels";
+  if (s.includes("tiktok")) return "tiktok";
+  return null;
+}

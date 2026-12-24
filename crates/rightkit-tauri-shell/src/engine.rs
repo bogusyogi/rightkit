@@ -171,6 +171,19 @@ impl EnginePolicy {
         self
     }
 
+    /// A deadline class: [`EnginePolicy::method_timeout`] for each of `methods`. A method named
+    /// again, here or later, takes the later deadline.
+    pub fn timeout_class(
+        mut self,
+        timeout: Duration,
+        methods: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        for method in methods {
+            self = self.method_timeout(method, timeout);
+        }
+        self
+    }
+
     pub fn restart_policy(mut self, policy: RestartPolicy) -> Self {
         self.restart = Some(policy);
         self
@@ -1262,6 +1275,21 @@ mod policy_tests {
             Some(Duration::from_secs(10))
         );
         assert_eq!(policy.timeout_for("other", None), None);
+    }
+
+    #[test]
+    fn a_deadline_class_covers_its_methods_and_a_later_class_wins() {
+        let policy = EnginePolicy::default()
+            .timeout_class(Duration::from_secs(600), ["render", "edit"])
+            .timeout_class(Duration::from_secs(300), ["edit", "undo"]);
+        let fallback = Some(Duration::from_secs(10));
+        for (method, seconds) in [("render", 600), ("edit", 300), ("undo", 300), ("other", 10)] {
+            assert_eq!(
+                policy.timeout_for(method, fallback),
+                Some(Duration::from_secs(seconds)),
+                "{method}"
+            );
+        }
     }
 
     #[test]

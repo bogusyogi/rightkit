@@ -7,6 +7,7 @@
 //! - [`import_generated_manifest`]: a shot manifest into clips.
 //! - [`assets_list`], [`assets_place`], [`assets_relink`], [`cover_silence`]: the imported library.
 //! - [`find_music`], [`place_music`]: an imported asset as the music bed.
+//! - [`handle_method`]: the wire methods over all of the above.
 //!
 //! The host describes itself once with a [`Host`]. Only [`generate()`], [`assemble()`],
 //! [`regenerate()`] and [`recover()`] can submit a paid request, and [`recover()`] only one that was
@@ -15,6 +16,7 @@
 //! Events are JSON objects with an `event` field.
 
 mod assemble;
+mod command;
 mod error;
 mod generate;
 mod generated;
@@ -28,6 +30,7 @@ pub use assemble::{
     assemble, assemble_job, assemble_status, cancel, AssembleInput, AssembleReq, Narration,
     RenderCall, Shot, TitleSpec,
 };
+pub use command::{handle_method, Hooks};
 pub use error::{Error, Result, WireError};
 pub use generate::{generate, generate_job, GenerateInput, GenerateReq, RequestedKind};
 pub use generated::import_generated_manifest;

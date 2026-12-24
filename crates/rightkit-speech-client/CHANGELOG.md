@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Breaking for an exhaustive match, not compiled: `QueueReason::WaitingForModelLease`, the `waiting_for_model_lease` reason that used to arrive as `Other`. Same wire bytes.
+- Additive, not compiled: `service_running`, moved from `rightkit-ingest-engine`.
 - Additive, moved from a host, not compiled: `Dictation::held`, `VoiceFailure::{refused_caller, joined_start, joined_stop}` and `dictation::settings::open_mic_privacy`: which failure a host command answers. (bogusyogi/coderight#567)
 
 ## 0.5.5

@@ -208,6 +208,13 @@ pub fn read_live_record(suite_root: &Path) -> Option<ServiceRecord> {
     })
 }
 
+/// True when a speech service is live under the machine's suite root right now.
+pub fn service_running() -> bool {
+    default_suite_root()
+        .ok()
+        .is_some_and(|root| read_live_record(&root).is_some())
+}
+
 fn read_installed(suite_root: &Path) -> Option<InstalledEngine> {
     serde_json::from_slice(&std::fs::read(installed_heardright_path(suite_root)).ok()?).ok()
 }

@@ -682,7 +682,9 @@ fn progress_reporter() -> impl FnMut(&Progress) + Send + 'static {
                     format!("queued behind other jobs (position {position})")
                 }
                 QueueReason::LoadingModel => "waiting for the model to load".to_string(),
-                QueueReason::Other(why) => format!("queued: {why}"),
+                QueueReason::WaitingForModelLease | QueueReason::Other(_) => {
+                    format!("queued: {}", reason.as_str())
+                }
             },
             Progress::Running { .. } => "transcribing".to_string(),
             Progress::Reconnecting { .. } | Progress::HandoffRetry { .. } => {

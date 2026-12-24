@@ -2,6 +2,9 @@
 
 ## 0.3.0
 
+- Added, moved from a host, not built or run: the engine's preset ids, shipped defaults, `MUSIC_LEVEL_DB`, `LUT_INTENSITY_PCT`, `recipeStages` and `musicChoiceId`; `retentionChart`, `shortsPlatform`, `modelKey`, `durationField` and `MAX_DURATION_S`. `videoFinishingSettings` and `videoEditingSettings` also answer each control's value; `useVideoAssets` answers `ifCurrent`, `useVideoAssetGeneration` `durationField`; `useVideoBatchDelivery` takes `captureSelection` and `create` an `onCreated`; `useDemoCatalog`.
+- Changed: `useVideoPrompt().shotDuration` offers up to 600 s, what the engine accepts, where a model names no limits (was 30).
+
 Breaking: the package ships no screens, styles or wording. A host draws its own editor and pages and passes its words in.
 
 - Removed: every component (`TimelineEditorView`, `Timeline`, the inspectors and panels, `NativePlayer`, `StagePlayer`, `useTimelinePreview`, `RangePreview`, `DesktopWorkspace`, the pages, `OnboardingGate`, `DemoSettings`, `PlayheadIndicator`), the UI pieces and icons, `./styles.css`, `./app.css`, `configureLegal` and the legal gate's copy and look, `setHostAppName`, `framingLabel`, `CAPTION_STYLES`, `HDR_UNAVAILABLE_NOTICE`, `phaseLabel` and the capability reasons (`unsupported`). Dependencies on `@rightkit/legal`, `legal-ui` and `onboarding` go with them.

@@ -470,6 +470,8 @@ pub enum QueueReason {
     DictationActive,
     BehindJobs,
     LoadingModel,
+    /// Another app holds the speech model; the queued job has asked it to yield.
+    WaitingForModelLease,
     Other(String),
 }
 
@@ -479,6 +481,7 @@ impl QueueReason {
             Self::DictationActive => "dictation_active",
             Self::BehindJobs => "behind_jobs",
             Self::LoadingModel => "loading_model",
+            Self::WaitingForModelLease => "waiting_for_model_lease",
             Self::Other(s) => s,
         }
     }
@@ -487,6 +490,7 @@ impl QueueReason {
             "dictation_active" => Self::DictationActive,
             "behind_jobs" => Self::BehindJobs,
             "loading_model" => Self::LoadingModel,
+            "waiting_for_model_lease" => Self::WaitingForModelLease,
             o => Self::Other(o.into()),
         }
     }
@@ -1351,6 +1355,14 @@ fn valid_info(value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Hosts already send these bytes: a typed reason must read and write the same ones.
+    #[test]
+    fn a_model_lease_wait_keeps_its_wire_name() {
+        let reason = QueueReason::from_wire("waiting_for_model_lease");
+        assert_eq!(reason, QueueReason::WaitingForModelLease);
+        assert_eq!(reason.as_str(), "waiting_for_model_lease");
+    }
 
     #[test]
     fn role_wire_names_round_trip_and_rank_orders_takeover() {

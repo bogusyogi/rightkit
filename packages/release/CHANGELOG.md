@@ -1,5 +1,6 @@
 # Changelog
 ## 0.6.120-rc.38
+- Additive, moved from an app: `right-release corresponding-source` (`corresponding-source.mjs`) validates binary-runtime rows and writes deterministic corresponding-source archives and manifests, and `right-release schema-check` (`schema-check.mjs`) validates JSON files against a JSON Schema subset. Differences from the replaced scripts: the manifest names this module as `generator` and always ends lines with LF, zstd bytes come from Node, and non-string names and paths are refused instead of crashing. Not run.
 - Additive, moved from an app: `clear-staged-dir.mjs` empties a folder a build stages into and writes the marker a `command` sidecar produces. Not run.
 - Additive, moved from an app: `release-truth.mjs` `releaseIdentityProblems`, a product's bundle identity, update provider, own check among the build inputs and forbidden binary-scan names.
 - Additive, moved from an app, not built: `templates/nsis-file-type-icons.nsh`, per-format Explorer icons (`RK_FILE_TYPE_ICON`, `RK_REFRESH_SHELL_ICONS`). The shipped template already creates, identifies and removes the Start Menu shortcut, so a hooks file should not.

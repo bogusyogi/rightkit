@@ -11662,7 +11662,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-contrast"
-version = "0.1.0"
+version = "0.1.1"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "rightkit-control"

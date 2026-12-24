@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { videoAppHost } from "../../host.js";
 import { engineCall, errorMessage } from "../../lib/engine.js";
-import { storageClear, storageStatus } from "../../lib/media.js";
+import { DEFAULT_CAPTION_STYLE, storageClear, storageStatus } from "../../lib/media.js";
+import { FINISHING_DEFAULTS } from "../../lib/presets.js";
+import { HDR_COLOR_PRESETS } from "../../hooks/useHdrToSdr.js";
 import { pickFile, pickFolder } from "../lib/dialog.js";
 
 /** Stable host-supplied controllers and application version. */
@@ -20,10 +22,13 @@ export function useVideoSettings<Backend, Models>(createBackend: () => Backend, 
 }
 
 type SettingsSet = (key: string, value: unknown) => Promise<void>;
+/** A saved value as the control shows it, or what unset means. */
+const asShown = (value: unknown, fallback: string | number) => String(value ?? fallback);
 
 export function videoEditingSettings(values: Record<string, unknown>, set: SettingsSet) {
   const formats = (values.default_formats as string[] | undefined) ?? ["16:9"];
   return {
+    cutStyle: asShown(values.cut_preset, FINISHING_DEFAULTS.cutStyle),
     formats,
     toggleFormat: (format: string) => set("default_formats", formats.includes(format)
       ? formats.filter((value) => value !== format)
@@ -32,7 +37,17 @@ export function videoEditingSettings(values: Record<string, unknown>, set: Setti
 }
 
 export function videoFinishingSettings(values: Record<string, unknown>, set: SettingsSet) {
+  const colorPreset = asShown(values.color_preset, FINISHING_DEFAULTS.color);
   return {
+    colorPreset,
+    /** The saved colour preset needs HDR to SDR. */
+    hdrPresetInUse: (HDR_COLOR_PRESETS as readonly string[]).includes(colorPreset),
+    audioPreset: asShown(values.audio_preset, FINISHING_DEFAULTS.audio),
+    lutPath: asShown(values.lut_path, ""),
+    lutIntensity: asShown(values.lut_intensity, FINISHING_DEFAULTS.lutIntensity),
+    matchShots: values.match_shots !== false,
+    burnCaptions: values.burn_captions !== false,
+    captionStyle: asShown(values.caption_style, DEFAULT_CAPTION_STYLE),
     autoFraming: values.framing_approval === "auto",
     setAutoFraming: (enabled: boolean) => set("framing_approval", enabled ? "auto" : "review"),
     setLutIntensity: (value: string) => set("lut_intensity", Number(value)),

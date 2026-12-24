@@ -88,6 +88,21 @@ export function pickModel(c: ModelCatalog, kind: CatalogKind, want?: { provider:
   return priced[0] ?? rows[0];
 }
 
+/** A catalog row's picker value. */
+export const modelKey = (m: Pick<ModelRow, "provider" | "model">) => `${m.provider}/${m.model}`;
+
+/** The longest generation `rightkit-video-gen` accepts: it refuses durations outside (0, 600] seconds. */
+export const MAX_DURATION_S = 600;
+
+export type DurationField = Extract<DurationControl, { type: "set" }> | { type: "number"; min: number; max: number; step: number };
+
+/** The input a duration control needs: the model's closed set, or a number field with its limits. */
+export function durationField(control: DurationControl): DurationField {
+  if (control.type === "set") return control;
+  if (control.type === "range") return { type: "number", min: control.min, max: control.max, step: 1 };
+  return { type: "number", min: 1, max: MAX_DURATION_S, step: 0.5 };
+}
+
 export type SpendLine = { label: string; estUsd: number | null };
 
 /** Sum of the known per-item estimates; `unpriced` counts items the host app has no estimate for. */
