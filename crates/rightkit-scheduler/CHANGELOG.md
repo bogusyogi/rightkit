@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0
+- No caller could check a cron expression without running it, so `schedule_cron` kept a second parser. New `time::validate_cron` checks every item of all five fields. Not compiled.
 - Add `store::ScheduleStore`, the one way to read and change a workspace's `schedules.json`: a lock is held from the read to the write, a record keeps the fields a build does not know, and a file that does not parse is reported and left as it is. New `rightkit-fs` features `fs` and `lock`. Not compiled.
 - Data loss fixed (`synced`): a synced schedule that found no room (50 are held) was reported as landed and then deleted on every computer. It now waits for room. A refused row, also one of a kind only a newer version knows, is settled and not offered again; a database error is no longer swallowed. Breaking: `service::apply_synced_row` returns `SyncedRow`.
 - Additive: `ticker::spawn`, the thread that runs a host schedule tick; feature `sync`, module `synced` (`ScheduleRows`). New dependency `rightkit-wait`. Written, not compiled.
