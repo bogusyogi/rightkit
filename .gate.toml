@@ -437,7 +437,7 @@ features = "content,supervisor"
 features = "circle-keys,devicelink"
 
 [workspace.rightkit-remote-gateway]
-features = "mcp-server"
+features = "engine-door,mcp-server"
 
 [workspace.rightkit-spend]
 features = "project-budgets"
