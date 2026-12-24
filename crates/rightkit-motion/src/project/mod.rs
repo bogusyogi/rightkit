@@ -11,7 +11,8 @@
 //!   clips, audio, warnings and the composition document). It renders nothing.
 //! - [`path`]: the text and containment checks every caller-named path passes before the disk is read.
 //!
-//! Feature `project`, no extra dependencies. File I/O happens only in [`scaffold`] and [`plan`].
+//! Feature `project`, which enables `rightkit-fs` for atomic writes. File I/O happens only in
+//! [`scaffold`] and [`plan`].
 
 pub mod path;
 pub mod plan;
@@ -23,6 +24,7 @@ pub use plan::{plan, PlanRequest, RenderPlan};
 pub use scaffold::{scaffold, ScaffoldRequest, Scaffolded};
 pub use template::{ParamDef, ParamKind, TemplateDef};
 
+use serde_json::Value;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
@@ -64,6 +66,8 @@ pub enum ProjectError {
     NetworkPath { key: &'static str },
     #[error("param {id} ({kind}) has an invalid value")]
     InvalidParam { id: String, kind: &'static str },
+    #[error("param {id} must be a string or number")]
+    ParamType { id: String },
     #[error("template {template} has no param {param}")]
     UnknownParam { template: String, param: String },
     #[error("project_dir must be an absolute path without ..")]
@@ -100,7 +104,7 @@ impl ProjectError {
         match self {
             Self::InvalidInput(_) => "invalid_input",
             Self::NetworkPath { .. } => "network_path",
-            Self::InvalidParam { .. } => "invalid_param",
+            Self::InvalidParam { .. } | Self::ParamType { .. } => "invalid_param",
             Self::UnknownParam { .. } => "unknown_param",
             Self::InvalidProjectDir => "invalid_project_dir",
             Self::ProjectExists { .. } => "project_exists",
@@ -128,6 +132,29 @@ impl From<std::io::Error> for ProjectError {
 /// A request text field: trimmed, and absent when empty.
 pub(crate) fn text(value: &Option<String>) -> Option<&str> {
     value.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// A text field of a JSON request, read as the app read it: trimmed and absent when empty, and
+/// absent when the value is not a string.
+pub(crate) fn str_field(input: &Value, key: &str) -> Option<String> {
+    input
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// An integer field of a JSON request: absent or null is `None`; anything but a non-negative
+/// integer is `invalid_input`.
+pub(crate) fn int_field(input: &Value, key: &str) -> Result<Option<u64>, ProjectError> {
+    match input.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| ProjectError::InvalidInput(format!("{key} must be an integer"))),
+    }
 }
 
 /// A URL-safe name: ASCII letters and digits in lower case, single dashes between them, at most

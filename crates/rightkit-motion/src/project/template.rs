@@ -5,6 +5,7 @@
 
 use super::ProjectError;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// Longest text parameter, in characters.
@@ -69,11 +70,17 @@ pub struct TemplateDef {
 /// and so is a given name the template does not declare.
 pub fn check_params(
     template: &TemplateDef,
-    given: &BTreeMap<String, String>,
+    given: &BTreeMap<String, Value>,
 ) -> Result<BTreeMap<String, String>, ProjectError> {
     let mut out = BTreeMap::new();
     for p in &template.params {
-        let raw = given.get(&p.id).unwrap_or(&p.default);
+        // A string is taken as it is, a number as its JSON text (`5` is "5"). Any other value is refused.
+        let raw: String = match given.get(&p.id) {
+            None => p.default.clone(),
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Number(n)) => n.to_string(),
+            Some(_) => return Err(ProjectError::ParamType { id: p.id.clone() }),
+        };
         let ok = match p.kind {
             ParamKind::Color => {
                 let h = raw.strip_prefix('#').unwrap_or("");
@@ -88,7 +95,7 @@ pub fn check_params(
                 kind: p.kind.name(),
             });
         }
-        out.insert(p.id.clone(), escape_html(raw));
+        out.insert(p.id.clone(), escape_html(&raw));
     }
     if let Some(k) = given
         .keys()
@@ -102,12 +109,14 @@ pub fn check_params(
     Ok(out)
 }
 
-/// Escapes the four characters that end a text node or a quoted attribute.
+/// Escapes the five characters that end a text node or a quoted attribute, so a value cannot
+/// close either quote style.
 pub fn escape_html(raw: &str) -> String {
     raw.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 /// Replaces each `{{key}}` in `html` whose key is in `values`, reading left to right once.
@@ -163,16 +172,51 @@ mod tests {
         }
     }
 
-    fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, Value> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), Value::String(v.to_string())))
+            .collect()
+    }
+
+    fn strings(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
     }
 
+    fn values(pairs: &[(&str, Value)]) -> BTreeMap<String, Value> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+    }
+
+    #[test]
+    fn a_json_number_is_taken_as_its_text_as_the_app_did() {
+        let t = def(vec![p("seconds", ParamKind::Number, "1")]);
+        let out = check_params(&t, &values(&[("seconds", serde_json::json!(5))])).unwrap();
+        assert_eq!(out["seconds"], "5");
+    }
+
+    #[test]
+    fn a_non_string_non_number_value_is_refused_with_invalid_param() {
+        let t = def(vec![p("a", ParamKind::Text, "")]);
+        for bad in [serde_json::json!({"seconds": 5}), serde_json::json!(null), serde_json::json!(true)] {
+            let err = check_params(&t, &values(&[("a", bad)])).unwrap_err();
+            assert_eq!(err.code(), "invalid_param");
+        }
+    }
+
+    #[test]
+    fn an_apostrophe_cannot_close_a_single_quoted_attribute() {
+        assert_eq!(escape_html("a'b"), "a&#39;b");
+        let t = def(vec![p("a", ParamKind::Text, "")]);
+        let out = check_params(&t, &map(&[("a", "x' onload='y")])).unwrap();
+        assert!(!out["a"].contains('\''));
+    }
+
     #[test]
     fn fill_replaces_each_token_once_and_never_rescans_a_value() {
-        let values = map(&[("a", "{{b}}"), ("b", "X")]);
+        let values = strings(&[("a", "{{b}}"), ("b", "X")]);
         // Whatever the map order, a value that spells a token stays as typed.
         for _ in 0..50 {
             assert_eq!(fill("{{a}} {{b}}", &values), "{{b}} X");
@@ -181,14 +225,14 @@ mod tests {
 
     #[test]
     fn fill_leaves_an_unknown_token_and_a_triple_brace_as_written() {
-        let values = map(&[("x", "V")]);
+        let values = strings(&[("x", "V")]);
         assert_eq!(fill("{{nope}} {{x}}", &values), "{{nope}} V");
         assert_eq!(fill("{{{x}}}", &values), "{V}");
     }
 
     #[test]
     fn fill_handles_multibyte_text_and_an_unclosed_token() {
-        let values = map(&[("x", "V")]);
+        let values = strings(&[("x", "V")]);
         assert_eq!(fill("héllo {{x}} {{open", &values), "héllo V {{open");
     }
 

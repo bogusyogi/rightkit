@@ -53,6 +53,13 @@ pub fn resolve_inside(root: &Path, rel: &str) -> Option<PathBuf> {
     Some(root.join(p))
 }
 
+/// True when `p` exists and its real path, with symlinks followed, lies under `root_real`, the real
+/// path of the project folder. A lexically inside name can be a link out of the folder.
+pub fn real_inside(root_real: &Path, p: &Path) -> bool {
+    p.canonicalize()
+        .is_ok_and(|real| real.starts_with(root_real))
+}
+
 /// A URL that names a remote resource: `http:`, `https:` or protocol-relative `//`.
 pub fn is_remote(src: &str) -> bool {
     let s = src.trim().to_ascii_lowercase();
@@ -121,6 +128,22 @@ mod tests {
             resolve_inside(root, " sub/index.html?v=2#top "),
             Some(root.join("sub/index.html"))
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_out_of_the_folder_is_not_inside_it() {
+        let outside = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let secret = outside.path().join("secret.html");
+        std::fs::write(&secret, "x").unwrap();
+        let link = root.path().join("link.html");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        let root_real = root.path().canonicalize().unwrap();
+        assert!(!real_inside(&root_real, &link));
+        let own = root.path().join("own.html");
+        std::fs::write(&own, "x").unwrap();
+        assert!(real_inside(&root_real, &own));
     }
 
     #[test]

@@ -5,21 +5,22 @@
 //! Every path the project names is judged by text first, then contained in the project folder.
 
 use super::path::{
-    is_bundled_gsap, is_network_or_device, is_remote, refuse_network, resolve_inside,
+    is_bundled_gsap, is_network_or_device, is_remote, real_inside, refuse_network, resolve_inside,
 };
 use super::scan::{parse_tags, Tag};
 use super::{
-    slugify, text, ProjectConfig, ProjectError, DEFAULT_ENTRY, DEFAULT_FPS, DEFAULT_QUALITY,
-    DEFAULT_WORKERS, FPS_RANGE, MAX_DURATION_S, QUALITIES, SIZE_RANGE, WORKERS_RANGE,
+    int_field, slugify, str_field, text, ProjectConfig, ProjectError, DEFAULT_ENTRY, DEFAULT_FPS,
+    DEFAULT_QUALITY, DEFAULT_WORKERS, FPS_RANGE, MAX_DURATION_S, QUALITIES, SIZE_RANGE,
+    WORKERS_RANGE,
 };
 use crate::composition::{CompositionDoc, MAX_FRAMES};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use serde_json::Value;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
-/// A plan request, as the host reads it from its caller. Absent fields take the defaults.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
+/// A plan request. Build it with [`PlanRequest::from_value`] from the caller's JSON.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlanRequest {
     /// The project folder. Required; must be a local, existing folder.
     pub project_dir: Option<String>,
@@ -30,6 +31,39 @@ pub struct PlanRequest {
     pub fps: Option<u64>,
     pub workers: Option<u64>,
     pub quality: Option<String>,
+}
+
+impl PlanRequest {
+    /// Reads the caller's JSON object. Text fields that are not strings are absent, as the app read
+    /// them. `fps` and `workers` must be integers when given, else `invalid_input`; their ranges are
+    /// checked by [`plan`].
+    pub fn from_value(input: &Value) -> Result<Self, ProjectError> {
+        Ok(Self {
+            project_dir: str_field(input, "project_dir"),
+            entry_file: str_field(input, "entry_file"),
+            project_slug: str_field(input, "project_slug"),
+            fps: int_field(input, "fps")?,
+            workers: int_field(input, "workers")?,
+            quality: str_field(input, "quality"),
+        })
+    }
+}
+
+/// The first problem with an audio clip's numbers, by attribute name. A value must be finite and not
+/// negative: NaN and infinity are not times or volumes.
+fn audio_problem(c: &AudioClip) -> Option<&'static str> {
+    let bad = |v: f64| !v.is_finite() || v < 0.0;
+    if bad(c.start) {
+        Some("data-start")
+    } else if c.duration.is_some_and(bad) {
+        Some("data-duration")
+    } else if bad(c.media_start) {
+        Some("data-media-start")
+    } else if bad(c.volume) {
+        Some("data-volume")
+    } else {
+        None
+    }
 }
 
 /// An `<audio>` element the render mixes.
@@ -77,6 +111,14 @@ pub fn plan(req: &PlanRequest, cfg: &ProjectConfig) -> Result<RenderPlan, Projec
     if !dir.is_dir() {
         return Err(ProjectError::ProjectMissing(dir_raw.to_string()));
     }
+    // Containment is checked against the real folder: a link inside it may point out.
+    let root_real = dir
+        .canonicalize()
+        .map_err(|_| ProjectError::ProjectMissing(dir_raw.to_string()))?;
+    // A path the project names, if it is a file that really lies inside the folder.
+    let local = |rel: &str| {
+        resolve_inside(&dir, rel).filter(|p| p.is_file() && real_inside(&root_real, p))
+    };
 
     let entry_raw = text(&req.entry_file).unwrap_or(DEFAULT_ENTRY);
     let entry_invalid = || {
@@ -94,6 +136,9 @@ pub fn plan(req: &PlanRequest, cfg: &ProjectConfig) -> Result<RenderPlan, Projec
     let entry_path = resolve_inside(&dir, &entry).ok_or_else(entry_invalid)?;
     if !entry_path.is_file() {
         return Err(ProjectError::EntryMissing(entry_path.display().to_string()));
+    }
+    if !real_inside(&root_real, &entry_path) {
+        return Err(entry_invalid());
     }
 
     let fps = in_range("fps", req.fps, DEFAULT_FPS, FPS_RANGE)?;
@@ -120,8 +165,7 @@ pub fn plan(req: &PlanRequest, cfg: &ProjectConfig) -> Result<RenderPlan, Projec
     let width = num(root, "data-width").unwrap_or(1920.0) as u32;
     let height = num(root, "data-height").unwrap_or(1080.0) as u32;
     let duration = num(root, "data-duration").ok_or(ProjectError::NoDuration)?;
-    // `!(x > 0.0)` also refuses NaN.
-    if !(duration > 0.0) || duration > MAX_DURATION_S {
+    if !duration.is_finite() || duration <= 0.0 || duration > MAX_DURATION_S {
         return Err(ProjectError::InvalidDuration);
     }
     if !SIZE_RANGE.contains(&width) || !SIZE_RANGE.contains(&height) {
@@ -152,11 +196,8 @@ pub fn plan(req: &PlanRequest, cfg: &ProjectConfig) -> Result<RenderPlan, Projec
                         warnings.push(format!(
                             "remote script {src} needs network and is not bundled"
                         ));
-                    } else if !is_remote(src) {
-                        match resolve_inside(&dir, src) {
-                            Some(p) if p.is_file() => {}
-                            _ => errors.push(format!("script not found in project: {src}")),
-                        }
+                    } else if !is_remote(src) && local(src).is_none() {
+                        errors.push(format!("script not found in project: {src}"));
                     }
                 }
             }
@@ -171,27 +212,31 @@ pub fn plan(req: &PlanRequest, cfg: &ProjectConfig) -> Result<RenderPlan, Projec
                     warnings.push(format!("remote media {src} is not rendered"));
                     continue;
                 }
-                match resolve_inside(&dir, src) {
-                    Some(p) if p.is_file() => {
-                        if t.name == "audio" {
-                            audio.push(AudioClip {
-                                src: src.clone(),
-                                start: num(t, "data-start").unwrap_or(0.0),
-                                duration: num(t, "data-duration"),
-                                media_start: num(t, "data-media-start").unwrap_or(0.0),
-                                volume: num(t, "data-volume").unwrap_or(1.0),
-                            });
+                if local(src).is_none() {
+                    errors.push(format!("{} not found in project: {src}", t.name));
+                } else if t.name == "audio" {
+                    let clip = AudioClip {
+                        src: src.clone(),
+                        start: num(t, "data-start").unwrap_or(0.0),
+                        duration: num(t, "data-duration"),
+                        media_start: num(t, "data-media-start").unwrap_or(0.0),
+                        volume: num(t, "data-volume").unwrap_or(1.0),
+                    };
+                    match audio_problem(&clip) {
+                        Some(attr) => {
+                            errors.push(format!("audio {src} has a {attr} that is not a finite number of zero or more"))
                         }
+                        None => audio.push(clip),
                     }
-                    _ => errors.push(format!("{} not found in project: {src}", t.name)),
                 }
             }
             _ => {}
         }
         if let Some(src) = t.attrs.get("data-composition-src") {
-            match resolve_inside(&dir, src) {
-                Some(p) if p.is_file() => subs.push(src.clone()),
-                _ => errors.push(format!("sub-composition not found in project: {src}")),
+            if local(src).is_some() {
+                subs.push(src.clone());
+            } else {
+                errors.push(format!("sub-composition not found in project: {src}"));
             }
         }
         if t.attrs.contains_key("data-start")
@@ -219,8 +264,10 @@ pub fn plan(req: &PlanRequest, cfg: &ProjectConfig) -> Result<RenderPlan, Projec
     let slug = slugify(text(&req.project_slug).unwrap_or(folder_name), fallback);
 
     // Alpha comes from the scaffolded meta.json (templates marked alpha); absent means opaque.
-    let alpha = std::fs::read(dir.join("meta.json"))
-        .ok()
+    let meta = dir.join(super::scaffold::META_FILE);
+    let alpha = Some(meta)
+        .filter(|m| real_inside(&root_real, m))
+        .and_then(|m| std::fs::read(m).ok())
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
         .and_then(|m| m.get("alpha").and_then(|v| v.as_bool()))
         .unwrap_or(false);
