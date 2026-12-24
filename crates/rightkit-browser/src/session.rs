@@ -677,6 +677,7 @@ impl BrowserSession {
             network: opts.network.clone(),
             events: opts.on_event.clone(),
             page_allowed: StdMutex::default(),
+            consented: matches!(opts.profile, ProfileSpec::ImportedFrom { .. }).into(),
         });
         let fixture_mode = fixture_proxy_policy.is_some();
         #[cfg(windows)]
@@ -1766,5 +1767,48 @@ mod tests {
         assert_eq!(resolved, path);
         drop(guard);
         assert!(path.is_dir());
+    }
+
+    #[tokio::test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+    )]
+    async fn a_consented_session_types_nothing_into_a_password_field_however_it_is_reached() {
+        if let Err(error) = crate::chrome_for_testing_path(None) {
+            assert!(
+                std::env::var_os("GITHUB_ACTIONS").is_none(),
+                "no Chrome: {error}"
+            );
+            println!("[browser] SKIP password field guard: {error}");
+            return;
+        }
+        let session = BrowserSession::launch(LaunchOptions::default())
+            .await
+            .unwrap();
+        // A real consented profile cannot be imported in a test; this is what launch sets for one.
+        session.guard.consented.store(true, Ordering::SeqCst);
+        let page = session.new_page("about:blank").await.unwrap();
+        page.eval(
+            "document.body.innerHTML='<input id=u><input id=pw type=password>';\
+             document.getElementById('u').focus()",
+        )
+        .await
+        .unwrap();
+        // The Tab moves the focus on to the password field part way through the text.
+        assert!(page.type_text("a\tsecret").await.is_err());
+        let pw = crate::Target::css("#pw");
+        assert!(page.type_text("s").await.is_err());
+        assert!(page.press("s").await.is_err());
+        assert!(page.fill(&pw, "secret", true).await.is_err());
+        let values = page
+            .eval("[document.getElementById('u').value,document.getElementById('pw').value]")
+            .await
+            .unwrap();
+        assert_eq!(values, serde_json::json!(["a", ""]));
+        page.fill(&crate::Target::css("#u"), "name", true)
+            .await
+            .unwrap();
+        session.close().await.unwrap();
     }
 }

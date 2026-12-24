@@ -961,6 +961,8 @@ pub(crate) struct Guard {
     /// that also passed as a `Connect` request; the proxy does not decide those CONNECTs again
     /// (#925). Plain-`http` proxy requests are always decided.
     pub page_allowed: Mutex<HashSet<(String, u16)>>,
+    /// Set for a consented real-profile session: typing into a password field is refused.
+    pub consented: std::sync::atomic::AtomicBool,
 }
 
 /// The `(host, port)` the proxy is asked to CONNECT to for this request; plain `http` has none.
@@ -1438,6 +1440,7 @@ mod tests {
                 e2.lock().unwrap().push(e.clone())
             })),
             page_allowed: Mutex::default(),
+            consented: Default::default(),
         };
         let before = SystemTime::now();
         let err = block_on(g.check_url(Some("p1"), "http://10.0.0.1/", "Navigation")).unwrap_err();

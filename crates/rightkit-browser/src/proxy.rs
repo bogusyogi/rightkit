@@ -758,6 +758,7 @@ mod tests {
             network: NetworkPolicy::default(),
             events: None,
             page_allowed: Mutex::default(),
+            consented: Default::default(),
         });
         let server_endpoint = endpoint();
         let proxy = PinProxy::start_fixture(
@@ -824,6 +825,7 @@ mod tests {
                     }
                 })),
                 page_allowed: Mutex::default(),
+                consented: Default::default(),
             });
             let proxy = PinProxy::start(guard.clone()).await.unwrap();
             Harness {

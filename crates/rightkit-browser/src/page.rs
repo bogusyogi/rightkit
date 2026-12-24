@@ -1644,6 +1644,7 @@ impl BrowserPage {
             kind,
             DispatchKeyEventType::KeyDown | DispatchKeyEventType::RawKeyDown
         ) {
+            self.refuse_password_input(&d.key).await?;
             self.design_gesture.stamp();
         }
         let mut p = DispatchKeyEventParams::new(kind);
@@ -1660,6 +1661,21 @@ impl BrowserPage {
         }
         self.inner.execute(p).await.map_err(cdp)?;
         Ok(())
+    }
+
+    /// In a consented real-profile session, refuses a key that could write into the element that
+    /// has focus now when that element is a password field or cannot be seen into. Asked before
+    /// every key, because an earlier key or the page can move the focus.
+    async fn refuse_password_input(&self, key: &str) -> Result<()> {
+        if !self.guard.consented.load(Ordering::SeqCst) || keeps_field(key) {
+            return Ok(());
+        }
+        if self.eval_internal(FOCUS_TAKES_INPUT_JS).await?.as_bool() == Some(true) {
+            return Ok(());
+        }
+        Err(BrowserError::Denied(
+            "typing into a password field, or a field that cannot be checked, is refused".into(),
+        ))
     }
 
     async fn press_locked(&self, spec: &str) -> Result<()> {
@@ -2077,6 +2093,40 @@ async fn push_capped(sink: &Arc<Mutex<Vec<ConsoleLine>>>, line: ConsoleLine) {
     }
     g.push(line);
 }
+
+/// Keys that move, submit or modify and never change the focused field's value.
+fn keeps_field(key: &str) -> bool {
+    matches!(
+        key,
+        "Shift"
+            | "Control"
+            | "Alt"
+            | "Meta"
+            | "Tab"
+            | "Enter"
+            | "Escape"
+            | "ArrowLeft"
+            | "ArrowUp"
+            | "ArrowRight"
+            | "ArrowDown"
+            | "Home"
+            | "End"
+            | "PageUp"
+            | "PageDown"
+    )
+}
+
+/// True when the element that has focus, through open shadow roots and readable frames, is known
+/// not to be a password field. A frame that cannot be read, and an element that may hide a closed
+/// shadow root, are not known.
+const FOCUS_TAKES_INPUT_JS: &str = r#"(()=>{let e=document.activeElement;while(e){
+if(e.shadowRoot&&e.shadowRoot.activeElement){e=e.shadowRoot.activeElement;continue}
+const t=e.localName;
+if(t==='iframe'||t==='frame'||t==='object'||t==='embed'){const d=e.contentDocument;if(!d)return false;e=d.activeElement;continue}
+if(t==='input')return e.type!=='password'&&!/password/i.test(e.getAttribute('autocomplete')||'');
+if(e.isContentEditable||e===e.ownerDocument.body)return true;
+return !(t.includes('-')||/^(article|aside|blockquote|div|footer|h[1-6]|header|main|nav|p|section|span)$/.test(t))}
+return true})()"#;
 
 fn describe(t: &Target) -> String {
     match t {
