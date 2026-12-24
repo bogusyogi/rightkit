@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Added `undoRunNotice`: the message and tone after an undo, moved from the desktop app. The host passes the wording. Not compiled.
 - The shown permission mode stayed old after a plan approval, a slash command or a turn; it is now read again each time. Not compiled.
 - After reading the away digest, everything watched since still counted as missed; the place follows the transcript again. Not compiled.
 - A browser refusal from one chat stayed on screen in the next; switching chats now clears it. Not compiled.

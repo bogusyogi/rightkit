@@ -271,3 +271,8 @@ export function projectSessionRail(input: SessionRailSummaryInput) {
     rosterById: new Map((roster?.agents ?? []).map((row) => [row.subSessionId, row])),
   };
 }
+
+/** The session's own tasks, or the task graph while it has none. */
+export function railTasks<T>(tasks: readonly T[], taskGraph: readonly T[] | null | undefined) {
+  return tasks.length > 0 ? tasks : (taskGraph ?? []);
+}

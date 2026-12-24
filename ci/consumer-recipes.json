@@ -989,7 +989,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-components/README.md": "1bde10ae98a511ee26bda91f39b0c772d9e4cb0b63d7864b677e65dd3673f3c0",
         "ci/consumers/npm/agent-ui-components/consumer.mjs": "c6bd63327acffd627bece40ece86561bb3f07797c44986b76091e306ff67366c",
-        "ci/consumers/npm/agent-ui-components/entries.mjs": "635f7746119ec967803a8c7236830f46866706ab4cb3cddaa9ed9566cf803379",
+        "ci/consumers/npm/agent-ui-components/entries.mjs": "26090c7aef74400f2c33f5f0041277d4cd8bb7391436a129d46d202187e356e4",
         "ci/consumers/npm/agent-ui-components/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-components/package.json": "9893e7d88b994ca7466219f6c17446050ee061324be567f943b953895ad6a8e1",
         "ci/consumers/npm/agent-ui-components/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -1207,7 +1207,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-core/README.md": "fc0e5c2e662c7e76a9c0adfe76b04a29217e296da4522ed78cc020ee69f2f362",
         "ci/consumers/npm/agent-ui-core/consumer.mjs": "a846f88bb80ce740a39a787a39be8a9fc372a29244015089ae53d26bc87e59c7",
-        "ci/consumers/npm/agent-ui-core/entries.mjs": "eb3b57c848e29be6d36acdd59023edf6011d8c11b20caa6f10e3daa7108772f3",
+        "ci/consumers/npm/agent-ui-core/entries.mjs": "309b2579e5d0a69ae3f2e079a555effaf3198d5a0cc5c183b46e5a387a0ef2f8",
         "ci/consumers/npm/agent-ui-core/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-core/package.json": "5f2fb0e4aa7f0208d2f3eefcacf6bcd076991698e73a8c17b63462f03599b129",
         "ci/consumers/npm/agent-ui-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -1305,7 +1305,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-hooks/README.md": "aa9f2a57f96de24cb82889a5d7b2caa5ac3a20f41cc5d4e88fc8621c0cd3d8b6",
         "ci/consumers/npm/agent-ui-hooks/consumer.mjs": "6c4e10486c901ac090f16a7254606f1abe510a744317a6ec7901b217d035a0f8",
-        "ci/consumers/npm/agent-ui-hooks/entries.mjs": "f57991e41b7e1dc2afb7379a7698d74b0c0b2c095caa006c22bf55226c997612",
+        "ci/consumers/npm/agent-ui-hooks/entries.mjs": "b2938ed2cfc3f10639e20fbcddb2cb6006c8021e4985e4d9bcf12d84d42f36e0",
         "ci/consumers/npm/agent-ui-hooks/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-hooks/package.json": "c74727c4124471866e438867e1744dc36498c7bf6301e0742ea0243073bc68b1",
         "ci/consumers/npm/agent-ui-hooks/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -1399,7 +1399,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-settings/README.md": "26aa80301a672100c3fa9ba405aafc075ef29900b7202f8099e87c5aa0a2a9c4",
         "ci/consumers/npm/agent-ui-settings/consumer.mjs": "17acb8c44538e8e92a0bcf8c29c53cfc2156158d8658dd27b6ed5e05c7fe7f81",
-        "ci/consumers/npm/agent-ui-settings/entries.mjs": "7253280cd518a7f637c2e713ea5ee7f739f046fcd6ca32b3452d47723392f307",
+        "ci/consumers/npm/agent-ui-settings/entries.mjs": "80aace369460e0fa77cfb6d54fcad15d09f1f2243846943f8e1c83a580c2bfa3",
         "ci/consumers/npm/agent-ui-settings/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-settings/package.json": "c26baf0f730427f151795d3a6585a13e0e78516657ed9fed505a1ff68291fa24",
         "ci/consumers/npm/agent-ui-settings/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -1545,7 +1545,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-workbench/README.md": "3fc96db2e1a394f29039d0e1bdc80b54b5d0402b87f8ba4ee8b9f4b75158eec0",
         "ci/consumers/npm/agent-ui-workbench/consumer.mjs": "334fca0c7df65b6335e2bb0ac404b3e58aafe743997abbc6715f8da6f376eb20",
-        "ci/consumers/npm/agent-ui-workbench/entries.mjs": "ce38a86d1c89e7551de3d4a417ab1ea4eb13db4f3cf233741f0135ef4a924f56",
+        "ci/consumers/npm/agent-ui-workbench/entries.mjs": "659b07be684a1289e11e99b0d6bd87d0f032a67f2474e7bf658baf6d6fb96dd4",
         "ci/consumers/npm/agent-ui-workbench/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-workbench/package.json": "3d1e6105da87b2aa44dfa04c2917ce3b42f8980913f684ae173dacd0a6ffb91b",
         "ci/consumers/npm/agent-ui-workbench/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",

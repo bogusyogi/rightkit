@@ -21,7 +21,7 @@ export const entries = {
   "./components/review/reviewDiffModel": {"values":["anchorOf","groupByScope","groupHunks","lineLabelOf","placeComments"],"types":["CommentTarget","GroupedScope","Hunk","KeyedRow","ReviewDiffLabels"]},
   "./components/review/runChangesClient": {"values":["captureRunChanges","decideProposal","getDiffBody","getRunChangesInventory","getRunChangesSummary","recordRevisionComment","undoRunChange"],"types":["AnchorStatus","CaptureSnapshotRequest","CaptureSnapshotResponse","ChangeClassification","ChangeEntry","ChangeStage","CommentKind","DiffBodyRequest","DiffBodyResponse","DiffRow","GitBaselineSummary","HunkDecision","InventoryRequest","Proposal","ProposalDecisionRequest","ProposalDecisionResponse","ProposalState","RevisionUpdateRequest","RevisionUpdateResponse","RunChangesInventory","RunChangesRequestError","RunChangesSummary","UndoBody","UndoRequest","UndoResponse"]},
   "./components/review/runChangesStore": {"values":["INITIAL_RUN_CHANGES_STATE","filterRowsForSearch","findEntriesByClassification","reducer","totalAdditionsDeletions"],"types":["RevisionComment","RunChangesAction","RunChangesState","StaleAnchorAlert"]},
-  "./components/review/undoRunFiles": {"values":["undoRunFiles"],"types":["UndoRunFilesOutcome"]},
+  "./components/review/undoRunFiles": {"values":["undoRunFiles","undoRunNotice"],"types":["UndoRunFilesOutcome","UndoRunNoticeWording"]},
   "./components/review/useEditedFiles": {"values":["useEditedFiles"]},
   "./components/review/useReviewDiff": {"values":["useReviewDiff"],"types":["UseReviewDiffOptions"]},
   "./components/review/useReviewPane": {"values":["applyEntryStage","formatRevisionRequest","useReviewPane"],"types":["UseReviewPaneOptions"]},
