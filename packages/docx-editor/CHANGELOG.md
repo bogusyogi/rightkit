@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.3
+- Fixed: a comment inside a tracked change could be saved as a reply to another comment with the same number, and be deleted with it.
 - Fixed: Print and Save as PDF hold every page of a document of 8 pages or more. Pages away from the view came out blank or were left off.
 - Fixed: a crafted Word file could pass the size check before opening, through shifted or miscounted ZIP records or a part larger than it declares. All are refused.
 

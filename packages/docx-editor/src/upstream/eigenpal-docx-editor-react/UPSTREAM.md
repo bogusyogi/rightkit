@@ -13,6 +13,7 @@ Files here differ from the published release and are kept in upstream formatting
 | Header, footer, page setup and note edits call `onChange` and are steps of the body's undo history; `useHistory` and its page-wide undo keys are removed | `components/DocxEditor.tsx` (`pushEdit`), `components/DocxEditor/documentStep.ts` |
 | A save holds an open header or footer, edits outside the body text, and the text typed while it ran | `components/DocxEditor/hooks/useFileIO.ts`, `useHeaderFooterEditing.ts`, `components/InlineHeaderFooterEditor.tsx` |
 | Comments the engine cannot mark stay in the list and the file; removed ones return on undo | `components/DocxEditor/commentPlaces.ts`, `hooks/useCommentManagement.ts`, `useDocumentLoader.ts` |
+| The link of a comment to a tracked change is `revisionParentId`, not `parentId` | `components/DocxEditor/commentFactories.ts`, `hooks/useCommentLifecycle.ts`, `useFileIO.ts`, `hooks/useCommentSidebarItems.tsx`, `components/CommentMarginMarkers.tsx` |
 | An empty comment list empties the file's comment parts | `components/DocxEditor/emptyComments.ts` |
 | Editor-wide keys need the focus in this editor | `components/DocxEditor/hooks/useKeyboardShortcuts.ts` |
 | The view follows a later change of `readOnly`, and refuses every change of the document while it is on; cards and menus leave out what would change it | `components/DocxEditor/HiddenProseMirror.tsx`, `hooks/useContextMenus.ts`, `components/sidebar/*Card.tsx` |
