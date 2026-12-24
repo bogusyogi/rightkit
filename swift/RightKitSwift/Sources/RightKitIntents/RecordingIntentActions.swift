@@ -59,6 +59,20 @@ public enum RecordingIntentActions {
 }
 
 extension RecordingIntentActions {
+    /// Runs a stop. A failure is given to `failed`, then thrown in the form `report` gives it.
+    public static func reportingStop(
+        _ stop: @MainActor () async throws -> String,
+        failed: @MainActor (any Error) -> Void,
+        report: @MainActor (any Error) -> any Error
+    ) async throws -> String {
+        do {
+            return try await stop()
+        } catch {
+            failed(error)
+            throw report(error)
+        }
+    }
+
     public enum ToggleResult: Equatable, Sendable {
         case stoppedByDriver(String)
         case stoppedAcrossProcesses(String)

@@ -31,6 +31,9 @@ public struct DictationLifecycleSteps<TranscriptID: Hashable> {
     /// Returns true when a review should be requested.
     public var recordReviewSuccess: @MainActor () -> Bool
     public var requestReview: @MainActor () -> Void
+    /// Whether the home screen is up without finished setup, as in a test launch. A queued shortcut
+    /// runs there too.
+    public var isHomeForced: @MainActor () -> Bool
 
     public init(
         recordHydrationDeferred: @escaping @MainActor () -> Void,
@@ -52,7 +55,8 @@ public struct DictationLifecycleSteps<TranscriptID: Hashable> {
         runPendingShortcut: @escaping @MainActor () async -> Void,
         refreshMicrophonePermission: @escaping @MainActor () -> Void,
         recordReviewSuccess: @escaping @MainActor () -> Bool,
-        requestReview: @escaping @MainActor () -> Void
+        requestReview: @escaping @MainActor () -> Void,
+        isHomeForced: @escaping @MainActor () -> Bool = { false }
     ) {
         self.recordHydrationDeferred = recordHydrationDeferred
         self.isOnboardingComplete = isOnboardingComplete
@@ -74,6 +78,7 @@ public struct DictationLifecycleSteps<TranscriptID: Hashable> {
         self.refreshMicrophonePermission = refreshMicrophonePermission
         self.recordReviewSuccess = recordReviewSuccess
         self.requestReview = requestReview
+        self.isHomeForced = isHomeForced
     }
 }
 
@@ -109,7 +114,7 @@ public final class DictationLifecycleFlow<TranscriptID: Hashable> {
         steps.refreshDevices()
         steps.prepareHaptics()
         steps.presentRequestedScreen()
-        if steps.mayRunShortcutAtLaunch() { await steps.runPendingShortcut() }
+        if steps.mayRunShortcutAtLaunch() || steps.isHomeForced() { await steps.runPendingShortcut() }
         isHydrated = true
     }
 
@@ -127,7 +132,7 @@ public final class DictationLifecycleFlow<TranscriptID: Hashable> {
             Task { await steps.syncTranscripts() }
         }
         if !reducedResources { steps.refreshInsights() }
-        if steps.isOnboardingComplete() {
+        if steps.isOnboardingComplete() || steps.isHomeForced() {
             Task { await steps.runPendingShortcut() }
         }
         steps.refreshMicrophonePermission()
