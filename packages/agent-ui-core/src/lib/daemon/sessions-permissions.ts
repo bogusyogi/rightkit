@@ -25,7 +25,7 @@ import type {
   WorkspaceTrustStatus,
 } from "../types.js";
 import { requestDaemonApi } from "../generated/daemon-openapi.js";
-import { tokenHeaders, trimUrl } from "./messages-stream-readiness.js";
+import { orchestrate, tokenHeaders, trimUrl } from "./messages-stream-readiness.js";
 import { daemonFetch } from "./transport.js";
 import {
   permissionModeSettled,
@@ -157,6 +157,20 @@ export async function runCommand(
   await applyCommandAction(kind, value, handlers);
   const silent = !output.trim() || kind === "clear_chat" || kind === "submit_message";
   return { success, output: silent ? null : output };
+}
+
+/** `runCommand` for a client on one session: compaction and goals go to that session. */
+export function runSessionCommand(
+  config: DaemonConfig,
+  sessionId: string,
+  input: string,
+  handlers: Pick<CommandActionHandlers, "clearChat" | "submitMessage">,
+): Promise<{ success: boolean; output: string | null }> {
+  return runCommand(config, sessionId, input, {
+    ...handlers,
+    compact: () => compactSession(config, sessionId),
+    conductGoal: (goal) => orchestrate(config, sessionId, goal),
+  });
 }
 
 export async function setPermissionMode(

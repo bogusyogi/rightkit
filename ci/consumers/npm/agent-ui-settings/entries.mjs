@@ -42,7 +42,7 @@ export const entries = {
   "./hooks/useMemoryEditor": {"values":["useMemoryEditor"],"types":["MemoryEditorLabels"]},
   "./hooks/useProvidersTab": {"values":["providerCardAction","providerCardFacts","useProvidersTab"],"types":["ProviderHarnessState","UseProvidersTabOptions"]},
   "./hooks/useReadinessSnapshot": {"values":["useReadinessSnapshot"]},
-  "./package.json": {"file":[".","/","p","a","c","k","a","g","e",".","j","s","o","n"]},
+  "./package.json": {"file":[".","/","p","a","c","k","g","e","j","s","o","n"]},
   "./hooks/browserConsentStatus": {"values":["browserConsentStatus"],"types":["BrowserConsentStatus"]},
   "./components/settings/settingsConfigUnavailable": {"values":["isSettingsConfigUnavailable"]},
   "./components/settings/tabs/permissions/persistentPermissionRuleKey": {"values":["persistentPermissionRuleKey"]},
@@ -50,4 +50,5 @@ export const entries = {
   "./components/settings/tabs/models/localModelVram": {"values":["largestGpuMemoryMb","localModelVram"]},
   "./components/settings/tabs/useBudgetFields": {"values":["budgetFieldValue","useBudgetFields","withBudgetField"]},
   "./components/settings/tabs/execution/executionBackendSummary": {"values":["executionBackendSummary"]},
+  "./hooks/useTelegramRemote": {"values":["useTelegramRemote"],"types":["TelegramReadFailure"]},
 };
