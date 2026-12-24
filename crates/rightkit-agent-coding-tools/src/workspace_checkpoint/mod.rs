@@ -141,7 +141,7 @@ impl Tool for WorkspaceCheckpointTool {
         let store = CheckpointStore::new(&ctx.workspace_root);
 
         match operation {
-            "create" => create_checkpoint(&repo, &store, args["label"].as_str()),
+            "create" => create_checkpoint(&repo, &store, args["label"].as_str(), None),
             "restore" => {
                 let checkpoint_id = match args["checkpoint_id"].as_str() {
                     Some(id) => id,
@@ -237,13 +237,15 @@ fn restore_real_index(repo: &Repository) {
 }
 
 /// Fill the empty private index with everything git tracks: HEAD's tree, and
-/// each path of the real index that HEAD lacks and that is on disk. Scanning
-/// the workspace alone skips a tracked file that matches `.gitignore`, and a
-/// restore then deletes it, because HEAD or the real index has it and the
-/// checkpoint has not.
+/// each path of the real index that is on disk. Scanning the workspace alone
+/// skips a tracked file that matches `.gitignore`, and a restore then deletes
+/// it, because HEAD or the real index has it and the checkpoint has not.
+/// `overwritten` is the tree a restore is about to write: its files on disk
+/// are kept too, also those git no longer tracks.
 fn seed_with_tracked(
     repo: &Repository,
     workdir: &Path,
+    overwritten: Option<&git2::Tree>,
     index: &mut Index,
 ) -> Result<(), git2::Error> {
     match repo.head() {
@@ -255,14 +257,24 @@ fn seed_with_tracked(
             ) => {}
         Err(error) => return Err(error),
     }
-    let in_head: HashSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
-    let real_index = Index::open(&repo.path().join("index"))?;
-    for entry in real_index.iter() {
-        if entry.mode == u32::from(git2::FileMode::Commit) || in_head.contains(&entry.path) {
+    add_files_on_disk(workdir, &Index::open(&repo.path().join("index"))?, index)?;
+    if let Some(tree) = overwritten {
+        let mut target = Index::new()?;
+        target.read_tree(tree)?;
+        add_files_on_disk(workdir, &target, index)?;
+    }
+    Ok(())
+}
+
+/// Add to `index` each path `listed` names that it lacks and that is a file on disk.
+fn add_files_on_disk(workdir: &Path, listed: &Index, index: &mut Index) -> Result<(), git2::Error> {
+    let present: HashSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
+    for entry in listed.iter() {
+        if entry.mode == u32::from(git2::FileMode::Commit) || present.contains(&entry.path) {
             continue;
         }
         let path = std::str::from_utf8(&entry.path).map_err(|_| {
-            git2::Error::from_str("a staged file has a name that is not valid UTF-8")
+            git2::Error::from_str("a tracked file has a name that is not valid UTF-8")
         })?;
         let on_disk = std::fs::symlink_metadata(workdir.join(path));
         if on_disk.is_ok_and(|metadata| !metadata.is_dir()) {
@@ -280,6 +292,7 @@ fn create_checkpoint(
     repo: &Repository,
     store: &CheckpointStore,
     label: Option<&str>,
+    overwritten: Option<&git2::Tree>,
 ) -> ToolResult {
     // The "private index" the donor's shadow-repo trick relies on: writing to
     // it must not disturb whatever the user has staged in the real index.
@@ -312,7 +325,7 @@ fn create_checkpoint(
     // paths behind, which would make a checkpoint resurrect files removed
     // from the workspace. `update_all` removes those absent paths while
     // leaving the repository's real index untouched.
-    let tree_result = seed_with_tracked(repo, workdir, &mut index)
+    let tree_result = seed_with_tracked(repo, workdir, overwritten, &mut index)
         .and_then(|()| index.update_all(["*"].iter(), None))
         .and_then(|()| index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None))
         .and_then(|()| index.write_tree_to(repo));
@@ -449,7 +462,12 @@ fn restore_checkpoint(
     }
     // The restore removes every file made since the checkpoint, so snapshot the workspace as it is now
     // first: a restore can then be undone by restoring that snapshot.
-    let safety = create_checkpoint(repo, store, Some(&format!("before-restore:{}", record.id)));
+    let safety = create_checkpoint(
+        repo,
+        store,
+        Some(&format!("before-restore:{}", record.id)),
+        Some(&tree),
+    );
     if safety.is_error {
         return ToolResult::error(format!(
             "Restore not started: the workspace as it is now could not be saved first: {}",
@@ -560,7 +578,7 @@ pub fn snapshot_turn(
     }
     let store = CheckpointStore::new(workspace_root);
     let label = turn_checkpoint_label(session_id, turn);
-    let result = create_checkpoint(&repo, &store, Some(&label));
+    let result = create_checkpoint(&repo, &store, Some(&label), None);
     if result.is_error {
         return Err(result.content);
     }
@@ -1009,6 +1027,47 @@ mod turn_checkpoint_tests {
         assert!(!undone.is_error, "{}", undone.content);
         assert_eq!(read("committed.settings"), "c2");
         assert_eq!(read("staged.settings"), "s2");
+    }
+
+    #[tokio::test]
+    async fn a_restore_can_be_undone_for_a_file_git_stopped_tracking() {
+        let temp = TempDir::new().unwrap();
+        let ws = temp.path();
+        let repo = init_repo_with_head(ws);
+        track_ignored_files(&repo, ws);
+        snapshot_turn(ws, "sess", 1).unwrap().expect("snapshot");
+
+        let mut index = repo.index().unwrap();
+        index.remove_path(Path::new("committed.settings")).unwrap();
+        index.remove_path(Path::new("staged.settings")).unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = repo.signature().unwrap();
+        let parent = repo.head().unwrap().peel_to_commit().unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "untrack", &tree, &[&parent])
+            .unwrap();
+        std::fs::write(ws.join("committed.settings"), "edited later").unwrap();
+
+        let ctx = ctx_for(ws);
+        let restored = WorkspaceCheckpointTool
+            .execute(
+                json!({"operation": "restore_turn", "session_id": "sess"}),
+                &ctx,
+            )
+            .await;
+        assert!(!restored.is_error, "{}", restored.content);
+        let payload: Value = serde_json::from_str(&restored.content).unwrap();
+        let undone = WorkspaceCheckpointTool
+            .execute(
+                json!({"operation": "restore", "checkpoint_id": payload["safetyCheckpoint"]}),
+                &ctx,
+            )
+            .await;
+        assert!(!undone.is_error, "{}", undone.content);
+        assert_eq!(
+            std::fs::read_to_string(ws.join("committed.settings")).unwrap(),
+            "edited later"
+        );
     }
 
     #[test]
