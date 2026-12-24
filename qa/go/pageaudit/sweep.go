@@ -5,6 +5,7 @@ package pageaudit
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/bogusyogi/rightkit/qa/go/appdriver"
@@ -58,18 +59,29 @@ func (a ThemeSweep) Run(t testing.TB, s Camera, osName string, width, height uin
 }
 
 // SizeSweep takes a picture of the top and the bottom of every page at each window size. It fails on a control that
-// leaves the window sideways, and on a page where it finds no control.
+// leaves the window sideways, and on a page where it finds no control and that is not declared to have none.
 type SizeSweep struct {
 	Shell appdriver.Shell
 	// Area, when set, stands between the size and the page in each picture's name.
 	Area  string
 	Pages []string
-	Sizes [][2]uint32
+	// NoControls names each page that has no control and says why. The walk reports such a page as declared.
+	NoControls map[string]string
+	Sizes      [][2]uint32
 	// Reach is a scroll that reaches either end of every page.
 	Reach float64
 }
 
-func outsideWidth(t testing.TB, s appdriver.Screen, page string, width uint32) []string {
+func (a SizeSweep) checkDeclared(t testing.TB) {
+	t.Helper()
+	for page, reason := range a.NoControls {
+		if reason == "" || !slices.Contains(a.Pages, page) {
+			t.Fatalf("the page %s is declared to have no control: it must be one of the sweep's pages and give a reason", page)
+		}
+	}
+}
+
+func (a SizeSweep) outsideWidth(t testing.TB, s appdriver.Screen, page string, width uint32) []string {
 	t.Helper()
 	controls := fmt.Sprintf("[data-page=%[1]s] button, [data-page=%[1]s] a, [data-page=%[1]s] input, [data-page=%[1]s] select", page)
 	found, err := appdriver.All(s, controls)
@@ -77,6 +89,10 @@ func outsideWidth(t testing.TB, s appdriver.Screen, page string, width uint32) [
 		t.Fatalf("page controls: %v", err)
 	}
 	if len(found) == 0 {
+		if reason, declared := a.NoControls[page]; declared {
+			t.Logf("the page %s has no control, as declared: %s", page, reason)
+			return nil
+		}
 		t.Fatalf("the page %s: %s matches no control, so nothing would be looked at", page, controls)
 	}
 	clipped, err := appdriver.OutsideWidth(s, controls, width)
@@ -93,11 +109,12 @@ func (a SizeSweep) Run(t testing.TB, s Camera, seen func(name string, clipped []
 	if len(a.Pages) == 0 || len(a.Sizes) == 0 {
 		t.Fatalf("the size sweep names %d pages and %d sizes, so it would look at nothing", len(a.Pages), len(a.Sizes))
 	}
+	a.checkDeclared(t)
 	look := func(name, page string, width uint32) {
 		t.Helper()
 		a.Shell.Capture(s, name)
 		appdriver.AssertCaptures(t, s.Evidence(), []string{name})
-		clipped := outsideWidth(t, s, page, width)
+		clipped := a.outsideWidth(t, s, page, width)
 		seen(name, clipped)
 		if len(clipped) != 0 {
 			t.Fatalf("%s: controls leave the window sideways: %q", name, clipped)

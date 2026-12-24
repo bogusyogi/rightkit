@@ -111,6 +111,17 @@ func TestASizeSweepRefusesWhatItCannotPass(t *testing.T) {
 	if failure, _ := sizes(pages, "", none); !strings.Contains(failure, "the page home") || !strings.Contains(failure, "matches no control") {
 		t.Errorf("no control: %q", failure)
 	}
+	for want, declared := range map[string]map[string]string{
+		"":              {"home": "a page of text"},
+		"give a reason": {"home": ""},
+		"one of the":    {"settings": "not swept"},
+	} {
+		sweep := SizeSweep{Shell: appdriver.Shell{Ready: "#shell"}, Pages: pages, NoControls: declared, Sizes: [][2]uint32{{900, 560}}, Reach: 100}
+		failure := record(func(t testing.TB) { sweep.Run(t, none, func(string, []string) {}) })
+		if (want == "") != (failure == "") || !strings.Contains(failure, want) {
+			t.Errorf("declared %v: %q", declared, failure)
+		}
+	}
 }
 
 func TestAThemeSweepRefusesNoPageAndAMissingPicture(t *testing.T) {
