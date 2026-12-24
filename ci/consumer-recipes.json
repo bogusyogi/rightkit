@@ -4318,7 +4318,7 @@
       "files": {
         "Cargo.toml": "53fde9e07c710b42c21d2530ddfd5aa4e4ae9c5597802c9a2f7d35258ab5ce8b",
         "README.md": "ddf920f47023081ec52ae530eadbd9af1c227b9bb4a056ee32a9ad86f9a3e632",
-        "src/main.rs": "beeed685ea7806a0dcd6d74653c80b7df488708af758617124ecc8195c7118a7"
+        "src/main.rs": "ab62ff43b786bfe101402e14386b014b7afc6bb4b81de69b8c8f0da574663b08"
       }
     },
     "rightkit-context": {
