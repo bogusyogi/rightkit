@@ -3,6 +3,8 @@
 
 const writes = new Map<string, Promise<void>>();
 const writeCounts = new Map<string, number>();
+/** Chats whose latest pick failed. */
+const failedPicks = new Set<string>();
 const readListeners = new Set<() => void>();
 let readVersion = 0;
 
@@ -26,7 +28,13 @@ export function trackPermissionModeWrite(sessionId: string, send: () => Promise<
   const before = writes.get(sessionId)?.catch(() => undefined) ?? Promise.resolve();
   const write: Promise<void> = before
     .then(send)
-    .then(() => undefined)
+    .then(
+      () => void failedPicks.delete(sessionId),
+      (error: unknown) => {
+        failedPicks.add(sessionId);
+        throw error;
+      },
+    )
     .finally(() => {
       if (writes.get(sessionId) === write) writes.delete(sessionId);
       requestPermissionModeRead();
@@ -46,13 +54,23 @@ export function watchPermissionModeWrites(sessionId: string): () => boolean {
   return () => !pending && writeCounts.get(sessionId) === count;
 }
 
-/** Waits for the picks on their way. Rejects when the last one failed, so nothing is sent. */
-export async function permissionModeSettled(sessionId: string): Promise<void> {
+const PICK_FAILED = "The permission mode was not changed, so nothing was sent.";
+
+/**
+ * Waits for the picks on their way. Rejects when the last one failed, so nothing is sent.
+ * A send that is slow to start also passes what `watchPermissionModeWrites` gave it at its
+ * start, so a pick that failed in between stops it too.
+ */
+export async function permissionModeSettled(
+  sessionId: string,
+  unchanged?: () => boolean,
+): Promise<void> {
   for (let write = writes.get(sessionId); write; write = writes.get(sessionId)) {
     try {
       await write;
     } catch {
-      throw new Error("The permission mode was not changed, so nothing was sent.");
+      throw new Error(PICK_FAILED);
     }
   }
+  if (unchanged && !unchanged() && failedPicks.has(sessionId)) throw new Error(PICK_FAILED);
 }

@@ -52,6 +52,7 @@ export async function steerMessage(
   sessionId: string,
   text: string,
 ): Promise<void> {
+  await permissionModeSettled(sessionId);
   await requestDaemonApi(config, "postSessionsByIdSteer", {
     pathParams: { id: sessionId },
     body: { text },

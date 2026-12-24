@@ -17,7 +17,10 @@ const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { useQueuedMessages } = await import("@rightkit/agent-ui-hooks/hooks/useQueuedMessages");
 const { useAppShellActions } = await import("@rightkit/agent-ui-hooks/hooks/app/useAppShellActions");
-const { setPermissionMode } = await import("@rightkit/agent-ui-core/lib/daemon");
+const { executeCommand, setPermissionMode, steerMessage } = await import("@rightkit/agent-ui-core/lib/daemon");
+const { createBrowserWorkspaceClient } = await import("@rightkit/agent-ui-core/lib/daemon/browserWorkspace");
+const { useGoalManagement } = await import("@rightkit/agent-ui-core/hooks/useGoalManagement");
+const { useTeamsRuntime } = await import("@rightkit/agent-ui-hooks/hooks/useTeamsRuntime");
 
 const config = { url: "http://127.0.0.1:9173", token: "fake-token" };
 let paths;
@@ -99,6 +102,79 @@ test("a queued message is held, not sent, when the mode pick fails", async () =>
   assert.deepEqual(api.queuedMessages.map((message) => [message.text, message.held]), [["later", true]]);
   assert.ok(statuses.includes("The permission mode was not changed, so nothing was sent."));
 });
+
+const REFUSED = "The permission mode was not changed, so nothing was sent.";
+
+/** A pick is on its way; `send` must wait for it, and send nothing when it fails. */
+async function sendDuringFailedPick(sessionId, send) {
+  const picked = setPermissionMode(config, sessionId, "plan").then(() => "written", () => "refused");
+  const sent = send().then(() => "sent", (error) => error.message);
+  await tick();
+  assert.deepEqual(paths, [`/sessions/${sessionId}/permission-mode`]);
+  release(500);
+  assert.equal(await picked, "refused");
+  assert.equal(await sent, REFUSED);
+  assert.deepEqual(paths, [`/sessions/${sessionId}/permission-mode`]);
+}
+
+test("a steer is not sent when the mode pick before it fails", async () => {
+  await sendDuringFailedPick("t1", () => steerMessage(config, "t1", "go"));
+});
+
+test("a command is not run when the mode pick before it fails", async () => {
+  await sendDuringFailedPick("c1", () => executeCommand(config, "/audit", "c1"));
+});
+
+test("a browser annotation is not sent when the mode pick before it fails", async () => {
+  const browser = createBrowserWorkspaceClient({ baseUrl: config.url, token: config.token });
+  await sendDuringFailedPick("b1", () => browser.sendAnnotation("b1", "a1"));
+});
+
+test("a queued message steered into a run is held when the mode pick fails", async () => {
+  const messages = [];
+  await mount(
+    () =>
+      useQueuedMessages({
+        config, sessionId: "t2", readySessionId: "t2", isWorking: true, hasPendingApproval: false, messages, ...queueCallbacks,
+      }),
+    null,
+  );
+  await act(async () => api.queueMessage("now"));
+  const picked = setPermissionMode(config, "t2", "plan").then(() => "written", () => "refused");
+  let steered;
+  await act(async () => { steered = api.steerQueued(api.queuedMessages[0].id); });
+  await tick();
+  assert.deepEqual(paths, ["/sessions/t2/permission-mode"]);
+  release(409);
+  assert.equal(await picked, "refused");
+  await act(async () => steered);
+  assert.deepEqual(paths, ["/sessions/t2/permission-mode"]);
+  assert.deepEqual(api.queuedMessages.map((message) => [message.text, message.held]), [["now", true]]);
+});
+
+const goalOptions = {
+  config, sessionId: "g1", formatError: (error) => error.message,
+  onStatus() {}, onSessionPane() {}, onGoalCommitted: async () => {},
+};
+
+for (const [name, start] of [
+  ["a goal", () => api.goal.createGoal("ship it")],
+  ["a team goal", () => api.teams.runTeamGoal("crew", "ship it")],
+]) {
+  test(`${name} is not stored when the mode pick before it fails`, async () => {
+    await mount(() => ({ goal: useGoalManagement(goalOptions), teams: useTeamsRuntime(goalOptions) }), null);
+    await tick();
+    paths.length = 0;
+    const picked = setPermissionMode(config, "g1", "plan").then(() => "written", () => "refused");
+    let started;
+    await act(async () => { started = start(); });
+    await tick();
+    release(500);
+    assert.equal(await picked, "refused");
+    await act(async () => started);
+    assert.deepEqual(paths, ["/sessions/g1/permission-mode"]);
+  });
+}
 
 test("a failed pick leaves the chat now on screen alone, and picking the shown mode still writes it", async () => {
   let shown;

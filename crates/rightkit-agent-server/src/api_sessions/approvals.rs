@@ -818,6 +818,13 @@ pub(crate) async fn resolve_plan(
         Some(tx) => {
             let outcome =
                 crate::plan_exit::PlanOutcome::from_request(body.approved, body.clear_context);
+            // Leave Plan mode before answering: the engine's next call and the caller's next
+            // read must both see it.
+            if outcome.is_approved() && !tx.is_closed() {
+                if let Some(mode_tx) = &live.permission_mode_tx {
+                    mode_tx.send_replace(rightkit_agent_policy::PermissionMode::AcceptEdits);
+                }
+            }
             tx.send(outcome)
                 .map(|_| {
                     Json(serde_json::json!({

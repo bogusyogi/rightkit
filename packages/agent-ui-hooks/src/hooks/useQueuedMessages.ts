@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
-import { sendMessage, steerMessage } from "@rightkit/agent-ui-core/lib/daemon";
+import { permissionModeSettled, sendMessage, steerMessage } from "@rightkit/agent-ui-core/lib/daemon";
 import type { Attachment, PermissionMode } from "@rightkit/agent-ui-core/lib/daemon";
 import { removeStored, reportFailure, writeStored } from "@rightkit/agent-ui-core/lib/failures";
 import { DaemonApiError } from "@rightkit/agent-ui-core/lib/generated/daemon-openapi";
@@ -205,10 +205,23 @@ export function useQueuedMessages({
           (prev[sessionId] ?? []).filter((message) => message.id !== id),
         ),
       );
+      let pickFailed = false;
       try {
+        await permissionModeSettled(sessionId).catch((error: unknown) => {
+          pickFailed = true;
+          throw error;
+        });
         await steerMessage(config, sessionId, msg.text);
       } catch (err) {
-        setQueues((prev) => withSession(prev, sessionId, [msg, ...(prev[sessionId] ?? [])]));
+        // Held after a failed pick, as a failed send is: the queue would send it in the old mode.
+        setQueues((prev) => {
+          const back = [msg, ...(prev[sessionId] ?? [])];
+          return withSession(
+            prev,
+            sessionId,
+            pickFailed ? back.map((message) => ({ ...message, held: true })) : back,
+          );
+        });
         onStatus(formatError(err, "Steer failed"));
       }
     },

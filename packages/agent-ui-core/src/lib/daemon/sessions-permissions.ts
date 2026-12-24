@@ -88,6 +88,7 @@ export async function executeCommand(
   sessionId?: string,
   timeoutMs?: number,
 ): Promise<CommandResult> {
+  if (sessionId) await permissionModeSettled(sessionId);
   return requestDaemonApi<CommandResult>(config, "postCommandsExecute", {
     body: { input, sessionId },
     timeoutMs,
@@ -148,7 +149,6 @@ export async function runCommand(
   handlers: CommandActionHandlers,
   timeoutMs?: number,
 ): Promise<{ success: boolean; output: string | null }> {
-  await permissionModeSettled(sessionId);
   // A command may change the mode, also one that then fails.
   const { action, output, success } = await executeCommand(config, input, sessionId, timeoutMs).finally(
     requestPermissionModeRead,

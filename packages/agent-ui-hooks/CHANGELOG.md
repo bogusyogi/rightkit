@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- A prompt to Claude Code could run in the old mode when another was picked while it was starting; `useDriverConductor` now waits for the pick again just before the prompt, and does not send it if the pick failed. Not compiled.
+- A queued message steered during a run could later go out in the old mode after a failed pick; it is now held with the rest of the queue. Not compiled.
+- A team goal was stored although a failed mode pick kept it from starting; it now waits for the pick before storing it. Not compiled.
 - A queued or just-typed message could run in the mode before the one on screen; it now waits for the pick, and is not sent if the pick fails. Not compiled.
 - A failed mode pick could put one chat's mode on another, and picking the shown mode did nothing; only the chat that picked is restored, and every pick is written. Not compiled.
 - After a failed save, Save stayed disabled until another edit; `useEditorBuffer` returns `saveFailed` so it can be tried again. Not compiled.

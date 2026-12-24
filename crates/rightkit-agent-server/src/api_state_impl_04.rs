@@ -1417,7 +1417,6 @@ impl DaemonState {
         let sandbox_grant_prompts_for_engine = sandbox_grant_prompts.clone();
         let plan_conduit = conduit.clone();
         let plan_pending = pending_plans.clone();
-        let plan_mode_tx = permission_mode_tx.clone();
         let permission_rules_for_engine = permission_rules.clone();
         let web_search_config = web_search_config_from_config(&workspace_config);
         let mut descriptor = role_descriptor.clone();
@@ -2103,7 +2102,7 @@ impl DaemonState {
         engine.set_questioner(Arc::new(DaemonQuestioner {
         session_id: session_id.clone(), conduit: questioner_conduit, store: questioner_store, sandbox_grant_prompts: sandbox_grant_prompts_for_engine, }));
         engine.set_plan_exit(Arc::new(crate::plan_exit::DaemonPlanExit {
-        session_id: session_id.clone(), conduit: plan_conduit, pending: plan_pending, permission_mode_tx: plan_mode_tx, context_reset: Default::default(), }));
+        session_id: session_id.clone(), conduit: plan_conduit, pending: plan_pending, context_reset: Default::default(), }));
         {
             let pending = pending_elicitations_for_engine.clone();
             let conduit = elicitation_conduit_for_engine.clone();
@@ -2721,7 +2720,6 @@ impl DaemonState {
         let sandbox_grant_prompts_for_driver = sandbox_grant_prompts.clone();
         let plan_conduit_for_driver = conduit.clone();
         let plan_pending_for_driver = pending_plans.clone();
-        let plan_mode_tx_for_driver = permission_mode_tx.clone();
         let state_for_driver = self.clone();
         let mutation_diagnostics_for_driver = self.mutation_diagnostics.clone();
         let storage_for_run_origin_driver = self.storage.clone();
@@ -2828,7 +2826,6 @@ impl DaemonState {
                 session_id,
                 conduit: plan_conduit_for_driver,
                 pending: plan_pending_for_driver,
-                permission_mode_tx: plan_mode_tx_for_driver,
                 context_reset: Default::default(),
             }));
             while let Some(request) = driver_tool_rx.recv().await {

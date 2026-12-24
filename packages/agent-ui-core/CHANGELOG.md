@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- A steer, a slash command (`executeCommand`) or a sent browser annotation could run in the mode before the one just picked; `steerMessage`, `executeCommand` and `sendAnnotation` now wait for the pick and send nothing if it failed. Not compiled.
+- A goal was stored although a failed mode pick kept it from starting; `createGoal` now waits for the pick before storing it. Not compiled.
 - A message could go out before the mode just picked reached the daemon; `sendMessage`, `orchestrate` and `runCommand` now wait for it and send nothing if it failed. Not compiled.
 - Approving a plan or running a slash command changed the mode unseen; `resolvePlan` and `runCommand` now ask views to read it again (`subscribePermissionModeReads`). Not compiled.
 - One edit to a file with mixed line ends turned every CRLF into LF; lines the edit left alone now keep their own end. Not compiled.
