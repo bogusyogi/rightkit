@@ -38,6 +38,8 @@ pub mod lock;
 pub mod mode;
 pub mod process;
 mod root_cutover;
+mod settled;
+pub use settled::SettledAppRoot;
 mod suite;
 
 /// The `rightkit-fs` per-user folder resolver, re-exported beside [`Suite`] and [`AppRoot`]. Not

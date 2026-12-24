@@ -2584,11 +2584,11 @@
       "pkId": "PK06",
       "id": "ci/consumers/rightkit-job-queue/src/main.rs",
       "files": {
-        "Cargo.toml": "e66266ea8f286a10edb61579f1eae35650f225be0c24bd9f41e0f22b45e6e15a",
+        "Cargo.toml": "70854af102356e8e29cea5604078db78956028df5deab1fce6adfa731f702ce7",
         "src/main.rs": "c55a5816820a8018a0f32724321c67f26c0dcfcf0f2cf3aad7d33cf26c61fe80"
       },
-      "dependency": "rightkit-job-queue = { version = \"=0.6.5\", features = [\"supervisor\", \"input-file\"] }",
-      "aggregateSha256": "f09ef9b28deae4e9dd1bebf03ec34cd07ebd933247dfd503ca17bde944eb8546"
+      "dependency": "rightkit-job-queue = { version = \"=0.6.6\", features = [\"supervisor\", \"input-file\"] }",
+      "aggregateSha256": "a4686c2815f401b22db6fb43d026aebb9104563c7fee3539dc586f4683e09b16"
     },
     "rightkit-browser": {
       "pkId": "PK12",
@@ -2733,7 +2733,7 @@
       "pkId": "PK11",
       "id": "ci/consumers/rightkit-crash/src/main.rs",
       "files": {
-        "Cargo.toml": "d99eb5426b108aa70b8cd5e98ea8bba0486053125a7c8bcf52ee8743ed0e501a",
+        "Cargo.toml": "b8b97ab41a002f21a901a2febbc34ba1d19ef6e318d7cac700ae339bbb6915a7",
         "README.md": "8d07eb390d19d32634bee0b6027c909af54e2899452222bb981a91a3ebcb6848",
         "src/main.rs": "bb1481683ba82e62333fed195b1ce4d3ee968dda19b4d757b0187898774db8cd"
       }
@@ -2769,22 +2769,22 @@
       "pkId": "PK15",
       "id": "ci/consumers/rightkit-agent-tools/src/main.rs",
       "files": {
-        "Cargo.toml": "ecfa727d3793529d70096ea16efeac436795d2e60b895915ad83eccc183e21ab",
+        "Cargo.toml": "5c8bf634ffb9a548b9cc16b9cc2748bf16082f5893863b39ee27f05ffdcc6b18",
         "README.md": "aa7dbfb189d496b1407d4cac1a2404fcb167103e60f6fc5c1a3e22ab7c89fb3b",
         "src/main.rs": "246ff9cedf046c152af85101359688c37e1152696985b24b2f7b094963137c2d"
       },
-      "dependency": "rightkit-agent-tools = { version = \"=0.4.11\", default-features = false }",
-      "aggregateSha256": "f56bdaa10bdfb8181766ed8dbf8b5909fcffb901e181ab82f307a1814b8f97fd"
+      "dependency": "rightkit-agent-tools = { version = \"=0.4.12\", default-features = false }",
+      "aggregateSha256": "e4596629ff0b84d9cdaaad1d95e09738e67eae755f76b682f0e4a22f573cb846"
     },
     "rightkit-tauri-shell": {
       "pkId": "PK08",
       "id": "ci/consumers/rightkit-tauri-shell/src/main.rs",
       "files": {
-        "Cargo.toml": "ff690923cdcd1e8cbfafb3b73dfe57cae69841d685613361b925acc3c94c32e3",
+        "Cargo.toml": "8db9a8b28615b4b0ad9101c73e5238c7b815f849a43d4b32d3ce73f95342606f",
         "README.md": "94cc0718b25d9863e15d87fb9a50c0ce71bc35774afe6e8aa27510fe0f52dec0",
         "src/main.rs": "2a559b53f5487b04891cb7eb57fe0812f37c4d423aba9bd30854f449c73f4f3f"
       },
-      "aggregateSha256": "264f15c900f7f545a4b0fccbcc0f5dad87a75bbab790846020cfd4d4b9d23fc7"
+      "aggregateSha256": "37b2624302ecbf3e2aa211bfa7f3148fbe54f42205a3758dc726c26cd3c5bf1e"
     },
     "rightkit-oauth": {
       "pkId": "PK06",
@@ -3806,12 +3806,12 @@
       "pkId": "PK93",
       "id": "ci/consumers/rightkit-document-workspace/src/main.rs",
       "files": {
-        "Cargo.toml": "82ebce13a9d6ce56a32ab2685276d0869a9690f646c3a1669936d554e6c5f98b",
+        "Cargo.toml": "73ea6f1c28d4475eef925262b684472820b8e9822dbba315e1732d9543439993",
         "README.md": "5ede4146ed109cea16010d109b35430fbd8ca3b34e90e5539d78372f956c7fa8",
         "src/main.rs": "3d2631f7ac19447109b6ee3b58534719431df2d862f6585e0afd180728a65182"
       },
-      "aggregateSha256": "e5fe1118c12393c063fe860577523d09187a5fb8fda238d9ab37582968d6e064",
-      "dependency": "rightkit-document-workspace = { version = \"=0.3.4\" }"
+      "aggregateSha256": "228aea189c0030cdeb99ea3b7a7bd2b94c3217bcff663245cf2fc4eb67e59ab1",
+      "dependency": "rightkit-document-workspace = { version = \"=0.4.1\" }"
     },
     "rightkit-evidence-contracts": {
       "pkId": "PK94",
@@ -4379,7 +4379,7 @@
       "pkId": "PK216",
       "id": "ci/consumers/rightkit-roots/src/main.rs",
       "files": {
-        "Cargo.toml": "f249c033b1c89b1292bab69e08a507ce988d9992427c0f3cbd61033ae88bae46",
+        "Cargo.toml": "06f9f098d42d78054541a8fb456d8eca2a1c56fcf01d4e81e8f1486d171ab26b",
         "README.md": "12b4b779080f18fb0a861dbb3d9d36024c55a81daf97c37404a97f4e8ea75dd5",
         "src/main.rs": "f03a9ef425aca03316582481fb87b64229d767481cd50f7a40520b9957b5f679"
       }

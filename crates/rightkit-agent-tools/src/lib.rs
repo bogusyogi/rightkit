@@ -23,6 +23,8 @@ pub mod applicability;
 pub mod backends;
 pub mod contract_entry;
 pub mod exposure;
+#[cfg(feature = "file-commands")]
+pub mod file_commands;
 pub mod file_open;
 pub mod grants;
 #[cfg(windows)]
