@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError};
 
 use tauri::webview::{DownloadEvent, NewWindowFeatures, NewWindowResponse, WebviewBuilder};
 use tauri::{
@@ -64,7 +64,8 @@ pub type OffListHook = Arc<dyn Fn(&str, &Url) + Send + Sync>;
 /// Called with the view key and the new document title.
 pub type TitleHook = Arc<dyn Fn(&str, String) + Send + Sync>;
 
-/// Callbacks a view reports through. All are called on the UI thread; keep them short.
+/// Callbacks a view reports through. `on_title` is called on the UI thread, so it must not wait for a lock;
+/// `on_off_list` is called from the async runtime.
 #[derive(Clone)]
 pub struct ViewHooks {
     /// A navigation or popup the allow function refused (host recorded, URL not stored).
@@ -309,10 +310,10 @@ impl<R: Runtime> ContentViews<R> {
         // Every popup is asked to close; the first failure is reported after the view itself.
         let mut popup_error = None;
         for label in popups {
-            if let Some(w) = self.app.get_webview_window(&label) {
-                if let Err(e) = w.close() {
-                    popup_error.get_or_insert_with(|| format!("popup {label}: {e}"));
-                }
+            if let Some(w) = self.app.get_webview_window(&label)
+                && let Err(e) = w.close()
+            {
+                popup_error.get_or_insert_with(|| format!("popup {label}: {e}"));
             }
         }
         if let Some(wv) = self.view(key) {
@@ -398,7 +399,9 @@ impl<R: Runtime> Guard<R> {
         if permitted(self.allow.as_ref(), url) {
             return true;
         }
-        (self.on_off_list)(&self.key, url);
+        // The caller's hook runs off the UI thread: one that takes a lock held by a thread waiting on the UI would freeze.
+        let (hook, key, refused) = (self.on_off_list.clone(), self.key.clone(), url.clone());
+        tauri::async_runtime::spawn(async move { hook(&key, &refused) });
         self.policy == OriginPolicy::Log
     }
 
@@ -406,7 +409,12 @@ impl<R: Runtime> Guard<R> {
         if !self.navigation(&url) {
             return NewWindowResponse::Deny;
         }
-        let mut table = self.popups.lock().unwrap_or_else(|p| p.into_inner());
+        // Building a window pumps messages on Windows, so a second request can arrive while this lock is held.
+        let mut table = match self.popups.try_lock() {
+            Ok(table) => table,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return NewWindowResponse::Deny,
+        };
         let open: Vec<String> = table
             .get(&self.key)
             .cloned()
@@ -421,7 +429,7 @@ impl<R: Runtime> Guard<R> {
         let Ok(blank) = Url::parse("about:blank") else {
             return NewWindowResponse::Deny;
         };
-        let (guard, nested) = (self.clone(), self.clone());
+        let guard = self.clone();
         let label = format!(
             "{}{}",
             self.popup_prefix,
@@ -433,7 +441,6 @@ impl<R: Runtime> Guard<R> {
                 .title(self.popup_title.clone())
                 .devtools(false)
                 .on_navigation(move |url| guard.navigation(url))
-                .on_new_window(move |url, features| nested.new_window(url, features))
                 .on_download(|_wv, event| allows_download(&event))
                 .build();
         match built {
