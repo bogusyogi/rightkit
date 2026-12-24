@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Data loss:** closing the app or losing the connection while a prompt was being sent left its turn open, and a later rewind could undo your own edits. The turn now ends with the request. Not compiled.
+- A late turn end, an old driver process or a second agent could end the running turn, which then lost restore points. Each end now closes its own turn. Not compiled.
+- A file rewind or redo names the folder that keeps what it replaced (`keptDir` in the reply, a line in the terminal). Not compiled.
 - **Data loss:** with a command in the background, a rewind after a driver turn (driver, agent-runtime or vendor CLI) could undo your own edits. Each such turn is now recorded from its own start to its end. Not compiled.
 - A rewind names the files changed after the last turn while a background command runs, and leaves them. Not compiled.
 

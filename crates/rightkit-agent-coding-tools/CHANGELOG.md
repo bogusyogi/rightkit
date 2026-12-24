@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Data loss fixed: with a command in the background, a late or unrelated turn end could end the running turn, and a turn start abandoned half-way lost the command's tracking. A turn now ends by its own id (`new_file_tracking_turn`, `begin_turn_file_tracking(session, turn)`, new `settle_turn_file_tracking`), and a start or end that is abandoned still finishes. Not compiled.
 - Data loss fixed, not compiled: after `cp big.mp4 assets/ && rm big.mp4` (or a cross-volume move, or gzip) a rewind deleted the only copy. When content a command removed or overwrote cannot be put back, no new file is removed; they are named. Not compiled.
 - Data loss fixed, not compiled: a driver's background command could let a rewind undo your own edit, also for a driver with no turns (new `settle_file_tracking_outside_turn`). Not compiled.
 - Fixed, not compiled: `rm -r conf && echo x > conf` lost the removal of the files in `conf`; a workspace that is a link had no new files removed by a rewind. Not compiled.

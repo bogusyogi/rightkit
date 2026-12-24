@@ -522,10 +522,19 @@ fn keep_background_tracker(session_id: &str, tracker: BackgroundTracker) {
         .push(tracker);
 }
 
-/// `None` until a turn's start or a settle says whether a turn is running. The lock is held while
-/// the trackers are read and written, so a turn's start and end never overlap.
 #[cfg(feature = "host")]
-type TurnRunning = std::sync::Arc<tokio::sync::Mutex<Option<bool>>>;
+#[derive(Default)]
+struct Turns {
+    /// `None` until a turn's start or a settle says whether a turn is running.
+    running: Option<bool>,
+    /// The turns that started and have not ended.
+    open: std::collections::HashSet<u64>,
+}
+
+/// The lock is held while the trackers are read and written, so a turn's start and end never
+/// overlap.
+#[cfg(feature = "host")]
+type TurnRunning = std::sync::Arc<tokio::sync::Mutex<Turns>>;
 
 #[cfg(feature = "host")]
 fn turn_running(session_id: &str) -> TurnRunning {
@@ -610,7 +619,7 @@ async fn watch_background_changes(
             store: store.clone(),
             settled: settled.clone(),
             // A command that starts after its turn was ended (a cancelled call).
-            between_turns: *running == Some(false),
+            between_turns: running.running == Some(false),
         },
     );
     drop(running);
@@ -641,17 +650,55 @@ async fn watch_background_changes(
     });
 }
 
-/// With `set_shell_change_diff`: the turn ended. Records what every background command of the
-/// session changed during it; a command that is still running stays tracked. A host calls this at
-/// the end of each turn, `begin_turn_file_tracking` at the start of the next, and
-/// `background_changes_since_turn` before a rewind. Does nothing for a session with no tracked
-/// command.
+/// A name for one turn, taken before `begin_turn_file_tracking` so that a host can end the turn
+/// even when the start is abandoned half-way.
+#[cfg(feature = "host")]
+pub fn new_file_tracking_turn() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// With `set_shell_change_diff`: every turn of the session is over. Records what every background
+/// command of the session changed; a command that is still running stays tracked. A host calls
+/// this and `background_changes_since_turn` before a rewind. One turn ends with
+/// `settle_turn_file_tracking`.
 #[cfg(feature = "host")]
 pub async fn settle_background_file_tracking(session_id: &str) {
-    let turn = turn_running(session_id);
-    let mut running = turn.lock().await;
-    settle_background_tracker(session_id, None, true).await;
-    *running = Some(false);
+    let mut turns = turn_running(session_id).lock_owned().await;
+    turns.open.clear();
+    turns.running = Some(false);
+    settle_holding(session_id, turns, true).await;
+}
+
+/// With `set_shell_change_diff`: the turn `turn` ended. Does nothing when it already has. While
+/// another turn of the session is running, what has changed is recorded and tracking goes on.
+#[cfg(feature = "host")]
+pub async fn settle_turn_file_tracking(session_id: &str, turn: u64) {
+    let mut turns = turn_running(session_id).lock_owned().await;
+    if !turns.open.remove(&turn) {
+        return;
+    }
+    let over = turns.open.is_empty();
+    if over {
+        turns.running = Some(false);
+    }
+    settle_holding(session_id, turns, over).await;
+}
+
+/// Settles on a task of its own, holding the turn lock: a caller that goes away during the
+/// reading does not lose the trackers.
+#[cfg(feature = "host")]
+async fn settle_holding(
+    session_id: &str,
+    turns: tokio::sync::OwnedMutexGuard<Turns>,
+    turn_over: bool,
+) {
+    let session_id = session_id.to_string();
+    let _ = tokio::spawn(async move {
+        settle_background_tracker(&session_id, None, turn_over).await;
+        drop(turns);
+    })
+    .await;
 }
 
 /// With `set_shell_change_diff`: a host calls this after a driver's tool call. Inside a turn it
@@ -660,21 +707,38 @@ pub async fn settle_background_file_tracking(session_id: &str) {
 #[cfg(feature = "host")]
 pub async fn settle_file_tracking_outside_turn(session_id: &str) {
     let turn = turn_running(session_id);
-    let mut running = turn.lock().await;
-    if *running != Some(true) {
+    let mut turns = turn.lock().await;
+    if turns.running != Some(true) {
         settle_background_tracker(session_id, None, true).await;
-        *running = Some(false);
+        turns.running = Some(false);
     }
 }
 
-/// With `set_shell_change_diff`: a turn starts. What changed since the last one, by the user or by
-/// a background command, is not this turn's, so the running commands are tracked from the
-/// workspace as it is now.
+/// With `set_shell_change_diff`: the turn `turn` starts. What changed since the last one, by the
+/// user or by a background command, is not this turn's, so the running commands are tracked from
+/// the workspace as it is now. While another turn is running, what changed is that turn's and is
+/// recorded first.
 #[cfg(feature = "host")]
-pub async fn begin_turn_file_tracking(session_id: &str) {
-    let turn = turn_running(session_id);
-    let mut running = turn.lock().await;
-    *running = Some(true);
+pub async fn begin_turn_file_tracking(session_id: &str, turn: u64) {
+    let mut turns = turn_running(session_id).lock_owned().await;
+    let another_is_running = !turns.open.is_empty();
+    turns.open.insert(turn);
+    turns.running = Some(true);
+    if another_is_running {
+        settle_holding(session_id, turns, false).await;
+        return;
+    }
+    let session_id = session_id.to_string();
+    // On a task of its own, as `settle_holding` is.
+    let _ = tokio::spawn(async move {
+        restart_background_trackers(&session_id).await;
+        drop(turns);
+    })
+    .await;
+}
+
+#[cfg(feature = "host")]
+async fn restart_background_trackers(session_id: &str) {
     for mut tracker in take_background_trackers(session_id, None) {
         if !tracker.still_running() {
             tracker.settled.notify_one();
@@ -965,6 +1029,113 @@ mod change_record_tests {
         (store, shell_id)
     }
 
+    /// Whether `bytes` are still at `path`, or in the folder a given-up redo is kept in.
+    fn recoverable(root: &std::path::Path, path: &std::path::Path, bytes: &[u8]) -> bool {
+        let store =
+            rightkit_agent_engine_history::HistoryStore::new(root, change_state_dir(), "s1");
+        store.discard_redo().unwrap();
+        std::fs::read(path).is_ok_and(|held| held == bytes)
+            || std::fs::read_dir(store.kept_dir())
+                .into_iter()
+                .flatten()
+                .flatten()
+                .flat_map(|time| {
+                    std::fs::read_dir(time.path())
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                })
+                .any(|slot| {
+                    std::fs::read(slot.path().join("current")).is_ok_and(|held| held == bytes)
+                })
+    }
+
+    // `cp /outside/x . && rm /outside/x`, and `git stash pop` of an untracked file: the command
+    // only makes a file here, and nothing in the workspace shows it is the only copy.
+    #[test]
+    fn a_file_brought_from_outside_the_command_s_view_is_recoverable_after_a_rewind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        settle_clock();
+        let before = WorkspaceManifest::take(root);
+        std::fs::write(root.join("x"), "the only copy").unwrap();
+        record(&before, root);
+        rewind(root);
+        assert!(recoverable(root, &root.join("x"), b"the only copy"));
+    }
+
+    #[test]
+    fn a_copy_whose_original_a_later_command_removed_is_recoverable_after_a_rewind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let bytes = vec![7u8; 2 * 1024 * 1024];
+        std::fs::write(root.join("video.bin"), &bytes).unwrap();
+        std::fs::create_dir(root.join("assets")).unwrap();
+        settle_clock();
+        let before = WorkspaceManifest::take(root);
+        std::fs::write(root.join("assets/video.bin"), &bytes).unwrap();
+        record(&before, root);
+        let before = WorkspaceManifest::take(root);
+        std::fs::remove_file(root.join("video.bin")).unwrap();
+        record(&before, root);
+        rewind(root);
+        assert!(recoverable(root, &root.join("assets/video.bin"), &bytes));
+    }
+
+    #[test]
+    fn a_copy_of_an_ignored_file_that_was_then_emptied_is_recoverable_after_a_rewind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::write(root.join(".gitignore"), "*.mov\n").unwrap();
+        std::fs::write(root.join("raw.mov"), "footage").unwrap();
+        settle_clock();
+        let before = WorkspaceManifest::take(root);
+        std::fs::write(root.join("kept.bin"), "footage").unwrap();
+        std::fs::write(root.join("raw.mov"), "").unwrap();
+        record(&before, root);
+        rewind(root);
+        assert!(recoverable(root, &root.join("kept.bin"), b"footage"));
+    }
+
+    #[cfg(all(unix, feature = "host"))]
+    #[tokio::test]
+    async fn a_late_end_of_an_earlier_turn_leaves_the_running_one_tracked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let session = "late-end";
+        let (store, shell_id) = track_a_running_command(session, root).await;
+        let (first, second) = (new_file_tracking_turn(), new_file_tracking_turn());
+        begin_turn_file_tracking(session, first).await;
+        settle_turn_file_tracking(session, first).await;
+        begin_turn_file_tracking(session, second).await;
+        settle_turn_file_tracking(session, first).await;
+        std::fs::write(root.join("a.txt"), "made in the second turn").unwrap();
+        // Not a change between turns: the second turn has not ended.
+        assert!(background_changes_since_turn(session).await.is_empty());
+        store.lock().unwrap().get(&shell_id).unwrap().kill();
+        take_background_trackers(session, None);
+    }
+
+    #[cfg(all(unix, feature = "host"))]
+    #[tokio::test]
+    async fn an_abandoned_turn_start_keeps_the_running_command_tracked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let session = "abandoned-start";
+        let (store, shell_id) = track_a_running_command(session, root).await;
+        let turn = new_file_tracking_turn();
+        // Polled once, then dropped while the workspace is read.
+        tokio::select! {
+            biased;
+            () = begin_turn_file_tracking(session, turn) => {}
+            () = std::future::ready(()) => {}
+        }
+        settle_turn_file_tracking(session, turn).await;
+        let tracked = take_background_trackers(session, None).len();
+        store.lock().unwrap().get(&shell_id).unwrap().kill();
+        assert_eq!(tracked, 1);
+    }
+
     #[cfg(all(unix, feature = "host"))]
     #[tokio::test]
     async fn an_edit_between_turns_survives_a_rewind_of_the_next_turn() {
@@ -976,7 +1147,7 @@ mod change_record_tests {
         settle_background_file_tracking(session).await;
         std::fs::write(root.join("a.txt"), "edited by hand").unwrap();
         settle_clock();
-        begin_turn_file_tracking(session).await;
+        begin_turn_file_tracking(session, new_file_tracking_turn()).await;
         std::fs::write(root.join("b.txt"), "made in the turn").unwrap();
         settle_background_file_tracking(session).await;
         rightkit_agent_engine_history::HistoryStore::new(root, change_state_dir(), session)

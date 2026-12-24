@@ -167,8 +167,9 @@ host_option!(
     /// 4 KiB; `.env*` files, binary files and files over 1 MiB are named, not shown) is appended
     /// to the result. A command in the background or a PTY is recorded when it exits or the
     /// turn ends. The host calls `begin_turn_file_tracking` when a turn starts,
-    /// `settle_background_file_tracking` when it ends, and around a rewind
-    /// `background_changes_since_turn` and `rebase_background_file_tracking` (`host` feature).
+    /// `settle_turn_file_tracking` when it ends, and around a rewind
+    /// `settle_background_file_tracking`, `background_changes_since_turn` and
+    /// `rebase_background_file_tracking` (`host` feature).
     /// What changes between turns is named, not recorded. `false` (the default) reads nothing and records nothing; the result is unchanged.
     SHELL_CHANGE_DIFF,
     set_shell_change_diff,

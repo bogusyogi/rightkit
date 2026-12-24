@@ -233,6 +233,19 @@ pub struct RewindReport {
     /// `(shell id, command)` of background commands still running at a file rewind: they are left
     /// alone and what they change is not covered by it.
     pub background_shells_running: Vec<(String, String)>,
+    /// The folder that keeps what a file rewind replaced or removed, once it can no longer be
+    /// redone.
+    pub kept_dir: Option<String>,
+}
+
+/// The folder `HistoryStore::kept_dir` names for this session.
+fn kept_dir(workspace_root: &str, session_id: &str) -> std::path::PathBuf {
+    rightkit_agent_engine_history::HistoryStore::new(
+        std::path::Path::new(workspace_root),
+        rightkit_agent_config::state_dir_name(),
+        session_id,
+    )
+    .kept_dir()
 }
 
 /// The id, text and time of a message the rewind picker offers.
@@ -591,6 +604,11 @@ async fn rewind_now(
         rightkit_agent_coding_tools::shell::rebase_background_file_tracking(session_id).await;
         report.files_restored = restored.restored;
         report.file_conflicts = restored.failed;
+        report.kept_dir = (!report.files_restored.is_empty()).then(|| {
+            kept_dir(&live.workspace_root, session_id)
+                .display()
+                .to_string()
+        });
         for path in changed_since {
             let path = path.to_string_lossy().into_owned();
             let named = report.files_restored.contains(&path)
@@ -775,6 +793,8 @@ async fn redo_now(state: &DaemonState, session_id: &str) -> Result<RewindReport,
     rightkit_agent_coding_tools::shell::rebase_background_file_tracking(session_id).await;
     report.files_restored = redone.restored;
     report.file_conflicts = redone.failed;
+    let kept = kept_dir(&live.workspace_root, session_id);
+    report.kept_dir = kept.is_dir().then(|| kept.display().to_string());
     let preview: String = text.chars().take(80).collect();
     live.conduit
         .emit(|seq| ProtocolEvent::HumanSteeringInjected {

@@ -2291,7 +2291,8 @@ impl DaemonState {
             std::sync::atomic::Ordering::Acquire,
             |count| count.checked_sub(1),
         );
-        rightkit_agent_coding_tools::shell::begin_turn_file_tracking(&session_id).await;
+        let file_turn = rightkit_agent_coding_tools::shell::new_file_tracking_turn();
+        rightkit_agent_coding_tools::shell::begin_turn_file_tracking(&session_id, file_turn).await;
         if turn_checkpoints_enabled {
             // Snapshot BEFORE the turn runs so the checkpoint is the state this
             // turn started from. Bounded: a slow snapshot never stalls the turn.
@@ -2488,7 +2489,7 @@ impl DaemonState {
         };
         // Files a background command changed during the turn get their restore points now, so a
         // rewind issued right after the turn sees them.
-        rightkit_agent_coding_tools::shell::settle_background_file_tracking(&session_id).await;
+        rightkit_agent_coding_tools::shell::settle_turn_file_tracking(&session_id, file_turn).await;
         let terminal_seq = conduit_clone.next_seq();
         conduit_clone.publish(ProtocolEvent::SessionTurnFinished {
             session_id: session_id.clone(),
