@@ -130,6 +130,9 @@ fn discover_triggered_skills(skill_dirs: &[PathBuf]) -> Vec<TriggeredSkill> {
                 let Some(slug) = path.file_name().and_then(|name| name.to_str()) else {
                     continue;
                 };
+                if dir.join(format!("{slug}.md")).is_file() {
+                    continue;
+                }
                 (slug.to_string(), path.join("SKILL.md"))
             } else if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
                 let Some(slug) = path.file_stem().and_then(|name| name.to_str()) else {
@@ -198,7 +201,7 @@ mod tests {
         let scratch = tempfile::tempdir().unwrap();
         let (own, bundled) = (scratch.path().join("own"), scratch.path().join("bundled"));
         let text = |lifecycle: &str| {
-            format!("+++\nname = \"review\"\ndescription = \"d\"\npath_affinity = [\"*.rs\"]\nlifecycle = \"{lifecycle}\"\n+++\n\nSteps.")
+            format!("+++\nname = \"review\"\ndescription = \"d\"\nenabled = true\npath_affinity = [\"*.rs\"]\nlifecycle = \"{lifecycle}\"\n+++\n\nSteps.")
         };
         std::fs::create_dir_all(&own).unwrap();
         std::fs::create_dir_all(bundled.join("review")).unwrap();

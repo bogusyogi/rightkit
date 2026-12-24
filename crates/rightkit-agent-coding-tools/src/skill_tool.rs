@@ -348,7 +348,9 @@ fn search_skills(dirs: &[PathBuf], query: &str) -> String {
             let (slug, file) = if path.is_dir() {
                 let file = path.join("SKILL.md");
                 match path.file_name().and_then(|n| n.to_str()) {
-                    Some(name) if file.is_file() => (name.to_string(), file),
+                    Some(name) if file.is_file() && !dir.join(format!("{name}.md")).is_file() => {
+                        (name.to_string(), file)
+                    }
                     _ => continue,
                 }
             } else if path.extension().is_some_and(|e| e == "md") {
