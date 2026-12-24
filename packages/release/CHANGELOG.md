@@ -1,5 +1,6 @@
 # Changelog
 ## 0.6.120-rc.37
+- Fixed: the manifest a `runtime-manifest` sidecar writes for a bundle with FFmpeg now carries `ffmpeg`, `license`, `provenance` and `components` from the staged catalog rows; it listed only files and the ONNX identity. Not run.
 - Fixed: on a host without a broker an iOS build stopped at its first `xcodegen` or `xcodebuild` step with a TypeError. The steps now run, and `xcodebuild` writes its archive, export and derived data under `.right-release/native` and reports them. Not compiled.
 - Fixed: `disk sweep` and `disk run` copied a folder to another volume and then threw the copy away when that volume stored the same files in fewer blocks, so the folder was never freed. The check now compares file sizes. Not compiled.
 - Fixed: when making the holding folder failed (full disk, no permission, a symlinked base), the item was deleted with no undo. It now stays where it is and the error is reported. Not compiled.
