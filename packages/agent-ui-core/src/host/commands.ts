@@ -51,6 +51,7 @@ export interface AppCommands {
   }): Promise<WorkspaceMention[]>;
   onboarding_state(): Promise<{ complete: boolean }>;
   reopen_onboarding(): Promise<void>;
+  complete_onboarding(): Promise<unknown>;
   shell_ready(): Promise<unknown>;
   pro_bridge_suppress_consumption(args: { suppressed: boolean }): Promise<unknown>;
   pro_bridge_after_activation(): Promise<unknown>;
@@ -86,6 +87,7 @@ export const commands = defineTauriCommands<AppCommands>({
     search_workspace_mentions: true,
     onboarding_state: true,
     reopen_onboarding: true,
+    complete_onboarding: true,
     shell_ready: true,
     pro_bridge_suppress_consumption: true,
     pro_bridge_after_activation: true,
