@@ -456,6 +456,10 @@ mod imp {
             return Ok(None);
         }
         let refused = |why: &str| Refusal::new("app_blocked", why.to_string());
+        // A path without its drive or root resolves against whatever this process has as current.
+        if !Path::new(id).is_absolute() {
+            return Err(refused("a shortcut is opened only by its full path"));
+        }
         let bytes = std::fs::read(id).map_err(|_| {
             Refusal::new(
                 "app_not_found",

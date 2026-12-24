@@ -31,8 +31,9 @@ pub(crate) fn write_clipboard_text(_text: &str) -> Result<(), CopyFallbackReason
 /// is empty, holds non-text data, or cannot be opened), and give the generation
 /// to restore over after the caller saw `seen`. Reading a copy that is rendered
 /// on demand raises the generation. It is re-read while the clipboard is still
-/// open, when no other program can write, so it takes in that render only. A
-/// program that wrote before the open leaves it at `seen`: its content stays.
+/// open, when no other program can write, so it takes in that render only. If a
+/// program wrote between `seen` and the open, no text is read and `seen` is
+/// given back, so the caller polls again.
 #[cfg(target_os = "windows")]
 fn read_clipboard_text(seen: u32) -> (Option<String>, u32) {
     use std::ptr::null_mut;
@@ -51,13 +52,12 @@ fn read_clipboard_text(seen: u32) -> (Option<String>, u32) {
         if OpenClipboard(null_mut::<std::ffi::c_void>() as HWND) == 0 {
             return (None, seen);
         }
-        let opened = GetClipboardSequenceNumber();
+        if GetClipboardSequenceNumber() != seen {
+            CloseClipboard();
+            return (None, seen);
+        }
         let handle = GetClipboardData(CF_UNICODETEXT as u32);
-        let sequence = if opened == seen {
-            GetClipboardSequenceNumber()
-        } else {
-            seen
-        };
+        let sequence = GetClipboardSequenceNumber();
         if handle.is_null() {
             CloseClipboard();
             return (None, sequence);

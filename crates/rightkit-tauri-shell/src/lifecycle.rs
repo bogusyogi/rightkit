@@ -670,14 +670,17 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
         // one that recreates `main` makes Tauri panic on the configured window's label.
         RunEvent::Ready => {
             if let Some(parked) = app.try_state::<ParkedLaunches>() {
-                for (argv, cwd) in parked.park.open() {
-                    on_second_launch(
-                        app,
-                        parked.custom.as_ref(),
-                        &argv,
-                        &cwd,
-                        parked.decider.as_ref(),
-                    );
+                let waiting = parked.park.open();
+                if !waiting.is_empty() {
+                    let app = app.clone();
+                    let (custom, decider) = (parked.custom.clone(), parked.decider.clone());
+                    // Not here: Tauri holds its plugin lock during this event, and building a window
+                    // takes it. `run_on_main_thread` would run inline, under the same lock.
+                    std::thread::spawn(move || {
+                        for (argv, cwd) in waiting {
+                            on_second_launch(&app, custom.as_ref(), &argv, &cwd, decider.as_ref());
+                        }
+                    });
                 }
             }
         }

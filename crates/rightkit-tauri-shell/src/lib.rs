@@ -1010,6 +1010,8 @@ impl Shell {
     /// Install single-instance arbitration only. Add this plugin FIRST.
     /// Only the builder's app_id is used; arbitration is always enabled.
     /// The callback receives forwarded argv & cwd and owns all second-launch behavior.
+    /// Launches are not parked: the callback can run while the app is still starting, before its
+    /// windows exist.
     /// No script, navigation policy, window state, presence loop or ShellState is installed.
     /// Keep using the app's own invoke handler; `handler!` requires the full shell.
     pub fn single_instance_plugin(
