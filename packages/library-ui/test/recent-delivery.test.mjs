@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { recentDeliveryText, selectRecentDeliveries } from "../dist/history/delivery-row.js";
+import { appFilterOption, deliveryExportRow, recentDeliveryText, selectRecentDeliveries } from "../dist/history/delivery-row.js";
 import { createFileTranscriptionPort } from "../dist/tauri/fileTranscriptionPort.js";
 
 const config = { localDevice: "mac", knownDevices: ["mac", "iphone"], syncedSourceKind: "cloud_sync" };
@@ -35,4 +35,13 @@ test("transcription port uses the named commands", async () => {
   assert.equal(await port.pickFile(), "f");
   assert.deepEqual(JSON.parse(await port.pickSavePath("a.txt", "txt")), { defaultPath: "a.txt", filters: [{ name: "TXT", extensions: ["txt"] }] });
   assert.deepEqual(calls, [["t", { path: "p" }], ["c", { text: "x" }], ["w", { path: "p", contents: "y" }]]);
+});
+
+test("a synced record offers no app filter, and an export row keeps only a differing original", () => {
+  const rows = { ...config, fileSourceKind: "file", cancelledKind: "cancelled", deviceLabels: {}, thisDeviceName: () => "", labels: { synced: "s", unknownApp: "u", outcomes: { pasted: "p" } } };
+  const item = { ...row("a"), target: { process_name: "code.exe" } };
+  assert.deepEqual(appFilterOption(item, rows), ["code.exe", "Code"]);
+  assert.equal(appFilterOption({ ...item, source: { kind: "cloud_sync" } }, rows), null);
+  assert.deepEqual(deliveryExportRow(item, rows), { time: "1970-01-01T00:00:00.000Z", app: "Code", status: "p", text: "a", original: "" });
+  assert.equal(deliveryExportRow({ ...item, raw_transcript: "raw" }, rows).original, "raw");
 });
