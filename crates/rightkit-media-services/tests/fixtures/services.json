@@ -1,0 +1,102 @@
+{
+  "_note": "Service registry. Home URLs are the services' public sites. Search templates, allow-lists, watch-page patterns and TMDB provider ids were carried over from the source packs and have NOT been verified: confirm each one during M0/M1. {q} is replaced by the URL-encoded query. Keys starting with _ are ignored.",
+  "schema": 1,
+  "defaults": {
+    "warmSeconds": 120,
+    "maxWarm": 1,
+    "navigationPolicy": "log",
+    "exclusiveAudio": "pause"
+  },
+  "services": [
+    {
+      "id": "netflix",
+      "name": "Netflix",
+      "short": "N",
+      "kind": "video",
+      "home": "https://www.netflix.com/",
+      "search": "https://www.netflix.com/search?q={q}",
+      "allow": ["netflix.com"],
+      "background": "pause-then-close",
+      "backend": "embedded",
+      "watchUrlPattern": "/watch/",
+      "tmdbProviderIds": [8]
+    },
+    {
+      "id": "prime",
+      "name": "Prime Video",
+      "short": "P",
+      "kind": "video",
+      "home": "https://www.primevideo.com/",
+      "search": "https://www.primevideo.com/search?phrase={q}",
+      "allow": ["primevideo.com", "amazon.com", "amazon.in"],
+      "background": "pause-then-close",
+      "backend": "embedded",
+      "watchUrlPattern": "/detail/",
+      "tmdbProviderIds": [9, 119]
+    },
+    {
+      "id": "hotstar",
+      "name": "JioHotstar",
+      "short": "J",
+      "kind": "video",
+      "home": "https://www.hotstar.com/",
+      "search": "https://www.hotstar.com/in/explore?search_query={q}",
+      "allow": ["hotstar.com", "jiohotstar.com", "jio.com"],
+      "background": "pause-then-close",
+      "backend": "embedded",
+      "watchUrlPattern": "/watch",
+      "tmdbProviderIds": [2336],
+      "notes": "Region-dependent. A region or entitlement error is not a DRM failure; record it separately."
+    },
+    {
+      "id": "appletv",
+      "name": "Apple TV",
+      "short": "A",
+      "kind": "video",
+      "home": "https://tv.apple.com/",
+      "search": "https://tv.apple.com/search?term={q}",
+      "allow": ["apple.com"],
+      "background": "pause-then-close",
+      "backend": "embedded",
+      "watchUrlPattern": "/episode/|/movie/|/show/",
+      "tmdbProviderIds": [350, 2]
+    },
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "short": "Y",
+      "kind": "video",
+      "home": "https://www.youtube.com/",
+      "search": "https://www.youtube.com/results?search_query={q}",
+      "allow": ["youtube.com", "youtu.be", "google.com"],
+      "keepQuery": ["v", "list"],
+      "background": "pause-then-close",
+      "backend": "embedded",
+      "watchUrlPattern": "/watch",
+      "notes": "Google may refuse account sign-in inside an embedded web view. Test signed-out and signed-in separately. Set background to keep-playing if you want it as a music source."
+    },
+    {
+      "id": "soundcloud",
+      "name": "SoundCloud",
+      "short": "SC",
+      "kind": "audio",
+      "home": "https://soundcloud.com/discover",
+      "search": "https://soundcloud.com/search?q={q}",
+      "allow": ["soundcloud.com"],
+      "background": "keep-playing",
+      "backend": "embedded",
+      "notes": "Use email sign-in if the Google option is refused."
+    },
+    {
+      "id": "drm-check",
+      "name": "DRM check",
+      "short": "DRM",
+      "kind": "test",
+      "home": "https://bitmovin.com/demos/drm",
+      "allow": ["bitmovin.com"],
+      "background": "close",
+      "backend": "embedded",
+      "notes": "M0 only. Shows which key systems the web view reports. A reported key system is not proof that a given service will play; delete this entry after M0."
+    }
+  ]
+}

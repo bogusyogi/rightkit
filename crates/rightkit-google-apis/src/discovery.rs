@@ -9,7 +9,8 @@
 //!   ([`Discovery::Delta`]). A cursor Gmail has forgotten, or more than [`DELTA_MAX`] changed
 //!   messages, forces one reconcile ([`Discovery::Reconcile`]): the newest messages of the label
 //!   again and a fresh cursor, the baseline taken before the listing so mail that arrives meanwhile
-//!   is replayed by the next delta. A cursor never advances past a message that failed to fetch.
+//!   is replayed by the next delta. A cursor never advances past a message that failed to fetch: a
+//!   reconcile that could not read one keeps the old cursor, so the next pass reconciles again.
 //! * **Not before.** Gmail reports a changed message for any label change (read, archived), so a
 //!   delta also names old mail the owner touched. Only messages Gmail received at or after
 //!   `not_before_ms` are returned.
@@ -132,17 +133,20 @@ pub async fn discover(
         .await
         .map_err(Fault::Google)?;
     let mut ids: Vec<String> = Vec::with_capacity(listed.len());
+    let mut unread = false;
     for id in &listed {
         match g.message(id).await {
             Ok(m) if m.internal_date >= not_before_ms => ids.push(m.id),
             Ok(_) => {}
             Err(error @ GoogleError::Auth(_)) => return Err(Fault::Google(error)),
-            // A message that cannot be read now is found again by the next reconcile or delta.
-            Err(_) => {}
+            // Gone from Gmail: there is nothing left to read.
+            Err(GoogleError::Http { status: 404, .. }) => {}
+            // No delta after a fresh baseline would name it again.
+            Err(_) => unread = true,
         }
     }
     Ok(Discovery::Reconcile {
-        cursor: baseline,
+        cursor: cursor.filter(|_| unread).unwrap_or(baseline),
         ids: cap(ids),
         reason,
     })

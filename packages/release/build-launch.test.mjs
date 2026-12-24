@@ -363,3 +363,53 @@ test("[GB-05] a pnpm step after a sign step carries exactly the signed binary an
   assert.deepEqual(buildLaunch("pnpm", ["run", "qa"], afterSign()).env, { RUSTRIGHT_ADAPTER_ENV: HANDOFF_NAMES, ...SIGNED });
   assert.equal(Object.hasOwn(buildLaunch("pnpm", ["run", "qa"], managed), "env"), false);
 });
+
+// The real `run` and a real process: the stand-in writes only where the flags it was given point.
+test("direct host: the native runner archives and exports into its own state folder and reports where", { skip: process.platform === "win32" }, (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-direct-native-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const tool = path.join(root, "xcodebuild");
+  fs.writeFileSync(tool, `#!/bin/sh
+export_archive=""; archive=""; previous=""
+for word in "$@"; do
+  case "$previous" in
+    -archivePath) archive="$word" ;;
+    -exportPath) mkdir -p "$word"; : > "$word/New.ipa" ;;
+  esac
+  [ "$word" = "-exportArchive" ] && export_archive=1
+  previous="$word"
+done
+if [ -n "$export_archive" ]; then [ -f "$archive/new" ]; else mkdir -p "$archive"; : > "$archive/new"; fi
+`, { mode: 0o755 });
+  const runner = createNativeRunner({ cwd: root, env: { PATH: "/usr/bin:/bin" }, platform: "linux", exists: () => false, which: () => [], readFile: () => "" });
+  const step = { cwd: path.join(root, "ios") };
+  fs.mkdirSync(step.cwd);
+  const archiveArgs = ["-scheme", "App", "archive"];
+  const exportArgs = ["-exportArchive", "-exportOptionsPlist", "options.plist"];
+
+  const first = runner.run(tool, archiveArgs, step);
+  assert.equal(first.ok, true, first.stderr);
+  const { archive } = first.outputs.byRole;
+  assert.ok(archive.startsWith(path.join(root, ".right-release", "native") + path.sep), archive);
+  fs.writeFileSync(path.join(archive, "stale"), "");
+  const archived = runner.run(tool, archiveArgs, step);
+  assert.equal(archived.outputs.byRole.archive, archive);
+  assert.equal(fs.existsSync(path.join(archive, "stale")), false, "an earlier run's archive is removed");
+
+  const exported = runner.run(tool, exportArgs, step);
+  assert.equal(exported.ok, true, exported.stderr);
+  assert.equal(exported.outputs.byRole.archive, archive, "the export reads the archive the step before wrote");
+  const exportDir = exported.outputs.byRole.export;
+  fs.writeFileSync(path.join(exportDir, "Old.ipa"), "");
+  runner.run(tool, exportArgs, step);
+  assert.deepEqual(fs.readdirSync(exportDir), ["New.ipa"]);
+
+  // A folder the caller named is the caller's: nothing in it is removed and it is not reported as the runner's.
+  const own = path.join(root, "own-export");
+  fs.mkdirSync(own);
+  fs.writeFileSync(path.join(own, "keep"), "");
+  const named = runner.run(tool, [...exportArgs, "-exportPath", own], step);
+  assert.equal(named.outputs.byRole.export, undefined);
+  assert.equal(fs.existsSync(path.join(own, "keep")), true);
+  assert.equal(fs.existsSync(path.join(archive, "new")), true, "an export never removes its input archive");
+});

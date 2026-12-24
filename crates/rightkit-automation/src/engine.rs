@@ -87,6 +87,9 @@ struct Stored<E> {
     target: Target,
 }
 
+/// What [`Automation::set_key_gate`] takes.
+type KeyGate = dyn Fn(Option<&RawNode>) -> std::result::Result<(), String> + Send + Sync;
+
 pub struct Automation<P: Platform> {
     pub(crate) p: Arc<P>,
     pub(crate) policy: Arc<Policy>,
@@ -101,6 +104,7 @@ pub struct Automation<P: Platform> {
     pub(crate) leases: Leases,
     admission: Mutex<Option<Arc<dyn Admission>>>,
     input_watch: Mutex<Option<Arc<dyn InputWatch>>>,
+    key_gate: Mutex<Option<Arc<KeyGate>>>,
     journals: Mutex<Vec<Arc<dyn Journal>>>,
     redactors: Mutex<Vec<Arc<dyn Redactor>>>,
     pub(crate) counters: Counters,
@@ -147,6 +151,7 @@ impl<P: Platform> Automation<P> {
             leases: Leases::default(),
             admission: Mutex::new(None),
             input_watch: Mutex::new(None),
+            key_gate: Mutex::new(None),
             journals: Mutex::new(vec![]),
             redactors: Mutex::new(vec![]),
             counters: Counters::default(),
@@ -175,6 +180,12 @@ impl<P: Platform> Automation<P> {
     /// owner has used the keyboard or mouse since the act began. `None` turns it off, which is the default.
     pub fn set_input_watch(&self, watch: Option<Arc<dyn InputWatch>>) {
         *self.input_watch.lock().unwrap() = watch;
+    }
+    /// Look at the control that has the focus just before keys or text are posted: an `Err` posts
+    /// nothing and ends the act with `Error::Blocked`. The gate gets `None` when the focus cannot be
+    /// read, or is in another window than the target's. `None` removes the gate, the default.
+    pub fn set_key_gate(&self, gate: Option<Arc<KeyGate>>) {
+        *self.key_gate.lock().unwrap() = gate;
     }
     /// Receive structured lifecycle events (start, stop, target exit, denied, lease).
     pub fn add_journal(&self, j: Arc<dyn Journal>) {
@@ -1600,6 +1611,30 @@ impl<P: Platform> Automation<P> {
         })
     }
 
+    /// Puts keys that are about to be posted before the key gate.
+    fn admit_keys(
+        &self,
+        pid: i32,
+        window: Option<u64>,
+        events: &[InputEvent],
+    ) -> std::result::Result<(), TierFail> {
+        let typed = |e: &InputEvent| matches!(e, InputEvent::Text(_) | InputEvent::Key(_));
+        let gate = self.key_gate.lock().unwrap().clone();
+        let Some(gate) = gate.filter(|_| events.iter().any(typed)) else {
+            return Ok(());
+        };
+        let focus = self
+            .p
+            .focused(pid)
+            .ok()
+            .flatten()
+            .filter(|el| window.is_none_or(|w| self.p.window_of(el) == Some(w)))
+            .and_then(|el| self.p.read(&el));
+        gate(focus.as_ref()).map_err(|why| TierFail {
+            error: Error::Blocked(why),
+            stop: true,
+        })
+    }
     #[allow(clippy::too_many_arguments)]
     fn try_tier(
         &self,
@@ -1678,6 +1713,7 @@ impl<P: Platform> Automation<P> {
                     }],
                     _ => return Err(skip("in-app channel cannot do this")),
                 };
+                self.admit_keys(pid, window, &evs)?;
                 let mut last = String::new();
                 for ev in &evs {
                     last = bridge.perform(pid, ev).map_err(|e| TierFail {
@@ -1698,6 +1734,7 @@ impl<P: Platform> Automation<P> {
                             let _ = self.p.semantic(e, &Action::Focus);
                         }
                     }
+                    self.admit_keys(pid, window, &evs)?;
                     let mut n = 0;
                     for ev in &evs {
                         self.p.post(pid, window, ev).map_err(|e| TierFail {
@@ -1731,6 +1768,13 @@ impl<P: Platform> Automation<P> {
                             error: Error::Platform(0, "could not activate target"),
                             stop: false,
                         });
+                    }
+                    // Activating the app is done; the focus is looked at last, just before the keys.
+                    if let Err(refused) = self.admit_keys(pid, window, &evs) {
+                        if let Some(b) = front0.filter(|b| *b != pid) {
+                            self.restore_front(b);
+                        }
+                        return Err(refused);
                     }
                     let mut n = 0;
                     for ev in &evs {

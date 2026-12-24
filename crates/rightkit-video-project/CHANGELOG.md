@@ -1,8 +1,12 @@
 # Changelog
 
-## 0.1.5 (unpublished)
+## 0.1.6 (unpublished)
 
 - New (moved from CutRight): `recipe_library`, the `recipes.*` library over a `LibraryHost` (`channel-recipe`); `recipe`, the resumable `recipe.run` / `status` / `cancel` over a `RecipeHost` (`engine-commands` and `channel-recipe`); `cmd::probe`, `source.probe`; `channel_recipe::{project_recipe, ProjectRecipe, FINISHING_KEYS}`; `render::{FORMATS, format_preset, format_aspect}`. Schema id, defaults and card limits come from the application. Fixed: the library lock held only inside one process, so two processes saving at once could lose a write despite `expect_version`; it is now a file lock. A recipe's `lut_path` on a network share is refused at save and apply, so applying one no longer sends the person's sign-in to it (needs `rightkit-fs` 0.5.6). A damaged asset journal or probe cache no longer panics the engine. A corrupt library file or `recipe_ref` message now starts "project data is corrupt: ".
+
+## 0.1.5 (unpublished)
+
+- Security: a batch state file, which an imported project can carry, could name a cover or output key outside the batch, so choosing a new cover deleted or wrote that file. Such a state file is now refused. Not compiled.
 
 ## 0.1.4 (unpublished)
 

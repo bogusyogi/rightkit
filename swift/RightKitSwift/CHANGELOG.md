@@ -1,10 +1,22 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Fixed: the dictation pill could stay hovered when the pointer left just as its state or hint changed, so the capsule stayed expanded and an error stayed on screen. The hover is now read from the pointer. Not compiled.
+- Security fix: a disk image from another developer team with the same bundle id as an installed app was offered as Replace with no warning, or replaced it silently with update-without-asking on. It is now asked about with the `DiskImageInstallCard.Warning.differentPublisher` warning (source-breaking for an exhaustive switch), and an app never replaces itself with one. Not compiled.
+- Security fix: with update-without-asking on, a disk image replaced an installed copy whose developer team could not be read (unsigned, ad-hoc) without a question. It is now asked about. Not compiled.
+- Security fix: an installed copy whose developer team could no longer be read by the time of the install was still replaced by an update nobody was asked about. That install now fails and the copy stays. Not compiled.
+- Fixed: a disk image install that failed left a folder with a copy of the app in the Trash. That temporary copy is now deleted. Not compiled.
+- Security fix: a disk image naming the app differently (`Name 2.app`, same bundle id) could, after Replace, trash the running app and install another team's. The install is now refused. Not compiled.
+- Fixed: after a change of developer team, or for an unsigned build, an app was offered Replace for itself and then always failed. It now gets the `DiskImageInstallCard.cannotReplaceItself` card instead (source-breaking for an exhaustive switch). Not compiled.
+- Fixed: transcripts already in history could count as new successes toward the review prompt when they loaded during `DictationLifecycleFlow` launch. Nothing counts until launch has noted the history. Not compiled.
 - Written, not compiled. RightKitAIUsage: `UsageArchive.readings(_:without:nicknames:)`, the readings a launch shows before its first fetch.
 - Fixed, not compiled: `RightKitToolLocator.isInstalled` put the tool name into the login-shell script, so a name from a folder such as `$(…)` ran as a command. It is passed as an argument now.
 - Added, not compiled: `MessageRenderPipeline` in `RightKitTranscriptContent` normalizes a chat message's links, hands it to the host's Markdown parser and keeps the result by the message text (300 messages by default). CodeRight iPhone's own copy is replaced by it.
 - Added, not compiled: `RightKitFileBrowser` sequences the browser and the viewer itself. `FileBrowserListing.handle(_:unresolvedReference:)` and `FileViewerDocument.handle(_:rootPath:keptCache:)` take a `FileBrowserEvent` or `FileViewerEvent` and return steps (`FileBrowserStep`, `FileViewerStep`) whose `run` does the storage work and answers with the next event. A host keeps its views, its error wording and the step runner of its choice. (CodeRight audit BL-1)
+- Data loss fixed: `ClipDisk` delete then undo destroyed a clip when encryption was on and the key could not be loaded. Undo now puts back the stored bytes, which needs no key, and delete leaves a file it cannot read. Not compiled.
+- Data loss fixed, not compiled: `ClipSeal` had no key when encryption was turned on in a session that began with it off and nothing sealed. New clips were dropped, pins and boards were lost at the next start, and Delete followed by Undo destroyed a clip. The first write now loads or creates the key.
+- Fixed, not compiled: `CloudSyncPush.run` answers iOS when its time is up; it waited for the pass that was already running.
+- Fixed, not compiled: `PromptTemplateSyncHost.setEnabled(true)` shows the result of the first pass; the status stayed "Off".
 - Fixed, not compiled: `TextFileEditorModel.save` no longer replaces a file that an agent, a pull or the Files app changed while it was open. The file stays, the text is saved as "name (edited copy)" beside it, `savedCopyURL` holds that place and `saveError` says so.
 - Fixed, not compiled: `TieredProStoreController` takes `clearAccess` and calls it when the store has answered and no purchase is active. Without it a refunded device kept the offline Pro hint for good. A host that passes `saveAccess` passes `clearAccess` too. (audit 030-1)
 - Fixed, not compiled: `RightKitCalculator` reads `**` as `^`: `2*3**2` is 18, it gave 36. A sign binds looser than a power: `-2^2` is -4, it gave 4. (audit 030-2)

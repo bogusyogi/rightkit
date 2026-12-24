@@ -36,6 +36,18 @@ impl CardQueue {
         self.shown.is_some()
     }
 
+    /// Names a listed card, so a press can be matched to the list it was drawn with.
+    pub fn listing(ids: &[String]) -> String {
+        ids.join("\n")
+    }
+
+    /// Whether the card shown lists exactly `listing`.
+    pub fn shows(&self, listing: &str) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|ids| Self::listing(ids) == listing)
+    }
+
     /// Another card has the slot: nothing is closed, and what was listed is offered again later.
     pub fn yield_slot(&mut self) {
         self.shown = None;
@@ -65,15 +77,11 @@ impl CardQueue {
         Present::Show
     }
 
-    /// Takes the card down and does not offer what it listed again. `false` when none was shown.
-    pub fn dismiss_shown(&mut self) -> bool {
-        match self.shown.take() {
-            Some(ids) => {
-                self.dismissed.extend(ids);
-                true
-            }
-            None => false,
-        }
+    /// Takes the card down and does not offer what it listed again; returns what it listed.
+    pub fn dismiss_shown(&mut self) -> Option<Vec<String>> {
+        let ids = self.shown.take()?;
+        self.dismissed.extend(ids.iter().cloned());
+        Some(ids)
     }
 
     /// `id` was answered: it is not offered again. `true` when a card has to come down.
@@ -96,7 +104,8 @@ pub struct AskQueue {
     settled: BTreeSet<String>,
     busy: BTreeSet<String>,
     announced: BTreeSet<String>,
-    shown: Option<String>,
+    /// The ask on the card and how many the card says wait behind it.
+    shown: Option<(String, usize)>,
 }
 
 pub enum PresentAsk {
@@ -121,7 +130,7 @@ impl AskQueue {
     }
 
     pub fn shown(&self) -> Option<&str> {
-        self.shown.as_deref()
+        self.shown.as_ref().map(|(id, _)| id.as_str())
     }
 
     /// Takes the engine's waiting list and returns the asks not announced before.
@@ -163,10 +172,11 @@ impl AskQueue {
             };
         };
         let more = open.count();
-        if self.shown.as_deref() == Some(first.id.as_str()) {
+        let showing = Some((first.id.clone(), more));
+        if self.shown == showing {
             return PresentAsk::Keep;
         }
-        self.shown = Some(first.id.clone());
+        self.shown = showing;
         PresentAsk::Show { ask: first, more }
     }
 
@@ -240,7 +250,7 @@ mod tests {
         let mut queue = CardQueue::new();
         assert_eq!(queue.present(&ids(&["a"])), Present::Show);
         assert_eq!(queue.present(&ids(&["a"])), Present::Keep);
-        assert!(queue.dismiss_shown());
+        assert_eq!(queue.dismiss_shown(), Some(ids(&["a"])));
         assert!(queue.is_dismissed("a"));
         queue.retain(|_| false);
         assert!(!queue.is_dismissed("a"));
@@ -263,6 +273,28 @@ mod tests {
         ));
         queue.finish("a", true);
         assert!(queue.take_live(vec![ask("a"), ask("b")]).is_empty());
+    }
+
+    #[test]
+    fn the_card_is_shown_again_when_the_waiting_count_changes() {
+        let mut queue = AskQueue::new();
+        queue.take_live(vec![ask("a")]);
+        assert!(matches!(
+            queue.present(false),
+            PresentAsk::Show { more: 0, .. }
+        ));
+        queue.take_live(vec![ask("a"), ask("b")]);
+        assert!(matches!(
+            queue.present(false),
+            PresentAsk::Show { more: 1, .. }
+        ));
+        assert!(matches!(queue.present(false), PresentAsk::Keep));
+        queue.take_live(vec![ask("a")]);
+        assert!(matches!(
+            queue.present(false),
+            PresentAsk::Show { more: 0, .. }
+        ));
+        assert_eq!(queue.shown(), Some("a"));
     }
 
     #[test]

@@ -33,7 +33,7 @@ fn main() {
     let _prepare_capture_folder = capture_folder::prepare_root;
     let _drag_drop_payload = renderer_events::native_drag_drop_payload;
     check(
-        command_outcome::classify("key_sequence", Some("ctrl+z"))
+        command_outcome::classify("key_sequence", Some("1 chord(s)  chords=ctrl+z  desc=None"))
             == command_outcome::CommandOutcome::Undo,
         "command outcome classifies undo",
     );
