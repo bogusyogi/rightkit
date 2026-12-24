@@ -72,3 +72,13 @@ test("Load more comes back after the list refreshed while it was reading", async
   await wait();
   assert.equal(list().loadingMore, false);
 });
+
+test("a refresh keeps the rows that were loaded", async () => {
+  const { list, refresh } = await openList();
+  await act(async () => void list().loadMore());
+  await wait();
+  assert.equal(list().rows.length, 100);
+  await refresh();
+  assert.equal(list().rows.length, 100);
+  assert.equal(list().hasMore, true);
+});

@@ -52,6 +52,9 @@ export function useLibraryQuery({
   const [loaded, setLoaded] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const queryGeneration = useRef(0);
+  // How many rows of the current query are on screen: a refresh reads that many again, so rows
+  // selected further down stay in the list.
+  const shown = useRef({ fetchPage: null as unknown, count: 0 });
 
   const fetchPage = useCallback(
     (offset: number) => source.query({ ...filter, offset, limit: LIBRARY_PAGE_SIZE }),
@@ -60,23 +63,20 @@ export function useLibraryQuery({
 
   const refresh = useCallback(async () => {
     const generation = ++queryGeneration.current;
+    const wanted = shown.current.fetchPage === fetchPage ? shown.current.count : 0;
     try {
       let page = await fetchPage(0);
       if (generation !== queryGeneration.current) return;
 
-      if (exhaustive) {
-        const all = [...page.rows];
-        let offset = page.rows.length;
-        while (page.hasMore && page.rows.length > 0) {
-          page = await fetchPage(offset);
-          if (generation !== queryGeneration.current) return;
-          all.push(...page.rows);
-          offset += page.rows.length;
-        }
-        page = { ...page, rows: all };
+      const all = [...page.rows];
+      while ((exhaustive || all.length < wanted) && page.hasMore && page.rows.length > 0) {
+        page = await fetchPage(all.length);
+        if (generation !== queryGeneration.current) return;
+        all.push(...page.rows);
       }
 
-      setRows(page.rows);
+      shown.current = { fetchPage, count: all.length };
+      setRows(all);
       setTotal(page.total);
       setHasMore(!exhaustive && page.hasMore);
     } catch (e) {
@@ -94,6 +94,7 @@ export function useLibraryQuery({
     try {
       const page = await fetchPage(rows.length);
       if (generation !== queryGeneration.current) return;
+      shown.current = { fetchPage, count: rows.length + page.rows.length };
       setRows((current) => [...current, ...page.rows]);
       setTotal(page.total);
       setHasMore(page.hasMore);
