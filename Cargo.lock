@@ -11778,6 +11778,7 @@ name = "rightkit-desktop-tweaks"
 version = "0.3.2"
 dependencies = [
  "rightkit-automation",
+ "rightkit-child-process",
  "rightkit-hotkeys",
  "rightkit-overlay",
  "rightkit-wait",
