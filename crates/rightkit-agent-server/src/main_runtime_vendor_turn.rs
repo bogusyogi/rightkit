@@ -1099,6 +1099,7 @@ async fn run_vendor_turn(
     // vendor child; the reader sees EOF and settles the slot.
     let cancel = control.requested.clone();
     let emit_queue = std::sync::Arc::clone(&events);
+    rightkit_agent_coding_tools::shell::begin_turn_file_tracking(&session_id).await;
     let mut handle = tokio::task::spawn_blocking(move || {
         vendor_turn_blocking(
             kind,
@@ -1114,6 +1115,7 @@ async fn run_vendor_turn(
         result = &mut handle => result.unwrap_or(1),
         _ = cancel.cancelled() => kill_watched(&mut handle).await,
     };
+    rightkit_agent_coding_tools::shell::settle_background_file_tracking(&session_id).await;
     if cancel.is_cancelled() {
         vendor_system(&events, "Turn interrupted");
         control.settled();
@@ -1354,6 +1356,7 @@ async fn run_vendor_turn_headless(
         }
     };
     let cancel = control.requested.clone();
+    rightkit_agent_coding_tools::shell::begin_turn_file_tracking(&session_id).await;
     let mut handle = tokio::task::spawn_blocking(move || {
         vendor_turn_blocking(
             kind,
@@ -1387,6 +1390,7 @@ async fn run_vendor_turn_headless(
         result = &mut handle => result.unwrap_or(1),
         _ = cancel.cancelled() => kill_watched(&mut handle).await,
     };
+    rightkit_agent_coding_tools::shell::settle_background_file_tracking(&session_id).await;
     if cancel.is_cancelled() {
         control.settled();
         return RunExitCode::UserAbort.as_i32();

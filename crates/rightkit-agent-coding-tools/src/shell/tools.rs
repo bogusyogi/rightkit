@@ -218,6 +218,12 @@ const PROTECTED_SNAPSHOT_MAX_BYTES: u64 = 2 * 1024 * 1024;
 
 type ProtectedFiles = std::collections::BTreeMap<std::path::PathBuf, Option<Vec<u8>>>;
 
+/// Whether the file at `path` still holds exactly `content`.
+fn file_holds(path: &std::path::Path, content: &[u8]) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.len() == content.len() as u64)
+        && std::fs::read(path).is_ok_and(|now| now == content)
+}
+
 /// State of the protected paths before a shell command, so changes made by the command can be
 /// undone. `None` content means the file was too large, or past the file limit, to hold; such a
 /// file is left alone. Every file is named all the same: one that is not named here counts as
@@ -316,7 +322,12 @@ impl ProtectedSnapshot {
                     let _ = std::fs::remove_file(path);
                     changed.push(name(path));
                 }
-                Some(Some(before)) if now.as_ref() != Some(before) => {
+                // `now` is `None` for a file past the limit in this second reading.
+                Some(Some(before))
+                    if now
+                        .as_ref()
+                        .map_or_else(|| !file_holds(path, before), |now| now != before) =>
+                {
                     // Remove first: the path may now be a link, and a write would follow it.
                     let _ = std::fs::remove_file(path);
                     if !before.starts_with(b"\0symlink:") {
@@ -344,6 +355,12 @@ impl ProtectedSnapshot {
     }
 }
 
+/// Whether the command goes on after the call returns: in the background or in a terminal.
+fn shell_outlives_call(args: &Value) -> bool {
+    args["run_in_background"].as_bool().unwrap_or(false)
+        || args["execution_channel"].as_str() == Some("pty")
+}
+
 /// Runs the shell command; with `set_shell_protect_config_files`, when content read earlier in
 /// this session is not the user's word (the state in which a typed write to these files is
 /// refused), a change the command made to a protected file is undone and reported.
@@ -351,12 +368,6 @@ impl ProtectedSnapshot {
 /// The check is made when the command returns, so while this guard applies a command runs in the
 /// foreground only. It does not stop a process a foreground command leaves running from writing
 /// later: that needs the sandbox to deny the paths.
-/// Whether the command goes on after the call returns: in the background or in a terminal.
-fn shell_outlives_call(args: &Value) -> bool {
-    args["run_in_background"].as_bool().unwrap_or(false)
-        || args["execution_channel"].as_str() == Some("pty")
-}
-
 pub(crate) async fn execute_shell(
     args: Value,
     ctx: &ToolContext,
@@ -1646,8 +1657,37 @@ mod protected_snapshot_tests {
             std::fs::write(file, "text").unwrap();
         }
         let snapshot = ProtectedSnapshot::take(workspace.path());
-        std::fs::remove_file(&files[0]).unwrap();
+        // A held file, whichever the listing order made it: its removal moves one past the limit
+        // into the limit of the second reading.
+        let held = snapshot
+            .files
+            .iter()
+            .find_map(|(path, content)| content.is_some().then(|| path.clone()))
+            .unwrap();
+        std::fs::remove_file(&held).unwrap();
         snapshot.undo_changes(workspace.path());
-        assert!(files[1..].iter().all(|file| file.exists()));
+        assert!(files.iter().all(|file| file.exists()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_held_file_past_the_limit_in_the_second_reading_is_not_rewritten() {
+        use std::os::unix::fs::PermissionsExt;
+        let workspace = tempfile::tempdir().unwrap();
+        let rules = workspace.path().join(".claude/rules");
+        let skills = workspace.path().join(".claude/skills");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::fs::create_dir_all(&skills).unwrap();
+        let script = rules.join("run.sh");
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let snapshot = ProtectedSnapshot::take(workspace.path());
+        // `.claude/skills` is read before `.claude/rules`, so these fill the limit.
+        for number in 0..PROTECTED_SNAPSHOT_MAX_FILES {
+            std::fs::write(skills.join(format!("skill-{number:04}.md")), "new").unwrap();
+        }
+        snapshot.undo_changes(workspace.path());
+        let mode = std::fs::metadata(&script).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
     }
 }

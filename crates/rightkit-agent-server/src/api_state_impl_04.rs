@@ -2607,6 +2607,7 @@ impl DaemonState {
         } else {
             engine.dispatch_external_tool_call(request.call).await
         };
+        rightkit_agent_coding_tools::shell::settle_file_tracking_outside_turn(&session_id).await;
         if response.send(result).is_err() && request.permission_only {
             engine.revoke_external_tool_approval(&call_id);
         }
@@ -2826,7 +2827,7 @@ impl DaemonState {
                 sandbox_grant_prompts: sandbox_grant_prompts_for_driver,
             }));
             engine.set_plan_exit(Arc::new(crate::plan_exit::DaemonPlanExit {
-                session_id,
+                session_id: session_id.clone(),
                 conduit: plan_conduit_for_driver,
                 pending: plan_pending_for_driver,
                 permission_mode_tx: plan_mode_tx_for_driver,
@@ -2846,6 +2847,8 @@ impl DaemonState {
                 } else {
                     engine.dispatch_external_tool_call(request.call).await
                 };
+                rightkit_agent_coding_tools::shell::settle_file_tracking_outside_turn(&session_id)
+                    .await;
                 if response.send(result).is_err() && request.permission_only {
                     engine.revoke_external_tool_approval(&call_id);
                 }

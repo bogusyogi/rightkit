@@ -115,7 +115,8 @@ impl WorkspaceManifest {
             let Some(kind) = entry.file_type() else {
                 continue;
             };
-            if kind.is_dir() {
+            // A workspace root that is a link to a folder is read like a folder.
+            if kind.is_dir() || (entry.depth() == 0 && entry.path().is_dir()) {
                 if let Some(names) = names_in(entry.path(), names_left) {
                     names_left -= names.len();
                     listed.insert(entry.into_path(), names);
@@ -211,20 +212,40 @@ impl WorkspaceManifest {
             .is_ok_and(|born| born + BIRTH_TIME_STEP >= self.taken)
     }
 
+    /// Whether something whose content was never held (ignored, past the file limit, a link) is
+    /// gone from a folder that was read here.
+    fn lost_unheld(&self, now: &Self) -> bool {
+        let held: std::collections::HashSet<(&std::path::Path, String)> = self
+            .files
+            .keys()
+            .chain(self.listed.keys())
+            .filter_map(|path| Some((path.parent()?, folded(path.file_name()?))))
+            .collect();
+        self.listed.iter().any(|(folder, names)| {
+            let left = now.listed.get(folder);
+            names.iter().any(|name| {
+                left.is_none_or(|left| !left.contains(name))
+                    && !held.contains(&(folder.as_path(), name.clone()))
+            })
+        })
+    }
+
     /// Write a restore point (the state here and the one in `now`) for every file that differs
     /// between the two. Reports the paths that could not be recorded and a bounded text diff of
     /// the changes.
     ///
     /// A rewind deletes a file recorded as new. So a file is recorded as new only when nothing was
-    /// at its path before and either the command created it, or it is a moved file whose content
-    /// comes back at its old path. Every other file that appeared is only named.
+    /// at its path before and either the command created and wrote it, or it is a moved file whose
+    /// content comes back at its old path. When any content the command removed or overwrote cannot
+    /// be put back, a new file may be its only copy: none is recorded as new then. Every other file
+    /// that appeared is only named.
     fn record_changes(
         &self,
         now: &Self,
         workspace: &std::path::Path,
         session_id: &str,
     ) -> ChangeReport {
-        let changed = self.changes_to(now);
+        let mut changed = self.changes_to(now);
         if changed.is_empty() {
             return ChangeReport::default();
         }
@@ -245,6 +266,9 @@ impl WorkspaceManifest {
             .collect();
         let mut failed = Vec::new();
         let mut diff = DiffBudget::default();
+        let mut lost = self.lost_unheld(now);
+        // Files that were there come first: whether they can be put back decides about new ones.
+        changed.sort_by_key(|path| !self.files.contains_key(path));
         for path in &changed {
             let name = shown_name(workspace, path);
             let old = self.files.get(path);
@@ -257,15 +281,18 @@ impl WorkspaceManifest {
                 .map(|content| content.as_slice());
             let after_too_large = new.is_some() && after.is_none();
             let absent = old.is_none() && self.was_absent(workspace, path);
-            let untouched = new
-                .and_then(|entry| entry.modified)
-                .is_some_and(|at| at + BIRTH_TIME_STEP < self.taken);
-            if old.is_none() && !absent && untouched {
+            if old.is_some() && new.is_none() && !place_is_free(workspace, path) {
+                lost = true;
+            }
+            let modified = new.and_then(|entry| entry.modified);
+            let written = modified.is_some_and(|at| at + BIRTH_TIME_STEP >= self.taken);
+            if old.is_none() && !absent && modified.is_some() && !written {
                 // It was there all along, out of sight (ignored, or past the file limit).
                 continue;
             }
             let is_new = absent
-                && (self.was_born_since(path)
+                && !lost
+                && ((written && self.was_born_since(path))
                     || after.is_some_and(|bytes| comes_back.contains(bytes)));
             if old.is_none() && !is_new {
                 diff.omitted.push(format!("{name} (not shown)"));
@@ -299,6 +326,7 @@ impl WorkspaceManifest {
                 }
             });
             if recorded.is_err() {
+                lost |= old.is_some();
                 failed.push(name);
             }
         }
@@ -316,8 +344,31 @@ fn shown_name(workspace: &std::path::Path, path: &std::path::Path) -> String {
         .to_string()
 }
 
+/// Whether the file that was at `path` is no longer there: nothing is, or a folder or a link took
+/// its place.
 fn is_gone(path: &std::path::Path) -> bool {
-    std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => !meta.is_file(),
+        Err(error) => matches!(
+            error.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        ),
+    }
+}
+
+/// Whether a rewind could write a file at `path` again: nothing is there, and no folder above it
+/// inside the workspace became a file or a link.
+fn place_is_free(workspace: &std::path::Path, path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path).is_err()
+        && path
+            .ancestors()
+            .skip(1)
+            .take_while(|folder| *folder != workspace)
+            .all(|folder| {
+                std::fs::symlink_metadata(folder)
+                    .ok()
+                    .is_none_or(|meta| meta.is_dir())
+            })
 }
 
 /// What one command changed: the files with no restore point and the text diff to show the model.
@@ -471,6 +522,25 @@ fn keep_background_tracker(session_id: &str, tracker: BackgroundTracker) {
         .push(tracker);
 }
 
+/// `None` until a turn's start or a settle says whether a turn is running. The lock is held while
+/// the trackers are read and written, so a turn's start and end never overlap.
+#[cfg(feature = "host")]
+type TurnRunning = std::sync::Arc<tokio::sync::Mutex<Option<bool>>>;
+
+#[cfg(feature = "host")]
+fn turn_running(session_id: &str) -> TurnRunning {
+    static TURNS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, TurnRunning>>,
+    > = std::sync::OnceLock::new();
+    TURNS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .entry(session_id.to_string())
+        .or_default()
+        .clone()
+}
+
 /// The workspace now, read against the state `before`.
 #[cfg(feature = "host")]
 async fn scan_since(
@@ -521,7 +591,7 @@ async fn settle_background_tracker(session_id: &str, shell_id: Option<&str>, tur
 }
 
 #[cfg(feature = "host")]
-fn watch_background_changes(
+async fn watch_background_changes(
     session_id: String,
     workspace: std::path::PathBuf,
     shell_id: String,
@@ -529,19 +599,21 @@ fn watch_background_changes(
     before: WorkspaceManifest,
 ) {
     let settled = std::sync::Arc::new(tokio::sync::Notify::new());
-    background_trackers()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .entry(session_id.clone())
-        .or_default()
-        .push(BackgroundTracker {
+    let turn = turn_running(&session_id);
+    let running = turn.lock().await;
+    keep_background_tracker(
+        &session_id,
+        BackgroundTracker {
             shell_id: shell_id.clone(),
             workspace,
             before: std::sync::Arc::new(before),
             store: store.clone(),
             settled: settled.clone(),
-            between_turns: false,
-        });
+            // A command that starts after its turn was ended (a cancelled call).
+            between_turns: *running == Some(false),
+        },
+    );
+    drop(running);
     tokio::spawn(async move {
         let mut events = crate::background_shell::subscribe_shell_events();
         loop {
@@ -551,6 +623,8 @@ fn watch_background_changes(
                 .and_then(|shells| shells.get(&shell_id).cloned())
                 .is_some_and(|shell| shell.status() == crate::background_shell::BgStatus::Running);
             if !running {
+                let turn = turn_running(&session_id);
+                let _order = turn.lock().await;
                 settle_background_tracker(&session_id, Some(&shell_id), false).await;
                 return;
             }
@@ -574,7 +648,23 @@ fn watch_background_changes(
 /// command.
 #[cfg(feature = "host")]
 pub async fn settle_background_file_tracking(session_id: &str) {
+    let turn = turn_running(session_id);
+    let mut running = turn.lock().await;
     settle_background_tracker(session_id, None, true).await;
+    *running = Some(false);
+}
+
+/// With `set_shell_change_diff`: a host calls this after a driver's tool call. Inside a turn it
+/// does nothing. A driver that runs no turn the host is told of has no turn end to settle at, so
+/// what its commands changed up to here is recorded, and what changes later is only named.
+#[cfg(feature = "host")]
+pub async fn settle_file_tracking_outside_turn(session_id: &str) {
+    let turn = turn_running(session_id);
+    let mut running = turn.lock().await;
+    if *running != Some(true) {
+        settle_background_tracker(session_id, None, true).await;
+        *running = Some(false);
+    }
 }
 
 /// With `set_shell_change_diff`: a turn starts. What changed since the last one, by the user or by
@@ -582,6 +672,9 @@ pub async fn settle_background_file_tracking(session_id: &str) {
 /// workspace as it is now.
 #[cfg(feature = "host")]
 pub async fn begin_turn_file_tracking(session_id: &str) {
+    let turn = turn_running(session_id);
+    let mut running = turn.lock().await;
+    *running = Some(true);
     for mut tracker in take_background_trackers(session_id, None) {
         if !tracker.still_running() {
             tracker.settled.notify_one();
@@ -600,6 +693,8 @@ pub async fn begin_turn_file_tracking(session_id: &str) {
 /// user's, so they have no restore point; a rewind names them.
 #[cfg(feature = "host")]
 pub async fn background_changes_since_turn(session_id: &str) -> Vec<std::path::PathBuf> {
+    let turn = turn_running(session_id);
+    let _order = turn.lock().await;
     let states: Vec<_> = background_trackers()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -622,6 +717,8 @@ pub async fn background_changes_since_turn(session_id: &str) -> Vec<std::path::P
 /// changes by `background_changes_since_turn` afterwards.
 #[cfg(feature = "host")]
 pub async fn rebase_background_file_tracking(session_id: &str) {
+    let turn = turn_running(session_id);
+    let _order = turn.lock().await;
     for mut tracker in take_background_trackers(session_id, None) {
         if let Some(now) = scan_since(&tracker.workspace, &tracker.before).await {
             tracker.before = now;
@@ -656,7 +753,8 @@ pub(crate) async fn execute_shell_tracked(
                     shell_id,
                     store,
                     before,
-                );
+                )
+                .await;
             }
             return result;
         }
@@ -767,6 +865,151 @@ mod change_record_tests {
         assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "kept");
         assert!(!root.join("b.txt").exists());
         assert!(!root.join("new.txt").exists());
+    }
+
+    #[test]
+    fn a_copy_of_a_removed_large_file_survives_a_rewind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let bytes = vec![7u8; 2 * 1024 * 1024];
+        std::fs::write(root.join("video.bin"), &bytes).unwrap();
+        std::fs::create_dir(root.join("assets")).unwrap();
+        settle_clock();
+        let before = WorkspaceManifest::take(root);
+        // A new file with a new birth time, as `cp` makes it (`std::fs::copy` may clone both).
+        std::fs::write(root.join("assets/video.bin"), &bytes).unwrap();
+        std::fs::remove_file(root.join("video.bin")).unwrap();
+        record(&before, root);
+        rewind(root);
+        assert_eq!(std::fs::read(root.join("assets/video.bin")).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_file_made_from_a_removed_ignored_file_survives_a_rewind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::write(root.join(".gitignore"), "*.mov\n").unwrap();
+        std::fs::write(root.join("raw.mov"), "footage").unwrap();
+        settle_clock();
+        let before = WorkspaceManifest::take(root);
+        std::fs::write(root.join("out.mp4"), "footage, converted").unwrap();
+        std::fs::remove_file(root.join("raw.mov")).unwrap();
+        record(&before, root);
+        rewind(root);
+        assert!(root.join("out.mp4").exists());
+    }
+
+    #[test]
+    fn a_folder_replaced_by_a_file_is_recorded_and_costs_no_moved_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir(root.join("conf")).unwrap();
+        std::fs::write(root.join("conf/a"), "removed").unwrap();
+        std::fs::write(root.join("conf/b"), "moved").unwrap();
+        settle_clock();
+        let before = WorkspaceManifest::take(root);
+        std::fs::rename(root.join("conf/b"), root.join("kept.txt")).unwrap();
+        std::fs::remove_dir_all(root.join("conf")).unwrap();
+        std::fs::write(root.join("conf"), "x").unwrap();
+        record(&before, root);
+        rewind(root);
+        assert_eq!(
+            std::fs::read_to_string(root.join("kept.txt")).unwrap(),
+            "moved"
+        );
+        // With the file out of the way the removed one can come back.
+        std::fs::remove_file(root.join("conf")).unwrap();
+        rewind(root);
+        assert_eq!(
+            std::fs::read_to_string(root.join("conf/a")).unwrap(),
+            "removed"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_file_is_removed_by_a_rewind_in_a_linked_workspace() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("real")).unwrap();
+        let root = tmp.path().join("link");
+        std::os::unix::fs::symlink(tmp.path().join("real"), &root).unwrap();
+        settle_clock();
+        let before = WorkspaceManifest::take(&root);
+        std::fs::write(root.join("new.txt"), "made").unwrap();
+        record(&before, &root);
+        rewind(&root);
+        assert!(!root.join("new.txt").exists());
+    }
+
+    /// A background command that stays running, tracked for `session`.
+    #[cfg(all(unix, feature = "host"))]
+    async fn track_a_running_command(
+        session: &str,
+        root: &std::path::Path,
+    ) -> (crate::background_shell::BgStore, String) {
+        let _ = crate::process_resource_authority::install_process_resource_profile(
+            rightkit_agent_engine_runtime_resources::ResourceProfile::Expanded,
+        );
+        let store = crate::background_shell::BgStore::default();
+        let shell_id =
+            crate::background_shell::spawn_background("sleep 30".into(), root, &store, None)
+                .unwrap();
+        watch_background_changes(
+            session.into(),
+            root.to_path_buf(),
+            shell_id.clone(),
+            store.clone(),
+            WorkspaceManifest::take(root),
+        )
+        .await;
+        (store, shell_id)
+    }
+
+    #[cfg(all(unix, feature = "host"))]
+    #[tokio::test]
+    async fn an_edit_between_turns_survives_a_rewind_of_the_next_turn() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let session = "next-turn";
+        std::fs::write(root.join("a.txt"), "one").unwrap();
+        let (store, shell_id) = track_a_running_command(session, root).await;
+        settle_background_file_tracking(session).await;
+        std::fs::write(root.join("a.txt"), "edited by hand").unwrap();
+        settle_clock();
+        begin_turn_file_tracking(session).await;
+        std::fs::write(root.join("b.txt"), "made in the turn").unwrap();
+        settle_background_file_tracking(session).await;
+        rightkit_agent_engine_history::HistoryStore::new(root, change_state_dir(), session)
+            .restore_since(root, 0);
+        store.lock().unwrap().get(&shell_id).unwrap().kill();
+        take_background_trackers(session, None);
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.txt")).unwrap(),
+            "edited by hand"
+        );
+        assert!(!root.join("b.txt").exists());
+    }
+
+    #[cfg(all(unix, feature = "host"))]
+    #[tokio::test]
+    async fn without_a_turn_an_edit_after_a_tool_call_survives_a_rewind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let session = "no-turn";
+        std::fs::write(root.join("a.txt"), "one").unwrap();
+        let (store, shell_id) = track_a_running_command(session, root).await;
+        settle_file_tracking_outside_turn(session).await;
+        std::fs::write(root.join("a.txt"), "edited by hand").unwrap();
+        store.lock().unwrap().get(&shell_id).unwrap().kill();
+        // What the watcher does when the command ends.
+        settle_background_tracker(session, Some(&shell_id), false).await;
+        rightkit_agent_engine_history::HistoryStore::new(root, change_state_dir(), session)
+            .restore_since(root, 0);
+        take_background_trackers(session, None);
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.txt")).unwrap(),
+            "edited by hand"
+        );
     }
 
     #[cfg(feature = "host")]

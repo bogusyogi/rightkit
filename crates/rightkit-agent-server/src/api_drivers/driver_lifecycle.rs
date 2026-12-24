@@ -305,19 +305,33 @@ pub(crate) async fn prompt_driver(
     {
         return Err(StatusCode::CONFLICT.into());
     }
-    let request_id = if body.attachments.is_empty() {
-        state
-            .driver_host
-            .send_prompt(&body.binding_id, &body.vendor_session_id, &body.text)
-            .await
+    let content = if body.attachments.is_empty() {
+        None
     } else {
-        let content = claude_turn_content(&body.text, &body.attachments)?;
-        state
-            .driver_host
-            .send_content(&body.binding_id, &body.vendor_session_id, &content)
-            .await
-    }
-    .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        Some(claude_turn_content(&body.text, &body.attachments)?)
+    };
+    rightkit_agent_coding_tools::shell::begin_turn_file_tracking(&session_id).await;
+    let sent = match &content {
+        None => {
+            state
+                .driver_host
+                .send_prompt(&body.binding_id, &body.vendor_session_id, &body.text)
+                .await
+        }
+        Some(content) => {
+            state
+                .driver_host
+                .send_content(&body.binding_id, &body.vendor_session_id, content)
+                .await
+        }
+    };
+    let request_id = match sent {
+        Ok(request_id) => request_id,
+        Err(_) => {
+            rightkit_agent_coding_tools::shell::settle_background_file_tracking(&session_id).await;
+            return Err(StatusCode::BAD_GATEWAY.into());
+        }
+    };
     if let Some(live) = state.get_session(&session_id) {
         let created_at = now_iso();
         let visible_text = body
@@ -797,6 +811,11 @@ pub(crate) fn spawn_driver_event_consumer(
                     ).await;
                 }
                 crate::driver_host_runtime::DriverRuntimeEvent::ProtocolError { message } => {
+                    // Before the failure is published: a rewind may follow it at once.
+                    rightkit_agent_coding_tools::shell::settle_background_file_tracking(
+                        &binding.session_id,
+                    )
+                    .await;
                     record_driver_rate_limit_probe_failure(&binding.id, &message);
                     mark_driver_failed(&state, &binding.id).await;
                     publish_driver_failure(&state, &binding.session_id, message);
@@ -805,6 +824,10 @@ pub(crate) fn spawn_driver_event_consumer(
                 crate::driver_host_runtime::DriverRuntimeEvent::Exited { success, code }
                     if !success =>
                 {
+                    rightkit_agent_coding_tools::shell::settle_background_file_tracking(
+                        &binding.session_id,
+                    )
+                    .await;
                     record_driver_rate_limit_probe_failure(
                         &binding.id,
                         &format!("driver exited with code {code:?}"),
@@ -820,6 +843,9 @@ pub(crate) fn spawn_driver_event_consumer(
                 _ => {}
             }
         }
+        // A process that ended or was stopped took its turn with it.
+        rightkit_agent_coding_tools::shell::settle_background_file_tracking(&binding.session_id)
+            .await;
     });
 }
 
@@ -1060,6 +1086,12 @@ pub(crate) fn ensure_runtime_session_events(state: &DaemonState) {
                 let Some(live) = state.get_session(&session_id) else {
                     continue;
                 };
+                if ends_turn(&event.kind) {
+                    rightkit_agent_coding_tools::shell::settle_background_file_tracking(
+                        &session_id,
+                    )
+                    .await;
+                }
                 publish_driver_event_to_session(
                     &state,
                     &binding_id,
@@ -1073,6 +1105,17 @@ pub(crate) fn ensure_runtime_session_events(state: &DaemonState) {
         });
         sender
     });
+}
+
+/// Whether a driver's turn is over with this event.
+fn ends_turn(kind: &NormalizedEventKind) -> bool {
+    matches!(
+        kind,
+        NormalizedEventKind::TurnCompleted
+            | NormalizedEventKind::TurnCompletedWithUsage { .. }
+            | NormalizedEventKind::TurnInterrupted
+            | NormalizedEventKind::TurnFailed { .. }
+    )
 }
 
 pub(crate) async fn mark_driver_failed(state: &DaemonState, binding_id: &str) {
@@ -1130,6 +1173,10 @@ pub(crate) async fn apply_normalized_driver_event(
     let live = state
         .get_session(session_id)
         .ok_or("session no longer live")?;
+    // Before the status changes or the end is published: a next prompt or a rewind may follow.
+    if ends_turn(&event.kind) {
+        rightkit_agent_coding_tools::shell::settle_background_file_tracking(session_id).await;
+    }
     let now = crate::api::now_iso();
     let existing = storage
         .lock()

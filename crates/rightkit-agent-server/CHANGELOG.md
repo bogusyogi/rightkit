@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Data loss:** with a command in the background, a rewind after a driver turn (driver, agent-runtime or vendor CLI) could undo your own edits. Each such turn is now recorded from its own start to its end. Not compiled.
 - A rewind names the files changed after the last turn while a background command runs, and leaves them. Not compiled.
 
 ## 0.4.0

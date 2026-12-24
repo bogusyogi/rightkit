@@ -282,6 +282,22 @@ pub(crate) async fn open_agent_runtime(
     })))
 }
 
+/// Ends the turn's file tracking when the request is dropped before the turn returns.
+struct SettleOnDrop(Option<String>);
+
+impl Drop for SettleOnDrop {
+    fn drop(&mut self) {
+        if let (Some(session_id), Ok(runtime)) =
+            (self.0.take(), tokio::runtime::Handle::try_current())
+        {
+            runtime.spawn(async move {
+                rightkit_agent_coding_tools::shell::settle_background_file_tracking(&session_id)
+                    .await;
+            });
+        }
+    }
+}
+
 pub(crate) async fn prompt_agent_runtime(
     State(state): State<DaemonState>,
     Path((session_id, agent_id)): Path<(String, String)>,
@@ -320,6 +336,8 @@ pub(crate) async fn prompt_agent_runtime(
                 .ok_or(StatusCode::CONFLICT)?,
         )
     };
+    rightkit_agent_coding_tools::shell::begin_turn_file_tracking(&session_id).await;
+    let mut turn_files = SettleOnDrop(Some(session_id.clone()));
     let result = executor
         .run_turn(
             &handle,
@@ -329,8 +347,10 @@ pub(crate) async fn prompt_agent_runtime(
                 continuation_token: None,
             },
         )
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        .await;
+    rightkit_agent_coding_tools::shell::settle_background_file_tracking(&session_id).await;
+    turn_files.0 = None;
+    let result = result.map_err(|_| StatusCode::BAD_GATEWAY)?;
     // A finished turn that never took its attachments must not read as sent.
     if staged.as_ref().is_some_and(|staged| !staged.taken()) {
         return Err(StatusCode::BAD_GATEWAY.into());

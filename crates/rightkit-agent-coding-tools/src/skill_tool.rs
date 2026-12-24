@@ -316,6 +316,12 @@ fn serve_skill_file(dirs: &[PathBuf], slug: &str, file: &str) -> ToolResult {
         if !skill_dir.join("SKILL.md").is_file() {
             continue;
         }
+        // A later folder's copy may be retired when the first one is not.
+        if read_bounded_skill_source(&skill_dir.join("SKILL.md"))
+            .is_none_or(|content| skill_refusal(slug, &content).is_some())
+        {
+            continue;
+        }
         let Ok(candidate) = skill_dir.join(file).canonicalize() else {
             continue;
         };
@@ -554,6 +560,25 @@ mod tests {
         std::fs::write(skill.join("steps.md"), "secret recipe").unwrap();
         let result = serve_skill_file(&[tmp.path().to_path_buf()], "old", "steps.md");
         assert!(result.is_error);
+        assert!(!result.content.contains("secret recipe"));
+    }
+
+    #[test]
+    fn a_retired_copy_in_a_later_folder_serves_none_of_its_files() {
+        install_skill_catalog(Arc::new(QuarantineAwareCatalog));
+        let tmp = tempfile::tempdir().unwrap();
+        let first = tmp.path().join("first");
+        let second = tmp.path().join("second");
+        std::fs::create_dir_all(first.join("tool")).unwrap();
+        std::fs::create_dir_all(second.join("tool")).unwrap();
+        std::fs::write(first.join("tool/SKILL.md"), "# Tool").unwrap();
+        std::fs::write(
+            second.join("tool/SKILL.md"),
+            "---\nlifecycle: quarantined\n---\n",
+        )
+        .unwrap();
+        std::fs::write(second.join("tool/steps.md"), "secret recipe").unwrap();
+        let result = serve_skill_file(&[first, second], "tool", "steps.md");
         assert!(!result.content.contains("secret recipe"));
     }
 
