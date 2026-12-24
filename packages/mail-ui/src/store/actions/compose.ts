@@ -299,7 +299,7 @@ export function composeActions(get: StoreGet): ComposeActions {
       const oneLine = (v: string) => v.replace(/\p{Cc}+/gu, " ").trim();
       const text = bodyHtml === undefined ? body : htmlToText(bodyHtml);
       const open = (sigv: string) => {
-        const content = sigv ? seeded(text ? `${text}\n\n` : "\n\n", sigv, "") : { body: text };
+        const content: Partial<ComposeState> = sigv ? seeded(text ? `${text}\n\n` : "\n\n", sigv, "") : { body: text };
         if (bodyHtml !== undefined) {
           content.bodyHtml = `${bodyHtml}${sigv ? `-- <br>${signatureHtml(sigv)}` : ""}`;
         }
