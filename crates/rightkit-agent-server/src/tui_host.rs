@@ -1698,10 +1698,8 @@ struct SessionState {
     exec_cell_index: std::collections::HashMap<String, usize>,
     /// Per-call start times so settled exec cells carry a real duration.
     exec_started: std::collections::HashMap<String, Instant>,
-    /// Per-call count of output-preview chars already appended, so a
-    /// cumulative `output_preview` is fed to `ExecCell::append_output` as
-    /// a delta rather than duplicated in full on every update.
-    exec_output_seen: std::collections::HashMap<String, usize>,
+    /// Calls that have streamed output.
+    exec_output_streamed: std::collections::HashSet<String>,
     /// The open route picker (`/model`, `/effort`), if any.
     model_picker: Option<ModelPicker>,
     /// The open `/providers` visibility manager, if any.
@@ -2096,7 +2094,7 @@ impl SessionState {
             resumed_from_suspend: false,
             live_cells: Vec::new(),
             exec_started: std::collections::HashMap::new(),
-            exec_output_seen: std::collections::HashMap::new(),
+            exec_output_streamed: std::collections::HashSet::new(),
             model_picker: None,
             providers_picker: None,
             repository_picker: None,
@@ -2221,7 +2219,7 @@ impl SessionState {
         self.divider_route = None;
         self.exec_cell_index.clear();
         self.exec_started.clear();
-        self.exec_output_seen.clear();
+        self.exec_output_streamed.clear();
         self.model_picker = None;
         self.providers_picker = None;
         self.repository_picker = None;
@@ -2969,14 +2967,14 @@ impl SessionState {
                 args_preview,
             } => {
                 self.exec_started.insert(call_id.clone(), Instant::now());
-                self.exec_output_seen.insert(call_id.clone(), 0);
+                self.exec_output_streamed.remove(call_id);
                 // Calls that start within one batch (same instant, no output
                 // yet) are drawn as one parallel block.
                 let merge = match (&self.batch, self.live_cells.last()) {
                     (Some((at, ids)), Some(LiveCell::Exec(_))) => {
                         at.elapsed() < Duration::from_millis(400)
                             && ids.iter().all(|(id, _, _)| {
-                                self.exec_output_seen.get(id).copied().unwrap_or(0) == 0
+                                !self.exec_output_streamed.contains(id)
                                     && self.exec_cell_index.contains_key(id)
                             })
                     }
@@ -3027,14 +3025,12 @@ impl SessionState {
                 use rightkit_terminal_ui::transcript::timeline::ToolStatus;
                 match status {
                     ToolStatus::Running => {
-                        // The preview is cumulative; feed only the unseen tail.
-                        let seen = self.exec_output_seen.get(call_id).copied().unwrap_or(0);
-                        let chunk = output_preview.get(seen..).unwrap_or("").to_string();
                         if let Some(exec) = self.exec_cell_for(call_id) {
-                            exec.append_output(call_id, &chunk);
+                            exec.append_output(call_id, output_preview);
                         }
-                        self.exec_output_seen
-                            .insert(call_id.clone(), seen + chunk.len());
+                        if !output_preview.is_empty() {
+                            self.exec_output_streamed.insert(call_id.clone());
+                        }
                     }
                     ToolStatus::Succeeded | ToolStatus::Failed => {
                         // A196: the engine appends a `[file collision: ...]`
@@ -3097,7 +3093,7 @@ impl SessionState {
                             cell.complete_call(call_id, output, duration);
                             self.push_live_cell(LiveCell::Exec(cell), vec![call_id.clone()]);
                         }
-                        self.exec_output_seen.remove(call_id);
+                        self.exec_output_streamed.remove(call_id);
                         if self.settle_exec_cell(transcript, call_id) {
                             if self.settled_tool_calls.len() > 512 {
                                 self.settled_tool_calls.clear();
