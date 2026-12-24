@@ -1,15 +1,15 @@
 //! `publish.enqueue` writes a job only when the text gate and the claim check both pass, over every text the
 //! post would carry.
 
+use rightkit_social_publish::Fail;
 use rightkit_social_publish::jobs::PublishJobStore;
 use rightkit_social_publish::protocol::{PublishJob, PublishRemote, Scope};
 use rightkit_social_publish::queue::{
-    enqueue, CalendarEntry, CalendarReader, GateVerdict, JobNames, NewPublishJob, PostToGate,
-    PublishGate, PublishQueueStore,
+    CalendarEntry, CalendarReader, GateVerdict, JobNames, NewPublishJob, PostToGate, PublishGate,
+    PublishQueueStore, enqueue,
 };
 use rightkit_social_publish::util::{ChannelLookup, WriteTxn};
-use rightkit_social_publish::Fail;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::Mutex;
 
 /// Jobs in memory. A failed transaction keeps none of its writes.
@@ -93,7 +93,8 @@ impl PublishQueueStore for Store {
     }
 }
 
-struct Calendar;
+/// The one approved entry, with the follow-up comment given.
+struct Calendar(Option<&'static str>);
 
 impl CalendarReader for Calendar {
     fn calendar_entry(&self, _: &Scope, _: &str) -> Result<Option<CalendarEntry>, Fail> {
@@ -105,7 +106,7 @@ impl CalendarReader for Calendar {
             revision: 3,
             approval_state: "approved".to_string(),
             approved_entry_revision: Some(3),
-            first_comment: Some("Comment text".to_string()),
+            first_comment: self.0.map(str::to_string),
         }))
     }
 }
@@ -141,9 +142,17 @@ impl PublishGate for Gate {
 }
 
 fn run(store: &Store, gate: &Gate) -> Result<Value, Fail> {
+    run_with(store, gate, None)
+}
+
+fn run_with(
+    store: &Store,
+    gate: &Gate,
+    first_comment: Option<&'static str>,
+) -> Result<Value, Fail> {
     enqueue(
         store,
-        &Calendar,
+        &Calendar(first_comment),
         gate,
         &JobNames {
             job_id: "job-",
@@ -182,25 +191,31 @@ fn anything_but_two_passes_refuses_and_writes_nothing() {
 }
 
 #[test]
-fn a_pass_queues_the_approved_first_comment_and_both_texts_were_gated() {
+fn a_pass_queues_the_job_and_every_text_was_gated() {
     let store = Store::default();
     let gate = Gate::new(Ok(GateVerdict::Pass), Ok(GateVerdict::Pass));
-    let out = run(&store, &gate).expect("queued");
+    // A blank follow-up comment is none.
+    let out = run_with(&store, &gate, Some("  ")).expect("queued");
     assert_eq!(out["created"], json!(true));
-    assert_eq!(
-        out["job"]["payload"]["first_comment"],
-        json!("Comment text")
-    );
+    assert_eq!(out["job"]["payload"]["first_comment"], Value::Null);
     let seen = gate.seen.lock().unwrap().clone();
     let want = [
         ("caption", "Caption text"),
-        ("first_comment", "Comment text"),
         ("settings.link", "https://example.com/a"),
     ];
     assert_eq!(
         seen,
         want.map(|(f, t)| (f.to_string(), t.to_string())).to_vec()
     );
+}
+
+#[test]
+fn a_first_comment_refuses_the_enqueue_and_writes_nothing() {
+    let store = Store::default();
+    let gate = Gate::new(Ok(GateVerdict::Pass), Ok(GateVerdict::Pass));
+    let out = run_with(&store, &gate, Some("Comment text"));
+    assert_eq!(out.unwrap_err().0, "comment_unsupported");
+    assert!(store.jobs.lock().unwrap().is_empty());
 }
 
 #[test]

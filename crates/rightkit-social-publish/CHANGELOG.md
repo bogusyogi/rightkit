@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Added: `queue` (`publish.enqueue`, `publish.get`, `publish.list`, `publish.cancel` over the host ports `PublishQueueStore`, `CalendarReader` and `PublishGate`), `drive` (`prepare_drive`, `publish.run`) and `check::check_post`, moved from PostRight. Changed from the PostRight code: `enqueue` runs the host's text gate and claim check and writes nothing without a pass from both; the calendar entry's `first_comment` is frozen into the job (PostRight dropped it), so a first comment on a platform that cannot take one now refuses the enqueue (`comment_unsupported`). Not compiled.
+- Added: `queue` (`publish.enqueue`, `publish.get`, `publish.list`, `publish.cancel` over the host ports `PublishQueueStore`, `CalendarReader` and `PublishGate`), `drive` (`prepare_drive`, `publish.run`) and `check::check_post`, moved from PostRight. Changed from the PostRight code: `enqueue` runs the host's text gate and claim check and writes nothing without a pass from both; a non-blank `first_comment` on the calendar entry refuses the enqueue (`comment_unsupported`) on every platform (PostRight dropped it silently), because a lost comment answer would leave a `published` job `outcome_unknown`. Not compiled.
+- Breaking: `machine::step_once`, `machine::reconcile_once` and `drive::run` take `&dyn PublishGate` and ask the text gate and the claim check again immediately before every write; `step_once` and `reconcile_once` now call `require_role` first; `platforms::youtube::send` and `platforms::tiktok::send`, which wrote with neither, are crate-private. Not compiled.
 
 ## 0.2.2
 

@@ -3,7 +3,9 @@
 //!
 //! 1. Under a write transaction: load the job, refuse a finished job, turn a leftover in-flight marker
 //!    into `outcome_unknown`, honour `next_attempt_at`, and (for a phase whose request creates something)
-//!    re-check the approval and the account pause, then store the in-flight marker. Commit.
+//!    re-check the approval and the account pause and ask the text gate and the claim check again
+//!    ([`PublishGate`]; a refusal or an error returns that error with nothing stored and nothing sent), then
+//!    store the in-flight marker. Commit.
 //! 2. With no transaction open: send exactly one request. Retries live here, not in the HTTP client.
 //! 3. Under a second write transaction: store the outcome and the remote id and advance the phase in
 //!    the same UPDATE. Commit.
@@ -79,19 +81,20 @@
 use rightkit_http::{Client, Method};
 use serde_json::Value;
 
+use crate::Fail;
 use crate::calendar_time as time;
 use crate::comment;
-use crate::http::{self, Reply, RetryAfter, MAX_RETRY_AFTER_SECS};
+use crate::http::{self, MAX_RETRY_AFTER_SECS, Reply, RetryAfter};
 use crate::media;
 use crate::platform::{self, Spec};
 use crate::platforms::{
     bluesky, facebook, instagram, linkedin, mastodon, pinterest, threads, tiktok, x, youtube,
 };
 use crate::protocol::{PublishJob, PublishStepOutput, Scope};
+use crate::queue::{self, PublishGate};
 use crate::quota::{self, PublishQuotaStore};
 use crate::refresh;
 use crate::util::not_found;
-use crate::Fail;
 
 /// A calendar entry as the approval gate reads it.
 #[derive(Debug, Clone)]
@@ -758,7 +761,7 @@ fn gate(
             return Ok(Some((
                 "approval_invalidated",
                 format!("calendar entry {} no longer exists", job.entry_id),
-            )))
+            )));
         }
         Some(EntryGate {
             revision,
@@ -788,6 +791,20 @@ fn gate(
     Ok(None)
 }
 
+/// The text gate and the claim check over the job as frozen, asked again before a write to the platform. An
+/// approval that still stands does not show that either still passes. Call inside a write transaction.
+fn recheck(checks: &dyn PublishGate, job: &PublishJob) -> Result<(), Fail> {
+    queue::require_gate(
+        checks,
+        &job.scope,
+        &job.entry_id,
+        job.entry_revision,
+        &job.platform,
+        &job.remote_account,
+        &job.payload,
+    )
+}
+
 enum Early {
     Return(&'static str, Option<String>),
     Send,
@@ -799,6 +816,7 @@ enum Early {
 /// stored, nothing sent), and the send about to happen is recorded on the account's pacing state.
 fn stage_a(
     store: &dyn MachineStore,
+    checks: &dyn PublishGate,
     job: &mut PublishJob,
     d: &Drive,
     stamp: &str,
@@ -811,13 +829,13 @@ fn stage_a(
             return Ok(Early::Return(
                 "terminal",
                 Some(format!("job is {}", job.state)),
-            ))
+            ));
         }
         "outcome_unknown" => {
             return Ok(Early::Return(
                 "outcome_unknown",
                 Some("a request may have been accepted: run publish.reconcile".to_string()),
-            ))
+            ));
         }
         _ => {}
     }
@@ -852,6 +870,7 @@ fn stage_a(
                 )),
             ));
         }
+        recheck(checks, job)?;
         job.inflight = Some(job.phase.clone());
         job.next_attempt_at = None;
         store.save_job(job, stamp)?;
@@ -867,6 +886,7 @@ fn stage_a(
                 Some(format!("{code}: {message}")),
             ));
         }
+        recheck(checks, job)?;
         quota::before_write(store, job, d.now, pace)?;
         job.inflight = Some(job.phase.clone());
         job.state = "running".to_string();
@@ -1040,7 +1060,7 @@ fn bluesky_resolved_send(job: &PublishJob, d: &Drive, directory: &str) -> Sent {
                         "did_unresolved",
                         "the handle resolved to no usable DID; nothing was posted".to_string(),
                         calls,
-                    )
+                    );
                 }
             },
             other => {
@@ -1048,7 +1068,7 @@ fn bluesky_resolved_send(job: &PublishJob, d: &Drive, directory: &str) -> Sent {
                     reply: other,
                     calls,
                     what: "the handle resolution",
-                }
+                };
             }
         }
     };
@@ -1076,7 +1096,7 @@ fn bluesky_resolved_send(job: &PublishJob, d: &Drive, directory: &str) -> Sent {
                     "the DID document is missing or names another DID; nothing was posted"
                         .to_string(),
                     calls,
-                )
+                );
             }
         },
         other => {
@@ -1084,7 +1104,7 @@ fn bluesky_resolved_send(job: &PublishJob, d: &Drive, directory: &str) -> Sent {
                 reply: other,
                 calls,
                 what: "the DID document read",
-            }
+            };
         }
     };
     let Some(pds) = doc.pds.as_deref() else {
@@ -1120,7 +1140,9 @@ fn bluesky_resolved_send(job: &PublishJob, d: &Drive, directory: &str) -> Sent {
                 if bluesky::resolved_did(&body).as_deref() != Some(did.as_str()) {
                     return refuse(
                         "handle_mismatch",
-                        format!("the handle {handle} does not resolve to this account's DID; nothing was posted"),
+                        format!(
+                            "the handle {handle} does not resolve to this account's DID; nothing was posted"
+                        ),
                         calls,
                     );
                 }
@@ -1130,7 +1152,7 @@ fn bluesky_resolved_send(job: &PublishJob, d: &Drive, directory: &str) -> Sent {
                     reply: other,
                     calls,
                     what: "the handle verification",
-                }
+                };
             }
         }
     }
@@ -1179,7 +1201,7 @@ fn mastodon_create(job: &PublishJob, d: &Drive) -> Sent {
                 code,
                 message,
                 calls: 0,
-            }
+            };
         }
     };
     let media_ids =
@@ -1190,7 +1212,7 @@ fn mastodon_create(job: &PublishJob, d: &Drive) -> Sent {
                     code,
                     message,
                     calls: 0,
-                }
+                };
             }
         };
     let mut calls = 0;
@@ -1215,23 +1237,22 @@ fn mastodon_create(job: &PublishJob, d: &Drive) -> Sent {
                             "the token belongs to account {id}, which is not this job's remote_account; nothing was posted"
                         ),
                         calls,
-                    }
+                    };
                 }
-                None => {
-                    return Sent::Refused {
-                        code: "account_unverified",
-                        message: "the account check answered with no usable account id; nothing was posted"
+                None => return Sent::Refused {
+                    code: "account_unverified",
+                    message:
+                        "the account check answered with no usable account id; nothing was posted"
                             .to_string(),
-                        calls,
-                    }
-                }
+                    calls,
+                },
             },
             other => {
                 return Sent::Before {
                     reply: other,
                     calls,
                     what: "the account check",
-                }
+                };
             }
         }
     }
@@ -1318,7 +1339,7 @@ fn linkedin_create(job: &PublishJob, d: &Drive) -> Sent {
                     code,
                     message,
                     calls: 0,
-                }
+                };
             }
         };
     let prepared = match linkedin::prepare_with(&job.payload, &job.remote_account, &images) {
@@ -1328,7 +1349,7 @@ fn linkedin_create(job: &PublishJob, d: &Drive) -> Sent {
                 code,
                 message,
                 calls: 0,
-            }
+            };
         }
     };
     let version = match linkedin::api_version() {
@@ -1338,7 +1359,7 @@ fn linkedin_create(job: &PublishJob, d: &Drive) -> Sent {
                 code,
                 message,
                 calls: 0,
-            }
+            };
         }
     };
     let headers = linkedin::request_headers(version);
@@ -1459,7 +1480,7 @@ fn threads_send(job: &PublishJob, d: &Drive) -> Sent {
                 code,
                 message,
                 calls: 0,
-            }
+            };
         }
     };
     // The create_container step may make several requests (a carousel: one per item and the carousel's).
@@ -1546,7 +1567,7 @@ fn facebook_send(job: &PublishJob, d: &Drive) -> Sent {
                 code,
                 message,
                 calls: 0,
-            }
+            };
         }
     };
     let reply = match job.phase.as_str() {
@@ -1611,7 +1632,7 @@ fn x_send(job: &PublishJob, d: &Drive) -> Sent {
                 code,
                 message,
                 calls: 0,
-            }
+            };
         }
     };
     let media_ids =
@@ -1622,7 +1643,7 @@ fn x_send(job: &PublishJob, d: &Drive) -> Sent {
                     code,
                     message,
                     calls: 0,
-                }
+                };
             }
         };
     let reply = match job.phase.as_str() {
@@ -1713,7 +1734,7 @@ fn instagram_send(job: &PublishJob, d: &Drive) -> Sent {
                 code,
                 message,
                 calls: 0,
-            }
+            };
         }
     };
     let reply = match job.phase.as_str() {
@@ -1859,7 +1880,7 @@ fn pinterest_send(job: &PublishJob, d: &Drive) -> Sent {
                 code,
                 message,
                 calls: 0,
-            }
+            };
         }
     };
     let reply = http::send(
@@ -2038,7 +2059,7 @@ fn media_upload(job: &PublishJob, d: &Drive) -> Sent {
                     reply,
                     calls,
                     what: "the media fetch",
-                }
+                };
             }
         };
         // A LinkedIn video or document has its own limits, types and upload protocol.
@@ -2183,7 +2204,7 @@ fn media_upload(job: &PublishJob, d: &Drive) -> Sent {
                                 item.hash
                             ),
                             calls,
-                        )
+                        );
                     }
                 }
             }
@@ -2192,7 +2213,7 @@ fn media_upload(job: &PublishJob, d: &Drive) -> Sent {
                     reply: other,
                     calls,
                     what: "the media upload",
-                }
+                };
             }
         }
     }
@@ -2420,13 +2441,19 @@ fn dispatch(job: &PublishJob, spec: &Spec, d: &Drive) -> Sent {
 /// Advance one job by exactly one phase or one poll. See the module comment for the three stages.
 /// `pace` says whether an opted-in account's pacing is enforced for this call (`quota::pace_for`); a 429
 /// seen by the step is recorded on the account in the same transaction that stores the outcome.
+///
+/// Refused by [`PublishJobStore::require_role`](crate::jobs::PublishJobStore::require_role) before anything
+/// else. `checks` is asked before every write; its refusal (`text_gate_*`, `claim_check_*`) or a port error is
+/// returned as the error, the job stays as it was and nothing is sent.
 pub fn step_once(
     store: &dyn MachineStore,
+    checks: &dyn PublishGate,
     scope: &Scope,
     job_id: &str,
     d: &Drive,
     pace: &quota::Pace,
 ) -> Result<PublishStepOutput, Fail> {
+    store.require_role()?;
     let stamp = time::format_instant(d.now);
     let mut job = {
         let mut staged: Option<(PublishJob, Early)> = None;
@@ -2434,7 +2461,7 @@ pub fn step_once(
             let mut job = store
                 .load_job(scope, job_id)?
                 .ok_or_else(|| not_found(job_id))?;
-            let early = stage_a(store, &mut job, d, &stamp, pace)?;
+            let early = stage_a(store, checks, &mut job, d, &stamp, pace)?;
             staged = Some((job, early));
             Ok(())
         })?;
@@ -2714,6 +2741,7 @@ fn reconcile_bluesky(
 /// case where it does not adopt, the job stays `outcome_unknown` and `reconcile_failed` says why.
 fn reconcile_mastodon(
     store: &dyn MachineStore,
+    checks: &dyn PublishGate,
     mut job: PublishJob,
     d: &Drive,
     stamp: &str,
@@ -2762,7 +2790,9 @@ fn reconcile_mastodon(
     // job's round (already counted by its first create), so it adds no count of its own; a refusal sends nothing.
     let mut refused: Option<Fail> = None;
     let written = store.write_txn(&mut || {
-        if let Err(fail) = quota::before_write(store, &job, d.now, pace) {
+        if let Err(fail) =
+            recheck(checks, &job).and_then(|()| quota::before_write(store, &job, d.now, pace))
+        {
             refused = Some(fail.clone());
             return Err(fail);
         }
@@ -2808,7 +2838,9 @@ fn reconcile_mastodon(
             };
             failed(
                 job,
-                format!("the repeated create did not return a status ({why}); the job stays outcome_unknown"),
+                format!(
+                    "the repeated create did not return a status ({why}); the job stays outcome_unknown"
+                ),
                 1,
             )
         }
@@ -3195,7 +3227,9 @@ fn reconcile_instagram(
             };
             failed(
                 job,
-                format!("the container status could not be read ({why}); the job stays outcome_unknown"),
+                format!(
+                    "the container status could not be read ({why}); the job stays outcome_unknown"
+                ),
                 calls,
             )
         }
@@ -3240,6 +3274,7 @@ fn adopt_comment(
 ///   and records what they saw with `publish.resolve_unknown` (the comment id when it is there, or `not_posted`).
 fn reconcile_comment(
     store: &dyn MachineStore,
+    checks: &dyn PublishGate,
     mut job: PublishJob,
     d: &Drive,
     stamp: &str,
@@ -3266,6 +3301,13 @@ fn reconcile_comment(
                 0,
             );
         }
+        if let Err((code, message)) = store.write_txn(&mut || recheck(checks, &job)) {
+            return failed(
+                job,
+                format!("the comment is not repeated: {code}: {message}"),
+                0,
+            );
+        }
         let reply = comment::send(&job, d);
         record_reconcile_limit(store, &job, d, &reply)?;
         let adopted = match &reply {
@@ -3283,7 +3325,9 @@ fn reconcile_comment(
                 };
                 failed(
                     job,
-                    format!("the repeated comment did not return a status ({why}); the job stays outcome_unknown"),
+                    format!(
+                        "the repeated comment did not return a status ({why}); the job stays outcome_unknown"
+                    ),
                     1,
                 )
             }
@@ -3359,13 +3403,18 @@ fn reconcile_comment(
 /// job continues at `read_permalink`); several matches are left for the operator; none returns the job
 /// to `queued` once. A container is not a post, so a job that was unsure at `create_container` skips
 /// the read.
+///
+/// Refused by [`PublishJobStore::require_role`](crate::jobs::PublishJobStore::require_role) before anything
+/// else. `checks` is asked before the two repeats that write (Mastodon's create and first comment).
 pub fn reconcile_once(
     store: &dyn MachineStore,
+    checks: &dyn PublishGate,
     scope: &Scope,
     job_id: &str,
     d: &Drive,
     pace: &quota::Pace,
 ) -> Result<PublishStepOutput, Fail> {
+    store.require_role()?;
     let stamp = time::format_instant(d.now);
     let mut job = store
         .load_job(scope, job_id)?
@@ -3389,13 +3438,13 @@ pub fn reconcile_once(
         );
     }
     if job.phase == comment::PHASE {
-        return reconcile_comment(store, job, d, &stamp);
+        return reconcile_comment(store, checks, job, d, &stamp);
     }
     if job.platform == bluesky::PLATFORM {
         return reconcile_bluesky(store, job, d, &stamp);
     }
     if job.platform == mastodon::PLATFORM {
-        return reconcile_mastodon(store, job, d, &stamp, pace);
+        return reconcile_mastodon(store, checks, job, d, &stamp, pace);
     }
     if job.platform == linkedin::PLATFORM {
         return reconcile_linkedin(store, job, d, &stamp);
@@ -3457,7 +3506,7 @@ pub fn reconcile_once(
                     describe(&other)
                 )),
                 1,
-            ))
+            ));
         }
     };
     let items: &[Value] = body

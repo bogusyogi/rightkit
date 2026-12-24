@@ -1,18 +1,20 @@
 //! `publish.run` and what the three drive commands share. [`prepare_drive`] checks the role, the token, the
 //! poll interval, the scope, the job and the base URL and builds the [`Drive`]; [`run`] steps the job until it is
 //! finished, waiting or `outcome_unknown`. A host passes the drive to `machine::step_once` and
-//! `machine::reconcile_once` for `publish.step` and `publish.reconcile`.
+//! `machine::reconcile_once` for `publish.step` and `publish.reconcile`. All three take the host's
+//! [`PublishGate`], which is asked again before every write.
 
 use serde_json::Value;
 
+use crate::Fail;
 use crate::calendar_time as time;
 use crate::http::{self, EndpointSettings};
 use crate::jobs::PublishJobStore;
 use crate::machine::{self, Drive, MachineStore};
 use crate::protocol::{PublishDriveInput, PublishRunOutput};
+use crate::queue::PublishGate;
 use crate::quota;
 use crate::util::{bad, non_empty, not_found, parse_input, require_channel, to_value};
-use crate::Fail;
 
 /// The optional `refresh_token` of a drive input (Bluesky). A per-command secret like `token`: never stored.
 pub fn refresh_token_of(input: &Value) -> Result<Option<String>, Fail> {
@@ -69,6 +71,7 @@ pub fn prepare_drive(
 /// checked).
 pub fn run(
     store: &dyn MachineStore,
+    checks: &dyn PublishGate,
     endpoints: EndpointSettings,
     input: Value,
 ) -> Result<Value, Fail> {
@@ -82,12 +85,12 @@ pub fn run(
     }
     let drive = prepare_drive(store, endpoints, &req, refresh)?;
     let pace = quota::pace_for(store, &req.scope, &req.job_id, drive.now, ignore)?;
-    let mut last = machine::step_once(store, &req.scope, &req.job_id, &drive, &pace)?;
+    let mut last = machine::step_once(store, checks, &req.scope, &req.job_id, &drive, &pace)?;
     let mut steps = 1;
     let mut calls = last.calls;
     let mut outcomes = vec![last.outcome.clone()];
     while steps < max_steps && !machine::run_should_stop(&last) {
-        last = machine::step_once(store, &req.scope, &req.job_id, &drive, &pace)?;
+        last = machine::step_once(store, checks, &req.scope, &req.job_id, &drive, &pace)?;
         steps += 1;
         calls += last.calls;
         outcomes.push(last.outcome.clone());

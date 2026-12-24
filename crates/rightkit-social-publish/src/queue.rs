@@ -5,6 +5,9 @@
 //! skip it: anything but [`GateVerdict::Pass`] from both, or an error from either, refuses and writes nothing.
 //! The store receives a [`NewPublishJob`], which only this module can build.
 //!
+//! The same two checks run again in [`crate::machine`] immediately before every write to a platform, so a job
+//! queued earlier does not post once a check no longer passes.
+//!
 //! `enqueue` and `cancel` call [`PublishJobStore::require_role`] first, so a host that may not publish writes
 //! nothing. `get` and `list` are reads.
 
@@ -14,17 +17,17 @@ use crate::calendar_time as time;
 use crate::check::check_post;
 use crate::jobs::PublishJobStore;
 use crate::platform;
-use crate::platforms::linkedin;
+use crate::platforms::{linkedin, youtube};
 use crate::protocol::{
-    PublishCancelInput, PublishEnqueueInput, PublishEnqueueOutput, PublishGetInput, PublishJob,
-    PublishListInput, PublishListOutput, PublishMedia, PublishPayload, Scope, PUBLISH_PLATFORMS,
-    PUBLISH_STATES,
+    PUBLISH_PLATFORMS, PUBLISH_STATES, PublishCancelInput, PublishEnqueueInput,
+    PublishEnqueueOutput, PublishGetInput, PublishJob, PublishListInput, PublishListOutput,
+    PublishMedia, PublishPayload, Scope,
 };
 use crate::util::{
     bad, in_txn, invalid_transition, non_empty, not_found, parse_input, path_safe, require_channel,
     to_value,
 };
-use crate::{fnv1a, Fail};
+use crate::{Fail, fnv1a};
 
 /// One media item of a calendar entry. The URL the platform fetches comes from the enqueue input.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +47,8 @@ pub struct CalendarEntry {
     pub revision: i64,
     pub approval_state: String,
     pub approved_entry_revision: Option<i64>,
-    /// The approved follow-up comment. It is frozen into the job with the caption. Blank is none.
+    /// The approved follow-up comment. Blank is none. Any other one refuses the enqueue (`comment_unsupported`):
+    /// no store can yet hold the state a lost comment answer leaves a published job in.
     pub first_comment: Option<String>,
 }
 
@@ -88,8 +92,9 @@ pub enum GateVerdict {
     Unknown(String),
 }
 
-/// The host's text gate and claim check. Both are required; neither has a default. Called inside the store's
-/// write transaction, under the same rule as [`CalendarReader::calendar_entry`].
+/// The host's text gate and claim check. Both are required; neither has a default. Asked by [`enqueue`] and again
+/// before every write to a platform, each time inside the store's write transaction, under the same rule as
+/// [`CalendarReader::calendar_entry`].
 pub trait PublishGate {
     fn text_gate(&self, post: &PostToGate<'_>) -> Result<GateVerdict, Fail>;
     fn claim_check(&self, post: &PostToGate<'_>) -> Result<GateVerdict, Fail>;
@@ -117,7 +122,7 @@ pub struct NewPublishJob {
     pub idempotency_key: String,
     /// The first phase of the platform.
     pub phase: &'static str,
-    /// The instant of the command; the job's `created_at`.
+    /// The instant of the command; the job's `created_at` and, with the same value, its `updated_at`.
     pub created_at: String,
     _gated: (),
 }
@@ -125,7 +130,8 @@ pub struct NewPublishJob {
 /// What the queue commands need on top of the job store.
 pub trait PublishQueueStore: PublishJobStore {
     /// Inserts `job` on the caller's transaction. False when the store already held a job for the same scope,
-    /// entry and revision and wrote nothing.
+    /// entry and revision and wrote nothing. The stored job's `created_at` and `updated_at` are both
+    /// [`NewPublishJob::created_at`].
     fn insert_job(&self, job: &NewPublishJob) -> Result<bool, Fail>;
     /// The jobs of exactly `scope`, oldest first (`created_at`, then job id). `state` is one of
     /// [`PUBLISH_STATES`].
@@ -195,8 +201,15 @@ fn public_texts(platform: &str, payload: &PublishPayload) -> Result<Vec<PublicTe
         }
         other => strings_of(&mut out, "settings".to_string(), other),
     }
-    // A title cut from the caption can read differently from the caption (a number cut short), so it is
-    // gated as sent. A given `settings.media_title` is already listed.
+    // A title cut from the caption can read differently from the caption (a number cut short, a line on its
+    // own), so it is gated as sent. A given `settings.media_title` or `settings.title` is already listed.
+    if platform == youtube::PLATFORM && payload.settings.get("title").is_none_or(Value::is_null) {
+        push_text(
+            &mut out,
+            "title".to_string(),
+            youtube::caption_title(&payload.caption),
+        );
+    }
     if platform == linkedin::PLATFORM
         && payload
             .settings
@@ -223,6 +236,38 @@ fn require_pass(
     }
 }
 
+/// Asks the text gate, then the claim check, about the post exactly as given. Refused unless both pass.
+pub(crate) fn require_gate(
+    gate: &dyn PublishGate,
+    scope: &Scope,
+    entry_id: &str,
+    entry_revision: i64,
+    platform: &str,
+    remote_account: &str,
+    payload: &PublishPayload,
+) -> Result<(), Fail> {
+    let texts = public_texts(platform, payload)?;
+    let post = PostToGate {
+        scope,
+        entry_id,
+        entry_revision,
+        platform,
+        remote_account,
+        payload,
+        texts: &texts,
+    };
+    require_pass(
+        gate.text_gate(&post),
+        "text_gate_refused",
+        "text_gate_unknown",
+    )?;
+    require_pass(
+        gate.claim_check(&post),
+        "claim_check_refused",
+        "claim_check_unknown",
+    )
+}
+
 fn job_id_for(prefix: &str, scope: &Scope, entry_id: &str, entry_revision: i64) -> String {
     let key = format!(
         "{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
@@ -237,7 +282,8 @@ fn job_id_for(prefix: &str, scope: &Scope, entry_id: &str, entry_revision: i64) 
 /// nothing.
 ///
 /// Errors added by the gate: `text_gate_refused`, `text_gate_unknown`, `claim_check_refused`,
-/// `claim_check_unknown`, and whatever error a port returns.
+/// `claim_check_unknown`, and whatever error a port returns. An entry with a non-blank `first_comment` is
+/// refused `comment_unsupported` on every platform.
 pub fn enqueue(
     store: &dyn PublishQueueStore,
     calendar: &dyn CalendarReader,
@@ -301,6 +347,20 @@ pub fn enqueue(
             });
         }
 
+        // A lost comment answer moves a `published` job to `outcome_unknown`, which a store that treats
+        // `published` as finished refuses to save, so no job may reach the comment phase yet.
+        if entry
+            .first_comment
+            .as_deref()
+            .is_some_and(|text| !text.trim().is_empty())
+        {
+            return Err((
+                "comment_unsupported",
+                "the publish engine cannot post a first comment yet; remove it from the entry and approve it again"
+                    .to_string(),
+            ));
+        }
+
         let payload = PublishPayload {
             caption: entry.caption,
             format: entry.format,
@@ -319,7 +379,7 @@ pub fn enqueue(
             } else {
                 req.settings.clone()
             },
-            first_comment: entry.first_comment.filter(|t| !t.trim().is_empty()),
+            first_comment: None,
         };
         check_post(&platform, &payload, &req.remote_account)?;
         let spec = platform::spec(&platform).ok_or_else(|| {
@@ -329,25 +389,14 @@ pub fn enqueue(
             )
         })?;
 
-        let texts = public_texts(&platform, &payload)?;
-        let post = PostToGate {
-            scope: &req.scope,
-            entry_id: &req.entry_id,
-            entry_revision: revision,
-            platform: &platform,
-            remote_account: &req.remote_account,
-            payload: &payload,
-            texts: &texts,
-        };
-        require_pass(
-            gate.text_gate(&post),
-            "text_gate_refused",
-            "text_gate_unknown",
-        )?;
-        require_pass(
-            gate.claim_check(&post),
-            "claim_check_refused",
-            "claim_check_unknown",
+        require_gate(
+            gate,
+            &req.scope,
+            &req.entry_id,
+            revision,
+            &platform,
+            &req.remote_account,
+            &payload,
         )?;
 
         let created = store.insert_job(&NewPublishJob {

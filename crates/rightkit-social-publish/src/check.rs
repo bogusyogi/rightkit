@@ -1,12 +1,12 @@
 //! One payload check for every platform: [`check_post`] picks the platform module's `check`, then checks the
 //! follow-up comment. A platform with no check is refused.
 
+use crate::Fail;
 use crate::comment;
 use crate::platforms::{
     bluesky, facebook, instagram, linkedin, mastodon, pinterest, threads, tiktok, x, youtube,
 };
 use crate::wire::PublishPayload;
-use crate::Fail;
 
 /// Refuses a payload `platform` cannot post, before a job or a request exists. `remote_account` is the
 /// platform's own account id (LinkedIn, Threads, Facebook and Instagram check it).
