@@ -1,23 +1,30 @@
 //! One docked window per display: which displays get one, making, moving and destroying them with
 //! retry, following the active display, docking to the work area, folding after the pointer leaves
-//! and resizing in place when the notch is minimised.
+//! and resizing in place when the notch is minimised. Then keeping them on show: hiding under
+//! full-screen programs, healing a cloaked or covered window, drawing only what changed, and the
+//! motion and working-arc timers.
 //!
 //! The host keeps a [`Dock`] inside its own state lock, so one lock still covers the panels and
 //! whatever else the host decides from, and drives it with the functions here through
 //! [`DockHost`].
 
-use crate::layout::{self, Edge};
+use crate::layout::{self, Badges, CellView, Edge, Handle};
 use crate::monitors;
 use crate::motion;
 use crate::panels::{
-    Bounds, MonitorSpec, Placed, Placement, ReconcileGate, Retry, Slot, notch_bounds,
-    plan_placements,
+    Bounds, MonitorSpec, Placed, Placement, ReconcileGate, Retry, RetryReport, Slot,
+    desired_hidden, interval_ms, notch_bounds, plan_placements,
 };
+use crate::render;
+use crate::survey;
+use crate::throttle::{Log, RepeatGate, StallWatch};
 use rightkit_overlay::OverlayStyle;
+use rightkit_win_ui::canvas::Canvas;
 use rightkit_win_ui::raii::{OwnedWindow, hwnd_from_key};
+use rightkit_win_ui::surface::TextPainter;
 use rightkit_win_ui::timer;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{HINSTANCE, HWND, POINT, RECT};
+use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, POINT, RECT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowRect, IsWindowVisible, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
@@ -26,9 +33,68 @@ use windows::core::{Error, PCWSTR};
 
 /// How long after a resize in place a pointer that "left" may only have been outrun by the window.
 const RESIZE_SETTLE: Duration = Duration::from_millis(400);
+/// A picture this old is published again.
+const REPUBLISH_AFTER: Duration = Duration::from_secs(300);
+/// The least time between two repairs of one window.
+const HEAL_EVERY: Duration = Duration::from_secs(120);
+/// The motion timer while something moves, and while only a slow pulse does.
+const MOTION_MS: u32 = 16;
+const PULSE_MS: u32 = 125;
+const ACTIVITY_MS: u32 = 50;
+const ACTIVITY_PERIOD_MS: u128 = 1200;
 
-/// One display's window. `D` is what the host remembers of the picture it last drew.
-pub struct Panel<D> {
+/// Where the working arc and an animated card are in their cycle, in turns.
+pub fn phase() -> f32 {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis());
+    (ms % ACTIVITY_PERIOD_MS) as f32 / ACTIVITY_PERIOD_MS as f32
+}
+
+/// What a panel window was last drawn from: a frame equal to it is not drawn again.
+#[derive(PartialEq)]
+pub struct Picture {
+    views: Vec<CellView>,
+    edge: Edge,
+    folded: bool,
+    dpi: u32,
+    badges: Badges,
+    handle: Option<Handle>,
+    press: Option<render::Press>,
+    pose: motion::Pose,
+}
+
+/// What the pointer is doing on the panels, as their pictures and springs take it.
+#[derive(Clone, Copy, Default)]
+pub struct Pointer {
+    /// The panel and cell hovered.
+    pub hover: Option<(isize, usize)>,
+    pub menu_open: bool,
+    /// The panel being dragged.
+    pub carried: Option<isize>,
+    pub handle: Option<(isize, Handle)>,
+    /// The panel with the pointer in the minimise button's zone.
+    pub mini: Option<(isize, Handle)>,
+    pub pressed: Option<(isize, render::Press)>,
+}
+
+/// The two parts of drawing a panel, for a host that measures them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Work {
+    Render,
+    Publish,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum MotionTimer {
+    #[default]
+    Off,
+    Fast,
+    Slow,
+}
+
+/// One display's window.
+pub struct Panel {
     /// The display's device name.
     pub id: String,
     pub bounds: Bounds,
@@ -36,13 +102,13 @@ pub struct Panel<D> {
     /// Whether the window is hidden, as far as the system took it.
     pub visibility: Retry<bool>,
     /// The picture on the window; `None` draws it again.
-    pub drawn: Option<D>,
+    pub drawn: Option<Picture>,
     pub published: Option<Instant>,
     pub healed: Option<Instant>,
     pub window: OwnedWindow,
 }
 
-impl<D> Panel<D> {
+impl Panel {
     /// A window not yet shown or drawn.
     pub fn new(id: String, bounds: Bounds, slot: Slot, window: OwnedWindow) -> Self {
         Self {
@@ -59,12 +125,22 @@ impl<D> Panel<D> {
 }
 
 /// The docked windows and what their keeping remembers.
-pub struct Dock<D> {
-    pub panels: Vec<Panel<D>>,
+pub struct Dock {
+    pub panels: Vec<Panel>,
     /// The windows are going: nothing is made any more.
     pub shutting_down: bool,
     /// The last reconcile left something undone.
     pub retry: bool,
+    /// Hidden panels are on show for something that cannot wait.
+    pub revealed: bool,
+    /// A panel is hidden by the settings or a full-screen program, revealed or not.
+    pub hidden_naturally: bool,
+    badges: Badges,
+    motion: MotionTimer,
+    card_frames: bool,
+    fine: timer::FinePeriod,
+    working: bool,
+    heal_log: RepeatGate,
     gate: ReconcileGate,
     fold_outside: u32,
     followed: Option<String>,
@@ -72,12 +148,23 @@ pub struct Dock<D> {
     resized: Option<Instant>,
 }
 
-impl<D> Dock<D> {
+impl Dock {
     pub const fn new() -> Self {
         Self {
             panels: Vec::new(),
             shutting_down: false,
             retry: false,
+            revealed: false,
+            hidden_naturally: false,
+            badges: Badges {
+                update: false,
+                permissions: false,
+            },
+            motion: MotionTimer::Off,
+            card_frames: false,
+            fine: timer::FinePeriod::new(),
+            working: false,
+            heal_log: RepeatGate::new(Duration::from_secs(3600)),
             gate: ReconcileGate::new(),
             fold_outside: 0,
             followed: None,
@@ -99,13 +186,23 @@ impl<D> Dock<D> {
         self.fit = fit_code();
     }
 
+    /// The message loop has ended: gives back the fine timer period.
+    pub fn end_fine_period(&self) {
+        self.fine.set(false);
+    }
+
+    fn sync_fine_period(&self) {
+        self.fine
+            .set(self.motion == MotionTimer::Fast || self.card_frames);
+    }
+
     /// Whether the windows were resized in place a moment ago.
     pub fn just_resized(&self) -> bool {
         self.resized.is_some_and(|at| at.elapsed() < RESIZE_SETTLE)
     }
 }
 
-impl<D> Default for Dock<D> {
+impl Default for Dock {
     fn default() -> Self {
         Self::new()
     }
@@ -126,6 +223,10 @@ pub trait DockSettings {
     fn place(&self, monitor: &str) -> Option<(Edge, u16)>;
     /// The user keeps the notch minimised.
     fn minimise_wanted(&self) -> bool;
+    /// The panels are wanted on screen at all.
+    fn visible(&self) -> bool;
+    /// Seconds between refreshes while a panel is on screen, within the application's limits.
+    fn refresh_seconds(&self) -> u32;
 }
 
 /// What the application supplies to the docked windows.
@@ -137,21 +238,24 @@ pub trait DockHost {
     const FOLD_POLL_MS: u32;
     /// Polls in a row outside before the panels fold.
     const FOLD_GRACE_TICKS: u32;
+    /// The controller's timers for the springs and for the working arc.
+    const MOTION_TIMER: usize;
+    const ACTIVITY_TIMER: usize;
+    const LOG: Log;
     const WIN32_ERROR: fn(&str, &Error, &str);
     const LAST_ERROR: fn(&str, &str);
-    type Drawn;
     type Settings: DockSettings + Clone;
+    /// One reading of whatever the cells show.
+    type Reading;
 
     /// Runs `f` under the application's state lock.
-    fn state<R>(&self, f: impl FnOnce(&mut Dock<Self::Drawn>, &Self::Settings) -> R) -> R;
+    fn state<R>(&self, f: impl FnOnce(&mut Dock, &Self::Settings) -> R) -> R;
     /// The window title of the panel on `monitor`.
     fn title(&self, monitor: &str) -> String;
     /// A panel window was made.
     fn created(&self, window: isize);
     /// The window whose thread owns the timers.
     fn controller(&self) -> Option<HWND>;
-    /// Draws these panels, from one reading.
-    fn redraw(&self, keys: &[isize]);
     /// Refreshes every panel and re-arms the refresh timer.
     fn refresh(&self);
     /// The hover card may have changed.
@@ -162,8 +266,37 @@ pub trait DockHost {
     fn fold_holds(&self) -> (bool, Option<isize>);
     /// The panels are about to change size in place.
     fn before_resize(&self);
-    /// The panels have changed size in place.
-    fn after_resize(&self);
+    fn stalls(&self) -> &StallWatch;
+    fn read(&self) -> Self::Reading;
+    /// The cells of an open panel.
+    fn views(&self, reading: &Self::Reading) -> Vec<CellView>;
+    /// Turns the views' arcs for a refresh in progress.
+    fn sweep(&self, views: &mut [CellView]);
+    /// Whether such a turn is still moving.
+    fn sweeping(&self) -> bool;
+    /// One frame of the turns; true while they move.
+    fn sweep_step(&self) -> bool;
+    /// The line naming a gauge past its warning level.
+    fn warning(&self, reading: &Self::Reading) -> Option<String>;
+    fn badges(&self) -> Badges;
+    /// Something the cells show is working, so its arc spins.
+    fn working(&self) -> bool;
+    /// Something cannot wait, so hidden panels come on show for it.
+    fn toast_up(&self) -> bool;
+    fn folds_for_fullscreen(&self) -> bool;
+    /// What surrounds a panel.
+    fn survey(&self, key: isize, bounds: Bounds, own: &[isize]) -> survey::Found;
+    fn card_window(&self) -> Option<isize>;
+    /// A panel is hidden: whatever hangs from it goes.
+    fn dismiss_card_for(&self, key: isize);
+    /// Whether every panel is hidden by the settings or a full-screen program.
+    fn all_hidden(&self, hidden: bool);
+    fn pointer(&self) -> Pointer;
+    fn with_text<R>(&self, f: impl FnOnce(&mut TextPainter) -> R) -> Option<R>;
+    /// Puts a panel's picture on its window.
+    fn present(&self, window: HWND, canvas: &Canvas) -> Result<(), Error>;
+    /// Runs one part of drawing a panel.
+    fn measured<R>(&self, work: Work, f: impl FnOnce() -> R) -> R;
 }
 
 /// Displays changed: brings the windows in line with them and draws.
@@ -227,7 +360,7 @@ pub fn spot_at<H: DockHost>(host: &H, point: (i32, i32)) -> Option<(Edge, (i32, 
     None
 }
 
-fn snapshot<D>(dock: &Dock<D>) -> Vec<(isize, Bounds, Slot)> {
+fn snapshot(dock: &Dock) -> Vec<(isize, Bounds, Slot)> {
     dock.panels
         .iter()
         .map(|p| (p.window.key(), p.bounds, p.slot))
@@ -423,7 +556,7 @@ fn apply_monitor_set<H: DockHost>(host: &H, desired: &[Placed]) -> bool {
     all_ok
 }
 
-fn create_panel<H: DockHost>(host: &H, placed: &Placed) -> Result<Panel<H::Drawn>, Error> {
+fn create_panel<H: DockHost>(host: &H, placed: &Placed) -> Result<Panel, Error> {
     let spec = &placed.spec;
     // SAFETY: GetModuleHandleW(None) takes no pointer (a null name asks for this executable) and returns its module handle.
     let instance: HINSTANCE = unsafe { GetModuleHandleW(None) }?.into();
@@ -496,7 +629,7 @@ pub fn set_folded<H: DockHost>(host: &H, key: isize, folded: bool) {
     if folded {
         host.folded();
     }
-    host.redraw(&[key]);
+    redraw_all(host, &[key]);
     if let Some(controller) = host.controller() {
         if folded {
             host.sync_card();
@@ -582,7 +715,7 @@ pub fn apply_minimised<H: DockHost>(host: &H, on: bool) {
     layout::set_minimised(on);
     host.before_resize();
     refit(host);
-    host.after_resize();
+    sync_motion(host);
 }
 
 /// Brings the minimised state and the windows' size in line with the settings. A preview keeps the
@@ -662,5 +795,492 @@ fn refit<H: DockHost>(host: &H) {
         });
     }
     let keys: Vec<isize> = panels.iter().map(|panel| panel.0).collect();
-    host.redraw(&keys);
+    redraw_all(host, &keys);
+}
+
+/// Reads the badges; true when they changed.
+pub fn refresh_badges<H: DockHost>(host: &H) -> bool {
+    let next = host.badges();
+    host.state(|dock, _| {
+        let changed = dock.badges != next;
+        dock.badges = next;
+        changed
+    })
+}
+
+/// Brings hidden panels on or off show when what cannot wait has changed; true when it
+/// refreshed them.
+pub fn sync_reveal<H: DockHost>(host: &H) -> bool {
+    let toast = host.toast_up();
+    if host.state(|dock, _| dock.revealed) == toast {
+        return false;
+    }
+    host.refresh();
+    true
+}
+
+/// One pass over the panels: hides or shows each, heals, draws and lets the card follow. Returns
+/// the milliseconds until the next pass.
+pub fn refresh<H: DockHost>(host: &H) -> u32 {
+    let refreshing = Instant::now();
+    let stalls = host.stalls();
+    stalls.pass_started();
+    stalls.timed("badges", 0, || refresh_badges(host));
+    let reveal = stalls.timed("toast", 0, || host.toast_up());
+    host.state(|dock, _| dock.revealed = reveal);
+    let reading = stalls.timed("usage", 0, || host.read());
+    let card = host.card_window();
+    let (targets, settings_visible, cadence) = host.state(|dock, settings| {
+        let targets: Vec<(isize, Bounds, Retry<bool>)> = dock
+            .panels
+            .iter()
+            .map(|p| (p.window.key(), p.bounds, p.visibility))
+            .collect();
+        (targets, settings.visible(), settings.refresh_seconds())
+    });
+    let mut own: Vec<isize> = targets.iter().map(|t| t.0).collect();
+    own.extend(card);
+
+    let warning = stalls.timed("warning", 0, || host.warning(&reading));
+    motion::set_warning(warning.is_some());
+    layout::set_warning(warning);
+    let mut outcomes = Vec::with_capacity(targets.len());
+    let mut naturally_hidden = false;
+    let mut all_naturally_hidden = !targets.is_empty();
+    for (key, bounds, mut visibility) in targets {
+        let hwnd = hwnd_from_key(key);
+        let found = stalls.timed("survey", key, || host.survey(key, bounds, &own));
+        let suppressed = settings_visible && found.fullscreen && host.folds_for_fullscreen();
+        let natural = desired_hidden(settings_visible, suppressed);
+        naturally_hidden |= natural;
+        all_naturally_hidden &= natural;
+        let hidden = natural && !reveal;
+        if hidden {
+            stalls.timed("dismiss", key, || host.dismiss_card_for(key));
+        } else {
+            if !visibility.applied() {
+                stalls.timed("heal", key, || heal(host, key, found));
+            }
+            stalls.timed("draw", key, || redraw(host, key, &reading));
+        }
+        if visibility.needs(hidden) {
+            let result = stalls.timed("show", key, || set_hidden(hwnd, hidden));
+            let ok = result.is_ok();
+            match visibility.record(hidden, ok) {
+                RetryReport::Failed => {
+                    if let Err(error) = &result {
+                        (H::WIN32_ERROR)(
+                            "SetWindowPos",
+                            error,
+                            if hidden { "hide" } else { "show" },
+                        );
+                    }
+                }
+                RetryReport::Recovered(count) => (H::LOG)(
+                    "info",
+                    "panel_transition_recovered",
+                    &[
+                        ("op", if hidden { "hide" } else { "show" }),
+                        ("failures", count.to_string().as_str()),
+                    ],
+                ),
+                RetryReport::Applied | RetryReport::StillFailing(_) => {}
+            }
+            if ok && !hidden {
+                host.state(|dock, _| {
+                    if let Some(panel) = dock.panels.iter_mut().find(|p| p.window.key() == key) {
+                        panel.drawn = None;
+                    }
+                });
+                stalls.timed("draw", key, || redraw(host, key, &reading));
+            }
+        }
+        outcomes.push((key, visibility));
+    }
+
+    host.state(|dock, _| dock.hidden_naturally = naturally_hidden);
+    host.all_hidden(all_naturally_hidden);
+    let all_hidden = all_naturally_hidden && !reveal;
+    motion::set_panels_hidden(all_hidden);
+    if motion::pulsing() && host.state(|dock, _| dock.motion) == MotionTimer::Off {
+        set_motion_timer(host, MotionTimer::Slow);
+    }
+    let (total, hidden_count) = host.state(|dock, _| {
+        for (key, visibility) in outcomes {
+            if let Some(panel) = dock.panels.iter_mut().find(|p| p.window.key() == key) {
+                panel.visibility = visibility;
+            }
+        }
+        (
+            dock.panels.len(),
+            dock.panels
+                .iter()
+                .filter(|p| p.visibility.applied())
+                .count(),
+        )
+    });
+    host.sync_card();
+    stalls.pass_done(refreshing.elapsed(), |panel| {
+        host.state(|dock, _| {
+            dock.panels
+                .iter()
+                .find(|p| p.window.key() == panel)
+                .map(|p| p.id.clone())
+        })
+    });
+    interval_ms(cadence, total, hidden_count)
+}
+
+/// Repairs a shown window that the system cloaked or something covers, and publishes an old
+/// picture again.
+fn heal<H: DockHost>(host: &H, key: isize, found: survey::Found) {
+    let hwnd = hwnd_from_key(key);
+    let now = Instant::now();
+    let known = host.state(|dock, _| {
+        let panel = dock.panels.iter().find(|p| p.window.key() == key)?;
+        Some((
+            panel.id.clone(),
+            panel
+                .published
+                .map(|at| now.duration_since(at))
+                .filter(|age| *age >= REPUBLISH_AFTER),
+            panel
+                .healed
+                .is_none_or(|at| now.duration_since(at) >= HEAL_EVERY),
+        ))
+    });
+    let Some((monitor, stale, may_act)) = known else {
+        return;
+    };
+    let mut acted = false;
+    if may_act {
+        let cloaked = found.cloaked;
+        if cloaked != 0 {
+            let moved = if cloaked & 2 != 0 {
+                let card = host.card_window();
+                let mut targets = vec![hwnd];
+                targets.extend(card.map(hwnd_from_key));
+                monitors::move_to_foreground_desktop(&targets, |hresult| {
+                    (H::LOG)(
+                        "info",
+                        "com_init_failed",
+                        &[("hresult", format!("{hresult:#x}").as_str())],
+                    );
+                })
+            } else {
+                Err(Error::from(E_FAIL))
+            };
+            if let Some(held) = host.state(|dock, _| dock.heal_log.due(key, "cloaked")) {
+                (H::LOG)(
+                    "info",
+                    "panel_self_heal",
+                    &[
+                        ("reason", "cloaked"),
+                        ("monitor", monitor.as_str()),
+                        ("cloaked", cloaked.to_string().as_str()),
+                        ("moved", moved.is_ok().to_string().as_str()),
+                        ("suppressed", held.to_string().as_str()),
+                    ],
+                );
+            }
+            acted = true;
+        } else if let Some(cover) = found.cover {
+            let raised = rightkit_overlay::windows::reassert_topmost(hwnd.0 as isize);
+            if let Some(held) = host.state(|dock, _| dock.heal_log.due(key, "covered")) {
+                (H::LOG)(
+                    "info",
+                    "panel_self_heal",
+                    &[
+                        ("reason", "covered"),
+                        ("monitor", monitor.as_str()),
+                        ("by", cover.as_str()),
+                        ("raised", raised.to_string().as_str()),
+                        ("suppressed", held.to_string().as_str()),
+                    ],
+                );
+            }
+            acted = true;
+        }
+    }
+    let republish = acted || stale.is_some();
+    host.state(|dock, _| {
+        if let Some(panel) = dock
+            .panels
+            .iter_mut()
+            .find(|p| p.window.key() == key)
+            .filter(|_| republish)
+        {
+            panel.drawn = None;
+            if acted {
+                panel.healed = Some(now);
+            }
+        }
+    });
+}
+
+/// Draws these panels from one reading.
+fn redraw_all<H: DockHost>(host: &H, keys: &[isize]) {
+    let reading = host.read();
+    for key in keys {
+        redraw(host, *key, &reading);
+    }
+}
+
+/// Draws one panel, unless it would look as it already does. An empty picture is refused.
+pub fn redraw<H: DockHost>(host: &H, key: isize, reading: &H::Reading) {
+    sync_motion(host);
+    let mut pose = motion::pose(key);
+    let slot = host.state(|dock, _| {
+        dock.panels
+            .iter()
+            .find(|p| p.window.key() == key)
+            .map(|p| p.slot)
+    });
+    let Some(slot) = slot else {
+        return;
+    };
+    let mut views = if slot.folded {
+        Vec::new()
+    } else {
+        host.views(reading)
+    };
+    host.sweep(&mut views);
+    if !views.iter().any(|view| view.warn) {
+        pose.warn = 0.0;
+    }
+    let pointer = host.pointer();
+    let handle = pointer
+        .handle
+        .filter(|h| h.0 == key && !slot.folded)
+        .map(|h| h.1);
+    let press = pointer
+        .pressed
+        .filter(|p| p.0 == key && !slot.folded)
+        .map(|p| p.1);
+    let sweeping = host.sweeping();
+    let picture = host.state(|dock, _| {
+        let panel = dock.panels.iter().find(|p| p.window.key() == key)?;
+        let picture = Picture {
+            views,
+            edge: slot.edge,
+            folded: slot.folded,
+            dpi: slot.dpi,
+            badges: dock.badges,
+            handle,
+            press,
+            pose,
+        };
+        if !sweeping && panel.drawn.as_ref() == Some(&picture) {
+            return None;
+        }
+        Some(picture)
+    });
+    let Some(picture) = picture else {
+        return;
+    };
+    if sweeping {
+        run_motion(host);
+    }
+    let rendered = host.measured(Work::Render, || {
+        host.with_text(|text| {
+            render::render_notch(
+                &picture.views,
+                picture.edge,
+                picture.folded,
+                picture.badges,
+                picture.dpi,
+                text,
+                (picture.handle, picture.press, &picture.pose),
+            )
+        })
+    });
+    let Some(canvas) = rendered else {
+        return;
+    };
+    if canvas.pixels.iter().all(|pixel| pixel >> 24 == 0) {
+        (H::LOG)(
+            "info",
+            "panel_empty_bitmap",
+            &[
+                ("width", canvas.width.to_string().as_str()),
+                ("height", canvas.height.to_string().as_str()),
+                ("folded", picture.folded.to_string().as_str()),
+            ],
+        );
+        return;
+    }
+    let presented = host.measured(Work::Publish, || host.present(hwnd_from_key(key), &canvas));
+    match presented {
+        Ok(()) => host.state(|dock, _| {
+            if let Some(panel) = dock.panels.iter_mut().find(|p| p.window.key() == key) {
+                panel.published = Some(Instant::now());
+                panel.drawn = Some(picture);
+            }
+        }),
+        Err(error) => (H::WIN32_ERROR)("UpdateLayeredWindow", &error, "panel"),
+    }
+}
+
+/// Hides a window, or shows it without giving it the focus.
+pub fn set_hidden(hwnd: HWND, hidden: bool) -> Result<(), Error> {
+    let key = hwnd.0 as isize;
+    let done = if hidden {
+        rightkit_overlay::windows::hide(key)
+    } else {
+        rightkit_overlay::windows::show_noactivate(key)
+    };
+    if done {
+        Ok(())
+    } else {
+        Err(Error::from_thread())
+    }
+}
+
+/// [`set_hidden`], reporting a failure under `context`.
+pub fn hide_or_show<H: DockHost>(hwnd: HWND, hidden: bool, context: &str) {
+    if let Err(error) = set_hidden(hwnd, hidden) {
+        (H::WIN32_ERROR)("SetWindowPos", &error, context);
+    }
+}
+
+/// Aims each panel's springs at what the pointer is doing and runs the timer while they move.
+pub fn sync_motion<H: DockHost>(host: &H) {
+    let pointer = host.pointer();
+    let wanted: Vec<(isize, usize, motion::Targets)> = host.state(|dock, _| {
+        dock.panels
+            .iter()
+            .map(|panel| {
+                let key = panel.window.key();
+                let carried = pointer.carried == Some(key);
+                let targets = if panel.slot.folded {
+                    motion::Targets::default()
+                } else {
+                    motion::Targets {
+                        hovered: pointer
+                            .hover
+                            .filter(|h| h.0 == key && !carried && !pointer.menu_open)
+                            .map(|h| h.1),
+                        hug: if carried {
+                            motion::HUG_CARRIED
+                        } else if pointer.handle.is_some_and(|h| h.0 == key) {
+                            motion::HUG_HOVER
+                        } else {
+                            0.0
+                        },
+                        bulb: if carried || pointer.handle.is_some_and(|h| h.0 == key) {
+                            1.0
+                        } else {
+                            0.0
+                        },
+                        mini: if !carried && pointer.mini.is_some_and(|m| m.0 == key) {
+                            1.0
+                        } else {
+                            0.0
+                        },
+                        carried,
+                    }
+                };
+                (key, layout::count(), targets)
+            })
+            .collect()
+    });
+    let mut moving = false;
+    for (key, count, targets) in wanted {
+        moving |= motion::retarget(key, count, targets);
+    }
+    if moving {
+        run_motion(host);
+    } else if motion::pulsing() && host.state(|dock, _| dock.motion) == MotionTimer::Off {
+        set_motion_timer(host, MotionTimer::Slow);
+    }
+}
+
+/// Something moves: the motion timer runs at its frame rate.
+pub fn run_motion<H: DockHost>(host: &H) {
+    set_motion_timer(host, MotionTimer::Fast);
+}
+
+fn set_motion_timer<H: DockHost>(host: &H, state: MotionTimer) {
+    if host.state(|dock, _| std::mem::replace(&mut dock.motion, state)) == state {
+        return;
+    }
+    if let Some(controller) = host.controller() {
+        match state {
+            MotionTimer::Off => timer::kill(controller, H::MOTION_TIMER),
+            MotionTimer::Fast => {
+                timer::set(controller, H::MOTION_TIMER, MOTION_MS);
+            }
+            MotionTimer::Slow => {
+                timer::set(controller, H::MOTION_TIMER, PULSE_MS);
+            }
+        }
+    }
+    host.state(|dock, _| dock.sync_fine_period());
+}
+
+/// One frame of the motion timer.
+pub fn step_motion<H: DockHost>(host: &H) {
+    let (moved, moving) = motion::step();
+    let sweeping = host.sweep_step();
+    let keys: Vec<isize> = if sweeping {
+        host.state(|dock, _| dock.panels.iter().map(|panel| panel.window.key()).collect())
+    } else {
+        moved
+    };
+    if !keys.is_empty() {
+        redraw_all(host, &keys);
+    }
+    if moving || sweeping {
+        set_motion_timer(host, MotionTimer::Fast);
+    } else {
+        set_motion_timer(
+            host,
+            if motion::pulsing() {
+                MotionTimer::Slow
+            } else {
+                MotionTimer::Off
+            },
+        );
+    }
+}
+
+/// The host's card frame timer started or stopped: it needs the fine timer period too.
+pub fn set_card_frames<H: DockHost>(host: &H, running: bool) {
+    host.state(|dock, _| {
+        dock.card_frames = running;
+        dock.sync_fine_period();
+    });
+}
+
+/// Starts or stops the working arc's timer as [`DockHost::working`] says.
+pub fn sync_activity<H: DockHost>(host: &H) {
+    let wanted = host.working();
+    if host.state(|dock, _| std::mem::replace(&mut dock.working, wanted)) == wanted {
+        return;
+    }
+    if let Some(controller) = host.controller() {
+        if wanted {
+            timer::set(controller, H::ACTIVITY_TIMER, ACTIVITY_MS);
+        } else {
+            timer::kill(controller, H::ACTIVITY_TIMER);
+        }
+    }
+}
+
+/// One frame of the working arc.
+pub fn activity_tick<H: DockHost>(host: &H) {
+    if !host.working() {
+        sync_activity(host);
+    }
+    render::set_activity_start(phase());
+    let keys: Vec<isize> = host.state(|dock, _| {
+        dock.panels
+            .iter_mut()
+            .map(|panel| {
+                panel.drawn = None;
+                panel.window.key()
+            })
+            .collect()
+    });
+    redraw_all(host, &keys);
 }
