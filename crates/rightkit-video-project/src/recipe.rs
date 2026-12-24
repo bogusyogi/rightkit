@@ -833,7 +833,9 @@ fn place_music_bed<H: RecipeHost>(
     cancel: &Arc<AtomicBool>,
 ) -> Result<Value, ProjectError> {
     let bed = host.music_bed(dir, selection)?;
-    let clip_id = format!("{MUSIC_PREFIX}{}", &bed.blake3[..12.min(bed.blake3.len())]);
+    // The hash comes from the project's journal file, so it is cut by characters, not bytes.
+    let short: String = bed.blake3.chars().take(12).collect();
+    let clip_id = format!("{MUSIC_PREFIX}{short}");
     let gain_db = level_db.abs().max(0.0);
     let mut project = Project::open(dir, Access::Write)?;
     // Replace previous recipe beds; leave user-placed music alone.

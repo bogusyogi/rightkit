@@ -25,6 +25,7 @@
 //!
 //! [`channel_recipe`]: crate::channel_recipe
 
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -41,7 +42,8 @@ use crate::{Access, Project, ProjectError};
 pub trait LibraryHost {
     /// Schema id written into every recipe document.
     fn schema(&self) -> &'static str;
-    fn library_dir(&self) -> Result<PathBuf, ProjectError>;
+    /// The library folder. `create` is false wherever nothing may be written.
+    fn library_dir(&self, create: bool) -> Result<PathBuf, ProjectError>;
     /// The caption styles in force app-wide.
     fn styles(&self) -> Result<StyleCatalog, ProjectError>;
     /// The project's stored settings.
@@ -126,9 +128,7 @@ fn valid_id(id: &str) -> Result<(), ProjectError> {
 
 /// Held over every read-modify-write of the library, across processes and threads.
 fn lock(host: &impl LibraryHost) -> Result<FileLock, ProjectError> {
-    let dir = host.library_dir()?;
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| ProjectError::io(format!("creating {}", dir.display()), e))?;
+    let dir = host.library_dir(true)?;
     FileLock::try_lock_with(&dir.join("library.lock"), LockKind::Flock, LOCK_WAIT).map_err(|e| {
         bad(format!(
             "the recipe library is busy or cannot be locked: {e}"
@@ -138,7 +138,7 @@ fn lock(host: &impl LibraryHost) -> Result<FileLock, ProjectError> {
 
 fn recipe_path(host: &impl LibraryHost, id: &str) -> Result<PathBuf, ProjectError> {
     valid_id(id)?;
-    Ok(host.library_dir()?.join(format!("{id}.json")))
+    Ok(host.library_dir(false)?.join(format!("{id}.json")))
 }
 
 /// The stored recipe, verified: schema, id against the file name, and body hash.
@@ -269,7 +269,7 @@ fn project_body(settings: &Map<String, Value>) -> Map<String, Value> {
 // ------------------------------------------------------------------ methods
 
 fn list(host: &impl LibraryHost) -> Result<Value, ProjectError> {
-    let dir = host.library_dir()?;
+    let dir = host.library_dir(false)?;
     let mut recipes: Vec<Recipe> = Vec::new();
     let mut invalid: Vec<Value> = Vec::new();
     if dir.is_dir() {
@@ -332,7 +332,7 @@ fn save(
     let body = normalize_body(body)?;
     validate_body(host, &body).map_err(bad)?;
     let hash = body_hash(&body);
-    let _lock = lock(host)?;
+    let _lock = if dry_run { None } else { Some(lock(host)?) };
     let existing = load(host, id)?;
     if let Some(expected) = expect_version {
         let actual = existing.as_ref().map(|r| r.version);
@@ -402,7 +402,7 @@ fn save(
 /// Removes the library file only. Projects that applied the recipe keep their snapshot.
 fn delete(host: &impl LibraryHost, id: &str, dry_run: bool) -> Result<Value, ProjectError> {
     let path = recipe_path(host, id)?;
-    let _lock = lock(host)?;
+    let _lock = if dry_run { None } else { Some(lock(host)?) };
     let present = path.is_file();
     if dry_run {
         return Ok(json!({
@@ -434,6 +434,45 @@ fn save_from_project(
         expect_version,
         dry_run,
     )
+}
+
+/// The library's version of every caption style `body` names replaces the project's copy, so the
+/// project renders with the look the recipe was saved with.
+fn copy_styles(
+    host: &impl LibraryHost,
+    dir: &Path,
+    body: &Map<String, Value>,
+) -> Result<(), ProjectError> {
+    let builtin = StyleCatalog::builtin();
+    let ids = [
+        body.get("caption_style").and_then(Value::as_str),
+        body.get("captions")
+            .and_then(|captions| captions.get("style"))
+            .and_then(Value::as_str),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|id| !id.is_empty() && builtin.get(id).is_none())
+    .collect::<BTreeSet<_>>();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let catalog = host.styles()?;
+    let styles_dir = dir.join("caption-styles");
+    std::fs::create_dir_all(&styles_dir)
+        .map_err(|e| ProjectError::io(format!("creating {}", styles_dir.display()), e))?;
+    for id in ids {
+        let style = catalog
+            .get(id)
+            .ok_or_else(|| bad(format!("no caption style {id:?} in the library")))?;
+        let mut bytes = serde_json::to_vec_pretty(style)
+            .map_err(|e| bad(format!("serialising caption style {id}: {e}")))?;
+        bytes.push(b'\n');
+        let path = styles_dir.join(format!("{id}.json"));
+        rightkit_fs::atomic_write(&path, &bytes)
+            .map_err(|e| ProjectError::io(format!("writing {}", path.display()), e.into()))?;
+    }
+    Ok(())
 }
 
 /// Copies the library body into the project in one settings write: the recipe-shaped keys into
@@ -489,6 +528,7 @@ fn apply(
             "would": {"command": "recipes.apply", "id": id, "version": recipe.version},
         }));
     }
+    copy_styles(host, dir, &recipe.body)?;
     host.set_settings(dir, patch)?;
     Ok(json!({
         "status": "applied",
@@ -579,20 +619,37 @@ pub fn handle_method(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rightkit_timeline::Fps;
 
-    struct Host(PathBuf);
+    struct Host {
+        library: PathBuf,
+        styles: StyleCatalog,
+    }
+
+    impl Host {
+        fn at(library: &Path) -> Self {
+            Self {
+                library: library.to_path_buf(),
+                styles: StyleCatalog::builtin(),
+            }
+        }
+    }
 
     impl LibraryHost for Host {
         fn schema(&self) -> &'static str {
             "test.channel-recipe.v1"
         }
 
-        fn library_dir(&self) -> Result<PathBuf, ProjectError> {
-            Ok(self.0.clone())
+        fn library_dir(&self, create: bool) -> Result<PathBuf, ProjectError> {
+            if create {
+                std::fs::create_dir_all(&self.library)
+                    .map_err(|e| ProjectError::io("creating the library", e))?;
+            }
+            Ok(self.library.clone())
         }
 
         fn styles(&self) -> Result<StyleCatalog, ProjectError> {
-            Ok(StyleCatalog::builtin())
+            Ok(self.styles.clone())
         }
 
         fn settings(&self, _dir: &Path) -> Result<Map<String, Value>, ProjectError> {
@@ -611,7 +668,7 @@ mod tests {
     #[test]
     fn a_save_waits_for_another_holder_of_the_library() {
         let tmp = tempfile::tempdir().unwrap();
-        let host = Host(tmp.path().to_path_buf());
+        let host = Host::at(tmp.path());
         let held = lock(&host).unwrap();
         std::thread::scope(|scope| {
             let saving = scope.spawn(|| {
@@ -624,5 +681,43 @@ mod tests {
             saving.join().unwrap().unwrap();
         });
         assert!(tmp.path().join("a.json").is_file());
+    }
+
+    #[test]
+    fn a_dry_run_writes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let library = tmp.path().join("recipes");
+        let host = Host::at(&library);
+        save(&host, "a", "A", json!({"style": "natural"}), None, true).unwrap();
+        delete(&host, "a", true).unwrap();
+        assert!(!library.exists());
+    }
+
+    #[test]
+    fn apply_replaces_the_projects_copy_of_a_library_style() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("project");
+        Project::init(&project, Some("demo"), Fps { num: 30, den: 1 }).unwrap();
+        let mut host = Host::at(&tmp.path().join("recipes"));
+        let mut house = host.styles.styles[0].clone();
+        house.id = "house".into();
+        host.styles.styles.push(house);
+        let copy = project.join("caption-styles").join("house.json");
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::write(&copy, "an older look").unwrap();
+        save(
+            &host,
+            "a",
+            "A",
+            json!({"caption_style": "house"}),
+            None,
+            false,
+        )
+        .unwrap();
+
+        apply(&host, &project, "a", false).unwrap();
+
+        let written: Value = serde_json::from_slice(&std::fs::read(&copy).unwrap()).unwrap();
+        assert_eq!(written["id"], "house");
     }
 }

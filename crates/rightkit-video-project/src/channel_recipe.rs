@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use rightkit_captions::StyleCatalog;
+use rightkit_fs::{fold_path_text, is_network_text};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -175,6 +176,17 @@ fn audio(key: &str, id: &str) -> Result<(), String> {
     ))
 }
 
+/// A recipe travels between projects and computers. Reading a LUT from a network share would send
+/// the person's sign-in to whoever serves it.
+fn local_lut(key: &str, path: &str) -> Result<(), String> {
+    if is_network_text(&fold_path_text(path)) {
+        return Err(format!(
+            "{key} {path:?} is a network path: copy the .cube file to this computer"
+        ));
+    }
+    Ok(())
+}
+
 fn intensity(key: &str, value: f64) -> Result<(), String> {
     if (0.0..=100.0).contains(&value) {
         return Ok(());
@@ -248,6 +260,13 @@ pub fn validate(body: &Map<String, Value>, styles: &StyleCatalog) -> Result<(), 
         );
     }
 
+    if let Some(path) = &recipe.lut_path {
+        local_lut("body.lut_path", path)?;
+    }
+    if let Some(path) = finish.and_then(|f| f.lut_path.as_ref()) {
+        local_lut("body.finish.lut_path", path)?;
+    }
+
     if let Some(id) = &recipe.audio_preset {
         audio("body.audio_preset", id)?;
     }
@@ -309,6 +328,9 @@ pub struct ProjectRecipe {
 pub struct ProjectFinish {
     pub music: Option<String>,
     pub music_level: Option<f64>,
+    /// Unknown keys. Flattening also makes this an object only, never an array.
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 /// An opening or end card: a solid colour with `text` centred on it for `duration_ms`.
@@ -320,6 +342,9 @@ pub struct Card {
     pub duration_ms: u64,
     pub colour: Option<String>,
     pub audio: Option<String>,
+    /// Unknown keys. Flattening also makes this an object only, never an array.
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 /// The typed view of a project's stored recipe. An absent or null recipe is an empty one; a
@@ -425,6 +450,46 @@ mod tests {
 
     fn body(v: Value) -> Map<String, Value> {
         v.as_object().cloned().unwrap_or_default()
+    }
+
+    #[test]
+    fn a_lut_on_the_network_is_refused() {
+        let styles = StyleCatalog::builtin();
+        for path in [
+            r"\\host\share\a.cube",
+            "//host/share/a.cube",
+            r"\\?\UNC\host\share\a.cube",
+        ] {
+            for refused in [
+                body(json!({"lut_path": path})),
+                body(json!({"finish": {"lut_path": path}})),
+            ] {
+                assert!(validate(&refused, &styles)
+                    .unwrap_err()
+                    .contains("network path"));
+            }
+        }
+        let local = body(json!({"lut_path": r"C:\luts\a.cube"}));
+        assert!(validate(&local, &styles).is_ok());
+    }
+
+    #[test]
+    fn a_card_or_finish_written_as_an_array_is_refused() {
+        for (key, value) in [
+            ("opening", json!(["Hello", 1000, null, null])),
+            ("end_card", json!(["Bye", 1000, null, null])),
+            ("finish", json!(["bed", -24.0])),
+        ] {
+            let mut recipe = Map::new();
+            recipe.insert(key.to_string(), value);
+            let refused = project_recipe(
+                &Value::Object(recipe),
+                None,
+                || Ok(StyleCatalog::builtin()),
+                600_000,
+            );
+            assert!(refused.unwrap_err().to_string().contains(key));
+        }
     }
 
     #[test]

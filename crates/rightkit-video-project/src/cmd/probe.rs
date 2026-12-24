@@ -27,9 +27,10 @@ pub fn m_source_probe(
     let media = crate::source::verify_record(&p, &record)?;
     let cache = analysis_dir(dir).join(format!("probe-{}.json", record.id.as_str()));
     if cache.is_file() {
-        if let Ok(mut v) = read_json::<Value>(&cache) {
-            v["dry_run"] = json!(dry_run);
-            return Ok(v);
+        // A cache that is not an object is probed again and replaced.
+        if let Ok(Value::Object(mut cached)) = read_json::<Value>(&cache) {
+            cached.insert("dry_run".into(), json!(dry_run));
+            return Ok(Value::Object(cached));
         }
     }
     let tools = media_tools(env)?;
