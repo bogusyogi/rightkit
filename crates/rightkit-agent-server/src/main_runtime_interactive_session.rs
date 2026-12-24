@@ -4652,6 +4652,10 @@ mod interactive_session {
                 .clone()
                 .ok_or("No active turn to steer")?;
             let (host, session_id) = control.host.get().ok_or("Turn host is not ready")?;
+            // The turn goes on after a chat switch; what is typed in another chat is not for it.
+            if *session_id != self.current_session_id() {
+                return Err("The running turn belongs to another chat".to_string());
+            }
             host.steer(session_id, text).await
         }
 
@@ -5854,7 +5858,8 @@ mod interactive_session {
             // durable journal; they arrive on the turn's live stream.
             let merged = {
                 let mut pending = self.live_pending.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(control) = control.as_ref() {
+                // Another chat's turn keeps its deltas until that chat is viewed again.
+                if let Some(control) = control.as_ref().filter(|_| bound.is_some()) {
                     let now = std::time::Instant::now();
                     pending.extend(
                         control
@@ -5863,21 +5868,7 @@ mod interactive_session {
                             .map(|e| (now, e)),
                     );
                 }
-                let now = std::time::Instant::now();
-                let mut ready = Vec::new();
-                pending.retain(|(seen, event)| {
-                    // Anchor = newest durable seq allocated when the delta was
-                    // emitted. Wait for those facts so the delta renders after
-                    // them, but never hold a delta indefinitely.
-                    if daemon_event_seq_of(event) <= next
-                        || now.duration_since(*seen) > LIVE_PROJECTION_HOLD
-                    {
-                        ready.push(event.clone());
-                        false
-                    } else {
-                        true
-                    }
-                });
+                let ready = ready_projections(&mut pending, &session_id, next);
                 merge_live_projections(durable.clone(), ready)
             };
             if merged.is_empty() {
@@ -8009,6 +8000,31 @@ fn hook_error_notice(event: &serde_json::Value) -> String {
     /// Longest a live delta waits for the committed facts it is anchored to.
     const LIVE_PROJECTION_HOLD: std::time::Duration = std::time::Duration::from_millis(100);
 
+    /// Take the viewed session's deltas that are due out of `pending`; those of another session
+    /// are dropped. `next` is the newest durable seq already shown: a delta anchored past it waits
+    /// for those facts, so it renders after them, but never longer than the hold.
+    fn ready_projections(
+        pending: &mut Vec<(std::time::Instant, serde_json::Value)>,
+        session_id: &str,
+        next: i64,
+    ) -> Vec<serde_json::Value> {
+        let now = std::time::Instant::now();
+        let mut ready = Vec::new();
+        pending.retain(|(seen, event)| {
+            if event.get("sessionId").and_then(serde_json::Value::as_str) != Some(session_id) {
+                false
+            } else if daemon_event_seq_of(event) <= next
+                || now.duration_since(*seen) > LIVE_PROJECTION_HOLD
+            {
+                ready.push(event.clone());
+                false
+            } else {
+                true
+            }
+        });
+        ready
+    }
+
     /// Interleave live projections with committed facts. A projection carries
     /// the newest durable seq allocated when it was emitted, so it renders
     /// after the fact with that seq and before the next one.
@@ -8378,8 +8394,18 @@ fn hook_error_notice(event: &serde_json::Value) -> String {
     }
 
     #[cfg(test)]
-    mod route_selection_tests {
+    mod session_view_tests {
         use super::*;
+
+        #[test]
+        fn a_delta_of_another_chat_is_not_shown_in_this_one() {
+            let now = std::time::Instant::now();
+            let delta = |session: &str| (now, serde_json::json!({"sessionId": session, "seq": 1}));
+            let mut pending = vec![delta("a"), delta("b")];
+            let ready = ready_projections(&mut pending, "b", 1);
+            assert_eq!(ready, vec![delta("b").1]);
+            assert!(pending.is_empty());
+        }
 
         #[test]
         fn a_declared_route_takes_a_model_it_does_not_list() {

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0
+- Fixed: after switching chats during a turn, typed text was pushed into the old chat's turn and its streamed reply appeared in the new chat. Such text is now queued and the reply stays with its own chat. Not compiled.
 - Fixed: `/model <route>::<model>` and `/preset` accepted a model that a declared route does not list, then failed with "unknown route". The model is now selected, as with `--model`. Not compiled.
 - **Data loss, breaking:** the folder of the skills a host bundles is the product's. A new build wrote its texts over the user's edits there. Saving, activating or retiring a bundled skill now writes the user's own copy into the first skill folder, and an edit already standing in the bundled folder is moved there before the new text is written (beside it, as `<slug>.kept-<hash>.txt`, when the user has another skill of that name). Deleting a bundled skill hides it, also from later builds.
 - **Data loss, breaking:** `PUT /skills/{slug}` needs `expectedFingerprint`, the `fingerprint` that reading or saving a skill now returns, as for a workspace file. When the skill on disk has another one it answers 409 with the skill as it is now and writes nothing.
