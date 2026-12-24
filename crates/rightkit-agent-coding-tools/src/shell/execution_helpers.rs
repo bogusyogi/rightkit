@@ -356,6 +356,16 @@ impl rightkit_sandbox::execution::ProcessLaunchAdapter for WriteGrantSandboxAdap
                 });
                 self.check_folders()?;
                 let config = self.config(&root, tier);
+                // Network widens the tier, not what a Strict workspace keeps unreadable.
+                let config = if !matches!(tier, crate::sandbox::SandboxTier::Strict)
+                    && matches!(
+                        sandbox_tier_for_workspace(&root),
+                        crate::sandbox::SandboxTier::Strict
+                    ) {
+                    withhold_secret_reads(config, &root)
+                } else {
+                    config
+                };
                 network_enforced = config.network_denied;
                 // The launched program must be readable and executable (see process_launch).
                 let config = crate::process_launch::program_dirs(&spec)
@@ -2213,6 +2223,17 @@ fn linux_withheld_reads(workspace_root: &Path) -> Vec<std::path::PathBuf> {
     withheld
 }
 
+/// Linux only: `config` with the workspace's secret files withheld, when the host asked for that.
+#[cfg(target_os = "linux")]
+fn withhold_secret_reads(config: SandboxConfig, workspace_root: &Path) -> SandboxConfig {
+    if !withhold_secrets_enabled() {
+        return config;
+    }
+    linux_withheld_reads(workspace_root)
+        .into_iter()
+        .fold(config, |config, path| config.withhold_read(path))
+}
+
 pub(crate) fn local_sandbox_config_with_grant_and_home(
     workspace_root: &Path,
     tier: crate::sandbox::SandboxTier,
@@ -2276,14 +2297,11 @@ pub(crate) fn local_sandbox_config_with_grant_and_home(
     // command creates there cannot be read back by that command (a first cargo build in a fresh
     // clone, `echo x > f && cat f`).
     #[cfg(target_os = "linux")]
-    let config =
-        if matches!(tier, crate::sandbox::SandboxTier::Strict) && withhold_secrets_enabled() {
-            linux_withheld_reads(workspace_root)
-                .into_iter()
-                .fold(config, |config, path| config.withhold_read(path))
-        } else {
-            config
-        };
+    let config = if matches!(tier, crate::sandbox::SandboxTier::Strict) {
+        withhold_secret_reads(config, workspace_root)
+    } else {
+        config
+    };
     match tier {
         // RightKit's seccomp allowlist is network-denying, so a network rerun grant runs
         // Landlock-only, the same as Bypass and WorkspaceWrite.

@@ -987,26 +987,42 @@ mod imp {
         }
     }
 
+    /// Longest wait for another process to finish one ACL or exemption change. Rewriting the
+    /// inherited entries of a large tree takes a while; a stuck process must not stop every launch.
+    const GRANT_LOCK_WAIT_MS: u32 = 60_000;
+
     /// Owned by one thread of one process at a time, so that looking for marks and changing the
-    /// ACL or exemption list happen as one step.
+    /// ACL or exemption list happen as one step. `scope` is the folder whose ACL changes (whatever
+    /// the SID, as each change rewrites the whole list), or `loopback` for the one exemption list.
     struct GrantLock(*mut c_void);
 
     impl GrantLock {
-        fn take() -> std::io::Result<Self> {
-            let name = wide("Local\\rightkit-agent-grant-change");
+        fn take(scope: &str) -> std::io::Result<Self> {
+            Self::take_within(scope, GRANT_LOCK_WAIT_MS)
+        }
+
+        fn take_within(scope: &str, wait_ms: u32) -> std::io::Result<Self> {
+            let hash = workspace_hash(Path::new(scope));
+            let name = wide(&format!("Local\\rightkit-agent-grant-change.{hash:016x}"));
             // SAFETY: a NUL-terminated name that outlives the call; default security attributes.
             let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
             if handle.is_null() {
                 return Err(std::io::Error::last_os_error());
             }
             // SAFETY: `handle` is the live mutex above. An abandoned mutex is owned too.
-            if unsafe { WaitRawHandle(handle, u32::MAX) } == u32::MAX {
-                let error = std::io::Error::last_os_error();
-                // SAFETY: closed once; it was never owned.
-                unsafe { CloseRawHandle(handle) };
-                return Err(error);
-            }
-            Ok(Self(handle))
+            let error = match unsafe { WaitRawHandle(handle, wait_ms) } {
+                // WAIT_OBJECT_0, WAIT_ABANDONED
+                0 | 0x80 => return Ok(Self(handle)),
+                // WAIT_FAILED
+                u32::MAX => std::io::Error::last_os_error(),
+                _ => std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "another process is still changing this sandbox access",
+                ),
+            };
+            // SAFETY: closed once; it was never owned.
+            unsafe { CloseRawHandle(handle) };
+            Err(error)
         }
     }
 
@@ -1092,7 +1108,7 @@ mod imp {
             match registry.get_mut(&key) {
                 Some(entry) => {
                     if writable && !entry.writable {
-                        let _change = GrantLock::take()?;
+                        let _change = GrantLock::take(&lease_path_key(path))?;
                         let mark = GrantMark::hold(&key, true)?;
                         grant_sid_path_access(path, sid, writable)?;
                         entry.mark = mark;
@@ -1105,7 +1121,7 @@ mod imp {
                     // write-capable ACE for this SID is stale (leaked by a
                     // crashed run): remove it before granting the narrower
                     // read/execute access.
-                    let _change = GrantLock::take()?;
+                    let _change = GrantLock::take(&lease_path_key(path))?;
                     if !writable
                         && !GrantMark::held_anywhere(&key, true)
                         && path_has_write_grant(path, sid)
@@ -1168,7 +1184,7 @@ mod imp {
                 return;
             }
             let writable = entry.writable;
-            let change = GrantLock::take();
+            let change = GrantLock::take(&lease_path_key(&self.path));
             // Closes this process's mark before looking for anyone else's.
             drop(registry.remove(&self.key).map(|entry| entry.mark));
             // Without the lock nothing says who else holds the grant: it stays.
@@ -1569,7 +1585,7 @@ mod imp {
                     sid_text: sid_text.to_string(),
                 }));
             }
-            let _change = GrantLock::take()?;
+            let _change = GrantLock::take("loopback")?;
             let mark = GrantMark::hold(&loopback_key(sid_text), false)?;
             if let Err(error) = update_loopback_exemption(sid, true) {
                 registry.failed.insert(sid_text.to_string());
@@ -1594,7 +1610,7 @@ mod imp {
             if *count > 0 {
                 return;
             }
-            let change = GrantLock::take();
+            let change = GrantLock::take("loopback");
             drop(registry.live.remove(&self.sid_text));
             let outcome = change.and_then(|_change| {
                 if GrantMark::held_anywhere(&loopback_key(&self.sid_text), false) {
@@ -3100,6 +3116,21 @@ mod imp {
             assert!(!reads());
             // SAFETY: sid came from ConvertStringSidToSidW; freed once.
             unsafe { LocalFree(sid.0) };
+        }
+        #[test]
+        fn a_held_change_lock_blocks_only_its_own_folder_and_not_forever() {
+            let held = GrantLock::take("c:/rightkit-lock-one").unwrap();
+            // A mutex belongs to a thread, so the second taker is another one.
+            std::thread::spawn(|| {
+                assert!(GrantLock::take_within("c:/rightkit-lock-two", 0).is_ok());
+                let refused = GrantLock::take_within("c:/rightkit-lock-one", 50)
+                    .map(drop)
+                    .unwrap_err();
+                assert_eq!(refused.kind(), std::io::ErrorKind::TimedOut);
+            })
+            .join()
+            .unwrap();
+            drop(held);
         }
         use windows::Win32::Foundation::{
             ERROR_INVALID_NAME, ERROR_PATH_NOT_FOUND, E_ACCESSDENIED, E_INVALIDARG, E_UNEXPECTED,

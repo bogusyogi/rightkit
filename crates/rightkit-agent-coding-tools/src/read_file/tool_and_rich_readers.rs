@@ -392,6 +392,19 @@ fn read_text_file_window(
     })
 }
 
+/// The 1-based number of the first line of `path` that `read_file` cannot show whole.
+pub(crate) fn first_cut_line(path: &Path) -> Option<usize> {
+    let mut reader = BufReader::new(std::fs::File::open(path).ok()?);
+    let mut number = 0;
+    while let Some((_, cut)) = read_text_line(&mut reader).ok()? {
+        number += 1;
+        if cut {
+            return Some(number);
+        }
+    }
+    None
+}
+
 /// Consume one line without allowing an unterminated multi-gigabyte line to
 /// allocate proportionally. The reader retains at most enough UTF-8 bytes for
 /// 2,000 Unicode scalars, discarding the rest until its delimiter.

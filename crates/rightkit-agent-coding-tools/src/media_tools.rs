@@ -231,6 +231,52 @@ fn needs_network(tool: &str, network_profile: Option<&str>) -> bool {
     matches!(tool, "media_fetch" | "web_extract") || network_profile.is_some()
 }
 
+/// What a launch with network may be given: the tool's own program without free options and, for
+/// the two URL tools, an `http` or `https` address that passed `browser_fetch`'s guard. The child
+/// gets the address as the guard read it, because another URL parser can find a different host in
+/// the text as sent (a `\` before an `@`). Redirects and DNS inside the child stay unchecked.
+async fn checked_network_args(
+    tool: &str,
+    mut args: serde_json::Value,
+    network: bool,
+) -> Result<serde_json::Value, String> {
+    // `ocr_onnx` starts no program with these arguments.
+    if !network || tool == "ocr_onnx" {
+        return Ok(args);
+    }
+    // The hardened rules already ignore both.
+    if !rightkit_ffmpeg::agent_media::hardened_arguments() {
+        let program = args["binary"]
+            .as_str()
+            .is_some_and(|value| !value.trim().is_empty());
+        let options = match &args["extra_args"] {
+            serde_json::Value::Null => false,
+            serde_json::Value::Array(items) => !items.is_empty(),
+            _ => true,
+        };
+        if program || options {
+            return Err(format!(
+                "{tool}: `binary` and `extra_args` are not accepted when the command has network access."
+            ));
+        }
+    }
+    if !matches!(tool, "media_fetch" | "web_extract") {
+        return Ok(args);
+    }
+    let url = args["url"]
+        .as_str()
+        .and_then(|value| url::Url::parse(value.trim()).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .ok_or_else(|| format!("{tool}: `url` must be an http or https URL."))?;
+    if let Some(reason) =
+        crate::browser_fetch::ssrf_guard_reject_reason("fetch", url.as_str()).await
+    {
+        return Err(reason);
+    }
+    args["url"] = serde_json::Value::String(url.into());
+    Ok(args)
+}
+
 #[async_trait::async_trait]
 impl Tool for rightkit_ffmpeg::agent_media::NativeMediaTool {
     fn name(&self) -> &str {
@@ -257,9 +303,12 @@ impl Tool for rightkit_ffmpeg::agent_media::NativeMediaTool {
         // Live daemon owner supplies process lifecycle adapter explicitly;
         // media crate no longer owns an uninjectable raw spawn seam.
         rightkit_ffmpeg::agent_media::set_checked_ocr_provider(native_ocr);
-        let adapter = GovernedMediaProcessLaunchAdapter {
-            network_required: needs_network(self.name(), ctx.execution_network_profile.as_deref()),
+        let network_required = needs_network(self.name(), ctx.execution_network_profile.as_deref());
+        let args = match checked_network_args(self.name(), args, network_required).await {
+            Ok(args) => args,
+            Err(reason) => return ToolResult::error(reason),
         };
+        let adapter = GovernedMediaProcessLaunchAdapter { network_required };
         let result = self.execute_with_adapter(args, &media_ctx, &adapter).await;
         ToolResult {
             content: result.content,
@@ -306,6 +355,63 @@ mod tests {
                 tool.name()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_url_tool_refuses_an_address_or_an_option_that_must_not_reach_the_network() {
+        use rightkit_ffmpeg::agent_media::{MediaToolKind, NativeMediaTool};
+        let ctx = ToolContext::new(
+            "test",
+            std::env::temp_dir(),
+            rightkit_agent_policy::PermissionMode::Bypass,
+            rightkit_agent_policy::WorkspaceTrust::Trusted,
+        );
+        let page = "https://93.184.216.34/";
+        for kind in [MediaToolKind::MediaFetch, MediaToolKind::WebExtract] {
+            let tool = NativeMediaTool::new(kind);
+            for (args, expected) in [
+                (
+                    serde_json::json!({"url": "http://169.254.169.254/latest/meta-data/"}),
+                    "Refusing to fetch",
+                ),
+                (
+                    serde_json::json!({"url": "http://192.168.1.10/admin"}),
+                    "Refusing to fetch",
+                ),
+                (
+                    serde_json::json!({"url": "file:///etc/passwd"}),
+                    "http or https",
+                ),
+                (
+                    serde_json::json!({"url": "169.254.169.254/latest"}),
+                    "http or https",
+                ),
+                (
+                    serde_json::json!({"url": page, "binary": "out/x"}),
+                    "not accepted",
+                ),
+                (
+                    serde_json::json!({"url": page, "extra_args": ["--exec", "x"]}),
+                    "not accepted",
+                ),
+            ] {
+                let result = Tool::execute(&tool, args.clone(), &ctx).await;
+                assert!(
+                    result.is_error && result.content.contains(expected),
+                    "{args}: {}",
+                    result.content
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_child_gets_the_address_as_the_guard_read_it() {
+        let args = serde_json::json!({"url": " http://127.0.0.1\\@169.254.169.254/ "});
+        let checked = checked_network_args("media_fetch", args, true)
+            .await
+            .unwrap();
+        assert_eq!(checked["url"], "http://127.0.0.1/@169.254.169.254/");
     }
 
     #[test]

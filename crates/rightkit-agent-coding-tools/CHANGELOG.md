@@ -2,6 +2,12 @@
 
 ## 0.3.0
 
+- **Security:** with network, `media_fetch` and `web_extract` took a cloud-metadata or LAN address, any scheme, and a model-chosen `binary` or `extra_args`. The address must now be `http` or `https` and pass the `browser_fetch` guard, and `binary` and `extra_args` are refused on a media launch with network (still ignored under the hardened argument rules). Redirects and DNS inside the program are not checked. Not compiled.
+- `recursive_fetch` stopped after one page when the start address redirected to another origin (`http` to `https`, bare domain to `www`), and a `#top` link could fetch the start page twice. It now crawls the origin the start page ended on, once per page. Not compiled.
+- Linux: with `shell_withhold_secrets`, a launch given network in a Strict workspace (the media fetch tools) could read the withheld secret files. They stay withheld. Not compiled.
+- Windows: one stuck process blocked every sandboxed launch on the machine for good. The lock is now one per granted folder and one for the loopback list, and gives up after 60 seconds. Not compiled.
+- A write refused on a file with a line over 2,000 characters asked to read the same range again, which could not help. It now names the line and asks for an exact `old_string`. Not compiled.
+- Every printed `repl` result started with a blank line. It no longer does. Not compiled.
 - `recursive_fetch` left multi-line scripts and styles in the text, resolved relative links against the site root, followed `mailto:` and `javascript:` as pages and recorded error responses as pages. Each is fixed. Not compiled.
 - `media_fetch` and `web_extract` ran without network in a default session, so they could not reach their URL. These two now launch with network: under the Strict tier their process runs as Workspace-Write, the sandbox's way of giving network; the other media tools are unchanged. Not compiled.
 - Windows: the `lsp` tool picked the shell script npm installs beside `typescript-language-server.cmd` and `pyright-langserver.cmd`, which cannot be started, and reported the server as available. A bare name now means `.exe` or `.cmd`. Not compiled.

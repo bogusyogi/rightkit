@@ -84,29 +84,14 @@ impl Tool for RecursiveFetchTool {
         }
 
         // Validate URL
-        let base_url = match parse_url(&start_url) {
-            Ok(u) => u,
-            Err(_) => return ToolResult::error(format!("Invalid URL: {}", start_url)),
-        };
-
-        // Compare parsed origins (scheme, host, port), never a string prefix.
-        let origin = match url::Url::parse(&start_url) {
-            Ok(u) => u.origin().ascii_serialization(),
-            Err(_) => format!("{}://{}", base_url.scheme, base_url.host),
-        };
+        if !url::Url::parse(&start_url).is_ok_and(|url| url.has_host()) {
+            return ToolResult::error(format!("Invalid URL: {}", start_url));
+        }
 
         let visited = Arc::new(Mutex::new(HashSet::new()));
         let results = Arc::new(Mutex::new(Vec::new()));
 
-        crawl_pages_bfs(
-            &start_url,
-            &origin,
-            max_depth,
-            max_pages,
-            visited,
-            results.clone(),
-        )
-        .await;
+        crawl_pages_bfs(&start_url, max_depth, max_pages, visited, results.clone()).await;
 
         let final_results = results.lock().await;
         let mut output = String::from("Crawled pages:\n");
@@ -155,37 +140,8 @@ impl Tool for RecursiveFetchTool {
     }
 }
 
-struct ParsedUrl {
-    scheme: String,
-    host: String,
-}
-
-fn parse_url(s: &str) -> Result<ParsedUrl, String> {
-    let (scheme, rest) = if let Some(pos) = s.find("://") {
-        (&s[..pos], &s[pos + 3..])
-    } else {
-        return Err("No scheme found".to_string());
-    };
-
-    let host = if let Some(pos) = rest.find('/') {
-        &rest[..pos]
-    } else {
-        rest
-    };
-
-    if host.is_empty() {
-        return Err("No host found".to_string());
-    }
-
-    Ok(ParsedUrl {
-        scheme: scheme.to_string(),
-        host: host.to_string(),
-    })
-}
-
 async fn crawl_pages_bfs(
     start_url: &str,
-    origin: &str,
     max_depth: usize,
     max_pages: usize,
     visited: Arc<Mutex<HashSet<String>>>,
@@ -193,6 +149,9 @@ async fn crawl_pages_bfs(
 ) {
     let mut queue: VecDeque<(String, usize)> = VecDeque::new();
     queue.push_back((start_url.to_string(), 0));
+    // The start page and its origin, after its redirects: links must stay on that origin.
+    let mut start_page = String::new();
+    let mut origin = String::new();
 
     while let Some((url, depth)) = queue.pop_front() {
         if depth > max_depth {
@@ -221,10 +180,22 @@ async fn crawl_pages_bfs(
             let content = extract_readable_text(&html);
             results.lock().await.push((url.clone(), content));
 
+            if depth == 0 {
+                if let Ok(mut page) = url::Url::parse(&page_url) {
+                    page.set_fragment(None);
+                    origin = page.origin().ascii_serialization();
+                    start_page = page.into();
+                }
+            }
+
             if depth < max_depth {
                 // Extract links from the raw markup: the readable text has no hrefs.
-                let links = extract_links(&html, &page_url, origin);
+                let links = extract_links(&html, &page_url, &origin);
                 for link in links {
+                    // Already fetched, though `visited` may hold the address that led to it.
+                    if link == start_page {
+                        continue;
+                    }
                     let visited_lock = visited.lock().await;
                     if !visited_lock.contains(&link) && visited_lock.len() < max_pages {
                         drop(visited_lock);
@@ -365,6 +336,55 @@ mod restored_tests {
         assert!(fetch_page_content(&url).await.unwrap_err().contains("404"));
     }
 
+    /// Answers each request on `listener` with what `reply` makes of its path.
+    fn serve(listener: std::net::TcpListener, reply: impl Fn(&str) -> String + Send + 'static) {
+        use std::io::{Read, Write};
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut head = [0_u8; 4096];
+                let read = stream.read(&mut head).unwrap_or(0);
+                let request = String::from_utf8_lossy(&head[..read]);
+                let path = request.split_whitespace().nth(1).unwrap_or("/");
+                let _ = stream.write_all(reply(path).as_bytes());
+            }
+        });
+    }
+
+    #[tokio::test]
+    async fn a_redirected_start_page_is_crawled_on_its_new_origin_once() {
+        let first = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let second = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let start = format!("http://{}/", first.local_addr().unwrap());
+        let moved = format!("http://{}/", second.local_addr().unwrap());
+        let location = moved.clone();
+        serve(first, move |_| {
+            format!("HTTP/1.1 301 Moved Permanently\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        });
+        serve(second, |path| {
+            let body = if path == "/next" {
+                "<a href=\"/\">home</a>"
+            } else {
+                "<a href=\"#top\">top</a><a href=\"next\">next</a>"
+            };
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        });
+        let results = Arc::new(Mutex::new(Vec::new()));
+
+        crawl_pages_bfs(&start, 2, 10, Arc::default(), results.clone()).await;
+
+        let pages: Vec<String> = results
+            .lock()
+            .await
+            .iter()
+            .map(|(url, _)| url.clone())
+            .collect();
+        assert_eq!(pages, [start, format!("{moved}next")]);
+    }
+
     #[tokio::test]
     async fn recursive_fetch_blocks_private_lan_start_url() {
         // 192.168.x is LAN (not loopback) — blocked by the DNS-resolving guard,
@@ -409,7 +429,6 @@ mod restored_tests {
         // guard inside crawl_pages_bfs itself.
         crawl_pages_bfs(
             "http://169.254.169.254/latest/meta-data/",
-            "http://169.254.169.254",
             1,
             5,
             visited,

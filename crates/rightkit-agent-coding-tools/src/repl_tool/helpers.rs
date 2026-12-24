@@ -45,6 +45,14 @@ pub(super) async fn read_reply_bounded(
     while let Some(mut line) = read_frame_bounded(reader, limit).await? {
         if line.starts_with(FRAME_MARKER) {
             line.drain(..FRAME_MARKER.len());
+            // The helper's reply begins with a newline of its own (`\r\n` from Python on
+            // Windows), which is not output.
+            if other.ends_with(b"\n") {
+                other.pop();
+                if other.ends_with(b"\r") {
+                    other.pop();
+                }
+            }
             return Ok(Some((line, other)));
         }
         line.push(b'\n');
@@ -350,7 +358,24 @@ mod tests {
         let (reply, other) = evaluate(python, &args, code).await;
         assert_eq!(reply["ok"], true, "{reply}");
         assert_eq!(reply["result"], "1", "non-ASCII code is read as UTF-8");
-        assert_eq!(other.trim_end(), "raw");
+        assert_eq!(other, "raw");
+    }
+
+    #[tokio::test]
+    async fn the_newline_before_a_reply_is_not_output() {
+        for (before, expected) in [("\n", ""), ("\r\n", ""), ("a\r\n\r\n", "a\r\n")] {
+            let mut pipe = before.as_bytes().to_vec();
+            pipe.extend_from_slice(FRAME_MARKER);
+            pipe.extend_from_slice(b"{}\n");
+            let mut reader = BufReader::new(
+                Box::pin(std::io::Cursor::new(pipe)) as Pin<Box<dyn AsyncRead + Send>>
+            );
+            let (_, other) = read_reply_bounded(&mut reader, 65_536)
+                .await
+                .unwrap()
+                .expect("a reply");
+            assert_eq!(other, expected.as_bytes(), "{before:?}");
+        }
     }
 
     #[tokio::test]
