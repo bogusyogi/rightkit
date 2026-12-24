@@ -641,8 +641,9 @@ impl HistoryStore {
                     }
                     report.restored.push(origin);
                 }
+                // A replace can fail after it has happened (directory sync), so the stash
+                // stays: it may hold the only copy.
                 Err(error) => {
-                    let _ = std::fs::remove_dir_all(&stash);
                     report
                         .failed
                         .push((origin, format!("could not restore: {error}")));
@@ -826,9 +827,11 @@ impl HistoryStore {
         while kept.join(format!("{ts:020}")).exists() {
             ts += 1;
         }
-        std::fs::rename(&redo, kept.join(format!("{ts:020}")))?;
+        let retired = kept.join(format!("{ts:020}"));
+        std::fs::rename(&redo, &retired)?;
         prune_kept(
             &self.root.join(KEPT_DIR),
+            &retired,
             timestamp_ns(),
             KEPT_MAX_AGE_NS,
             KEPT_MAX_BYTES,
@@ -1355,16 +1358,23 @@ fn remove_into(target: &Path, stash: &Path) -> std::io::Result<()> {
 }
 
 /// Remove kept stashes (`<kept>/<session>/<timestamp>`) older than `max_age_ns`,
-/// then the oldest until at most `max_bytes` remain. The newest always stays. A
-/// failed removal is left for the next time.
-fn prune_kept(kept: &Path, now_ns: u128, max_age_ns: u128, max_bytes: u64) {
-    let mut stashes: Vec<(u128, PathBuf, u64)> = Vec::new();
-    for session in std::fs::read_dir(kept).into_iter().flatten().flatten() {
-        for stash in std::fs::read_dir(session.path())
+/// then the oldest until at most `max_bytes` remain. The newest and `just_kept`
+/// always stay (the clock may have moved back). Only real directories are read:
+/// a link in here is never followed. A failed removal is left for the next time.
+fn prune_kept(kept: &Path, just_kept: &Path, now_ns: u128, max_age_ns: u128, max_bytes: u64) {
+    fn folders(path: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
+        std::fs::read_dir(path)
             .into_iter()
             .flatten()
             .flatten()
-        {
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+    }
+    if !std::fs::symlink_metadata(kept).is_ok_and(|meta| meta.is_dir()) {
+        return;
+    }
+    let mut stashes: Vec<(u128, PathBuf, u64)> = Vec::new();
+    for session in folders(kept) {
+        for stash in folders(&session.path()) {
             if let Ok(ts) = stash.file_name().to_string_lossy().parse::<u128>() {
                 stashes.push((ts, stash.path(), bytes_below(&stash.path())));
             }
@@ -1374,6 +1384,9 @@ fn prune_kept(kept: &Path, now_ns: u128, max_age_ns: u128, max_bytes: u64) {
     let mut total: u64 = stashes.iter().map(|(_, _, size)| size).sum();
     stashes.pop();
     for (ts, path, size) in stashes {
+        if path == just_kept {
+            continue;
+        }
         if now_ns.saturating_sub(ts) <= max_age_ns && total <= max_bytes {
             break;
         }
@@ -1671,10 +1684,23 @@ mod tests {
             std::fs::write(stash.join("slot").join("current"), [0u8; 10]).unwrap();
         }
 
-        prune_kept(&kept, 3, u128::MAX, 20);
+        prune_kept(&kept, Path::new(""), 3, u128::MAX, 20);
         assert_eq!(stashes.each_ref().map(|s| s.exists()), [false, true, true]);
 
-        prune_kept(&kept, 1_000, 0, 0);
+        prune_kept(&kept, Path::new(""), 1_000, 0, 0);
         assert_eq!(stashes.each_ref().map(|s| s.exists()), [false, false, true]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pruning_never_follows_a_link_out_of_the_kept_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("photos");
+        std::fs::create_dir_all(outside.join("2023")).unwrap();
+        let kept = tmp.path().join("kept");
+        std::fs::create_dir_all(kept.join("s1/00000000000000000009")).unwrap();
+        std::os::unix::fs::symlink(&outside, kept.join("linked")).unwrap();
+        prune_kept(&kept, Path::new(""), 1_000, 0, 0);
+        assert!(outside.join("2023").exists());
     }
 }
