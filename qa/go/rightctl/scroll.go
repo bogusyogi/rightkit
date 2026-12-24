@@ -16,7 +16,7 @@ func (s *Session) area(container string) (x, top, bottom float64) {
 	x, top, bottom = body[0].Box.Width/2, 0, body[0].Box.Height
 	if container != "" {
 		var m Match
-		s.Until(container+" is on screen", 30*time.Second, func() bool {
+		s.Until(s.named(container)+" is on screen", 30*time.Second, func() bool {
 			var found bool
 			m, found = s.Nth(container, 0, AnyText)
 			return found

@@ -51,7 +51,7 @@ func (s *Session) Attrs(selector, name string) []string {
 // Holds waits until the field holds exactly want, without ever printing either.
 func (s *Session) Holds(selector, want string) {
 	s.t.Helper()
-	s.Until(selector+" holds the expected value", soon, func() bool {
+	s.Until(s.named(selector)+" holds the expected value", soon, func() bool {
 		got, ok := s.Value(selector)
 		return ok && got == want
 	})
@@ -60,7 +60,7 @@ func (s *Session) Holds(selector, want string) {
 // See waits until a match is visible.
 func (s *Session) See(selector string) {
 	s.t.Helper()
-	s.Until(selector+" is on screen", soon, func() bool {
+	s.Until(s.named(selector)+" is on screen", soon, func() bool {
 		return slices.ContainsFunc(s.Dom(selector), func(m Match) bool { return m.Visible })
 	})
 }
@@ -70,7 +70,7 @@ func (s *Session) See(selector string) {
 func (s *Session) One(selector string) Match {
 	s.t.Helper()
 	var found []Match
-	s.Until(selector+" is there", soon, func() bool {
+	s.Until(s.named(selector)+" is there", soon, func() bool {
 		found = s.Dom(selector)
 		return len(found) > 0
 	})
@@ -80,20 +80,20 @@ func (s *Session) One(selector string) Match {
 // Appears reports whether a match shows within the limit.
 func (s *Session) Appears(selector string, limit time.Duration) bool {
 	s.t.Helper()
-	return Within(selector, limit, func() bool { return s.Count(selector) > 0 }) == nil
+	return Within(s.named(selector), limit, func() bool { return s.Count(selector) > 0 }) == nil
 }
 
 // Gone waits until nothing matches.
 func (s *Session) Gone(selector string) {
 	s.t.Helper()
-	s.Until(selector+" is gone", soon, func() bool { return s.Count(selector) == 0 })
+	s.Until(s.named(selector)+" is gone", soon, func() bool { return s.Count(selector) == 0 })
 }
 
 // None fails when anything matches; why begins the failure.
 func (s *Session) None(selector, why string) {
 	s.t.Helper()
 	if n := s.Count(selector); n != 0 {
-		s.t.Fatalf("%s: %d of %s", why, n, selector)
+		s.t.Fatalf("%s: %d of %s", why, n, s.named(selector))
 	}
 }
 
@@ -101,7 +101,7 @@ func (s *Session) None(selector, why string) {
 func (s *Session) Some(selector, why string) {
 	s.t.Helper()
 	if s.Count(selector) == 0 {
-		s.t.Fatalf("%s: no %s", why, selector)
+		s.t.Fatalf("%s: no %s", why, s.named(selector))
 	}
 }
 
@@ -314,7 +314,7 @@ func (s *Session) FocusByTab(selector string) {
 		}
 		s.Key("tab")
 	}
-	s.t.Fatalf("Tab never reaches %s", selector)
+	s.t.Fatalf("Tab never reaches %s", s.named(selector))
 }
 
 // PickByKeyboard picks value in a native select by typing its label: the select's menu belongs to the system.
