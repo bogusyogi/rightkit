@@ -2,6 +2,7 @@
 //! scanners want, a wake on writes, and the news of a finished or blocked session. The host
 //! gives the switches, the thread names and what to do with each finding.
 
+use crate::notice::Kind;
 use crate::sessions::{BlockedScanner, CLAUDE, FinishScanner, Session, SessionHost};
 use rightkit_file_watch::{FolderChanges, FolderWatch, watch_folder};
 use std::path::PathBuf;
@@ -36,6 +37,16 @@ pub enum Ended<'a> {
     Blocked {
         name: &'a str,
     },
+}
+
+impl Ended<'_> {
+    /// The kind of card an ended turn becomes.
+    pub fn kind(self) -> Kind {
+        match self {
+            Ended::Finished { .. } => Kind::Finished,
+            Ended::Blocked { .. } => Kind::Blocked,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +131,12 @@ impl SessionWatch {
         at != 0 && now_secs().saturating_sub(at) < self.names.finished_shown_secs
     }
 
+    /// Whether `provider`'s ring shows a finish: it finished a moment ago and sessions are
+    /// watched.
+    pub fn lit<H: WatchHost>(&self, host: &H, provider: usize) -> bool {
+        host.watching() && self.finished_recently(provider)
+    }
+
     /// The process of the last announced finished session, as id and start time.
     pub fn finished_process(&self) -> Option<(u32, u64)> {
         *self
@@ -161,7 +178,7 @@ impl SessionWatch {
             rightkit_wait::named(self.names.finish_wait).settle(scanner.next_wait(host.leased()));
             let mut lapsed = false;
             for (index, was) in lit.iter_mut().enumerate() {
-                let now_lit = host.watching() && self.finished_recently(index);
+                let now_lit = self.lit(host, index);
                 lapsed |= *was && !now_lit;
                 *was = now_lit;
             }
