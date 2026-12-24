@@ -6,6 +6,9 @@
 //! The receipt binds the render hash, the report file hash and itself (its own
 //! hash is computed with `receipt_blake3` empty), so a report edited after the
 //! fact, or one belonging to a different render, does not verify.
+//!
+//! The hashes are unkeyed: they catch edits and mix-ups, not a writer of the project folder
+//! who builds a complete report and recomputes both hashes.
 
 use std::path::{Path, PathBuf};
 
@@ -21,6 +24,27 @@ use rightkit_fs::digest::{blake3_bytes, blake3_file};
 
 pub const RECEIPT_KIND: &str = "cutright.qa.receipt";
 pub const RECEIPT_SCHEMA_VERSION: u32 = 1;
+
+/// The checks every passing [`run_qa`] report of this [`CHECK_VERSION`] holds, whatever the
+/// render or preset. Critic and speech checks are optional and not listed.
+const REQUIRED_CHECKS: [&str; 16] = [
+    "file.integrity",
+    "media.streams",
+    "media.duration",
+    "video.resolution",
+    "video.frame_rate",
+    "video.codec",
+    "video.pixel_format",
+    "audio.codec",
+    "video.black_frames",
+    "video.frozen_frames",
+    "audio.silence",
+    "audio.loudness",
+    "audio.true_peak",
+    "audio.clipping",
+    "av.sync",
+    "captions.sanity",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -253,6 +277,13 @@ pub fn verify_receipt_files(
     };
     if derived != report.status {
         return Err(bad("report status does not follow from its checks".into()));
+    }
+    // A report with few or no checks also "follows from its checks", so a pass must hold every
+    // check the gate runs. Other check versions ran other sets.
+    if report.passed() && report.check_version == CHECK_VERSION {
+        if let Some(id) = REQUIRED_CHECKS.iter().find(|id| report.check(id).is_none()) {
+            return Err(bad(format!("report claims a pass without the {id} check")));
+        }
     }
     if report.captions_blake3 != receipt.captions_blake3 {
         return Err(bad("report and receipt disagree on the captions".into()));

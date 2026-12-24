@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.6.2 (unreleased)
+- Additive (feature `engine-commands`, new dependency `rightkit-transcribe`): `render_qa::cmd::ServiceRetranscriber`, the speech-service `Retranscriber` and the engine evidence it records, moved from CutRight; the application passes its run settings and words. Not compiled.
+- Fix (feature `render-qa`): receipt verification refuses a passing report that lacks any check the gate always runs, so a hand-written pass with few or no checks no longer packages. Receipts stay unkeyed: a complete forged report still verifies. Not compiled.
 - Additive (feature `render-qa`): `render_qa::critic::run_stdio(program)`, the critic as a process, so a host can ship it in its own binary. `rightkit-render-critic` calls it. Not compiled.
 - Additive (feature `engine-commands`): `render_qa::cmd`, the engine methods `qa.run`, `qa.list` and `package.build`, moved from CutRight; the application passes `QaHost` (its `QaTools`, speech engine, default preset and no-render words). `render_qa::files` (feature `render-qa`) finds the newest render and caption sidecar and lists stored reports. Not compiled.
 - Security (feature `render-qa`): `package_render` refuses a symbolic link or junction anywhere between the project folder and the package folder or zip it replaces, so a linked `exports` can no longer replace and delete a folder outside the project.

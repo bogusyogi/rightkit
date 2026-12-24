@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use rightkit_engine_host::env::Env;
+use rightkit_transcribe::{NoService, Options, Report, TranscribeError};
 use rightkit_video_project::engine::{audible_ranges, bad, io_err, load_transcript, media_tools};
 use rightkit_video_project::{Access, Project, ProjectError};
 use serde::Deserialize;
@@ -16,9 +17,59 @@ use crate::render_qa::package::MANIFEST_FILE;
 use crate::render_qa::retranscribe::CHECK_ID;
 use crate::render_qa::{
     package_render, qa_gate, qa_gate_with_retranscription, retranscription_check, run_qa,
-    PackageRequest, Platform, QaError, QaExpect, QaSpec, QaTools, RetranscribeExpect,
-    Retranscriber, SocialMetadata,
+    PackageRequest, Platform, QaError, QaExpect, QaSpec, QaTools, RetranscribeError,
+    RetranscribeExpect, Retranscriber, Retranscription, SocialMetadata,
 };
+
+/// [`Retranscriber`] over the shared speech service (`rightkit-transcribe`). The application
+/// supplies its run settings and its words.
+pub struct ServiceRetranscriber {
+    /// The run's settings, built for each call.
+    pub options: fn() -> Options,
+    /// The reason when no speech service can be reached.
+    pub no_service: fn(NoService) -> String,
+    /// The reason for any other failure.
+    pub failed: fn(&TranscribeError) -> String,
+    /// [`Retranscriber::unavailable_reason`].
+    pub unavailable_reason: &'static str,
+}
+
+impl Retranscriber for ServiceRetranscriber {
+    fn retranscribe(
+        &self,
+        ffmpeg: &Path,
+        render: &Path,
+    ) -> Result<Retranscription, RetranscribeError> {
+        match rightkit_transcribe::transcribe(render, ffmpeg, &(self.options)()) {
+            Ok((transcript, report)) => Ok(Retranscription {
+                words: transcript.words.iter().map(|w| w.text.clone()).collect(),
+                engine: engine_evidence(&report),
+            }),
+            Err(TranscribeError::NoService(why)) => {
+                Err(RetranscribeError::Unavailable((self.no_service)(why)))
+            }
+            Err(e) => Err(RetranscribeError::Failed((self.failed)(&e))),
+        }
+    }
+
+    fn unavailable_reason(&self) -> &str {
+        self.unavailable_reason
+    }
+}
+
+/// What a QA report records about the engine that re-transcribed the render.
+fn engine_evidence(report: &Report) -> Value {
+    json!({
+        "in_process": false,
+        "via": "heardright",
+        "model_id": report.model_id,
+        "model_revision": report.model_revision,
+        "backend": report.backend,
+        "vad_backend": report.vad_backend.name(),
+        "vad_fallback_reason": report.vad_fallback_reason,
+        "audio_ms": report.audio_ms,
+    })
+}
 
 /// What the application supplies.
 pub struct QaHost<'a> {

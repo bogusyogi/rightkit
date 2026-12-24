@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rightkit_fs::zip::read_zip;
-use rightkit_review::render_qa::receipt::{receipt_path, report_path};
+use rightkit_review::render_qa::receipt::{receipt_path, record_report, report_path};
 use rightkit_review::render_qa::{
-    package_render, parse_srt, qa_gate, verify_package, verify_receipt, PackageRequest, Platform,
-    QaError, QaExpect, QaSpec, QaTools, SocialMetadata,
+    package_render, parse_srt, qa_gate, verify_package, verify_receipt, OverallStatus,
+    PackageRequest, Platform, QaError, QaExpect, QaSpec, QaTools, SocialMetadata,
 };
 
 /// The host's own H.264 encoder: the bundled LGPL ffmpeg has no libx264.
@@ -441,6 +441,15 @@ fn forged_report_or_receipt_does_not_verify() {
     .unwrap();
     assert!(!q.report.passed());
     let hash = q.report.render.blake3.clone();
+
+    // A pass with no checks, hashed the way the gate hashes it, is still refused.
+    let mut stub = q.report.clone();
+    stub.checks.clear();
+    stub.status = OverallStatus::Pass;
+    record_report(&project, stub).unwrap();
+    let r = package_render(&t, &request(&project, &video, Platform::YouTube));
+    assert!(matches!(r, Err(QaError::ReceiptInvalid(_))), "{r:?}");
+    record_report(&project, q.report.clone()).unwrap();
 
     // Flip the report to "pass" without touching the receipt.
     let rp = report_path(&project, &hash);
