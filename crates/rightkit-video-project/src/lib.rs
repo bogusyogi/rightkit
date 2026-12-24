@@ -16,7 +16,6 @@
 //! - `engine` (feature `engine-commands`): the support layer engine command modules share (JSON and
 //!   transcript files, analysis layout, clip ranges, flat settings files, project font, media tools).
 //! - `captions` (feature `engine-commands`): the cue track, caption commands, style library and placement.
-//! - `channel_recipe` (feature `channel-recipe`): the typed check of a channel recipe body.
 //! - [`finishing`]: which finishing settings are in force, and the filters they turn into.
 //! - `doctor_rows` (feature `doctor-rows`): the data folder, resource, ffmpeg and HDR rows of `doctor`.
 //! - `channel_recipe` (feature `channel-recipe`): the typed checks of a channel recipe body and of a project's recipe.
@@ -28,11 +27,11 @@
 pub mod audio_sync;
 #[cfg(feature = "engine-commands")]
 pub mod batch;
+#[cfg(any(test, feature = "engine-commands"))]
+mod batch_rules;
 pub mod bundle;
 #[cfg(feature = "engine-commands")]
 pub mod captions;
-#[cfg(any(test, feature = "engine-commands"))]
-mod batch_rules;
 #[cfg(feature = "channel-recipe")]
 pub mod channel_recipe;
 #[cfg(feature = "engine-commands")]

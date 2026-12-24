@@ -10560,7 +10560,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-local-models"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "rightkit-models",
  "rightkit-sandbox",
@@ -12265,6 +12265,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-edit-plan"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rightkit-fs",
+ "rightkit-timeline",
+ "rightkit-video-project",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rightkit-elevated-service"
 version = "0.1.0"
 dependencies = [
@@ -13660,6 +13674,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-preview"
+version = "0.1.0"
+dependencies = [
+ "rightkit-audio",
+ "rightkit-child-process",
+ "rightkit-compose",
+ "rightkit-fs",
+ "rightkit-playback",
+ "rightkit-timeline",
+ "rightkit-video-project",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tempfile",
+]
+
+[[package]]
 name = "rightkit-privileged-helper"
 version = "0.3.0"
 dependencies = [
@@ -13774,12 +13805,14 @@ name = "rightkit-reframe"
 version = "0.3.0"
 dependencies = [
  "chrono",
+ "rightkit-engine-host",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-models",
  "rightkit-onnx",
  "rightkit-timeline",
  "rightkit-transcript",
+ "rightkit-video-project",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -13950,10 +13983,12 @@ dependencies = [
  "rightkit-code-audit-provider-sdk",
  "rightkit-daemon",
  "rightkit-daemon-remote",
+ "rightkit-engine-host",
  "rightkit-evidence-contracts",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-timeline",
+ "rightkit-transcript",
  "rightkit-video-project",
  "ring",
  "serde",
@@ -14053,12 +14088,14 @@ dependencies = [
  "rightkit-fs",
  "rightkit-llm",
  "rightkit-ocr",
+ "rightkit-review",
  "rightkit-search",
  "rightkit-timeline",
  "rightkit-transcript",
  "rightkit-video-project",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -14711,6 +14748,7 @@ dependencies = [
  "rightkit-captions",
  "rightkit-child-process",
  "rightkit-color",
+ "rightkit-crypto",
  "rightkit-db",
  "rightkit-doctor",
  "rightkit-engine-host",

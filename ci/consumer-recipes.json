@@ -3498,7 +3498,7 @@
       }
     },
     "rightkit-video-gen": {
-      "pkId": "PK305",
+      "pkId": "PK306",
       "id": "ci/consumers/rightkit-video-gen/src/main.rs",
       "files": {
         "Cargo.toml": "be9343f9e22b6ef4c9b240874454bd3ac8c2099b6f29296203fc2f51ff773b08",
@@ -3528,7 +3528,7 @@
       "pkId": "PK58",
       "id": "ci/consumers/rightkit-reframe/src/main.rs",
       "files": {
-        "Cargo.toml": "07e9c1ef23a0dcef82b4ccf8daa298f4d2cd220ca3ed10861adb6de8d4cbc388",
+        "Cargo.toml": "55096d85d3ca22564dcf002955cd906315bf44816dbf84de3cf096e8030b83de",
         "README.md": "375309718b38c6fac678d543e50013cc1b6cd598a4f1c9124912ef70063957a0",
         "src/main.rs": "d496b52275c2f1d8ff2e810bf8061672f337e100d751165486932271395ba5c7"
       }
