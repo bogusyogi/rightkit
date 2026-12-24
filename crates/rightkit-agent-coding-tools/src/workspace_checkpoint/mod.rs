@@ -44,6 +44,7 @@
 //! recovery is always "restore forward to another checkpoint," never "repair
 //! a half-restored tree by hand."
 
+mod limit;
 mod store;
 
 use crate::context::ToolContext;
@@ -81,7 +82,7 @@ impl Tool for WorkspaceCheckpointTool {
     }
 
     fn description(&self) -> &str {
-        "Whole-workspace snapshot/restore via a private git index: create(label?) snapshots every tracked file, ignored or not, and every untracked file that is not ignored into a write-tree/commit-tree object without moving HEAD; restore(checkpoint_id) transactionally re-applies a prior snapshot (validated fully in memory before any file is touched); list() enumerates snapshots. Fail: not a git repo, unknown checkpoint_id, corrupt tree."
+        "Whole-workspace snapshot/restore via a private git index: create(label?) snapshots every tracked file, ignored or not, and every untracked file that is not ignored into a write-tree/commit-tree object without moving HEAD; restore(checkpoint_id) transactionally re-applies a prior snapshot (validated fully in memory before any file is touched); list() enumerates snapshots. The oldest automatic ones are removed beyond 200 snapshots or 2 GiB. Fail: not a git repo, unknown checkpoint_id, corrupt tree."
     }
 
     fn input_schema(&self) -> Value {
@@ -161,7 +162,7 @@ impl Tool for WorkspaceCheckpointTool {
                     }
                     Ok(None) => ToolResult::error(match turn {
                         Some(turn) => format!(
-                            "No per-turn checkpoint recorded for session {session_id} turn {turn}"
+                            "No per-turn checkpoint recorded for session {session_id} turn {turn} (the oldest are removed when there are too many)"
                         ),
                         None => format!("No per-turn checkpoint recorded for session {session_id}"),
                     }),
@@ -449,7 +450,7 @@ fn create_checkpoint(
 
     // Without a ref the commit is unreachable, and `git gc` deletes it.
     if let Err(error) = repo.reference(
-        &format!("refs/{slug}/checkpoints/{commit_oid}"),
+        &limit::ref_name(&slug, &commit_oid.to_string()),
         commit_oid,
         true,
         "checkpoint",
@@ -457,16 +458,22 @@ fn create_checkpoint(
         return ToolResult::error(format!("Failed to keep the checkpoint commit: {error}"));
     }
 
+    let previous = store.list().unwrap_or_default().pop();
     let record = CheckpointRecord {
         id: commit_oid.to_string(),
         commit_oid: commit_oid.to_string(),
         parent_oid,
         label: label.map(str::to_string),
         created_at_unix: current_unix_time(),
+        sequence: previous.map_or(0, |record| record.sequence) + 1,
     };
 
     if let Err(error) = store.append(&record) {
         return ToolResult::error(format!("Failed to persist checkpoint record: {error}"));
+    }
+    // Not in the middle of a restore: it still needs the checkpoint it restores.
+    if overwritten.is_none() {
+        limit::enforce(repo, store, &slug, &record.id);
     }
 
     ToolResult::ok(format!(
@@ -528,7 +535,7 @@ fn restore_checkpoint(
     let safety = create_checkpoint(
         repo,
         store,
-        Some(&format!("before-restore:{}", record.id)),
+        Some(&format!("{}{}", limit::BEFORE_RESTORE, record.id)),
         Some(&tree),
     );
     if safety.is_error {
@@ -1000,7 +1007,7 @@ mod turn_checkpoint_tests {
     use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
     use tempfile::TempDir;
 
-    fn init_repo_with_head(dir: &Path) -> Repository {
+    pub(super) fn init_repo_with_head(dir: &Path) -> Repository {
         let repo = Repository::init(dir).unwrap();
         {
             let mut config = repo.config().unwrap();
@@ -1332,6 +1339,7 @@ mod turn_checkpoint_tests {
                     parent_oid: None,
                     label: Some(label.to_string()),
                     created_at_unix: 1,
+                    sequence: 0,
                 })
                 .unwrap();
         }
@@ -1358,6 +1366,7 @@ mod turn_checkpoint_tests {
                     parent_oid: None,
                     label: label.map(str::to_string),
                     created_at_unix: at,
+                    sequence: 0,
                 })
                 .unwrap();
         }
