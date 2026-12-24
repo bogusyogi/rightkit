@@ -1,9 +1,9 @@
 # Changelog
-
 ## 0.4.7
 
 - Additive, moved from a host: `table`, a settings document and its command setters described as tables (`Table`, `Field`, `Shape`, `Entry`, `Rule`, `enum_shape!`). Not compiled or run.
 - Additive, moved from a host: `CheckedFile` (load and save of an owner-private settings file), `SettingsPaths`, `LoadOutcome`, `persist_change`; `CommandChannel` with `CommandPolicy`, `CommandHost` and `Outcome`; `PublishedCopy`; the setter, switch and threshold rules in `fields`; the JSON writers `push_json_*`; `insert_after`, `in_saved_order`, `known_order`, `set_shown` and `save_order`. Not compiled or run.
+- Additive, from a host, written, not compiled: `CommandQueue` (`QueueHost`, `QueueRefusal`, `Safer`) and `is_hidden_char`.
 - Additive: `cli`, the command-line client of a settings owner in another process; written, not compiled.
 - Additive, moved from a host. `StatePublisher`, the writing side of a published state file, and `needs_confirmation`, which says whether a change loosens a setting. Not compiled or run.
 - Additive, moved from a host: `settle_value` and `settle_shown` (what became of a change handed to the owner), `handed_from_reply`, `published_gauges`, `check_order` and `leading`. Not compiled.

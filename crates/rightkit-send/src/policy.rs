@@ -14,7 +14,7 @@ pub struct Policy {
     pub unproven_max_bytes: u64,
     /// Largest single file any request may name, proven or not.
     pub max_file_bytes: u64,
-    /// Longest text message kept, in characters (not bytes). Longer text is cut.
+    /// Longest text message taken, in characters (not bytes). Longer text is refused with 413.
     pub max_message_chars: usize,
     /// How long a request waits for the owner's answer before it is declined.
     pub answer_wait: Duration,

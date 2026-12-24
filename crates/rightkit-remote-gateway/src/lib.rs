@@ -75,6 +75,11 @@
 
 use serde_json::{Value, json};
 
+pub mod agent_catalog;
+#[cfg(feature = "agent-effects")]
+pub mod agent_effects;
+#[cfg(feature = "agent-run")]
+pub mod agent_run;
 pub mod agent_secrets;
 pub mod agent_tools;
 pub mod approvals;
@@ -97,6 +102,8 @@ pub mod confine;
 pub mod docs;
 pub mod docs_write;
 pub mod domains;
+#[cfg(feature = "engine-door")]
+pub mod engine_door;
 pub mod files;
 pub mod files_fetch;
 pub mod files_write;

@@ -155,7 +155,7 @@ pub fn effectful(tool: &str) -> bool {
 }
 
 /// The refusal of a tool whose own switch is off, so a tool that cannot run anyway asks nothing.
-fn tool_switch(settings: &Settings, tool: &str) -> Result<()> {
+pub(crate) fn tool_switch(settings: &Settings, tool: &str) -> Result<()> {
     match tool {
         "screen.act" => settings.require_screen_act(),
         "apps.launch" => settings.require_launch(),
@@ -1083,6 +1083,33 @@ impl Recovery {
     pub fn covers_repair(&self) -> bool {
         self.signed_for.as_ref().is_none_or(|(repair, _)| *repair)
     }
+}
+
+/// One `remote.security.recover`, in order: `authorise_recovery` authenticates it, a repair needs a
+/// proof that covers the repair before the protected store is recovered, and only then is a new PIN
+/// set.
+pub fn recover_security(
+    repair: bool,
+    new_pin: Option<&str>,
+    current_pin: Option<&str>,
+    challenge: Option<&str>,
+    sig: Option<&Value>,
+    from_notch: bool,
+) -> Result<()> {
+    let proof = authorise_recovery(repair, new_pin, current_pin, challenge, sig, from_notch)?;
+    if repair {
+        if !proof.covers_repair() {
+            return Err(Refusal::new(
+                "approval_signature_invalid",
+                "the owner's signature was made for another recovery",
+            ));
+        }
+        super::protected_store::recover()?;
+    }
+    if let Some(pin) = new_pin {
+        pin_reset_by_owner(pin, &proof)?;
+    }
+    Ok(())
 }
 
 /// Sets a new PIN without the old one, for an owner who lost it, after `authorise_recovery`

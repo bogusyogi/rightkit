@@ -6411,11 +6411,13 @@ version = "0.9.11"
 dependencies = [
  "core-foundation 0.10.1",
  "getrandom 0.4.3",
+ "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-fs",
  "rightkit-roots",
  "rightkit-sidecar",
+ "rightkit-sys",
  "rightkit-wait",
  "security-framework",
  "serde",
@@ -6685,6 +6687,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-user-notifications",
  "rightkit-crypto",
+ "rightkit-wait",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -6985,6 +6988,14 @@ dependencies = [
  "thiserror 2.0.21",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-sys"
+version = "0.1.0"
+dependencies = [
+ "libc 0.2.191",
+ "windows 0.62.2",
 ]
 
 [[package]]

@@ -357,6 +357,17 @@ pub(crate) struct AdmissionNearDuplicateHit {
     pub material_difference: bool,
 }
 
+impl AdmissionNearDuplicateHit {
+    /// Whether the text says what the existing memory says, so that it joins it. Otherwise the two
+    /// are in conflict, and the text is kept in quarantine.
+    fn is_duplicate(&self) -> bool {
+        !self.material_difference
+            && (self.semantic
+                || self.exact
+                || self.similarity >= MemoryStore::ADMISSION_PREFILTER_DUPLICATE_THRESHOLD)
+    }
+}
+
 /// Derived support from the canonical provenance union; repeated refs add no support.
 pub fn provenance_support_count(source_refs: &[String]) -> usize {
     source_refs.iter().collect::<HashSet<_>>().len()
@@ -431,6 +442,18 @@ pub(crate) enum AdmissionDispositionV1 {
     },
 }
 
+/// The answer to a put whose text was not stored, because the memory `id` says the same.
+pub(crate) fn joined_answer(id: &str) -> serde_json::Value {
+    serde_json::json!({
+        "put": id,
+        "joined": true,
+        "note": format!("the text was not stored: it joined {id}, which keeps its own text"),
+    })
+}
+
+/// The start of the error for a text that was put in quarantine instead of being stored.
+pub(crate) const ADMISSION_CONFLICT: &str = "admission conflict: ";
+
 fn legacy_put_result(disposition: AdmissionDispositionV1) -> Result<String, String> {
     match disposition {
         AdmissionDispositionV1::Inserted { id } => Ok(id),
@@ -441,7 +464,7 @@ fn legacy_put_result(disposition: AdmissionDispositionV1) -> Result<String, Stri
             conflicts_with,
             similarity,
         } => Err(format!(
-            "admission conflict: {candidate_id} was not admitted as active truth — \
+            "{ADMISSION_CONFLICT}{candidate_id} was not admitted as active truth — \
              near-identical to {conflicts_with} (similarity {similarity:.3}); the \
              candidate is preserved in quarantine for review, not silently discarded"
         )),
@@ -1841,6 +1864,8 @@ struct AdmitOptions<'a> {
     admission_receipt: Option<(&'a str, &'a str)>,
     extra_keywords: &'a [String],
     pending_source: Option<PendingAgentSourceRow<'a>>,
+    /// A person asked for this text: it stands beside whatever it is close to.
+    reviewed: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -4130,6 +4155,24 @@ impl MemoryStore {
                 .strip_prefix(&format!("{scope_id}/"))
                 .unwrap_or(id)
                 .to_string();
+            let taken: Option<String> = self
+                .db
+                .lock()
+                .query_row(
+                    "SELECT content FROM memories WHERE id = ?1",
+                    rusqlite::params![id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| {
+                    self.persist_error(format!("quarantine restore lookup failed for {id}: {e}"))
+                })?;
+            if taken.is_some_and(|taken| taken != content) {
+                return Err(format!(
+                    "{id} was not restored: another text is stored under that id and would be \
+                     replaced; both are unchanged"
+                ));
+            }
             let tier: MemoryTier = serde_json::from_str(&tier_json).map_err(|e| {
                 self.persist_error(format!("quarantine restore tier invalid for {id}: {e}"))
             })?;
@@ -4140,21 +4183,22 @@ impl MemoryStore {
             })?;
             let context = MemoryEventContext::new("quarantine_restore");
             let now = crate::time::now_iso();
-            let disposition = self.try_admit_with_record_metadata_observed(
+            let disposition = self.try_admit_idempotent_observed(
                 PutRecord {
                     name: &name,
                     content: &content,
                     scope: &scope_id,
                     tier,
                 },
-                Provenance {
-                    updated_at: &now,
-                    source_ids: &source_ids,
-                },
-                Some(restored_metadata),
+                &now,
+                &source_ids,
                 &context,
                 &MemoryLifecycleInputV1::default(),
-                &[],
+                AdmitOptions {
+                    supplied_metadata: Some(&restored_metadata),
+                    reviewed: true,
+                    ..AdmitOptions::default()
+                },
             )?;
             if !matches!(
                 disposition,
@@ -8472,6 +8516,8 @@ impl MemoryStore {
                 return Err("lifecycle hash guard failed".into());
             }
         }
+        // Another one when the text of a create joins it.
+        let mut memory_id = request.memory_id.clone();
         let (status, reversible) = match request.operation {
             MemoryLifecycleOperation::Supersede => {
                 let replacement = request
@@ -8546,9 +8592,12 @@ impl MemoryStore {
                     .rsplit('/')
                     .next()
                     .unwrap_or(&request.memory_id);
-                self.try_put_observed(id, content, scope_id, tier, &context)?;
+                let own = format!("{}/{id}", crate::scope::normalize_scope(scope_id));
+                memory_id = self.try_put_observed(id, content, scope_id, tier, &context)?;
                 (
-                    if matches!(request.operation, MemoryLifecycleOperation::Create) {
+                    if memory_id != own {
+                        "joined"
+                    } else if matches!(request.operation, MemoryLifecycleOperation::Create) {
                         "created"
                     } else {
                         "updated"
@@ -8590,7 +8639,7 @@ impl MemoryStore {
         Ok(MemoryLifecycleReceiptV1 {
             schema: "membrane.memory-lifecycle-receipt.v1",
             operation: request.operation.clone(),
-            memory_id: request.memory_id.clone(),
+            memory_id,
             status: status.into(),
             reversible,
             actor: actor.actor.clone(),
@@ -9813,6 +9862,7 @@ impl MemoryStore {
             admission_receipt,
             extra_keywords,
             pending_source,
+            reviewed,
         } = options;
         let supplied_metadata = supplied_metadata.cloned();
         let PutRecord {
@@ -9912,28 +9962,27 @@ impl MemoryStore {
             }
         }
         if existing.is_none() {
-            let normalized = Self::normalized_admission_text(content);
-            let near_duplicate = Self::admission_near_duplicate_scan(&tx, &scope, &id, &normalized)
-                .and_then(|lexical| {
-                    if lexical.is_some() {
-                        Ok(lexical)
-                    } else {
-                        self.admission_semantic_duplicate_scan(
-                            &tx,
-                            &scope,
-                            &id,
-                            content,
-                            Some(&embedding),
-                        )
-                    }
-                })
-                .map_err(|error| self.persist_error(error))?;
-            if let Some(hit) = near_duplicate {
-                let is_duplicate = !hit.material_difference
-                    && (hit.semantic
-                        || hit.exact
-                        || hit.similarity >= Self::ADMISSION_PREFILTER_DUPLICATE_THRESHOLD);
-                if is_duplicate {
+            // The memory this one replaces is no reason to hold it back.
+            let replaced = lifecycle.supersedes.as_deref();
+            let near_duplicate =
+                Self::admission_near_duplicate_scan(&tx, &scope, &id, replaced, content)
+                    .and_then(|lexical| {
+                        if lexical.is_some() {
+                            Ok(lexical)
+                        } else {
+                            self.admission_semantic_duplicate_scan(
+                                &tx,
+                                &scope,
+                                &id,
+                                replaced,
+                                content,
+                                Some(&embedding),
+                            )
+                        }
+                    })
+                    .map_err(|error| self.persist_error(error))?;
+            if let Some(hit) = near_duplicate.filter(|_| !reviewed) {
+                if hit.is_duplicate() {
                     let existing_projection: Option<(String, String)> = tx
                         .query_row(
                             "SELECT source_ids, keywords FROM memories WHERE id = ?1",
@@ -10080,6 +10129,23 @@ impl MemoryStore {
                         existing_id: hit.existing_id,
                     });
                 }
+                // Another text of the same name that waits there stays too.
+                let waiting: Option<String> = tx
+                    .query_row(
+                        "SELECT content FROM memory_quarantine WHERE id = ?1",
+                        rusqlite::params![id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| {
+                        self.persist_error(format!("admission conflict lookup failed: {e}"))
+                    })?;
+                let id = match waiting {
+                    Some(waiting) if waiting != content => {
+                        format!("{id}-{}", &crate::digest::digest_str(content)[7..19])
+                    }
+                    _ => id,
+                };
                 let now = crate::time::now_iso();
                 let tier_json =
                     serde_json::to_string(&tier).unwrap_or_else(|_| "\"Episodic\"".into());
@@ -10266,11 +10332,13 @@ impl MemoryStore {
         conn: &rusqlite::Connection,
         scope_id: &str,
         incoming_id: &str,
-        incoming_normalized: &str,
+        replaced: Option<&str>,
+        incoming: &str,
     ) -> Result<Option<AdmissionNearDuplicateHit>, String> {
+        let incoming_normalized = Self::normalized_admission_text(incoming);
         let incoming_shingles = (incoming_normalized.chars().count()
             >= Self::ADMISSION_PREFILTER_MIN_SPECIFICITY_CHARS)
-            .then(|| Self::admission_shingles(incoming_normalized));
+            .then(|| Self::admission_shingles(&incoming_normalized));
         let rows: Vec<(String, String)> = conn
             .prepare(
                 "SELECT id, content FROM memories
@@ -10289,42 +10357,40 @@ impl MemoryStore {
             .map_err(|e| format!("admission pre-filter scan failed: {e}"))?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| format!("admission pre-filter scan failed: {e}"))?;
-        let mut best: Option<(f64, AdmissionNearDuplicateHit)> = None;
+        let mut best: Option<AdmissionNearDuplicateHit> = None;
         for (id, content) in rows {
-            let normalized = Self::normalized_admission_text(&content);
-            if normalized == incoming_normalized {
-                return Ok(Some(AdmissionNearDuplicateHit {
-                    existing_id: id,
-                    similarity: 1.0,
-                    exact: true,
-                    semantic: false,
-                    material_difference: false,
-                }));
-            }
-            let Some(incoming_shingles) = &incoming_shingles else {
+            if replaced == Some(id.as_str()) {
                 continue;
+            }
+            let normalized = Self::normalized_admission_text(&content);
+            let exact = normalized == incoming_normalized;
+            let similarity = match &incoming_shingles {
+                _ if exact => 1.0,
+                Some(shingles) => Self::jaccard(shingles, &Self::admission_shingles(&normalized)),
+                None => continue,
             };
-            let similarity =
-                Self::jaccard(incoming_shingles, &Self::admission_shingles(&normalized));
             if similarity < Self::ADMISSION_PREFILTER_CONFLICT_THRESHOLD {
                 continue;
             }
             let hit = AdmissionNearDuplicateHit {
                 existing_id: id,
                 similarity,
-                exact: false,
+                exact,
                 semantic: false,
-                material_difference: false,
+                // The normalized texts have lost the case that tells `loadCache` from `loadcache`.
+                material_difference: admission_material_difference(incoming, &content),
             };
-            let better = best
-                .as_ref()
-                .map(|(best_similarity, _)| similarity > *best_similarity)
-                .unwrap_or(true);
+            if exact && hit.is_duplicate() {
+                return Ok(Some(hit));
+            }
+            let better = best.as_ref().is_none_or(|best| {
+                (hit.is_duplicate(), hit.similarity) > (best.is_duplicate(), best.similarity)
+            });
             if better {
-                best = Some((similarity, hit));
+                best = Some(hit);
             }
         }
-        Ok(best.map(|(_, hit)| hit))
+        Ok(best)
     }
 
     fn admission_identified_neighbor(
@@ -10332,6 +10398,7 @@ impl MemoryStore {
         conn: &rusqlite::Connection,
         scope_id: &str,
         incoming_id: &str,
+        replaced: Option<&str>,
         incoming_content: &str,
         incoming_embedding: &[f32],
     ) -> Option<AdmissionNearDuplicateHit> {
@@ -10349,7 +10416,7 @@ impl MemoryStore {
             )
             .ok()?;
         for hit in nearest {
-            if hit.key == incoming_id {
+            if hit.key == incoming_id || replaced == Some(hit.key.as_str()) {
                 continue;
             }
             if !hit.score.is_finite() || hit.score < Self::ADMISSION_PARAPHRASE_COSINE_THRESHOLD {
@@ -10383,6 +10450,7 @@ impl MemoryStore {
         conn: &rusqlite::Connection,
         scope_id: &str,
         incoming_id: &str,
+        replaced: Option<&str>,
         incoming_content: &str,
         incoming_embedding: Option<&[f32]>,
     ) -> Result<Option<AdmissionNearDuplicateHit>, String> {
@@ -10396,6 +10464,7 @@ impl MemoryStore {
             conn,
             scope_id,
             incoming_id,
+            replaced,
             incoming_content,
             incoming_embedding,
         ) {
@@ -10420,6 +10489,12 @@ impl MemoryStore {
             .next()
             .map_err(|error| format!("admission semantic scan failed: {error}"))?
         {
+            let id: String = row
+                .get(0)
+                .map_err(|error| format!("admission semantic id load failed: {error}"))?;
+            if replaced == Some(id.as_str()) {
+                continue;
+            }
             let model: Option<String> = row
                 .get(3)
                 .map_err(|error| format!("admission semantic model load failed: {error}"))?;
@@ -10449,9 +10524,7 @@ impl MemoryStore {
                 .get(1)
                 .map_err(|error| format!("admission semantic content load failed: {error}"))?;
             best = Some(AdmissionNearDuplicateHit {
-                existing_id: row
-                    .get(0)
-                    .map_err(|error| format!("admission semantic id load failed: {error}"))?,
+                existing_id: id,
                 similarity: f64::from(similarity),
                 exact: false,
                 semantic: true,
@@ -11148,21 +11221,20 @@ impl MemoryStore {
             "proposal-{}",
             &crate::digest::digest_str(proposal_id)[7..39]
         );
-        let normalized = Self::normalized_admission_text(text);
-        let near_duplicate = {
-            let conn = self.db.lock();
-            Self::admission_near_duplicate_scan(&conn, &scope, &name, &normalized)
-                .map_err(StoreError::Admission)?
-        };
-        if let Some(hit) = near_duplicate {
-            if hit.exact || hit.similarity >= Self::ADMISSION_PREFILTER_DUPLICATE_THRESHOLD {
-                return Ok(ApprovedProposalAdmissionV1::Duplicate {
-                    existing_id: hit.existing_id,
-                });
-            }
-            return Ok(ApprovedProposalAdmissionV1::Conflict {
-                existing_id: hit.existing_id,
-            });
+        let own = format!("{scope}/{name}");
+        let admitted: Option<String> = self
+            .db
+            .lock()
+            .query_row("SELECT id FROM memories WHERE id = ?1", [&own], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(|error| {
+                StoreError::Admission(format!("proposal memory lookup failed: {error}"))
+            })?;
+        // Admitted before: writing it again would undo what was changed in it since.
+        if let Some(existing_id) = admitted {
+            return Ok(ApprovedProposalAdmissionV1::Duplicate { existing_id });
         }
         self.try_admit_with_record_metadata_observed(
             PutRecord {

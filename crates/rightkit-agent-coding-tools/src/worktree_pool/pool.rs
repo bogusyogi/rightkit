@@ -183,7 +183,7 @@ impl WorktreePool {
         let dest = self.pool_root.join(&id);
         if self.process_launch_context.sandbox_required {
             if let Some(reason) =
-                crate::repository_root::worktree_add_refusal(&self.source, &self.source, &dest)
+                crate::repository_root::worktree_add_refusal(&self.source, &[&self.source], &dest)
             {
                 anyhow::bail!(reason);
             }
