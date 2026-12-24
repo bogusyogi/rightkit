@@ -95,6 +95,14 @@ final class RemoteGatewayPolicyTests: XCTestCase {
         XCTAssertFalse(HostCommandRules.isProtectedRefusal(""))
     }
 
+    func testOnlyARefusedSetHasAReason() {
+        let set = ["command": "set"]
+        XCTAssertEqual(HostCommandRules.refusedSetReason(set, result: ["status": "rejected", "reason": "invalid"]), "invalid")
+        XCTAssertEqual(HostCommandRules.refusedSetReason(set, result: ["status": "not_saved"]), "")
+        XCTAssertNil(HostCommandRules.refusedSetReason(set, result: ["status": "ok"]))
+        XCTAssertNil(HostCommandRules.refusedSetReason(["command": "quit"], result: ["status": "rejected"]))
+    }
+
     @MainActor
     func testASigningCommandBindsOrSignsWithTheSentenceOfItsOperation() async {
         let reasons = OwnerSigningReasons(bind: "b", device: "d", savePushKey: "s", removePushKey: "r")

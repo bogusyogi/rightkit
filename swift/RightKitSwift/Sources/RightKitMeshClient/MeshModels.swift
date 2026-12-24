@@ -138,6 +138,9 @@ public enum SendReceipt: String, Sendable {
     case delivered, sent, queued, held, refused, unsupported, unknown
 
     public var didNotArrive: Bool { self == .refused || self == .unsupported }
+
+    /// The wire word with its first letter raised.
+    public var displayName: String { rawValue.capitalized }
 }
 
 public struct PairingStep: Sendable, Hashable, Identifiable {

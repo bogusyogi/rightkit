@@ -8,6 +8,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** Why a chat list is empty. The host words each case. */
+public sealed interface ChatsEmptyReason {
+    public data class Failed(public val message: String) : ChatsEmptyReason
+    public data object NoPeers : ChatsEmptyReason
+    public data object NoChats : ChatsEmptyReason
+}
+
+/** A pasted or scanned pairing code. */
+public object PairingInput {
+    /** The code without surrounding space, or null when nothing is left to pair with. */
+    public fun code(input: String): String? = input.trim().ifEmpty { null }
+}
+
 /** What the computers and chats screens show. */
 public data class MeshState(
     public val peers: List<ChatPeer> = emptyList(),
@@ -20,6 +33,14 @@ public data class MeshState(
     /** The chats of computers of one kind; every chat when [platform] is null. */
     public fun chatsOn(platform: PeerPlatform?): List<ChatSummary> =
         chats.filter { platform == null || it.peer.platform == platform }
+
+    /** What an empty chat list says: the failure first, then that no computer is paired. */
+    public val chatsEmptyReason: ChatsEmptyReason
+        get() = when {
+            error != null -> ChatsEmptyReason.Failed(error)
+            peers.isEmpty() -> ChatsEmptyReason.NoPeers
+            else -> ChatsEmptyReason.NoChats
+        }
 
     /** The listed chat whose [ChatSummary.key] is [key]. */
     public fun chat(key: String?): ChatSummary? = key?.let { wanted -> chats.firstOrNull { it.key == wanted } }
@@ -71,7 +92,7 @@ public class MeshModel(public val client: MeshClient) : ViewModel() {
     }
 
     public fun pair(code: String) {
-        val trimmed = code.trim()
+        val trimmed = PairingInput.code(code) ?: return
         viewModelScope.launch {
             try {
                 mutable.value.pairing?.let { client.cancelPairing(it.id) }

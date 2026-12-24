@@ -85,11 +85,13 @@ public enum RightKitHostStats {
 
     /// Memory in use as a share of the whole, from the kernel's free level when it gives one.
     public static func memoryFraction(used: Int64?) -> Double? {
-        if let level = sysctl("kern.memorystatus_level") { return 1 - Double(level) / 100 }
+        if let level = sysctl("kern.memorystatus_level") { return unitFraction(1 - Double(level) / 100) }
         let total = Int64(ProcessInfo.processInfo.physicalMemory)
         guard let used, total > 0 else { return nil }
-        return Double(used) / Double(total)
+        return unitFraction(Double(used) / Double(total))
     }
+
+    static func unitFraction(_ value: Double) -> Double { min(max(value, 0), 1) }
 
     public static func memoryPressure() -> Pressure {
         switch sysctl("kern.memorystatus_vm_pressure_level") {
