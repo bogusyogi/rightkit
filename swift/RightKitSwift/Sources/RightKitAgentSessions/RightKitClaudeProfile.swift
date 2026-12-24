@@ -82,6 +82,12 @@ public struct RightKitClaudeProfile: Equatable, Hashable, Sendable {
         return first.prefix(1).uppercased() + first.dropFirst()
     }
 
+    /// `base` with the signed-in account's label, or without one, with the profile's slug in parentheses.
+    public func labelledName(_ base: String) -> String {
+        if let label = Self.accountLabel(forAddress: signedInAddress()) { return "\(base) \(label)" }
+        return slug.map { "\(base) (\($0))" } ?? base
+    }
+
     /// One name per profile id: `name`, or `addressed` with the address when two profiles share a name.
     public static func distinctNames(for profiles: [RightKitClaudeProfile], id: (RightKitClaudeProfile) -> String,
                                      name nameOf: (RightKitClaudeProfile) -> String,
