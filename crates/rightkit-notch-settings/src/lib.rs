@@ -2,18 +2,29 @@
 //! The host gives its own defaults and names through [`Host`]. Empty on other platforms.
 #![cfg(windows)]
 
+mod apply;
 mod dock;
 mod groups;
+mod keep;
 mod live;
 mod model;
+mod options;
+mod published;
 mod schema;
+#[cfg(test)]
+mod testhost;
 mod words;
 
+pub use apply::SetHost;
 pub use groups::{
-    ClipboardDefaults, ClipboardSettings, HubDefaults, HubSettings, RemoteDefaults, RemoteSettings,
+    CLIPBOARD_CARD_SIZES, CLIPBOARD_PASTE_MODES, CLIPBOARD_PLACEMENTS, ClipboardDefaults,
+    ClipboardSettings, HubDefaults, HubSettings, RemoteDefaults, RemoteSettings,
 };
+pub use keep::{Keeping, Pending};
 pub use live::Live;
 pub use model::{Defaults, Host, PillSettings, TOOLS, clamp_cadence, custom_scale_milli};
+pub use options::write_options;
+pub use published::PermissionWords;
 pub use rightkit_app_settings::fields::{FileStoreError as StoreError, ParseError};
 pub use rightkit_app_settings::{CommandArg as Arg, HubCommand as Command};
 pub use rightkit_notch_ui::host::WeeklyRing;
@@ -23,8 +34,9 @@ pub use rightkit_remote_gateway::settings::{
 };
 pub use schema::{COMMAND_LIMITS, MAX_FILE_BYTES, SCHEMA_VERSION};
 pub use words::{
-    AccentColor, Anchor, ColorTransitionStyle, LauncherHotkey, MonitorSetting, NotchScope,
-    NotchSize, NotchSurfaceStyle, NotificationChannel, PeekDuration, ResetTimeFormat, Word,
+    ASK_TARGETS, AccentColor, Anchor, ColorTransitionStyle, FOLLOW_ACTIVE_WINDOW, LauncherHotkey,
+    MonitorSetting, NotchScope, NotchSize, NotchSurfaceStyle, NotificationChannel, PeekDuration,
+    ResetTimeFormat, SCREENSHOT_TIMERS, WEB_SEARCH_ENGINES, WHEEL_CONFLICT_ANSWERS, Word,
     ask_target_of, is_display_id,
 };
 

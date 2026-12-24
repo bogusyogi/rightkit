@@ -155,6 +155,16 @@ impl PeekDuration {
     }
 }
 
+/// The delays a screenshot can be taken after, in seconds; `off` is stored as empty.
+pub const SCREENSHOT_TIMERS: [&str; 4] = ["off", "3", "5", "10"];
+/// The answers to another program holding the middle click; `ask` is stored as empty.
+pub const WHEEL_CONFLICT_ANSWERS: [&str; 3] = ["ask", "override", "standDown"];
+pub const WEB_SEARCH_ENGINES: [&str; 3] = ["google", "bing", "duckduckgo"];
+/// Where a launcher question can be sent.
+pub const ASK_TARGETS: [&str; 3] = ["inLauncher", "chatgpt", "off"];
+/// The display choice that names no display.
+pub const FOLLOW_ACTIVE_WINDOW: &str = "followActiveWindow";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MonitorSetting {
     pub enabled: bool,

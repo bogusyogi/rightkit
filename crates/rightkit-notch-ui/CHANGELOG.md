@@ -3,6 +3,7 @@
 ## 0.2.7
 
 - Additive, moved from a host, not compiled: `access` (Windows), the accessibility tree of the notch and its card; `cells`, the views and ring roles of the shown gauges from the host's readings; `layout::second_ring_radius`; `card::Panel::{fill_row, first_of, drawn_answer}`.
+- Additive, moved from a host, not compiled: `gauges::Gauge::shows_usage` and `owner_dock::show`.
 - Additive, moved from a host, not compiled: `placement::PlacementInputs`, the settings that move the docked windows.
 - `CardHost::notice_clicked_on`: a notice click with the panel the press landed on, so a queued approval is answered from the card that was drawn; by default it calls `notice_clicked`. A release with no press on the notice, on another button than the press, or over a notice that changed or gave way to another card since the press, or after the pointer left the card, is ignored. Not compiled.
 - Additive, moved from a host, not compiled: `tick` and `owner_dock` (Windows); `gauges::{Gauge, RingRole, usage_roles, processor_roles, disk_roles, pressure_band, Severity, ring_severity, TransferState, transfer_state, transfer_severity}`; `layout::minimised_warning`; `card::{device_state, popup_by_precedence}`; `wheel::{ToolNeed, ToolSwitches}`.

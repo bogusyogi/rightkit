@@ -61,6 +61,19 @@ pub fn account_email(
     }
 }
 
+/// The account a provider's card names: the reading's own, else as [`account_email`] gives it for
+/// the command line. `id` is empty for a card that is neither provider's own.
+pub fn card_account(
+    id: &str,
+    reading: &Usage,
+    claude: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    reading
+        .account
+        .clone()
+        .or_else(|| account_email(id, reading, claude, || None))
+}
+
 /// The publisher's words for the states a row reports as its last error.
 #[derive(Clone, Copy, Debug)]
 pub struct ErrorWords<'a> {
@@ -448,4 +461,20 @@ pub fn shared_accounts(report: &Value) -> Vec<Value> {
         })
         .cloned()
         .collect()
+}
+
+#[cfg(test)]
+mod card_account_tests {
+    use super::{Usage, card_account};
+
+    #[test]
+    fn a_card_names_the_readings_account_before_the_command_lines() {
+        let line = || Some("line@example.test".to_string());
+        let mut reading = Usage::waiting();
+        assert_eq!(card_account("claude", &reading, line), line());
+        assert_eq!(card_account("", &reading, line), None);
+        reading.account = Some("own@example.test".to_string());
+        assert_eq!(card_account("claude", &reading, line), reading.account);
+        assert_eq!(card_account("", &reading, line), reading.account);
+    }
 }

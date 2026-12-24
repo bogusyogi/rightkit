@@ -222,6 +222,14 @@ mod tests {
         assert!(found.is_some_and(|answer| answer.detail.is_none() && answer.copy == "4"));
         assert!(answer("2+2", None, false, units).is_none());
     }
+
+    #[test]
+    fn each_age_has_its_words() {
+        assert_eq!(ago_words(Age::JustNow), "just now");
+        assert_eq!(ago_words(Age::Minutes(5)), "5 min ago");
+        assert_eq!(ago_words(Age::Hours(3)), "3 h ago");
+        assert_eq!(ago_words(Age::Days(2)), "2 d ago");
+    }
 }
 
 /// Seconds since the Unix epoch, the clock of the use counts.
@@ -239,6 +247,18 @@ pub enum Age {
     Minutes(u64),
     Hours(u64),
     Days(u64),
+}
+
+/// `just now`, `5 min ago`, `3 h ago` or `2 d ago`, in the host's words.
+pub fn ago_words(age: Age) -> String {
+    let (key, count) = match age {
+        Age::JustNow => return crate::host::t("just now").to_string(),
+        Age::Minutes(count) => ("{} min", count),
+        Age::Hours(count) => ("{} h", count),
+        Age::Days(count) => ("{} d", count),
+    };
+    let span = crate::host::tf(key, &[&count.to_string()]);
+    crate::host::tf("{} ago", &[&span])
 }
 
 /// The age at `now` of something dated `at`; a date in the future is just now.
