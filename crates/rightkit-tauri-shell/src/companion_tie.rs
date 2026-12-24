@@ -189,6 +189,18 @@ fn watch_companion<H: CompanionHost>(
     spawn_on(host, options.thread, watch);
 }
 
+/// The companion program beside `engine`, or beside this program when no engine is given. A given
+/// engine with no companion beside it finds none.
+pub fn program_beside(
+    engine: Option<&Path>,
+    beside: impl Fn(&Path) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    match engine {
+        Some(engine) => beside(engine),
+        None => beside(&std::env::current_exe().ok()?),
+    }
+}
+
 /// What [`open_application`] opens for `program`: on macOS the bundle it runs from
 /// (`<X>.app/Contents/MacOS/<program>`), elsewhere the program itself.
 pub fn application_of(program: PathBuf) -> Option<PathBuf> {
@@ -222,6 +234,20 @@ pub fn open_application(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_companion_is_sought_beside_the_given_engine_else_this_program() {
+        let beside = |program: &Path| Some(program.with_file_name("companion"));
+        assert_eq!(
+            program_beside(Some(Path::new("/e/engine")), beside),
+            Some(PathBuf::from("/e/companion"))
+        );
+        assert_eq!(
+            program_beside(None, beside),
+            Some(std::env::current_exe().unwrap().with_file_name("companion"))
+        );
+        assert_eq!(program_beside(Some(Path::new("/e/engine")), |_| None), None);
+    }
 
     #[test]
     fn an_application_is_the_bundle_on_macos_and_the_program_elsewhere() {

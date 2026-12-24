@@ -3,6 +3,7 @@
 ## 0.3.1
 - `./guestsPage` `canStopAll`, also from `useGuests`. Moved from an app; additive. Not compiled.
 - `./devicesPage` `activeDevices`, and `active` from `useDevicesPage`. Moved from an app; additive. Not compiled.
+- `./storageScreen` `selectableVolume` and `rowShare`. Moved from an app; additive. Not compiled.
 - `./needsYou` `needsShape`, `NeedsShape`, `unansweredFields`; `shape` and `fields` from `useNeedsCard`, `wide` from `useApprovalCard`. Moved from an app; additive. Not compiled.
 - **Breaking**: `ApprovalAnswersHost.signer()` is replaced by `sign`, which `approvalAnswers` offers on macOS only (`platform` overrides the detected one). Not compiled.
 - `./labels` `mergeSystemLabels`; `./devicesPage` `createPairingRequests`. Moved from an app; additive. Not compiled.

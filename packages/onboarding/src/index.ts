@@ -122,7 +122,7 @@ export { openSetupUnlessAccepted, rerunSetup, startupStillNeeded, useReopenableS
 export type { RerunSetupOptions, ReopenableSetupOptions } from "./reopen-setup.js";
 export * from "./session-settings.js";
 export * from "./setup-gate.js";
-export { freshSetupProgress, loadSetupProgress, useFeatureSetup, writeSetupSetting, writeSetupSettings, STANDARD_FEATURE_NEEDS, withStandardNeeds } from "./feature-setup.js";
+export { freshSetupProgress, loadSetupProgress, useFeatureSetup, writeSetupSetting, writeSetupSettings, STANDARD_FEATURE_NEEDS, withStandardNeeds, outstandingSetupCount } from "./feature-setup.js";
 export type { SetupFeature, SetupPermission, SetupProgress, SetupSettingsHost, SetupValue, UseFeatureSetupOptions } from "./feature-setup.js";
 export { completeHostSetup, rosterStatusLine, useHostLicenseStep, useHostRoster } from "./host-setup.js";
 export type { HostProStatus, HostRoster, UseHostLicenseStepOptions } from "./host-setup.js";

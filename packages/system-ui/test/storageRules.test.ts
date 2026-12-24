@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { updateControl } from "../src/appsScreen.js";
 import { sizeTotal } from "../src/cleanupScreen.js";
-import { folderNotes, listedModified, openRowMenu, rowButtonHandlers, shareText, usedFraction } from "../src/storageScreen.js";
+import { folderNotes, listedModified, openRowMenu, rowButtonHandlers, rowShare, selectableVolume, shareText, usedFraction } from "../src/storageScreen.js";
 import { upTo } from "../src/views/storageEstimate.js";
 
 const folder = { needs_access: false, incomplete: false, limited: false };
@@ -20,6 +20,12 @@ it("reads a volume's use only when both sizes are known", () => {
   expect(usedFraction({ total_bytes: 100, available_bytes: 25 })).toBe(0.75);
   expect(usedFraction({ total_bytes: 0, available_bytes: 0 })).toBeNull();
   expect(usedFraction({ total_bytes: null, available_bytes: 5 })).toBeNull();
+});
+
+it("lets only an answering volume be picked and gives a row its share", () => {
+  expect(selectableVolume({ state: "ok" })).toBe(true);
+  expect(selectableVolume({ state: "not responding" })).toBe(false);
+  expect(rowShare({ bytes: 25 }, 200)).toBe(12.5);
 });
 
 it("never shows a share as zero", () => {
