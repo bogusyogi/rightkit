@@ -829,7 +829,7 @@ impl SyncRuntime {
             engine.note_deleted_many(&gone, &BTreeSet::new())
         });
         if let Err(error) = queued {
-            if self.host.may_sync(family) {
+            if self.host.switches().includes(family) {
                 failed(&error.to_string());
             }
         }
