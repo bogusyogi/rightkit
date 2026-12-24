@@ -11,6 +11,13 @@ public struct MessageLinkNormalizer: Sendable {
     }
 
     public func normalize(_ raw: String) -> String {
+        // Fenced blocks pass through byte for byte; only the prose between them is rewritten.
+        splitFencedBlocks(raw)
+            .map { $0.isCode ? $0.text : normalizeProse($0.text) }
+            .joined(separator: "\n")
+    }
+
+    private func normalizeProse(_ raw: String) -> String {
         guard !raw.isEmpty else { return raw }
         var output = collapseNestedMarkdownLinks(raw)
         output = unwrapBacktickedMarkdownLinks(output)
@@ -98,7 +105,7 @@ public struct MessageLinkNormalizer: Sendable {
         }
 
         var output = text
-        let matches = regex.matches(in: output, range: NSRange(output.startIndex..., in: output))
+        let matches = matchesOutsideCode(regex, in: output)
         for match in matches.reversed() {
             let fullRange = match.range(at: 0)
             let innerRange = match.range(at: 1)
@@ -123,7 +130,7 @@ public struct MessageLinkNormalizer: Sendable {
         }
 
         var output = text
-        let matches = regex.matches(in: output, range: NSRange(output.startIndex..., in: output))
+        let matches = matchesOutsideCode(regex, in: output)
         for match in matches.reversed() {
             let fullRange = match.range(at: 0)
             let labelRange = match.range(at: 1)
@@ -158,7 +165,7 @@ public struct MessageLinkNormalizer: Sendable {
 
         var output = text
         while true {
-            let matches = regex.matches(in: output, range: NSRange(output.startIndex..., in: output))
+            let matches = matchesOutsideCode(regex, in: output)
             guard !matches.isEmpty else { break }
             for match in matches.reversed() {
                 let fullRange = match.range(at: 0)
@@ -218,12 +225,6 @@ public struct MessageLinkNormalizer: Sendable {
     private func collectProtectedRanges(in text: String) -> [NSRange] {
         var ranges: [NSRange] = []
 
-        let blockPattern = #"```[\s\S]*?```"#
-        if let regex = try? NSRegularExpression(pattern: blockPattern) {
-            let all = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
-            ranges.append(contentsOf: all.map(\.range))
-        }
-
         let markdownLinkPattern = #"!?\[[^\]\n]+\]\([^\)\n]+\)"#
         if let regex = try? NSRegularExpression(pattern: markdownLinkPattern) {
             let all = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
@@ -231,6 +232,45 @@ public struct MessageLinkNormalizer: Sendable {
         }
 
         return mergeOverlappingRanges(ranges)
+    }
+
+    private func splitFencedBlocks(_ text: String) -> [(text: String, isCode: Bool)] {
+        // A fence may sit in a quote or a list item. A backtick fence has no backtick after it.
+        let opening = #"^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}(?=[^`]*$)|~{3,})"#
+        var segments: [(lines: [String], isCode: Bool)] = []
+        var fence: String?
+        for line in text.components(separatedBy: "\n") {
+            var isCode = fence != nil
+            if let open = fence {
+                let closing = #"^[ \t>]*"# + open + String(open.prefix(1)) + #"*[ \t\r]*$"#
+                if line.range(of: closing, options: .regularExpression) != nil { fence = nil }
+            } else if let found = line.range(of: opening, options: .regularExpression) {
+                let marker = line[found].reversed().prefix { $0 == line[found].last }
+                fence = String(marker)
+                isCode = true
+            }
+            if segments.last?.isCode == isCode {
+                segments[segments.count - 1].lines.append(line)
+            } else {
+                segments.append((lines: [line], isCode: isCode))
+            }
+        }
+        return segments.map { (text: $0.lines.joined(separator: "\n"), isCode: $0.isCode) }
+    }
+
+    /// Inline code: a run of backticks up to the next run of the same length in the paragraph.
+    private func inlineCodeRanges(in text: String) -> [NSRange] {
+        let pattern = #"(?<![\\`])(`+)(?!`)(?:(?!\n[ \t\r]*\n)[\s\S])*?(?<!`)\1(?!`)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).map(\.range)
+    }
+
+    /// Matches that do not start inside inline code. One that is a whole span still counts.
+    private func matchesOutsideCode(_ regex: NSRegularExpression, in text: String) -> [NSTextCheckingResult] {
+        let code = inlineCodeRanges(in: text)
+        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).filter { match in
+            !code.contains { match.range.location > $0.location && match.range.location < NSMaxRange($0) }
+        }
     }
 
     private func mergeOverlappingRanges(_ ranges: [NSRange]) -> [NSRange] {
@@ -292,6 +332,7 @@ extension MessageLinkNormalizer {
         }
 
         var result = text
+        let code = inlineCodeRanges(in: text)
         let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
         for match in matches.reversed() {
             let range: NSRange
@@ -302,6 +343,10 @@ extension MessageLinkNormalizer {
             }
             guard range.location != NSNotFound else { continue }
             if protectedRanges.contains(where: { NSIntersectionRange($0, range).length > 0 }) {
+                continue
+            }
+            // Only a pass that takes a whole code span may touch code.
+            if code.contains(where: { NSIntersectionRange($0, range).length > 0 && $0 != range }) {
                 continue
             }
             guard let swiftRange = Range(range, in: result) else { continue }

@@ -2,6 +2,13 @@
 
 ## 0.3.0
 
+- Fixed: a video negative whose third byte falls inside a multi-byte character panicked (`n[..3]`); the check now uses `str::get`. Written, not compiled.
+- Fixed: the video constraint list recognised only an upper-case `NO ` prefix, so "no tattoos" became "NO no tattoos"; the check is now case-insensitive, as the no-X renderer is. Written, not compiled.
+- Fixed: Seedance timestamps past 59 s read "00:75"; they now read minutes and seconds ("01:15"), and a negative time reads 00:00. Written, not compiled.
+- Fixed, security: `content_root` taken from the host's environment variable refuses a network or device path, as the input `content_root` does. Written, not compiled.
+- Changed: references over the model's limit are still cut, but the composed `meta.reference_warning` says how many were not sent, the draft's `warnings` carries it, and `meta.references.types` lists only the references sent. A model with a limit of 0 sends none instead of panicking. Written, not compiled.
+- Changed: when a later batch decision is refused, `batch_review`'s error `details` name `applied_draft_ids` (decisions already written and kept) and the failed draft and decision. Written, not compiled.
+- Fixed: a refused `templates.save` (wrong `kind`, `slots` or `default_model`) had already replaced the base file of the stored template. The file is now copied last. Not compiled.
 - **Breaking**: requires `rightkit-media-gen` 0.3.0, whose types are in this crate's API.
 - **Breaking**, security: locking a character with `upload: true` needs the user's one-time approval of its images (`character_upload`; `register_approval_kinds` registers the kind). `confirm_fal_upload` grants nothing.
 - The swap preflight names the approval kind (`approval_kind`) in place of `confirm_field`.
@@ -27,6 +34,9 @@
 
 ## Unreleased
 
+- Added `brand_commands` (feature `commands`): `studio.brands.list`, `studio.brands.get` and `studio.brands.infer` over the catalogue the host registers with `rightkit_media_gen::gallery::set_brand_catalog`; the host's own brand data and startup call stay in the app. Written, not compiled.
+- Fixed: a swap candidate whose dry run gave no `est_usd` was priced at the largest number and offered as usable; it is now `usable: false` with reason "the dry run gave no price". Written, not compiled.
+- Fixed: `templates.list` dropped a template whose `template.json` could not be read, with no word; it now lists such folders under `unreadable` (`code`, `message`) and still lists the rest. Written, not compiled.
 - Draft approvals (`issue`, `gate`, `consume`, `approval_fields`) come from `rightkit-media-gen-approvals` 0.1.0, where the GenRight approvals moved when `rightkit-approvals` 0.2.0 became the one approvals core (decision 3 of the 2026-11-11 shape review, taken on the recommended option, pending the owner's confirmation). Same calls, same records; a challenge issued before the move is not read (the app asks for a new one).
 - Unit tests and debug-assertion switches removed (Adrian, 2026-11-03: end-to-end tests only; no debug assertions). Release behaviour unchanged.
 

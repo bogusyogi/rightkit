@@ -1,7 +1,7 @@
 use super::{DirectAuthKind, DirectConnection};
 use std::{
     collections::HashSet,
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,14 +163,21 @@ pub fn validate_direct_connection(
         return Err(DirectValidationError::InvalidUrl);
     }
     let url = url::Url::parse(&normalized).map_err(|_| DirectValidationError::InvalidUrl)?;
-    if url.scheme() == "http" && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"))
-    {
+    // `host()`, not `host_str()`: the latter keeps the brackets of an IPv6 address.
+    let ip = match url.host() {
+        Some(url::Host::Ipv4(ip)) => Some(IpAddr::V4(ip)),
+        Some(url::Host::Ipv6(ip)) => Some(IpAddr::V6(ip)),
+        _ => None,
+    };
+    let loopback = match ip {
+        Some(ip) => ip == IpAddr::V4(Ipv4Addr::LOCALHOST) || ip == IpAddr::V6(Ipv6Addr::LOCALHOST),
+        None => url.host_str() == Some("localhost"),
+    };
+    if url.scheme() == "http" && !loopback {
         return Err(DirectValidationError::TlsRequired);
     }
-    if let Some(host) = url.host_str() {
-        if let Ok(ip) = host.parse::<IpAddr>() {
-            validate_resolved_addresses([ip], connection.trust_private_network)?;
-        }
+    if let Some(ip) = ip {
+        validate_resolved_addresses([ip], connection.trust_private_network)?;
     }
     if connection.public_headers.iter().any(|(k, v)| {
         k.is_empty() || k.len() > 128 || v.len() > 1024 || denied_header(k) || !valid_token(k)
@@ -190,5 +197,53 @@ pub fn validate_direct_connection(
             Err(DirectValidationError::InvalidHeader)
         }
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(base_url: &str) -> Result<(), DirectValidationError> {
+        validate_direct_connection(&DirectConnection {
+            id: "c".into(),
+            name: "local".into(),
+            protocol: super::super::InferenceProtocol::OpenaiCompatible,
+            normalized_base_url: base_url.into(),
+            auth_kind: DirectAuthKind::None,
+            auth_header_name: None,
+            public_headers: Default::default(),
+            manual_model_ids: Vec::new(),
+            trust_private_network: false,
+            credential_configured: false,
+            credential_revision: 0,
+            configuration_revision: 0,
+            created_at: String::new(),
+            updated_at: String::new(),
+        })
+    }
+
+    #[test]
+    fn plain_http_reaches_loopback_only_ipv6_included() {
+        for url in [
+            "http://localhost:11434",
+            "http://127.0.0.1:11434",
+            "http://[::1]:11434",
+        ] {
+            assert_eq!(check(url), Ok(()), "{url}");
+        }
+        for url in [
+            // ::ffff:8.8.8.8 as a parsed URL writes it back.
+            "http://[::ffff:808:808]:11434",
+            "http://[2001:4860:4860::8888]",
+            "http://[fd00::1]",
+            "http://localhost.example.com",
+        ] {
+            assert_eq!(check(url), Err(DirectValidationError::TlsRequired), "{url}");
+        }
+        assert_eq!(
+            check("https://[fd00::1]"),
+            Err(DirectValidationError::PrivateHostApprovalRequired)
+        );
     }
 }

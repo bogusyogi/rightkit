@@ -1,16 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.5.6
 
+- Fixed: in a folder shared between computers, `sweep_owned_temps` could remove a temp another computer was still writing, because its process looked dead here. An owned-temp record now names its computer; records of another computer, and older records naming none, are kept. A computer named `localhost...` counts as unnamed, since two can share that name: its temps are never swept. Not compiled.
+- Fixed: two computers with the same name (cloned Linux machines, Windows names cut at 15 characters, containers) could remove each other's live temps on a shared folder. A record now also carries a hash of the machine id and one of the boot session (on Linux with the pid namespace), and `sweep_owned_temps` removes a temp only when name and both hashes match, so it keeps what was left before a reboot. Records lacking any of them, and computers where one cannot be read (systems other than Linux, macOS and Windows), keep their temps. The `fs` feature now pulls `sha2`. Not compiled.
+- Added: `sweep_owned_temps_in_local_only_dir`, for a folder only this computer writes. It needs name and machine id to match but not the boot session, so it also removes temps left before a reboot. Not compiled.
+- Fixed, not compiled (Mac, Linux): `FileKey::of_path` no longer opens the file. Closing it released every lock this process held on that file, those of a live SQLite database included. A file this process may not read now has an identity too.
+- Additive, from a host: `named` and additions to `tree`. Written, not compiled.
 - Fixed, not compiled: `publish_dir_retaining` and `RetainedPublish::rollback` work on a volume without an exclusive rename (exFAT, some shares), with the same directory fallback as `publish_dir`. They were refused there.
 - Fixed, not compiled: `RetainedPublish::commit` also removes read-only files of the previous tree (Windows), as `publish_dir` does.
 - Windows: a scan that failed is `Unavailable`, not `Threat`. Defender answers exit status 2 for both, so a clean download could be blocked; the failure code in its output tells them apart. It stays `Threat` without a clear failure code, when the output names a path or has more than two lines, and for the virus codes of Windows and all codes of Defender itself (`0x8050....`).
 - `ScanVerdict::Clean` is documented as "the scanner reported nothing": it may answer that for a folder it is told to leave out.
 - Windows: `malware_scan` finds the Defender scanner in `C:\Program Files\Windows Defender` on a PC without the `Platform` folder. It stopped at the missing folder, so every scan there was `Unavailable`.
 - Add `publish_download_scanned` and `SavedDownload` (feature `fs`): the save also returns the scanner's verdict, so an app can say that a file was saved but not scanned. `publish_download` is unchanged. Additive.
-
-## 0.5.6
-
 - Add `links_allowed`, `fold_path_text` and `is_network_text` (module `links`, no feature, std only): whether a path, or a link on the way to it, names a network place, judged by text before anything resolves it. On Windows, resolving such a path contacts the server. Moved from `rightkit-document-workspace`. Additive.
 - Fixed: `JsonlJournal` repair stopped scanning at an over-long line and cut the valid records after it; it now reports `Corrupt` and leaves the file.
 - Fixed (hosts that are neither Unix nor Windows): `StateDir` refuses a path component it cannot inspect instead of treating it as not a link.

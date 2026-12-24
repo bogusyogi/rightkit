@@ -1134,6 +1134,36 @@ pub fn excerpt(text: &str, limit: usize) -> String {
     format!("{}\u{2026}", head.trim_end())
 }
 
+/// [`excerpt`] on one line: line breaks and other control characters become spaces.
+pub fn one_line(text: &str, limit: usize) -> String {
+    excerpt(text, limit).replace(char::is_control, " ")
+}
+
+/// The status line of a voice reply: `listening` or `hearing` for its `phase`, followed by its
+/// `words` on one line of at most `limit` characters. `None` in any other phase.
+pub fn phase_line(
+    reply: &serde_json::Value,
+    listening: &str,
+    hearing: &str,
+    limit: usize,
+) -> Option<String> {
+    let label = match reply.get("phase").and_then(serde_json::Value::as_str)? {
+        "listening" => listening,
+        "hearing" => hearing,
+        _ => return None,
+    };
+    let words = reply
+        .get("words")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let excerpt = one_line(words, limit);
+    Some(if excerpt.is_empty() {
+        label.to_string()
+    } else {
+        format!("{label}: {excerpt}")
+    })
+}
+
 fn clean_line(t: &str) -> String {
     let mut line = t;
     if let Some((_, rest)) = heading(line) {

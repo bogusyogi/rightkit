@@ -171,3 +171,27 @@ impl Rows for CursorRows {
         Ok(())
     }
 }
+
+/// The inbox item for a standing instruction changed differently on two computers. `finding` is
+/// the host's sentence.
+pub fn rule_conflict_item(
+    id: &str,
+    local_digest: &str,
+    incoming_digest: &str,
+    finding: String,
+) -> rightkit_agent_engine_attention::inbox::NewInboxItem {
+    let short = |digest: &str| digest.chars().take(12).collect::<String>();
+    rightkit_agent_engine_attention::inbox::NewInboxItem {
+        id: format!("rule-conflict-{id}-{}", short(incoming_digest)),
+        finding,
+        rule: "rule_conflict".to_string(),
+        check_id: format!("sync.instruction.{id}"),
+        fact_ids: vec![short(local_digest), short(incoming_digest)],
+        evidence_ids: Vec::new(),
+        proposed_actions: Vec::new(),
+        confidence: None,
+        missing_information: Vec::new(),
+        urgent: false,
+        expires_at: None,
+    }
+}

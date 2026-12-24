@@ -106,6 +106,11 @@ public struct IOSVoiceCommandParser: Sendable {
         return IOSVoiceCommandResult(transcriptText: rawText, action: nil)
     }
 
+    /// Whether the whole text is a control command addressed with a wake word.
+    func isWakeCommand(_ rawText: String) -> Bool {
+        wakePrefixedTokens(Self.normalizedCommandText(rawText)).flatMap(actionFor(tokens:)) != nil
+    }
+
     private func standaloneAction(for normalized: String) -> IOSVoiceCommandAction? {
         if let tokens = wakePrefixedTokens(normalized),
            let action = actionFor(tokens: tokens) {
@@ -198,31 +203,18 @@ public struct IOSVoiceCommandParser: Sendable {
         let configuredAliases = aliases.map { (target, names) in
             (target, names + (additionalAliases[target] ?? []))
         }
-        if let exact = configuredAliases.first(where: { $0.1.contains(name) }) {
-            return exact.0
-        }
-        var bestTarget: IOSOpenTarget?
-        var bestDistance = Int.max
-        var bestLength = Int.max
-        for entry in configuredAliases {
-            for alias in entry.1 {
-                let distance = editDistance(name, alias)
-                if distance < bestDistance || (distance == bestDistance && alias.count < bestLength) {
-                    bestTarget = entry.0
-                    bestDistance = distance
-                    bestLength = alias.count
-                }
-            }
-        }
-        guard let bestTarget else { return nil }
-        let tolerance = name.count >= 8 ? 2 : 1
-        return bestDistance <= tolerance ? bestTarget : nil
+        // Exact only: these need no wake word, so a near miss ("start test") is dictation.
+        // Blanks and capitals may differ: the host's own name is heard as two words.
+        func joined(_ text: String) -> String { text.lowercased().filter { !$0.isWhitespace } }
+        let wanted = joined(name)
+        return configuredAliases.first(where: { $0.1.contains { joined($0) == wanted } })?.0
     }
 
     private func shortcutName(in normalized: String) -> String? {
         for prefix in ["shortcut ", "run shortcut ", "run the shortcut "] where normalized.hasPrefix(prefix) {
             let name = normalized.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
-            return name.isEmpty ? nil : name
+            // No wake word guards this, so a long name is a sentence that starts "shortcut".
+            return name.isEmpty || name.split(separator: " ").count > 4 ? nil : name
         }
         return nil
     }
@@ -233,26 +225,6 @@ public struct IOSVoiceCommandParser: Sendable {
         components.host = "run-shortcut"
         components.queryItems = [URLQueryItem(name: "name", value: name)]
         return components.url
-    }
-
-    private func editDistance(_ lhs: String, _ rhs: String) -> Int {
-        let a = Array(lhs)
-        let b = Array(rhs)
-        if a.isEmpty { return b.count }
-        if b.isEmpty { return a.count }
-        var previous = Array(0...b.count)
-        for (i, left) in a.enumerated() {
-            var current = [i + 1] + Array(repeating: 0, count: b.count)
-            for (j, right) in b.enumerated() {
-                current[j + 1] = min(
-                    current[j] + 1,
-                    previous[j + 1] + 1,
-                    previous[j] + (left == right ? 0 : 1)
-                )
-            }
-            previous = current
-        }
-        return previous[b.count]
     }
 
     private static func normalizedCommandText(_ text: String) -> String {

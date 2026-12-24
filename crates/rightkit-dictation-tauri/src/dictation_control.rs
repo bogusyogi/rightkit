@@ -173,7 +173,7 @@ fn stop_dictation_for_session(
     emit_observed_states(shell, &observed);
     telemetry::utterance_timeline::mark(|t| &mut t.pill_processing_ms);
     let state = result?;
-    emit_delivery_recorded(shell, &state);
+    emit_delivery_recorded(shell, &state, None);
     Ok(state)
 }
 
@@ -222,7 +222,7 @@ fn stop_dictation_from_pill_for_session(
     emit_observed_states(shell, &observed);
     telemetry::utterance_timeline::mark(|t| &mut t.pill_processing_ms);
     let state = result?;
-    emit_delivery_recorded(shell, &state);
+    emit_delivery_recorded(shell, &state, None);
     Ok(state)
 }
 
@@ -285,8 +285,18 @@ pub fn cancel_dictation_inner(
     });
     emit_observed_states(shell, &observed);
     let state = result?;
-    emit_delivery_recorded(shell, &state);
+    emit_delivery_recorded(shell, &state, None);
     Ok(state)
+}
+
+/// [`repaste_last_delivery_inner`] for a host that has just put its own window away: the previous
+/// application gets `settle` to take the focus back first.
+pub fn repaste_after_focus_returns(
+    shell: &dyn DictationShell,
+    settle: std::time::Duration,
+) -> Result<DeliveryRecord, String> {
+    rightkit_wait::named("the previous app to take focus").settle(settle);
+    repaste_last_delivery_inner(shell)
 }
 
 /// Paste the last delivery again. Takes the runtime lock and performs the real OS paste
@@ -1217,7 +1227,7 @@ fn stop_dictation_and_send_for_session(
     telemetry::utterance_timeline::mark(|t| &mut t.pill_processing_ms);
     match result {
         Ok(state) => {
-            emit_delivery_recorded(shell, &state);
+            emit_delivery_recorded(shell, &state, None);
             Ok(state)
         }
         Err(err) => {

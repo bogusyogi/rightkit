@@ -217,7 +217,10 @@ fn request_headers(headers: &RequestHeaders) -> Result<HeaderMap, TransportError
     }
 }
 
-fn client_policy(client: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+/// The HTTP policy of every update request: https only, no redirect, no referer, valid
+/// certificates. For a host that drives the updater plugin itself
+/// (`UpdaterBuilder::configure_client`).
+pub fn client_policy(client: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
     client
         .https_only(true)
         .tls_danger_accept_invalid_certs(false)

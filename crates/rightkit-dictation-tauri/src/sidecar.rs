@@ -6,7 +6,8 @@
 //! compute change always restarts the engine, and so does a live apply that is unsupported or
 //! failed. A change that arrives while a session is busy (recording, transcribing, pasting) is
 //! queued, and a watcher applies it as soon as the runtime goes idle. The watcher's poll interval
-//! and give-up deadline come from [`crate::host::DictationHost::sidecar_restart_timing`].
+//! and give-up deadline come from [`crate::host::DictationHost::sidecar_restart_timing`]. Only the
+//! restart waits: a queued L3 change pushes its policy and keys to the engine at once.
 //!
 //! Log labels are this module's own, as in the rest of the package. The Tauri entry points stay in
 //! the application.
@@ -219,7 +220,10 @@ fn apply_sidecar_change(context: &str, full_restart: bool) {
     let result = with_backend_transition(|| {
         let mut runtime = runtime_lock_for_commands()?;
         let mut restart = RESTART.lock().unwrap_or_else(|p| p.into_inner());
-        if crate::state_decisions::session_busy(&runtime.app_state()) {
+        // A file job runs without the runtime lock; a restart would kill it.
+        if crate::state_decisions::session_busy(&runtime.app_state())
+            || crate::runtime::file_job_running()
+        {
             restart.pending = true;
             restart.full_required |= full_restart;
             telemetry::log_message(
@@ -227,6 +231,9 @@ fn apply_sidecar_change(context: &str, full_restart: bool) {
                 &format!("{context}; state={}", state_label(&runtime.app_state())),
             );
             drop(restart);
+            if !full_restart {
+                push_l3_change_now(&mut runtime, context);
+            }
             drop(runtime);
             spawn_l3_restart_watcher_if_needed();
             return Ok(());
@@ -243,6 +250,25 @@ fn apply_sidecar_change(context: &str, full_restart: bool) {
     }
 }
 
+/// AI polish switched off, or a key removed, must hold for the next dictation even while the
+/// restart waits. Neither call stops a recording or a file job.
+fn push_l3_change_now(runtime: &mut RuntimeApp, context: &str) {
+    let Some(supervisor) = runtime.engine_supervisor_handle() else {
+        return;
+    };
+    if let Err(err) = supervisor.apply_l3_policy_now() {
+        telemetry::log_message("sidecar_l3_push_keys", &format!("{context}: {err}"));
+    }
+    if !supervisor.is_running() {
+        return;
+    }
+    // The push without the provider-key gate: a failed delivery must not retire an engine in use.
+    let RuntimeApp::Engine(engine) = runtime;
+    if let Err(err) = engine.sync_sidecar_runtime_snapshot_for_start() {
+        telemetry::log_message("sidecar_l3_push_config", &format!("{context}: {err}"));
+    }
+}
+
 /// One bounded watcher. Try-locks avoid waiting past its deadline behind an active transition
 /// or runtime operation. Ownership is released with pending state under the same mutex.
 fn spawn_l3_restart_watcher_if_needed() {
@@ -256,8 +282,12 @@ fn spawn_l3_restart_watcher_if_needed() {
     let spawned = std::thread::Builder::new()
         .name("sidecar-restart".into())
         .spawn(move || {
-            let started = Instant::now();
+            let mut started = Instant::now();
             loop {
+                // A file job can outlast the deadline; the change must not be dropped for it.
+                if crate::runtime::file_job_running() {
+                    started = Instant::now();
+                }
                 let remaining = timing.give_up_after.saturating_sub(started.elapsed());
                 if remaining.is_zero() {
                     let mut restart = RESTART.lock().unwrap_or_else(|p| p.into_inner());
@@ -295,7 +325,9 @@ fn spawn_l3_restart_watcher_if_needed() {
                     restart.watcher_running = false;
                     return;
                 }
-                if !crate::state_decisions::session_busy(&runtime.app_state()) {
+                if !crate::state_decisions::session_busy(&runtime.app_state())
+                    && !crate::runtime::file_job_running()
+                {
                     let full = restart.full_required;
                     restart.pending = false;
                     restart.full_required = false;

@@ -151,6 +151,45 @@ private func owned(_ id: UInt64, _ product: String, token: UUID? = nil, revoked:
     #expect(backend.finished == [1])
 }
 
+/// The app's own offline hint, as a host keeps it.
+@MainActor private final class AccessHint {
+    var productID: String?
+    init(_ productID: String?) { self.productID = productID }
+}
+
+@MainActor private func makeController(_ backend: StoreDouble, _ hint: AccessHint) -> TieredProStoreController {
+    TieredProStoreController(
+        productIDs: T.ids, storageNamespace: "t.tiered", accountTokens: InMemoryAccountTokenStore(),
+        backend: backend, store: InMemoryStore(),
+        hasPersistedAccess: { MainActor.assumeIsolated { hint.productID != nil } },
+        saveAccess: { id in MainActor.assumeIsolated { hint.productID = id } },
+        clearAccess: { MainActor.assumeIsolated { hint.productID = nil } }
+    )
+}
+
+@Test @MainActor func aRefundRemovesTheAppsOfflineAccess() async {
+    let backend = StoreDouble()
+    backend.setEntitlements([owned(1, T.mobile)])
+    let hint = AccessHint(nil)
+    let store = makeController(backend, hint)
+    await store.configure()
+    store.markDeviceAuthorizationGranted()
+    #expect(hint.productID == T.mobile)
+    backend.deliver(owned(1, T.mobile, revoked: true))
+    await settle { !store.hasPro }
+    #expect(hint.productID == nil)
+    #expect(!store.hasPro)
+}
+
+@Test @MainActor func aRefundWhileTheAppWasClosedRemovesTheHintOnceTheStoreAnswers() async {
+    let hint = AccessHint(T.mobile)
+    let store = makeController(StoreDouble(), hint)
+    #expect(store.hasPro) // no answer from the store yet: the owner keeps access
+    await store.refreshEntitlements()
+    #expect(hint.productID == nil)
+    #expect(!store.hasPro)
+}
+
 @Test @MainActor func aDeliveredPurchaseGrantsAccessWithoutACall() async {
     let backend = StoreDouble()
     let store = makeStore(backend)

@@ -2,6 +2,7 @@
 
 ## 0.2.3
 
+- Fixed: Print and Save as PDF no longer load anything from the network that a Word file names.
 - Ships its own host-toolbar editor adapter, so an app needs no patch and no bundler alias for `@eigenpal/docx-editor-react`.
 - Fixed: undo and redo act only in the document that has the focus, one edit at a time and in order, also for headers, footers, page setup and notes. Before, undo in one document could take back work in another.
 - Fixed: letters typed while a save is running are in the next save.

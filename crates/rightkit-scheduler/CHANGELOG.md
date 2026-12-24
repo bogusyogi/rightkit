@@ -1,7 +1,14 @@
 # Changelog
 
 ## 0.4.0
+- A schedule added for Tokyo, Berlin, Chicago and most other listed zones never ran, and London and New York stopped after 2027. The runner now uses the same zone rules as `add`, so every accepted zone runs. Not compiled.
+- Adding an "every N" schedule always failed. It now starts from the time it is added. Not compiled.
+- A run due just after you confirmed a schedule was skipped, and a one-time schedule was then lost for good. `service::confirm` now starts the runner's cursor, in one transaction with the confirmation. Not compiled.
+- Additive: `runner::cron_due`, the due minutes of a cron expression with the clock-change rule, for a host that claims for itself. Not compiled.
+- A schedule with a wildcard hour, such as `*/15 * * * *`, stopped for the repeated hour when the clocks went back. It now runs through both hours. Not compiled.
+- No caller could check a cron expression without running it, so `schedule_cron` kept a second parser. New `time::validate_cron` checks every item of all five fields. Not compiled.
 - Add `store::ScheduleStore`, the one way to read and change a workspace's `schedules.json`: a lock is held from the read to the write, a record keeps the fields a build does not know, and a file that does not parse is reported and left as it is. New `rightkit-fs` features `fs` and `lock`. Not compiled.
+- Additive, from a host: `open_database`, `Tick`, `tick`. Written, not compiled.
 - Data loss fixed (`synced`): a synced schedule that found no room (50 are held) was reported as landed and then deleted on every computer. It now waits for room. A refused row, also one of a kind only a newer version knows, is settled and not offered again; a database error is no longer swallowed. Breaking: `service::apply_synced_row` returns `SyncedRow`.
 - Additive: `ticker::spawn`, the thread that runs a host schedule tick; feature `sync`, module `synced` (`ScheduleRows`). New dependency `rightkit-wait`. Written, not compiled.
 

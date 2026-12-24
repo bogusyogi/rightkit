@@ -47,6 +47,7 @@ pub mod deliver_codex;
 pub mod deliver_hook;
 pub mod envelope;
 pub mod harness;
+pub mod host;
 pub mod hub;
 pub mod install;
 pub mod links;

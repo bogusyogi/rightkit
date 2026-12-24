@@ -70,6 +70,15 @@ const CHANGES_SHOWN: usize = 25;
 /// How long a page gets to react after an action before it is read again.
 const SETTLE_MS: u64 = 250;
 
+/// The control that has the page's focus now.
+#[derive(Clone, Debug)]
+pub struct PageFocus {
+    /// Space types into it and presses nothing.
+    pub in_text_field: bool,
+    /// Its tag and, for a control that is not a text field, its label.
+    pub what: String,
+}
+
 /// What the last reading of the page says one ref is.
 #[derive(Clone, Debug)]
 pub struct NodeInfo {
@@ -877,6 +886,20 @@ mod live {
             })
         }
 
+        /// What the page says has the focus now, for the Space check. A page that cannot say is
+        /// not a text field.
+        pub fn focus(&self) -> Result<PageFocus, PhoneError> {
+            const SCRIPT: &str = "(()=>{let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;if(!e)return null;const t=e.tagName;const text=e.isContentEditable||t==='TEXTAREA'||(t==='INPUT'&&!['button','submit','reset','image','checkbox','radio','file','color','range'].includes(e.type));const label=text?'':(e.getAttribute('aria-label')||(t==='INPUT'?e.value:e.textContent)||'');return{text,what:(t.toLowerCase()+' '+label.trim()).slice(0,80)}})()";
+            let page = self.page.clone();
+            let found = self
+                .run(10, async move { page.eval(SCRIPT).await })?
+                .map_err(map_error)?;
+            Ok(PageFocus {
+                in_text_field: found["text"].as_bool() == Some(true),
+                what: found["what"].as_str().unwrap_or_default().to_string(),
+            })
+        }
+
         /// One action on the page by ref, then a fresh reading: the answer is the change. The ref
         /// is checked against the page as it is now first (`check_ref`), so an old epoch is
         /// refused before anything happens. A click on a link or a button that shows no change is
@@ -1349,6 +1372,10 @@ impl Driver {
         self.model_call(|live| live.act(act))
     }
 
+    pub fn focus(&self) -> Result<PageFocus, PhoneError> {
+        self.model_call(|live| live.focus())
+    }
+
     pub fn node(&self, node: &str) -> Result<NodeInfo, PhoneError> {
         self.model_call(|live| live.node(node))
     }
@@ -1463,6 +1490,10 @@ impl Driver {
     }
 
     pub fn act(&self, _act: &BrowserAct) -> Result<Value, PhoneError> {
+        self.no()
+    }
+
+    pub fn focus(&self) -> Result<PageFocus, PhoneError> {
         self.no()
     }
 

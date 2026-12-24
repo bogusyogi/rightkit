@@ -20,7 +20,7 @@ use crate::profile::MisfirePolicy;
 use crate::rows::{
     delete_row, get_row, list_rows, misfire_of, misfire_word, upsert_row, ScheduleRow,
 };
-use crate::runner::{claim_due, RunnerError, RunnerSchedule, TickOutcome};
+use crate::runner::{claim_due, start_cursor, RunnerError, RunnerSchedule, TickOutcome};
 use crate::time::next_due_epoch_minute_in_time_zone;
 use crate::timezone::normalize_time_zone;
 
@@ -247,7 +247,11 @@ pub fn add(
             misfire_of(word).ok_or_else(|| bad("`misfire` is skip, coalesce or catch_up"))?
         }
     };
-    let spec = spec_of(params)?;
+    let mut spec = spec_of(params)?;
+    // An interval counts from when it is added, and cannot be stored without that start.
+    if let ScheduleSpec::Interval { start_unix_ms, .. } = &mut spec {
+        *start_unix_ms = Some(now_ms);
+    }
     let shown = next_runs(&spec, now_ms).map_err(|why| refuse("unsupported_zone", why))?;
     if shown.is_empty() {
         return Err(refuse(
@@ -324,17 +328,24 @@ pub fn confirm(conn: &Connection, params: &Value, now_ms: i64) -> ServiceResult<
         ));
     }
     let shown: Vec<i64> = serde_json::from_str(&shown_text).map_err(storage)?;
-    let first_still_ahead = shown.first().is_some_and(|t| *t > now_ms / 1000);
-    if given != digest || digest_of(&id, &spec_text, &shown) != digest || !first_still_ahead {
+    let as_shown = given == digest && digest_of(&id, &spec_text, &shown) == digest;
+    let first_ahead = shown.first().copied().filter(|t| *t > now_ms / 1000);
+    let Some(first) = first_ahead.filter(|_| as_shown) else {
         return Err(refuse(
             "schedule_changed",
             "what you were shown is not what would run now; add the schedule again and look at its dates",
         ));
-    }
+    };
     if let Some(mut row) = get_row(conn, &id).map_err(storage)? {
         row.confirmed_ms = Some(now_ms);
         row.updated_ms = now_ms;
-        upsert_row(conn, &row).map_err(storage)?;
+        // The runner starts here, not at its first tick, so a run due before that tick is not lost.
+        // Never past `now`: after a clock change a run can come before the first time shown.
+        let through = now_ms.div_euclid(60_000).min(first.div_euclid(60) - 1);
+        let tx = rightkit_db::write_txn_unchecked(conn).map_err(storage)?;
+        upsert_row(&tx, &row).map_err(storage)?;
+        start_cursor(&tx, &id, through).map_err(storage)?;
+        tx.commit().map_err(storage)?;
     }
     Ok((
         json!({ "id": id, "confirmed": true, "changed": true }),
@@ -408,4 +419,113 @@ pub fn claim_confirmed(conn: &mut Connection, now_ms: i64) -> Option<TickOutcome
         })
         .collect();
     Some(claim_due(conn, &schedules, now_ms))
+}
+
+/// Opens the schedule database `file` in the folder `dir`, with the schedule and claim tables.
+/// `dir` and its parent are made private first.
+pub fn open_database(dir: &std::path::Path, file: &str) -> Result<Connection, String> {
+    if let Some(parent) = dir.parent() {
+        rightkit_fs::ensure_private_dir(parent).map_err(|e| e.to_string())?;
+    }
+    rightkit_fs::ensure_private_dir(dir).map_err(|e| e.to_string())?;
+    let conn = Connection::open(dir.join(file)).map_err(|e| e.to_string())?;
+    crate::rows::init_rows_table(&conn).map_err(|e| e.to_string())?;
+    crate::runner::init_claim_tables(&conn).map_err(|e| e.to_string())?;
+    Ok(conn)
+}
+
+/// What one [`tick`] reports to the host.
+pub enum Tick<'a> {
+    StoreFailed(&'a str),
+    ClaimFailed { id: &'a str, message: String },
+    Claimed(&'a crate::runner::Claim),
+}
+
+/// One tick: when the host's switch is on, open the store, claim the due minutes of the confirmed
+/// schedules, report each failure and then hand each claim over.
+pub fn tick(
+    enabled: bool,
+    open: impl FnOnce() -> Result<Connection, String>,
+    mut on: impl FnMut(Tick<'_>),
+) {
+    if !enabled {
+        return;
+    }
+    let mut conn = match open() {
+        Ok(conn) => conn,
+        Err(error) => {
+            on(Tick::StoreFailed(&error));
+            return;
+        }
+    };
+    let Some(outcome) = claim_confirmed(&mut conn, rightkit_time::unix_millis_now()) else {
+        return;
+    };
+    for (id, error) in &outcome.errors {
+        on(Tick::ClaimFailed {
+            id,
+            message: error.to_string(),
+        });
+    }
+    for claim in &outcome.claims {
+        on(Tick::Claimed(claim));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn database(dir: &std::path::Path) -> Result<Connection, String> {
+        let conn = Connection::open(dir.join("schedules.db")).map_err(|e| e.to_string())?;
+        crate::rows::init_rows_table(&conn).map_err(|e| e.to_string())?;
+        crate::runner::init_claim_tables(&conn).map_err(|e| e.to_string())?;
+        Ok(conn)
+    }
+
+    /// Adds `params` at `added_ms`, confirms what was shown, and returns the database and the reply.
+    fn confirmed(dir: &std::path::Path, params: Value, added_ms: i64) -> (Connection, Value) {
+        let added = add(|| database(dir), &params, added_ms).expect("add");
+        let conn = database(dir).expect("database");
+        let digest = json!({ "id": params["id"], "digest": added["digest"] });
+        confirm(&conn, &digest, added_ms + 500).expect("confirm");
+        (conn, added)
+    }
+
+    fn claimed(conn: &mut Connection, now_ms: i64) -> Vec<i64> {
+        let outcome = claim_confirmed(conn, now_ms).expect("tick");
+        assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
+        outcome.claims.iter().map(|claim| claim.minute).collect()
+    }
+
+    #[test]
+    fn an_interval_can_be_added_and_runs_one_interval_later() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let params = json!({ "id": "s", "kind": "interval", "everySeconds": 3600 });
+        let (mut conn, added) = confirmed(dir.path(), params, 1_800_000_040_000);
+        assert_eq!(added["nextRuns"][0], 1_800_003_640_i64);
+        assert_eq!(claimed(&mut conn, 1_800_003_640_000), [1_800_003_640 / 60]);
+    }
+
+    #[test]
+    fn a_run_due_before_the_first_tick_after_confirmation_is_claimed() {
+        // Due later in the minute it was confirmed in, and due in the next minute.
+        for at in [1_800_000_050_i64, 1_800_000_060] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let params = json!({ "id": "s", "kind": "once", "atUnix": at });
+            let (mut conn, _) = confirmed(dir.path(), params, 1_800_000_040_000);
+            assert_eq!(claimed(&mut conn, 1_800_000_065_000), [at / 60], "{at}");
+        }
+    }
+
+    #[test]
+    fn a_time_skipped_by_the_clock_on_the_day_of_confirmation_still_runs() {
+        // 2027-03-14: New York goes from 02:00 to 03:00 at 07:00 UTC, so 02:30 runs then. The
+        // first time shown is the next day's.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let params =
+            json!({ "id": "s", "kind": "daily", "time": "02:30", "zone": "America/New_York" });
+        let (mut conn, _) = confirmed(dir.path(), params, 1_805_000_410_000);
+        assert_eq!(claimed(&mut conn, 1_805_007_630_000), [1_805_007_600 / 60]);
+    }
 }

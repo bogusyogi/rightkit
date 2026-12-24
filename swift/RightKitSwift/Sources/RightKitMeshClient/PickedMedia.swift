@@ -1,5 +1,7 @@
 import CoreTransferable
 import Foundation
+import PhotosUI
+import SwiftUI
 import UniformTypeIdentifiers
 
 /// A picked photo or video, copied into a temporary folder of its own until it is sent.
@@ -29,5 +31,18 @@ public struct PickedMedia: Transferable, Sendable {
 
     public static func discard(_ urls: [URL]) {
         for url in urls { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    }
+
+    /// The temporary copy of a picked item, or nil when it holds neither a photo nor a video.
+    public static func load(_ item: PhotosPickerItem) async throws -> URL? {
+        try await item.loadTransferable(type: PickedMedia.self)?.url
+    }
+}
+
+extension SendJob {
+    public func sendPhotos(_ items: [PhotosPickerItem], to computer: Computer, client: any SendClient) {
+        sendLoaded(items, to: computer, client: client,
+                   load: { try await PickedMedia.load($0) },
+                   discard: { PickedMedia.discard($0) })
     }
 }

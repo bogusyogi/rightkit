@@ -24,6 +24,8 @@ public final class LongFormRecordingLifecycle {
     private var checkpointTask: Task<Void, Never>?
     private var pendingWrite: Task<Void, Never>?
     private var lastWrite: Task<Void, Never>?
+    /// A journal written in full but left open until its audio or transcript is safe elsewhere.
+    private var unsealedSessionID: String?
     private var finishingSessionID: String?
     private var finishingTail: Task<Void, Never>?
     private var lifecycleGeneration = 0
@@ -45,6 +47,7 @@ public final class LongFormRecordingLifecycle {
     public func start(sessionID: String, capture: any RecordingSampleSource) {
         cancelTask()
         self.sessionID = sessionID
+        unsealedSessionID = nil
         nextSampleIndex = 0
         nextChunkIndex = 0
         issuedChunks = []
@@ -78,8 +81,17 @@ public final class LongFormRecordingLifecycle {
         write(samples: samples, startSample: nextSampleIndex)
     }
 
-    public func finish(samples: [Float]) async {
-        guard let sessionID else { return }
+    /// - Parameter seal: false keeps the journal recoverable; call again with true to seal it.
+    public func finish(samples: [Float], seal: Bool = true) async {
+        guard let sessionID else {
+            if seal, let unsealed = unsealedSessionID {
+                unsealedSessionID = nil
+                let store = self.store
+                enqueueWrite { try? store.complete(sessionID: unsealed) }
+                await pendingWrite?.value
+            }
+            return
+        }
         cancelTask()
         if samples.count > nextSampleIndex {
             write(samples: Array(samples[nextSampleIndex...]), startSample: nextSampleIndex)
@@ -127,7 +139,7 @@ public final class LongFormRecordingLifecycle {
                         ])
                     }
                 }
-                if !repairFailed,
+                if seal, !repairFailed,
                    let sealed = try? store.load(sessionID: sessionID),
                    issued.allSatisfy({ chunk in
                        chunk.start >= samples.count || sealed.chunks.contains(where: {
@@ -156,6 +168,7 @@ public final class LongFormRecordingLifecycle {
                 }
             }
         }
+        if !seal { unsealedSessionID = sessionID }
         let finishTail = pendingWrite
         finishingTail = finishTail
         await finishTail?.value

@@ -83,6 +83,8 @@ pub trait RuleHost {
         key: &str,
         mark_running: &mut dyn FnMut() -> bool,
     ) -> RunStart;
+    /// An ordinary note for the host's log. Default: dropped.
+    fn info(&self, _event: &str, _fields: Value) {}
     /// A warning for the host's log.
     fn warn(&self, event: &str, fields: Value);
     /// Whether this computer holds the confirmed claim on `claim_id` (the schedule minute,
@@ -730,4 +732,14 @@ pub fn outcome_of(succeeded: bool) -> OccurrenceState {
     } else {
         OccurrenceState::Skipped
     }
+}
+
+/// The change key of a brief: the mail cursor and the open items of `inbox`. None when the Inbox
+/// cannot be read.
+pub fn inbox_change_key<S: rightkit_agent_engine_attention::inbox::InboxStore>(
+    cursor: &str,
+    inbox: &S,
+) -> Option<String> {
+    let ids: Vec<String> = inbox.update(|items| open_item_ids(items)).ok()?;
+    Some(brief_change_key(cursor, &ids))
 }

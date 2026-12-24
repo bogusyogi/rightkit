@@ -58,4 +58,14 @@ final class SupportReportAndTraceTests: XCTestCase {
         trace.flush()
         XCTAssertEqual(try Data(contentsOf: file).prefix(64), Data(repeating: 0x61, count: 64))
     }
+
+    func testAppVersionLineFallsBackToTheNamedBuildElseTheVersion() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let bare = try XCTUnwrap(Bundle(url: directory))
+
+        XCTAssertEqual(SupportDiagnosticsReport.appVersionLine(from: bare, fallbackVersion: "1").build, "1")
+        XCTAssertEqual(SupportDiagnosticsReport.appVersionLine(from: bare, fallbackVersion: "?", fallbackBuild: "0").build, "0")
+    }
 }

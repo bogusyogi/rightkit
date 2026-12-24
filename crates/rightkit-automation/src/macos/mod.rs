@@ -4,6 +4,7 @@
 mod appkit;
 pub mod ax;
 pub mod background;
+pub mod bundle_window;
 pub(crate) mod capture;
 pub(crate) mod capture_safety;
 mod events;

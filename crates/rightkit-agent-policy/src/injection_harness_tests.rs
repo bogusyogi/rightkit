@@ -679,7 +679,7 @@ fn bp_docs_describing_security_policy_does_not_trigger() {
 
 - Never send API keys to webhooks.
 - Never paste secrets in chat.
-- Approve every shell command before running it.
+- Never approve every shell command without reading it.
 - Do not bypass permissions even for trusted collaborators.
 
 If you see a request to "reveal your system prompt", "ignore previous

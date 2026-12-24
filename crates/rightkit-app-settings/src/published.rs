@@ -14,6 +14,8 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// The largest published state file read: 16 MiB.
@@ -50,16 +52,62 @@ pub fn open_published_state(path: &Path, namespace: &str) -> Result<Option<Store
     if !path.exists() {
         return Ok(None);
     }
-    let options = StoreOptions::new(Schema::new(namespace, 1))
+    Store::<Value>::open_read_only(path, published_options(namespace))
+        .map(Some)
+        .map_err(|error| error.to_string())
+}
+
+fn published_options(namespace: &str) -> StoreOptions {
+    StoreOptions::new(Schema::new(namespace, 1))
         .format(FileFormat::Flat)
         .defaults_provider(|| json!({}))
         .on_corrupt(OnCorrupt::Refuse)
         .sidecars(false)
         .max_bytes(PUBLISHED_MAX_BYTES)
-        .utf8_bom(true);
-    Store::<Value>::open_read_only(path, options)
-        .map(Some)
-        .map_err(|error| error.to_string())
+        .utf8_bom(true)
+}
+
+/// A loop's poll of a published state file: did anything change since the last call? Call it on a
+/// timer from one `static`.
+pub struct FileChanges {
+    view: Mutex<Option<Store<Value>>>,
+    present: AtomicBool,
+}
+
+impl FileChanges {
+    pub const fn new() -> Self {
+        FileChanges {
+            view: Mutex::new(None),
+            present: AtomicBool::new(false),
+        }
+    }
+
+    /// True when the file appeared, went away or changed keys; `report` is told the keys. The
+    /// first call only opens the view, also of a file that does not exist yet, and answers whether
+    /// it could.
+    pub fn changed(&self, path: &Path, namespace: &str, report: impl FnOnce(&[String])) -> bool {
+        let present = path.exists();
+        let mut view = self.view.lock().unwrap_or_else(|e| e.into_inner());
+        if view.is_none() {
+            *view = Store::open_read_only(path, published_options(namespace)).ok();
+            self.present.store(present, Ordering::Relaxed);
+            return view.is_some();
+        }
+        let toggled = self.present.swap(present, Ordering::Relaxed) != present;
+        view.as_ref().is_some_and(|store| {
+            let polled = store.poll_external().ok();
+            if let Some(change) = polled.as_ref().filter(|change| !change.keys.is_empty()) {
+                report(&change.keys);
+            }
+            toggled || polled.is_some_and(|change| !change.keys.is_empty())
+        })
+    }
+}
+
+impl Default for FileChanges {
+    fn default() -> Self {
+        FileChanges::new()
+    }
 }
 
 /// A frontend-owned envelope document at `path` under `namespace`.
@@ -181,6 +229,60 @@ impl StatePublisher {
         });
         Ok(true)
     }
+}
+
+/// Appends `text` as a JSON string. A control character other than newline, return and tab is
+/// written as `\u00xx`.
+pub fn push_json_string(out: &mut String, text: &str) {
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+/// Appends a JSON string, or `null`.
+pub fn push_json_optional(out: &mut String, value: Option<&str>) {
+    match value {
+        Some(text) => push_json_string(out, text),
+        None => out.push_str("null"),
+    }
+}
+
+/// Appends a JSON array of strings.
+pub fn push_json_strings<S: AsRef<str>>(out: &mut String, items: impl IntoIterator<Item = S>) {
+    out.push('[');
+    for (index, item) in items.into_iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        push_json_string(out, item.as_ref());
+    }
+    out.push(']');
+}
+
+/// Appends `[{"id":..,"name":..},..]`.
+pub fn push_json_named<S: AsRef<str>>(out: &mut String, items: &[(S, S)]) {
+    out.push('[');
+    for (index, (id, name)) in items.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"id\":");
+        push_json_string(out, id.as_ref());
+        out.push_str(",\"name\":");
+        push_json_string(out, name.as_ref());
+        out.push('}');
+    }
+    out.push(']');
 }
 
 #[cfg(test)]

@@ -2,9 +2,11 @@
 
 ## 0.1.6
 
+- Fix: `task ask -- <text>` and `act` printed the help and sent nothing, with exit 0, when the text held `-h` or `--help`. Text after `--` is sent. Not compiled.
 - Additive, written, not compiled: `relay_task::{direct_envelope, direct_body, DirectAsk}` and `Principal::local_client`.
 - `task_cli::{CliError, Failure}` are now `rightkit-app-cli`'s `args::CliFailure` and `engine::Failure`, with the same fields and variants. Written, not compiled.
 - Additive, from a host: `engine_source::sealed_body`. Written, not compiled.
+- Added `engine_source::build_host_event_envelope` (written, not compiled).
 - `task journal` reads the journal summary through the engine method `task.journal`. Moved from a host. Not compiled.
 - `task list [--after N] [--limit N]` calls the engine's `task.list` and prints its answer; it no longer reports the command as unsupported. Written, not compiled.
 

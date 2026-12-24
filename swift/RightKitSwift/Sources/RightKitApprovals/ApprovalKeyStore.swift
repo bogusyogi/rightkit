@@ -14,20 +14,29 @@ public struct ApprovalKeyStore: Sendable {
     private let owner: OwnerKey
     private let passwordNamespace: String
     private let rememberKeyPrefix: String
+    private let failureText: @Sendable (Failure) -> String
 
     /// - Parameters:
     ///   - applicationTag: names the permanent key in the keychain.
     ///   - passwordNamespace: the keychain namespace for saved admin passwords.
     ///   - rememberKeyPrefix: prefixes the per-computer defaults key that records "remember the password".
-    public init(applicationTag: Data, passwordNamespace: String, rememberKeyPrefix: String) {
+    ///   - failureText: the words for a failure of the key.
+    public init(
+        applicationTag: Data, passwordNamespace: String, rememberKeyPrefix: String,
+        failureText: @escaping @Sendable (Failure) -> String
+    ) {
         owner = OwnerKey(
             storage: .permanentKey(applicationTag: applicationTag), policy: .userPresence,
             accessibility: .whenPasscodeSetThisDeviceOnly)
         self.passwordNamespace = passwordNamespace
         self.rememberKeyPrefix = rememberKeyPrefix
+        self.failureText = failureText
     }
 
     public var isEnrolled: Bool { owner.isEnrolled }
+
+    /// The words for a failure of the key itself, or nil when the error is not one.
+    public func failureMessage(for error: any Error) -> String? { (error as? Failure).map(failureText) }
 
     /// Replaces any key on this device with a new one and returns its public key.
     @discardableResult
@@ -78,6 +87,11 @@ public struct ApprovalKeyStore: Sendable {
                 throw ApprovalKeyStore.Failure.failed
             }
         }.value
+    }
+
+    /// Signs after the owner confirms, showing `reason` in the system prompt.
+    public func sign(_ message: Data, reason: String) async throws -> Data {
+        try await sign(message, context: context(reason: reason))
     }
 
     public func remembers(computer: String) -> Bool {

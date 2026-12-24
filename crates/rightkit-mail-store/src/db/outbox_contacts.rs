@@ -346,58 +346,54 @@ pub fn has_cached_contacts(conn: &Connection, account_id: &str) -> Result<bool, 
     .map_err(|e| format!("has cached contacts: {e}"))
 }
 
-/// Local prefix-indexed search over the contact cache for compose
-/// autocomplete (L10 — replaces the `%term%` substring LIKE, which could not
-/// use `idx_contacts_name`/`idx_contacts_email` and forced a full scan of the
-/// account's cached contacts). Matches `query` as a PREFIX of name OR email
-/// (case-insensitive); name-prefix matches rank first, then email-prefix.
-/// Returns up to `limit` candidates.
+/// Local search over the contact cache for compose autocomplete. Matches
+/// `query` as a PREFIX of name OR email (case-insensitive); name-prefix matches
+/// rank first, then email-prefix. Returns up to `limit` candidates.
 ///
-/// Semantic note (documented per the L10 "no lost matches" constraint): this
-/// narrows from substring to prefix matching. A contact whose match was only
-/// in the middle of the name/email (e.g. query "smith" matching "Alice
-/// Smith-Jones" by email `alicesmith@x.com`'s middle) would have hit under
-/// the old substring LIKE and no longer does. Compose autocomplete is
-/// prefix-typed by nature (users type from the start of a name or address),
-/// and the existing regression suite (`ali` -> "Alice Smith", `bob@` ->
-/// "bob@example.com") only ever exercised prefix matches, so this is judged
-/// a safe, documented narrowing rather than the "no lost matches" operator
-/// corpus this lane gates (that corpus covers to:/cc:/bcc:/from:, not
-/// contacts autocomplete).
+/// The match runs here, not in SQL: SQLite's `lower` and `LIKE` fold ASCII
+/// only, and the stored and searched text must fold the same way.
 pub fn search_contacts_local(
     conn: &Connection,
     account_id: &str,
     query: &str,
     limit: i64,
 ) -> Result<Vec<CachedContact>, String> {
-    let q = query.trim().to_lowercase();
+    let q = fold_contact(query.trim());
     if q.is_empty() {
         return Ok(vec![]);
     }
-    let prefix = format!("{}%", q.replace('%', "\\%").replace('_', "\\_"));
-    // name_lower is a STORED generated column (`lower(name)`, indexed via
-    // idx_contacts_name_lower) so this prefix match uses a real index scan
-    // instead of the un-indexable `lower(name) LIKE ?`. `email` is already
-    // written lowercased by `cache_contacts` and indexed as-is.
-    crate::db::query_map_collect(
+    let all = crate::db::query_map_collect(
         conn,
         "SELECT name, email, photo_url FROM contacts_cache
          WHERE account_id = ?1
-           AND (name_lower LIKE ?2 ESCAPE '\\' OR email LIKE ?2 ESCAPE '\\')
-         ORDER BY
-           CASE WHEN name_lower LIKE ?2 ESCAPE '\\' THEN 0 ELSE 1 END,
-           name
-         LIMIT ?3",
-        params![account_id, prefix, limit],
+         ORDER BY name",
+        params![account_id],
         "local contacts",
         |r| {
             Ok(CachedContact {
                 name: r.get::<_, String>(0)?,
                 email: r.get::<_, String>(1)?,
-                photo_url: r.get::<_, String>(2)?,
+                photo_url: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
             })
         },
-    )
+    )?;
+    let (mut hits, mut by_email) = (Vec::new(), Vec::new());
+    for c in all {
+        if fold_contact(&c.name).starts_with(&q) {
+            hits.push(c);
+        } else if fold_contact(&c.email).starts_with(&q) {
+            by_email.push(c);
+        }
+    }
+    hits.append(&mut by_email);
+    hits.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    Ok(hits)
+}
+
+/// Lowercase, with the Greek final sigma read as sigma: a half-typed word ends
+/// in the final form where the full name does not.
+fn fold_contact(text: &str) -> String {
+    text.to_lowercase().replace('\u{3c2}', "\u{3c3}")
 }
 
 /// One outbox row surfaced to the Outbox view (scheduled + failed sends).
@@ -467,11 +463,19 @@ fn live_outbox(conn: &Connection) -> Result<Vec<OutboxRow>, String> {
 }
 
 /// List pending/scheduled/failed outbox rows (newest first) for the Outbox view.
-/// 'sent' rows are excluded — only actionable items are shown.
+/// 'sent' rows are excluded — only actionable items are shown. The view shows at
+/// most 100; a drain must use [`list_outbox_all`].
 pub fn list_outbox(conn: &Connection) -> Result<Vec<OutboxRow>, String> {
+    let mut rows = list_outbox_all(conn)?;
+    rows.truncate(100);
+    Ok(rows)
+}
+
+/// Every row [`list_outbox`] draws from, in the same order and uncapped: a due
+/// message is sent however many later ones are scheduled.
+pub fn list_outbox_all(conn: &Connection) -> Result<Vec<OutboxRow>, String> {
     let mut rows = live_outbox(conn)?;
-    // Held rows go last, after the given-up ones: both wait for the person, so the cap must never
-    // drop a row a drain needs in their favour.
+    // Held rows go last, after the given-up ones: both wait for the person.
     rows.sort_by_key(|r| {
         (
             r.status == "held",
@@ -479,7 +483,6 @@ pub fn list_outbox(conn: &Connection) -> Result<Vec<OutboxRow>, String> {
             std::cmp::Reverse(r.send_at.unwrap_or(r.created_at)),
         )
     });
-    rows.truncate(100);
     Ok(rows)
 }
 
@@ -543,6 +546,20 @@ mod send_outcome_hold_tests {
         super::super::migrations::migrate(&conn).expect("migrate");
         super::super::ensure_runtime_schema(&conn).expect("ensure runtime schema");
         conn
+    }
+
+    #[test]
+    fn a_due_row_behind_a_hundred_later_ones_is_still_listed_for_a_drain() {
+        let conn = test_conn();
+        outbox_schedule(&conn, "due", "a@x.com", "raw", 1).unwrap();
+        for i in 0..100 {
+            outbox_schedule(&conn, &format!("later{i}"), "a@x.com", "raw", i64::MAX - i).unwrap();
+        }
+        assert_eq!(list_outbox(&conn).unwrap().len(), 100);
+        assert!(list_outbox_all(&conn)
+            .unwrap()
+            .iter()
+            .any(|r| r.id == "due"));
     }
 
     #[test]

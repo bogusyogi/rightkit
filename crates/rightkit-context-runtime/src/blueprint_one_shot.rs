@@ -997,6 +997,17 @@ fn cli_request_with_deadline(
                 input["seed"] = Value::String(value.clone());
                 input["target"] = Value::String(value);
             }
+            // `path A B`: the two words are the ends a flag has not already named.
+            Operation::Path => {
+                let mut words = positional.into_iter();
+                for end in ["from", "to"] {
+                    if input.get(end).is_none() {
+                        if let Some(word) = words.next() {
+                            input[end] = Value::String(word);
+                        }
+                    }
+                }
+            }
             _ => input["args"] = Value::Array(positional.into_iter().map(Value::String).collect()),
         }
     }
@@ -1036,4 +1047,17 @@ fn parse_cli_u64(field: &str, value: &str) -> Result<u64, String> {
     value
         .parse()
         .map_err(|_| format!("--{field} requires an unsigned integer"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_two_words_of_path_are_its_ends() {
+        let args = ["path", "alpha", "beta"].map(str::to_owned);
+        let (_, _, input, _, _) = cli_request_with_deadline(&args).expect("parsed");
+        assert_eq!(input["from"], "alpha");
+        assert_eq!(input["to"], "beta");
+    }
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed, not compiled: a `seat_limit_reached` answer (a paid key on one device too many) showed "The licence server declined the request." It now shows the device-limit message. Not compiled.
+- Fixed, not compiled: a rate-limited refresh (HTTP 429 or `rate_limited`) was read as a revocation and dropped a paid licence's tokens. The cached licence now stays and the refresh is retried later. Not compiled.
+
 ## 0.3.7
 - Fix: an engine verifier that is given the lease (the native source, a stored record, an owner's snapshot) now stops granting when the device lease (expiry plus grace) has ended, as the status view already did. A bare token, as in a token file, carries no lease and still runs until its own expiry. `NativeSignedCredential` has a new public field, `lease_end`; code that builds the struct must set it. A snapshot the owner builds carries the value under `licence.lease-end`, which older engines ignore; a lapsed lease is sent as no licence. An engine that asks the owner itself (`answer_engine_request`) adds the now public `SNAPSHOT_LEASE_END` to its names; without it that engine still runs until the token's own expiry. A stored record is limited by its lease in builds without `client` too.
 - Fix: the status view checks the token against this machine, not against the device id stored in the record.

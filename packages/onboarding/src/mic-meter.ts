@@ -79,3 +79,43 @@ export function useMicLevel<P = { level?: unknown }>(
   }, [active]);
   return active ? level : 0;
 }
+
+export interface MicMeterReading {
+  level: number;
+  /** What the native side says of the microphone, for example that it gives no sound. */
+  status: string | null;
+}
+
+export interface UseMicMeterOptions {
+  active: boolean;
+  /** The chosen microphone; another one restarts the meter. */
+  source: string | null | undefined;
+  start: (handler: (message: { level?: number; status?: string }) => void) => Promise<unknown>;
+  stop: () => Promise<unknown>;
+  onError: (error: unknown) => void;
+}
+
+/** A meter the host starts and stops by command, while `active`. For a level that arrives as an event use `useMicLevel`. */
+export function useMicMeter(options: UseMicMeterOptions): MicMeterReading {
+  const { active, source } = options;
+  const latest = useRef(options);
+  latest.current = options;
+  const [reading, setReading] = useState<MicMeterReading>({ level: 0, status: null });
+  useEffect(() => {
+    if (!active) return;
+    let current = true;
+    const { start, stop } = latest.current;
+    const fail = (error: unknown) => latest.current.onError(error);
+    setReading({ level: 0, status: null });
+    start((message) => {
+      if (current) setReading((last) => ({ level: message.level == null ? last.level : clampMicLevel(message.level), status: message.status ?? last.status }));
+    }).catch((error: unknown) => {
+      if (current) fail(error);
+    });
+    return () => {
+      current = false;
+      void stop().catch(fail);
+    };
+  }, [active, source]);
+  return reading;
+}

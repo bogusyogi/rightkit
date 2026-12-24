@@ -47,6 +47,9 @@ pub const SAID: &str = "chat.said";
 pub const RECEIPT: &str = "chat.receipt";
 pub const TRACE: &str = "chat.trace";
 
+/// Every method a device link carries for chat.
+pub const METHODS: [&str; 5] = [PEERS, DELIVER, SAID, RECEIPT, TRACE];
+
 /// A paired computer that can carry chat: its device-link id and the name it is shown under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeshPeer {
@@ -97,12 +100,141 @@ impl MeshFailure {
     pub fn may_fall_back(&self) -> bool {
         !self.may_have_arrived && UNREACHABLE_CODES.contains(&self.code.as_str())
     }
+
+    /// The computer was not reached and nothing was written: the call may be queued for it.
+    pub fn peer_asleep(&self) -> bool {
+        self.code == "host_unreachable" && !self.may_have_arrived
+    }
 }
 
 impl std::fmt::Display for MeshFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} ({})", self.message, self.code)
     }
+}
+
+/// A method name and `params` a local caller asks to have relayed to a paired computer: the
+/// params to send (absent reads as `{}`), or why the request is refused.
+pub fn relay_params(method: &str, params: Option<&Value>) -> Result<Value, &'static str> {
+    if !METHODS.contains(&method) {
+        return Err("`method` is not a chat method");
+    }
+    match params {
+        None | Some(Value::Null) => Ok(json!({})),
+        Some(value) if value.is_object() => Ok(value.clone()),
+        Some(_) => Err("`params` is an object"),
+    }
+}
+
+/// The answer to a relayed call: the other computer's result, or why none came.
+pub fn relay_reply(called: Result<Value, MeshFailure>) -> Value {
+    match called {
+        Ok(result) => json!({ "ok": true, "result": result }),
+        Err(failure) => json!({
+            "ok": false, "code": failure.code, "message": failure.message,
+            "mayHaveArrived": failure.may_have_arrived,
+        }),
+    }
+}
+
+/// The message id a queued call is answered with: `deliver` is answered with a "queued" receipt
+/// carrying `detail()`, a receipt update as stored, and nothing else may be queued.
+pub fn queued_answer(
+    method: &str,
+    params: &Value,
+    detail: impl FnOnce() -> String,
+) -> Option<Value> {
+    match method {
+        DELIVER => {
+            let env = links::decode_envelope(params.get("envelope")?.as_str()?).ok()?;
+            Some(json!({
+                "msg_id": env.id,
+                "status": "queued",
+                "detail": detail(),
+            }))
+        }
+        RECEIPT => Some(json!({ "ok": true, "stored": true })),
+        _ => None,
+    }
+}
+
+/// Whether a saved ssh link to the same computer as paired device `device_id` answers within
+/// `wait`: then a message goes over it now instead of being queued.
+pub fn ssh_twin_answers(
+    device_id: &str,
+    wait: std::time::Duration,
+    store_failed: impl FnOnce(std::io::Error),
+) -> bool {
+    let store = match Store::open_default() {
+        Ok(store) => store,
+        Err(error) => {
+            store_failed(error);
+            return false;
+        }
+    };
+    links()
+        .iter()
+        .find(|link| mesh_id(link) == Some(device_id))
+        .and_then(|link| links::twin_of(&store, link))
+        .is_some_and(|twin| {
+            links::list_chats_identified(&twin, Some(std::time::Instant::now() + wait)).is_ok()
+        })
+}
+
+/// A queued delivery was answered later: tell the sending chat what became of it.
+pub fn settle_queued(params: &Value, answer: &Value, store_failed: impl FnOnce(std::io::Error)) {
+    use super::ReceiptState;
+    let Some(env) = params["envelope"]
+        .as_str()
+        .and_then(|text| links::decode_envelope(text).ok())
+    else {
+        return;
+    };
+    let store = match Store::open_default() {
+        Ok(store) => store,
+        Err(error) => return store_failed(error),
+    };
+    match ReceiptState::parse(answer["status"].as_str().unwrap_or("")) {
+        Some(state @ (ReceiptState::Delivered | ReceiptState::Queued | ReceiptState::Held)) => {
+            receipts::late_delivered(
+                &store,
+                &env.to.session,
+                &env,
+                state,
+                super::envelope::now_ms()
+                    .saturating_sub(env.ts)
+                    .max(receipts::LATE_AFTER_MS),
+            );
+        }
+        Some(ReceiptState::Refused | ReceiptState::Unsupported) => receipts::refused_by_owner(
+            &store,
+            &env.to.session,
+            &env,
+            answer["detail"].as_str().unwrap_or(""),
+        ),
+        _ => {}
+    }
+}
+
+/// The timing span of one attempt at a `deliver` call, keyed by the message id; none for other
+/// methods or when the envelope or the store cannot be read.
+pub fn deliver_span(
+    method: &str,
+    params: &Value,
+    stage: &'static str,
+) -> Option<super::trace::Span> {
+    if method != DELIVER {
+        return None;
+    }
+    params
+        .get("envelope")
+        .and_then(Value::as_str)
+        .and_then(|encoded| links::decode_envelope(encoded).ok())
+        .and_then(|env| {
+            Store::open_default()
+                .ok()
+                .map(|store| super::trace::start(&store, &env.id, stage))
+        })
 }
 
 /// How the provider's last lookup of the paired computers went (#500: a failed lookup used to

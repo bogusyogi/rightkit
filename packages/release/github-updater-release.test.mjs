@@ -235,6 +235,7 @@ test("minisign signatures verify cryptographically over the exact bytes (Ed and 
 // Fake gh: a release with assets held in memory.
 function fakeGh({ releaseExists = false, remoteLatest = null } = {}) {
   const calls = [];
+  const createArgs = [];
   const remote = new Map();
   if (remoteLatest) remote.set("latest.json", Buffer.from(JSON.stringify(remoteLatest)));
   let exists = releaseExists;
@@ -246,7 +247,7 @@ function fakeGh({ releaseExists = false, remoteLatest = null } = {}) {
       throw new Error(error);
     };
     if (args[0] === "release" && args[1] === "view") return exists ? ok("{}") : fail("release not found");
-    if (args[0] === "release" && args[1] === "create") { exists = true; return ok(); }
+    if (args[0] === "release" && args[1] === "create") { createArgs.push(args); exists = true; return ok(); }
     if (args[0] === "release" && args[1] === "upload") {
       const tagIndex = 2;
       for (const file of args.slice(tagIndex + 1).filter((value) => !value.startsWith("--") && value !== args[args.indexOf("--repo") + 1])) remote.set(path.basename(file), readFileSync(file));
@@ -260,7 +261,7 @@ function fakeGh({ releaseExists = false, remoteLatest = null } = {}) {
     }
     throw new Error(`unexpected gh call: ${args.join(" ")}`);
   };
-  return { run, calls, remote };
+  return { run, calls, remote, createArgs };
 }
 
 function sealedAsset(dir, name, content) {
@@ -273,11 +274,13 @@ test("publishes bundles, signatures and latest.json, creating the release once",
   const dir = mkdtempSync(path.join(os.tmpdir(), "right-gh-updater-"));
   const gh = fakeGh();
   const latest = buildLatestJson({ version: "1.0.0", notes: "n", pubDate: "1", platforms: { "windows-x86_64": win } });
+  const sealedCommit = "0123456789abcdef0123456789abcdef01234567";
   const result = publishGitHubUpdaterRelease({
     repo: "Orthic-Labs/ember",
     tag: "v1.0.0",
     title: "ember 1.0.0",
     notes: "n",
+    commit: sealedCommit,
     assets: [sealedAsset(dir, "Ember_1.0.0_x64-setup.exe", "bundle"), sealedAsset(dir, "Ember_1.0.0_x64-setup.exe.sig", win.signature)],
     latest,
     stateDir: path.join(dir, "state"),
@@ -288,6 +291,7 @@ test("publishes bundles, signatures and latest.json, creating the release once",
   assert.deepEqual([...gh.remote.keys()].sort(), ["Ember_1.0.0_x64-setup.exe", "Ember_1.0.0_x64-setup.exe.sig", "latest.json"]);
   assert.equal(JSON.parse(gh.remote.get("latest.json")).platforms["windows-x86_64"].url, win.url);
   assert.equal(gh.calls.filter((call) => call === "release create").length, 1);
+  assert.equal(gh.createArgs[0][gh.createArgs[0].indexOf("--target") + 1], sealedCommit);
   assert.ok(!existsSync(path.join(dir, "state", "release-notes.md")));
 });
 

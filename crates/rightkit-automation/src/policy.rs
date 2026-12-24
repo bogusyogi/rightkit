@@ -132,7 +132,9 @@ pub fn classify_risk(label: &str) -> Option<RiskClass> {
         .filter(|w| !w.is_empty())
         .collect();
     let has = |set: &[&str]| words.iter().any(|w| set.contains(w));
-    if has(&["delete", "remove", "erase", "discard", "trash", "destroy"]) {
+    if has(&[
+        "delete", "remove", "erase", "discard", "trash", "destroy", "bin", "empty",
+    ]) {
         Some(RiskClass::Delete)
     } else if has(&[
         "send", "submit", "post", "publish", "reply", "share", "tweet", "signup", "register",
@@ -532,6 +534,8 @@ mod tests {
     #[test]
     fn risk_and_redaction() {
         assert_eq!(classify_risk("Delete account"), Some(RiskClass::Delete));
+        assert_eq!(classify_risk("Move to Bin"), Some(RiskClass::Delete));
+        assert_eq!(classify_risk("Empty Bin"), Some(RiskClass::Delete));
         assert_eq!(classify_risk("Send"), Some(RiskClass::Send));
         assert_eq!(classify_risk("Buy now"), Some(RiskClass::Purchase));
         assert_eq!(classify_risk("Close window"), Some(RiskClass::Close));

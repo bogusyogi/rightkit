@@ -30,7 +30,7 @@ use super::links::{self, Link};
 use super::mesh::{self, MeshChat, MeshFailure, MeshPeer};
 use super::roster;
 use super::said::{self, SaidError};
-use super::store::Store;
+use super::store::{Store, Switch};
 use super::{
     self as chat, Caller, Pick, SendOutcome, confirm, control, identify, install, local_identity,
     receipts,
@@ -2048,40 +2048,6 @@ const POLICY_USAGE: &str = "usage: @cli@ chat policy [list] [--json]
        @cli@ chat policy get <key> [--json]
        @cli@ chat policy set <key> on|off [--json]";
 
-/// The value of one `POLICY_SWITCHES` key; `None` for any other name.
-fn policy_read(store: &Store, key: &str) -> Option<bool> {
-    Some(match key {
-        "enabled" => store.chat_enabled(),
-        "terminalChats" => store.terminal_chats(),
-        "claudeProfiles" => store.claude_profiles(),
-        "codexWakeIdle" => store.codex_wake_idle(),
-        "claudeWakeIdle" => store.claude_wake_idle(),
-        "museWakeIdle" => store.muse_wake_idle(),
-        "codexAppDelivery" => store.codex_app_delivery(),
-        "codexHiddenDelivery" => store.codex_hidden_delivery(),
-        "chatReceiptNotices" => store.receipt_notices(),
-        "chatSocketFallback" => store.socket_fallback(),
-        _ => return None,
-    })
-}
-
-/// Writes one `POLICY_SWITCHES` key; `None` for any other name.
-fn policy_write(store: &Store, key: &str, on: bool) -> Option<std::io::Result<()>> {
-    Some(match key {
-        "enabled" => store.set_chat_enabled(on),
-        "terminalChats" => store.set_terminal_chats(on),
-        "claudeProfiles" => store.set_claude_profiles(on),
-        "codexWakeIdle" => store.set_codex_wake_idle(on),
-        "claudeWakeIdle" => store.set_claude_wake_idle(on),
-        "museWakeIdle" => store.set_muse_wake_idle(on),
-        "codexAppDelivery" => store.set_codex_app_delivery(on),
-        "codexHiddenDelivery" => store.set_codex_hidden_delivery(on),
-        "chatReceiptNotices" => store.set_receipt_notices(on),
-        "chatSocketFallback" => store.set_socket_fallback(on),
-        _ => return None,
-    })
-}
-
 /// The name as a `POLICY_SWITCHES` entry, or the reason it is not one this command sets.
 fn policy_key(key: &str) -> Result<&'static str, String> {
     if key == "claudeHookDelivery" {
@@ -2115,7 +2081,7 @@ fn policy(args: Vec<String>, machine: bool) -> Result<(), String> {
         [] | ["list"] => {
             let rows: Vec<(&str, bool)> = POLICY_SWITCHES
                 .iter()
-                .filter_map(|key| policy_read(&store, key).map(|on| (*key, on)))
+                .filter_map(|key| Switch::of(key).map(|switch| (*key, (switch.read)(&store))))
                 .collect();
             if machine {
                 let map: serde_json::Map<String, Value> = rows
@@ -2132,7 +2098,9 @@ fn policy(args: Vec<String>, machine: bool) -> Result<(), String> {
         }
         ["get", key] => {
             let key = policy_key(key)?;
-            let on = policy_read(&store, key).ok_or_else(|| format!("{key} could not be read"))?;
+            let on = Switch::of(key)
+                .map(|switch| (switch.read)(&store))
+                .ok_or_else(|| format!("{key} could not be read"))?;
             if machine {
                 println!("{}", json!({ "key": key, "value": on }));
             } else {
@@ -2147,7 +2115,8 @@ fn policy(args: Vec<String>, machine: bool) -> Result<(), String> {
                 "off" => false,
                 _ => return Err(format!("{key} takes on or off, not \"{value}\"")),
             };
-            policy_write(&store, key, on)
+            Switch::of(key)
+                .map(|switch| (switch.write)(&store, on))
                 .ok_or_else(|| format!("{key} could not be written"))?
                 .map_err(|e| format!("could not write {key} to policy.json: {e}"))?;
             if machine {
@@ -2648,11 +2617,12 @@ fn inbox(p: &Parsed, machine: bool) -> Result<(), String> {
 /// chat's own inbox and, without `--ack`, changes nothing.
 fn inbox_by_id(id: &str, acked: bool, machine: bool) -> Result<(), String> {
     let store = Store::open_default().map_err(|e| e.to_string())?;
-    let session = caller(&store, None)?.id;
+    let caller = caller(&store, None)?;
+    let session = caller.id;
     if session == chat::CLI_CALLER_ID {
         return Err("--id reads the inbox of the chat it runs in; run it inside that chat".into());
     }
-    let body = chat::codex_hook::kept_body(&session, id)
+    let body = chat::codex_hook::kept_body(&session, id, caller.detected)
         .ok_or_else(|| "no kept message with that id in this chat".to_string())?;
     if acked {
         chat::codex_hook::retrieved(&session, id);

@@ -1,6 +1,6 @@
 //! Sending through a running hub from another process: the hub publishes its state to
 //! `share-state.json`, takes commands from `share-commands/`, and this side follows the transfer
-//! until it ends. The host writes the command file and words every outcome.
+//! until it ends. The host words every outcome.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -8,8 +8,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-const STATE_FILE: &str = "share-state.json";
-const COMMANDS_DIR: &str = "share-commands";
+pub(crate) const STATE_FILE: &str = "share-state.json";
+pub(crate) const COMMANDS_DIR: &str = "share-commands";
 /// A state not rewritten for this long means the hub stopped.
 const STATE_FRESH_MS: u64 = 20_000;
 const POLL: Duration = Duration::from_millis(200);
@@ -124,20 +124,15 @@ impl Hub {
         self.saved_state()?["error"].as_str().map(str::to_string)
     }
 
-    /// Writes `body` as a new command file with `write`. `tag` marks the sender in the file name.
-    pub fn command(
-        &self,
-        tag: &str,
-        body: &Value,
-        write: impl FnOnce(&std::path::Path, &[u8]) -> std::io::Result<()>,
-    ) -> Result<(), HandOver> {
+    /// Writes `body` as a new command file. `tag` marks the sender in the file name.
+    pub fn command(&self, tag: &str, body: &Value) -> Result<(), HandOver> {
         let dir = self.state_dir.join(COMMANDS_DIR);
         std::fs::create_dir_all(&dir).map_err(HandOver::Folder)?;
         let micros = nanos() / 1000;
         let stamp = format!("{micros:020}-{tag}{}", std::process::id());
         let bytes = serde_json::to_vec(body)
             .map_err(|e| HandOver::Write(std::io::Error::other(e.to_string())))?;
-        write(&dir.join(format!("{stamp}.json")), &bytes).map_err(HandOver::Write)
+        write_plain(&dir.join(format!("{stamp}.json")), &bytes).map_err(HandOver::Write)
     }
 
     /// Follows a send to one peer that is already asked for. `before` is the state read before
@@ -310,6 +305,175 @@ impl Hub {
                 _ => {}
             }
         }
+    }
+}
+
+/// The writer for command files and the small state files beside them: replaced whole, readable by
+/// the account, not synced.
+pub fn write_plain(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let options = rightkit_fs::AtomicOptions {
+        private: false,
+        create_parents: false,
+        durable: false,
+    };
+    rightkit_fs::atomic_write_with(path, options, |file| file.write_all(bytes))
+        .map_err(|error| std::io::Error::other(error.to_string()))
+}
+
+/// Why a send through the hub did not finish.
+#[derive(Debug)]
+pub enum SendError {
+    HandOver(HandOver),
+    End(SendEnd),
+}
+
+impl SendEnd {
+    /// Whether files may already have reached the peer. `uncertain` is how the hub begins the
+    /// message of a failure it cannot judge.
+    pub fn may_have_started(&self, uncertain: &str) -> bool {
+        match self {
+            SendEnd::Silent { started } => *started,
+            SendEnd::Disappeared => true,
+            SendEnd::Failed(Some(message)) => message.starts_with(uncertain),
+            _ => false,
+        }
+    }
+}
+
+/// One row per nearby device in the state, for a listing.
+pub fn device_rows(state: &Value) -> Vec<Value> {
+    state["devices"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|d| {
+                    json!({"alias": d["alias"], "deviceType": d["deviceType"],
+                           "deviceModel": d["deviceModel"], "ip": d["ip"],
+                           "fingerprint": d["fingerprint"]})
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The files and folders a user named, made absolute, with their file count and total size.
+#[cfg(feature = "transport")]
+#[derive(Clone, Debug)]
+pub struct Outgoing {
+    pub paths: Vec<String>,
+    pub files: usize,
+    pub total: u64,
+}
+
+#[cfg(feature = "transport")]
+pub fn outgoing(args: &[String]) -> Result<Outgoing, crate::Error> {
+    let items: Vec<crate::SendItem> = args
+        .iter()
+        .map(|a| {
+            let path = PathBuf::from(a);
+            crate::SendItem::Path(if path.is_absolute() {
+                path
+            } else {
+                std::env::current_dir()
+                    .map(|d| d.join(&path))
+                    .unwrap_or(path)
+            })
+        })
+        .collect();
+    let entries = crate::send::expand(&items)?;
+    let paths = items
+        .iter()
+        .filter_map(|i| match i {
+            crate::SendItem::Path(p) => Some(p.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    Ok(Outgoing {
+        paths,
+        files: entries.len(),
+        total: entries.iter().map(|e| e.size).sum(),
+    })
+}
+
+/// The device a send goes to.
+#[cfg(feature = "transport")]
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub alias: String,
+    pub fingerprint: String,
+    pub lan_fingerprint: String,
+    pub blocked: bool,
+}
+
+/// The device `to` names; `none_nearby` is the answer when there is none at all.
+#[cfg(feature = "transport")]
+pub fn find_target(state: &Value, to: &str, none_nearby: &str) -> Result<Target, String> {
+    let devices: Vec<&Value> = state["devices"]
+        .as_array()
+        .map(|a| a.iter().collect())
+        .unwrap_or_default();
+    let pairs: Vec<(String, String)> = devices
+        .iter()
+        .map(|d| {
+            (
+                d["alias"].as_str().unwrap_or("").to_string(),
+                d["fingerprint"].as_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect();
+    let index = rightkit_app_cli::devices::choose(&pairs, to, none_nearby)?;
+    let (alias, fingerprint) = pairs[index].clone();
+    Ok(Target {
+        alias,
+        fingerprint,
+        lan_fingerprint: devices[index]["lanFingerprint"]
+            .as_str()
+            .unwrap_or("")
+            .to_string(),
+        blocked: devices[index]["state"].as_str() == Some("deny"),
+    })
+}
+
+impl Hub {
+    /// Asks the hub to send `paths` to `target` and follows it to the end. `tag` marks the sender
+    /// in the command file name.
+    #[cfg(feature = "transport")]
+    pub fn send(
+        &self,
+        tag: &str,
+        before: &Value,
+        target: &Target,
+        paths: &[String],
+        progress: impl FnMut(SendProgress<'_>),
+    ) -> Result<(), SendError> {
+        let request_id = request_id();
+        let body = send_command(&target.fingerprint, paths, &request_id, json!({}));
+        self.command(tag, &body).map_err(SendError::HandOver)?;
+        self.follow(
+            before,
+            &request_id,
+            &target.fingerprint,
+            &target.lan_fingerprint,
+            progress,
+        )
+        .map_err(SendError::End)
+    }
+
+    /// Asks for a send by device id, with `extra` fields, and follows it by request id alone.
+    pub fn send_to(
+        &self,
+        tag: &str,
+        before: &Value,
+        to: &str,
+        paths: &[String],
+        extra: Value,
+    ) -> Result<(), SendError> {
+        let request_id = request_id();
+        let body = send_command(to, paths, &request_id, extra);
+        self.command(tag, &body).map_err(SendError::HandOver)?;
+        self.follow_request(before, &request_id)
+            .map_err(SendError::End)
     }
 }
 

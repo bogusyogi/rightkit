@@ -117,8 +117,9 @@ pub fn normalized_path(value: &str) -> String {
 /// Reads up to the first 256,000 bytes, line by line, looking for a JSON
 /// object carrying a session id and workspace (`cwd`). For codex the
 /// candidate id/workspace live under a nested `payload` object; for claude
-/// they are top-level fields. Stops early once both a workspace and a
-/// non-default session id have been found.
+/// they are top-level fields. The workspace is the first `cwd`: later rows
+/// follow the agent's `cd`s into subfolders. Stops early once both a workspace
+/// and a non-default session id have been found.
 pub fn read_header(path: &Path, platform: Platform) -> std::io::Result<(String, String)> {
     let stem = path
         .file_stem()
@@ -182,7 +183,7 @@ pub fn read_header(path: &Path, platform: Platform) -> std::io::Result<(String, 
         }
         let cwd = payload.get("cwd").and_then(json_as_display_string);
         if let Some(cwd) = cwd {
-            if !cwd.is_empty() {
+            if workspace.is_empty() {
                 workspace = cwd;
             }
         }

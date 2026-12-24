@@ -25,7 +25,7 @@ log-bridge = ["tracing", "dep:tracing-log"]
 # `scrub::redact_key_tokens` and `redact_key_tokens_with`: stable salted tokens for `key=value` pairs in text lines (rightkit#520).
 token-hash = ["dep:rightkit-crypto"]
 # `timeline`: bounded, snapshot-based timeline paging over logs (frozen occurrence windows, random-bound cursors).
-timeline = ["dep:rightkit-crypto"]
+timeline = ["dep:rightkit-crypto", "dep:rightkit-time"]
 
 [dependencies]
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"] }
@@ -38,6 +38,7 @@ tracing = { version = "0.1", default-features = false, features = ["std"], optio
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "registry", "fmt", "json", "env-filter"], optional = true }
 tracing-log = { version = "0.2", default-features = false, features = ["std", "log-tracer"], optional = true }
 rightkit-crypto = {version = "0.1.0", path = "../rightkit-crypto", optional = true}
+rightkit-time = { version = "0.1.4", path = "../rightkit-time", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

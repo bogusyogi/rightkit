@@ -1,7 +1,20 @@
 # Changelog
 
 ## 0.5.0
+- Fix: turning AI polish off or removing a key while a file was being transcribed waited for the file to end, so the next dictation could still go to the cloud. The change now reaches the engine at once; only the engine restart waits. Not compiled.
+- Fix: a file timed out and its text was lost when the user dictated while it ran. `runtime::transcribe_file` now waits up to 900 s for any file size. Not compiled.
+- Fix: changing the language or speech model while a file was being transcribed failed the file. The change now applies when the file ends; dictations until then use the old one. Not compiled.
+- Fix: installing the shared speech model while a file was being transcribed failed as busy. It now waits for the file to end. Not compiled.
+- Fix: transcribing a long file held the runtime lock, so Quit froze the app and no dictation could start until it ended. `runtime::transcribe_file(path, verbatim)` holds the lock only to ready the engine and save the row; a host switches to it. A model switch or engine restart waits or is refused while `runtime::file_job_running()`. Not compiled.
+- Fix: Retry for a taken second send chord hid the warning and left the chord dead. It now registers the shortcuts again and keeps the warning if the chord is still taken. Not compiled.
+- **Breaking**, fix: the delivery tip never received the destination of an ordinary dictation. It now does; `lifecycle::emit_delivery_recorded` takes the target. Not compiled.
+- Fix: voice key commands showed the wrong word ("copy" showed Done, redo showed Saved). `command_outcome::classify` compares whole chords from the `chords=` field of `rightkit-dictation-command-host`; an older engine's detail classifies as `Other`. Not compiled.
+- Fix: starting a dictation from the menu froze the app until the microphone was live. The toggle now runs on its own thread. Not compiled.
+- Fix: releasing or cancelling push-to-talk with nothing recording left the pill on Processing. Processing now shows only when something is transcribing. Not compiled.
 
+- `settings_import` fixes: a refused settings open or an unreadable vocabulary fails the call, undo keeps later choices and never shortens history, shortcuts are saved together or else singly, `rollback` returns `UndoResult { kept }`, and `CommitPatch` takes the expected revision. Uses `PersistedVocabulary::check_loaded`. Written, not compiled.
+
+- `user_hotkeys`, `launch_notices`, `settings_import`, `app_host::standard::HostSurface`, `engine_events::spawn_voice_start`, `asr_compat::Thresholds::STANDARD`, `asr_compat_report::run_in_folders`, `mic_meter::channel_payload`, `dictation_control::repaste_after_focus_returns` and `DictationSurfaces::after_restore`: a shortcut set the user can change, a host without a pill, and taking over a sibling app's settings. Moved from a host app. Additive. Written, not compiled.
 - **Breaking**, fix: `dictation_control::set_history_retention` takes the number of rows the user agreed to lose and returns `RetentionChange`. A shorter period deleted older dictations and their cloud copies at once; it now answers `needsConfirm` with the number and changes nothing. Not compiled.
 - Breaking fix: `splash::retry` returns the error when the relaunch helper cannot start, and the application stays open for the host to tell the user. It used to fall back to `DictationShell::restart_app`, which quits first and could end with no application open. `restart_app` is removed from the trait; a host deletes its implementation.
 - The crate's own Windows test programs carry the Common Controls v6 manifest, so they start; without it every unit test died before it ran.

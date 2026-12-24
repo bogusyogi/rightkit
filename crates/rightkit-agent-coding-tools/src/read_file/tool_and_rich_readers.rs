@@ -275,8 +275,8 @@ impl Tool for ReadFileTool {
 struct TextWindow {
     rendered: String,
     complete: bool,
-    /// 0-based first line of the window and 0-based end (exclusive) of the real lines shown;
-    /// truncation marker rows are not counted.
+    /// 0-based first line of the window and 0-based end (exclusive) of the lines shown whole:
+    /// it stops at the first line that was cut.
     start: usize,
     shown_end: usize,
     reached_eof: bool,
@@ -306,6 +306,7 @@ fn read_text_file_window(
     let mut output_bytes = 0usize;
     let mut shown_lines = 0usize;
     let mut reached_eof = true;
+    let mut first_cut = None;
 
     while let Some((line, line_was_truncated)) = read_text_line(&mut reader)? {
         let line_index = line_number;
@@ -327,6 +328,7 @@ fn read_text_file_window(
         shown_lines += 1;
         selected.push(rendered);
         if line_was_truncated {
+            first_cut.get_or_insert(line_index);
             selected.push("[line truncated at 2,000 Unicode scalars]".to_string());
         }
     }
@@ -334,12 +336,16 @@ fn read_text_file_window(
     let mut output = selected.join("\n");
     let explicit_window = offset.is_some() || limit.is_some();
     let shown_from = start.saturating_add(1);
-    let shown_to = start + if newer { shown_lines } else { selected.len() };
+    let shown_to = start + shown_lines;
     // Older rule: a window that ends at end of file is complete wherever it began. Newer rule: only
     // a read that began at line 1 (or continued one) counts, which the file service decides from
     // the recorded window.
-    let complete = line_number == shown_to;
-    let window_was_capped = if newer { !reached_eof } else { !complete };
+    let all_lines_shown = line_number == shown_to;
+    let window_was_capped = if newer {
+        !reached_eof
+    } else {
+        !all_lines_shown
+    };
     let resume_at = if newer { shown_to + 1 } else { shown_to };
 
     if window_was_capped {
@@ -378,11 +384,25 @@ fn read_text_file_window(
 
     Ok(TextWindow {
         rendered: output,
-        complete,
+        // A cut line was not read, so neither was the file.
+        complete: all_lines_shown && first_cut.is_none(),
         start,
-        shown_end: start + shown_lines,
-        reached_eof,
+        shown_end: first_cut.unwrap_or(shown_to),
+        reached_eof: reached_eof && first_cut.is_none(),
     })
+}
+
+/// The 1-based number of the first line of `path` that `read_file` cannot show whole.
+pub(crate) fn first_cut_line(path: &Path) -> Option<usize> {
+    let mut reader = BufReader::new(std::fs::File::open(path).ok()?);
+    let mut number = 0;
+    while let Some((_, cut)) = read_text_line(&mut reader).ok()? {
+        number += 1;
+        if cut {
+            return Some(number);
+        }
+    }
+    None
 }
 
 /// Consume one line without allowing an unterminated multi-gigabyte line to
@@ -760,6 +780,25 @@ mod tests {
             PermissionMode::Bypass,
             WorkspaceTrust::Trusted,
         )
+    }
+
+    #[test]
+    fn a_read_with_a_cut_line_is_not_a_whole_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("long.txt");
+        std::fs::write(&path, format!("a\n{}\nc\n", "x".repeat(3_000))).unwrap();
+        for windows in [None, Some((None, false))] {
+            let window = read_text_file_window(&path, None, None, windows).unwrap();
+            assert!(!window.complete);
+            assert_eq!((window.shown_end, window.reached_eof), (1, false));
+        }
+
+        // The marker row is not a line: a file one line over the cap stays unread at its end.
+        let lines = format!("{}\n{}", "x".repeat(3_000), "y\n".repeat(DEFAULT_LINE_CAP));
+        std::fs::write(&path, lines).unwrap();
+        let window = read_text_file_window(&path, None, None, None).unwrap();
+        assert!(!window.complete);
+        assert!(window.rendered.contains("read is bounded"));
     }
 
     #[tokio::test]

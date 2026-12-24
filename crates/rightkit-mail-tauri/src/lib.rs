@@ -178,6 +178,7 @@ mail_commands! {
     commands::list_all_contacts,
     commands::create_contact,
     commands::update_contact,
+    commands::merge_contacts,
     commands::delete_contact,
     commands::list_contact_groups,
     commands::expand_contact_group,

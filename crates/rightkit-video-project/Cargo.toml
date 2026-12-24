@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-video-project"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Video project layer for Right Suite apps: project files, sources and their integrity, revisions on the timeline, render jobs, and portable project bundles."
@@ -30,7 +30,7 @@ rightkit-timeline = { version = "0.1.0", path = "../rightkit-timeline" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0" }
 thiserror = { version = "2.0" }
-rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "blake3"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.6", default-features = false, features = ["fs", "lock", "json", "blake3"], path = "../rightkit-fs" }
 rightkit-child-process = { version = "0.5.7", default-features = false, path = "../rightkit-child-process" }
 rightkit-audio = { version = "0.4.0", default-features = false, path = "../rightkit-audio" }
 rightkit-ffmpeg = { version = "0.3.0", default-features = false, features = ["native"], path = "../rightkit-ffmpeg" }

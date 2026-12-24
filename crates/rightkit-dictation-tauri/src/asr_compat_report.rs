@@ -13,6 +13,7 @@ use serde::Serialize;
 use crate::asr_compat::{
     evaluate, pick_sample, wav_duration_secs, wavs_newest_first, SamplePick, Thresholds, Verdict,
 };
+use crate::capture_folder::{prepare_root, Folders};
 
 /// The result the renderer reads. `status` is one of `needs_sample`, `needs_longer_sample`,
 /// `degraded`, `compatible`, `inconclusive`.
@@ -183,6 +184,7 @@ pub fn run_sample_check(
         labels,
     ))
 }
+
 /// [`run_sample_check`] with the engine this process runs. Blocking. Logs
 /// `asr_compatibility_test` with the start and the status, or `asr_compatibility_test_failed`.
 pub fn run_on_runtime(
@@ -192,27 +194,62 @@ pub fn run_on_runtime(
     labels: &CompatLabels,
     current_profile: impl FnOnce() -> String,
 ) -> Result<CompatReport, String> {
-    use crate::telemetry::log_message;
-    log_message("asr_compatibility_test", "started");
-    let result = run_sample_check(
-        audio_dir,
+    run_logged(
+        || Ok(audio_dir.to_path_buf()),
         thresholds,
         fallback_profile,
         labels,
         current_profile,
-        |path| {
-            let transcript =
-                crate::runtime_lock::runtime_lock_for_commands()?.transcribe_file(path)?;
-            Ok(SampleTranscript {
-                words: transcript
-                    .words
-                    .iter()
-                    .map(|word| (word.start_ms, word.end_ms))
-                    .collect(),
-                text: transcript.text,
-            })
-        },
-    );
+    )
+}
+
+/// [`run_on_runtime`] over the captured-audio folders, prepared first; folders that cannot be
+/// prepared are a failed test.
+pub fn run_in_folders(
+    folders: &Folders,
+    thresholds: &Thresholds,
+    fallback_profile: &'static str,
+    labels: &CompatLabels,
+    current_profile: impl FnOnce() -> String,
+) -> Result<CompatReport, String> {
+    run_logged(
+        || Ok(prepare_root(folders)?.join("audio")),
+        thresholds,
+        fallback_profile,
+        labels,
+        current_profile,
+    )
+}
+
+fn run_logged(
+    audio_dir: impl FnOnce() -> Result<PathBuf, String>,
+    thresholds: &Thresholds,
+    fallback_profile: &'static str,
+    labels: &CompatLabels,
+    current_profile: impl FnOnce() -> String,
+) -> Result<CompatReport, String> {
+    use crate::telemetry::log_message;
+    log_message("asr_compatibility_test", "started");
+    let result = audio_dir().and_then(|audio_dir| {
+        run_sample_check(
+            &audio_dir,
+            thresholds,
+            fallback_profile,
+            labels,
+            current_profile,
+            |path| {
+                let transcript = crate::runtime::transcribe_file(path, false)?;
+                Ok(SampleTranscript {
+                    words: transcript
+                        .words
+                        .iter()
+                        .map(|word| (word.start_ms, word.end_ms))
+                        .collect(),
+                    text: transcript.text,
+                })
+            },
+        )
+    });
     match &result {
         Ok(report) => log_message("asr_compatibility_test", report.status),
         Err(error) => log_message("asr_compatibility_test_failed", error),
