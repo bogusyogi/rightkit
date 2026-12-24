@@ -1163,6 +1163,10 @@ where
                     record,
                     ..
                 }) => {
+                    if self.policy.accept_remote_over_local(&header, rh) {
+                        // The zone holds a newer version: a queued upload of this one is over.
+                        queued_unseen.insert(header.id.clone());
+                    }
                     if let Ok(remote_item) = self.mapper.decode(record) {
                         if self
                             .policy
@@ -1262,7 +1266,7 @@ where
         }
 
         // ---- Uploads ----
-        // Drop queued ids whose item no longer exists locally.
+        // Drop queued ids whose item no longer exists locally or has a newer version in the zone.
         let stale: Vec<String> = queued_unseen
             .into_iter()
             .filter(|id| self.store.ledger().pending_uploads.contains(id))

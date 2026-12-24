@@ -615,6 +615,47 @@ fn a_deferred_download_does_not_replace_a_newer_edit_the_full_drive_refused() {
     assert_eq!(sent.text("text").as_deref(), Some("from-b"));
 }
 
+#[test]
+fn an_upload_the_full_drive_refused_never_replaces_a_newer_version_in_the_zone() {
+    let zone = MemoryBackend::new();
+    let mut a = device(&zone, false);
+    a.local.put("n", "v1", 100, 100);
+    a.pass();
+    let (local, busy) = (Local::default(), Arc::new(AtomicBool::new(false)));
+    let clock = Arc::new(TestClock(AtomicI64::new(1_000_000)));
+    let mut engine = SyncEngineBuilder::new(
+        Arc::new(NoteMapper),
+        Arc::new(zone.clone()),
+        Arc::new(BusyStore(local.clone(), busy.clone())),
+        Box::new(MemoryStorage::default()),
+    )
+    .clock(clock.clone())
+    .build()
+    .unwrap();
+    let mut pass = || {
+        clock.0.fetch_add(3_600_000, Ordering::SeqCst);
+        engine.run_pass().outcome
+    };
+    assert_eq!(pass(), PassOutcome::Synced);
+    local.put("n", "older", 100, 500);
+    zone.refuse_saves(Some((0, full_drive())));
+    assert!(matches!(pass(), PassOutcome::Unavailable(_)));
+
+    // The other device writes a later version, which this store cannot take yet.
+    zone.refuse_saves(None);
+    a.local.put("n", "newer", 100, 600);
+    a.pass();
+    busy.store(true, Ordering::SeqCst);
+    for _ in 0..2 {
+        assert!(matches!(pass(), PassOutcome::Pending(_)));
+        let kept = zone.record("n").unwrap();
+        assert_eq!(kept.text("text").as_deref(), Some("newer"));
+    }
+    busy.store(false, Ordering::SeqCst);
+    assert_eq!(pass(), PassOutcome::Synced);
+    assert_eq!(local.text("n").as_deref(), Some("newer"));
+}
+
 /// Announces the device in every pass, and answers requests as [`ReqHooks`] does.
 struct AnnouncingHooks;
 impl PassHooks for AnnouncingHooks {
