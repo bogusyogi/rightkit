@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -151,5 +152,102 @@ func TestNothingIsRecordedWithoutTheOptIn(t *testing.T) {
 	})
 	if returned || opened || !strings.Contains(r.skipped, "BLOCKED") || !strings.Contains(r.skipped, "RK_TEST_OPT_IN=1") {
 		t.Errorf("went on %v, app opened %v, skipped %q", returned, opened, r.skipped)
+	}
+}
+
+func TestNothingIsRecordedWithoutAHistoryToCleanUp(t *testing.T) {
+	t.Setenv("RK_TEST_OPT_IN", "1")
+	for name, app := range map[string]App{"no tracker": {}, "a tracker that takes no row": {History: &History{}}} {
+		r, returned := record(func(r testing.TB) {
+			RecordToSeal(r, func() App { return app }, SealRun{OptIn: "RK_TEST_OPT_IN", Chord: "Ctrl+Space"})
+		})
+		if returned || !strings.Contains(r.failure, "history") {
+			t.Errorf("%s: went on %v, failure %q", name, returned, r.failure)
+		}
+	}
+}
+
+func TestASealThatFailedCannotBePassedByTheHost(t *testing.T) {
+	for want, seal := range map[string]Seal{
+		"discarded the recording": {Events: 1, Discarded: true},
+		"not confirmed sealed":    {Events: 1, Unconfirmed: true},
+		"":                        {Events: 1},
+	} {
+		for name, hasJudge := range map[string]bool{"no host verdicts": false, "host verdicts": true} {
+			ran := false
+			run := SealRun{Note: func(string) {}}
+			if hasJudge {
+				run.Judge = func(Seal) { ran = true }
+			}
+			r, returned := record(func(r testing.TB) { run.judge(r, seal) })
+			if returned != (want == "") || !strings.Contains(r.failure, want) || ran != (hasJudge && want == "") {
+				t.Errorf("%q, %s: went on %v, host ran %v, failure %q", want, name, returned, ran, r.failure)
+			}
+		}
+	}
+}
+
+// tabScreen is a history tab whose rows hold texts.
+type tabScreen struct{ texts *[]string }
+
+func (s tabScreen) Do(_ string, params map[string]any) (json.RawMessage, error) {
+	matches := []map[string]any{}
+	if params["selector"] == ".rows" {
+		for _, text := range *s.texts {
+			matches = append(matches, map[string]any{"text": text})
+		}
+	}
+	return json.Marshal(map[string]any{"count": len(matches), "matches": matches})
+}
+func (tabScreen) WaitFor(map[string]any, time.Duration) {}
+func (tabScreen) Click(string)                          {}
+func (tabScreen) Wait(string, string, time.Duration)    {}
+func (tabScreen) Screenshot(string)                     {}
+
+func cancellations(texts *[]string) Cancellations {
+	return Cancellations{
+		Screen:   tabScreen{texts: texts},
+		At:       HistoryPage{Rows: ".rows", Within: 10 * time.Millisecond},
+		delivery: 10 * time.Millisecond,
+	}
+}
+
+func TestACancelledRecordingAddsExactlyOneRow(t *testing.T) {
+	for name, c := range map[string]struct {
+		added []string
+		want  string
+	}{
+		"one row":  {added: []string{"the new one here"}, want: "the new one here"},
+		"no row":   {},
+		"two rows": {added: []string{"the new one here", "another new one"}},
+	} {
+		texts := []string{"an older one here"}
+		added := ""
+		r, returned := record(func(r testing.TB) {
+			added = cancellations(&texts).Added(r, 3, func() { texts = append(slices.Clone(c.added), texts...) })
+		})
+		if returned != (c.want != "") || added != c.want {
+			t.Errorf("%s: went on %v, added %q, failure %q", name, returned, added, r.failure)
+		}
+		if c.want == "" && !strings.Contains(r.failure, "a new cancelled transcript was saved") {
+			t.Errorf("%s: failure %q", name, r.failure)
+		}
+	}
+}
+
+func TestOnlyTheChosenTranscriptLeavesTheTab(t *testing.T) {
+	rows := []string{"newest", "older", "oldest"}
+	for name, c := range map[string]struct {
+		now    []string
+		passes bool
+	}{
+		"the newest gone": {now: []string{"older", "oldest"}, passes: true},
+		"nothing gone":    {now: rows},
+		"another gone":    {now: []string{"newest", "oldest"}},
+	} {
+		r, returned := record(func(r testing.TB) { cancellations(&c.now).WaitRemoved(r, rows, "older", "newest") })
+		if returned != c.passes || (!c.passes && !strings.Contains(r.failure, "only the chosen transcript was removed")) {
+			t.Errorf("%s: went on %v, failure %q", name, returned, r.failure)
+		}
 	}
 }

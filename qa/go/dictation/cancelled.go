@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bogusyogi/rightkit/qa/go/appdriver"
 	"github.com/bogusyogi/rightkit/qa/go/liveapp"
@@ -18,6 +19,8 @@ type Cancellations struct {
 	Tab HistoryTab
 	// Home is the control that leaves the history page.
 	Home string
+	// delivery bounds the wait of Added; zero is the wait for any delivery.
+	delivery time.Duration
 }
 
 // Open shows the tab.
@@ -51,7 +54,11 @@ func (c Cancellations) Added(t testing.TB, minimum int, record func()) string {
 	appdriver.Check(t, err)
 	c.Screen.Click(c.Home)
 	record()
-	return liveapp.WaitUntil(t, "a new cancelled transcript was saved", deliveryWait, func() (string, bool, error) {
+	wait := c.delivery
+	if wait == 0 {
+		wait = deliveryWait
+	}
+	return liveapp.WaitUntil(t, "a new cancelled transcript was saved", wait, func() (string, bool, error) {
 		c.Open()
 		after, err := c.Texts()
 		if err != nil {

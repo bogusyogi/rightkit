@@ -5,6 +5,7 @@ package appdriver
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/bogusyogi/rightkit/qa/go/daemon"
@@ -15,13 +16,13 @@ import (
 
 // Door is what a service's door named while it was open.
 type Door struct {
-	PID             uint32
-	suite           daemon.Suite
-	service, client string
+	PID     uint32
+	options daemon.ConnectOptions
 }
 
 // ReadDoor connects to service as client on the user's suite, where the real app listens, reads the process it names and
-// hangs up. It skips the test as BLOCKED unless the environment variable optIn is 1.
+// hangs up; a door that names no process is an error. It skips the test as BLOCKED unless the environment variable optIn
+// is 1.
 func ReadDoor(t testing.TB, optIn, service, client string) (Door, error) {
 	t.Helper()
 	journeys.Gate(t, optIn, "this connects to the service on the user's own suite")
@@ -29,12 +30,20 @@ func ReadDoor(t testing.TB, optIn, service, client string) (Door, error) {
 	if err != nil {
 		return Door{}, err
 	}
-	conn, err := daemon.Connect(suite, service, client)
+	return openDoor(daemon.ConnectOptions{Suite: suite, Service: service, App: client, Deadline: daemon.DefaultDeadline})
+}
+
+func openDoor(options daemon.ConnectOptions) (Door, error) {
+	conn, err := daemon.ConnectWith(options)
 	if err != nil {
 		return Door{}, err
 	}
 	defer conn.Close()
-	return Door{PID: conn.Record().PID, suite: suite, service: service, client: client}, nil
+	pid := conn.Record().PID
+	if pid == 0 {
+		return Door{}, fmt.Errorf("the %s door names no process", options.Service)
+	}
+	return Door{PID: pid, options: options}, nil
 }
 
 // Running says whether the door named a process and that process lives.
@@ -42,7 +51,7 @@ func (d Door) Running() bool { return d.PID != 0 && owner.ProcessAlive(d.PID) }
 
 // Listening says whether the door still takes a connection.
 func (d Door) Listening() bool {
-	conn, err := daemon.Connect(d.suite, d.service, d.client)
+	conn, err := daemon.ConnectWith(d.options)
 	if err != nil {
 		return false
 	}
@@ -59,7 +68,7 @@ type Health struct {
 	Raw          json.RawMessage `json:"-"`
 }
 
-// ReadHealth sends the health order and reads its answer.
+// ReadHealth sends the health order and reads its answer; an answer whose ok is not true is an error.
 func ReadHealth(s Doer) (Health, error) {
 	var health Health
 	raw, err := s.Do("health", nil)
@@ -70,13 +79,16 @@ func ReadHealth(s Doer) (Health, error) {
 		return health, err
 	}
 	health.Raw = raw
+	if !health.OK {
+		return health, fmt.Errorf("health.ok is not true: %s", raw)
+	}
 	return health, nil
 }
 
-// RequireHealth fails the test unless the door answers health.
+// RequireHealth fails the test unless the door answers health with ok true.
 func RequireHealth(t owner.TB, s Doer) {
 	t.Helper()
-	if _, err := s.Do("health", nil); err != nil {
+	if _, err := ReadHealth(s); err != nil {
 		t.Fatalf("the owner door answers health: %v", err)
 	}
 }

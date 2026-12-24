@@ -123,6 +123,9 @@ test("windows: a plain install names its binary for {installedBinary}, and an un
     assert.throws(() => expandQaArg(`--x={${name}}`, {}), new RegExp(`qa\\.args uses \\{${name}\\}`));
   }
   assert.equal(expandQaArg("--plain", {}), "--plain", "only a placeholder the value uses is required");
+  for (const typo of ["installedBinry", "installedbinary", "constructor"]) {
+    assert.throws(() => expandQaArg(`--x={${typo}}`, { installedBinary: "/demo" }), new RegExp(`qa\\.args uses \\{${typo}\\}`));
+  }
 });
 
 test("mac: a plain DMG names the executable its Info.plist declares, and none when that file is missing", () => {

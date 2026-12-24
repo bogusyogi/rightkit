@@ -67,6 +67,12 @@ func (r KilledRestore[S, D]) Test(t *testing.T) {
 	if t.Failed() {
 		return
 	}
+	r.judge(t, state, before, data)
+}
+
+// judge is what the parent does once the killed session is closed: it checks the state, then the data.
+func (r KilledRestore[S, D]) judge(t testing.TB, state S, before D, data func() D) {
+	t.Helper()
 	r.Check(state)
 	if changed := before.Changed(data()); len(changed) > 0 {
 		t.Errorf("the data is not as it was before the kill: %d differences, first: %s", len(changed), changed[0])

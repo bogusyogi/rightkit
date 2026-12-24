@@ -35,7 +35,8 @@ func ReadSeal(log string) Seal {
 	}
 }
 
-// SealRun is one recording, started and stopped by the global hotkey, that only has to seal. No words are expected.
+// SealRun is one recording, started and stopped by the global hotkey, that only has to seal. No words are expected. A
+// discarded or unconfirmed recording always fails the test.
 type SealRun struct {
 	// OptIn is the environment variable that must be 1 for the recording to run; without it the test is skipped as
 	// BLOCKED.
@@ -49,12 +50,29 @@ type SealRun struct {
 	Within, Settle time.Duration
 	Target         desktopinput.PasteTargetOptions
 	Note           func(string)
-	// Judge gets what the log says, while the paste target is still open: a failure in it aborts the dictation.
+	// Judge, when set, adds the host's own verdicts on what the log says, once the seal has passed and while the paste
+	// target is still open: a failure in it aborts the dictation.
 	Judge func(Seal)
 }
 
-// RecordToSeal records into a paste target and hands what the log says of the seal to run.Judge. open gives the app, with
-// its history tracked; it runs once the hotkey is known to be good.
+// judge fails the test on a recording that did not seal, then runs the host's own verdicts.
+func (run SealRun) judge(t testing.TB, seal Seal) {
+	t.Helper()
+	run.Note(fmt.Sprintf("seal events %d, discarded %t, unconfirmed %t", seal.Events, seal.Discarded, seal.Unconfirmed))
+	if seal.Discarded {
+		t.Fatalf("the engine discarded the recording at the stop")
+	}
+	if seal.Unconfirmed {
+		t.Fatalf("the stop was not confirmed sealed")
+	}
+	if run.Judge != nil {
+		run.Judge(seal)
+	}
+}
+
+// RecordToSeal records into a paste target and fails the test unless the recording is sealed at its stop. open gives the
+// app; it runs once the hotkey is known to be good. An app that tracks no history, or whose tracker takes no further row,
+// is refused before anything is recorded: the recording would stay in the user's history.
 func RecordToSeal(t testing.TB, open func() App, run SealRun) {
 	t.Helper()
 	journeys.Gate(t, run.OptIn, "this records through the computer's global hotkey and microphone")
@@ -63,6 +81,9 @@ func RecordToSeal(t testing.TB, open func() App, run SealRun) {
 		t.Fatalf("the dictation hotkey: %v", err)
 	}
 	app := open()
+	if app.History == nil || app.History.full() {
+		t.Fatalf("no history tracker can take the row of this recording, so it would stay in the user's history")
+	}
 	WithPasteTarget(t, app, run.Target, func(field Field) {
 		press := func(what string) {
 			t.Helper()
@@ -79,6 +100,6 @@ func RecordToSeal(t testing.TB, open func() App, run SealRun) {
 		missing := fmt.Sprintf("the stop wrote no capture_seal event within %d s", int(run.Within/time.Second))
 		field.WaitLog(t, missing, run.Within, captureSeal)
 		field.Pause(t, run.Settle)
-		run.Judge(ReadSeal(eventlog.From(t, app.Log, field.Mark)))
+		run.judge(t, ReadSeal(eventlog.From(t, app.Log, field.Mark)))
 	})
 }

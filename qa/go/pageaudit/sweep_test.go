@@ -107,6 +107,10 @@ func TestASizeSweepRefusesWhatItCannotPass(t *testing.T) {
 	if failure, _ := sizes(pages, "", camera{dir: t.TempDir(), controls: inside}); !strings.Contains(failure, "is empty") {
 		t.Errorf("a missing picture: %q", failure)
 	}
+	none := camera{dir: t.TempDir(), controls: `{"count":0,"matches":[]}`, picture: "png"}
+	if failure, _ := sizes(pages, "", none); !strings.Contains(failure, "the page home") || !strings.Contains(failure, "matches no control") {
+		t.Errorf("no control: %q", failure)
+	}
 }
 
 func TestAThemeSweepRefusesNoPageAndAMissingPicture(t *testing.T) {

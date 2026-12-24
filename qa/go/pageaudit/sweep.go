@@ -58,7 +58,7 @@ func (a ThemeSweep) Run(t testing.TB, s Camera, osName string, width, height uin
 }
 
 // SizeSweep takes a picture of the top and the bottom of every page at each window size. It fails on a control that
-// leaves the window sideways.
+// leaves the window sideways, and on a page where it finds no control.
 type SizeSweep struct {
 	Shell appdriver.Shell
 	// Area, when set, stands between the size and the page in each picture's name.
@@ -72,6 +72,13 @@ type SizeSweep struct {
 func outsideWidth(t testing.TB, s appdriver.Screen, page string, width uint32) []string {
 	t.Helper()
 	controls := fmt.Sprintf("[data-page=%[1]s] button, [data-page=%[1]s] a, [data-page=%[1]s] input, [data-page=%[1]s] select", page)
+	found, err := appdriver.All(s, controls)
+	if err != nil {
+		t.Fatalf("page controls: %v", err)
+	}
+	if len(found) == 0 {
+		t.Fatalf("the page %s: %s matches no control, so nothing would be looked at", page, controls)
+	}
 	clipped, err := appdriver.OutsideWidth(s, controls, width)
 	if err != nil {
 		t.Fatalf("page controls: %v", err)

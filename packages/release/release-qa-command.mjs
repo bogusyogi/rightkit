@@ -82,12 +82,12 @@ export function evidencePathFromOutput(stdout) {
 export const SOURCE_QA_REMOVED = "source QA is removed (GATE-CONTRACT GC-A07): QA journeys run after the build against the installed dev copy";
 
 /**
- * A `qa.args` value with its `{name}` placeholders filled from `known`. It refuses, by name, one the value uses and this
- * run does not know, so the runner is never handed an empty path.
+ * A `qa.args` value with its `{name}` placeholders filled from `known`. It refuses, by name, any the value uses that
+ * `known` has no value for, a misspelled one too, so the runner is never handed an empty path or a literal placeholder.
  */
 export function expandQaArg(value, known) {
-  return String(value).replace(/\{(sealedDir|releaseId|installedApp|installedDir|installedBinary|qaRoot)\}/g, (placeholder, name) => {
-    if (!known[name]) throw new Error(`qa.args uses ${placeholder}, but this run does not know it`);
+  return String(value).replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (placeholder, name) => {
+    if (!Object.hasOwn(known, name) || !known[name]) throw new Error(`qa.args uses ${placeholder}, but this run does not know it`);
     return String(known[name]);
   });
 }

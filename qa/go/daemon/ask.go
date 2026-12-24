@@ -25,7 +25,11 @@ func ConnectDefault(t interface {
 
 // Order connects to service as app, sends one order and hangs up. The error is the connect's or the order's.
 func Order(suite Suite, service, app, method string, params any) (json.RawMessage, error) {
-	client, err := Connect(suite, service, app)
+	return orderWith(ConnectOptions{Suite: suite, Service: service, App: app, Deadline: DefaultDeadline}, method, params)
+}
+
+func orderWith(options ConnectOptions, method string, params any) (json.RawMessage, error) {
+	client, err := ConnectWith(options)
 	if err != nil {
 		return nil, err
 	}
