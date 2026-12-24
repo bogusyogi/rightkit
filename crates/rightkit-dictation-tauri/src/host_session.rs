@@ -13,7 +13,7 @@ pub struct HostSession {
     pub hidden: bool,
 }
 
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn start_in_order(
     session: HostSession,
     observe_focus: impl FnOnce(),
