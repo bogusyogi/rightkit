@@ -450,7 +450,7 @@ test("[T6] mirror-root-artifact in a split mirrors a file from the bound target 
 
 /** A Tauri-shaped fixture app, a snapshot of its commit and a LIVE door run naming them; `targetExtra` shapes the mac target. */
 function splitApp(t, { targetExtra = {}, files = {} } = {}) {
-  const config = fixture({ platform: "mac", macSigning: true, packageCommand: { cmd: "false" }, targetExtra, files });
+  const config = fixture({ platform: "mac", macSigning: true, targetExtra: { macPackage: {}, prePackage: undefined, package: undefined, ...targetExtra }, files });
   const repo = fs.realpathSync(path.dirname(config));
   const c1 = fixtureGit(repo, "rev-parse", "HEAD"); const tree = fixtureGit(repo, "rev-parse", `${c1}^{tree}`);
   const snap = path.join(tmp(t, "rk-art-snap-"), "snapshot");

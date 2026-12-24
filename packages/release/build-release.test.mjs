@@ -216,12 +216,15 @@ for (const evidenceSource of ["enrollment-pending-advisory", "committed-git-tree
 }
 
 // A realistic app on every host: the tool, signing and registry probes of the admission answer from the fixture environment.
+// A mac release is signed only from the app the gate stored, so a fixture names a target the gate can build.
+// macPackage replaces the hand-written prePackage and package scripts.
+const GATE_BUILT_MAC = { macPackage: {}, prePackage: undefined, package: undefined };
 const buildOf = (config, args, { env = {}, platform = "mac" } = {}) => spawnSync(process.execPath, [build, "--config", config, "--platform", platform, ...args], {
   cwd: path.dirname(config), encoding: "utf8", env: managedEnv(config, { platform, env }),
 });
 
 test("general build dry-run is filesystem-pure, prints the admission rows and never starts its package command", { skip: NEEDS_MAC_SESSION },() => {
-  const config = fixture({ platform: "mac", macSigning: true, packageCommand: { cmd: "false" } });
+  const config = fixture({ platform: "mac", macSigning: true, packageCommand: { cmd: "false" }, configExtra: { assembly: { mac: {} } } });
   const root = path.dirname(config);
   const before = readdirSync(root).sort();
   const result = buildOf(config, ["--dry-run"]);
@@ -233,7 +236,7 @@ test("general build dry-run is filesystem-pure, prints the admission rows and ne
 });
 
 test("build --dry-run exits with the admission verdict: the rightkit#946 repro (no buildInputs.include) fails with a row and no stack", { skip: NEEDS_MAC_SESSION },() => {
-  const config = fixture({ platform: "mac", macSigning: true, buildInputs: null });
+  const config = fixture({ platform: "mac", macSigning: true, buildInputs: null, targetExtra: GATE_BUILT_MAC });
   const result = buildOf(config, ["--dry-run"]);
   assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
   assert.match(result.stderr, /^right-release build: build-inputs: release config must declare non-empty buildInputs\.include paths$/m);
@@ -243,7 +246,7 @@ test("build --dry-run exits with the admission verdict: the rightkit#946 repro (
 
 test("an admission-red build leaves no lock, state directory, cache, snapshot or install behind", { skip: NEEDS_MAC_SESSION },(t) => {
   const log = path.join(tempRoot("right-build-tools-log-"), "calls.log");
-  const config = editConfig(fixture({ platform: "mac", macSigning: true }), (value) => {
+  const config = editConfig(fixture({ platform: "mac", macSigning: true, configExtra: { assembly: { mac: {} } } }), (value) => {
     delete value.targets.mac.package;
     value.distribution.provider = "r2-postrights";
     value.checks = ["typecheck"];
@@ -575,9 +578,9 @@ test("ios seal fails on a missing receipt, changed IPA bytes, another file name,
 });
 
 // ---- behaviour: which platforms build accepts, and which need a package command ------------------------------------------
-function dryRunIn(platform, targets) {
+function dryRunIn(platform, targets, extra = {}) {
   const root = tempRoot("right-build-platforms-");
-  writeFileSync(path.join(root, "right-release.config.mjs"), `export default { app: 'fixture', version: '1.0.0', targets: ${JSON.stringify(targets)} };\n`);
+  writeFileSync(path.join(root, "right-release.config.mjs"), `export default { app: 'fixture', version: '1.0.0', targets: ${JSON.stringify(targets)}, ...${JSON.stringify(extra)} };\n`);
   for (const args of [["init", "--initial-branch", "main"], ["config", "user.email", "test@example.com"], ["config", "user.name", "Test"], ["add", "."], ["commit", "-m", "init"]]) execFileSync("git", args, { cwd: root });
   return spawnSync(process.execPath, [build, "--config", "right-release.config.mjs", "--platform", platform, "--dry-run"], { cwd: root, encoding: "utf8" });
 }
@@ -589,7 +592,8 @@ test("a package command is demanded for mac and win, not for android and ios", {
     assert.deepEqual(result.rows, [{ id: "package-command", tier: "files", status: "n/a", detail: "android and ios build without a package command" }]);
   }
   for (const platform of ["mac", "win"]) {
-    const result = dryRunIn(platform, { [platform]: { signed: true } });
+    // An assembled app is the one mac or win target the sign half takes that still needs its own package command.
+    const result = dryRunIn(platform, { [platform]: { signed: true, prePackage: { cmd: "node" } } }, { assembly: { [platform]: {} } });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, new RegExp(`package-command: fixture has no ${platform} package command`));
   }

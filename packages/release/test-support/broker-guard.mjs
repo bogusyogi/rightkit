@@ -18,7 +18,7 @@
 // Child processes inherit the guard through NODE_OPTIONS, which installation appends to.
 // Not shipped: lives under test-support/, outside package.json "files".
 import childProcess from "node:child_process";
-import fs, { appendFileSync, mkdtempSync, realpathSync, statSync } from "node:fs";
+import fs, { appendFileSync, mkdirSync, mkdtempSync, realpathSync, statSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import net from "node:net";
 import os from "node:os";
@@ -472,7 +472,11 @@ export function installBrokerGuard() {
   // broker, which points TMPDIR under its managed root) hands this process. A test that wrote a fake `target` under such a
   // name passed by hand and failed through the broker (2026-10-27). One per-run temp root, free of those names, is set as
   // TMPDIR/TEMP/TMP so os.tmpdir() in this process and every child answers the same.
-  process.env.RIGHTKIT_TEST_TMP ??= realpathSync.native(mkdtempSync(path.join(hermeticTempBase(), "rk-hermetic-")));
+  if (!process.env.RIGHTKIT_TEST_TMP) {
+    const base = hermeticTempBase();
+    mkdirSync(base, { recursive: true }); // a Windows host need not have the fallback folder
+    process.env.RIGHTKIT_TEST_TMP = realpathSync.native(mkdtempSync(path.join(base, "rk-hermetic-")));
+  }
   for (const name of ["TMPDIR", "TEMP", "TMP"]) process.env[name] = process.env.RIGHTKIT_TEST_TMP;
   process.env.RIGHTKIT_GUARD_DATA_ROOT ??= realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "rightkit-release-test-root-")));
   process.env.RIGHTKIT_DATA_ROOT = process.env.RIGHTKIT_GUARD_DATA_ROOT;
