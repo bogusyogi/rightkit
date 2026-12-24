@@ -318,10 +318,11 @@ fn effect_tool_matches(pattern: &str, tool: &str) -> bool {
     pattern == "*"
         || pattern == tool
         || CLAUDE_TOOLS.iter().any(|(claude, hosts)| {
-            // The one cron tool also schedules, so listing or removing must not open it.
+            // The one cron tool also schedules, so listing or removing must not open it, and
+            // `notebook` also edits cells, so reading must not open it.
             // `file_service` also moves and deletes, so only its own name opens it.
             claude.eq_ignore_ascii_case(pattern)
-                && !matches!(*claude, "CronDelete" | "CronList")
+                && !matches!(*claude, "CronDelete" | "CronList" | "NotebookRead")
                 && tool != "file_service"
                 && hosts.contains(&tool)
         })
@@ -335,6 +336,10 @@ fn deny_entry_matches(entry: &str, tool: &str) -> bool {
     let name = match_form(entry.split('(').next().unwrap_or_default().trim());
     let tool = match_form(tool);
     wildcard_matches(&name, &tool)
+        // `*chrome-devtools*` also means the cleaned MCP name.
+        || (tool.starts_with("mcp__")
+            && name.contains('*')
+            && wildcard_matches(&name.replace(['-', '.'], "_"), &tool))
         || (name.starts_with("mcp__") && wildcard_matches(&format!("{name}__*"), &tool))
         || CLAUDE_TOOLS.iter().any(|(claude, hosts)| {
             hosts.contains(&tool.as_str()) && wildcard_matches(&name, &claude.to_ascii_lowercase())
@@ -348,7 +353,7 @@ fn match_form(name: &str) -> String {
     if !name.starts_with("mcp__") {
         return name;
     }
-    name.split("__")
+    name.splitn(3, "__")
         .map(|part| {
             let mut clean = String::with_capacity(part.len());
             for c in part.chars() {
@@ -511,6 +516,15 @@ mod tests {
             ("mcp__*__*create*", &create),
             ("mcp__git*__create_issue", &create),
             ("*create*", &create),
+            ("*chrome-devtools*", &click),
+            (
+                "mcp__mcp-proxy__github__create_issue",
+                &rightkit_mcp::sanitize_tool_name("mcp-proxy", "github__create_issue"),
+            ),
+            (
+                "mcp__mcp-proxy__github__*",
+                &rightkit_mcp::sanitize_tool_name("mcp-proxy", "github__create_issue"),
+            ),
         ] {
             assert!(denied(entry, tool, "{}"), "{entry} {tool}");
         }
@@ -570,6 +584,7 @@ mod tests {
             ("Bash(git *)", "shell"),
             ("Bash*", "shell"),
             ("CronList", "schedule_cron"),
+            ("NotebookRead", "notebook"),
         ] {
             assert!(!allowed(entry, tool), "{entry} {tool}");
         }
