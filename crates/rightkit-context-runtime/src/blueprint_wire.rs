@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rightkit_child_process::{run_command_capture, CaptureOptions, OwnedCommand};
+use rightkit_child_process::{run_git_read, CaptureOptions};
 use rightkit_repo_graph::change_baseline::ProblemInputs;
 use rightkit_repo_graph::diagnostic_problem::{AnalysisStatus, Problem};
 use rightkit_repo_graph::sensor_key::digest_parts;
@@ -154,16 +154,11 @@ fn append_receipts(root: &str, lines: &[String]) {
 }
 
 fn committed_content(root: &Path, relative: &str) -> Option<Vec<u8>> {
-    let mut command = OwnedCommand::new("git");
-    command
-        .command_mut()
-        .args(["show", &format!("HEAD:./{relative}")])
-        .current_dir(root);
     let options = CaptureOptions::new()
         .stdout_cap(MAX_TRACKED_BYTES)
         .stderr_cap(0)
         .timeout(GIT_SHOW_DEADLINE);
-    let output = run_command_capture(command, None, &options).ok()?;
+    let output = run_git_read(root, ["show", &format!("HEAD:./{relative}")], &options).ok()?;
     if output.timed_out || output.stdout.truncated || !output.status.success() {
         return None;
     }

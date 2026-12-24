@@ -173,7 +173,7 @@ fn stop_dictation_for_session(
     emit_observed_states(shell, &observed);
     telemetry::utterance_timeline::mark(|t| &mut t.pill_processing_ms);
     let state = result?;
-    emit_delivery_recorded(shell, &state);
+    emit_delivery_recorded(shell, &state, None);
     Ok(state)
 }
 
@@ -222,7 +222,7 @@ fn stop_dictation_from_pill_for_session(
     emit_observed_states(shell, &observed);
     telemetry::utterance_timeline::mark(|t| &mut t.pill_processing_ms);
     let state = result?;
-    emit_delivery_recorded(shell, &state);
+    emit_delivery_recorded(shell, &state, None);
     Ok(state)
 }
 
@@ -285,7 +285,7 @@ pub fn cancel_dictation_inner(
     });
     emit_observed_states(shell, &observed);
     let state = result?;
-    emit_delivery_recorded(shell, &state);
+    emit_delivery_recorded(shell, &state, None);
     Ok(state)
 }
 
@@ -1227,7 +1227,7 @@ fn stop_dictation_and_send_for_session(
     telemetry::utterance_timeline::mark(|t| &mut t.pill_processing_ms);
     match result {
         Ok(state) => {
-            emit_delivery_recorded(shell, &state);
+            emit_delivery_recorded(shell, &state, None);
             Ok(state)
         }
         Err(err) => {

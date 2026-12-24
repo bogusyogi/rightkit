@@ -1,11 +1,7 @@
 //! The APNs transport over `rightkit-http`'s async client (feature `apns-http`).
 //!
-//! This is the one file that depends on an HTTP stack. APNs speaks HTTP/2 only, and `rightkit-http`'s
-//! client advertises HTTP/1.1 only today (its reqwest `http2` feature is off), so until the owner decides
-//! to let `rightkit-http` enable HTTP/2 (which adds the `h2` crate to that crate's tree) a send through this
-//! transport reaches APNs over HTTP/1.1 and APNs refuses it; the error comes back as "no answer" and
-//! [`send_alert`](super::send_alert) reports a retry. Nothing else in this crate changes with the decision:
-//! the choice is one feature line in `rightkit-http` and one in this crate's manifest.
+//! This is the one file that depends on an HTTP stack. APNs speaks HTTP/2 only, so this client
+//! turns it on; other users of `rightkit-http` stay on HTTP/1.1.
 
 use std::time::Duration;
 
@@ -30,6 +26,7 @@ impl HttpPushTransport {
         let config = ClientConfig {
             retry: RetryPolicy::none(),
             max_redirects: 0,
+            http2: true,
             ..ClientConfig::default()
         };
         let client = AsyncClient::new(config).map_err(|_| PushError::Invalid("http client"))?;
@@ -64,5 +61,16 @@ impl PushTransport for HttpPushTransport {
             &response.body,
             response.header("retry-after"),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_apns_client_asks_for_http2() {
+        let transport = HttpPushTransport::new().unwrap();
+        assert!(transport.client.config().http2);
     }
 }

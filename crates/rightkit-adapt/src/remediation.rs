@@ -1049,7 +1049,9 @@ pub fn target_for_issue_family(family: &str) -> InterventionTarget {
         | "verification_theatre"
         | "false_completion_claim"
         | "instruction_noncompliance" => InterventionTarget::Guard,
-        "unproductive_broad_searching" | "false_not_found" => InterventionTarget::ContextRetrieval,
+        "unproductive_broad_searching" | "false_not_found_after_search" => {
+            InterventionTarget::ContextRetrieval
+        }
         "repeated_scope_expansion" | "unaccepted_plan_change" => InterventionTarget::Orchestration,
         _ => InterventionTarget::SkillOrProcedure,
     }

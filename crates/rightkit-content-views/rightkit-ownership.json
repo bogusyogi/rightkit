@@ -1,0 +1,14 @@
+{
+  "package": "rightkit-content-views",
+  "capabilities": [
+    {
+      "capability": "embedded-content-views",
+      "summary": "Remote pages as child web views of an app window, with per-slot profiles and an origin rule",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

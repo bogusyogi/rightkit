@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { useWorkspaceFile } from "./useWorkspaceFile.js";
+import { keepLineEndings } from "@rightkit/agent-ui-core/state/editorBufferStore";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";
 
 const MEMORY_PATH = "CLAUDE.md";
@@ -26,12 +27,13 @@ export function useMemoryFiles(config: DaemonConfig | null, workspaceRoot: strin
   workspaceRef.current = workspaceRoot;
 
   const edit = useCallback(
-    (value: string) => {
+    (typed: string) => {
+      const value = keepLineEndings(typed, file.response?.content ?? "");
       draftRef.current = value;
       setDraftWorkspaceRoot((current) => current ?? workspaceRoot);
       setDraft(value);
     },
-    [workspaceRoot],
+    [file.response?.content, workspaceRoot],
   );
   const reRead = useCallback(async () => {
     draftRef.current = null;

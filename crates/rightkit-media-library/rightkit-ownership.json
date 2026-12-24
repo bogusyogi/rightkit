@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-media-library",
+  "capabilities": [
+    {
+      "capability": "media-library",
+      "summary": "Media library on SQLite: opened-history, watchlist, playback progress and unified search with optional TMDB watch providers.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

@@ -144,6 +144,7 @@ test("only a ready, changed and settled buffer can be saved", () => {
   assert.deepEqual(workspaceFileActions(buffer), { canRevert: true, canSave: true });
   assert.deepEqual(workspaceFileActions({ ...buffer, status: "stale" }), { canRevert: true, canSave: false });
   assert.deepEqual(workspaceFileActions({ ...buffer, status: "error" }), { canRevert: true, canSave: false });
+  assert.deepEqual(workspaceFileActions({ ...buffer, status: "error", saveFailed: true }), { canRevert: true, canSave: true });
   assert.deepEqual(workspaceFileActions({ ...buffer, dirty: false }), { canRevert: false, canSave: false });
   assert.deepEqual(workspaceFileActions({ ...buffer, loading: true }), { canRevert: false, canSave: false });
 });

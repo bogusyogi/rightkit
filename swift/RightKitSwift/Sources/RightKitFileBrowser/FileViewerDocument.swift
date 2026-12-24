@@ -91,7 +91,8 @@ extension FileViewerDocument {
 
     public mutating func received(revisions newRevisions: [CachedFileRevision]) {
         revisions = newRevisions
-        if content.isEmpty, let revision = newRevisions.first {
+        // Only before any load has succeeded: an emptied file has an etag, so an old revision stays out.
+        if etag.isEmpty, content.isEmpty, let revision = newRevisions.first {
             content = revision.content
             originalContent = revision.content
             etag = revision.etag
@@ -125,11 +126,28 @@ extension FileViewerDocument {
         return FileWriteRequest(path: filePath, content: content, expectedEtag: nil)
     }
 
+    /// Marks everything in `content` as saved, so text typed during the write is lost on close.
+    /// Use `saved(etag:content:)` with the text that was sent.
+    @available(*, deprecated, message: "Pass the sent text: saved(etag:content:), or .writtenContent in the flow.")
     public mutating func saved(etag newEtag: String) {
         isSaving = false
         etag = newEtag
         originalContent = content
         if exitEditingAfterSave {
+            isEditing = false
+            showDiff = false
+        }
+        exitEditingAfterSave = false
+        errorMessage = nil
+        conflict = nil
+    }
+
+    /// Use this when the written text is known: text typed while the write ran stays unsaved and keeps editing open.
+    public mutating func saved(etag newEtag: String, content savedContent: String) {
+        isSaving = false
+        etag = newEtag
+        originalContent = savedContent
+        if exitEditingAfterSave, content == savedContent {
             isEditing = false
             showDiff = false
         }

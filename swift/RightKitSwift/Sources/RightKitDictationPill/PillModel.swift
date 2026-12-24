@@ -304,8 +304,7 @@ public final class RightKitPillModel: ObservableObject {
             // otherwise start a capsule resize that cancels the mode resize, or collapse it
             // immediately after it lands. Drop them, then take the hover state that is actually on
             // screen so the mode resize below is computed from it rather than from a stale `isHovered`.
-            cancelPendingHoverCallbacks()
-            controller?.reconcileHoverFromPointer()
+            syncHoverWithPointer()
         }
         let transitionNeeded = Self.shouldTransitionModePresentation(from: presentedMode, to: next)
         var transitionApplied = false
@@ -476,13 +475,22 @@ public final class RightKitPillModel: ObservableObject {
 
     /// Cancel the delayed hover-exit and its collapse completion, so a hover callback queued before
     /// a mode change cannot interrupt the mode resize or undo it one frame later. The hover state
-    /// is re-read from the pointer immediately afterwards (see `reconcileHoverFromPointer`).
+    /// is re-read from the pointer immediately afterwards (see `syncHoverWithPointer`).
     private func cancelPendingHoverCallbacks() {
         hoverExit?.cancel()
         hoverExit = nil
         hoverCollapseFinish?.cancel()
         hoverCollapseFinish = nil
         isHoverCollapsing = false
+    }
+
+    /// Drops queued hover callbacks and clears a hover the pointer no longer gives.
+    private func syncHoverWithPointer() {
+        cancelPendingHoverCallbacks()
+        // An exit the host already reported is not reported again, so the cancelled one is applied here.
+        guard controller?.reconcileHoverFromPointer() == false else { return }
+        cancelPendingHoverCallbacks()
+        isHovered = false
     }
 
     private func completeHoverExit() {
@@ -541,7 +549,10 @@ public final class RightKitPillModel: ObservableObject {
         let mode = RightKitPillLimits.hintIDRange.contains(id) ? id : Self.hiddenHint
         if mode != Self.hiddenHint {
             cancelAuxiliaryRetire()
-            cancelPendingHoverCallbacks()
+            let wasHovered = isHovered
+            syncHoverWithPointer()
+            // An error waits while hovered; restart its expiry if the exit that would have is gone.
+            if wasHovered && !isHovered && self.mode == .error { scheduleStatusDismiss(for: .error) }
             // A visible hint suppresses idle controls, so an idle hover must not leave an empty
             // expanded capsule behind the hint. Recording controls intentionally remain available.
             if self.mode == .idle { isHovered = false }

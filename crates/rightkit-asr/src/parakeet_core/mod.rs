@@ -30,7 +30,7 @@ pub use beam::{prune_global_stable, prune_time_synchronous_stable, BeamHypothesi
 pub use bias::{BiasScorer, ContextBias, NoBias};
 pub use detok::{
     assemble_pieces, assemble_timed_pieces, is_skippable_special, strip_mandatory_fillers,
-    strip_mandatory_fillers_text, DetokPolicy, Detokenized,
+    strip_mandatory_fillers_text, strip_mandatory_fillers_text_for, DetokPolicy, Detokenized,
 };
 pub use policy::{
     DecodePolicy, ModelSemantics, PruningMode, MACOS_POST_C0239763_EMIT_REWARD, WINDOWS_EMIT_REWARD,

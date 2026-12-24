@@ -19,6 +19,8 @@ pub struct SequenceAnomalyDetector {
     unigrams: HashMap<String, usize>,
     /// Total transitions observed for probability estimation.
     total_transitions: usize,
+    /// The last observed action, which the next one follows.
+    previous: Option<String>,
 }
 
 impl SequenceAnomalyDetector {
@@ -30,6 +32,7 @@ impl SequenceAnomalyDetector {
             bigrams: HashMap::new(),
             unigrams: HashMap::new(),
             total_transitions: 0,
+            previous: None,
         }
     }
 
@@ -37,6 +40,9 @@ impl SequenceAnomalyDetector {
     /// This learns the normal transition patterns.
     pub fn observe(&mut self, action: &str) {
         *self.unigrams.entry(action.to_string()).or_insert(0) += 1;
+        if let Some(previous) = self.previous.replace(action.to_string()) {
+            self.record_transition(&previous, action);
+        }
     }
 
     /// Record a transition from one action to the next.
@@ -104,14 +110,12 @@ impl SequenceAnomalyDetector {
 
     /// Train the detector with a known-good sequence (e.g., a successful agent run).
     pub fn train_sequence(&mut self, actions: &[String]) {
+        // One run's last action does not lead into the next run's first.
+        self.previous = None;
         for action in actions {
             self.observe(action);
         }
-
-        // Record all transitions in the sequence
-        for window_slice in actions.windows(2) {
-            self.record_transition(&window_slice[0], &window_slice[1]);
-        }
+        self.previous = None;
     }
 
     /// Return the current bigram count for a transition.
@@ -262,6 +266,16 @@ mod tests {
             score < 0.3,
             "old anomalous prefix outside window should not dominate current score"
         );
+    }
+
+    #[test]
+    fn observed_transitions_are_learned() {
+        let mut detector = SequenceAnomalyDetector::new(10);
+        for action in ["shell", "shell", "shell"] {
+            detector.observe(action);
+        }
+        assert_eq!(detector.bigram_count("shell", "shell"), 2);
+        assert!(!detector.is_anomalous(&["shell".to_string(), "shell".to_string()], 0.75));
     }
 
     #[test]
