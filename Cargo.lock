@@ -14005,6 +14005,7 @@ dependencies = [
  "rightkit-fs",
  "rightkit-llm",
  "rightkit-ocr",
+ "rightkit-review",
  "rightkit-search",
  "rightkit-timeline",
  "rightkit-transcript",

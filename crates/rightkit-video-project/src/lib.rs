@@ -36,6 +36,7 @@ pub mod probe;
 pub mod project;
 pub mod reframe_track;
 pub mod render;
+pub mod reuse;
 pub mod source;
 pub mod still;
 pub mod tools;

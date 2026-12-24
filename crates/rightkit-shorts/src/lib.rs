@@ -25,6 +25,7 @@ pub mod propose;
 pub mod ranking;
 pub mod score;
 pub mod short;
+pub mod trim;
 
 pub use audio::{
     audio_adjustment, window_audio, AudioAdjustment, AudioFeatures, LaughterSpan, LoudnessSample,
