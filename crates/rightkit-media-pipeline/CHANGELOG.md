@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Fixed: `studio.production.build` called the video hand-off `ready` for a product reference on this computer, which the video view refuses. It is `blocked` with the reason `video_local_ref` now, and `image_url` is set only for an http(s) reference. Not compiled. (audit viewright-044-1)
 - **Breaking**: requires `rightkit-media-gen` 0.3.0, whose types are in this crate's API. A step that would upload a local file to fal stops with `upload_confirmation_required`.
 - Security: a run id, a workflow's step ids and `out_name` of `cutright_finish` must be plain names. `..` or a slash in one could read or write outside the folder it names a file in.
 - Security: probe, compose, transcribe, dubbing, finishing, motion and brief commands and a run's inputs refuse a network or device path from its text, before the disk is asked (`rightkit_media_gen::caller_path`, 0.2.5). On Windows, looking at such a path contacts that server.

@@ -1,9 +1,8 @@
 //! Stable release identity and per-process boot identity.
 
+use rightkit_app_cli::stamp::{build_stamp, hex_field};
 use rightkit_fs::digest::sha256_bytes;
 use std::sync::OnceLock;
-
-const STAMP_FILE: &str = "build-stamp.json";
 
 struct SourceIdentity {
     commit: String,
@@ -11,27 +10,11 @@ struct SourceIdentity {
     kind: &'static str,
 }
 
-fn lowercase_hex(value: &str, len: usize) -> bool {
-    value.len() == len
-        && value
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 fn read_stamp() -> Option<(String, String)> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    let bytes = [
-        dir.join(STAMP_FILE),
-        dir.join("..").join("Resources").join(STAMP_FILE),
-    ]
-    .iter()
-    .find_map(|path| std::fs::read(path).ok())?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let commit = value.get("commit")?.as_str()?;
-    let tree = value.get("tree_sha256")?.as_str()?;
-    (lowercase_hex(commit, 40) && lowercase_hex(tree, 64))
-        .then(|| (commit.to_string(), tree.to_string()))
+    let stamp = build_stamp()?;
+    let commit = hex_field(&stamp, "commit", 40)?;
+    let tree = hex_field(&stamp, "tree_sha256", 64)?;
+    Some((commit.to_string(), tree.to_string()))
 }
 
 /// The `build-stamp.json` shipped beside the executable; a build without one is `dev`.

@@ -2,7 +2,10 @@
 
 ## 0.5.20
 - **Security:** new `run_git_read`, `run_git_read_with_stdin` and `export_tree`: git reads a repository that somebody else may have prepared and can start no program its config names. `git_program` finds the git to run. Not compiled. (audit mailright-006-1)
+- `UsageSampler`: this process's usage once per interval, with the CPU percent since the sample before. Moved from a host.
 
+- Additive, from a host: `show`. Written, not compiled.
+- Additive, moved from a host: `ReadLedger`, bytes read per named reader against the process total. Not compiled or run.
 - Moved from a host, written, not compiled: `sibling::launch`, an alias launcher for the program beside this one.
 - Fixed (macOS and Linux): the parent-death watchdog could keep a pipe that another thread opened just before the fork, so the reader of that pipe saw no end until the watched child left. It now closes those too.
 - Fixed (macOS): the parent-death watchdog left once the group leader exited, so a member that ignored `SIGTERM` kept running. After the supervisor's exit it now waits until the group is empty, or sends `SIGKILL` after two seconds. A leader that exits first (also before the watchdog registered it) now leaves the watchdog waiting 200 ms for the supervisor's exit, as on Linux. A supervisor that exits later than that is unchanged: the leader left on its own and members it left running are not signalled. A leader id of 0 or 1, or the supervisor's own group, is now refused (`InvalidInput`). Not compiled or run.

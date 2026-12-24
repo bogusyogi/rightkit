@@ -23,7 +23,8 @@
 //! A figure the host cannot report is `None`; it is never reported as zero.
 
 use std::io;
-use std::time::Duration;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 /// One snapshot of the current process's resource usage.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -82,6 +83,45 @@ impl ProcessUsage {
 /// Resource usage of the current process, computed now.
 pub fn process_usage() -> io::Result<ProcessUsage> {
     imp::sample()
+}
+
+/// This process's usage sampled at most once per interval, with the CPU percent since the
+/// sample before.
+pub struct UsageSampler {
+    every: Duration,
+    last: Mutex<Option<(Instant, Option<ProcessUsage>)>>,
+}
+
+impl UsageSampler {
+    pub const fn new(every: Duration) -> Self {
+        Self {
+            every,
+            last: Mutex::new(None),
+        }
+    }
+
+    /// Samples when the interval has passed since the last sample. `Some` carries the sample and
+    /// the CPU percent over the time since the one before, or the reason sampling failed; `None`
+    /// means nothing to report: not due yet, or no earlier sample to compare with.
+    pub fn due(&self) -> Option<io::Result<(ProcessUsage, f64)>> {
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        let previous = *last;
+        if previous.is_some_and(|(at, _)| at.elapsed() < self.every) {
+            return None;
+        }
+        let usage = process_usage();
+        *last = Some((Instant::now(), usage.as_ref().ok().copied()));
+        drop(last);
+        let usage = match usage {
+            Ok(usage) => usage,
+            Err(error) => return Some(Err(error)),
+        };
+        let Some((at, Some(before))) = previous else {
+            return None;
+        };
+        let percent = usage.rates_since(&before, at.elapsed()).cpu_percent;
+        Some(Ok((usage, percent)))
+    }
 }
 
 /// Resident memory summed over one remembered process and the descendants found while it

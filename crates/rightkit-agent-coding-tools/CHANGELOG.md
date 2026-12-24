@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- **Security:** `browser_act action=upload` gives a page no file that the agent may not read. The read deny list (`.env`, keys, configured globs) did not hold there, so a page could be handed such a file and send it on. A path relative to the workspace now works too. Not compiled.
 
 - New `shell::WriteGrantSandboxAdapter`: the native sandbox with one extra folder a program may write (`granting`; Linux, macOS). **Breaking:** `repository_root::worktree_add_refusal` takes the granted folders as a list. New `repository_root::{settled_folder, in_open_temporary_folder, worktree_data_refusal}`, which name that folder without following a link later and say why a repository cannot have one. Not compiled. (audit mailright-006-1)
 - **Security:** `repository_root::linked_worktree_source` believes a worktree's `.git` file only when the repository it names has that worktree, and never names a folder inside the worktree or the parent of a shared folder that is no `.git`. New `shell::WriteGrantSandboxAdapter::settled` (all systems) holds a launch to resolved folders: one that was swapped for a link, even for the moment in which the sandbox is prepared, refuses it. New `linked_worktree_data`: git's folder for a linked worktree. Not compiled.

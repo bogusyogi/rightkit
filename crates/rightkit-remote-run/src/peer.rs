@@ -229,7 +229,7 @@ fn short(text: &str) -> String {
     text.chars().take(16).collect()
 }
 
-fn home() -> Option<PathBuf> {
+pub(crate) fn home() -> Option<PathBuf> {
     let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     rightkit_env::var_os(name)
         .map(PathBuf::from)
@@ -1497,4 +1497,258 @@ impl PeerRuns {
         }
         Ok(json!({ "ok": true }))
     }
+}
+
+const ARTIFACT_FLAGS: [&str; 3] = ["--dmg", "--installer", "--payload-manifest"];
+const NEVER: [&str; 4] = ["upload", "publish", "publish-update", "github"];
+const DETACHED: [&str; 3] = ["install-app", "qa", "ship"];
+
+/// The host's values for [`release_plan`].
+pub struct ReleasePolicy<'a> {
+    pub args_max: usize,
+    pub arg_bytes_max: usize,
+    /// Run before `gate build` and `right-release ship`.
+    pub build_intent: fn() -> Preparation,
+    /// Repositories whose job may name `--dest installed`.
+    pub own_repos: &'a [&'a str],
+    /// The running application's install and executable.
+    pub own_app: fn() -> Option<(PathBuf, PathBuf)>,
+    pub canonical: fn(&Path) -> Option<PathBuf>,
+}
+
+/// The release job family: `gate preflight` and `gate build`, and the `right-release` subcommands
+/// that never upload or publish, with paths confined to the checkout.
+pub fn release_plan(
+    argv: &[String],
+    root: &Path,
+    site: Option<JobSite<'_>>,
+    policy: &ReleasePolicy,
+) -> Result<Plan, Refusal> {
+    let refused = |why: &str| {
+        (
+            "job_refused".to_string(),
+            format!("{why}; peer run takes gate preflight|build and right-release doctor|check|package|install-app|qa, or ship --no-upload"),
+        )
+    };
+    if argv.len() < 2 || argv.len() > policy.args_max {
+        return Err(refused("the job needs a program and a subcommand"));
+    }
+    if let Some(bad) = argv.iter().find(|a| !plain_arg(a, policy.arg_bytes_max)) {
+        return Err(refused(&format!(
+            "the argument {bad:?} is not a plain flag or value (no absolute paths, no ..)"
+        )));
+    }
+    match (argv[0].as_str(), argv[1].as_str()) {
+        ("gate", "preflight" | "build") => {
+            let mut rest = argv[2..].iter();
+            while let Some(arg) = rest.next() {
+                match arg.as_str() {
+                    "--workspace" | "--to" => {
+                        if rest.next().is_none_or(|v| v.starts_with('-')) {
+                            return Err(refused(&format!("{arg} needs a value")));
+                        }
+                    }
+                    "--json" | "--dry-run" | "." => {}
+                    other => {
+                        return Err(refused(&format!(
+                            "gate {} does not take {other} here (the commit is set by --commit, and --detach would hide the exit code)",
+                            argv[1]
+                        )))
+                    }
+                }
+            }
+            Ok(Plan {
+                label: "gate",
+                program: "gate",
+                args: argv[1..].to_vec(),
+                detached: false,
+                package: None,
+                before: (argv[1] == "build").then(policy.build_intent),
+            })
+        }
+        ("right-release", sub) => {
+            if NEVER.contains(&sub) || argv.iter().any(|a| NEVER.contains(&a.as_str())) {
+                return Err(refused(&format!(
+                    "{sub}: uploading or publishing is never run this way"
+                )));
+            }
+            let allowed = matches!(
+                sub,
+                "doctor" | "check" | "package" | "install-app" | "qa" | "ship"
+            );
+            if !allowed {
+                return Err(refused(&format!(
+                    "right-release {sub} is not in the family"
+                )));
+            }
+            if sub == "ship" && !argv.iter().any(|a| a == "--no-upload") {
+                return Err(refused("right-release ship runs only with --no-upload"));
+            }
+            let mut args = Vec::with_capacity(argv.len());
+            args.push(sub.to_string());
+            let mut rest = argv[2..].iter();
+            while let Some(arg) = rest.next() {
+                match arg.as_str() {
+                    "--dry-run" | "--help" | "--json" | "--list" | "--no-upload" => {
+                        args.push(arg.clone());
+                        continue;
+                    }
+                    "--platform"
+                    | "--tier"
+                    | "--stage"
+                    | "--release"
+                    | "--resume-from"
+                    | "--only"
+                    | "--app-name"
+                    | "--bundle-id"
+                    | "--exe"
+                    | "--payload"
+                    | "--dest"
+                    | "--config"
+                    | "--qualification-plan" => {}
+                    flag if ARTIFACT_FLAGS.contains(&flag) => {}
+                    _ => return Err(refused(&format!("{arg} is not a peer release flag"))),
+                }
+                let value = rest
+                    .next()
+                    .filter(|v| !v.starts_with('-'))
+                    .ok_or_else(|| refused(&format!("{arg} needs a value")))?;
+                args.push(arg.clone());
+                if arg == "--dest" && (sub != "install-app" || value != "installed") {
+                    return Err(refused(
+                        "the only explicit install destination is installed",
+                    ));
+                }
+                let Some(job) = &site else {
+                    args.push(value.clone());
+                    continue;
+                };
+                let path = if ARTIFACT_FLAGS.contains(&arg.as_str()) {
+                    root.join(value)
+                } else if arg == "--config" || arg == "--qualification-plan" {
+                    job.cwd.join(value)
+                } else if arg == "--dest" {
+                    let Some((installed, _)) = (policy.own_app)()
+                        .filter(|_| cfg!(windows) && policy.own_repos.contains(&job.repo))
+                    else {
+                        return Err(refused("installed requires the Windows app's own repo"));
+                    };
+                    args.push(installed.to_string_lossy().into_owned());
+                    continue;
+                } else {
+                    args.push(value.clone());
+                    continue;
+                };
+                let path = (policy.canonical)(&path)
+                    .filter(|p| p.starts_with(root) && p.is_file())
+                    .ok_or_else(|| refused(&format!("{arg} needs a file inside the checkout")))?;
+                args.push(path.to_string_lossy().into_owned());
+            }
+            Ok(Plan {
+                label: "right-release",
+                program: "node",
+                args,
+                detached: DETACHED.contains(&sub),
+                package: Some(NodePackage {
+                    package: &["@rightkit", "release"],
+                    bin: "right-release",
+                }),
+                before: (sub == "ship").then(policy.build_intent),
+            })
+        }
+        _ => Err(refused(&format!(
+            "{} {} is not in the family",
+            argv[0], argv[1]
+        ))),
+    }
+}
+
+/// The tool folders a job's PATH is made of.
+pub fn tool_path() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    #[cfg(unix)]
+    {
+        if let Some(home) = home() {
+            dirs.push(home.join("Library/RustRight/bin"));
+            dirs.push(home.join(".cargo/bin"));
+            dirs.push(home.join(".local/bin"));
+            dirs.push(home.join("Library/pnpm/bin"));
+        }
+        for dir in [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin",
+        ] {
+            dirs.push(PathBuf::from(dir));
+        }
+    }
+    #[cfg(windows)]
+    {
+        let var = |name: &str| rightkit_env::var_os(name).map(PathBuf::from);
+        if let Some(local) = var("LOCALAPPDATA") {
+            dirs.push(
+                local
+                    .join("RustRight")
+                    .join("release")
+                    .join("current")
+                    .join("bin"),
+            );
+            dirs.push(local.join("pnpm").join("bin"));
+            dirs.push(local.join("pnpm"));
+            dirs.push(local.join("Orthic Labs/Legion/current/bin"));
+        }
+        if let Some(node) = var("NVM_SYMLINK").filter(|p| p.is_absolute()) {
+            dirs.push(node);
+        }
+        if let Some(home) = home() {
+            dirs.push(home.join(".cargo").join("bin"));
+        }
+        if let Some(roaming) = var("APPDATA") {
+            dirs.push(roaming.join("npm"));
+        }
+        if let Some(files) = var("ProgramFiles") {
+            dirs.push(files.join("nodejs"));
+            dirs.push(files.join("Git").join("cmd"));
+        }
+        let root = var("SystemRoot").unwrap_or_else(|| PathBuf::from("C:\\Windows"));
+        dirs.push(root.join("System32"));
+        dirs.push(root.clone());
+        dirs.push(root.join("System32").join("Wbem"));
+        dirs.push(root.join("System32").join("WindowsPowerShell").join("v1.0"));
+    }
+    dirs
+}
+
+/// The install this program runs from, when it sits in its `Helpers` folder: the application
+/// folder (the bundle on macOS) and its main executable.
+pub fn installed_app(windows_exe: &str, mac_exe: &str) -> Option<(PathBuf, PathBuf)> {
+    let exe = std::env::current_exe().ok()?;
+    let helpers = exe.parent()?;
+    if helpers.file_name()? != "Helpers" {
+        return None;
+    }
+    let root = helpers.parent()?;
+    if cfg!(windows) {
+        Some((root.to_path_buf(), root.join(windows_exe)))
+    } else {
+        let bundle = root.parent()?;
+        Some((bundle.to_path_buf(), root.join("MacOS").join(mac_exe)))
+    }
+}
+
+/// Whether a job replaces an application: `argv` names one of `names` (lower case), or the
+/// checkout's package is `package`.
+pub fn targets_app(argv: &[String], root: &Path, names: &[&str], package: &str) -> bool {
+    let named = argv.iter().any(|a| {
+        let lower = a.to_ascii_lowercase();
+        names.iter().any(|name| lower.contains(name))
+    });
+    let packaged = std::fs::read_to_string(root.join("package.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .is_some_and(|v| v["name"] == package);
+    named || packaged
 }

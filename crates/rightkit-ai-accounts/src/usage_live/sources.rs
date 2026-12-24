@@ -215,11 +215,32 @@ pub(super) fn config_plan(root: &Value) -> Option<String> {
     })
 }
 
-/// The Codex tokens the host read from the sign-in file.
-pub struct CodexTokens {
+/// The tokens of the Codex sign-in file.
+pub(super) struct CodexTokens {
     pub access_token: String,
     pub account_id: String,
     pub id_token: Option<String>,
+}
+
+/// The tokens object of `auth.json` in [`codex_home`]; an access token and an account id are
+/// required.
+pub(super) fn codex_tokens() -> Result<CodexTokens, Status> {
+    let dir = codex_home().ok_or(Status::SignIn)?;
+    let root = read_small_json(&dir.join("auth.json"))?;
+    let text = |key: &str| {
+        root.path(&["tokens", key])
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+    };
+    let token = text("access_token").ok_or(Status::SignIn)?;
+    let account = text("account_id").ok_or(Status::SignIn)?;
+    Ok(CodexTokens {
+        access_token: token,
+        account_id: account,
+        id_token: text("id_token"),
+    })
 }
 
 pub(super) struct CodexLogin {

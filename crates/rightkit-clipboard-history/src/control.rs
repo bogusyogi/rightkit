@@ -107,6 +107,43 @@ pub struct Naming {
     pub add: Option<String>,
 }
 
+/// A passing message over the browser.
+pub struct Message {
+    pub text: String,
+    pub alert: bool,
+    pub at: Instant,
+    pub millis: u64,
+}
+
+/// What the line under the cards says; the host words it.
+pub enum Footer {
+    ConfirmDelete(usize),
+    ConfirmBoard {
+        name: String,
+        count: usize,
+    },
+    /// Another process is keeping the history.
+    Locked,
+    Message {
+        text: String,
+        alert: bool,
+    },
+    PinnedMegabytes(u64),
+    Items(usize),
+}
+
+/// Why the browser has no card to show; the host words it.
+pub enum Empty<'a> {
+    /// The history is from a newer version.
+    Newer,
+    Unreadable,
+    NoMatches,
+    History,
+    Pinned,
+    /// An empty board, with its name while the board is known.
+    Board(Option<&'a str>),
+}
+
 /// A deletion waiting for Return.
 pub enum Confirm {
     Delete(Vec<String>),
@@ -213,6 +250,65 @@ impl Default for Browse {
 }
 
 impl Browse {
+    /// The footer in order of precedence: a waiting confirmation, a held history, a live
+    /// message, the pinned size, then the count of a narrowed list.
+    pub fn footer(&self, message: Option<&Message>) -> Option<Footer> {
+        match &self.confirm {
+            Some(Confirm::Delete(ids)) => return Some(Footer::ConfirmDelete(ids.len())),
+            Some(Confirm::Board(id)) => {
+                let board = self.snap.boards.iter().find(|b| b.id == *id)?;
+                let count = self
+                    .snap
+                    .items
+                    .iter()
+                    .filter(|item| item.boards.contains(id))
+                    .count();
+                return Some(Footer::ConfirmBoard {
+                    name: board.name.clone(),
+                    count,
+                });
+            }
+            None => {}
+        }
+        if self.snap.status == Status::Locked {
+            return Some(Footer::Locked);
+        }
+        if let Some(message) = message
+            && message.at.elapsed().as_millis() < u128::from(message.millis)
+        {
+            return Some(Footer::Message {
+                text: message.text.clone(),
+                alert: message.alert,
+            });
+        }
+        if let Some(mb) = self.snap.pinned_mb {
+            return Some(Footer::PinnedMegabytes(mb));
+        }
+        if !self.text().trim().is_empty() || self.panel.active() || self.stack_open.is_some() {
+            return Some(Footer::Items(self.total));
+        }
+        None
+    }
+
+    pub fn empty(&self) -> Empty<'_> {
+        match self.snap.status {
+            Status::Newer => Empty::Newer,
+            Status::Unreadable => Empty::Unreadable,
+            _ if !self.text().trim().is_empty() || self.panel.active() => Empty::NoMatches,
+            _ => match &self.view {
+                View::History => Empty::History,
+                View::Pinned => Empty::Pinned,
+                View::Board(id) => Empty::Board(
+                    self.snap
+                        .boards
+                        .iter()
+                        .find(|b| b.id == *id)
+                        .map(|b| b.name.as_str()),
+                ),
+            },
+        }
+    }
+
     pub fn new() -> Browse {
         Browse {
             snap: Snapshot {

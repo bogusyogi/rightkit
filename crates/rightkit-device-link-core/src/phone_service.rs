@@ -15,6 +15,7 @@ use crate::chat_confirm::{APPROVAL_ID_PREFIX, ChatConfirms, ConfirmConfig, Submi
 use crate::phone_admin::{Admin, AdminState, Elevator};
 use crate::phone_attachment::HeldAttachment;
 use crate::phone_typing;
+use crate::policy::is_phone_platform;
 
 pub use crate::phone_policy::{
     ASK_WAIT, Access, Answer, AskCard, Asks, Caller, Change, FILES_CHUNK_BYTES, FILES_MAX_BYTES,
@@ -433,7 +434,7 @@ impl Phone {
         if !admin_sig::enrolled_for(&self.admin_root, &caller.device_id)? {
             return Err(self.not_enrolled());
         }
-        let phone = matches!(caller.platform.as_str(), "ios" | "android");
+        let phone = is_phone_platform(&caller.platform);
         self.host.browser(
             &BrowserCall {
                 device_id: &caller.device_id,

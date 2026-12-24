@@ -1736,7 +1736,12 @@ impl LocatorRoots {
     /// installer resolve them; the shared runtime is where the host's checks say the suite root
     /// puts it ([`install_host_checks`]). No variable names a binary.
     pub fn installed() -> Self {
-        let profile = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+        Self::installed_with(&|name| std::env::var_os(name))
+    }
+
+    /// [`Self::installed`] with the host's own reading of the environment.
+    pub fn installed_with(env: &dyn Fn(&str) -> Option<OsString>) -> Self {
+        let profile = |name: &str| env(name).filter(|value| !value.is_empty());
         let local_app_data = profile("LOCALAPPDATA");
         let home = profile("HOME");
         let membrane_state = if cfg!(windows) {
@@ -1913,6 +1918,21 @@ impl PayloadRefusal {
             detail: String::new(),
             binary: None,
             source: None,
+        }
+    }
+
+    fn of(
+        candidate: &PayloadCandidate,
+        trust: TrustCheck,
+        outcome: MembraneOutcome,
+        detail: String,
+    ) -> Self {
+        Self {
+            outcome,
+            trust,
+            detail,
+            binary: Some(candidate.binary.clone()),
+            source: Some(candidate.source),
         }
     }
 
@@ -2132,48 +2152,48 @@ fn artifact_digest_with(
     Ok(Some(format!("sha256:{digest}")))
 }
 
-/// Verify one candidate: owner, then artifact, and only then run it to ask its protocol
-/// (`membrane where --json`, whose `binary` must be the path that was run). Nothing unverified
-/// is executed.
-pub fn verify_payload(candidate: &PayloadCandidate) -> Result<VerifiedPayload, PayloadRefusal> {
-    let refuse = |trust: TrustCheck, outcome: MembraneOutcome, detail: String| PayloadRefusal {
-        outcome,
-        trust,
-        detail,
-        binary: Some(candidate.binary.clone()),
-        source: Some(candidate.source),
-    };
+/// Verify one candidate's owner, then its artifact, without running it. Returns the canonical
+/// path that was verified and its [`VerifiedPayload::artifact_digest`].
+pub fn verify_artifact(
+    candidate: &PayloadCandidate,
+) -> Result<(PathBuf, Option<String>), PayloadRefusal> {
     let mut trust = TrustCheck::default();
+    let untrusted = |trust: TrustCheck, detail: String| {
+        PayloadRefusal::of(candidate, trust, MembraneOutcome::Untrusted, detail)
+    };
     let canonical = match candidate.binary.canonicalize() {
         Ok(path) if path.is_file() => path,
         Ok(_) => {
-            return Err(refuse(
+            return Err(untrusted(
                 trust,
-                MembraneOutcome::Untrusted,
                 "the payload is not a regular file".to_owned(),
             ))
         }
         Err(error) => {
-            return Err(refuse(
+            return Err(untrusted(
                 trust,
-                MembraneOutcome::Untrusted,
                 format!("cannot resolve the payload path ({})", error.kind()),
             ))
         }
     };
-    if let Err(detail) = owner_check(&canonical) {
-        return Err(refuse(trust, MembraneOutcome::Untrusted, detail));
-    }
+    owner_check(&canonical).map_err(|detail| untrusted(trust, detail))?;
     trust.owner_verified = true;
-    let binary = match signature_check(&canonical) {
-        Ok(binary) => binary,
-        Err(detail) => return Err(refuse(trust, MembraneOutcome::Untrusted, detail)),
+    let binary = signature_check(&canonical).map_err(|detail| untrusted(trust, detail))?;
+    let digest =
+        artifact_digest(&binary, candidate.source).map_err(|detail| untrusted(trust, detail))?;
+    Ok((binary, digest))
+}
+
+/// Verify one candidate: owner, then artifact, and only then run it to ask its protocol
+/// (`membrane where --json`, whose `binary` must be the path that was run). Nothing unverified
+/// is executed.
+pub fn verify_payload(candidate: &PayloadCandidate) -> Result<VerifiedPayload, PayloadRefusal> {
+    let (binary, artifact_digest) = verify_artifact(candidate)?;
+    let mut trust = TrustCheck {
+        owner_verified: true,
+        artifact_verified: true,
+        protocol_verified: false,
     };
-    let artifact_digest = match artifact_digest(&binary, candidate.source) {
-        Ok(digest) => digest,
-        Err(detail) => return Err(refuse(trust, MembraneOutcome::Untrusted, detail)),
-    };
-    trust.artifact_verified = true;
     match MembraneCli::new(binary.clone()).verify() {
         Ok(info) => {
             trust.protocol_verified = true;
@@ -2187,10 +2207,16 @@ pub fn verify_payload(candidate: &PayloadCandidate) -> Result<VerifiedPayload, P
         }
         // An answer this adapter cannot read, or one that names another binary, is a protocol
         // mismatch; no answer at all is a verified payload that is not available.
-        Err(error @ (MembraneError::UnsupportedSchema { .. } | MembraneError::Parse(_))) => Err(
-            refuse(trust, MembraneOutcome::Incompatible, error.to_string()),
-        ),
-        Err(error) => Err(refuse(
+        Err(error @ (MembraneError::UnsupportedSchema { .. } | MembraneError::Parse(_))) => {
+            Err(PayloadRefusal::of(
+                candidate,
+                trust,
+                MembraneOutcome::Incompatible,
+                error.to_string(),
+            ))
+        }
+        Err(error) => Err(PayloadRefusal::of(
+            candidate,
             trust,
             MembraneOutcome::Unavailable,
             error.to_string(),

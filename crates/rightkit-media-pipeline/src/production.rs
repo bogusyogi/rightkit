@@ -799,14 +799,18 @@ fn handoff(campaign: &Value, director: &Value) -> Value {
         },
     });
 
-    // Video: needs a start frame.
+    // Video: needs a start frame, and the video models read it from a web address only.
+    let start_frame = product_ref.as_deref().filter(|r| {
+        let scheme = r.split_once("://").map_or("", |(scheme, _)| scheme);
+        scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+    });
     let vh = &h["video"];
     let video_aspect = nearest_aspect(&primary_aspect, &strings(vh, "aspects"));
     let lo = vh["min_duration_s"].as_f64().unwrap_or(4.0);
     let hi = vh["max_duration_s"].as_f64().unwrap_or(5.0);
     let video_duration = primary_duration.min(hi).max(lo).round();
     let mut video_params = json!({ "aspect": video_aspect, "resolution": vh["resolution"], "duration": num(video_duration) });
-    if let Some(r) = &product_ref {
+    if let Some(r) = start_frame {
         video_params["image_url"] = json!(r);
     }
     let video_prompt = format!(
@@ -816,6 +820,8 @@ fn handoff(campaign: &Value, director: &Value) -> Value {
     );
     let (video_status, video_reason) = if product_ref.is_none() {
         ("blocked", Some(tstr(reasons, "video_no_ref")))
+    } else if start_frame.is_none() {
+        ("blocked", Some(tstr(reasons, "video_local_ref")))
     } else if video_aspect != primary_aspect {
         (
             "ready_with_warnings",

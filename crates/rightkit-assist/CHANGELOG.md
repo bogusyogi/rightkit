@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.3
+- Additive, from a host: `google`, `host_pass`, and additions to `rule_admin`, `rule_runner` and `synced`. Written, not compiled.
 - Additive: `cli_request`, command-line words read into schedule, rule, sender, brief, signal and fact params; written, not compiled.
 - `synced`: a mail cursor that could not be saved is offered again, and one that cannot be read no longer stops the family's sync for good.
 - Additive, from a host: the engine-run checks and Inbox items in `rule_runner` (`check_run_submit`, `brief_items`, `prepared_item`). Written, not compiled.

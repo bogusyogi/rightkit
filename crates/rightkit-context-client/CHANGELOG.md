@@ -3,6 +3,7 @@
 ## 0.2.1 (unpublished)
 
 - Added on `ClientError`: `certainly_not_sent`, `may_run_in_process(write)` and `write_outcome_unknown`. They state once when a failed request may run in process instead and when a write's outcome is unknown (rightkit#2103). Nothing else changed.
+- Added: `ResidentClient::connect_to`, for a program that is not the resident's own (it names the executable, the connect budget and the request deadline), and `ClientError::message`. Written, not compiled.
 
 ## 0.2.0
 
