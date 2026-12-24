@@ -2,7 +2,9 @@
 
 ## 0.2.2
 
-- **Fixed: a Keeper CSV was read one column off.** The file starts with the folder. The password was stored as the web address, a plain field that lists and searches show, the login name as the password, and notes were lost. Folder and shared folder are kept now, and `TFC:Keeper` is read as the seed of the one-time codes. Items from an earlier Keeper import must be imported again. Not compiled. (audit 032-1)
+- **Fixed: a Keeper CSV was read one column off.** The file starts with the folder. The password was stored as the web address, a plain field that lists and searches show, the login name as the password, and notes were lost. Folder and shared folder are kept now, and `TFC:Keeper` is read as the seed of the one-time codes. Delete the items from an earlier Keeper import, which still hold the password in `source_url`, then import again. Not compiled. (audit 032-1)
+- **Fixed: a file of another shape picked as Keeper CSV could put a password in a plain field.** Another export's header row, a row of fewer than 6 cells, or a web address in the password column with none in the URL column now refuses the whole file. Keeper's own header row is skipped, custom cells that do not pair up reject their row, and the report names an empty custom field by its position. Not compiled.
+- **Fixed: a KeePass XML `TOTP Seed` or `TimeOtp-Secret` that was not protected was kept as a plain field.** It is a secret now. Items imported before must be deleted and imported again. Not compiled.
 - **Fixed: a 1Password (1PUX) or Proton Pass archive with two entries of one name is refused.** Only the last of them was read, so the import could leave one out without a word.
 
 ## 0.2.1

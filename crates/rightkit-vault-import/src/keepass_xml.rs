@@ -518,7 +518,8 @@ fn entry(
                         }
                     }
                     other => {
-                        if v.protected {
+                        // The seeds of the KeeTrayTOTP plugin and of KeePass are secrets, protected or not.
+                        if v.protected || matches!(other, "TOTP Seed" | "TimeOtp-Secret") {
                             work.custom_secret(other, value);
                         } else {
                             work.custom_field(other, value);
@@ -635,6 +636,25 @@ mod tests {
             .fields
             .iter()
             .any(|f| f == "History (2 earlier versions, not imported)")));
+        Ok(())
+    }
+
+    #[test]
+    fn an_unprotected_one_time_code_seed_stays_secret() -> Result<()> {
+        let xml = r#"<KeePassFile><Root><Group><Name>Root</Name><Entry>
+<String><Key>Title</Key><Value>Example</Value></String>
+<String><Key>TOTP Seed</Key><Value>JBSWY3DPEHPK3PXP</Value></String>
+<String><Key>TimeOtp-Secret</Key><Value>made-up-seed</Value></String>
+</Entry></Group></Root></KeePassFile>"#;
+        let batch = import(xml.as_bytes(), &Limits::default())?;
+        for (name, value) in [
+            ("custom.TOTP Seed", "JBSWY3DPEHPK3PXP"),
+            ("custom.TimeOtp-Secret", "made-up-seed"),
+        ] {
+            let kept = batch.items[0].secrets.get(name).map(|s| s.expose());
+            assert_eq!(kept, Some(value), "{name}");
+            assert!(!batch.items[0].fields.contains_key(name));
+        }
         Ok(())
     }
 
