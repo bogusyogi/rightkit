@@ -85,7 +85,7 @@ pub mod display_color;
 pub mod icons;
 pub mod layer_cache;
 pub mod lease_banner;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "takeover-loop"))]
 pub mod lease_runner;
 #[cfg(windows)]
 pub mod lease_window;

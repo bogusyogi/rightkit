@@ -3,15 +3,15 @@
 //! surfaces and its sentences and verifies which program is calling; the refusal of a program that
 //! is not an owner surface, and of a read-only engine, are made here.
 
-use crate::engine_door::{take_settings, RecoverySurfaces};
+use crate::engine_door::{RecoverySurfaces, take_settings};
 use crate::{
-    agent_secrets, approval_sig, approvals, owner_settings, protected_store, screen, unlock,
-    Origin, Refusal,
+    Origin, Refusal, agent_secrets, approval_sig, approvals, owner_settings, protected_store,
+    screen, unlock,
 };
 use rightkit_engine_host::gate::Gate;
-use rightkit_engine_host::params::{opt, req, Failure, Reply};
+use rightkit_engine_host::params::{Failure, Reply, opt, req};
 use rightkit_job_queue::{JobError, JobResult};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub const APPROVALS_PENDING: &str = "remote.approvals.pending";
 pub const APPROVALS_DECIDE: &str = "remote.approvals.decide";
@@ -407,9 +407,10 @@ mod tests {
     #[test]
     fn other_methods_are_not_the_gateways() {
         let params = json!({});
-        assert!(DOOR
-            .owner(&OWNING, "shell", "profile.list", &params)
-            .is_none());
+        assert!(
+            DOOR.owner(&OWNING, "shell", "profile.list", &params)
+                .is_none()
+        );
         assert!(approval(&OWNING, "shell", Origin::Local, "profile.list", &params).is_none());
     }
 }

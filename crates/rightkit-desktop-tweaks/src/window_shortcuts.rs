@@ -6,9 +6,9 @@
 use std::sync::{Mutex, PoisonError};
 
 use rightkit_hotkeys::windows::GlobalHotkeys;
-use rightkit_hotkeys::{portable, Chord, ChordSlots, Platform};
+use rightkit_hotkeys::{Chord, ChordSlots, Platform, portable};
 
-use crate::window_layout::{apply, Action, ALL};
+use crate::window_layout::{ALL, Action, apply};
 
 /// What the application supplies.
 pub trait Host: Sync {

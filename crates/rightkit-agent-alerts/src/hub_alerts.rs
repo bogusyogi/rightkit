@@ -1,7 +1,7 @@
 //! Alerts another service raises by id, such as a hub's drive warnings: each is raised at most
 //! once per process.
 
-use crate::toasts::{plain, RecentIds};
+use crate::toasts::{RecentIds, plain};
 use std::sync::{Mutex, PoisonError};
 
 const KEPT: usize = 32;
