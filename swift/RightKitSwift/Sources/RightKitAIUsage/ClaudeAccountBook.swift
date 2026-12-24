@@ -224,7 +224,7 @@ public final class ClaudeAccountBook: ObservableObject {
         guard let data = try? encoder.encode(NamesOut(accounts: names)) else { return }
         try? FileManager.default.createDirectory(at: namesURL.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
-        try? data.write(to: namesURL, options: .atomic)
+        Self.writeOwnerOnly(data, to: namesURL)
         namesCache = nil
     }
 
@@ -345,7 +345,13 @@ public final class ClaudeAccountBook: ObservableObject {
         guard let data = try? encoder.encode(File(accounts: entries)) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+        Self.writeOwnerOnly(data, to: url)
+    }
+
+    /// Both files hold sign-in addresses or names, and `rightkit-ai-accounts` keeps them to the owner.
+    private nonisolated static func writeOwnerOnly(_ data: Data, to url: URL) {
+        do { try data.write(to: url, options: .atomic) } catch { return }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     /// The accounts as the settings window reads them: the active one first, then the latest readings.

@@ -59,7 +59,9 @@ public enum RightKitClaudeDesktopSessionFiles {
 
     /// Whether `name` has the shape of an account or organisation id.
     public static func isAccountID(_ name: String) -> Bool {
-        UUID(uuidString: name) != nil
+        let parts = name.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.map(\.count) == [8, 4, 4, 4, 12] else { return false }
+        return parts.allSatisfy { $0.allSatisfy(\.isHexDigit) }
     }
 }
 

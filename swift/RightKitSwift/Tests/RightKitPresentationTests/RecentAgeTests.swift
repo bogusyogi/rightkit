@@ -27,6 +27,16 @@ final class RecentAgeTests: XCTestCase {
         XCTAssertEqual([until(7200), until(8 * 86_400)], [.date(template: "E j:mm"), .date(template: "MMM d")])
     }
 
+    func testClockTemplateNamesTheDayFromTheNextOne() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func template(_ seconds: TimeInterval) -> String {
+            RightKitTimeUntil.clockTemplate(for: now + seconds, now: now, calendar: calendar)
+        }
+        XCTAssertEqual([template(3600), template(2 * 3600)], ["j:mm", "E j:mm"])
+    }
+
     func testMoneyHasASignOrACode() {
         XCTAssertEqual(ValueFormat.money(12.5, currency: "usd"), "$12.50")
         XCTAssertEqual(ValueFormat.money(3, currency: "CHF"), "CHF 3.00")

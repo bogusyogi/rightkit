@@ -36,6 +36,16 @@ public enum ForeignKeychainItem {
         return outcome
     }
 
+    static func status(for error: ForeignGenericPassword.ReadError) -> OSStatus {
+        switch error {
+        case .notFound:            return errSecItemNotFound
+        case .interactionRequired: return errSecInteractionNotAllowed
+        case .accessDenied:        return errSecAuthFailed
+        case .invalidArguments:    return errSecParam
+        case .keychainStatus(let raw): return raw
+        }
+    }
+
     static func wasRefused(_ failure: ForeignGenericPassword.ReadFailure) -> Bool {
         failure.error == .interactionRequired || failure.error == .accessDenied
     }
@@ -47,12 +57,12 @@ public enum ForeignKeychainItem {
 }
 
 /// The sign-in Claude Code keeps in the keychain.
-public struct ClaudeCodeCredential: Sendable {
-    public let accessToken: String
-    public let expiresAt: Date
-    public let subscriptionType: String?
+struct ClaudeCodeCredential: Sendable {
+    let accessToken: String
+    let expiresAt: Date
+    let subscriptionType: String?
 
-    public var isExpired: Bool { expiresAt <= Date() }
+    var isExpired: Bool { expiresAt <= Date() }
 
     static func read(services: [String], interactive: Bool, rescueAgreed: () -> Bool,
                      log: UsageLog) throws -> ClaudeCodeCredential {
@@ -74,9 +84,9 @@ public struct ClaudeCodeCredential: Sendable {
         case .success(let data):
             return try decode(data, services: services, log: log)
         case .failure(let failure):
-            // The raw status of a skipped read is errSecItemNotFound, although the item exists.
-            let status = failure.error == .interactionRequired
-                ? errSecInteractionNotAllowed : failure.status ?? errSecParam
+            // One status per kind of failure: a skipped read's raw status is errSecItemNotFound, although
+            // the item exists.
+            let status = ForeignKeychainItem.status(for: failure.error)
             log.write(.error, "keychain read of \(services.joined(separator: ", ")) failed: OSStatus \(status) (\(Self.explain(status)))")
             log.record("keychain.read_failed", ["osstatus": Int(status)])
             if ForeignKeychainItem.wasTransient(failure) { throw UsageSourceError.credentialExpired }

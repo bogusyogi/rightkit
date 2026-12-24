@@ -35,6 +35,11 @@ public enum RightKitTimeUntil: Equatable, Sendable {
         daysApart(from: now, to: date, calendar: calendar) >= 7 ? "MMM d" : "E j:mm"
     }
 
+    /// The time alone on the same day, with the weekday from the next one.
+    public static func clockTemplate(for date: Date, now: Date, calendar: Calendar = .current) -> String {
+        daysApart(from: now, to: date, calendar: calendar) >= 1 ? "E j:mm" : "j:mm"
+    }
+
     public static func daysApart(from: Date, to: Date, calendar: Calendar = .current) -> Int {
         let start = calendar.startOfDay(for: from)
         let end = calendar.startOfDay(for: to)
