@@ -59,6 +59,18 @@ public struct RightKitRadialPointer: Sendable {
     }
 }
 
+public enum RightKitRadialItems {
+    /// The items for `ids` in order: each id once, those with no item left out, `limit` at most.
+    public static func pick<Item>(_ ids: [String], limit: Int = 8, item: (String) -> Item?) -> [Item] {
+        var seen = Set<String>()
+        var items: [Item] = []
+        for id in ids where items.count < limit && seen.insert(id).inserted {
+            if let found = item(id) { items.append(found) }
+        }
+        return items
+    }
+}
+
 public enum RightKitRadialText {
     /// Breaks `text` at most once, at the last space that fits `width` characters on the first line.
     public static func wrappedOnce(_ text: String, width: Int) -> [String] {
