@@ -291,8 +291,28 @@ fn fetch_arguments(cwd: &Path, args: &[&str]) -> Result<Vec<String>, Refusal> {
             ),
         ));
     }
-    let (mut ssh, mut ask, mut helpers) = (None, None, Vec::new());
     let listed = String::from_utf8_lossy(&output.stdout.bytes);
+    let mut all: Vec<String> = fetch_settings(&listed)?
+        .into_iter()
+        .flat_map(|setting| ["-c".to_string(), setting])
+        .collect();
+    all.extend(
+        [
+            "fetch",
+            "--no-recurse-submodules",
+            // A `.git/FETCH_HEAD` planted as a link would have git overwrite the file it names.
+            "--no-write-fetch-head",
+            "--upload-pack=git-upload-pack",
+        ]
+        .map(str::to_string),
+    );
+    all.extend(args.iter().skip(1).map(|arg| arg.to_string()));
+    Ok(all)
+}
+
+/// The settings the `fetch` runs under, from what `config --get-regexp --null --show-scope` listed.
+fn fetch_settings(listed: &str) -> Result<Vec<String>, Refusal> {
+    let (mut ssh, mut ask, mut helpers) = (None, None, Vec::new());
     let mut fields = listed.split('\0');
     while let (Some(scope), Some(setting)) = (fields.next(), fields.next()) {
         let (key, value) = match setting.split_once('\n') {
@@ -308,10 +328,14 @@ fn fetch_arguments(cwd: &Path, args: &[&str]) -> Result<Vec<String>, Refusal> {
                     ),
                 ));
             }
-            "system" | "global" => match key {
+            // Apple's git calls the scope of the settings that ship with Xcode `unknown`.
+            "system" | "global" | "unknown" => match key {
                 "core.sshcommand" => ssh = value,
                 "core.askpass" => ask = value,
-                "credential.helper" => helpers.extend(value),
+                // Also the ones for one address (`credential.<url>.helper`).
+                _ if key.starts_with("credential.") && key.ends_with(".helper") => {
+                    helpers.extend(value.map(|value| format!("{key}={value}")));
+                }
                 _ => {}
             },
             _ => {}
@@ -326,28 +350,11 @@ fn fetch_arguments(cwd: &Path, args: &[&str]) -> Result<Vec<String>, Refusal> {
         "maintenance.auto=false".to_string(),
         format!("core.sshCommand={}", ssh.as_deref().unwrap_or("ssh")),
         format!("core.askPass={}", ask.as_deref().unwrap_or_default()),
-        // Empties the list; the user's own follow.
+        // Empties every list, those for one address too; the user's own follow in their order.
         "credential.helper=".to_string(),
     ];
-    settings.extend(
-        helpers
-            .iter()
-            .map(|helper| format!("credential.helper={helper}")),
-    );
-    let mut all: Vec<String> = settings
-        .into_iter()
-        .flat_map(|setting| ["-c".to_string(), setting])
-        .collect();
-    all.extend(
-        [
-            "fetch",
-            "--no-recurse-submodules",
-            "--upload-pack=git-upload-pack",
-        ]
-        .map(str::to_string),
-    );
-    all.extend(args.iter().skip(1).map(|arg| arg.to_string()));
-    Ok(all)
+    settings.extend(helpers);
+    Ok(settings)
 }
 
 /// `checkout` or `branch`, which run the filters the checkout's config names: sandboxed, so that they
@@ -1914,7 +1921,7 @@ pub fn targets_app(argv: &[String], root: &Path, names: &[&str], package: &str) 
 
 #[cfg(test)]
 mod fetch_tests {
-    use super::fetch_arguments;
+    use super::{fetch_arguments, fetch_settings};
     use std::path::{Path, PathBuf};
 
     /// A folder of one case, with `origin` holding a commit and `clone` taken from it.
@@ -1963,15 +1970,96 @@ mod fetch_tests {
         std::fs::remove_file(&marker).expect("marker");
 
         advance(&origin);
+        // Stands for a link planted there: git must not write through it.
+        let fetch_head = clone.join(".git").join("FETCH_HEAD");
+        std::fs::write(&fetch_head, "kept").expect("planted");
         let asked = ["fetch", "--quiet", "origin"];
         let args = fetch_arguments(&clone, &asked).expect("arguments");
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         git(&clone, &args);
         assert!(!marker.exists(), "fetch started the program");
         assert_eq!(
-            git(&clone, &["rev-parse", "FETCH_HEAD"]),
+            git(&clone, &["rev-parse", "refs/remotes/origin/HEAD"]),
             git(&origin, &["rev-parse", "HEAD"])
         );
+        assert_eq!(std::fs::read_to_string(&fetch_head).expect("kept"), "kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// git with `config` as the user's settings file and no other of the machine's.
+    fn as_user(folder: &Path, config: &Path, args: &[String], input: &str) -> String {
+        use std::io::Write;
+        use std::process::Stdio;
+        let mut child = rightkit_child_process::command_std("git")
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", config)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env_remove("GIT_ASKPASS")
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            .current_dir(folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("git runs");
+        let mut stdin = child.stdin.take().expect("stdin");
+        stdin.write_all(input.as_bytes()).expect("input");
+        drop(stdin);
+        let done = child.wait_with_output().expect("git ends");
+        assert!(done.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&done.stdout).into_owned()
+    }
+
+    #[test]
+    fn the_users_helpers_for_one_address_are_put_back_in_order() {
+        let dir = repositories("helpers");
+        let (clone, config) = (dir.join("clone"), dir.join("user.gitconfig"));
+        let file = config.to_string_lossy().into_owned();
+        let address = "credential.https://example.invalid.helper";
+        let answers = "!f() { echo username=dummy; echo password=dummy-address; }; f";
+        for (key, value) in [
+            ("credential.helper", "rk-dummy-general"),
+            (address, ""),
+            (address, answers),
+        ] {
+            git(&dir, &["config", "--file", &file, "--add", key, value]);
+        }
+        git(
+            &clone,
+            &["config", "credential.helper", "rk-dummy-checkout"],
+        );
+
+        let listing = ["config", "--get-regexp", "--null", "--show-scope", "."];
+        let listed = as_user(&clone, &config, &listing.map(str::to_string), "");
+        // Ahead of them, what Apple's git lists for the settings that ship with Xcode.
+        let listed = format!("unknown\0credential.helper\nrk-dummy-shipped\0{listed}");
+        let settings = fetch_settings(&listed).expect("settings");
+        let helpers: Vec<&str> = settings
+            .iter()
+            .map(String::as_str)
+            .filter(|setting| setting.starts_with("credential."))
+            .collect();
+        let (cleared, put_back) = (format!("{address}="), format!("{address}={answers}"));
+        assert_eq!(
+            helpers,
+            [
+                "credential.helper=",
+                "credential.helper=rk-dummy-shipped",
+                "credential.helper=rk-dummy-general",
+                &cleared,
+                &put_back,
+            ]
+        );
+
+        // And git, run under them, still asks the helper of that address.
+        let mut fill: Vec<String> = settings
+            .into_iter()
+            .flat_map(|setting| ["-c".to_string(), setting])
+            .collect();
+        fill.extend(["credential", "fill"].map(str::to_string));
+        let asked_for = "url=https://example.invalid/repository.git\n\n";
+        let filled = as_user(&clone, &config, &fill, asked_for);
+        assert!(filled.contains("password=dummy-address"), "{filled}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

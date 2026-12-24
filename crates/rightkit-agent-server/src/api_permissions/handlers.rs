@@ -24,9 +24,16 @@ async fn set_permission_mode_handler(
     };
     // Rule 62: `Bypass` is refused while the workspace is untrusted; the error names the state.
     if let Some(message) = permission_mode_refusal(&state, &live, mode) {
+        let untrusted = state.session_workspace_trust(&live.workspace_root)
+            == rightkit_agent_policy::WorkspaceTrust::Untrusted;
+        let code = if untrusted {
+            "bypass_refused_untrusted"
+        } else {
+            "bypass_refused_not_isolated"
+        };
         return (
             StatusCode::FORBIDDEN,
-            Json(serde_json::json!({ "error": message, "code": "bypass_refused_untrusted" })),
+            Json(serde_json::json!({ "error": message, "code": code })),
         )
             .into_response();
     }
@@ -35,16 +42,16 @@ async fn set_permission_mode_handler(
 }
 
 /// Rule 62: why `mode` may not be applied to `live` now, or `None`. Trust is read live, so a
-/// workspace whose trust was lowered since the session began is refused too.
+/// workspace whose trust was lowered since the session began is refused too. It is also refused to
+/// a running session that lacks the worktree a session starting in it would be given.
 pub(crate) fn permission_mode_refusal(
     state: &DaemonState,
     live: &std::sync::Arc<LiveSession>,
     mode: rightkit_agent_policy::PermissionMode,
 ) -> Option<String> {
-    rightkit_agent_policy::TrustPolicy::bypass_refusal(
-        mode,
-        state.session_workspace_trust(&live.workspace_root),
-    )
+    let trust = state.session_workspace_trust(&live.workspace_root);
+    rightkit_agent_policy::TrustPolicy::bypass_refusal(mode, trust)
+        .or_else(|| live.bypass_switch_refusal(mode, trust))
 }
 
 /// The accepted spellings of the `permission-mode` route: the wire names (strict parser) plus the

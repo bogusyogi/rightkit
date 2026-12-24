@@ -2,6 +2,8 @@
 
 ## 0.1.0
 
+- Fixed (feature `engine`): a peer job's `fetch` kept only the user's general credential helpers, so a private HTTPS fetch failed where the login comes from a helper for one address (as `gh auth setup-git` sets up) or from the one Apple's git ships with. All of the user's helpers are now used, in their order. Not compiled.
+- Security (feature `engine`): a `.git/FETCH_HEAD` planted as a link could have a peer job's `fetch` overwrite the file it names. The fetch no longer writes `FETCH_HEAD`. Not compiled.
 - Security (feature `engine`): a peer job's reads of a registered checkout could start a program its git config names. They now start none. Not compiled.
 - **Security, breaking (feature `engine`):** a peer job's `fetch`, `checkout` and `branch` ran what the checkout's git config names, with the user's rights. `checkout` and `branch` now run sandboxed (`rightkit-sandbox`), so they write only in the checkout and have no network: a Git LFS file that is not yet downloaded, or a missing object of a partial clone, fails the job, as does Linux without Landlock. `fetch` runs with hooks off and the user's own ssh command and credential helpers; the checkout's own such settings are ignored. A checkout whose config sets a credential helper for one address or an `http` cookie or key-engine setting, or whose `.git` is not a folder, is refused. Not compiled.
 - `peer::{release_plan, ReleasePolicy, tool_path, installed_app, targets_app}`: the release job policy, from the app. Written, not compiled.

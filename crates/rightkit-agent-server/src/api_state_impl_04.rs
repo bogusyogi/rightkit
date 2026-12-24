@@ -3016,6 +3016,41 @@ fn isolation_refused(workspace: &std::path::Path, why: &str) -> Option<String> {
     ))
 }
 
+impl LiveSession {
+    /// Why this running session may not be switched to `mode`: a session starting in it would be
+    /// given a worktree of its own and this one has none. `None` also for a session already in
+    /// `mode`, and for a folder that can have no worktree, where such a session runs in place.
+    pub(crate) fn bypass_switch_refusal(
+        &self,
+        mode: rightkit_agent_policy::PermissionMode,
+        trust: rightkit_agent_policy::WorkspaceTrust,
+    ) -> Option<String> {
+        let unchanged = self
+            .permission_mode_tx
+            .as_ref()
+            .is_some_and(|tx| *tx.borrow() == mode);
+        if unchanged || !rightkit_agent_policy::TrustPolicy::requires_isolation(mode, trust) {
+            return None;
+        }
+        let folder = std::path::Path::new(self.workspace_root.trim());
+        // A sub-agent may share its parent's worktree; any other session needs the one in its name.
+        let isolated = is_engine_isolation_worktree(folder)
+            && (self.parent_session_id.is_some()
+                || folder
+                    .file_name()
+                    .is_some_and(|name| name == self.id.as_str()));
+        // With no folder, or the root of the disk, a starting session gets a temporary one.
+        let in_place = !folder.as_os_str().is_empty()
+            && folder != std::path::Path::new("/")
+            && !crate::git_workspace::has_commit(folder);
+        (!isolated && !in_place).then(|| {
+            "Bypass is refused for this running session: it works in your folder, and in bypass mode \
+             a session must run in a git worktree of its own. Start a new session in bypass mode."
+                .to_string()
+        })
+    }
+}
+
 #[cfg(test)]
 mod isolation_refusal_tests {
     use super::*;
@@ -3082,6 +3117,54 @@ mod isolation_refusal_tests {
             assert_eq!(live.workspace_root, workspace, "{id}");
             assert!(live.isolation_refusal.is_none(), "{id}");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_running_session_switches_to_bypass_only_where_it_could_have_started_in_it() {
+        use rightkit_agent_coding_tools::process_resource_authority as authority;
+        use rightkit_agent_policy::PermissionMode;
+        let _ = authority::install_process_resource_profile(authority::ResourceProfile::Expanded);
+        let state = crate::scratch_state::scratch_daemon();
+        let plain = tempfile::tempdir().expect("plain folder");
+        let repo = tempfile::tempdir().expect("repository");
+        git(repo.path(), &["init", "--quiet"]);
+        git(
+            repo.path(),
+            &["commit", "--quiet", "--allow-empty", "-m", "first"],
+        );
+        let trusted = |folder: &tempfile::TempDir| {
+            let workspace = folder.path().to_string_lossy().into_owned();
+            let record = crate::api_stores::WorkspaceTrustRecord {
+                trust: "trusted".to_string(),
+                approved_by: None,
+                updated_at: rightkit_agent_engine_protocol::now_iso(),
+            };
+            let key = crate::api::workspace_trust_key(&workspace);
+            crate::api::lock_recover(&state.workspace_trust_store, "state.workspace_trust_store")
+                .projects
+                .insert(key, record);
+            workspace
+        };
+        let (plain, repo) = (trusted(&plain), trusted(&repo));
+        let switch = |live: &Arc<LiveSession>| {
+            crate::api_permissions::apply_live_permission_mode(&state, live, PermissionMode::Bypass)
+        };
+
+        let in_folder = state.create_session("switch-in-repo", None, &repo, "in repo", None);
+        let refusal = switch(&in_folder).expect_err("it works in the folder itself");
+        assert!(refusal.contains("worktree of its own"), "{refusal}");
+        let tx = in_folder.permission_mode_tx.as_ref().expect("mode channel");
+        assert_ne!(*tx.borrow(), PermissionMode::Bypass);
+
+        let in_plain = state.create_session("switch-plain", None, &plain, "plain", None);
+        assert_eq!(switch(&in_plain), Ok(()));
+
+        let isolated = bypass_session(&state, "switch-isolated", &repo);
+        assert_ne!(isolated.workspace_root, repo);
+        let tx = isolated.permission_mode_tx.as_ref().expect("mode channel");
+        tx.send_replace(PermissionMode::Ask);
+        assert_eq!(switch(&isolated), Ok(()));
+        assert_eq!(*tx.borrow(), PermissionMode::Bypass);
     }
 }
 
