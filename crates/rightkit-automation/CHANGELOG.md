@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.7.15
+- Additive, moved from a host, written, not compiled: `owner_view`, the introduction, replies, last-frame pictures and off-screen check of a window shown only to the program that started the host.
 - Security: a launch spec that is a network or device path (two leading slashes in any mix) is refused from its text, before the disk is asked. On Windows `is_file()` contacted that server before the allowlist, and the allowlist compares only the file name.
 
 - Compatible number kept on purpose: the trait `Platform` gains the required method `activate_window`. Only this crate implements the trait.
