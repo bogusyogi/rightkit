@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- Fix, not compiled, no test (needs a real microphone): after a recording the next press opened the microphone cold and could lose the first word. The worker reopens it paused, once, when it is idle. (audit mailright-018-2)
 - Fix: a file transcription could fail with "speech model reloaded; retry" at the next dictation, when the language or model had been changed during an earlier one. The engine now waits for a dictation to end and loads the chosen model before it starts the file. Not compiled.
 - Fix: a microphone lost while dictating (unplugged, a read error, a failed recovery after sleep) no longer throws the recording away. What was said before is transcribed and kept in History, and the reason is shown; a recording without words reports the failure. A recording that ends in History (this one, or a cancel) never runs its words as a voice command.
 - With the default input setting, a Bluetooth default microphone gives way to a better one through `rightkit-audio`; a replacement that does not open, errors or delivers no frames falls back to the system default, and one whose finished recording is all zeros is not used for the next. The choice is logged as `capture_input`.

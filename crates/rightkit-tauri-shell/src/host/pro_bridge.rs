@@ -69,7 +69,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tauri::{Manager, Webview, Wry};
+use tauri::{AppHandle, Manager, Runtime, Webview, Wry};
 
 use rightkit_credentials::apple_helper::{AppleHelper, HelperFailure, HelperTrust, Scope};
 use rightkit_credentials::Secret;
@@ -811,6 +811,23 @@ impl ProBridgeHost for ClientBridgeHost {
     fn log(&self, event: &str, detail: &str) {
         eprintln!("[pro-bridge] {event}: {detail}");
     }
+}
+
+/// The bridge's state file: `<app config>/<folder>/<file>`.
+///
+/// # Errors
+///
+/// The platform gives no app config folder.
+pub fn config_state_path<R: Runtime>(
+    app: &AppHandle<R>,
+    folder: &str,
+    file: &str,
+) -> Result<PathBuf, String> {
+    let base = app
+        .path()
+        .app_config_dir()
+        .map_err(|error| format!("could not resolve app config dir: {error}"))?;
+    Ok(base.join(folder).join(file))
 }
 
 /// The process's one bridge, built on first use.

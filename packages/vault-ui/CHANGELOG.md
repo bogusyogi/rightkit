@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0
+- Security, not compiled: `shownSecrets` never lists the secrets the vault uses itself.
+Additive. Moved from RightPass's views; the app still supplies every word.
+- Approvals: `APPROVAL_DURATION_SECONDS`, `APPROVAL_USES`, `spanText`, `timeLeftText`, `approvalLifetime`, `canRevokeAgent`.
+- Generator: `DEFAULT_GENERATOR_SETTINGS`, `PASSWORD_LENGTH_LIMITS`, `PASSPHRASE_WORD_LIMITS`.
+- Names and forms: `identifierWords`, `fieldLabel`, `templateName`, `recordTypeOptions`, `fieldInputType`, `fieldInputMode`, `collectionName`.
+- Display: `itemSubtitle`, `shortId`, `spacedCode`, `attachmentSizeKb`.
+- `BACKUP_EXTENSION`, `joinNeedsAccount`.
+- Screen rules: `useConfirm`/`createConfirm`, `syncSettingsReady`, `canRevokeDevice`, `canRevokeWorkload`, `canRemoveAgent`, `canRemoveService`, `serviceOffers`, `codesLeft`, `canTakeCode`, `recoverySeverity`, `staleReasons`, `workloadSeverity`, `syncRetryAt`, `syncShownState`, `ownerDisclosure`, `unlockOffers`, `vaultNameReady`, `pairingRefusal`, `sourceLabel`, mode lists, `SEALED_EXPORT_FORMAT`, `shellTransport`, `useQuickAccessSearch`.
+- `pollMs` and `settleMs` are optional.
+- Changed: `saveToken` ignores an empty token, `addVault` an empty name, the last agent or service is not removed, and an enrollment's `ready()` follows the step.
+
 ## 0.2.0
 - Security: the owner queue reads the action `inject-file` with `target` and `overwrite`: a window must show both before it offers to allow it. (audit 021-1)
 

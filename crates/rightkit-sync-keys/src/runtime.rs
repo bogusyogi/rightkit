@@ -6,21 +6,22 @@
 //!
 //! Nothing here logs a record's content, a key, a token or a code.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rightkit_sync::adapter::Rows;
-use rightkit_sync::cipher::EncryptingBackend;
+use rightkit_sync::cipher::{sealed_version, CipherKey, EncryptingBackend, VersionedKeyProvider};
 use rightkit_sync::drive::{DriveAuth, DriveBackend, DriveConfig, DriveTokenSource};
 use rightkit_sync::families::{sync_config, Family, FamilyItem, FamilyMapper};
 use rightkit_sync::runtime::{
     family_word, outcome_word, spawn_pass_thread, ConsentError, KeyedAuth, SharedStatus,
 };
 use rightkit_sync::{
-    Backend, ConsentChoice, FileStorage, LocalStore, PassOutcome, SyncConfig, SyncEngine,
-    SyncEngineBuilder, SyncError, SyncResult,
+    Backend, ConsentChoice, FileStorage, LocalStore, PassOutcome, RawRecord, SyncConfig,
+    SyncEngine, SyncEngineBuilder, SyncError, SyncResult,
 };
 use serde_json::{json, Value};
 
@@ -246,17 +247,64 @@ impl KeyProvider for KeysAt {
     }
 }
 
+/// The keys of one zone, noting a record sealed with a version newer than any held here: another computer
+/// changed the key, and this one has to ask for it again.
+struct NewerKeys {
+    keys: SyncKeys,
+    seen: Arc<AtomicBool>,
+}
+
+impl NewerKeys {
+    fn note(
+        &self,
+        version: u32,
+        found: SyncResult<Option<CipherKey>>,
+    ) -> SyncResult<Option<CipherKey>> {
+        if matches!(found, Ok(None))
+            && self
+                .keys
+                .current_versioned()
+                .is_ok_and(|(current, _)| version > current)
+        {
+            self.seen.store(true, Ordering::SeqCst);
+        }
+        found
+    }
+}
+
+impl VersionedKeyProvider for NewerKeys {
+    fn current_versioned(&self) -> SyncResult<(u32, CipherKey)> {
+        self.keys.current_versioned()
+    }
+
+    fn key_for_version(&self, version: u32) -> SyncResult<Option<CipherKey>> {
+        self.note(version, self.keys.key_for_version(version))
+    }
+
+    fn current_identified(&self) -> SyncResult<(u32, Option<String>, CipherKey)> {
+        self.keys.current_identified()
+    }
+
+    fn key_for_identified(
+        &self,
+        version: u32,
+        key_id: Option<&str>,
+    ) -> SyncResult<Option<CipherKey>> {
+        self.note(version, self.keys.key_for_identified(version, key_id))
+    }
+}
+
 fn sealed(
     client: &rightkit_http::Client,
     tokens: &Arc<CachedTokens>,
     zone: &'static str,
-    keys: Arc<dyn KeyProvider>,
+    keys: Arc<dyn VersionedKeyProvider>,
 ) -> Arc<dyn Backend> {
     let drive = DriveBackend::new(client.clone(), tokens.clone(), DriveConfig::new(zone));
     Arc::new(EncryptingBackend::new_versioned(
         Arc::new(drive),
         zone,
-        Arc::new(SyncKeys::new(keys)),
+        keys,
     ))
 }
 
@@ -269,7 +317,10 @@ pub struct SyncRuntime {
     /// A wipe was started and has not finished. A pass in progress stops at its next step, and no round runs.
     wiping: OnceLock<Arc<AtomicBool>>,
     carried: Mutex<Option<JournalRound>>,
-    requested_from: Mutex<Option<String>>,
+    /// The computer asked for the key, and its answer once fetched. It gives the answer once, so it is kept until a code matches.
+    requested: Mutex<Option<(String, Option<Vec<u8>>)>>,
+    /// Records sealed with a newer key than this computer holds were met.
+    newer_key: OnceLock<Arc<AtomicBool>>,
 }
 
 fn fail(code: &'static str, message: impl Into<String>) -> Failure {
@@ -325,7 +376,8 @@ impl SyncRuntime {
             stop: AtomicBool::new(false),
             wiping: OnceLock::new(),
             carried: Mutex::new(None),
-            requested_from: Mutex::new(None),
+            requested: Mutex::new(None),
+            newer_key: OnceLock::new(),
         }
     }
 
@@ -354,6 +406,10 @@ impl SyncRuntime {
         self.wiping.get_or_init(Arc::default)
     }
 
+    fn newer_key(&self) -> &Arc<AtomicBool> {
+        self.newer_key.get_or_init(Arc::default)
+    }
+
     fn sealed_drive(
         &self,
         client: &rightkit_http::Client,
@@ -363,7 +419,11 @@ impl SyncRuntime {
     ) -> Result<(Arc<dyn Backend>, ZoneKeys), String> {
         let zone_keys =
             ZoneKeys::new(manager.clone(), self.keys().app(), zone).map_err(|e| e.to_string())?;
-        let backend = sealed(client, tokens, zone, Arc::new(zone_keys.clone()));
+        let keys = NewerKeys {
+            keys: SyncKeys::new(Arc::new(zone_keys.clone())),
+            seen: self.newer_key().clone(),
+        };
+        let backend = sealed(client, tokens, zone, Arc::new(keys));
         Ok((backend, zone_keys))
     }
 
@@ -437,6 +497,22 @@ impl SyncRuntime {
         for (family, engine) in run.engines.iter_mut() {
             if !self.host.may_sync(*family) {
                 continue;
+            }
+            // A row that exists again before its deletion was written is an update, as a pass reads it: the queued deletion is
+            // withdrawn. A store that cannot be listed gets no pass, so nothing queued is written over a row not looked for.
+            if engine.metrics().pending_tombstones > 0 {
+                let store = self.host.store(*family, &run.device);
+                let withdrawn = store.all().and_then(|rows| {
+                    let ids: Vec<String> = rows.iter().map(|row| row.id().to_owned()).collect();
+                    engine.withdraw_pending_tombstones(&ids, &[])
+                });
+                if let Err(error) = withdrawn {
+                    self.host
+                        .step_failed("sync.delete_not_withdrawn", &error.to_string());
+                    last_error = Some(format!("{}_failed", family_word(*family)));
+                    families.push((family_word(*family), "failed".to_string()));
+                    continue;
+                }
             }
             let report = engine.run_pass();
             reached |= matches!(
@@ -639,7 +715,87 @@ impl SyncRuntime {
         !unfinished
     }
 
+    /// Runs the owner's `delete` and queues the rows of `family` it removed for deletion on the other computers
+    /// ([`SyncEngine::note_deleted_many`]), the family's last row too, which a pass cannot tell from a lost store. The removed
+    /// rows are those the host's store listed before `delete` and not after, and of them only those a pass has listed here and
+    /// the ledger knows the zone holds: a row never sent, or not yet seen by a pass, is left to the passes. `delete` always
+    /// runs, and is all that happens when it fails, or while this computer holds no sync key, is being wiped, or the store
+    /// cannot be listed. When more than one row was listed and none of them is left, the store is taken for lost and nothing
+    /// is queued: one call removes one choice of the owner's, not a whole family. No pass or wipe runs meanwhile, so this
+    /// waits for one in progress; `delete` must not call the runtime. A failure to queue goes to [`SyncHost::step_failed`]
+    /// as `sync.delete_not_queued`.
+    pub fn deleting<T, E>(
+        &self,
+        family: Family,
+        delete: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let failed = |error: &str| self.host.step_failed("sync.delete_not_queued", error);
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        if self.wiping().load(Ordering::SeqCst) {
+            return delete();
+        }
+        // No round has built the engines yet, or sync is off: the deletion is still queued for when it next runs.
+        let mut built = None;
+        if running.is_none() {
+            match self.wipe_marked() {
+                Ok(false) => match self.build() {
+                    Ok(run) => built = Some(run),
+                    Err(("sync_no_key" | "sync_no_device", _)) => {}
+                    Err((code, _)) => failed(code),
+                },
+                Ok(true) => {}
+                Err(error) => failed(&error),
+            }
+        }
+        let Some(run) = running.as_mut().or(built.as_mut()) else {
+            return delete();
+        };
+        let Some((_, engine)) = run.engines.iter_mut().find(|(f, _)| *f == family) else {
+            return delete();
+        };
+        let store = self.host.store(family, &run.device);
+        let ids = || -> SyncResult<BTreeSet<String>> {
+            Ok(store.all()?.iter().map(|i| i.id().to_owned()).collect())
+        };
+        let before = ids();
+        let out = delete();
+        if out.is_err() {
+            return out;
+        }
+        let queued = before.and_then(|before| {
+            let after = ids()?;
+            if before.len() > 1 && before.is_disjoint(&after) {
+                return Err(SyncError::Persistence("every row is gone at once".into()));
+            }
+            // Only a row a pass has listed here and the zone is known to hold. A deletion queued for any other id
+            // could erase a row another computer published under it, which this one never saw.
+            let ledger = engine.ledger();
+            let gone: Vec<String> = before
+                .difference(&after)
+                .filter(|id| {
+                    ledger.listed.contains(*id)
+                        && (ledger.remote_versions.contains_key(*id)
+                            || ledger.aliases.contains_key(*id))
+                })
+                .cloned()
+                .collect();
+            engine.note_deleted_many(&gone, &BTreeSet::new())
+        });
+        if let Err(error) = queued {
+            if self.host.may_sync(family) {
+                failed(&error.to_string());
+            }
+        }
+        out
+    }
+
     /// The host's UI and command-line calls. Which of them need the owner is the host's to enforce before it calls.
+    ///
+    /// `sync.key.create` takes `replace` (a boolean, `false` when left out). No key is made while Drive cannot be read. Without
+    /// `replace`, none is made for an account whose Drive holds sync records (`sync_key_elsewhere`). The host sends `true` only
+    /// after the owner confirmed that no computer holds the old key; the new key then starts above every version those records
+    /// say they are sealed under. It never replaces a key this computer holds, and removes nothing from Drive; a record left
+    /// there under the old key is set aside and left as it is (CHANGELOG).
     pub fn call(&self, method: &str, params: &Value) -> Result<Value, Failure> {
         match method {
             "sync.status" => Ok(self.status_json()),
@@ -652,10 +808,7 @@ impl SyncRuntime {
         let keys = self.keys();
         match method {
             "sync.consent" => self.consent(params),
-            "sync.key.create" => keys
-                .create()
-                .map(|created| json!({ "created": created }))
-                .map_err(|e| fail("sync_key_unavailable", e)),
+            "sync.key.create" => self.key_create(params),
             "sync.key.request" => self.key_request(params),
             "sync.key.accept" => self.key_accept(params),
             "sync.key.show" => keys
@@ -687,6 +840,7 @@ impl SyncRuntime {
             "backend": "drive",
             "built": self.host.built(),
             "keyEnrolled": self.keys().enrolled(),
+            "keyOutOfDate": self.keys().enrolled() && self.newer_key().load(Ordering::SeqCst),
             "lastPassMs": status.last_pass_ms,
             "families": status.families.iter().map(|(name, word)| json!({ "family": name, "outcome": word })).collect::<Vec<_>>(),
             "lease": Value::Null,
@@ -742,6 +896,52 @@ impl SyncRuntime {
         }
     }
 
+    /// A second key for an account that has one cannot be opened by the first computer, and nothing of either arrives. So a key is
+    /// made only where Drive was reached and holds no record, or when the owner says the old key is lost (`replace`).
+    fn key_create(&self, params: &Value) -> Result<Value, Failure> {
+        let replace = match params.get("replace") {
+            None => false,
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| fail("invalid_request", "replace must be true or false"))?,
+        };
+        let keys = self.keys();
+        // A key this computer holds is kept whatever Drive says, so Drive is read only to make one.
+        let mut above = 0;
+        if !keys.enrolled() {
+            // Says why when this computer is not signed in.
+            self.host.access_token()?;
+            let (client, tokens) = (drive_client(), Arc::new(CachedTokens::new(self.host)));
+            let zones = self
+                .host
+                .families()
+                .iter()
+                .map(|family| family.zone())
+                .chain([self.host.words().journal_zone, REVOKED_ZONE])
+                .map(|zone| {
+                    let drive =
+                        DriveBackend::new(client.clone(), tokens.clone(), DriveConfig::new(zone));
+                    Arc::new(drive) as Arc<dyn Backend>
+                });
+            let unread = |e: SyncError| fail("drive_unreachable", e.to_string());
+            if replace {
+                above = highest_sealed_version(zones).map_err(unread)?;
+            } else if holds_records(zones).map_err(unread)? {
+                return Err(fail(
+                    "sync_key_elsewhere",
+                    "another of your computers already made the sync key: ask it to approve this one",
+                ));
+            }
+        }
+        let made = if replace {
+            keys.create_replacement(above)
+        } else {
+            keys.create()
+        };
+        made.map(|created| json!({ "created": created }))
+            .map_err(|e| fail("sync_key_unavailable", e))
+    }
+
     fn key_request(&self, params: &Value) -> Result<Value, Failure> {
         let device = need(params, "device")?.to_owned();
         let label = text(params, "label").unwrap_or("this computer");
@@ -766,10 +966,7 @@ impl SyncRuntime {
                 &json!({ "reveal": b64(&reveal) }),
             )
             .map_err(peer_fail)?;
-        *self
-            .requested_from
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(device);
+        *self.requested.lock().unwrap_or_else(|e| e.into_inner()) = Some((device, None));
         Ok(
             json!({ "code": crate::format_code(&code), "next": "type this code on the approving computer, then type the code it shows here" }),
         )
@@ -777,8 +974,8 @@ impl SyncRuntime {
 
     fn key_accept(&self, params: &Value) -> Result<Value, Failure> {
         let typed = need(params, "typedCode")?;
-        let device = self
-            .requested_from
+        let (device, fetched) = self
+            .requested
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
@@ -789,23 +986,29 @@ impl SyncRuntime {
                 )
             })?;
         self.require_direct_local(&device)?;
-        let answer = self
-            .host
-            .peer_json(&device, "sync.key.transfer", &json!({}))
-            .map_err(peer_fail)?;
-        if answer["ready"] != true {
-            return Ok(
-                json!({ "pending": true, "next": "the approving computer has not typed this computer's code yet" }),
-            );
-        }
-        let transfer = unb64(answer["transfer"].as_str().unwrap_or(""))?;
+        let transfer = match fetched {
+            Some(transfer) => transfer,
+            None => {
+                let answer = self
+                    .host
+                    .peer_json(&device, "sync.key.transfer", &json!({}))
+                    .map_err(peer_fail)?;
+                if answer["ready"] != true {
+                    return Ok(
+                        json!({ "pending": true, "next": "the approving computer has not typed this computer's code yet" }),
+                    );
+                }
+                let transfer = unb64(answer["transfer"].as_str().unwrap_or(""))?;
+                *self.requested.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((device, Some(transfer.clone())));
+                transfer
+            }
+        };
         self.keys()
             .request_accept(typed, &transfer)
             .map_err(|e| fail("sync_code_refused", e))?;
-        *self
-            .requested_from
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = None;
+        self.newer_key().store(false, Ordering::SeqCst);
+        *self.requested.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(json!({ "installed": true }))
     }
 
@@ -833,7 +1036,12 @@ impl SyncRuntime {
                     keys: zone_keys.clone(),
                     version,
                 });
-                let zone = sealed(&client, &tokens, REVOKED_ZONE, keys);
+                let zone = sealed(
+                    &client,
+                    &tokens,
+                    REVOKED_ZONE,
+                    Arc::new(SyncKeys::new(keys)),
+                );
                 crate::publish_revocation(zone.as_ref(), device, version, notice).is_ok()
             },
             |notice| match self.host.peer_json(
@@ -861,7 +1069,8 @@ impl SyncRuntime {
         params: &Value,
     ) -> Result<Value, (String, String)> {
         let refuse = |code: &str, message: &str| (code.to_string(), message.to_string());
-        if !self.host.switches().sync {
+        // A wipe is obeyed with sync off too: a revoked computer keeps its key and its copy otherwise.
+        if method != "sync.wipe" && !self.host.switches().sync {
             return Err(refuse("sync_off", self.host.words().sync_off));
         }
         if method.starts_with("sync.key.") && !self.host.on_direct_local_path(device) {
@@ -932,6 +1141,47 @@ impl SyncRuntime {
             )),
         }
     }
+}
+
+/// Whether any of the zones holds a record. A zone that was never made holds none.
+fn holds_records(zones: impl Iterator<Item = Arc<dyn Backend>>) -> SyncResult<bool> {
+    any_record(zones, |_| true)
+}
+
+/// The highest key version a record in the zones says it is sealed under, 0 when none does. A zone that cannot be read is an
+/// error, never a lower answer.
+fn highest_sealed_version(zones: impl Iterator<Item = Arc<dyn Backend>>) -> SyncResult<u32> {
+    let mut highest = 0;
+    any_record(zones, |record| {
+        highest = highest.max(sealed_version(record).unwrap_or(0));
+        false
+    })?;
+    Ok(highest)
+}
+
+/// Reads the zones' records until `found` answers true.
+fn any_record(
+    zones: impl Iterator<Item = Arc<dyn Backend>>,
+    mut found: impl FnMut(&RawRecord) -> bool,
+) -> SyncResult<bool> {
+    for zone in zones {
+        let mut cursor = None;
+        loop {
+            let page = match zone.fetch_changes(cursor.as_deref()) {
+                Ok(page) => page,
+                Err(SyncError::ZoneMissing) => break,
+                Err(error) => return Err(error),
+            };
+            if page.records.iter().any(&mut found) {
+                return Ok(true);
+            }
+            if !page.more_coming || page.new_token.is_none() {
+                break;
+            }
+            cursor = page.new_token;
+        }
+    }
+    Ok(false)
 }
 
 fn grant_consent(run: &mut Running, family: &str, to: &str) -> Result<(), ConsentError> {

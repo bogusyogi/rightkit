@@ -2,7 +2,7 @@
 // the same entry, a bounded finish), the invitation format, and the sync origin. Offline; the core is tested in its own crate.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeSyncOrigin } from "./enroll/transport.js";
+import { normalizeSyncOrigin, requireSyncOrigin } from "./enroll/transport.js";
 import { parseInvitation } from "./enroll/types.js";
 import { RecoveryAttempt, finishRecovery, type FinishReport, type PreparedEntry } from "./enroll/recovery.js";
 
@@ -87,4 +87,11 @@ test("the sync origin must be a bare https origin, lower-cased", () => {
   assert.equal(normalizeSyncOrigin("https://sync.example.test/path"), undefined);
   assert.equal(normalizeSyncOrigin(""), undefined);
   assert.equal(normalizeSyncOrigin(undefined), undefined);
+});
+
+test("a build takes no sync origin or a bare https one, and throws the app's sentence on any other", () => {
+  assert.equal(requireSyncOrigin(undefined, "bad"), "");
+  assert.equal(requireSyncOrigin("  ", "bad"), "");
+  assert.equal(requireSyncOrigin("https://Sync.Example.Test", "bad"), "https://sync.example.test");
+  assert.throws(() => requireSyncOrigin("http://sync.example.test", "bad"), /^Error: bad$/);
 });

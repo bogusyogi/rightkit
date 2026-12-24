@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-autoedit"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Automatic editing for Right Suite video apps: transcript-driven cut engine (retakes, fillers, silences), editorial engine, named cut variants, and scoped editing rules with their resolution matrix."
@@ -26,7 +26,7 @@ rightkit-engine-host = { version = "0.2.0", path = "../rightkit-engine-host", op
 blake3 = "1.8"
 rightkit-timeline = { version = "0.1.0", path = "../rightkit-timeline" }
 rightkit-video-project = { version = "0.1.3", path = "../rightkit-video-project" }
-rightkit-ffmpeg = { version = "0.3.0", default-features = false, features = ["native"], path = "../rightkit-ffmpeg" }
+rightkit-ffmpeg = { version = "0.3.6", default-features = false, features = ["native"], path = "../rightkit-ffmpeg" }
 rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "blake3"], path = "../rightkit-fs" }
 rightkit-transcript = { version = "0.4.0", path = "../rightkit-transcript" }
 serde = { version = "1.0", features = ["derive"] }

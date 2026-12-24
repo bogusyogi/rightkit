@@ -372,5 +372,9 @@ export function useContactsNavModel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- setContactGroups is a store setter with unstable identity; tracking it would refetch contact groups on every render instead of only on account change.
   }, [activeAccount]);
 
-  return { groups: contactGroups };
+  return {
+    groups: contactGroups,
+    /** Each group with the count its row badges: its member count, or null when it has no members. */
+    groupRows: contactGroups.map((g) => ({ ...g, count: g.member_count > 0 ? g.member_count : null })),
+  };
 }

@@ -707,8 +707,13 @@ impl HookBus {
     /// and/or `{"additionalContext": "..."}` to append a note. A hook that fails or times out
     /// leaves the result as it was.
     pub async fn run_post_tool_use(&self, call: PostToolUseCall<'_>) -> PostToolUseReport {
-        // One env string must stay under the kernel's limit (see `MAX_HOOK_ARGS_ENV_BYTES`).
-        const MAX_RESULT_ENV_BYTES: usize = 100 * 1024;
+        // One env string must stay under the kernel's limit (see `MAX_HOOK_ARGS_ENV_BYTES`); Windows
+        // allows 32,767 characters, and a hook given more does not start.
+        const MAX_RESULT_ENV_BYTES: usize = if cfg!(windows) {
+            32 * 1024 - 1
+        } else {
+            100 * 1024
+        };
         let mut out = PostToolUseReport::default();
         let mut current = std::borrow::Cow::Borrowed(call.content);
         let events: &[&'static str] = if call.is_error {
@@ -873,9 +878,9 @@ impl HookBus {
     /// this is a no-op returning `HookOutcome::Proceed` — the gate is
     /// **off by default**.
     ///
-    /// The staged diff is passed to the hook via the `RIGHTKIT_HOOK_DIFF`
-    /// environment variable so the command (typically an auditor wrapper) can
-    /// inspect it and decide whether to allow the commit.
+    /// The staged diff is `diff` in the event JSON on standard input and the
+    /// `RIGHTKIT_HOOK_DIFF` environment variable. A diff too large for the environment reaches
+    /// only a hook that declares `"stdin": true`; any other hook denies the commit.
     ///
     /// Exit semantics (same as `run_pre_tool_use`):
     ///   0  → `Proceed` — commit is allowed
@@ -888,7 +893,7 @@ impl HookBus {
             "PreCommit",
             session_id,
             vec![("RIGHTKIT_HOOK_DIFF", diff.to_string())],
-            serde_json::Value::Null,
+            serde_json::json!({ "diff": diff }),
             "Commit denied by PreCommit auditor gate",
             // Rule 54: an auditor gate that cannot run (timeout, cannot start) blocks the commit.
             // Exit 1 is the hook's own verdict and stays a non-blocking error.
@@ -1091,6 +1096,24 @@ mod tests {
                     "deny reason should contain the diff content: {msg}"
                 );
             }
+            other => panic!("expected Deny, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_diff_too_large_for_the_environment_is_read_from_standard_input() {
+        let _guard = HOOKS_ENV_TEST_LOCK.lock().await;
+        let diff = format!("{}\nLAST_LINE_MARK\n", "+added line\n".repeat(200_000));
+        let cmd = "grep -q LAST_LINE_MARK && { echo seen; exit 2; }; exit 0";
+        with_hooks_json(json!({"PreCommit": [{"command": cmd, "stdin": true}]}));
+        let read = HookBus::new(16).run_pre_commit("s1", &diff).await;
+        with_hooks_json(json!({"PreCommit": [{"command": "exit 0"}]}));
+        let unread = HookBus::new(16).run_pre_commit("s1", &diff).await;
+        std::env::remove_var(HOOKS_JSON_ENV);
+        assert_eq!(read, HookOutcome::Deny("seen".into()));
+        match unread {
+            HookOutcome::Deny(reason) => assert!(reason.contains("-byte diff"), "{reason}"),
             other => panic!("expected Deny, got {other:?}"),
         }
     }

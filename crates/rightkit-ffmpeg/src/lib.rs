@@ -28,6 +28,7 @@ pub mod encoders;
 pub mod h264_rule;
 pub mod handle;
 pub mod loudnorm;
+pub mod mono16k;
 #[cfg(feature = "native")]
 pub mod native;
 pub mod probe;

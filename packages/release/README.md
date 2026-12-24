@@ -917,6 +917,8 @@ Linux has catalog and planner support only: the planner maps `linux` to the `*-u
 
 Any app that ships more than the ffmpeg sidecar (MailRight: `mailright-engine`, `mailright-core`) sets `targets.mac.externalBin` / `targets.win.externalBin`: `{ names: [...], arch?, stageDir? ("src-tauri/binaries"), bundleDir? (mac: "Contents/MacOS" | "Contents/Resources"), stage?: { cmd, args? } }`. It is the generic form of the ffmpeg staging above and reuses its target-triple naming (`<name>-<triple>[.exe]`), staged-file checks and signing evidence checks (`external-bin.mjs` over `media-sidecar.mjs`); it has no catalog, notices or manifest seal. `stage` is the app's own build of the files. Windows signs the staged files in the raw-EXE step; macOS signs `<bundleDir>/<name>` as nested code (hardened runtime) and checks the nested receipt. `external-bin.json` (state root) records pre-sign and signed digests. Names that `mediaSidecar` stages (`ffmpeg`, `ffprobe`) are refused here. Tests: `external-bin.test.mjs`.
 
+A Windows installer must end such helpers before it writes over them: an app opts in with `bundle.windows.nsis.installerHooks: "../node_modules/@rightkit/release/templates/nsis-kill-tree.nsh"`, which ends the app's process tree (by product and binary name) before install.
+
 ## Sidecar staging: source builds, prebuilt checks, archives, mixed variants, universal macOS
 
 `stage-sidecar` (the `sidecars` list in `right-release.config.mjs`, receipt `stage-sidecar.json`) covers these cases without an app script. Every download is https and digest-pinned, nothing runs through a shell, and a failed check stages nothing.
@@ -936,6 +938,7 @@ Any app that ships more than the ffmpeg sidecar (MailRight: `mailright-engine`, 
 For a Vite app. Every value is the app's; the package assembles, tags, hashes and checks.
 
 - `web-csp.mjs`: `contentSecurityPolicies({ directives, headerOnly, development })` returns the `meta`, `header` and `development` policies; `cspPlugin(policies)` writes the meta tag.
+- `web-csp.mjs` also has the strict preset `strictStaticPolicy({ connect, devConnect, allowSelf, comment })`: `policies` for `cspPlugin` and `headers` (the CSP and the hardening headers) for `staticSitePlugin`. The app supplies its origins, the permissions it keeps and the file's comment.
 - `web-static-site.mjs`: `staticSitePlugin({ app, version, commit, inputs, csp, headers })` adds SHA-384 `integrity` to index.html and emits `_headers` and `build-manifest.json`.
 - `node node_modules/@rightkit/release/web-dist-check.mjs --dist <dir>` checks `dist/` against the manifest, refuses inline script, third-party URLs, a missing policy or `frame-ancestors`, and writes `build-manifest.json.sha256`.
 

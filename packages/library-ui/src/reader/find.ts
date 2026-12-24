@@ -81,6 +81,43 @@ export function splitQueryMatches(text: string, query: string): QueryMatchPart[]
   return parts;
 }
 
+export type LineMatchPart =
+  | { type: "text"; value: string }
+  | { type: "match"; value: string; start: number; index: number };
+
+export interface FindLine<E> {
+  entry: E;
+  /** Unique among the lines, also when a line repeats. */
+  key: string;
+  /** The line cut at the query's matches; null for a blank query. */
+  parts: LineMatchPart[] | null;
+}
+
+/**
+ * The lines of a transcript view ready to draw. Matches are numbered from 0 across all lines, so a host can
+ * mark the active one; matches from `cap` on are plain text.
+ */
+export function findLines<E extends { time?: string; text: string }>(
+  entries: readonly E[],
+  query: string,
+  cap: number = FIND_HIGHLIGHT_CAP,
+): FindLine<E>[] {
+  let next = 0;
+  const seen = new Map<string, number>();
+  return entries.map((entry) => {
+    const parts =
+      splitQueryMatches(entry.text, query)?.map((part): LineMatchPart => {
+        if (part.type === "text") return part;
+        const index = next++;
+        return index >= cap ? { type: "text", value: part.value } : { ...part, index };
+      }) ?? null;
+    const base = `${entry.time ?? "p"}-${entry.text}`;
+    const occurrence = seen.get(base) ?? 0;
+    seen.set(base, occurrence + 1);
+    return { entry, key: `${base}-${occurrence}`, parts };
+  });
+}
+
 /** The playing line: the last timestamped entry at or before the playhead, or -1. Untimed lines never match. */
 export function activeLineIndex(
   entries: ReadonlyArray<{ seconds?: number | null }>,

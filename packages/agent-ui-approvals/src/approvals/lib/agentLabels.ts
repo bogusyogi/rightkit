@@ -15,6 +15,10 @@ export interface AgentLabels {
   revoked(when: string): string;
   noAccounts: string;
   noActivity: string;
+  /** What a settings search matches for an agent's row. */
+  agentSearchText(agent: string, scopes: string[]): string;
+  /** What a settings search matches for an account offered when pairing. */
+  accountSearchText(account: string): string;
   confirmRevoke(agent: string): string;
   confirmSendProfile(agent: string, sendNotice: string): string;
   confirmClearExports: string;
@@ -42,6 +46,8 @@ export const defaultAgentLabels: AgentLabels = {
   revoked: (when) => `revoked ${when}`,
   noAccounts: "no accounts",
   noActivity: "No activity yet.",
+  agentSearchText: (agent, scopes) => `agent ${agent} ${scopes.join(" ")}`,
+  accountSearchText: (account) => `pair agent account ${account}`,
   confirmRevoke: (agent) => `Revoke "${agent}"? It will stop working at once.`,
   confirmSendProfile: (agent, sendNotice) => `Allow "${agent}" to ask to send mail? ${sendNotice}`,
   confirmClearExports: "Delete all files agents have exported from your mail? Your mail in Gmail is not touched.",

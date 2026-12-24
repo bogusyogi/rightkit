@@ -142,6 +142,63 @@ export function saveDocxBuffer(
   }
 }
 
+/** Which encoding warning a text document carries: some bytes were lost in decoding, or the file is
+ *  not UTF-8 (its encoding is kept on save), or none. */
+export function encodingNotice(
+  doc: Pick<LoadedDocument, "lossy" | "encoding">,
+  textLike: boolean,
+): "lossy" | "detected" | null {
+  if (!textLike) return null;
+  if (doc.lossy) return "lossy";
+  return doc.encoding && doc.encoding !== "UTF-8" ? "detected" : null;
+}
+
+/** What only the active pane may do: take the shared scroll ref, scroll and wheel, and publish its
+ *  toolbar, print, export, view state, find and replace. Markdown owns its own scroll, so its page
+ *  takes the scroll ref instead of the pane. `scroll` goes on the pane element, `router` on its
+ *  DocumentRouter. */
+export function paneGatedProps(
+  pane: { isActive: boolean; markdownOwnsScroll: boolean },
+  props: Pick<
+    DocumentRouterTableProps,
+    | "contentScrollRef"
+    | "onContentScroll"
+    | "onDocumentWheel"
+    | "setDocxMenu"
+    | "setPdfPrint"
+    | "setMarkdownExport"
+    | "onPdfViewState"
+    | "findBarEl"
+    | "findMode"
+    | "canReplaceSearch"
+    | "toggleFind"
+  >,
+) {
+  const { isActive, markdownOwnsScroll } = pane;
+  const paneScrolls = isActive && !markdownOwnsScroll;
+  const markdownScrolls = isActive && markdownOwnsScroll;
+  return {
+    scroll: {
+      ref: paneScrolls ? props.contentScrollRef : undefined,
+      onScroll: paneScrolls ? props.onContentScroll : undefined,
+      onWheelCapture: isActive ? props.onDocumentWheel : undefined,
+      ...(paneScrolls ? { "data-document-scroll": "" } : {}),
+    },
+    router: {
+      onDocxToolbar: isActive ? props.setDocxMenu : inactiveDocxToolbar,
+      registerPdfPrint: isActive ? props.setPdfPrint : inactivePdfPrint,
+      registerMarkdownExport: isActive ? props.setMarkdownExport : inactiveMarkdownExport,
+      markdownScrollRef: markdownScrolls ? props.contentScrollRef : undefined,
+      onMarkdownScroll: markdownScrolls ? props.onContentScroll : undefined,
+      onPdfViewState: isActive ? props.onPdfViewState : inactivePdfViewState,
+      findBar: isActive ? props.findBarEl : undefined,
+      findMode: isActive ? props.findMode : undefined,
+      onRequestReplace:
+        isActive && props.canReplaceSearch ? () => props.toggleFind(true) : undefined,
+    },
+  };
+}
+
 /** Which mounted documents are active, visible, warm or live, one entry per pane. */
 export function useDocumentRouterTableModel({
   mountedDocs,
@@ -218,6 +275,7 @@ export function useDocumentRouterTableModel({
       view,
       markdownOwnsScroll,
       textLike,
+      encodingNotice: encodingNotice(doc, textLike),
       sideIndex,
       visible,
       sideGeometry,

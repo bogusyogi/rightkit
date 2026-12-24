@@ -1,7 +1,7 @@
 // Every string the workspace models produce. Defaults are neutral English; a host replaces any of them through
 // `WorkspaceLook.labels` or a model's `labels` option. Static page text (headings, buttons) is the host's own.
 import { useWorkspaceLook } from "../host.js";
-import { escapeHtml } from "../lib/html.js";
+import { meetInviteHtml } from "../lib/html.js";
 
 export interface CalendarLabels {
   calendarViewMonth: string;
@@ -299,9 +299,7 @@ export const DEFAULT_WORKSPACE_LABELS: WorkspaceLabels = {
   meetReady: (code) => `Meeting ready · ${code}`,
   meetInviteSubject: "Meeting invitation",
   meetInviteBody: (uri, code) =>
-    `<p>You're invited to a video call.</p>` +
-    (uri ? `<p>Join: <a href="${escapeHtml(uri)}">${escapeHtml(uri)}</a></p>` : "") +
-    (code ? `<p>Meeting code: ${escapeHtml(code)}</p>` : ""),
+    meetInviteHtml({ intro: "You're invited to a video call.", join: "Join", code: "Meeting code" }, uri, code),
   meetLinkAdded: "Meeting link added to a new email",
   meetInvalidCode: "Enter a valid meeting code or link (e.g. abc-defg-hij).",
   meetSeedTitle: "Meeting",

@@ -1,4 +1,5 @@
 // Per-device preferences in web storage, validated field by field on load.
+import { useEffect, useState } from "react";
 
 export interface StoredPrefsOptions<T extends object> {
   key: string;
@@ -48,4 +49,11 @@ export function createStoredPrefs<T extends object>({ key, defaults, allowed }: 
       };
     },
   };
+}
+
+/** The current preferences of a `createStoredPrefs` store; a save in any mounted view updates every reader. */
+export function useStoredPrefs<T extends object>(store: Pick<StoredPrefs<T>, "load" | "subscribe">): T {
+  const [prefs, setPrefs] = useState(() => store.load());
+  useEffect(() => store.subscribe(setPrefs), [store]);
+  return prefs;
 }

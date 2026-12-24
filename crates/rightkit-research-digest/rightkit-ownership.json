@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-research-digest",
+  "capabilities": [
+    {
+      "capability": "research-digest",
+      "summary": "Research digest rules: put, plan onto free slots, apply as draft calendar entries, slot reservations, over a host store port; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.6
+- Additive, moved from a host, not compiled: `SettledAppRoot`, the one app root of a process (run-mode decision, suite kept alive, one root or error for every caller).
+
 ## 0.3.5
 - Additive: `CachedAppRoot::resolve_below`, for a host that resolves from `%LOCALAPPDATA%` alone. Not compiled.
 - Additive, moved from a host: `helper::CachedHelper`. Not compiled or run.

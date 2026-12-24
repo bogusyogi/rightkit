@@ -132,21 +132,14 @@
         "reason": "ci/asset-gated.json npm: one tooling test is skipped on win32 by design (POSIX shebang scanner fixture); the package's remaining tests and both hosts' verify still qualify it."
       },
       "rightkit-color": {
-        "version": "0.1.2",
+        "version": "0.1.3",
         "allow": [
           "allow_missing_assets"
         ],
         "reason": "ci/asset-gated.json: editing FFmpeg and ffprobe (RIGHTKIT_FFMPEG, RIGHTKIT_FFPROBE) for tests/ffmpeg.rs; a missing build prints SKIP, RIGHTKIT_REQUIRE_ASSETS=1 makes it fail; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
       },
-      "rightkit-autoedit": {
-        "version": "0.2.1",
-        "allow": [
-          "allow_missing_assets"
-        ],
-        "reason": "ci/asset-gated.json: editing FFmpeg (RIGHTKIT_FFMPEG) and a font (RIGHTKIT_FONT) for the variants compare render in tests/variants_variants.rs; a missing build prints SKIP, RIGHTKIT_REQUIRE_ASSETS=1 makes it fail; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
-      },
       "rightkit-reframe": {
-        "version": "0.2.2",
+        "version": "0.3.0",
         "allow": [
           "allow_missing_assets"
         ],
@@ -179,13 +172,6 @@
           "allow_missing_assets"
         ],
         "reason": "ci/asset-gated.json: OCR models and the OS recognizer; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
-      },
-      "rightkit-vad": {
-        "version": "0.2.0",
-        "allow": [
-          "allow_missing_assets"
-        ],
-        "reason": "ci/asset-gated.json: ONNX Runtime and the Silero model; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
       },
       "rightkit-tts": {
         "version": "0.3.2",

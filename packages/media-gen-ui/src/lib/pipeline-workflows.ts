@@ -644,9 +644,16 @@ export function parseGlossary(raw: string | undefined): Array<[string, string]> 
   }
   return s
     .split(/[;\n]/)
-    .map((p) => p.split(/=|:/).map((x) => x.trim()))
-    .filter((p): p is [string, string] => p.length >= 2 && Boolean(p[0]) && Boolean(p[1]))
-    .map(([a, b]) => [a, b]);
+    .map(splitGlossaryPair)
+    .filter((p): p is [string, string] => p !== null && Boolean(p[0]) && Boolean(p[1]));
+}
+
+/** Cut one `a=b` or `a: b` pair at its first `=` (or, with none, its first `:`), as translate.rs does: the value keeps any later separator. */
+function splitGlossaryPair(pair: string): [string, string] | null {
+  const eq = pair.indexOf('=');
+  const cut = eq >= 0 ? eq : pair.indexOf(':');
+  if (cut < 0) return null;
+  return [pair.slice(0, cut).trim(), pair.slice(cut + 1).trim()];
 }
 
 /** Terminology substitution (mirrors translate.rs); not sentence translation. */

@@ -11,6 +11,8 @@ import android.widget.RemoteViews
 import androidx.core.content.IntentCompat
 import com.orthiclabs.rightkit.android.provider.CallerFacts
 import com.orthiclabs.rightkit.android.provider.VaultEngine
+import com.orthiclabs.rightkit.android.provider.PrivilegedAllowlist
+import com.orthiclabs.rightkit.android.provider.vaultBinding
 import com.orthiclabs.rightkit.android.unlock.VerifiedActivity
 import androidx.fragment.app.FragmentActivity
 
@@ -23,14 +25,14 @@ public abstract class LoginAutofillAuthActivity : VerifiedActivity(), FillScreen
     private lateinit var passwordId: AutofillId
     private var flow: FillController<FragmentActivity>? = null
 
-    protected abstract val engine: VaultEngine
+    protected open val engine: VaultEngine get() = vaultBinding.engine
 
     protected abstract val fillPromptTitle: String
 
     /** The row of the filled dataset. */
-    protected abstract fun presentation(): RemoteViews
+    protected open fun presentation(): RemoteViews = RemoteViews(packageName, vaultBinding.autofillRow)
 
-    protected abstract fun privilegedAllowlist(): String
+    protected open fun privilegedAllowlist(): String = PrivilegedAllowlist.load(this, vaultBinding.allowlistAsset)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

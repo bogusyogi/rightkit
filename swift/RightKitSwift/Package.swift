@@ -274,13 +274,14 @@ let package = Package(
         .target(name: "RightKitManagedConfig"),
         // Platform hosts for engine tools; today the on-demand resource pack manager (iOS).
         .target(name: "RightKitToolHosts"),
+        .testTarget(name: "RightKitToolHostsTests", dependencies: ["RightKitToolHosts"]),
         // Cloudflare and Fly.io account connectors.
         .target(name: "RightKitCloudProviders", dependencies: ["RightKitCredentials", "RightKitOAuth"]),
         // GitHub account, device-code sign-in and pull request client.
         .target(name: "RightKitGitHub", dependencies: ["RightKitCredentials", "RightKitOAuth"]),
         .testTarget(name: "RightKitGitHubTests", dependencies: ["RightKitGitHub"]),
         // On-device agent services over a host-supplied engine; the runtime client, session journal, deferred inbox, team fleet and git service.
-        .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitAppleCredentials", "RightKitCloudProviders", "RightKitCredentials", "RightKitFS", "RightKitGitHub", "RightKitIntents", "RightKitLLM", "RightKitStore", "RightKitTranscriptContent"]),
+        .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitAppleCredentials", "RightKitCloudProviders", "RightKitCredentials", "RightKitDiagnostics", "RightKitFS", "RightKitGitHub", "RightKitIntents", "RightKitLLM", "RightKitStore", "RightKitTranscriptContent"]),
         .testTarget(name: "RightKitAgentMobileTests", dependencies: ["RightKitAgentClient", "RightKitAgentMobile", "RightKitFS", "RightKitGitHub"]),
         // Client halves of rightkit-daemon: cross-process wake and Darwin notify observer (rightkit#404), SSE parser
         // and Last-Event-ID replay stream (rightkit#1120). Foundation/Darwin only.

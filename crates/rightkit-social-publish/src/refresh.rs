@@ -78,7 +78,7 @@ fn base64(bytes: &[u8]) -> String {
 /// Tries to renew the access token of `platform` once. On success the new access token replaces the
 /// command's token for every later request (`Drive::access`) and a rotated refresh token is kept. Returns
 /// whether a new token was minted and how many requests were sent (0 when nothing was attempted).
-pub fn refresh(platform: &str, d: &Drive) -> (bool, i64) {
+pub(crate) fn refresh(platform: &str, d: &Drive) -> (bool, i64) {
     let Some(oauth) = d.oauth.as_ref() else {
         return (false, 0);
     };

@@ -8,6 +8,10 @@ export interface JobSignInClient {
   openAuthUrlInBrowser: (platform: string, browser: string, url: string) => Promise<unknown>;
 }
 
+/** The browsers cookies can be imported from, in the order offered; the first is the default. The host words them. */
+export const SIGN_IN_BROWSERS = ["edge", "chrome", "firefox", "brave"] as const;
+export type SignInBrowser = (typeof SIGN_IN_BROWSERS)[number];
+
 /** Sign-in and cookie import for a job that needs authentication. */
 export function useJobSignIn(args: {
   client: JobSignInClient;
@@ -20,7 +24,7 @@ export function useJobSignIn(args: {
   clientRef.current = args.client;
   const [cookieText, setCookieText] = useState("");
   const [importing, setImporting] = useState(false);
-  const [browserChoice, setBrowserChoice] = useState("edge");
+  const [browserChoice, setBrowserChoice] = useState<string>(SIGN_IN_BROWSERS[0]);
   const [browserImporting, setBrowserImporting] = useState(false);
 
   const openSignin = useCallback(() => {

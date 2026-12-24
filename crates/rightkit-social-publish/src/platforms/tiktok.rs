@@ -469,7 +469,7 @@ fn refused(code: &'static str, message: String, calls: i64) -> Step {
 
 /// The one step of a TikTok job (see the module comment). `base` is the validated base URL; `token` goes only
 /// in the `Authorization` header.
-pub fn send(job: &Job<'_>, client: &Client, base: &str, token: &str) -> Step {
+pub(crate) fn send(job: &Job<'_>, client: &Client, base: &str, token: &str) -> Step {
     match job.phase {
         "create_container" => init(job, client, base, token),
         "poll_status" => {

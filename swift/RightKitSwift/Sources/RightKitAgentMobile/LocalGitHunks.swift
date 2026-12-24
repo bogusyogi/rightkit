@@ -50,3 +50,8 @@ public enum LocalGitHunks {
         return inSection ? section : nil
     }
 }
+
+extension Array where Element == LocalGitStatus.Entry {
+    /// Files with changes not yet staged; only these offer hunk staging.
+    public var withUnstagedChanges: [Element] { filter { $0.worktree != nil } }
+}

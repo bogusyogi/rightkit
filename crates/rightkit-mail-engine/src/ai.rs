@@ -203,5 +203,38 @@ pub enum AiAction {
     DraftReply,
 }
 
+impl AiAction {
+    /// The system message sent verbatim to the model for this action. It is how the model behaves,
+    /// not wording a person reads; a mail app hands this to `host::AiConfig::prompt`.
+    pub fn default_prompt(self) -> &'static str {
+        match self {
+            AiAction::Proofread => {
+                "Fix spelling, grammar, and punctuation only. \
+                 Return only the corrected text, no commentary."
+            }
+            AiAction::Shorter => {
+                "Shorten this email while preserving its meaning and tone. \
+                 Return only the revised text."
+            }
+            AiAction::Warmer => {
+                "Rewrite this email in a warmer, friendlier tone. \
+                 Return only the revised text."
+            }
+            AiAction::MoreDirect => {
+                "Rewrite this email to be more direct and concise. \
+                 Return only the revised text."
+            }
+            AiAction::SummarizeThread => {
+                "Summarize the key points and any open action items from this \
+                 email thread in 3-5 bullet points."
+            }
+            AiAction::DraftReply => {
+                "Draft a concise, professional reply to this email thread. \
+                 Return only the reply text, ready to send."
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

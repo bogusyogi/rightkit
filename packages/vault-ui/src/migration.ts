@@ -12,6 +12,9 @@ export type MigrationCommand =
   | "vault.import.commit"
   | "vault.import.preview";
 
+/** The engine's name for its sealed export (`SourceFormat::RightPassExport`). It is read with a passphrase, never a key file. */
+export const SEALED_EXPORT_FORMAT = "rightpass_export";
+
 /** Every source format the engine reads from another manager (`SourceFormat::as_str`). The host names its own sealed format. */
 export const IMPORT_FORMATS = [
   "nordpass_csv",
@@ -47,10 +50,18 @@ export type FolderMode = "tags" | "folder" | "collections" | "ignore";
 export type DuplicateMode = "skip" | "keep_both";
 export type PlaintextKind = "csv" | "cxf";
 
+/** The choices of each, in the order to offer them. */
+export const FOLDER_MODES: readonly FolderMode[] = ["tags", "folder", "collections", "ignore"];
+export const DUPLICATE_MODES: readonly DuplicateMode[] = ["skip", "keep_both"];
+export const PLAINTEXT_KINDS: readonly PlaintextKind[] = ["csv", "cxf"];
+
 export interface SourceRef {
   record: string;
   title: string;
 }
+
+/** What a source record is called: its title, or the source's own name for it when it has none. */
+export const sourceLabel = (ref: SourceRef): string => ref.title || ref.record;
 
 export interface TypeCount {
   rows: number;

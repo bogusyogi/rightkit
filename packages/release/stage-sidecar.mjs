@@ -1294,7 +1294,9 @@ async function stageFfmpegSlice(entry, ctx, resolved, { config, t, writeNotices,
     const contentDigest = catalogContentDigest(fs.readFileSync(file.stagedPath), t.arch);
     if (contentDigest !== file.contentSha256) fail("STAGE_SIDECAR_HASH_MISMATCH", `${file.tool} staged with content digest ${contentDigest}, the approved catalog row ${file.artifactId} says ${file.contentSha256}`, { expected: file.contentSha256, actual: contentDigest });
     const probe = entry.probe ? probeFfmpegBinary(ctx, { file: file.stagedPath, tool: file.tool, target: t, policy: entry.probe, row: plan.rows.find((row) => row.tool === file.tool) }) : undefined;
-    return { kind: "ffmpeg", name: file.tool, path: rel(ctx, file.stagedPath), sha256: file.preSignSha256, sizeBytes: file.preSignSizeBytes, changed: null, catalogRow: file.artifactId, version: file.version, catalogContentSha256: file.contentSha256, ...(file.variant ? { variant: file.variant } : {}), externalBin: !flat, license: "LGPL-2.1-or-later", notices, ...(probe ? { probe } : {}), ...(isObject(entry.probe) ? { probePolicySha256: ctx.strictProbeDigests.get(entry.index) } : {}) };
+    const { attribution, sourceSha256 } = plan.rows.find((row) => row.id === file.artifactId);
+    const upstream = { sourceArchive: { url: attribution.sourceUrl, sha256: sourceSha256 }, ...(attribution.components ? { components: attribution.components } : {}) };
+    return { kind: "ffmpeg", name: file.tool, path: rel(ctx, file.stagedPath), sha256: file.preSignSha256, sizeBytes: file.preSignSizeBytes, changed: null, catalogRow: file.artifactId, version: file.version, catalogContentSha256: file.contentSha256, ...(file.variant ? { variant: file.variant } : {}), externalBin: !flat, license: "LGPL-2.1-or-later", notices, ...upstream, ...(probe ? { probe } : {}), ...(isObject(entry.probe) ? { probePolicySha256: ctx.strictProbeDigests.get(entry.index) } : {}) };
   });
   return { plan, rows };
 }
@@ -1330,7 +1332,7 @@ async function stageFfmpegUniversal(entry, ctx, resolved) {
     const probe = entry.probe ? probeFfmpegBinary(ctx, { file: dest, tool, target: ctx.target, policy: entry.probe, row }) : undefined;
     return {
       kind: "ffmpeg", name: tool, path: rel(ctx, dest), ...merged, sourceSha256: merged.sha256, catalogRow: parts.map(({ row }) => row.catalogRow).join("+"), version: parts[0].row.version,
-      externalBin: !entry.resourceDir, license: "LGPL-2.1-or-later", notices, ...(probe ? { probe } : {}), ...(isObject(entry.probe) ? { probePolicySha256: ctx.strictProbeDigests.get(entry.index) } : {}),
+      externalBin: !entry.resourceDir, license: "LGPL-2.1-or-later", notices, sourceArchive: parts[0].row.sourceArchive, components: parts[0].row.components, ...(probe ? { probe } : {}), ...(isObject(entry.probe) ? { probePolicySha256: ctx.strictProbeDigests.get(entry.index) } : {}),
       slices: parts.map(({ slice, row }) => ({ triple: slice.triple, sha256: row.sha256, catalogRow: row.catalogRow, catalogContentSha256: row.catalogContentSha256 })),
     };
   });

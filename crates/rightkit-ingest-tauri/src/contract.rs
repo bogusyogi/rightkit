@@ -149,9 +149,32 @@ pub fn existing_path(path: PathBuf) -> Option<String> {
     path.exists().then(|| path.to_string_lossy().to_string())
 }
 
+/// Where a data folder holds the user's work, as `(folders, files)`: the folder whose entries are
+/// the saved transcripts and the files of the engine's job queue. `root` is a data root or a copy
+/// of one. A private tester entry point compares their change times to tell whether a session made
+/// new work; a library folder chosen outside the data root is not covered.
+pub fn work_paths(root: &std::path::Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    (
+        vec![root.join("transcripts")],
+        vec![root.join("jobs.sqlite"), root.join("jobs.sqlite-wal")],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_work_paths_name_the_default_library_and_the_queue_files() {
+        let root = std::path::Path::new("data");
+        let (folders, files) = work_paths(root);
+        let library = rightkit_ingest_protocol::default_settings(root, None).output_dir;
+        assert_eq!(folders, [PathBuf::from(library)]);
+        assert_eq!(
+            files,
+            [root.join("jobs.sqlite"), root.join("jobs.sqlite-wal")]
+        );
+    }
 
     #[test]
     fn the_default_library_folder_is_allowed_and_the_private_folders_are_not() {

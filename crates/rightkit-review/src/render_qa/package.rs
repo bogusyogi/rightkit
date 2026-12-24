@@ -292,6 +292,21 @@ fn write_json(path: &Path, v: &impl Serialize) -> Result<(), QaError> {
     atomic_write(path, t.as_bytes())
 }
 
+/// Refuses a replace that a link below `from` would steer somewhere else.
+fn refuse_links(from: &Path, replaced: &[PathBuf]) -> Result<(), QaError> {
+    for target in replaced {
+        let link = crate::project_paths::link_below(from, target)
+            .map_err(|e| QaError::io(format!("checking {}", target.display()), e))?;
+        if let Some(link) = link {
+            return Err(QaError::BadInput(format!(
+                "{} is a link; a package is never written through one",
+                link.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Builds the package for one platform. Refuses unless the render's QA verified and passed.
 pub fn package_render(tools: &QaTools, req: &PackageRequest) -> Result<PackageOutcome, QaError> {
     // 1. The gate: receipt for these exact bytes, verified, passing.
@@ -332,6 +347,18 @@ pub fn package_render(tools: &QaTools, req: &PackageRequest) -> Result<PackageOu
         .clone()
         .unwrap_or_else(|| req.project_dir.join("exports"));
     let final_dir = out_root.join(req.platform.id());
+    let zip_path = out_root.join(format!("{}.zip", req.platform.id()));
+    // Under the project every folder on the way is judged; a caller's folder elsewhere is its own.
+    let link_root = if out_root.starts_with(&req.project_dir) {
+        req.project_dir.as_path()
+    } else {
+        out_root.as_path()
+    };
+    let mut replaced = vec![final_dir.clone()];
+    if req.zip {
+        replaced.push(zip_path.clone());
+    }
+    refuse_links(link_root, &replaced)?;
     fs::create_dir_all(&out_root)
         .map_err(|e| QaError::io(format!("creating {}", out_root.display()), e))?;
     // Same-volume staging leaves any existing approved package intact on failure.
@@ -451,7 +478,6 @@ pub fn package_render(tools: &QaTools, req: &PackageRequest) -> Result<PackageOu
     let manifest = verify_package(&dir)?;
 
     let zip = if req.zip {
-        let zip_path = out_root.join(format!("{}.zip", req.platform.id()));
         let mut entries: Vec<(String, PathBuf)> = manifest
             .files
             .iter()
@@ -475,6 +501,8 @@ pub fn package_render(tools: &QaTools, req: &PackageRequest) -> Result<PackageOu
     } else {
         None
     };
+    // Again: copying the render leaves time for the folder to have changed.
+    refuse_links(link_root, &replaced)?;
     rightkit_fs::publish_dir(&dir, &final_dir)
         .map_err(|e| QaError::io("publishing package directory", std::io::Error::other(e)))?;
     let zip = zip

@@ -605,6 +605,18 @@ pub(crate) fn route_second_instance<A>(
     }
 }
 
+/// The argument of the second launch an installer makes to have the running instance save first
+/// ([`crate::ShellBuilder::prepare_setup_on_second_instance`]).
+pub const PREPARE_SETUP_ARG: &str = "--prepare-setup";
+/// Sent to the page for that launch.
+pub const EVENT_PREPARE_SETUP: &str = "prepare-setup";
+
+/// True when a second launch's `argv` carries [`PREPARE_SETUP_ARG`] exactly; `argv[0]` is the
+/// executable and is not looked at.
+pub fn wants_prepare_setup(argv: &[String]) -> bool {
+    argv.iter().skip(1).any(|arg| arg == PREPARE_SETUP_ARG)
+}
+
 /// A host's say over whether a second launch reveals the main window: (app, argv, cwd) -> reveal.
 pub(crate) type RevealDecider<A> =
     std::sync::Arc<dyn Fn(&A, &[String], &str) -> bool + Send + Sync>;
@@ -619,7 +631,8 @@ pub(crate) fn second_instance_reveals<A>(
     decider.is_none_or(|f| f(app, argv, cwd))
 }
 
-/// Holds what arrives before the app is ready; [`LaunchPark::open`] hands it back once, in order.
+/// Holds what arrives before the app is ready; [`LaunchPark::open`] hands it back once, in the order
+/// it arrived. A later item is not held, so it can overtake ones still being handled.
 pub(crate) struct LaunchPark<T>(Mutex<Option<Vec<T>>>);
 
 impl<T> LaunchPark<T> {
@@ -760,12 +773,31 @@ fn note_minimized_for_idle(app: &AppHandle<Wry>, label: &str) {
     }
 }
 
+/// Set at `RunEvent::Ready`, from when the configured windows exist.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+static APP_READY: AtomicBool = AtomicBool::new(false);
+
+/// Reveal for a run event, on a new thread: Tauri holds its plugin lock during the event and
+/// building the window again takes it (`run_on_main_thread` would run inline, under the same lock).
+/// Nothing before `Ready`: a file opened at launch arrives then, and recreating `main` would make
+/// Tauri panic on the configured window's label.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn reveal_after_event(app: &AppHandle<Wry>, source: RevealSource) {
+    if !APP_READY.load(Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || crate::windows::reveal_with(&app, None, source));
+}
+
 pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
     let state = app.state::<ShellState>();
     match event {
         // The configured windows exist and the app's setup has run. A reveal before this is lost, and
         // one that recreates `main` makes Tauri panic on the configured window's label.
         RunEvent::Ready => {
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            APP_READY.store(true, Ordering::SeqCst);
             if let Some(parked) = app.try_state::<ParkedLaunches>() {
                 let waiting = parked.park.open();
                 if !waiting.is_empty() {
@@ -936,7 +968,7 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
             ..
         } => {
             if reopen_wants_reveal(*has_visible_windows) {
-                crate::windows::reveal_with(app, None, RevealSource::Reopen);
+                reveal_after_event(app, RevealSource::Reopen);
             }
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -948,7 +980,7 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
                 deliver_links(app, opened.links.iter().map(String::as_str));
             }
             crate::open_paths::deliver_candidates(app, opened.files);
-            crate::windows::reveal_with(app, None, RevealSource::Opened);
+            reveal_after_event(app, RevealSource::Opened);
         }
         _ => {}
     }
@@ -988,6 +1020,20 @@ mod tests {
     use std::sync::Arc;
 
     type Calls = Arc<Mutex<Vec<(Vec<String>, String)>>>;
+
+    #[test]
+    fn only_the_exact_argument_after_the_executable_asks_for_setup() {
+        let argv = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert!(wants_prepare_setup(&argv(&["app", "--prepare-setup"])));
+        assert!(wants_prepare_setup(&argv(&[
+            "app",
+            "file.txt",
+            "--prepare-setup"
+        ])));
+        assert!(!wants_prepare_setup(&argv(&["--prepare-setup"])));
+        assert!(!wants_prepare_setup(&argv(&["app", "--prepare-setup=1"])));
+        assert!(!wants_prepare_setup(&argv(&["app"])));
+    }
 
     #[test]
     fn a_launch_during_setup_waits_and_later_ones_pass_through() {

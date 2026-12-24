@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Written, not compiled. Additive: `useQueuedApprovalCardModel`, the card model's `dialog` policy (`APPROVAL_DIALOG`), `AGENT_EXPORT_FILE_MAX` and `AGENT_EXPORT_DIR_MAX`, the agent settings model's `canManage`, `tone` and `searchText` (words: `agentSearchText`, `accountSearchText`); `setProfile` ignores a value that is not a profile.
+
 ## 0.3.1
 
 - Added `vendorApprovalWords`, `approvalCardTitle`, `approvalChangesFact` and `approvalHunkText` to `approvals/lib/toolApproval`. Not compiled.

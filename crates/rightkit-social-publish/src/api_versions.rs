@@ -8,18 +8,10 @@ use serde_json::Value;
 
 use crate::Fail;
 
-/// Sourced platform records promoted on top of the bundled `rightkit-platform-rules` seed.
-const CATALOG_OVERRIDES: &str = include_str!("../data/platform-rules.json");
-
-/// The sourced platform-rule catalog: the bundled `rightkit-platform-rules` seed plus the sourced
-/// records shipped in this crate (`data/platform-rules.json`). A platform limit is data in that
+/// The sourced platform-rule catalog, bundled in `rightkit-platform-rules`. A platform limit is data in that
 /// catalog; no limit lives in Rust.
 pub fn catalog() -> &'static Catalog {
-    static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
-        Catalog::bundled()
-            .merge_json(CATALOG_OVERRIDES)
-            .expect("data/platform-rules.json merges onto the bundled platform rules")
-    });
+    static CATALOG: LazyLock<Catalog> = LazyLock::new(Catalog::bundled);
     &CATALOG
 }
 
@@ -55,7 +47,7 @@ pub struct PinnedApiVersion {
 }
 
 /// The pinned versions, one per platform with a sourced, dated `api_version` rule in the catalog
-/// (`data/platform-rules.json`: LinkedIn Marketing API 202609, Meta Graph API v25.0, the newest version whose
+/// (bundled records: LinkedIn Marketing API 202609, Meta Graph API v25.0, the newest version whose
 /// expiration date the versions page states). The values live in that data, not here; a platform with no
 /// sourced and dated rule has no entry. Strings are leaked once: the table lives for the process.
 pub static PINNED: LazyLock<Vec<PinnedApiVersion>> = LazyLock::new(|| {

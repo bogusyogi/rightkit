@@ -25,10 +25,12 @@ import { fontStackFor } from "./fonts.js";
 import { accentPresets, defaultThemeId, documentThemes } from "./appearance.js";
 import { createSettingsBackend } from "./settingsBackend.js";
 import {
+  globalReadingWidthPx,
   MARKDOWN_READING_DEFAULTS,
   applyMarkdownReadingVars,
   normalizeMarkdownReading,
 } from "./markdownReading.js";
+import { LAST_INK_KEY } from "./bootScript.js";
 
 export interface Settings {
   /** A preset id, or "auto" to follow the system. */
@@ -251,14 +253,14 @@ function applySettings(settings: Settings) {
     "--copper-hi": primaryHi,
     "--accent-2": secondary,
   };
+  const columnPx = globalReadingWidthPx(settings);
   const vars: Record<string, string> = {
     ...colors,
     "--doc-font": fontStackFor(settings.fontFamily),
     "--doc-size": `${settings.fontSizePx}px`,
     "--source-size": `${settings.sourceFontSizePx}px`,
     "--doc-leading": String(settings.lineHeight),
-    "--doc-measure":
-      settings.readingWidthMode === "column" ? `${settings.readingWidthPx}px` : "100cqi",
+    "--doc-measure": columnPx === null ? "100cqi" : `${columnPx}px`,
     "--doc-fg":
       settings.contrast === "high" ? t.paper : `color-mix(in srgb, ${t.paper} 90%, transparent)`,
   };
@@ -272,7 +274,7 @@ function applySettings(settings: Settings) {
   // Boot cache only (m10-boot-cache): never read back as a setting.
   if (previous?.["--ink"] !== vars["--ink"]) {
     try {
-      localStorage.setItem("vr.lastInk", t.ink);
+      localStorage.setItem(LAST_INK_KEY, t.ink);
     } catch {
       /* ignore */
     }

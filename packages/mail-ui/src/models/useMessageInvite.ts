@@ -91,6 +91,8 @@ export interface InviteCardModel {
   /** The event's time, already in the reader's words. */
   when: string;
   answering: InviteResponse | null;
+  /** True while an answer is in flight: the answer buttons are disabled, and `answer` ignores more. */
+  busy: boolean;
   failure: string;
   answer: (response: InviteResponse) => void;
   openInCalendar: (() => void) | null;
@@ -138,6 +140,7 @@ export function useMessageInvite(...args: [string, boolean?] | [string | undefin
     invite,
     when: inviteWhen(invite),
     answering,
+    busy: answering !== null,
     failure,
     answer: (response: InviteResponse) => {
       if (answering) return;

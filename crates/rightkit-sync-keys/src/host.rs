@@ -76,6 +76,15 @@ impl HostKeys {
             .map_err(|e| e.to_string())
     }
 
+    /// [`HostKeys::create`] for a key that replaces one the owner gave up as lost
+    /// ([`crate::KeyManager::create_replacement`]).
+    pub fn create_replacement(&self, above: u32) -> Result<bool, String> {
+        self.manager()?
+            .create_replacement(above)
+            .map(|(_, created)| created)
+            .map_err(|e| e.to_string())
+    }
+
     pub fn enrolled(&self) -> bool {
         self.manager()
             .and_then(|m| m.is_enrolled().map_err(|e| e.to_string()))

@@ -1097,6 +1097,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
   const {
     showPageSetup,
     setShowPageSetup,
+    pageSetupProps,
     handleOpenPageSetup,
     handleLeftMarginChange,
     handleRightMarginChange,
@@ -1112,6 +1113,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     readOnly,
     pushDocument: pushEdit,
     getActiveEditorView,
+    getBodyView: useCallback(() => pagedEditorRef.current?.getView(), []),
   });
 
   const { scrollPageInfo, setScrollPageInfo } = useScrollPageInfo({
@@ -1719,6 +1721,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
           showPageSetup={showPageSetup}
           onPageSetupClose={() => setShowPageSetup(false)}
           onPageSetupApply={handlePageSetupApply}
+          pageSetupProps={pageSetupProps}
           document={history.state}
           footnotePropsOpen={footnotePropsOpen}
           onFootnotePropsClose={() => setFootnotePropsOpen(false)}

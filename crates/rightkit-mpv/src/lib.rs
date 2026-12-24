@@ -507,6 +507,19 @@ async fn run_io<S: AsyncRead + AsyncWrite>(
         () = read_loop(BufReader::new(read), &shared) => {}
         () = write_loop(write, &shared, rx) => {}
     }
+    // Both loops are dropped, and `rx` with them, so a later `load` fails by itself. One accepted while `on_state`
+    // held up the ending loop is still loading, and nothing else will ever finish it.
+    let stranded = {
+        let mut reducer = lock(&shared.reducer);
+        let stranded = reducer.state.status == Status::Loading;
+        if stranded {
+            reducer.fail("helper_exited");
+        }
+        stranded
+    };
+    if stranded {
+        shared.publish();
+    }
 }
 
 async fn read_loop<R: AsyncBufRead + Unpin>(mut reader: R, shared: &Shared) {
@@ -766,6 +779,41 @@ mod tests {
             io.await.unwrap();
             let state = lock(&shared.reducer).state.clone();
             assert_eq!(state.duration, 9.0);
+            assert_eq!(state.error.as_deref(), Some("helper_exited"));
+        });
+    }
+
+    // rk-test: contract
+    #[test]
+    fn a_load_accepted_while_the_helper_exits_ends_in_error() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (tx, rx) = mpsc::unbounded_channel();
+            let slot = Arc::new(std::sync::OnceLock::<std::sync::Weak<Shared>>::new());
+            let seen = slot.clone();
+            let loader = tx.clone();
+            let loaded = std::sync::atomic::AtomicBool::new(false);
+            let shared = Arc::new(Shared {
+                reducer: Mutex::new(Reducer::default()),
+                on_state: Arc::new(move |_| {
+                    if !loaded.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        // What a `load` does while this publish still holds up the reader: `rx` is open.
+                        let shared = seen.get().unwrap().upgrade().unwrap();
+                        lock(&shared.reducer).begin();
+                        loader.send(json!(["loadfile", "a.mkv"])).unwrap();
+                    }
+                }),
+            });
+            slot.set(Arc::downgrade(&shared)).unwrap();
+            let (ours, theirs) = tokio::io::duplex(1024);
+            drop(theirs);
+            run_io(ours, shared.clone(), rx).await;
+            assert!(tx.is_closed());
+            let state = lock(&shared.reducer).state.clone();
+            assert_eq!(state.status, Status::Error);
             assert_eq!(state.error.as_deref(), Some("helper_exited"));
         });
     }

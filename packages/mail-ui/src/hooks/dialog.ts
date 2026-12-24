@@ -20,3 +20,8 @@ export function showDialog(cfg: DialogConfig): Promise<string | null> {
   if (cfg.kind === "confirm") return Promise.resolve(window.confirm(cfg.message) ? "ok" : null);
   return Promise.resolve(window.prompt(cfg.message, cfg.initial ?? ""));
 }
+
+/** A confirm dialog as a yes or no: true only when the user presses OK. */
+export async function confirmDialog(message: string): Promise<boolean> {
+  return (await showDialog({ kind: "confirm", message })) === "ok";
+}

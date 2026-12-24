@@ -133,6 +133,21 @@ pub fn list() -> Result<Vec<TrashEntry>> {
     sys::list()
 }
 
+/// [`list`], narrowed to the trash that holds what was at `path`. On Windows only that drive's Recycle
+/// Bin is read, so another drive whose bin cannot be read (a locked one) does not fail the call;
+/// elsewhere it is [`list`].
+pub fn list_for(path: &Path) -> Result<Vec<TrashEntry>> {
+    #[cfg(windows)]
+    {
+        sys::list_for(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        sys::list()
+    }
+}
+
 /// The trashed item `identity` names, or `None` when it is no longer there (restored, emptied, or
 /// never matched). Requires the key and the trashing time to agree (and on Windows the original
 /// path), see the module docs.
@@ -794,6 +809,12 @@ mod sys {
         Ok(all)
     }
 
+    pub fn list_for(path: &Path) -> Result<Vec<TrashEntry>> {
+        let drive = drive_of(path)?;
+        require_fixed_drive(drive)?;
+        Ok(records(drive)?.into_iter().map(entry_of).collect())
+    }
+
     pub fn lookup(identity: &TrashIdentity) -> Result<Option<TrashEntry>> {
         let drive = drive_of(&identity.original)?;
         let found = records(drive)?.into_iter().find(|r| {
@@ -1235,6 +1256,13 @@ mod sys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn the_bin_of_one_drive_is_read_for_a_path_on_it() {
+        assert!(list_for(&std::env::temp_dir()).is_ok());
+        assert!(list_for(Path::new(r"\\server\share\file")).is_err());
+    }
 
     fn record_v2(path: &str, filetime: u64, size: u64) -> Vec<u8> {
         let units: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();

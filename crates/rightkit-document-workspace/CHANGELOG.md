@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.1
+
+- Additive, moved from a host, not compiled: `settings::BRIDGE_KEYS` and `settings::BRIDGE_SCHEMA_VERSION`, the schema of the native settings document, beside the `@rightkit/document-core` renderer defaults it must match.
+
 ## 0.4.0
 
 - Added: `document_io::write_document_payload_checked` and `DocumentBackend::write_bytes_checked` / `write_raw_bytes_checked` (with defaults) let a binary save carry the source digest and end in `WorkspaceError::WriteConflict` when the file changed outside. Needs `rightkit-docs` 0.1.9. A write by another program between the last check and the replace is still possible. Not compiled.

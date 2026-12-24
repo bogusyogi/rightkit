@@ -44,6 +44,9 @@ export interface JoinState {
 /** The fields a person types; each has its setter. */
 export type JoinField = "invitation" | "account" | "host" | "token" | "input" | "typed" | "password" | "secretKey";
 
+/** Without an invitation the person has to name the account. */
+export const joinNeedsAccount = (invitation: string): boolean => invitation.trim() === "";
+
 /** What starting over drops. The invitation, account and server stay typed. */
 const START = { step: "start", session: "", relayed: false, input: "", typed: "", out: "", code: "", password: "", secretKey: "", token: "", notice: "", copied: false } as const;
 
@@ -141,7 +144,7 @@ export function createJoinController({ sync, words, copyText, onJoined, pollMs =
     /** Whether the fields this step requires are filled. A step that requires none is always ready. */
     ready: (): boolean => {
       const { step, invitation, account, input, typed, password, secretKey } = store.get();
-      if (step === "start") return invitation.trim() !== "" || account.trim() !== "";
+      if (step === "start") return !joinNeedsAccount(invitation) || account.trim() !== "";
       if (step === "request" || step === "draft" || step === "bundle") return input.trim() !== "";
       if (step === "code") return typed.trim() !== "";
       if (step === "password") return password.length > 0 && secretKey.trim() !== "";

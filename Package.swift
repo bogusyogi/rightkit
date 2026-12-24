@@ -246,9 +246,10 @@ let package = Package(
         .testTarget(name: "RightKitAgentClientTests", dependencies: ["RightKitAgentClient", "RightKitCloudSync", "RightKitLiveActivity", "RightKitStore"], path: "swift/RightKitSwift/Tests/RightKitAgentClientTests"),
         .target(name: "RightKitManagedConfig", path: "swift/RightKitSwift/Sources/RightKitManagedConfig"),
         .target(name: "RightKitToolHosts", path: "swift/RightKitSwift/Sources/RightKitToolHosts"),
+        .testTarget(name: "RightKitToolHostsTests", dependencies: ["RightKitToolHosts"], path: "swift/RightKitSwift/Tests/RightKitToolHostsTests"),
         .target(name: "RightKitCloudProviders", dependencies: ["RightKitCredentials", "RightKitOAuth"], path: "swift/RightKitSwift/Sources/RightKitCloudProviders"),
         .target(name: "RightKitGitHub", dependencies: ["RightKitCredentials", "RightKitOAuth"], path: "swift/RightKitSwift/Sources/RightKitGitHub"),
-        .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitAppleCredentials", "RightKitCloudProviders", "RightKitCredentials", "RightKitFS", "RightKitGitHub", "RightKitIntents", "RightKitLLM", "RightKitStore", "RightKitTranscriptContent"], path: "swift/RightKitSwift/Sources/RightKitAgentMobile"),
+        .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitAppleCredentials", "RightKitCloudProviders", "RightKitCredentials", "RightKitDiagnostics", "RightKitFS", "RightKitGitHub", "RightKitIntents", "RightKitLLM", "RightKitStore", "RightKitTranscriptContent"], path: "swift/RightKitSwift/Sources/RightKitAgentMobile"),
         .testTarget(name: "RightKitAgentMobileTests", dependencies: ["RightKitAgentClient", "RightKitAgentMobile", "RightKitFS", "RightKitGitHub"], path: "swift/RightKitSwift/Tests/RightKitAgentMobileTests"),
         // File Provider over one folder: identifiers, containment, listing and the extension base class (iOS).
         .target(name: "RightKitFileProvider", path: "swift/RightKitSwift/Sources/RightKitFileProvider"),

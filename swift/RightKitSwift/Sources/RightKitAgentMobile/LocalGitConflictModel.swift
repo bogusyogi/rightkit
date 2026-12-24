@@ -14,6 +14,12 @@ public final class LocalGitConflictModel {
         case aborted
     }
 
+    public enum Resolution: Equatable, Sendable {
+        case ours
+        case theirs
+        case manual(String)
+    }
+
     public private(set) var conflictState: LocalGitConflictState?
     public private(set) var outcome: Outcome?
     public private(set) var error: String?
@@ -39,6 +45,19 @@ public final class LocalGitConflictModel {
 
     public func canContinue(authorName: String, authorEmail: String) -> Bool {
         !isBusy && !conflictsRemain && LocalGitAuthor.isReady(name: authorName, email: authorEmail)
+    }
+
+    /// The branch a merge picker shows: the chosen one, else the first other branch.
+    public static func startingBranch(_ chosen: String, status: LocalGitStatus) -> String {
+        chosen.isEmpty ? status.otherBranches.first ?? "" : chosen
+    }
+
+    public func resolve(_ conflict: LocalGitConflict, _ resolution: Resolution) async -> Bool {
+        switch resolution {
+        case .ours: return await resolve(conflict, resolution: "ours", content: nil)
+        case .theirs: return await resolve(conflict, resolution: "theirs", content: nil)
+        case .manual(let text): return await resolve(conflict, resolution: "manual", content: text)
+        }
     }
 
     public func load() async {
@@ -135,4 +154,12 @@ public final class LocalGitConflictModel {
     private func describe(_ error: Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
+}
+
+extension LocalGitConflict {
+    /// A binary file takes one side whole.
+    public var allowsManualResolution: Bool { !binary }
+
+    /// What a manual resolution starts from.
+    public var manualStartText: String { ours ?? "" }
 }

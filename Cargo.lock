@@ -10560,7 +10560,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-local-models"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "rightkit-models",
  "rightkit-sandbox",
@@ -10819,7 +10819,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "getrandom 0.4.3",
  "object",
@@ -10828,7 +10828,9 @@ dependencies = [
  "rightkit-child-process",
  "rightkit-daemon",
  "rightkit-db",
+ "rightkit-docs",
  "rightkit-fs",
+ "rightkit-job-queue",
  "rightkit-logs",
  "rightkit-mcp",
  "rightkit-speech-client",
@@ -10921,7 +10923,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-android"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "jni 0.22.4",
  "rightkit-credentials",
@@ -11131,7 +11133,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-autoedit"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "blake3",
  "chrono",
@@ -11254,7 +11256,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-captions"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "blake3",
  "rightkit-timeline",
@@ -11441,7 +11443,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-color"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "rightkit-ffmpeg",
  "rightkit-fs",
@@ -11485,7 +11487,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-content-plan"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "rightkit-fs",
  "rightkit-platform-rules",
@@ -11497,7 +11499,24 @@ dependencies = [
 
 [[package]]
 name = "rightkit-content-proof"
-version = "0.1.1"
+version = "0.1.2"
+
+[[package]]
+name = "rightkit-content-records"
+version = "0.1.0"
+dependencies = [
+ "rightkit-social-publish",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rightkit-content-views"
+version = "0.1.0"
+dependencies = [
+ "tauri",
+ "url",
+]
 
 [[package]]
 name = "rightkit-context"
@@ -11676,7 +11695,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-crash"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "rightkit-crypto",
  "rightkit-fs",
@@ -11687,6 +11706,17 @@ dependencies = [
  "tracing",
  "windows-sys 0.61.2",
  "zip",
+]
+
+[[package]]
+name = "rightkit-creator-acquisition"
+version = "0.1.0"
+dependencies = [
+ "rightkit-fs",
+ "rightkit-social-publish",
+ "rightkit-transcript",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -11722,7 +11752,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.11"
+version = "0.9.12"
 dependencies = [
  "core-foundation 0.10.1",
  "futures-util",
@@ -12222,7 +12252,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-document-workspace"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "base64 0.23.1",
  "dirs",
@@ -12252,6 +12282,20 @@ dependencies = [
  "url",
  "walkdir",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-edit-plan"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rightkit-fs",
+ "rightkit-timeline",
+ "rightkit-video-project",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -12293,11 +12337,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-engine-dispatch"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-contracts",
+ "rightkit-daemon",
+ "rightkit-fs",
+ "rightkit-social-publish",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-engine-host"
 version = "0.2.3"
 dependencies = [
  "rightkit-child-process",
  "rightkit-daemon",
+ "rightkit-fs",
  "rightkit-job-queue",
  "rightkit-roots",
  "serde",
@@ -12486,6 +12544,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "unicode-normalization",
  "windows 0.62.2",
 ]
 
@@ -12727,7 +12786,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-job-queue"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-child-process",
@@ -13138,7 +13197,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-gen-client"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "rightkit-engine-host",
  "rightkit-fs",
@@ -13157,6 +13216,18 @@ dependencies = [
  "rightkit-media-gen",
  "rightkit-models",
  "serde_json",
+]
+
+[[package]]
+name = "rightkit-media-library"
+version = "0.1.0"
+dependencies = [
+ "rightkit-credentials",
+ "rightkit-db",
+ "rightkit-http",
+ "serde_json",
+ "tempfile",
+ "url",
 ]
 
 [[package]]
@@ -13181,6 +13252,15 @@ dependencies = [
  "serde_json",
  "time",
  "tokio",
+]
+
+[[package]]
+name = "rightkit-media-services"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -13314,6 +13394,21 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "rightkit-mpv"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "rightkit-child-process",
+ "rightkit-fs",
+ "rightkit-sidecar",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -13477,7 +13572,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-passkeys"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "base64ct",
  "getrandom 0.4.3",
@@ -13495,7 +13590,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -13559,7 +13654,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-platform-rules"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -13610,6 +13705,23 @@ dependencies = [
  "objc2-foundation",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "rightkit-preview"
+version = "0.1.0"
+dependencies = [
+ "rightkit-audio",
+ "rightkit-child-process",
+ "rightkit-compose",
+ "rightkit-fs",
+ "rightkit-playback",
+ "rightkit-timeline",
+ "rightkit-video-project",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tempfile",
 ]
 
 [[package]]
@@ -13692,7 +13804,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa-host"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "blake3",
  "rightkit-child-process",
@@ -13723,16 +13835,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-reddit-reader"
+version = "0.1.0"
+dependencies = [
+ "rightkit-http",
+ "rightkit-social-publish",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-reframe"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "chrono",
+ "rightkit-engine-host",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-models",
  "rightkit-onnx",
  "rightkit-timeline",
  "rightkit-transcript",
+ "rightkit-video-project",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -13892,6 +14016,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-research-digest"
+version = "0.1.0"
+dependencies = [
+ "rightkit-content-plan",
+ "rightkit-social-publish",
+ "rightkit-time",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-review"
 version = "0.6.2"
 dependencies = [
@@ -13903,10 +14038,12 @@ dependencies = [
  "rightkit-code-audit-provider-sdk",
  "rightkit-daemon",
  "rightkit-daemon-remote",
+ "rightkit-engine-host",
  "rightkit-evidence-contracts",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-timeline",
+ "rightkit-transcript",
  "rightkit-video-project",
  "ring",
  "serde",
@@ -13918,7 +14055,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-roots"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",
@@ -14006,12 +14143,14 @@ dependencies = [
  "rightkit-fs",
  "rightkit-llm",
  "rightkit-ocr",
+ "rightkit-review",
  "rightkit-search",
  "rightkit-timeline",
  "rightkit-transcript",
  "rightkit-video-project",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -14032,7 +14171,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-social-analytics"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "rightkit-fs",
  "rightkit-http",
@@ -14043,7 +14182,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-social-inbox"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "rightkit-crypto",
  "rightkit-http",
@@ -14057,7 +14196,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-social-publish"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "rightkit-cache",
  "rightkit-fs",
@@ -14065,6 +14204,31 @@ dependencies = [
  "rightkit-logs",
  "rightkit-platform-rules",
  "rightkit-time",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rightkit-social-store"
+version = "0.1.0"
+dependencies = [
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-social-publish",
+ "rightkit-spend",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "rightkit-social-triggers"
+version = "0.1.0"
+dependencies = [
+ "rightkit-channel-memory",
+ "rightkit-fs",
+ "rightkit-social-inbox",
+ "rightkit-social-publish",
  "serde",
  "serde_json",
 ]
@@ -14098,6 +14262,15 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-spend-cost"
+version = "0.1.0"
+dependencies = [
+ "rightkit-db",
+ "rightkit-spend",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -14170,7 +14343,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.23"
+version = "0.8.24"
 dependencies = [
  "block2",
  "futures-util",
@@ -14262,6 +14435,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-text-gate"
+version = "0.1.0"
+dependencies = [
+ "rightkit-content-proof",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-review",
+ "rightkit-social-publish",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-text-polish"
 version = "0.1.5"
 dependencies = [
@@ -14298,8 +14484,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-transcribe"
+version = "0.1.0"
+dependencies = [
+ "rightkit-ffmpeg",
+ "rightkit-fs",
+ "rightkit-onnx",
+ "rightkit-speech-client",
+ "rightkit-transcript",
+ "rightkit-vad",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rightkit-transcript"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -14369,7 +14568,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vad"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rightkit-onnx",
 ]
@@ -14427,7 +14626,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-engine"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64ct",
  "psl",
@@ -14569,7 +14768,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-wasm"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chacha20poly1305",
  "data-encoding",
@@ -14614,8 +14813,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-video-delivery"
+version = "0.1.0"
+dependencies = [
+ "rightkit-contracts",
+ "rightkit-fs",
+ "rightkit-review",
+ "rightkit-timeline",
+ "rightkit-video-project",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rightkit-video-gen"
+version = "0.1.0"
+dependencies = [
+ "rightkit-engine-host",
+ "rightkit-job-queue",
+ "rightkit-media-gen-client",
+ "rightkit-timeline",
+ "rightkit-video-project",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "rightkit-video-project"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "chrono",
  "rightkit-app-settings",
@@ -14624,9 +14850,13 @@ dependencies = [
  "rightkit-captions",
  "rightkit-child-process",
  "rightkit-color",
+ "rightkit-crypto",
+ "rightkit-db",
+ "rightkit-doctor",
  "rightkit-engine-host",
  "rightkit-ffmpeg",
  "rightkit-fs",
+ "rightkit-media-gen-client",
  "rightkit-timeline",
  "rightkit-transcript",
  "serde",

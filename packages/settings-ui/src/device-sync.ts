@@ -198,3 +198,71 @@ export function bridgeChannelLabels(
         : { text: labels.off, tone: "muted" };
   return { keychain, proDevices };
 }
+
+/** The part of the transcript channel's status the sync rows read. */
+export interface SyncRowsStatus {
+  /** This build can reach the sync service. */
+  supported?: boolean;
+  enabled?: boolean;
+  /** The rows read "ready", "syncing" and "consent_needed". */
+  state?: string;
+  detail?: string | null;
+}
+
+/** The host's words for `deviceSyncRows`. */
+export interface SyncRowsWords {
+  /** Switch description when this build can sync. */
+  supported: string;
+  /** Switch description on the syncing platform when this build cannot sync. */
+  unsupported: string;
+  /** Switch description on any other platform. */
+  otherPlatform: string;
+  ready: string;
+  syncing: string;
+  /** Pro-resolution row, unless it is blocked or the credential channel gives its own detail. */
+  bridge: string;
+  bridgeBlocked: string;
+}
+
+export interface SyncRows {
+  toggle: { description: string; checked: boolean; disabled: boolean };
+  /** The host asks what to do after the signed-in account changed. */
+  consent: boolean;
+  /** The sync status row; null hides it. */
+  activity: { description: string | undefined } | null;
+  /** The Pro-resolution row; null hides it. */
+  bridge: { description: string } | null;
+}
+
+/**
+ * Which sync, consent and Pro-resolution rows a settings page shows, and what each says. A switch that is on stays
+ * usable on a build that cannot sync, so it can be turned off. The status row prefers `error`, then the native detail,
+ * then the word for the state; an empty string counts as an answer.
+ */
+export function deviceSyncRows(
+  input: {
+    status: SyncRowsStatus | null | undefined;
+    error?: string | null;
+    bridge: Pick<SyncBridgeStatus, "keychainDetail" | "proResolutionStatus"> | null | undefined;
+    /** The host runs on the platform that has this sync. */
+    syncPlatform: boolean;
+  },
+  words: SyncRowsWords,
+  blockedStatus = "blocked_no_keychain",
+): SyncRows {
+  const { status, error, bridge, syncPlatform } = input;
+  return {
+    toggle: {
+      description: status?.supported ? words.supported : syncPlatform ? words.unsupported : words.otherPlatform,
+      checked: status?.enabled ?? false,
+      disabled: !status?.supported && !status?.enabled,
+    },
+    consent: Boolean(status?.enabled && status.state === "consent_needed"),
+    activity: status?.enabled
+      ? { description: error ?? status.detail ?? (status.state === "ready" ? words.ready : status.state === "syncing" ? words.syncing : undefined) }
+      : null,
+    bridge: status?.supported
+      ? { description: bridge?.proResolutionStatus === blockedStatus ? words.bridgeBlocked : (bridge?.keychainDetail ?? words.bridge) }
+      : null,
+  };
+}

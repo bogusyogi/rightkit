@@ -12,6 +12,7 @@ pub mod generated_source;
 pub mod journal;
 pub mod models;
 pub mod orchestrator;
+pub mod recovery;
 
 pub use engine::{
     media_needs_probe, progress_event, AssetDescriptor, AssetResolution, EngineInfo, GenerateReply,
@@ -22,4 +23,7 @@ pub use engine::{
 pub use error::{Error, Result};
 pub use journal::{ImportRecord, Journal, JournalData, RequestEntry, RequestState};
 pub use models::{parse_label_durations, DurationRule, ModelCatalog, ModelInfo, SpecViolation};
-pub use orchestrator::{new_request_id, Orchestrator, Submission, WaitOptions, DEFAULT_CONSUMER};
+pub use orchestrator::{
+    new_request_id, JobCancel, Orchestrator, Submission, WaitOptions, DEFAULT_CONSUMER,
+};
+pub use recovery::{Commit, Recovery};

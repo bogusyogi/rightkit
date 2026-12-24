@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+Breaking: the package ships no screens, styles or wording. A host draws its own editor and pages and passes its words in.
+
+- Removed: every component (`TimelineEditorView`, `Timeline`, the inspectors and panels, `NativePlayer`, `StagePlayer`, `useTimelinePreview`, `RangePreview`, `DesktopWorkspace`, the pages, `OnboardingGate`, `DemoSettings`, `PlayheadIndicator`), the UI pieces and icons, `./styles.css`, `./app.css`, `configureLegal` and the legal gate's copy and look, `setHostAppName`, `framingLabel`, `CAPTION_STYLES`, `HDR_UNAVAILABLE_NOTICE`, `phaseLabel` and the capability reasons (`unsupported`). Dependencies on `@rightkit/legal`, `legal-ui` and `onboarding` go with them.
+- Added: `useNativePlayback` and `useStagePlayback` (the playback session logic of the former players), and `timecode` on the root entry.
+- The host passes words: `editorShortcuts({ group, labels })`, `createModelsBackend(words)`, `createHostSettingsBackend(staleMessage)`, `createUpdates(deferReason)` (was `updates`), `setPickerWords(words)`, `demoErrorMessage(e, fallback)`, `progressViewModel(progress, failedMessage, ...)` and `useVideoRecipe({ words, ... })`.
+- An assembly failure without a message now carries `message: null`; an audio lane's label is its track role.
+
 ## 0.2.2
 
 - Export project and assembly hooks from `@rightkit/video-ui/app`. The existing workspace uses them. Hosts can supply their own navigation, notices, copy and layout.

@@ -91,13 +91,16 @@ export function useAppLock() {
       setUnlocking(false);
     }
   }
+  const unavailable = status?.state === "unavailable";
   return {
     status,
     unlocked,
     /** True when the lock screen must cover the window. */
     locked: !unlocked,
     unlocking,
-    unavailable: status?.state === "unavailable",
+    unavailable,
+    /** False while an unlock runs or this device cannot unlock; the lock screen's button follows it. */
+    canUnlock: !unlocking && !unavailable,
     reason: status?.state === "unavailable" ? status.reason : undefined,
     unlock,
   };
@@ -113,6 +116,8 @@ export function useMailBanners() {
   return {
     offline: !online,
     error: err,
+    /** The error the banner shows: none on the settings view, which shows its own error. */
+    errorBanner: view === "settings" ? null : err,
     dismissError: () => setErr(null),
     /** Accounts whose last sync failed; 0 outside the inbox. */
     syncFailures: view === "inbox" ? accounts.filter((a) => a.last_error).length : 0,
@@ -184,6 +189,11 @@ export function useMailApp({ hashRoutes = false }: MailAppOptions = {}) {
     setPref("density", density);
   }, [density]);
 
+  // The row heights in the host's tokens.css follow this attribute.
+  useEffect(() => {
+    document.documentElement.dataset.density = density;
+  }, [density]);
+
   // No default webview context menu; surfaces open their own.
   useEffect(() => blockNativeContextMenu(), []);
 
@@ -204,13 +214,27 @@ export function useMailApp({ hashRoutes = false }: MailAppOptions = {}) {
     setOutbox,
   });
 
+  const composeOpen = !!compose;
+  /** Where the reader goes: beside the list, in its place, or nowhere. */
+  const reader = view === "inbox" && openThread ? (readingPane ? ("split" as const) : ("full" as const)) : null;
+  /** Which surfaces show for this view and lock state. */
+  const surfaces = {
+    sidebar: view !== "meet",
+    searchBar: view === "inbox",
+    heldWorkBar: view === "inbox" && appLock.unlocked,
+    /** The inbox list, unless the reader sits beside it. */
+    inboxList: view === "inbox" && reader !== "split",
+    draftsDock: appLock.unlocked && !composeOpen,
+    approvalCard: appLock.unlocked,
+  };
+
   return {
     view,
     density,
-    composeOpen: !!compose,
+    composeOpen,
     hasOpenThread: Boolean(openThread),
-    /** Where the reader goes: beside the list, in its place, or nowhere. */
-    reader: view === "inbox" && openThread ? (readingPane ? ("split" as const) : ("full" as const)) : null,
+    reader,
+    surfaces,
     refs: { searchRef, listScrollRef, splitListScrollRef, activeListScrollRef },
     send,
     labelActions,

@@ -2,6 +2,8 @@
 -keep class com.orthiclabs.rightkit.android.RightKitNative { *; }
 -keep class com.orthiclabs.rightkit.android.RightKitKeystore { *; }
 -keep class com.orthiclabs.rightkit.android.RightKitBridgeException { *; }
+# The vault exports are found by the class and method names (export_vault_jni!).
+-keep class com.orthiclabs.rightkit.android.vault.NativeVault { *; }
 # UniFFI's generated Kotlin reaches the library through JNA.
 -keep class com.sun.jna.** { *; }
 -keep class uniffi.** { *; }

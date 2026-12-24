@@ -273,6 +273,9 @@ fn recovers_after_the_engine_is_killed() {
             .call(rightkit_ingest_protocol::EngineRequest::Health)
             .expect("Health before the crash");
         assert_eq!(health["rpc_version"], 1);
+        // The engine's queue is the file `work_paths` names, or a tester would miss new work.
+        let (_, files) = rightkit_ingest_tauri::contract::work_paths(&test_env.data_dir());
+        assert!(files[0].is_file(), "no queue at {}", files[0].display());
 
         let first = test_env.engine_pid(deadline);
         kill(first);

@@ -156,3 +156,18 @@ test("a core answer that is not JSON is internal", async () => {
   const adapter = await wasm.openVault(persisted, "pw", undefined);
   assert.throws(() => adapter.list(), (e: unknown) => e instanceof CoreError && e.code === "internal");
 });
+
+test("a save hands the names of the kept secrets to the core, which reads them itself", async () => {
+  let sent = "";
+  const core = fakeCore({
+    reveal: () => assert.fail("a kept secret is not revealed"),
+    save: (draftJson) => {
+      sent = draftJson;
+      return JSON.stringify({ item: { id: "item_1" }, delta: { putCollections: [], putRevisions: [], deleteRevisionIds: [], enqueue: [], dequeue: [] } });
+    },
+  });
+  const wasm = bindVaultWasm(async () => fakeBindings(core));
+  const adapter = await wasm.openVault(persisted, "pw", undefined);
+  adapter.save({ id: "item_1", collection: "c", kind: "login", title: "t", origins: [], fields: {}, secrets: {}, keepSecrets: ["totp_seed"] }, 1);
+  assert.deepEqual((JSON.parse(sent) as { keepSecrets: unknown }).keepSecrets, ["totp_seed"]);
+});

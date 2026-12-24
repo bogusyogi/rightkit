@@ -54,6 +54,24 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), ProjectError> {
     })
 }
 
+/// Excludes every other writer of a project's batch state, in this process or another (the
+/// command line beside the running app), so one read-modify-write cannot drop another's change.
+#[cfg(any(test, feature = "engine-commands"))]
+pub(crate) fn lock_batch_state(
+    root: &Path,
+    wait: std::time::Duration,
+) -> Result<rightkit_fs::FileLock, ProjectError> {
+    std::fs::create_dir_all(root)
+        .map_err(|e| ProjectError::io(format!("creating {}", root.display()), e))?;
+    let path = root.join(".state.lock");
+    rightkit_fs::FileLock::try_lock_with(&path, rightkit_fs::LockKind::Flock, wait).map_err(|e| {
+        ProjectError::io(
+            format!("locking {}", path.display()),
+            std::io::Error::other(e),
+        )
+    })
+}
+
 /// A batch state file can arrive in an imported project, and its output key and cover path are
 /// written and deleted: the key has to be one file name, the cover that name in the batch's own
 /// covers folder. The render is only read, but a network path there would hand the person's sign-in
@@ -165,6 +183,16 @@ mod tests {
         // A kept temp keeps its record.
         let files = if removable { 1 } else { 3 };
         assert_eq!(fs::read_dir(d.path()).unwrap().count(), files);
+    }
+
+    #[test]
+    fn batch_state_has_one_writer_at_a_time() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("exports").join("batches");
+        let first = lock_batch_state(&root, std::time::Duration::ZERO).unwrap();
+        assert!(lock_batch_state(&root, std::time::Duration::ZERO).is_err());
+        drop(first);
+        assert!(lock_batch_state(&root, std::time::Duration::ZERO).is_ok());
     }
 
     #[test]

@@ -3097,12 +3097,10 @@ impl MemDb {
                 "DELETE FROM membrane_event_outbox WHERE id=?1 AND batch_sha256=?2",
                 params![id, batch_sha256],
             )?;
-            if deleted != 1 {
-                return Err(ContextTelemetryError::Invalid(
-                    "membrane event outbox acknowledgement conflict".to_string(),
-                ));
+            // No row: another request replayed this batch, or an erase removed it. Either is done.
+            if deleted == 1 {
+                flushed += batch.events.len();
             }
-            flushed += batch.events.len();
         }
     }
 

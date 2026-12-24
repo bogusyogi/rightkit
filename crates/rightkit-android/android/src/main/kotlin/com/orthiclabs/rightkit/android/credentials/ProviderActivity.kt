@@ -9,6 +9,8 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialUnknownException
 import androidx.credentials.provider.PendingIntentHandler
 import com.orthiclabs.rightkit.android.provider.VaultEngine
+import com.orthiclabs.rightkit.android.provider.PrivilegedAllowlist
+import com.orthiclabs.rightkit.android.provider.vaultBinding
 import com.orthiclabs.rightkit.android.unlock.PromptFailure
 import com.orthiclabs.rightkit.android.unlock.UnlockFailure
 import com.orthiclabs.rightkit.android.unlock.VerifiedActivity
@@ -16,9 +18,9 @@ import com.orthiclabs.rightkit.android.unlock.VerifiedActivity
 /** How a Credential Manager activity answers: a result or an exception in the intent, `RESULT_OK` and finish. */
 @RequiresApi(34)
 public abstract class ProviderActivity internal constructor() : VerifiedActivity() {
-    protected abstract val engine: VaultEngine
+    protected open val engine: VaultEngine get() = vaultBinding.engine
 
-    protected abstract fun privilegedAllowlist(): String
+    protected open fun privilegedAllowlist(): String = PrivilegedAllowlist.load(this, vaultBinding.allowlistAsset)
 
     internal abstract fun putCancel(result: Intent)
 

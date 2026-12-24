@@ -1,3 +1,7 @@
+## 0.3.8
+
+- `licensingEnabled(client, hasHost)`: false without a native host, without asking the client, else `isLicenseConfigured(await client.status())`. Moved from RightPass; additive. Written, not compiled.
+
 ## 0.3.7
 
 - `isDeviceRemoved` (`./react`) and `formatLinkCodeInput`; `redeemWindowsLinkCode` drops surrounding space from the code.

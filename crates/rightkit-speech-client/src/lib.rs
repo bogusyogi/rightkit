@@ -11,6 +11,7 @@
 //! HeardRight's engine. The API is a superset of `orthic-speech-client` 0.1, so
 //! HeardRight/CutRight swap the dependency only. See `API.md`.
 
+mod batch;
 mod capture;
 pub mod card_feed;
 mod cues;
@@ -24,6 +25,7 @@ mod session_watch;
 mod stage;
 pub mod voice_card;
 
+pub use batch::batch_stall_timeout;
 pub use capture::{
     decide as decide_capture, AcquireOutcome, CaptureArbiter, CaptureCommand, CaptureDecision,
     CaptureOwner, CapturePhase, CaptureReply, CaptureRole, CaptureStatus, HeartbeatOutcome,

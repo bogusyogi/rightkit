@@ -1,14 +1,17 @@
 package com.orthiclabs.rightkit.android.unlock
 
+import android.os.Bundle
 import android.widget.Toast
 import androidx.fragment.app.FragmentActivity
+import com.orthiclabs.rightkit.android.provider.vaultBinding
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
  * Base of an activity the system launches for the person to be verified: a worker thread for the native calls and the
  * network, and [VerifiedRunner] so a root key never outlives the call it was released for. It has no screen; the app's
- * manifest gives its subclass a theme, and the app supplies the prompt text.
+ * manifest gives its subclass a theme, and the app supplies the prompt text. Its window is kept out of screenshots; a dialog
+ * a subclass draws is shown with [ScreenProtection.show].
  */
 public abstract class VerifiedActivity : FragmentActivity() {
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
@@ -23,13 +26,19 @@ public abstract class VerifiedActivity : FragmentActivity() {
         VerifiedRunner(unlockDevice, this@VerifiedActivity, threads)
     }
 
-    protected abstract fun createUnlockDevice(): UnlockDevice<FragmentActivity>
+    protected open fun createUnlockDevice(): UnlockDevice<FragmentActivity> =
+        DeviceUnlockKey(this, vaultBinding.deviceUnlock)
 
     /** The cancel button of the biometric prompt. */
-    protected abstract val promptNegative: String
+    protected open val promptNegative: String get() = getString(vaultBinding.promptNegative)
 
     /** What the person is told when the device is not set up. */
-    protected abstract val notSetUpMessage: String
+    protected open val notSetUpMessage: String get() = getString(vaultBinding.notSetUpMessage)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        ScreenProtection.protect(window)
+    }
 
     /** [VerifiedRunner.run] with this activity's prompt. A failure is explained where needed before [onFailure]. */
     protected fun <R> verify(

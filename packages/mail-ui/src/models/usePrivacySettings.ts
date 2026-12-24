@@ -223,6 +223,14 @@ export function useLocalDataSettings() {
       });
   }
 
+  const archivePercent = !archiveProg
+    ? 0
+    : archiveProg.full_archive
+      ? 100
+      : archiveProg.total > 0
+        ? Math.round((archiveProg.with_body / archiveProg.total) * 100)
+        : 0;
+
   return {
     path,
     copyPath,
@@ -233,11 +241,9 @@ export function useLocalDataSettings() {
         ? {
             withBody: archiveProg.with_body,
             total: archiveProg.total,
-            percent: archiveProg.full_archive
-              ? 100
-              : archiveProg.total > 0
-                ? Math.round((archiveProg.with_body / archiveProg.total) * 100)
-                : 0,
+            percent: archivePercent,
+            /** The same share as a 0 to 1 fraction, as a progress bar takes it. */
+            fraction: archivePercent / 100,
             complete: archiveProg.full_archive,
             downloading: archiveProg.active,
             state: (archiveProg.full_archive
@@ -346,5 +352,19 @@ export function useRuntimeHealth(options: { active?: boolean } = {}) {
       window.clearInterval(id);
     };
   }, [active]);
-  return { health, error };
+  const services = (health?.services ?? []).map((s) => ({
+    name: s.name,
+    phase: s.phase,
+    /** Local time of the last success; null when there has been none. */
+    lastSuccessText: s.last_success_ms ? new Date(s.last_success_ms).toLocaleTimeString() : null,
+    /** The last error text; null when there is none. */
+    lastError: s.last_error ?? null,
+  }));
+  return {
+    health,
+    error,
+    /** A snapshot is shown while the newest refresh has failed. */
+    stale: !!health && !!error,
+    services,
+  };
 }

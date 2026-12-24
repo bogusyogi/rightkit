@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- Added: `@rightkit/document-core/settings/bootScript`: `bootScript({ backgroundVar, windowLabel? })`, the pre-bundle script that paints the last theme's ink and shows the hidden window early, beside the provider that stores the ink. Moved from a host app.
+- Added: `effectiveMarkdownReading` and `globalReadingWidthPx` (`./settings/markdownReading`): what an unset Markdown width, size or spacing currently is. Moved from a host app.
+
 ## 0.4.0
 
 - Fixed: a toolbar button or menu item acts on the main mouse button only, not on a right or middle click.

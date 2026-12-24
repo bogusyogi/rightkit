@@ -23,6 +23,13 @@ export type EngineCallResult<T> = { ok: true; value: T } | { ok: false; error: E
 /** Per-call tag; the shell echoes it on every engine event of that call. */
 let tagCounter = 0;
 
+/** Prefix of the per-call tag. A host sets its own once at startup; nothing stores the tag. */
+let tagPrefix = "host-ui-";
+
+export function setEngineCallTagPrefix(prefix: string): void {
+  tagPrefix = prefix;
+}
+
 /**
  * One engine method through the shell (`shell.engine.callTagged`, the owner's typed wrapper). Never throws: a refused
  * method, an engine error or a missing shell all come back as `{ ok: false, error }`.
@@ -30,7 +37,7 @@ let tagCounter = 0;
 export async function engineCall<T>(method: string, params: Record<string, unknown>): Promise<EngineCallResult<T>> {
   tagCounter += 1;
   try {
-    const value = await shell.engine.callTagged<T>(method, params, `postright-ui-${tagCounter}`);
+    const value = await shell.engine.callTagged<T>(method, params, `${tagPrefix}${tagCounter}`);
     return { ok: true, value };
   } catch (raw) {
     const e = asShellError(raw) as Partial<EngineCallError> & { code: string; message: string };

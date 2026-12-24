@@ -1,6 +1,17 @@
 # Changelog
 
+## 0.4.0 (unpublished)
+- `findLines` (main entry); `./queue`: `HISTORY_KIND_FILTERS`, `HISTORY_CATEGORY_FILTERS`, `HISTORY_SOURCE_FILTERS`, `HISTORY_SORTS`, `SIGN_IN_BROWSERS` and `SignInBrowser`. Rules and values a host's own screens repeated. Additive. Written, not compiled.
+- **Breaking**: no screens, styles or icons are left; each host draws its own. Written, not compiled.
+  - Removed from the main entry: `LibraryScreen`, `LibraryRows`, `LibraryToolbar`, `LibraryActionsLine`, `LibraryConfirmDialog`, `LibraryRowView`, `LibraryNotice`, `LibraryContext`, `useLibraryContext`, `useLibraryButton`, `DEFAULT_LIBRARY_LABELS`, `RecoveryBanner`, `OriginIcon`, `LibraryReader`, `DetailShell`, `BackButton`, `TabButton`, `MediaPlayer`, `FindBar`, `TranscriptBody`, `CarouselLayout`, `ImageGrid`, the props and option types of these, and the class strings `rowActionChip`, `filterControl`, `badgeClass`, `emptyClass`, `surfaceClass` and `rowInputClass`.
+  - New: `useLibraryActions`, what the removed list did with its rows (copy, correct, delete one, selected or every match, keep-period with its confirmation and rollback, export, origin filter options), with `LibraryActionMessages`, `LibraryOriginFilter` and `LibraryFilterOption`. It holds no words: the host passes every sentence. The text of an exported selection keeps its own headings.
+  - New export: `availableViews`, the views a detail has content for.
+  - Dependencies dropped: `@phosphor-icons/react`, `@rightkit/doc-render`, `lucide-react`.
+  - Removed export: `./styles.css`.
+  - Kept: `useOriginIcon`, `countWords`, `readingMinutes`, `textForTab`, `splitSlideText`, `DetailTab`, every list hook and helper, the find rules, and all of `./queue`, `./delivery`, `./host` and `./tauri`.
+
 ## 0.3.0 (unpublished; 0.2.7 was never published)
+- `useRecentDashboard` option `wordsSince`: the host counts the words of the week in its store, so "this week" and the time saved are no longer short past the recent rows. Without the option nothing changes. Additive. Not compiled.
 - `useHistoryStats`, `useHistoryChanges`, `createHistoryExport`, and `showsOriginal` / `shownText` from `useDeliveryHistory`. Moved from an app; additive. Written, not compiled.
 - A save that works clears the error of the one that failed before it. Not compiled.
 - A row is listed once when new rows arrive between two pages of the list. Not compiled.

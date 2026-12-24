@@ -16,6 +16,8 @@ plugins {
 val modelsEnabled = providers.gradleProperty("rightkit.models").orNull == "true"
 // Opt in for the Credential Manager base classes (the `credentials` package); it adds androidx.credentials.
 val credentialsEnabled = providers.gradleProperty("rightkit.credentials").orNull == "true"
+// Opt in for the `launcher` package (the base of a vault app's launcher screen); it adds androidx.appcompat.
+val launcherEnabled = providers.gradleProperty("rightkit.launcher").orNull == "true"
 // Opt in for the `mesh` package (the native mesh binding, pairing, phone protocol and chat model); it adds
 // kotlinx-coroutines-core and lifecycle-viewmodel-ktx.
 val meshEnabled = providers.gradleProperty("rightkit.mesh").orNull == "true"
@@ -64,6 +66,9 @@ kotlin {
     if (!credentialsEnabled) {
         sourceSets.configureEach { kotlin.exclude("com/orthiclabs/rightkit/android/credentials/**") }
     }
+    if (!launcherEnabled) {
+        sourceSets.configureEach { kotlin.exclude("com/orthiclabs/rightkit/android/launcher/**") }
+    }
     if (!meshEnabled) {
         sourceSets.configureEach { kotlin.exclude("com/orthiclabs/rightkit/android/mesh/**") }
     }
@@ -73,10 +78,15 @@ kotlin {
 }
 
 // Each feature configuration locks its own resolved dependencies. Lockfile names: gradle or gradle-core as the
-// base, then one suffix per enabled opt-in in this order: credentials, mesh, qr (for example gradle-core-mesh-qr.lockfile).
+// base, then one suffix per enabled opt-in in this order: credentials, launcher, mesh, qr (for example gradle-core-mesh-qr.lockfile).
 dependencyLocking {
     val lockName = if (modelsEnabled) "gradle" else "gradle-core"
-    val lockSuffix = listOf("credentials" to credentialsEnabled, "mesh" to meshEnabled, "qr" to qrEnabled)
+    val lockSuffix = listOf(
+        "credentials" to credentialsEnabled,
+        "launcher" to launcherEnabled,
+        "mesh" to meshEnabled,
+        "qr" to qrEnabled,
+    )
         .filter { it.second }
         .joinToString("") { "-${it.first}" }
     lockFile.set(file("$lockName$lockSuffix.lockfile"))
@@ -97,6 +107,10 @@ dependencies {
     if (credentialsEnabled) {
         // CredentialProviderService and CallingAppInfo are in the public signatures of the `credentials` package.
         api("androidx.credentials:credentials:1.5.0")
+    }
+    if (launcherEnabled) {
+        // VaultLauncherActivity's supertype, so api.
+        api("androidx.appcompat:appcompat:1.7.0")
     }
     if (modelsEnabled || meshEnabled) {
         // Reuse the module's existing locked coroutine version (compatible with Kotlin 2.0.21). The mesh

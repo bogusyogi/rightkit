@@ -12,6 +12,8 @@
 //! containing it.
 
 use crate::error::{Error, Result};
+use std::borrow::Cow;
+use unicode_normalization::UnicodeNormalization;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -62,7 +64,11 @@ impl Query {
                 return Err(Error::InvalidQuery("token longer than 128 bytes".into()));
             }
             q.tokens.push(Token {
-                text: t.bytes().map(|b| b.to_ascii_lowercase()).collect(),
+                text: t
+                    .nfc()
+                    .flat_map(char::to_lowercase)
+                    .collect::<String>()
+                    .into_bytes(),
                 mode,
                 negate,
             });
@@ -77,9 +83,15 @@ impl Query {
 
     /// Sum of positive token scores, or None if any positive token misses or a negated one hits.
     pub fn score_name(&self, name: &[u8]) -> Option<i32> {
+        // The byte matching below folds ASCII only; a query with other letters needs them folded.
+        let name = if self.tokens.iter().all(|t| t.text.is_ascii()) {
+            Cow::Borrowed(name)
+        } else {
+            lower_beyond_ascii(name)
+        };
         let mut total = 0;
         for t in &self.tokens {
-            let s = token_score(name, t);
+            let s = token_score(&name, t);
             if t.negate {
                 if s.is_some() {
                     return None;
@@ -89,6 +101,25 @@ impl Query {
             }
         }
         Some(total)
+    }
+}
+
+/// `name` composed (NFC, as the query is: macOS names are often decomposed) with its non-ASCII letters in lower case. ASCII
+/// keeps its case, which scoring reads.
+fn lower_beyond_ascii(name: &[u8]) -> Cow<'_, [u8]> {
+    match std::str::from_utf8(name) {
+        Ok(text) if !text.is_ascii() => {
+            let mut lowered = String::with_capacity(text.len());
+            for c in text.nfc() {
+                if c.is_ascii() {
+                    lowered.push(c);
+                } else {
+                    lowered.extend(c.to_lowercase());
+                }
+            }
+            Cow::Owned(lowered.into_bytes())
+        }
+        _ => Cow::Borrowed(name),
     }
 }
 
@@ -365,6 +396,30 @@ mod tests {
             .score_name(b"a_really_long_eadme_file")
             .unwrap_or(i32::MIN);
         assert!(exact > loose);
+    }
+
+    #[test]
+    fn letters_beyond_ascii_match_in_either_case() {
+        for (query, name) in [
+            ("für", "FÜR.pdf"),
+            ("ÉTÉ", "été.txt"),
+            ("'über", "ÜBER.pdf"),
+        ] {
+            let q = Query::parse(query).unwrap();
+            assert!(q.score_name(name.as_bytes()).is_some(), "{query} {name}");
+        }
+    }
+
+    #[test]
+    fn composed_and_decomposed_accents_match() {
+        for (query, name) in [
+            ("für", "Fu\u{308}r.pdf"),
+            ("fu\u{308}r", "FÜR.pdf"),
+            ("'über", "U\u{308}ber.pdf"),
+        ] {
+            let q = Query::parse(query).unwrap();
+            assert!(q.score_name(name.as_bytes()).is_some(), "{query} {name}");
+        }
     }
 
     #[test]

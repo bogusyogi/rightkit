@@ -37,7 +37,7 @@ export function standardSections(config: StandardSectionsConfig = {}): SettingsS
   if (config.models) out.push(modelsSection(config.models));
   if (config.license) out.push(licenseSection(config.license));
   if (config.legal) out.push(legalSection(config.legal));
-  if (config.apiKeys) out.push(apiKeysSection(config.apiKeys));
+  if (config.apiKeys && !(config.apiKeys.hideWhenEmpty && config.apiKeys.slots.length === 0)) out.push(apiKeysSection(config.apiKeys));
   if (config.diagnostics) out.push(diagnosticsSection(config.diagnostics));
   if (config.doctor) out.push(doctorSection(config.doctor));
   if (config.about) out.push(aboutSection(config.about));

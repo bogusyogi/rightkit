@@ -1,4 +1,5 @@
 // Sidebar label visibility, forwarding addresses, the vacation responder and Gmail filters.
+import { useEffect } from "react";
 import { useAppStore } from "../store/index.js";
 import { createFilterFull, deleteFilter, listFilters, replaceFilter, updateVacation } from "../lib/ipc.js";
 import { userLabelsOf } from "../lib/mail.js";
@@ -82,14 +83,21 @@ export function useVacationSettings() {
       .finally(() => setVacationSaving(false));
   }
 
+  const startDay = isoDay(current.startTime);
+  const endDay = isoDay(current.endTime && String(Number(current.endTime) - 1));
+
   return {
     account,
     value: current,
     /** Edit fields; nothing is sent until save. */
     set: (patch: Partial<typeof current>) => setVacation({ ...current, ...patch }),
     /** Values for date inputs, "" when unset. */
-    startDay: isoDay(current.startTime),
-    endDay: isoDay(current.endTime && String(Number(current.endTime) - 1)),
+    startDay,
+    endDay,
+    /** The latest start the end date allows; undefined when no end is set. */
+    startMax: endDay || undefined,
+    /** The earliest end the start date allows; undefined when no start is set. */
+    endMin: startDay || undefined,
     setStartDay: (day: string) => setVacation({ ...current, startTime: day ? localDayMs(day) : null }),
     setEndDay: (day: string) => setVacation({ ...current, endTime: day ? localDayMs(day, 1) : null }),
     saving: vacationSaving,
@@ -100,7 +108,10 @@ export function useVacationSettings() {
 export type FilterAction = { kind: "trash" } | { kind: "skip-inbox" } | { kind: "label"; name: string };
 
 /** The filter builder and the account's filters, or null with no account. */
-export function useFilterSettings() {
+export function useFilterSettings({ onEditStart }: {
+  /** Runs when the form is filled to edit a filter, so the host can bring it into view. */
+  onEditStart?: () => void;
+} = {}) {
   const activeAccount = useAppStore((s) => s.activeAccount);
   const fb = useAppStore((s) => s.fb);
   const setFb = useAppStore((s) => s.setFb);
@@ -109,6 +120,10 @@ export function useFilterSettings() {
   const labels = useAppStore((s) => s.labels);
   const setErr = useAppStore((s) => s.setErr);
   const showUndo = useAppStore((s) => s.showUndo);
+  const startedId = activeAccount && fb.editing?.account === activeAccount ? fb.editing.id : null;
+  useEffect(() => {
+    if (startedId) onEditStart?.();
+  }, [startedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!activeAccount) return null;
   const account = activeAccount;

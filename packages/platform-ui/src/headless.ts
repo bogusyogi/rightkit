@@ -20,6 +20,7 @@ export {
 export * from "./toast.js";
 export { blockNativeContextMenu } from "./context-menu.js";
 export { mmss, relativeTimeFrom } from "./time.js";
+export { formatUnixDate, formatUnixDateTime } from "./stamp.js";
 export {
   isMacPttKeyEvent,
   isWindowsPttKeyEvent,

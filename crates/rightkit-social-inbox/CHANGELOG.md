@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Requires `rightkit-social-publish` 0.3.0.
+
 ## 0.3.1
 
 - Fixed: `webhook::event_secs` reads a UTC instant by the calendar's rule (`rightkit_time::zones::parse_instant`) again, so a minute-precision instant (`2026-10-20T10:00Z`, `2026-10-20T10:00+0000`) is accepted as PostRight's shipped code accepted it. The lift had narrowed it to the 20-character form.

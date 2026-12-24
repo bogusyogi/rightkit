@@ -298,6 +298,144 @@ pub fn http_router(
     }
 }
 
+/// What an app supplies to [`install_preview_menu`]: the menu of an app that previews local
+/// documents and web pages and opens links in its own tabs.
+#[derive(Debug, Clone, Copy)]
+pub struct PreviewMenu<'a> {
+    /// The scheme the app's editable previews are served on
+    /// ([`crate::ShellBuilder::preview_protocol`]).
+    pub scheme: &'a str,
+    /// Every event this menu sends is `<event_prefix>:<name>`.
+    pub event_prefix: &'a str,
+    /// "Open the link in a tab of this app", on links.
+    pub open_tab_label: &'a str,
+    /// "Open the link in the system browser", on links.
+    pub open_browser_label: &'a str,
+    /// "View source", on editable previews.
+    pub view_source_label: &'a str,
+}
+
+/// (failure code, event name, payload): send one event to the page.
+type PreviewEmit = Arc<dyn Fn(&str, &str, Option<&str>) + Send + Sync>;
+/// Open a URL outside the app.
+type PreviewOpen = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// The frame classification of an app whose editable previews are served on `scheme`: the preview
+/// origin in all the forms a platform uses (`<scheme>://`, `http(s)://<scheme>.localhost/`) and
+/// `about:srcdoc` are [`FrameKind::Editable`], any other http(s) frame is [`FrameKind::Web`].
+pub fn classify_preview_frame(frame_uri: &str, scheme: &str) -> FrameKind {
+    let prefixes = [
+        format!("{scheme}://"),
+        format!("http://{scheme}.localhost/"),
+        format!("https://{scheme}.localhost/"),
+    ];
+    classify_frame(frame_uri, &prefixes.each_ref().map(String::as_str))
+}
+
+/// The preview menu's decisions, with its two effects passed in.
+fn preview_config(
+    menu: &PreviewMenu<'_>,
+    emit: PreviewEmit,
+    open: PreviewOpen,
+) -> ContextMenuConfig {
+    let scheme = menu.scheme.to_owned();
+    let open_tab = format!("{}:context-open-link-tab", menu.event_prefix);
+    let open_url = format!("{}:open-url", menu.event_prefix);
+    let open_external = format!("{}:context-open-link-external", menu.event_prefix);
+    let view_source = format!("{}:context-view-source", menu.event_prefix);
+    let tab_emit = emit.clone();
+    let browser_emit = emit.clone();
+    ContextMenuConfig::new(move |frame| classify_preview_frame(frame, &scheme))
+        // A detached engine window has no place in a tab model, and a built-in "new tab" would
+        // duplicate the app's.
+        .remove_items(&LINK_NEW_WINDOW_ITEM_NAMES)
+        // In an editable preview the link URI is unreliable (a relative href resolves against
+        // `about:srcdoc`), so the page opens the href its in-frame bridge captured; a served web
+        // page routes its absolute URL directly.
+        .item(
+            CustomItem::new(menu.open_tab_label, move |context| {
+                if context.kind == FrameKind::Editable {
+                    tab_emit("menu_choice_not_sent", &open_tab, None);
+                } else if is_http_url(&context.link_uri) {
+                    tab_emit("menu_choice_not_sent", &open_url, Some(&context.link_uri));
+                }
+            })
+            .on_link(),
+        )
+        // The explicit escape hatch for real external URLs.
+        .item(
+            CustomItem::new(menu.open_browser_label, move |context| {
+                if context.kind == FrameKind::Editable {
+                    browser_emit("menu_choice_not_sent", &open_external, None);
+                } else if is_http_url(&context.link_uri) {
+                    open(context.link_uri.trim_start());
+                }
+            })
+            .on_link(),
+        )
+        .item(
+            CustomItem::new(menu.view_source_label, move |_context| {
+                emit("menu_choice_not_sent", &view_source, None);
+            })
+            .frames(&[FrameKind::Editable]),
+        )
+}
+
+/// A new-window request (`target="_blank"`, middle-click, the engine's own menu item): an http(s)
+/// URL becomes a tab of the app and is reported handled; anything else is left alone.
+fn route_preview_new_window(url: &str, open_url_event: &str, emit: &PreviewEmit) -> bool {
+    let ours = is_http_url(url);
+    if ours {
+        emit("open_url_not_sent", open_url_event, Some(url));
+    }
+    ours
+}
+
+/// Install the preview context menu and the new-window-to-tab routing on one window (both Windows;
+/// a no-op elsewhere).
+///
+/// On a preview frame or a served web page the engine's new-window items and empty submenus are
+/// dropped, the two link items are added on links and "view source" on editable previews; the app's
+/// own UI is never touched. Events sent to the page, each `<event_prefix>:<name>`:
+/// `context-open-link-tab`, `context-open-link-external` and `context-view-source` (no payload, from
+/// editable previews), and `open-url` (the URL: a web page's link, or a new-window request).
+///
+/// `report` receives a failure code and its error: `menu_choice_not_sent`, `browser_not_opened` or
+/// `open_url_not_sent`. `Err` means the menu was not installed (the routing still is).
+pub fn install_preview_menu(
+    window: &WebviewWindow<tauri::Wry>,
+    menu: &PreviewMenu<'_>,
+    report: impl Fn(&str, &dyn std::fmt::Display) + Send + Sync + 'static,
+) -> Result<(), ShellError> {
+    use tauri::{Emitter, Manager};
+
+    let report = Arc::new(report);
+    let app = window.app_handle().clone();
+    let failed = report.clone();
+    let emit: PreviewEmit = Arc::new(move |code, event, payload| {
+        let sent = match payload {
+            Some(payload) => app.emit(event, payload),
+            None => app.emit(event, ()),
+        };
+        if let Err(error) = sent {
+            failed(code, &error);
+        }
+    });
+    let open: PreviewOpen = Arc::new(move |url| {
+        if let Err(error) = crate::opener::open_checked(&crate::opener::SystemOpener, url) {
+            report("browser_not_opened", &error);
+        }
+    });
+    let installed = crate::nav::validate_internal_scheme(menu.scheme)
+        .map_err(ShellError::Invalid)
+        .and_then(|_| install_context_menu(window, preview_config(menu, emit.clone(), open)));
+    let open_url = format!("{}:open-url", menu.event_prefix);
+    crate::windows::route_new_windows_with(window, move |url| {
+        route_preview_new_window(url, &open_url, &emit)
+    });
+    installed
+}
+
 /// Graft the app's items into `window`'s webview context menu (Windows; a no-op elsewhere, where
 /// the platform's own menu applies). The shell composes it with the DevTools and hardening stages
 /// in the fixed order described in the module docs, whenever it is called. Calling it again
@@ -1001,5 +1139,114 @@ mod tests {
         assert!(chain::needs_handler(label, 12));
         chain::set_graft(label, None);
         assert!(!chain::needs_handler(label, 12));
+    }
+}
+
+#[cfg(test)]
+mod preview_menu_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    const MENU: PreviewMenu<'static> = PreviewMenu {
+        scheme: "app-preview",
+        event_prefix: "app",
+        open_tab_label: "Tab",
+        open_browser_label: "Browser",
+        view_source_label: "Source",
+    };
+
+    #[test]
+    fn preview_origins_are_editable_and_lookalikes_are_ordinary_web_pages() {
+        let classify = |frame| classify_preview_frame(frame, MENU.scheme);
+        for frame in [
+            "about:srcdoc",
+            "app-preview://localhost/abc",
+            "http://app-preview.localhost/abc",
+            "https://app-preview.localhost/abc",
+        ] {
+            assert_eq!(classify(frame), FrameKind::Editable, "{frame}");
+        }
+        assert_eq!(classify("https://example.com/page"), FrameKind::Web);
+        assert_eq!(
+            classify("http://app-preview.localhost.evil.test/abc"),
+            FrameKind::Web
+        );
+        assert_eq!(classify(""), FrameKind::Other);
+        assert_eq!(classify("tauri://localhost/index.html"), FrameKind::Other);
+    }
+
+    type Log = Arc<Mutex<Vec<String>>>;
+
+    fn recording() -> (PreviewEmit, PreviewOpen, Log) {
+        let log: Log = Arc::default();
+        let (sent, opened) = (log.clone(), log.clone());
+        (
+            Arc::new(move |_code, event, payload| {
+                sent.lock()
+                    .unwrap()
+                    .push(format!("emit {event} {}", payload.unwrap_or("-")));
+            }),
+            Arc::new(move |url| opened.lock().unwrap().push(format!("open {url}"))),
+            log,
+        )
+    }
+
+    /// Pick every item the menu offers on `frame` over `link` and return what happened.
+    fn pick_all(frame: &str, link: &str) -> Vec<String> {
+        let (emit, open, log) = recording();
+        let config = preview_config(&MENU, emit, open);
+        let context = MenuContext::new(frame, link, config.classify(frame));
+        for index in config.plan(&context).items {
+            if let Route::Callback(action) = &config.items[index].route {
+                action(&context);
+            }
+        }
+        let picked = log.lock().unwrap().clone();
+        picked
+    }
+
+    #[test]
+    fn an_editable_preview_sends_events_and_never_opens_its_link_uri() {
+        assert_eq!(
+            pick_all("about:srcdoc", "https://example.com/a"),
+            [
+                "emit app:context-open-link-tab -",
+                "emit app:context-open-link-external -",
+                "emit app:context-view-source -",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_web_page_link_opens_only_when_it_is_http() {
+        assert_eq!(
+            pick_all("https://example.com/", "https://example.com/a"),
+            [
+                "emit app:open-url https://example.com/a",
+                "open https://example.com/a",
+            ]
+        );
+        for link in ["javascript:alert(1)", "file:///etc/passwd", "mailto:a@b.c"] {
+            assert!(pick_all("https://example.com/", link).is_empty(), "{link}");
+        }
+    }
+
+    #[test]
+    fn only_http_new_windows_become_tabs() {
+        let (emit, _, log) = recording();
+        assert!(route_preview_new_window(
+            "https://example.com/a",
+            "app:open-url",
+            &emit
+        ));
+        assert!(!route_preview_new_window(
+            "file:///etc/passwd",
+            "app:open-url",
+            &emit
+        ));
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["emit app:open-url https://example.com/a"]
+        );
     }
 }

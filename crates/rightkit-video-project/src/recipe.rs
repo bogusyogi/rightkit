@@ -1,0 +1,876 @@
+//! Edit-recipe methods: `recipe.run` orchestrates one unattended pass — transcribe speech sources
+//! → autoedit analyze+apply → reframe check for vertical delivery → render each requested format.
+//! Every stage emits a `recipe.stage` event `{stage, state: running|done|failed|skipped,
+//! fraction?, error?}` so a run panel can mirror it. The run is cancellable through
+//! `recipe.cancel` (the stage job `<job>-stage` and the run job) and resumable: a state file under
+//! `analysis/` records finished stages keyed by the recipe signature, so a retry skips work whose
+//! outputs are current.
+//!
+//! The engine methods a run calls, and the services this crate cannot reach, are the host's
+//! ([`RecipeHost`]).
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use rightkit_captions::StyleCatalog;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+
+use crate::channel_recipe::{self, ProjectRecipe, CUT_PRESETS, FINISHING_KEYS};
+use crate::engine::{
+    analysis_dir, bad, find_source, read_json, renders_list, settings_object, transcript_exists,
+    transcript_path, write_json,
+};
+use crate::render::{format_aspect, format_preset};
+use crate::{Access, Project, ProjectError};
+
+/// The application's configured values for what neither the call, the project's recipe nor its
+/// settings name.
+#[derive(Debug, Clone, Copy)]
+pub struct RecipeDefaults {
+    /// Cut preset id.
+    pub style: &'static str,
+    /// Delivery format.
+    pub format: &'static str,
+    /// Music bed level under the mix in dB, 0 or less.
+    pub music_level_db: f64,
+    /// Longest opening or end card a recipe may ask for.
+    pub max_card_ms: u64,
+    /// Card colour as `#RRGGBB`.
+    pub card_colour: &'static str,
+}
+
+/// The caption decision a render of the project makes, with the host's defaults applied.
+pub struct RecipeFinishing {
+    pub burn_captions: bool,
+    pub caption_style: Option<String>,
+}
+
+/// A music bed the host found in its asset library.
+pub struct MusicBed<A> {
+    pub asset_id: String,
+    pub blake3: String,
+    /// What the host needs to place it.
+    pub asset: A,
+}
+
+/// Integrations which use the engine's existing methods, settings, framing and asset services.
+pub trait RecipeHost {
+    type ActivityGuard;
+    type MusicAsset;
+
+    fn defaults(&self) -> RecipeDefaults;
+    /// Runs one engine method: `models.status`, `transcribe`, `autoedit.analyze`,
+    /// `autoedit.apply`, `reframe.analyze_missing` or `render`.
+    fn call(
+        &self,
+        method: &str,
+        params: &Value,
+        progress: &mut dyn FnMut(&Value),
+    ) -> Result<Value, ProjectError>;
+    fn register_job(
+        &self,
+        job: &str,
+    ) -> Result<(Self::ActivityGuard, Arc<AtomicBool>), ProjectError>;
+    /// The app-wide caption style library.
+    fn library_styles(&self) -> Result<StyleCatalog, ProjectError>;
+    fn finishing(&self, dir: &Path) -> Result<RecipeFinishing, ProjectError>;
+    /// True when the saved policy approves framing without a person.
+    fn automatic_framing(&self, dir: &Path) -> Result<bool, ProjectError>;
+    /// The automatic-policy plan for one source and aspect, analysed and approved as needed.
+    fn delivery_reframe_plan(
+        &self,
+        dir: &Path,
+        source: &str,
+        aspect: &str,
+        progress: &mut dyn FnMut(&Value),
+    ) -> Result<(), ProjectError>;
+    /// Whether the stored plan is approved; `None` when there is no plan yet.
+    fn reframe_approval(
+        &self,
+        dir: &Path,
+        source: &str,
+        aspect: &str,
+    ) -> Result<Option<bool>, ProjectError>;
+    /// Looks `selection` (an asset id or source BLAKE3) up and checks it can be placed.
+    fn music_bed(
+        &self,
+        dir: &Path,
+        selection: &str,
+    ) -> Result<MusicBed<Self::MusicAsset>, ProjectError>;
+    /// Places the asset on the music track as `clip_id`, `gain_db` below unity.
+    fn place_music(
+        &self,
+        project: &mut Project,
+        asset: &Self::MusicAsset,
+        clip_id: &str,
+        gain_db: f64,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<Value, ProjectError>;
+}
+
+#[derive(Deserialize)]
+struct RunParams {
+    /// Cut style (default: recipe → `cut_preset` setting → host default).
+    style: Option<String>,
+    /// Output formats (default: recipe → host default).
+    formats: Option<Vec<String>>,
+    /// Restrict to these source ids (default: recipe → all).
+    sources: Option<Vec<String>>,
+    // There is deliberately no `captions` param: the render reads whether to burn captions from
+    // the saved settings, so a per-call value could only make the stage display disagree with the
+    // delivered picture. An old caller that still sends `captions` has it ignored.
+    /// Music bed: library asset id (or source blake3). Default: recipe `finish.music`.
+    music: Option<String>,
+    /// Music bed level under the mix in dB. Default: recipe `finish.music_level`.
+    music_level: Option<f64>,
+    /// Job id for `recipe.cancel`; defaults to `recipe-<pid>`.
+    job: Option<String>,
+}
+
+#[derive(Default)]
+struct RunState {
+    signature: Value,
+    done: Map<String, Value>,
+}
+
+/// Recipe-owned music-bed clip prefix; a run replaces earlier recipe beds.
+const MUSIC_PREFIX: &str = "recipe-music-";
+
+/// The recipe's opening and end cards as timeline cards, in frames of the project's fps. Ids are
+/// fixed (`recipe-opening`, `recipe-end-card`) so a rerun replaces them.
+fn recipe_cards(
+    recipe: &ProjectRecipe,
+    fps: rightkit_timeline::Fps,
+    default_colour: &str,
+) -> Result<Vec<rightkit_timeline::CardClip>, ProjectError> {
+    let mut cards = Vec::new();
+    for (key, slot, card) in [
+        (
+            "opening",
+            rightkit_timeline::CardSlot::Opening,
+            &recipe.opening,
+        ),
+        (
+            "end_card",
+            rightkit_timeline::CardSlot::Ending,
+            &recipe.end_card,
+        ),
+    ] {
+        let Some(card) = card else { continue };
+        let frames = fps.ticks_to_frame(rightkit_timeline::Ticks::from_millis(
+            card.duration_ms as i64,
+        ));
+        if frames < 1 {
+            return Err(bad(format!(
+                "recipe.{key}.duration_ms is shorter than one frame"
+            )));
+        }
+        cards.push(rightkit_timeline::CardClip {
+            id: format!("recipe-{}", key.replace('_', "-")),
+            slot,
+            colour: card.colour.clone().unwrap_or_else(|| default_colour.into()),
+            title: Some(card.text.trim().to_string()),
+            frames,
+            audio: match card.audio.as_deref() {
+                Some("bed") => rightkit_timeline::CardAudio::Bed,
+                _ => rightkit_timeline::CardAudio::Silence,
+            },
+        });
+    }
+    Ok(cards)
+}
+
+/// The language a stored transcript names, if the file exists and records one.
+fn transcript_language(dir: &Path, source_id: &str) -> Option<String> {
+    read_json::<Value>(&transcript_path(dir, source_id))
+        .ok()?
+        .get("language")?
+        .as_str()
+        .map(String::from)
+}
+
+/// A colour or audio preset setting applies unless it was set to something that is not a name.
+fn preset_on(settings: &Map<String, Value>, key: &str) -> bool {
+    settings
+        .get(key)
+        .is_none_or(|v| v.as_str().is_some_and(|v| !v.is_empty()))
+}
+
+fn state_path(dir: &Path) -> PathBuf {
+    analysis_dir(dir).join("recipe-state.json")
+}
+
+fn load_state(dir: &Path) -> RunState {
+    let v = read_json::<Value>(&state_path(dir)).unwrap_or_else(|_| json!({}));
+    RunState {
+        signature: v["signature"].clone(),
+        done: v["done"].as_object().cloned().unwrap_or_default(),
+    }
+}
+
+fn save_state(
+    dir: &Path,
+    signature: &Value,
+    done: &Map<String, Value>,
+) -> Result<(), ProjectError> {
+    write_json(
+        &state_path(dir),
+        &json!({
+            "signature": signature,
+            "done": done,
+            "finished_at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        }),
+    )
+}
+
+fn emit_stage(
+    progress: &mut dyn FnMut(&Value),
+    stage: &str,
+    state: &str,
+    fraction: Option<f64>,
+    error: Option<String>,
+) {
+    let mut ev = Map::new();
+    ev.insert("event".into(), json!("recipe.stage"));
+    ev.insert("stage".into(), json!(stage));
+    ev.insert("state".into(), json!(state));
+    if let Some(f) = fraction {
+        ev.insert("fraction".into(), json!(f));
+    }
+    if let Some(e) = error {
+        ev.insert("error".into(), json!(e));
+    }
+    progress(&Value::Object(ev));
+}
+
+fn bail_if_cancelled(
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(&Value),
+    stage: &str,
+) -> Result<(), ProjectError> {
+    if cancel.load(Ordering::SeqCst) {
+        emit_stage(progress, stage, "failed", None, Some("cancelled".into()));
+        Err(ProjectError::RenderCancelled)
+    } else {
+        Ok(())
+    }
+}
+
+/// `recipe.status`: what the last run of this project recorded.
+pub fn status(dir: &Path) -> Result<Value, ProjectError> {
+    let st = load_state(dir);
+    let finished = read_json::<Value>(&state_path(dir))
+        .ok()
+        .and_then(|v| v["finished_at"].as_str().map(String::from));
+    Ok(json!({
+        "ran": !st.signature.is_null(),
+        "signature": st.signature,
+        "done": st.done,
+        "finished_at": finished,
+    }))
+}
+
+/// `recipe.cancel {job}`: stops the run flag and the in-flight stage job through `cancel_job`,
+/// which answers whether a job of that id was running.
+pub fn cancel(params: &Value, cancel_job: impl Fn(&str) -> bool) -> Result<Value, ProjectError> {
+    let job = params
+        .get("job")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("missing param: job"))?;
+    let run = cancel_job(job);
+    let stage = cancel_job(&format!("{job}-stage"));
+    Ok(json!({"job": job, "cancelled": run || stage}))
+}
+
+/// `recipe.run`.
+pub fn run<H: RecipeHost>(
+    host: &H,
+    dir: &Path,
+    params: &Value,
+    dry_run: bool,
+    progress: &mut dyn FnMut(&Value),
+) -> Result<Value, ProjectError> {
+    let q: RunParams =
+        serde_json::from_value(params.clone()).map_err(|e| bad(format!("invalid params: {e}")))?;
+    let defaults = host.defaults();
+    let settings = settings_object(&dir.join("settings.json"))?;
+    let recipe = settings.get("recipe").cloned().unwrap_or_else(|| json!({}));
+    // Refused before any stage: a malformed recipe must not transcribe, cut or render.
+    let typed = channel_recipe::project_recipe(
+        &recipe,
+        Some(dir),
+        || host.library_styles(),
+        defaults.max_card_ms,
+    )?;
+    let auto_framing = host.automatic_framing(dir)?;
+    let style_given = q.style.clone().or_else(|| typed.style.clone());
+    if let Some(s) = &style_given {
+        if !CUT_PRESETS.contains(&s.as_str()) {
+            return Err(bad(format!(
+                "style {s:?} is not an edit preset: expected tight, natural or punchy"
+            )));
+        }
+    }
+    let style = style_given
+        .or_else(|| {
+            settings
+                .get("cut_preset")
+                .and_then(Value::as_str)
+                .map(String::from)
+        })
+        .unwrap_or_else(|| defaults.style.into());
+    let formats: Vec<String> = q
+        .formats
+        .or_else(|| typed.formats.clone())
+        .unwrap_or_else(|| vec![defaults.format.into()]);
+    if formats.is_empty() {
+        return Err(bad("at least one output format is required"));
+    }
+    for format in &formats {
+        format_preset(format)?;
+    }
+    // The speech language the recipe asks for (trimmed; blank was refused above).
+    let language: Option<String> = typed.language.as_deref().map(|l| l.trim().to_string());
+    let intents = settings
+        .get("intents")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+
+    let p = Project::open(dir, Access::Read)?;
+    let wanted: Vec<String> = match q.sources {
+        Some(s) => s,
+        None => typed.sources.clone().unwrap_or_else(|| {
+            p.meta
+                .sources
+                .iter()
+                .map(|r| r.id.as_str().to_string())
+                .collect()
+        }),
+    };
+    let mut selected = Vec::new();
+    for id in &wanted {
+        selected.push(find_source(&p, id)?.clone());
+    }
+    if selected.is_empty() {
+        return Err(bad("the recipe has no sources to edit"));
+    }
+    // Refuse before any stage runs: a missing file would otherwise fail mid-run with a raw probe
+    // error after earlier stages already spent time.
+    if let Some(r) = selected.iter().find(|r| !p.source_path(r).exists()) {
+        return Err(ProjectError::SourceNotFound(format!(
+            "{} ({})",
+            r.name,
+            p.source_path(r).display()
+        )));
+    }
+    let audio_of = |id: &str| -> bool {
+        p.timeline()
+            .sources
+            .iter()
+            .find(|s| s.id.as_str() == id)
+            .map(|s| s.has_audio)
+            .unwrap_or(false)
+    };
+    let video_of = |id: &str| -> Option<(u32, u32)> {
+        p.timeline()
+            .sources
+            .iter()
+            .find(|s| s.id.as_str() == id)
+            .and_then(|s| s.video.as_ref().map(|v| (v.width, v.height)))
+    };
+
+    // R4: the bed is a library asset (asset_id or its registered source blake3); level is
+    // negative dB under the mix.
+    let finish = typed.finish.as_ref();
+    let music_sel = q
+        .music
+        .clone()
+        .or_else(|| finish.and_then(|f| f.music.clone()))
+        .or_else(|| typed.music.clone());
+    let music_level = q
+        .music_level
+        .or_else(|| finish.and_then(|f| f.music_level))
+        .or(typed.music_level)
+        .unwrap_or(defaults.music_level_db);
+    channel_recipe::music_level("music level", music_level).map_err(bad)?;
+
+    // The caption look a render burns and whether it burns at all, as the render itself resolves
+    // them. Both are part of the signature and of each render's resume key, so changing either
+    // renders again.
+    let look = host.finishing(dir)?;
+
+    let signature = json!({
+        "framing_approval": if auto_framing { "auto" } else { "review" },
+        "style": style,
+        "formats": formats,
+        "sources": wanted,
+        "captions": look.burn_captions,
+        "caption_style": settings.get("caption_style").cloned().unwrap_or(Value::Null),
+        "caption_style_in_force": look.caption_style,
+        "burn_in_force": look.burn_captions,
+        "language": language,
+        "music": music_sel,
+        "music_level": music_level,
+        "finish": recipe.get("finish").cloned().unwrap_or(Value::Null),
+    });
+    if dry_run {
+        return Ok(json!({
+            "dry_run": true,
+            "would": {"command": "recipe.run", "signature": signature},
+        }));
+    }
+
+    let job = q
+        .job
+        .unwrap_or_else(|| format!("recipe-{}", std::process::id()));
+    let stage_job = format!("{job}-stage");
+    let (_guard, cancel) = host.register_job(&job)?;
+
+    let mut st = load_state(dir);
+    if st.signature != signature {
+        st = RunState {
+            signature: signature.clone(),
+            done: Map::new(),
+        };
+    }
+    let mark = |st: &mut RunState, key: &str, v: Value| -> Result<(), ProjectError> {
+        st.done.insert(key.into(), v);
+        save_state(dir, &signature, &st.done)
+    };
+
+    // --- transcribe ---------------------------------------------------
+    bail_if_cancelled(&cancel, progress, "transcribe")?;
+    let need_tx: Vec<_> = selected
+        .iter()
+        .filter(|r| {
+            // A missing transcript, or one in another language than the recipe asks for.
+            let stale_language = match (&language, transcript_language(dir, r.id.as_str())) {
+                (Some(want), Some(have)) => !have.eq_ignore_ascii_case(want),
+                _ => false,
+            };
+            audio_of(r.id.as_str())
+                && (!transcript_exists(&p, r.id.as_str()) || stale_language)
+                && intents
+                    .get(r.id.as_str())
+                    .and_then(Value::as_str)
+                    .map(|i| i != "visual")
+                    .unwrap_or(true)
+        })
+        .collect();
+    if need_tx.is_empty() || st.done.contains_key("transcribe") {
+        emit_stage(progress, "transcribe", "skipped", None, None);
+    } else {
+        let model_ready = matches!(
+            host.call("models.status", &json!({}), progress)?
+                .get("speech")
+                .and_then(|s| s.get("ready"))
+                .and_then(Value::as_bool),
+            Some(true)
+        );
+        if !model_ready {
+            emit_stage(
+                progress,
+                "transcribe",
+                "skipped",
+                None,
+                Some("speech model unavailable".into()),
+            );
+        } else {
+            emit_stage(progress, "transcribe", "running", Some(0.0), None);
+            let total = need_tx.len();
+            for (i, r) in need_tx.iter().enumerate() {
+                bail_if_cancelled(&cancel, progress, "transcribe")?;
+                let mut tx_params = json!({
+                    "dir": dir,
+                    "source": r.id.as_str(),
+                    "job": stage_job,
+                });
+                if let Some(lang) = &language {
+                    tx_params["language"] = json!(lang);
+                }
+                if let Err(e) = host.call("transcribe", &tx_params, progress) {
+                    emit_stage(progress, "transcribe", "failed", None, Some(e.to_string()));
+                    return Err(e);
+                }
+                emit_stage(
+                    progress,
+                    "transcribe",
+                    "running",
+                    Some((i + 1) as f64 / total as f64),
+                    None,
+                );
+            }
+            emit_stage(progress, "transcribe", "done", Some(1.0), None);
+            mark(&mut st, "transcribe", json!({"count": total}))?;
+        }
+    }
+
+    // --- analyse + cut --------------------------------------------------
+    bail_if_cancelled(&cancel, progress, "analyse")?;
+    if st.done.contains_key("cut") {
+        emit_stage(progress, "analyse", "skipped", None, None);
+        emit_stage(progress, "takes", "skipped", None, None);
+        emit_stage(progress, "cut", "skipped", None, None);
+    } else {
+        emit_stage(progress, "analyse", "running", None, None);
+        let sources: Vec<&str> = selected.iter().map(|r| r.id.as_str()).collect();
+        let analysis = host.call(
+            "autoedit.analyze",
+            &json!({"dir": dir, "preset": style, "sources": sources}),
+            progress,
+        );
+        let analysis = match analysis {
+            Ok(v) => v,
+            Err(e) => {
+                emit_stage(progress, "analyse", "failed", None, Some(e.to_string()));
+                return Err(e);
+            }
+        };
+        emit_stage(progress, "analyse", "done", None, None);
+
+        let take_groups: usize = analysis
+            .get("plans")
+            .and_then(Value::as_array)
+            .map(|ps| {
+                ps.iter()
+                    .map(|pl| {
+                        pl.get("take_groups")
+                            .and_then(Value::as_array)
+                            .map_or(0, Vec::len)
+                    })
+                    .sum()
+            })
+            .or_else(|| {
+                analysis
+                    .get("take_groups")
+                    .and_then(Value::as_array)
+                    .map(Vec::len)
+            })
+            .unwrap_or(0);
+        emit_stage(
+            progress,
+            "takes",
+            if take_groups > 0 { "done" } else { "skipped" },
+            None,
+            None,
+        );
+
+        bail_if_cancelled(&cancel, progress, "cut")?;
+        emit_stage(progress, "cut", "running", None, None);
+        let applied = host.call(
+            "autoedit.apply",
+            &json!({"dir": dir, "preset": style, "sources": sources, "job": stage_job}),
+            progress,
+        );
+        let applied = match applied {
+            Ok(v) => v,
+            Err(e) => {
+                emit_stage(progress, "cut", "failed", None, Some(e.to_string()));
+                return Err(e);
+            }
+        };
+        emit_stage(progress, "cut", "done", None, None);
+        let p = Project::open(dir, Access::Read)?;
+        mark(
+            &mut st,
+            "cut",
+            json!({"cursor": p.cursor(), "applied": applied}),
+        )?;
+    }
+
+    // --- framing ----------------------------------------------------------
+    // R2: each non-16:9 format has its own aspect-keyed plan and approval; a 9:16 approval never
+    // covers 1:1. Landscape sources (aspect far from the target) need an approved plan per
+    // requested aspect.
+    bail_if_cancelled(&cancel, progress, "framing")?;
+    let aspects: Vec<&'static str> = {
+        let mut a: Vec<&'static str> = formats.iter().filter_map(|f| format_aspect(f)).collect();
+        a.sort();
+        a.dedup();
+        a
+    };
+    if aspects.is_empty() || st.done.contains_key("framing") {
+        emit_stage(progress, "framing", "skipped", None, None);
+    } else {
+        emit_stage(progress, "framing", "running", None, None);
+        let mut unapproved: Vec<String> = Vec::new();
+        for aspect in &aspects {
+            let (aw, ah) = aspect
+                .split_once(':')
+                .and_then(|(a, b)| a.parse::<f64>().ok().zip(b.parse::<f64>().ok()))
+                .unwrap_or((9.0, 16.0));
+            let target = aw / ah;
+            for r in &selected {
+                let Some((w, h)) = video_of(r.id.as_str()) else {
+                    continue;
+                };
+                let src = w as f64 / h.max(1) as f64;
+                if ((src / target) - 1.0).abs() < 0.05 {
+                    continue; // already ~target aspect: no tracking needed
+                }
+                if auto_framing {
+                    if let Err(e) = host.delivery_reframe_plan(dir, r.id.as_str(), aspect, progress)
+                    {
+                        emit_stage(progress, "framing", "failed", None, Some(e.to_string()));
+                        return Err(e);
+                    }
+                    continue;
+                }
+                let approval =
+                    host.reframe_approval(dir, r.id.as_str(), aspect)
+                        .and_then(|approved| match approved {
+                            Some(approved) => Ok(approved),
+                            // Build a first plan only on absence. Approval stays a human gate.
+                            None => host
+                                .call(
+                                    "reframe.analyze_missing",
+                                    &json!({"dir": dir, "source": r.id.as_str(), "aspect": aspect}),
+                                    progress,
+                                )
+                                .map(|summary| {
+                                    summary.get("approved").and_then(Value::as_bool) == Some(true)
+                                }),
+                        });
+                let approved = match approval {
+                    Ok(approved) => approved,
+                    Err(e) => {
+                        emit_stage(progress, "framing", "failed", None, Some(e.to_string()));
+                        return Err(e);
+                    }
+                };
+                if !approved {
+                    unapproved.push(format!("{} ({aspect})", r.name));
+                }
+            }
+        }
+        if !unapproved.is_empty() {
+            let msg = format!("framing needs approval for: {}", unapproved.join(", "));
+            emit_stage(progress, "framing", "failed", None, Some(msg.clone()));
+            return Err(bad(msg));
+        }
+        emit_stage(progress, "framing", "done", None, None);
+        mark(&mut st, "framing", json!({"aspects": aspects}))?;
+    }
+
+    // --- finishing (resolved here; applied inside each render) -----------
+    let any_transcript = selected
+        .iter()
+        .any(|r| transcript_exists(&p, r.id.as_str()));
+    for (stage, on) in [
+        ("captions", look.burn_captions && any_transcript),
+        ("colour", preset_on(&settings, "color_preset")),
+        ("audio", preset_on(&settings, "audio_preset")),
+    ] {
+        emit_stage(
+            progress,
+            stage,
+            if on { "done" } else { "skipped" },
+            None,
+            None,
+        );
+    }
+
+    // --- music ------------------------------------------------------------
+    // R4: place the chosen library asset as a bed on the music-role track M1, at the recipe's
+    // level, ducked under programme speech and narration clips by the render. Re-running
+    // replaces the previous recipe bed (clip ids `recipe-music-*`) instead of stacking; the same
+    // bed at the same level is a no-op.
+    bail_if_cancelled(&cancel, progress, "music")?;
+    let bed = music_sel
+        .filter(|s| !s.is_empty())
+        .filter(|_| !st.done.contains_key("music"));
+    if let Some(selection) = bed {
+        emit_stage(progress, "music", "running", None, None);
+        match place_music_bed(host, dir, &selection, music_level, &cancel) {
+            Ok(v) => {
+                emit_stage(progress, "music", "done", None, None);
+                mark(&mut st, "music", v)?;
+            }
+            Err(e) => {
+                emit_stage(progress, "music", "failed", None, Some(e.to_string()));
+                return Err(e);
+            }
+        }
+    } else {
+        emit_stage(progress, "music", "skipped", None, None);
+    }
+
+    // --- cards ------------------------------------------------------------
+    // The recipe's opening and end cards sit on V1 around the programme. Every run reconciles
+    // them; a card list that already matches is not edited again.
+    {
+        let mut project = Project::open(dir, Access::Write)?;
+        let want = recipe_cards(&typed, project.timeline().fps, defaults.card_colour)?;
+        if project.timeline().cards != want {
+            project
+                .edit(rightkit_timeline::Action::SetCards { cards: want })
+                .map_err(|e| bad(format!("cards: {e}")))?;
+        }
+    }
+
+    // --- renders ---------------------------------------------------------
+    let p = Project::open(dir, Access::Read)?;
+    let cursor = p.cursor() as u64;
+    let renders = renders_list(dir)?;
+    let renders = renders["renders"].as_array().cloned().unwrap_or_default();
+    let mut outputs = Vec::new();
+    // Every setting a render's finishing reads; part of each render stage's resume key.
+    let finishing: Value = FINISHING_KEYS
+        .iter()
+        // The effective burn decision is already included below. Keep existing resume keys.
+        .filter(|&&key| key != "burn_captions")
+        .map(|k| {
+            (
+                (*k).to_string(),
+                settings.get(*k).cloned().unwrap_or(Value::Null),
+            )
+        })
+        .chain([
+            (
+                "recipe_finish".to_string(),
+                recipe.get("finish").cloned().unwrap_or(Value::Null),
+            ),
+            (
+                "recipe_cards".to_string(),
+                json!({
+                    "opening": recipe.get("opening").cloned().unwrap_or(Value::Null),
+                    "end_card": recipe.get("end_card").cloned().unwrap_or(Value::Null),
+                }),
+            ),
+            (
+                "caption_style_in_force".to_string(),
+                json!(look.caption_style),
+            ),
+            ("burn_in_force".to_string(), json!(look.burn_captions)),
+        ])
+        .collect::<Map<String, Value>>()
+        .into();
+    for format in &formats {
+        let stage = format!("render:{format}");
+        bail_if_cancelled(&cancel, progress, &stage)?;
+        let preset = match format_preset(format) {
+            Ok(p) => p,
+            Err(e) => {
+                emit_stage(progress, &stage, "failed", None, Some(e.to_string()));
+                return Err(e);
+            }
+        };
+        // Resume: skip only a render this recipe made at this revision with these finishing
+        // settings, and only while its file is still listed. A changed colour, audio or caption
+        // setting renders again.
+        let listed = renders.iter().any(|r| {
+            r["record"]["origin"]["timeline_cursor"].as_u64() == Some(cursor)
+                && r["name"].as_str().is_some_and(|n| n.starts_with(preset))
+        });
+        let unchanged = st
+            .done
+            .get(&stage)
+            .is_some_and(|d| d["cursor"].as_u64() == Some(cursor) && d["finishing"] == finishing);
+        if listed && unchanged {
+            emit_stage(progress, &stage, "skipped", None, None);
+            outputs.push(json!({"format": format, "preset": preset, "status": "skipped"}));
+            continue;
+        }
+        emit_stage(progress, &stage, "running", Some(0.0), None);
+        let stage_name = stage.clone();
+        let mut frac_progress = |ev: &Value| {
+            progress(ev);
+            if ev["event"] == "progress" {
+                let frac = match (ev["out_time_ms"].as_f64(), ev["total_ms"].as_f64()) {
+                    (Some(o), Some(t)) if t > 0.0 => Some((o / t).clamp(0.0, 1.0)),
+                    _ => None,
+                };
+                emit_stage(progress, &stage_name, "running", frac, None);
+            }
+        };
+        let rendered = host.call(
+            "render",
+            &json!({"dir": dir, "preset": preset, "job": stage_job}),
+            &mut frac_progress,
+        );
+        match rendered {
+            Ok(v) => {
+                emit_stage(progress, &stage, "done", Some(1.0), None);
+                mark(
+                    &mut st,
+                    &stage,
+                    json!({"cursor": cursor, "output": v["output"], "finishing": finishing}),
+                )?;
+                outputs.push(json!({
+                    "format": format,
+                    "preset": preset,
+                    "status": "rendered",
+                    "output": v["output"],
+                }));
+            }
+            Err(e) => {
+                emit_stage(progress, &stage, "failed", None, Some(e.to_string()));
+                return Err(e);
+            }
+        }
+    }
+
+    save_state(dir, &signature, &st.done)?;
+    Ok(json!({
+        "status": "done",
+        "job": job,
+        "signature": signature,
+        "renders": outputs,
+    }))
+}
+
+/// Places (or replaces) the recipe's music bed. Deterministic clip id per asset makes a
+/// same-asset retry a no-op; a different selection removes the previous recipe bed first. When
+/// the same bed is already placed but the level changed, its gain is updated.
+fn place_music_bed<H: RecipeHost>(
+    host: &H,
+    dir: &Path,
+    selection: &str,
+    level_db: f64,
+    cancel: &Arc<AtomicBool>,
+) -> Result<Value, ProjectError> {
+    let bed = host.music_bed(dir, selection)?;
+    // The hash comes from the project's journal file, so it is cut by characters, not bytes.
+    let short: String = bed.blake3.chars().take(12).collect();
+    let clip_id = format!("{MUSIC_PREFIX}{short}");
+    let gain_db = level_db.abs().max(0.0);
+    let mut project = Project::open(dir, Access::Write)?;
+    // Replace previous recipe beds; leave user-placed music alone.
+    let stale: Vec<String> = project
+        .timeline()
+        .audio_tracks
+        .iter()
+        .filter(|t| t.role == rightkit_timeline::AudioRole::Music)
+        .flat_map(|t| t.clips.iter().map(|c| c.id.clone()))
+        .filter(|id| id.starts_with(MUSIC_PREFIX) && id != &clip_id)
+        .collect();
+    for id in stale {
+        project
+            .edit(rightkit_timeline::Action::RemoveAudioClip { clip_id: id })
+            .map_err(|e| bad(format!("music: {e}")))?;
+    }
+    // Same bed already placed: only a changed level needs an edit.
+    if let Some((ti, ci)) = project.timeline().find_audio_clip(&clip_id) {
+        let want = rightkit_timeline::MilliDb::from_db(-gain_db);
+        if project.timeline().audio_tracks[ti].clips[ci].gain != want {
+            project
+                .edit(rightkit_timeline::Action::SetGain {
+                    clip_id: clip_id.clone(),
+                    gain: want,
+                })
+                .map_err(|e| bad(format!("music: {e}")))?;
+        }
+        return Ok(
+            json!({"status": "kept", "clip": clip_id, "asset_id": bed.asset_id,
+            "gain_db": -gain_db}),
+        );
+    }
+    let placed = host.place_music(&mut project, &bed.asset, &clip_id, gain_db, cancel)?;
+    Ok(
+        json!({"status": "placed", "clip": clip_id, "asset_id": bed.asset_id,
+        "gain_db": -gain_db, "placed": placed}),
+    )
+}

@@ -34,6 +34,8 @@ public struct AgentSessionLaunch: Sendable {
     public let record: AgentSessionRecord<TranscriptMessage, UsageState>
     public let workspace: URL
     public let workspaceTrust: String
+    /// The enabled MCP connectors, with their credentials.
+    public let mcpServers: [LocalRuntimeMCPConfiguration]
 }
 
 @MainActor
@@ -52,6 +54,7 @@ public struct AgentSessionScreenHost {
     public let continuedProcessing: (any AgentContinuedProcessing)?
     public let runtimeBridge: LocalRuntimeBridge
     public let makeGit: () -> LocalGitService
+    public let makeConnectors: @MainActor () -> LocalMCPConnectorStore
     public let launch: @MainActor (AgentSessionLaunch) async throws -> Void
 
     public init(
@@ -69,6 +72,7 @@ public struct AgentSessionScreenHost {
         continuedProcessing: (any AgentContinuedProcessing)?,
         runtimeBridge: LocalRuntimeBridge,
         makeGit: @escaping () -> LocalGitService,
+        makeConnectors: @escaping @MainActor () -> LocalMCPConnectorStore,
         launch: @escaping @MainActor (AgentSessionLaunch) async throws -> Void
     ) {
         self.providers = providers
@@ -85,6 +89,7 @@ public struct AgentSessionScreenHost {
         self.continuedProcessing = continuedProcessing
         self.runtimeBridge = runtimeBridge
         self.makeGit = makeGit
+        self.makeConnectors = makeConnectors
         self.launch = launch
     }
 }

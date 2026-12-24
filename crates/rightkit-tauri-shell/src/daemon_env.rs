@@ -79,6 +79,15 @@ fn collect_names(value: &Value, key: &str, names: &mut Vec<String>) {
     }
 }
 
+/// The agent configuration field whose values name further API key variables.
+pub const AGENT_KEY_ENV_FIELD: &str = "api-key-env";
+
+/// [`apply_login_environment`] for a daemon that runs RightKit's agent configuration: the key
+/// variables are `known` and every `api-key-env` named in `config`.
+pub fn apply_agent_environment(command: &mut Command, known: &[&str], config: Option<&Value>) {
+    apply_login_environment(command, known, AGENT_KEY_ENV_FIELD, config);
+}
+
 /// Set the merged `PATH` on `command`, and each wanted variable that this process does not have
 /// from the login shell. `known` and `key` are as in [`key_env_names`].
 pub fn apply_login_environment(

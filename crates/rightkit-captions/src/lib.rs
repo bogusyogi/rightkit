@@ -20,8 +20,10 @@ pub mod ids;
 pub mod placement;
 pub mod safezone;
 pub mod segment;
+pub mod sets;
 pub mod style;
 pub mod styled;
+pub mod track;
 pub mod words;
 
 pub use align::{check_alignment, AlignmentIssue, ALIGNMENT_TOLERANCE_MS};
@@ -31,7 +33,7 @@ pub use font::{FontError, FontFace, Measurement};
 pub use ids::{cue_id, cue_ids, cue_source_spans, disambiguate_ids};
 pub use safezone::{Exclusion, Rect, SafeZone, SafeZoneCatalog};
 pub use segment::{build_cues, config_for_preset, CaptionConfig, Cue};
-pub use style::{CaptionStyle, Color, Orientation, StyleCatalog};
+pub use style::{validate_style_id, CaptionStyle, Color, Orientation, StyleCatalog};
 pub use styled::{
     build_styled_cues, cue_rect, max_box_width, place_box, style_config, styled_caption_filters,
     CaptionTarget, Emphasis, Geometry,

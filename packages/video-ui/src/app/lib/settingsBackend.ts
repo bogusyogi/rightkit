@@ -13,7 +13,7 @@ const asError = (e: unknown): never => {
   throw e instanceof Error ? e : Object.assign(new Error(errorMessage(e)), { code: errorCode(e) });
 };
 
-export function createHostSettingsBackend(): SettingsBackend {
+export function createHostSettingsBackend(staleMessage: string): SettingsBackend {
   // The store's revision is a fingerprint of the file that can exceed 2^53, so the engine reports
   // it as a string. The kit sees a number: each snapshot gets a token, remembered with the engine's
   // revision it stands for, and a patch that names a token we did not hand out is stale.
@@ -42,7 +42,7 @@ export function createHostSettingsBackend(): SettingsBackend {
       if (expectedRevision !== undefined) {
         expected = revisions.get(expectedRevision);
         if (expected === undefined) {
-          throw Object.assign(new Error("Settings changed since they were read."), { code: "revision_conflict" });
+          throw Object.assign(new Error(staleMessage), { code: "revision_conflict" });
         }
       }
       const r = await (Object.keys(rest).length

@@ -7,5 +7,6 @@
 - `surface::place` and `surface::destroy` refuse windows that `surface::create_child` did not make.
 - Lines from mpv are limited to 8 MiB; a longer one is dropped.
 - A `load` that cannot reach the helper ends in the `helper_exited` error state, not in loading.
+- So does a `load` accepted while the helper was exiting, when a slow `on_state` delayed the end of the channel.
 - `--load-unsafe-playlists` is refused as an extra flag.
 - Written, not compiled.

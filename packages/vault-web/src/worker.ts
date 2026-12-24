@@ -277,14 +277,8 @@ export function startVaultWorker(deps: VaultWorkerDeps): void {
       const adapter = requireCore();
       bounded(draft.title, LIMITS.titleChars, "The title");
       for (const value of Object.values(draft.secrets)) bounded(value, LIMITS.secretChars, "A secret");
-      // The core replaces an item's whole secret set on save, so carried-over secrets are read here, inside the worker.
-      const secrets: Record<string, string> = { ...draft.secrets };
-      if (draft.id !== undefined) {
-        for (const name of keepSecrets ?? []) {
-          if (!(name in secrets)) secrets[name] = adapter.reveal(draft.id, name);
-        }
-      }
-      const saved = adapter.save({ ...draft, secrets }, nowSeconds());
+      // The core replaces an item's whole secret set on save and reads the kept ones itself, so none reaches this script.
+      const saved = adapter.save({ ...draft, keepSecrets: keepSecrets ?? [] }, nowSeconds());
       await persist(saved.delta);
       rebuildIndex(adapter);
       return saved.item;

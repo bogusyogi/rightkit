@@ -63,6 +63,8 @@ export interface ComposeEditorHandle {
 export const COMPOSE_HEADING_LEVELS = [1, 2, 3] as const;
 export const COMPOSE_FONT_FAMILIES = ["Arial", "Georgia", "Times New Roman", "Courier New", "Verdana"] as const;
 export const COMPOSE_FONT_SIZES = ["10px", "12px", "14px", "16px", "18px", "24px", "32px"] as const;
+/** The sizes with what a select shows for each: the number without its unit. */
+const FONT_SIZE_OPTIONS = COMPOSE_FONT_SIZES.map((value) => ({ value, label: value.replace("px", "") }));
 
 export interface ComposeEditorOptions {
   initialHtml: string;
@@ -200,7 +202,17 @@ export function useComposeEditor({ initialHtml, ref, attributes }: ComposeEditor
       props: { ref: toolbarRef, onKeyDown: onToolbarKey },
       itemProps,
       buttonProps,
+      /** The same props without numbering by hand: each call takes the next position. Take a new
+       *  one on every render and call it in the order the controls are drawn. */
+      sequence() {
+        let next = 0;
+        return {
+          itemProps: () => itemProps(next++),
+          buttonProps: (run: () => void | Promise<void> | boolean) => buttonProps(next++, run),
+        };
+      },
     },
+    fontSizes: FONT_SIZE_OPTIONS,
     /** A hidden `type="color"` input's ref; pickColor opens it. */
     colorInputRef,
     pickColor: () => colorInputRef.current?.click(),

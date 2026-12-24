@@ -153,6 +153,8 @@ pub struct SummaryWire {
     pub origins: Vec<String>,
     pub fields: BTreeMap<String, String>,
     pub secret_fields: Vec<String>,
+    /// The item can make a one-time code (`totp`). The names of the secrets behind it are the vault's own.
+    pub has_code: bool,
     pub revision: String,
     pub updated_at: u64,
 }
@@ -203,6 +205,11 @@ impl Secrets {
         &self.0
     }
 
+    /// Add a value the core read from the vault. It is zeroed with the rest.
+    pub(crate) fn insert(&mut self, name: String, value: String) {
+        self.0.insert(name, value);
+    }
+
     /// Move the values into `SecretString`s (zeroed on drop). Nothing is copied.
     pub fn into_secret_strings(mut self) -> BTreeMap<String, SecretString> {
         std::mem::take(&mut self.0)
@@ -237,6 +244,9 @@ pub struct DraftWire {
     pub fields: BTreeMap<String, String>,
     #[serde(default = "no_secrets")]
     pub secrets: Secrets,
+    /// Stored secrets of the item named by `id` to carry into the new revision. The core reads them itself.
+    #[serde(default)]
+    pub keep_secrets: Vec<String>,
 }
 
 fn no_secrets() -> Secrets {
