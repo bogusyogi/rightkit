@@ -495,3 +495,16 @@ fn an_approved_proposal_admitted_twice_leaves_its_memory_as_it_is() {
         .unwrap();
     assert_eq!(text, PARAPHRASE);
 }
+
+#[test]
+fn a_conflicting_text_with_a_secret_is_refused_and_never_waits_in_quarantine() {
+    let (_dir, store) = fixture();
+    put(&store, "original", ORIGINAL, SCOPE, &[]);
+    let text = format!("Never {PARAPHRASE} password={}", "Zx9Qv7Lm2Rt8Wb4Kd6");
+    let error = store
+        .try_put("changed", &text, SCOPE, MemoryTier::Semantic)
+        .expect_err("refused");
+    assert!(error.starts_with("memory_secret_refused"), "{error}");
+    assert_eq!(count(&store, "memories"), 1);
+    assert_eq!(count(&store, "memory_quarantine"), 0);
+}

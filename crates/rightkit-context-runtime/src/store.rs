@@ -9888,6 +9888,15 @@ impl MemoryStore {
         }
         let scope = crate::scope::normalize_scope(scope);
         let id = format!("{scope}/{name}");
+        let mut entry_keywords = keywords_of(&format!("{name} {content}"));
+        for keyword in extra_keywords {
+            if !entry_keywords.iter().any(|existing| existing == keyword) {
+                entry_keywords.push(keyword.clone());
+            }
+        }
+        // Before any path that stores the text: a conflict goes to quarantine
+        // without reaching the persist step.
+        refuse_secret_material(content, &entry_keywords)?;
         let embedding = self.embed_for_write(content)?;
         let mut conn = self.db.lock();
         let tx = conn
@@ -9955,12 +9964,6 @@ impl MemoryStore {
                 .map(|(_, _, metadata)| metadata)
                 .unwrap_or_default()
         });
-        let mut entry_keywords = keywords_of(&format!("{name} {content}"));
-        for keyword in extra_keywords {
-            if !entry_keywords.iter().any(|existing| existing == keyword) {
-                entry_keywords.push(keyword.clone());
-            }
-        }
         if existing.is_none() {
             // The memory this one replaces is no reason to hold it back.
             let replaced = lifecycle.supersedes.as_deref();
