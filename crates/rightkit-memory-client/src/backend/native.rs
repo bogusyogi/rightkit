@@ -818,7 +818,7 @@ impl MemoryBackend for MembraneMemoryBackend {
             })
             .await?;
         let outcome = match placed.status.as_str() {
-            "replayed" => SaveOutcome::AlreadySubmitted,
+            "replayed" | "already-stored" => SaveOutcome::AlreadySubmitted,
             "deduplicated" => SaveOutcome::OlderKept,
             _ => SaveOutcome::Stored,
         };

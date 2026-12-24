@@ -21,6 +21,14 @@ pub const OTHER_METHOD: &str = "(other)";
 /// Minutes of per-minute history kept per method.
 const MINUTES_KEPT: usize = 60;
 
+/// The bucket of a latency: the first bound it is within, else the final, open one.
+pub fn latency_bucket(ms: u64) -> usize {
+    LATENCY_BOUNDS_MS
+        .iter()
+        .position(|bound| ms <= *bound)
+        .unwrap_or(LATENCY_BOUNDS_MS.len())
+}
+
 /// What the counters hold for one method.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MethodMetrics {
@@ -142,11 +150,7 @@ impl Metrics {
             *entry.stats.errors.entry(code.to_string()).or_insert(0) += 1;
         }
         let ms = took.as_millis() as u64;
-        let bucket = LATENCY_BOUNDS_MS
-            .iter()
-            .position(|bound| ms <= *bound)
-            .unwrap_or(LATENCY_BOUNDS_MS.len());
-        entry.stats.latency_buckets[bucket] += 1;
+        entry.stats.latency_buckets[latency_bucket(ms)] += 1;
         let micros = took.as_micros().min(u128::from(u64::MAX)) as u64;
         entry.stats.total_micros = entry.stats.total_micros.saturating_add(micros);
         entry.stats.max_micros = entry.stats.max_micros.max(micros);

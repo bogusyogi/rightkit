@@ -1,3 +1,4 @@
+use crate::hook::is_report_name;
 use crate::CrashReport;
 use rightkit_logs::{EnqueueError, Outbox};
 use std::path::{Path, PathBuf};
@@ -20,10 +21,7 @@ pub fn list_pending(crash_dir: &Path) -> Vec<PathBuf> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            name.starts_with("crash_") && name.ends_with(".json")
-        })
+        .filter(|entry| is_report_name(&entry.file_name().to_string_lossy()))
         .filter_map(|entry| {
             let modified = entry.metadata().ok()?.modified().ok()?;
             Some((modified, entry.path()))

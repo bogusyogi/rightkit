@@ -26,6 +26,13 @@ function keyOf(store: StoreName, value: unknown): string {
 
 export class MemoryBackend implements StoreBackend {
   private tables: Tables = emptyTables();
+  private turn: Promise<unknown> = Promise.resolve();
+
+  exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.turn.then(work);
+    this.turn = run.catch(() => undefined);
+    return run;
+  }
 
   async getAll(store: StoreName): Promise<unknown[]> {
     return [...this.tables[store].values()].map((v) => structuredClone(v));
