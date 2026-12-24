@@ -1,11 +1,13 @@
 //! The tools-off question task: its params, the checks before it is accepted and the shape of its
 //! result. The host runs the model and holds the switch that turns requests on.
 
-use rightkit_agent_task_contract::act_params::{plain_model, quote_of};
+use rightkit_agent_task_contract::act_params::{check_target, plain_model, quote_of};
 use rightkit_agent_task_contract::TaskEnvelope;
 use rightkit_job_queue::{JobError, JobResult};
 use serde::Deserialize;
 use serde_json::{json, Value};
+
+use crate::job_error;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -85,15 +87,7 @@ pub fn check_request(
             "the quoted request must be 1 to {max_bytes} bytes"
         )));
     }
-    if let Some(local) = local_device {
-        if local != envelope.target_device.device_id {
-            return Err(JobError::new(
-                "not_this_device",
-                "the task names another device; it never runs here",
-            ));
-        }
-    }
-    Ok(())
+    check_target(envelope, local_device).map_err(job_error)
 }
 
 /// The task result. `routing` is what [`crate::routes::over_routes`] reported.
@@ -118,4 +112,63 @@ pub fn request_result(
         "cost_usd": cost_usd,
         "duration_ms": duration_ms,
     })
+}
+
+/// Adds what [`crate::routes::over_routes`] reported to a task result.
+pub fn with_routing(mut done: Value, routing: &Value) -> Value {
+    done["route"] = routing["route"].clone();
+    done["routes"] = routing["states"].clone();
+    done["attempts"] = routing["attempts"].clone();
+    done
+}
+
+/// The refusal of one more question from a device that already has `limit` of them queued or running.
+pub fn ask_queue_full(limit: usize) -> JobError {
+    JobError::new(
+        "ask_queue_full",
+        format!(
+            "this device already has {limit} questions queued or running; wait for one to finish"
+        ),
+    )
+}
+
+/// The checks of a question submitted from a phone, in order: no engine-only fields, the host's switch, the
+/// parameters, the envelope, a sender paired by the owner in `registry`, and at least one read tool to answer with.
+#[cfg(feature = "link-replay")]
+pub fn check_ask(
+    params: &Value,
+    envelope: &TaskEnvelope,
+    local_device: Option<&str>,
+    registry: Option<&std::path::Path>,
+    require_switch: impl FnOnce() -> JobResult<()>,
+    tools_on: impl FnOnce() -> bool,
+    no_tools_message: &str,
+) -> JobResult<()> {
+    use rightkit_agent_task_contract::act_params;
+    act_params::check_ask_unstamped(params).map_err(job_error)?;
+    require_switch()?;
+    act_params::parse_ask_params(params).map_err(job_error)?;
+    act_params::check_ask_envelope(envelope, local_device).map_err(job_error)?;
+    verify_ask_origin(envelope, registry)?;
+    if !tools_on() {
+        return Err(JobError::new("no_tools_enabled", no_tools_message));
+    }
+    Ok(())
+}
+
+/// Whether the question comes from a device the owner paired, as `registry` records it.
+#[cfg(feature = "link-replay")]
+pub fn verify_ask_origin(
+    envelope: &TaskEnvelope,
+    registry: Option<&std::path::Path>,
+) -> JobResult<()> {
+    let origin = &envelope.origin;
+    rightkit_device_link_core::policy::verify_owner_paired_origin(
+        registry,
+        origin.kind == rightkit_agent_task_contract::PrincipalKind::PairedDevice,
+        &origin.subject,
+        origin.connection.as_deref(),
+        "agent.ask",
+    )
+    .map_err(|r| JobError::new(r.code, r.message))
 }

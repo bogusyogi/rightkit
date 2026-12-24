@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::act_params::{AcceptError, AcceptResult, Mode};
 use crate::device::{DEVICE_REF_SCHEMA_VERSION, DevicePlatform, DeviceRef};
 use crate::intent::{INTENT_SCHEMA_VERSION, Intent};
-use crate::principal::{PRINCIPAL_SCHEMA_VERSION, Principal};
+use crate::principal::Principal;
 use crate::task::{
     TASK_ENVELOPE_SCHEMA_VERSION, TaskEnvelope, TaskStatus, UTTERANCE_REF_SCHEMA_VERSION,
     UtteranceRef,
@@ -193,12 +193,7 @@ pub fn build_envelope(
             utterance_id,
             generation: 1,
         },
-        origin: Principal {
-            schema_version: PRINCIPAL_SCHEMA_VERSION,
-            kind: PrincipalKind::LocalClient,
-            subject: ENGINE_SUBJECT.to_string(),
-            connection: Some(device_id.clone()),
-        },
+        origin: Principal::local_client(ENGINE_SUBJECT, device_id.clone()),
         context_refs: Vec::new(),
         authority: None,
         intent: Intent {
@@ -237,6 +232,28 @@ pub fn build_params(envelope: &TaskEnvelope, recipe: &str, seal: &str) -> Accept
         );
     }
     Ok(body)
+}
+
+/// [`build_envelope`] for this computer, sealed by the host (`seal` answers its MAC over [`seal_text`]).
+pub fn sealed_body(
+    trigger: EngineTrigger,
+    rule_id: &str,
+    revision: u64,
+    occurrence: &str,
+    recipe: &str,
+    device_id: String,
+    seal: impl FnOnce(&str) -> AcceptResult<String>,
+) -> AcceptResult<Value> {
+    let envelope = build_envelope(
+        trigger,
+        rule_id,
+        revision,
+        occurrence,
+        device_id,
+        local_platform(),
+    );
+    let seal = seal(&seal_text(&envelope, recipe)?)?;
+    build_params(&envelope, recipe, &seal)
 }
 
 /// One card of a brief, cleaned and capped.

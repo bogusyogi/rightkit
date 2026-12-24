@@ -3,6 +3,8 @@
 ## 0.1.4
 
 - Additive, moved from a host: `background::send` (Windows), a notification raised from its own thread with COM initialised. Not compiled or run.
+- Additive, from a host, written, not compiled: `push::PhoneAlerts` with `PhoneAlertsHost`, `AlertTitles`, `OwedPhoneAlert`, `ReplyMark`, `ChatWatch`, `PASS_EVERY`. Requires `rightkit-wait`.
+- Additive, written, not compiled: `push::register_params`.
 - Additive, moved from a host: `push::ApnsSender` with `ApnsHost` and `apns_key_changed` (feature `apns-http`), `ReplyWatches::{begin, read, pass}` with `ChatSource`, and `ApprovalsAlerts::deliver_due`. Not compiled.
 
 ## 0.1.3

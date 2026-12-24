@@ -28,6 +28,7 @@ pub mod pairing_queue;
 pub mod pending;
 pub mod pending_queue;
 pub mod phone_challenge;
+pub mod phone_held;
 pub mod phone_queue;
 pub mod protected_guard;
 pub mod unlock;

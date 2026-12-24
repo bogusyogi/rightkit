@@ -72,6 +72,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
+use rightkit_agent_task_contract::act_params::AcceptError;
 use rightkit_agent_task_contract::task::TASK_ENVELOPE_SCHEMA_VERSION;
 use rightkit_agent_task_contract::{IntentSource, TaskEnvelope, TaskStatus};
 use rightkit_job_queue::rusqlite::OptionalExtension;
@@ -87,9 +88,11 @@ use crate::schema::{
     AutomationStop, JOURNAL_SCHEMA_VERSION, META_ADMISSION, META_PUBLISHED,
 };
 
+mod resume;
 mod shared;
 mod worker;
 
+pub use resume::{AnsweredWait, ResumeHost};
 pub use worker::JournalService;
 
 /// What the executor receives for one task.
@@ -118,6 +121,23 @@ impl TaskError {
             message: message.into(),
         }
     }
+}
+
+impl From<JobError> for TaskError {
+    fn from(error: JobError) -> TaskError {
+        TaskError::new(&error.code, error.message)
+    }
+}
+
+impl From<AcceptError> for TaskError {
+    fn from(error: AcceptError) -> TaskError {
+        TaskError::new(&error.code, error.message)
+    }
+}
+
+/// An acceptance refusal of the task contract as the journal's error.
+pub fn job_error(error: AcceptError) -> JobError {
+    JobError::new(error.code, error.message)
 }
 
 /// What the engine runs for a task.
@@ -360,8 +380,7 @@ impl Journal {
     /// A lost run of this kind is settled `failed` (`interrupted`) instead of left `uncertain`:
     /// effect-free and not retried.
     fn settles_when_lost(&self, kind: &str) -> bool {
-        self.facts(kind)
-            .is_some_and(|k| k.effect_free && !k.read_only)
+        self.facts(kind).is_some_and(|k| k.settles_when_lost())
     }
 
     /// The kind keeps an audit that is its receipt query (`KindFacts::audited`).
@@ -933,6 +952,32 @@ impl Journal {
         self.store
             .write(|conn| schema::erase_rows(conn, link_margin))?;
         self.store.read(schema::shrink)
+    }
+
+    /// The emergency stop: records the stop, ends the running acts (`stop_runs` answers their task
+    /// ids), cancels those tasks and withdraws what they asked approval for. The acts are ended and
+    /// the approvals withdrawn even when the stop cannot be recorded; that failure is then returned.
+    pub fn emergency_stop(
+        &self,
+        stop_runs: impl FnOnce() -> Vec<String>,
+        withdraw: impl FnOnce() -> usize,
+    ) -> JobResult<Value> {
+        let recorded = self.set_automation_stopped(true);
+        let ids = stop_runs();
+        let mut cancelled = 0usize;
+        for id in &ids {
+            if self.cancel(id).is_ok() {
+                cancelled += 1;
+            }
+        }
+        let withdrawn = withdraw();
+        let stop = recorded?;
+        Ok(json!({
+            "stopped": ids.len(),
+            "cancelled": cancelled,
+            "approvals_withdrawn": withdrawn,
+            "generation": stop.generation,
+        }))
     }
 
     /// `task.admission`: opens or closes admission (the drain switch a cutover uses before it

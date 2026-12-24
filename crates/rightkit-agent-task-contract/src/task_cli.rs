@@ -77,11 +77,11 @@ pub trait TaskHost {
 use std::io::Read;
 use std::time::{Duration, Instant};
 
-use crate::device::{DEVICE_REF_SCHEMA_VERSION, DevicePlatform, DeviceRef};
-use crate::intent::{INTENT_SCHEMA_VERSION, Intent, IntentSource};
+use crate::engine_source::local_platform;
 use crate::principal::{PRINCIPAL_SCHEMA_VERSION, Principal, PrincipalKind};
-use crate::task::{TASK_ENVELOPE_SCHEMA_VERSION, UTTERANCE_REF_SCHEMA_VERSION, UtteranceRef};
-use crate::{TaskEnvelope, TaskStatus, VoiceHandoff, VoiceLabels};
+use crate::relay_task::{DirectAsk, direct_envelope};
+use crate::task::TASK_ENVELOPE_SCHEMA_VERSION;
+use crate::{TaskEnvelope, VoiceHandoff, VoiceLabels};
 use serde_json::{Map, Value, json};
 
 /// The job kind that asks the agent a question. It answers only, with no tools. The engine
@@ -366,47 +366,25 @@ fn send_request(
     let utterance_id = host.random_uuid();
     // `--key` names the task for a resend; without it this call mints a key and prints it.
     let idempotency_key = key.unwrap_or_else(|| format!("{command}:{utterance_id}:1"));
-    let envelope = TaskEnvelope {
-        schema_version: TASK_ENVELOPE_SCHEMA_VERSION,
-        task_id: String::new(),
-        kind: kind.to_string(),
+    let envelope = direct_envelope(DirectAsk {
+        kind,
         conversation_id: utterance_id.clone(),
-        utterance: UtteranceRef {
-            schema_version: UTTERANCE_REF_SCHEMA_VERSION,
-            utterance_id: utterance_id.clone(),
-            generation: 1,
-        },
+        message_id: format!("{utterance_id}#1"),
+        utterance_id,
+        idempotency_key: idempotency_key.clone(),
         origin: Principal {
             schema_version: PRINCIPAL_SCHEMA_VERSION,
             kind: PrincipalKind::Owner,
             subject: ASK_OWNER.to_string(),
             connection: Some(device_id.clone()),
         },
-        context_refs: Vec::new(),
-        authority: None,
-        intent: Intent {
-            schema_version: INTENT_SCHEMA_VERSION,
-            source: IntentSource::Direct {
-                chat,
-                device: device_id.clone(),
-                message_id: format!("{utterance_id}#1"),
-                quote: text,
-            },
-        },
-        target_device: DeviceRef {
-            schema_version: DEVICE_REF_SCHEMA_VERSION,
-            device_id: device_id.clone(),
-            platform: local_platform(),
-            display_name: None,
-        },
-        idempotency_key: idempotency_key.clone(),
-        deadline_ms: None,
-        policy_ref: policy.to_string(),
-        owner_epoch: 0,
-        status: TaskStatus::Accepted,
-        checkpoint_ref: None,
-        output_refs: Vec::new(),
-    };
+        chat: &chat,
+        from_device: device_id.clone(),
+        quote: text,
+        target_device_id: device_id.clone(),
+        target_platform: local_platform(),
+        policy_ref: policy,
+    });
     let detail = json!({
         "validated": true,
         "kind": kind,
@@ -536,16 +514,6 @@ fn wait_for(host: &dyn TaskHost, task_id: &str, idempotency_key: &str) -> Result
             });
         }
         std::thread::sleep(WAIT_POLL);
-    }
-}
-
-fn local_platform() -> DevicePlatform {
-    if cfg!(target_os = "macos") {
-        DevicePlatform::Mac
-    } else if cfg!(target_os = "windows") {
-        DevicePlatform::Windows
-    } else {
-        DevicePlatform::Linux
     }
 }
 

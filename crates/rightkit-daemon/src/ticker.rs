@@ -104,6 +104,18 @@ pub fn spawn_heartbeat_with(
     options: HeartbeatOptions,
     stop: StopToken,
     state: impl Fn() -> Value + Send + 'static,
+    on_error: impl FnMut(&io::Error) + Send + 'static,
+) -> io::Result<JoinHandle<()>> {
+    spawn_heartbeat_named("rk-heartbeat", path, options, stop, state, on_error)
+}
+
+/// [`spawn_heartbeat_with`] on a thread of the caller's naming.
+pub fn spawn_heartbeat_named(
+    thread_name: &str,
+    path: PathBuf,
+    options: HeartbeatOptions,
+    stop: StopToken,
+    state: impl Fn() -> Value + Send + 'static,
     mut on_error: impl FnMut(&io::Error) + Send + 'static,
 ) -> io::Result<JoinHandle<()>> {
     let poll = options
@@ -112,7 +124,7 @@ pub fn spawn_heartbeat_with(
         .min(options.interval.max(Duration::from_millis(1)));
     let interval = options.interval;
     std::thread::Builder::new()
-        .name("rk-heartbeat".into())
+        .name(thread_name.into())
         .spawn(move || {
             let mut last: Option<(Value, std::time::Instant)> = None;
             loop {
@@ -195,6 +207,24 @@ pub fn spawn_record_heartbeat(
                 }
             }
         })
+}
+
+/// Remove a heartbeat record only when its `pid` is this process's. `Ok` when it is not ours.
+///
+/// # Errors
+///
+/// The removal's own error.
+pub fn remove_heartbeat_if_ours(path: &std::path::Path) -> io::Result<()> {
+    let ours = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|record| record["pid"].as_u64())
+        == Some(u64::from(std::process::id()));
+    if ours {
+        std::fs::remove_file(path)
+    } else {
+        Ok(())
+    }
 }
 
 #[cfg(test)]

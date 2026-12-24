@@ -4,9 +4,11 @@
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+use crate::server::now_ms;
 
 pub enum HeartbeatEvent {
     /// The first write succeeded.
@@ -91,6 +93,80 @@ impl Heartbeat {
             thread,
             removed: std::fs::remove_file(&self.path),
         }
+    }
+}
+
+/// A holder's record: who holds it, since when, when it last said so and what it reports.
+pub fn holder_record(role: &str, started_ms: u64, state: serde_json::Value) -> serde_json::Value {
+    let mut record = crate::ticker::heartbeat_record(state);
+    record["role"] = role.into();
+    record["startedMs"] = started_ms.into();
+    record
+}
+
+/// What a [`HolderSlot`] writes and where.
+pub struct HolderSpec {
+    pub file: &'static str,
+    pub role: &'static str,
+    pub thread_name: &'static str,
+    pub every: Duration,
+    pub poll: Duration,
+}
+
+/// One holder record per process: started once, stopped once.
+#[derive(Default)]
+pub struct HolderSlot(Mutex<Option<Heartbeat>>);
+
+impl HolderSlot {
+    pub const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    /// Does nothing when already started. A missing folder and a thread that cannot start are
+    /// reported as [`HeartbeatEvent::WriteFailed`].
+    pub fn start(
+        &self,
+        spec: HolderSpec,
+        directory: impl FnOnce() -> Option<PathBuf>,
+        state: impl FnMut() -> String + Send + 'static,
+        reported: impl Fn(&str) -> serde_json::Value + Send + 'static,
+        on_event: impl Fn(HeartbeatEvent) + Clone + Send + 'static,
+    ) {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_some() {
+            return;
+        }
+        let Some(directory) = directory() else {
+            on_event(HeartbeatEvent::WriteFailed("no state folder".into()));
+            return;
+        };
+        let started_ms = now_ms();
+        let role = spec.role;
+        let events = on_event.clone();
+        let started = Heartbeat::start(
+            HeartbeatConfig {
+                path: directory.join(spec.file),
+                thread_name: spec.thread_name.into(),
+                every: spec.every,
+                poll: spec.poll,
+            },
+            state,
+            move |current| {
+                serde_json::to_vec(&holder_record(role, started_ms, reported(current)))
+                    .unwrap_or_default()
+            },
+            events,
+        );
+        match started {
+            Ok(heartbeat) => *slot = Some(heartbeat),
+            Err(error) => on_event(HeartbeatEvent::WriteFailed(error.to_string())),
+        }
+    }
+
+    /// `None` when nothing was started.
+    pub fn stop(&self) -> Option<HeartbeatStopped> {
+        let heartbeat = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        heartbeat.map(Heartbeat::stop)
     }
 }
 

@@ -1,5 +1,6 @@
 pub mod cli;
 pub mod knobs;
+pub mod recorder;
 pub mod report;
 pub mod runs;
 

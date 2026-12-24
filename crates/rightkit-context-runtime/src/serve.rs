@@ -1449,6 +1449,7 @@ fn route_with_context_ingest_lease(
             &context,
             &lifecycle,
         ) {
+            Ok(id) if id != memory_id => (200, crate::store::joined_answer(&id).to_string()),
             Ok(id) => {
                 // Recall admits A1..A5 only, and an unspecified authority
                 // defaults to A0 — so the default write is invisible to the

@@ -55,7 +55,8 @@ pub static TABLE: [Spec; 31] = [
             this computer: whether it is a file or a folder, its size and its modification time. \
             On a text file, `tail` (1 to 1000) also returns its last lines (looking back through \
             at most 256 KiB, passed through the secret redactor; `moreBefore` says there is \
-            more above) and `sha256` true returns its SHA-256 (files up to 1 GiB). Without \
+            more above) and `sha256` true returns its SHA-256 (files up to 1 GiB; a file with \
+            what looks like a secret in it gets `sha256Withheld` instead). Without \
             those it never returns contents. A path outside the approved folders, or in a \
             credential folder, is refused (outside_roots, no_roots, sensitive_path, not_found); \
             files that usually hold secrets get no tail or hash (sensitive_path). Read-only.",
@@ -161,7 +162,7 @@ pub static TABLE: [Spec; 31] = [
             with `=`; only `formula` is a formula. A new PDF cannot be made, and macro-enabled, \
             encrypted and other formats are refused. `expectSha256` refuses an edit if the file \
             changed since it was read (docs_read does not return a hash; files_info with sha256 \
-            true does). The answer says what was kept or lost (`losses`). Needs the documents \
+            true does, unless the file holds a secret). The answer says what was kept or lost (`losses`). Needs the documents \
             switch (remoteDocs) and the files-change switch (remoteFilesWrite), both off by \
             default, and one approval from the user on this computer per call: the first call \
             answers approval_required with a request id; once the user approves it in {app}, \

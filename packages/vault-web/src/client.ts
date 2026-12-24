@@ -13,7 +13,8 @@ export class VaultCallError extends Error {
   }
 }
 
-export const isLockedError = (e: unknown): boolean => e instanceof VaultCallError && e.code === "locked";
+/** The worker holds no open vault: it was locked, or it dropped the vault because another tab changed it (`stale`). */
+export const isLockedError = (e: unknown): boolean => e instanceof VaultCallError && (e.code === "locked" || e.code === "stale");
 
 /** The app's sentences for the worker refusals a person can act on. */
 export interface VaultErrorCopy {

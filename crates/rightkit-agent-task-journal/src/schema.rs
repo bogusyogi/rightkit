@@ -207,6 +207,13 @@ pub struct AutomationStop {
     pub generation: u64,
 }
 
+impl AutomationStop {
+    /// The reply form: `{stopped, generation}`.
+    pub fn to_json(self) -> Value {
+        json!({ "stopped": self.stopped, "generation": self.generation })
+    }
+}
+
 /// The stop record as it stands. An unreadable record is an error, never "running".
 pub fn automation_stop(conn: &Connection) -> JobResult<AutomationStop> {
     let Some(text) = meta_get(conn, META_STOP)? else {
