@@ -478,24 +478,35 @@ impl Mirror {
     }
 
     /// The vault may have replaced the synced revision more than once since: its one head then goes out naming the
-    /// synced heads as its parents. `None` while a synced head has not reached the vault or the vault shows a conflict.
+    /// synced heads as its parents, those under collections the item has left included, so that a device holding any
+    /// of them takes it. `None` while a synced head of its collection has not reached the vault, while there is none
+    /// to name, or when the vault shows a conflict.
     pub(crate) fn supersede<D: Door>(
         &self,
         door: &mut D,
         export: &Export,
     ) -> Result<Option<Export>, Fail> {
-        let Some(view) = self.client.item(&export.collection, &export.item) else {
-            return Ok(None);
-        };
+        let view = self.client.item(&export.collection, &export.item);
         let map = self.client.revision_map();
-        let Some(replaced) = view
-            .heads
+        let Some(mut replaced) = view
+            .map(|v| v.heads.as_slice())
+            .unwrap_or_default()
             .iter()
             .map(|h| map.vault_revision(&h.revision).map(str::to_string))
             .collect::<Option<Vec<String>>>()
         else {
             return Ok(None);
         };
+        // A head elsewhere that never reached this vault is another device's change: it is not named.
+        replaced.extend(
+            self.heads_elsewhere(export)
+                .into_iter()
+                .filter_map(|head| map.vault_revision(head))
+                .map(str::to_string),
+        );
+        if replaced.is_empty() {
+            return Ok(None);
+        }
         door.with(|v| {
             match v.heads(&export.item).as_deref() {
                 Ok([head]) if !head.tombstone => {}
@@ -526,22 +537,37 @@ impl Mirror {
         self.deferred.push(export);
     }
 
-    /// Whether the revision's vault parents, translated to sync revisions, are not exactly the item's sync heads.
+    /// The sync heads the item has under other collections: the sync layer keeps each collection an item was in as
+    /// an item of its own.
+    fn heads_elsewhere(&self, export: &Export) -> BTreeSet<&str> {
+        self.client
+            .key_book()
+            .collections()
+            .iter()
+            .filter(|collection| **collection != export.collection)
+            .filter_map(|collection| self.client.item(collection, &export.item))
+            .flat_map(|view| view.heads.iter().map(|h| h.revision.as_str()))
+            .collect()
+    }
+
+    /// Whether the revision does not follow the synced heads. Its vault parents, translated to sync revisions, must
+    /// name every head of its collection and, beyond those, only heads the item has under other collections. In a
+    /// collection that is new to a moved item they must all be synced revisions.
     pub(crate) fn diverges(&self, export: &Export) -> bool {
-        let Some(view) = self.client.item(&export.collection, &export.item) else {
+        let view = self.client.item(&export.collection, &export.item);
+        let elsewhere = self.heads_elsewhere(export);
+        if view.is_none() && elsewhere.is_empty() {
             return false;
+        }
+        let Some(parents) = self.client.revision_map().sync_parents(&export.parents) else {
+            return true;
+        };
+        let parents: BTreeSet<&str> = parents.iter().map(String::as_str).collect();
+        let Some(view) = view else {
+            return parents.is_empty();
         };
         let heads: BTreeSet<&str> = view.heads.iter().map(|h| h.revision.as_str()).collect();
-        match self.client.revision_map().sync_parents(&export.parents) {
-            Some(parents) => {
-                parents
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<BTreeSet<&str>>()
-                    != heads
-            }
-            None => true,
-        }
+        !heads.is_subset(&parents) || !parents.difference(&heads).all(|p| elsewhere.contains(p))
     }
 
     pub fn delete(&mut self, collection: &str, item: &str) {
@@ -1106,6 +1132,15 @@ pub(crate) fn apply_incoming(
                 }
             }
             OpKind::Delete => match vault.heads(&incoming.item) {
+                // The item is in another collection now. Whoever deleted it where it was had not seen the move or
+                // what was changed since, so it stays. Refused, so that a move back does not delete it later.
+                Ok(_)
+                    if vault
+                        .collection_of(&incoming.item)
+                        .is_ok_and(|now| now != incoming.collection) =>
+                {
+                    done.refused.push(incoming.sync_revision.clone())
+                }
                 Ok(_) => match vault.delete_at(&incoming.item, now) {
                     Ok(_) => {}
                     Err(VaultError::Locked) => return Err(Fail::Locked),
