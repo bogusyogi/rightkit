@@ -1,6 +1,19 @@
+import RightKitCredentials
 import XCTest
 
 @testable import RightKitApprovals
+
+#if os(macOS)
+private enum TestSigner: OwnerApprovalSigning {
+    static let setup = OwnerApprovalSetup(
+        deviceId: "device", keyFile: { URL(fileURLWithPath: "/nonexistent/owner.key") }, checkDeviceId: "check",
+        checkKeyStorage: .file(URL(fileURLWithPath: "/nonexistent/check.key")), checkDevices: [],
+        domains: OwnerApprovalDomains(
+            approval: "test.approval", recover: "test.recover", device: "test.device", bind: "test.bind",
+            endorse: "test.endorse", grant: "test.grant"),
+        recoverReason: { "recover" }, creationFailed: {}, call: { _, _ in Data() })
+}
+#endif
 
 final class RemoteGatewayPolicyTests: XCTestCase {
     private static let gateway = URL(fileURLWithPath: #filePath)
@@ -74,7 +87,7 @@ final class RemoteGatewayPolicyTests: XCTestCase {
         var asked: [String] = []
         var answers: [[String: String]] = []
         for op in ["join", "push.key:ab12", "push.key.clear", "bind"] {
-            answers.append(await OwnerApprovalSigning.answer(["op": op], reasons: reasons) { reason in
+            answers.append(await TestSigner.answer(["op": op], reasons: reasons) { reason in
                 asked.append(reason)
                 return ["status": "signed"]
             })

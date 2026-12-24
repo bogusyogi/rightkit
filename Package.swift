@@ -264,7 +264,7 @@ let package = Package(
             .target(name: "RightKitEngineClient", condition: .when(platforms: [.macOS])),
             .target(name: "RightKitSystem", condition: .when(platforms: [.macOS])),
         ], path: "swift/RightKitSwift/Sources/RightKitApprovals"),
-        .testTarget(name: "RightKitApprovalsTests", dependencies: ["RightKitApprovals"], path: "swift/RightKitSwift/Tests/RightKitApprovalsTests"),
+        .testTarget(name: "RightKitApprovalsTests", dependencies: ["RightKitApprovals", "RightKitCredentials"], path: "swift/RightKitSwift/Tests/RightKitApprovalsTests"),
         .target(name: "RightKitTranscriptContent", path: "swift/RightKitSwift/Sources/RightKitTranscriptContent"),
         .testTarget(name: "RightKitTranscriptContentTests", dependencies: ["RightKitTranscriptContent"], path: "swift/RightKitSwift/Tests/RightKitTranscriptContentTests"),
         .target(name: "RightKitWindowControl", dependencies: ["RightKitAccessibility", "RightKitEngineClient", "RightKitHotkeys", "RightKitOverlay", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitWindowControl", swiftSettings: [.swiftLanguageMode(.v5)]),

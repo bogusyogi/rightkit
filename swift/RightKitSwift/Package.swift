@@ -306,7 +306,7 @@ let package = Package(
             .target(name: "RightKitEngineClient", condition: .when(platforms: [.macOS])),
             .target(name: "RightKitSystem", condition: .when(platforms: [.macOS])),
         ]),
-        .testTarget(name: "RightKitApprovalsTests", dependencies: ["RightKitApprovals"]),
+        .testTarget(name: "RightKitApprovalsTests", dependencies: ["RightKitApprovals", "RightKitCredentials"]),
         .target(name: "RightKitTranscriptContent"),
         .testTarget(name: "RightKitTranscriptContentTests", dependencies: ["RightKitTranscriptContent"]),
         // Display value model for response surfaces: bounded text segmentation, composition, compact excerpts. Foundation only.
