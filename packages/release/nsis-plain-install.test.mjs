@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const include = fileURLToPath(new URL("./templates/nsis-app-hooks.nsh", import.meta.url));
-const makensis = [process.env.RK_MAKENSIS, "C:\\Program Files (x86)\\NSIS\\makensis.exe", "C:\\Program Files\\NSIS\\makensis.exe"].find((file) => file && fs.existsSync(file));
+const makensis = [process.env.RK_MAKENSIS, process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "tauri", "NSIS", "makensis.exe"), "C:\\Program Files (x86)\\NSIS\\makensis.exe", "C:\\Program Files\\NSIS\\makensis.exe"].find((file) => file && fs.existsSync(file));
 const skip = (process.platform !== "win32" && "not run: an NSIS installer runs only on Windows") || (!makensis && "not run: no makensis.exe (set RK_MAKENSIS)");
 const KEY = "Software\\RightKitTest\\PerUserInstall";
 
@@ -26,7 +26,7 @@ function build(root, version, required = "demo.exe") {
     `!insertmacro RK_BEGIN_PER_USER_INSTALL "RkPerUserTestLock" "demo.exe" "${KEY}" "${version}.0.0" "RK_TEST_RESTART" refused refused`,
     `!insertmacro RK_STAGE_PAYLOAD "${payload}" failed`,
     `!insertmacro RK_REQUIRE_STAGED "${required}" failed`,
-    "!insertmacro RK_STOP_OWN_PROCESSES \"demo\" \"RkPerUserTestWindow\" \"'demo.exe'\" failed",
+    "!insertmacro RK_STOP_INSTALLED \"demo.exe\" \"RkPerUserTestWindow\" failed",
     "!insertmacro RK_SWAP_STAGED \"demo.exe\" \"cli.exe\" failed failed",
     "Goto swapped",
     "failed:", "!insertmacro RK_DISCARD_STAGED", "Abort",
@@ -66,6 +66,24 @@ test("a complete payload replaces the install; a partial or older one does not; 
     assert.ok(!fs.existsSync(demo));
     assert.equal(read(path.join(target, "user.txt")), "mine");
     assert.ok(!fs.existsSync(`${target}.nsis-previous`));
+  } finally {
+    spawnSync("reg.exe", ["delete", `HKCU\\${KEY}`, "/f"]);
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+  }
+});
+
+test("an update over a plain folder with no .rk-files keeps the data and the old copy", { skip }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-nsis-per-user-"));
+  const target = path.join(root, "installed");
+  try {
+    fs.mkdirSync(path.join(target, "logs"), { recursive: true });
+    for (const name of ["demo.exe", "cli.exe"]) fs.writeFileSync(path.join(target, name), `${name} 1`);
+    fs.writeFileSync(path.join(target, "logs", "events.jsonl"), "mine");
+    assert.equal(install(build(root, 2), target), 0);
+    assert.equal(read(path.join(target, "demo.exe")), "demo.exe 2");
+    assert.equal(read(path.join(target, "logs", "events.jsonl")), "mine");
+    assert.equal(read(path.join(`${target}.nsis-previous`, "demo.exe")), "demo.exe 1");
+    assert.match(read(path.join(target, ".rk-files")), /demo\.exe/);
   } finally {
     spawnSync("reg.exe", ["delete", `HKCU\\${KEY}`, "/f"]);
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });

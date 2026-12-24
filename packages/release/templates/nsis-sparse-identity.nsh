@@ -1,3 +1,4 @@
+!include "${__FILEDIR__}\nsis-app-hooks.nsh"
 ; Registers, updates, repairs and removes a sparse-package MSIX identity (right-release windows-identity builds it)
 ; for a per-user Tauri NSIS installer, and binds shortcuts to it. Include this file from the app's installerHooks file.
 ;
@@ -55,33 +56,5 @@ rk_identity_done:
   Pop $0
   ${If} $0 != 0
     DetailPrint "${APP} identity package removal skipped (code 0x$0). Continuing."
-  ${EndIf}
-!macroend
-
-; The COM property-store write of Tauri's SetLnkAppUserModelId, with the package's AUMID (PackageFamilyName!ApplicationId)
-; in place of the bundle id. Without it Windows does not bind the shortcut, taskbar group or icon to the package.
-; Needs the template's Win\COM.nsh and Win\Propkey.nsh.
-!macro RK_SET_LNK_AUMID shortcut aumid
-  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
-  ${If} $0 P<> 0
-    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
-    ${If} $1 P<> 0
-      ${IPersistFile::Load} $1 '("${shortcut}", ${STGM_READWRITE})'
-      ${IUnknown::QueryInterface} $0 '("${IID_IPropertyStore}",.r2)'
-      ${If} $2 P<> 0
-        System::Call 'Oleaut32::SysAllocString(w "${aumid}") i.r3'
-        System::Call '*${SYSSTRUCT_PROPERTYKEY}(${PKEY_AppUserModel_ID})p.r4'
-        System::Call '*${SYSSTRUCT_PROPVARIANT}(${VT_BSTR},,&i4 $3)p.r5'
-        ${IPropertyStore::SetValue} $2 '($4,$5)'
-        System::Call 'Oleaut32::VariantClear(p r5)'
-        System::Free $4
-        System::Free $5
-        ${IPropertyStore::Commit} $2 ""
-        ${IUnknown::Release} $2 ""
-        ${IPersistFile::Save} $1 '("${shortcut}",1)'
-      ${EndIf}
-      ${IUnknown::Release} $1 ""
-    ${EndIf}
-    ${IUnknown::Release} $0 ""
   ${EndIf}
 !macroend

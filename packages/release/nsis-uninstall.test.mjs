@@ -74,7 +74,6 @@ function installed(t, { switches = [], ticked = false } = {}) {
     ...switches.map((name) => `!define ${name}`),
     "!define RK_REFUSE_UNINSTALL_WHILE_HELD", `!define RK_REQUIRED_FILE "${REQUIRED}"`,
     "!define RK_TEXT_UNINSTALL_STILL_RUNNING \"still running\"",
-    "!macro CheckIfAppIsRunning A B", "!macroend",
     "!macro IsShortcutTarget LNK TARGET", "Push 0", "!macroend",
     "!macro UnpinShortcut LNK", "!macroend",
     "!macro DeleteAppUserModelId", "!macroend",
@@ -83,7 +82,6 @@ function installed(t, { switches = [], ticked = false } = {}) {
     "!macro NSIS_HOOK_POSTUNINSTALL", "${If} $UpdateMode <> 1", "!insertmacro RK_REMOVE_SHORTCUTS \"${PRODUCTNAME}\"", "${EndIf}", "!macroend",
     "Var PassiveMode", "Var UpdateMode", "Var DeleteAppDataCheckboxState", "Var AppStartMenuFolder",
     block("rk-log"),
-    block("rk-require-closed"),
     "Section", "SetOutPath $INSTDIR",
     `File "/oname=demo.exe" "${payload}"`, "CreateDirectory \"$INSTDIR\\engine\"", `File "/oname=${REQUIRED}" "${payload}"`,
     // Both shortcuts point elsewhere, so only removal by name can take them.
@@ -151,13 +149,19 @@ test("shortcuts go by name on uninstall, and stay for an update", { skip }, (t) 
   for (const file of removed.shortcuts) assert.equal(fs.existsSync(file), false, file);
 });
 
-test("a held program file refuses the uninstall with nothing removed", { skip }, async (t) => {
-  const app = installed(t, { switches: ["RK_KEEP_APP_DATA"] });
-  const holder = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$h = [IO.File]::Open('${path.join(app.target, "engine", "engine.exe")}', 'Open', 'Read', 'Read'); 'held'; Start-Sleep -Seconds 90`], { stdio: ["ignore", "pipe", "inherit"] });
+test("a program still running from the folder refuses the uninstall of an app that is never stopped", { skip }, async (t) => {
+  const app = installed(t, { switches: ["RK_KEEP_APP_DATA", "RK_NEVER_STOP_APP"] });
+  const engine = path.join(app.target, "engine", "engine.exe");
+  fs.copyFileSync(path.join(process.env.SystemRoot, "System32", "PING.EXE"), engine);
+  const holder = spawn(engine, ["-n", "90", "127.0.0.1"], { stdio: "ignore" });
+  // Listened for from the start: an exit that already happened is not announced again.
+  const gone = new Promise((resolve) => holder.once("exit", resolve));
   try {
-    await new Promise((resolve, reject) => { holder.stdout.once("data", resolve); holder.once("exit", () => reject(new Error("the lock holder ended"))); });
+    // Running once spawned. It prints nothing: a copied system program has no message file beside it.
+    await new Promise((resolve, reject) => { holder.once("spawn", resolve); holder.once("error", reject); });
+    assert.equal(holder.exitCode, null, "the program runs");
     assert.equal(app.uninstall(), 2);
-  } finally { const gone = new Promise((resolve) => holder.once("exit", resolve)); holder.kill(); await gone; }
+  } finally { holder.kill(); await gone; }
   assert.ok(fs.existsSync(path.join(app.target, "demo.exe")));
   assert.ok(fs.existsSync(path.join(app.target, "uninstall.exe")));
   assert.equal(app.registered(), true);
