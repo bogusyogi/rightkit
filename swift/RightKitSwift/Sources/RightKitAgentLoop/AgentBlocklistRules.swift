@@ -1,13 +1,19 @@
 import Foundation
 
-/// Block rules for agent chats and computers: a fixed floor the app supplies, plus the owner's own list
-/// kept in UserDefaults under a key the app supplies. Matching is case-insensitive and unchanged.
+/// Block rules for agent chats and computers: a fixed floor (the built-in terms plus the app's own), plus the
+/// owner's list kept in UserDefaults under a key the app supplies. Matching is case-insensitive and unchanged.
 public struct AgentBlocklistRules: Sendable {
+    /// Blocked in every app, whatever the owner saves.
+    public static let builtInFloor = [
+        "system settings", "system preferences", "security", "password", "keychain", "administrator", "sudo",
+        "authentication", "touch id", "face id",
+    ]
+
     public let hardFloor: [String]
     public let storageKey: String
 
-    public init(hardFloor: [String], storageKey: String) {
-        self.hardFloor = hardFloor
+    public init(appTerms: [String], storageKey: String) {
+        hardFloor = appTerms + Self.builtInFloor
         self.storageKey = storageKey
     }
 

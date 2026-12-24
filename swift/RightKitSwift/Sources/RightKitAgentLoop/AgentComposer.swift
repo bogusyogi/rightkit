@@ -42,6 +42,41 @@ public final class AgentComposer {
         }
     }
 
+    /// The places the owner may choose to send to, in the order offered. Empty when there is nothing to choose:
+    /// files are attached, or no computer can be asked or acted on.
+    public func offeredTargets<Responses>(for agent: AgentModel<Responses>) -> [Target] {
+        Self.offeredTargets(
+            ready: agent.readiness == .ready, canAsk: agent.canAskComputer, canAct: agent.canActOnComputer,
+            attached: !attachments.isEmpty)
+    }
+
+    static func offeredTargets(ready: Bool, canAsk: Bool, canAct: Bool, attached: Bool) -> [Target] {
+        guard !attached, canAsk || canAct else { return [] }
+        var targets = [Target.auto]
+        if ready { targets.append(.agent) }
+        if canAsk { targets.append(.computer) }
+        if canAct { targets.append(.act) }
+        return targets
+    }
+
+    /// Whether the owner picks which computer runs it: only when acting, and other computers can.
+    public func offersRunOn<Responses>(for agent: AgentModel<Responses>, assistant: AssistantModel) -> Bool {
+        Self.offersRunOn(target: effectiveTarget(for: agent), hasActTargets: !assistant.actTargets.isEmpty)
+    }
+
+    static func offersRunOn(target: Target, hasActTargets: Bool) -> Bool {
+        target == .act && hasActTargets
+    }
+
+    /// Files are added only while the agent is idle and no photos are still being added.
+    public func canAttach<Responses>(for agent: AgentModel<Responses>) -> Bool {
+        Self.canAttach(working: agent.isWorking, addingPhotos: addingPhotos)
+    }
+
+    static func canAttach(working: Bool, addingPhotos: Bool) -> Bool {
+        !working && !addingPhotos
+    }
+
     public func canSubmit<Responses>(to agent: AgentModel<Responses>) -> Bool {
         canCompose(for: agent) && !isEmpty && !addingPhotos
     }

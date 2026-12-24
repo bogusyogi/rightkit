@@ -5,8 +5,13 @@ import XCTest
 actor RecordingComputerClient: ComputerClient {
     private(set) var calls: [String] = []
     private let paired: [Peer]
-
-    init(paired: [Peer] = []) { self.paired = paired }
+    private let queue: AdminQueue?
+    private let takeover: SpotTakeover?
+    init(paired: [Peer] = [], queue: AdminQueue? = nil, takeover: SpotTakeover? = nil) {
+        self.paired = paired
+        self.queue = queue
+        self.takeover = takeover
+    }
 
     func peers() async -> [Peer] { calls.append("peers"); return paired }
     func peersFailure() async -> String? { nil }
@@ -24,8 +29,11 @@ actor RecordingComputerClient: ComputerClient {
     func unpair(peer: Peer) async {}
     func takeReceived(peer: Peer, item: ReceivedItem, into file: URL) async throws { throw CancellationError() }
     func acknowledgeReceived(peer: Peer, item: ReceivedItem) async throws { throw CancellationError() }
-    func adminQueue(peer: Peer) async throws -> AdminQueue { throw CancellationError() }
-    func spotCurrent(peer: Peer) async throws -> SpotTakeover? { nil }
+    func adminQueue(peer: Peer) async throws -> AdminQueue {
+        guard let queue else { throw CancellationError() }
+        return queue
+    }
+    func spotCurrent(peer: Peer) async throws -> SpotTakeover? { takeover }
     func renewActivityLease(peer: Peer) async {}
     func browserPending(peer: Peer) async throws -> [BrowserRequest] { [] }
     func browserSessions(peer: Peer) async throws -> [BrowserSession] { [] }
@@ -53,6 +61,32 @@ final class ComputerUpkeepTests: XCTestCase {
         await feed.pickUpReceived(client: client, locked: { false })
         let unlocked = await client.calls
         XCTAssertEqual(unlocked, ["received"])
+    }
+
+    func testAnOfflineComputerOffersNoTakeoverOrRequests() async {
+        let queue = AdminQueue(needsPassword: false, requests: [AdminRequest(
+            id: "r", machine: "Desk", command: "ls", folder: nil, reason: "why", agent: "a",
+            commandHash: "h", expires: .distantFuture, triesLeft: 3, lastError: nil)])
+        let takeover = SpotTakeover(id: "s", label: "Sign in", app: "Browser")
+        let client = RecordingComputerClient(queue: queue, takeover: takeover)
+        let feed = ComputerFeed(peer: peer, store: store, pickupFailed: "failed")
+        await feed.refreshAdmin(client: client)
+        await feed.refreshSpot(client: client)
+        for path in [ComputerPath.unknown, .online, .nearby, .direct, .relayed] {
+            feed.apply(path)
+            XCTAssertEqual(feed.offeredAdmin, queue)
+            XCTAssertEqual(feed.offeredSpot, takeover)
+        }
+        feed.apply(.offline)
+        XCTAssertNil(feed.offeredAdmin)
+        XCTAssertNil(feed.offeredSpot)
+    }
+
+    func testAnEmptyQueueIsNotOffered() async {
+        let client = RecordingComputerClient(queue: AdminQueue(needsPassword: true, requests: []))
+        let feed = ComputerFeed(peer: peer, store: store, pickupFailed: "failed")
+        await feed.refreshAdmin(client: client)
+        XCTAssertNil(feed.offeredAdmin)
     }
 
     func testPullingReadsTheChatsThenWhatWasSent() async {
