@@ -84,18 +84,6 @@ pub struct WriteGrantSandboxAdapter {
 
 #[cfg(feature = "host")]
 impl WriteGrantSandboxAdapter {
-    /// One more folder, named by its resolved path ([`crate::repository_root::settled_folder`]). The
-    /// launch is refused when a real folder is not at that path (it is gone, or a link took its
-    /// place), and when it is one the sandbox never grants: a secret location, the home folder, a
-    /// disk root.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub fn new(folder: impl Into<std::path::PathBuf>) -> Self {
-        Self {
-            folder: Some(folder.into()),
-            settled: Vec::new(),
-        }
-    }
-
     /// The program may write `folders`, and the launch is refused when one of them is no longer the
     /// folder its resolved path names. Pass the launch's `workspace_root` as one of them; on Windows
     /// only that one is granted.
@@ -105,6 +93,16 @@ impl WriteGrantSandboxAdapter {
             folder: None,
             settled: folders,
         }
+    }
+
+    /// One more folder a person named, by its resolved path
+    /// ([`crate::repository_root::settled_folder`]). The launch is refused when a real folder is not
+    /// at that path (it is gone, or a link took its place), and when it is one the sandbox never
+    /// grants: a secret location, the home folder, a disk root.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub fn granting(mut self, folder: impl Into<std::path::PathBuf>) -> Self {
+        self.folder = Some(folder.into());
+        self
     }
 }
 
@@ -127,7 +125,7 @@ impl WriteGrantSandboxAdapter {
         }
     }
 
-    /// The workspace sandbox with the folders added. The one folder of [`Self::new`] gets no grant in
+    /// The workspace sandbox with the folders added. The one folder of [`Self::granting`] gets no grant in
     /// a temporary folder that every confined process may write anyway: an agent could swap it for a
     /// link.
     fn config(&self, workspace_root: &Path, tier: crate::sandbox::SandboxTier) -> SandboxConfig {
@@ -432,6 +430,24 @@ impl rightkit_sandbox::execution::ProcessLaunchAdapter for WriteGrantSandboxAdap
     }
 }
 
+/// Keeps `folder` and the folders above it from being renamed or deleted while the handle is open, so
+/// no link can take their place. An error when `folder`, a resolved path, already leads elsewhere.
+#[cfg(all(feature = "host", target_os = "windows"))]
+fn hold_in_place(folder: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const FILE_SHARE_READ_WRITE: u32 = 0x3;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(folder)?;
+    if rightkit_fs::canonicalize_plain(folder)? != rightkit_fs::plain_path(folder.to_path_buf()) {
+        return Err(std::io::Error::other("the sandbox folder was replaced"));
+    }
+    Ok(held)
+}
+
 #[cfg(all(feature = "host", target_os = "windows"))]
 struct WindowsManagedChild {
     child: crate::sandbox::ConfinedPipedChild,
@@ -535,11 +551,9 @@ impl rightkit_sandbox::execution::ProcessLaunchAdapter for WriteGrantSandboxAdap
         let env = spec.env.clone();
         let settled = self.settled.contains(&root);
         let confined = tokio::task::spawn_blocking(move || {
+            // The profile resolves the root again and grants it by name.
+            let _held = settled.then(|| hold_in_place(&root)).transpose()?;
             crate::sandbox::AppContainerProfile::for_workspace(&root).and_then(|profile| {
-                // The profile resolved the root again: a link may have taken its place since.
-                if settled && !profile.is_for(&root) {
-                    return Err(std::io::Error::other("the sandbox folder was replaced"));
-                }
                 let profile = profile.with_network(network_allowed);
                 crate::sandbox::spawn_confined_piped_with_env(
                     &profile, &program, &argv, &cwd, true, &env,
@@ -2385,7 +2399,7 @@ mod write_grant_tests {
         for made in [&workspace, &folder, &other] {
             std::fs::create_dir(made).unwrap();
         }
-        let adapter = WriteGrantSandboxAdapter::new(&folder);
+        let adapter = WriteGrantSandboxAdapter::default().granting(&folder);
         assert!(adapter.check_folders().is_ok());
         let config = adapter.config(&workspace, crate::sandbox::SandboxTier::Strict);
         assert!(config.allowed_write_paths.contains(&folder));

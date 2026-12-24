@@ -1121,22 +1121,23 @@ pub(crate) fn governed_child_process_launcher(
     governed_launcher(rightkit_agent_coding_tools::shell::NativeCommandSandboxAdapter)
 }
 
-/// [`governed_child_process_launcher`] whose confined child may also write `folder`.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn governed_child_process_launcher_writing(
-    folder: &std::path::Path,
-) -> Result<Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>, String> {
-    governed_launcher(rightkit_agent_coding_tools::shell::WriteGrantSandboxAdapter::new(folder))
-}
-
 /// [`governed_child_process_launcher`] whose confined child may write `folders`, each a resolved path
-/// and one of them the sandbox root: refused when a link took the place of one.
+/// and one of them the sandbox root: refused when a link took the place of one. `named` is one more
+/// folder, which a person named; Windows grants none.
 pub(crate) fn governed_child_process_launcher_settled(
     folders: Vec<std::path::PathBuf>,
+    named: Option<&std::path::Path>,
 ) -> Result<Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>, String> {
-    governed_launcher(
-        rightkit_agent_coding_tools::shell::WriteGrantSandboxAdapter::settled(folders),
-    )
+    let adapter = rightkit_agent_coding_tools::shell::WriteGrantSandboxAdapter::settled(folders);
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if let Some(folder) = named {
+        return governed_launcher(adapter.granting(folder));
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    if named.is_some() {
+        return Err("a folder outside the workspace cannot be granted here".to_string());
+    }
+    governed_launcher(adapter)
 }
 
 fn governed_launcher(

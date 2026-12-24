@@ -1752,7 +1752,7 @@ async fn run_worktree_git(
         let mut hookless: Vec<String> = vec!["-c".into(), "core.hooksPath=/dev/null".into()];
         hookless.extend(args.iter().cloned());
         let mut result = run_launched_command(
-            crate::main_runtime::governed_child_process_launcher_writing(&folder),
+            Some(&folder),
             "git",
             &hookless,
             workspace_root,
@@ -1806,7 +1806,7 @@ async fn list_git(workspace_root: &str, listing: &[&str]) -> CommandRecord {
         ("GIT_TERMINAL_PROMPT", "0"),
     ];
     run_launched_command(
-        crate::main_runtime::governed_child_process_launcher(),
+        None,
         "git",
         &args,
         workspace_root,
@@ -1894,7 +1894,7 @@ async fn run_local_command<S: AsRef<str>>(
     timeout_ms: u64,
 ) -> CommandRecord {
     run_launched_command(
-        crate::main_runtime::governed_child_process_launcher(),
+        None,
         command,
         args,
         workspace_root,
@@ -1905,8 +1905,9 @@ async fn run_local_command<S: AsRef<str>>(
     .await
 }
 
+/// `named_folder`: one more folder the confined command may write, which the person named.
 async fn run_launched_command<S: AsRef<str>>(
-    launcher: Result<std::sync::Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>, String>,
+    named_folder: Option<&std::path::Path>,
     command: &str,
     args: &[S],
     workspace_root: &str,
@@ -1917,14 +1918,17 @@ async fn run_launched_command<S: AsRef<str>>(
     let command_id = format!("delivery-cmd-{}", now_iso());
     let started_at = now_iso();
     let argv: Vec<String> = args.iter().map(|s| s.as_ref().to_string()).collect();
-    let launch_context = rightkit_sandbox::execution::ProcessLaunchContext {
-        workspace_root: workspace_root.to_string(),
-        sandbox_profile: sandboxed.then(|| "delivery".to_string()),
-        sandbox_required: sandboxed,
-        network_required: false,
-    };
-    let adapter = match launcher {
-        Ok(adapter) => adapter,
+    // An agent in the workspace can replace the folder with a link at any moment. Resolved once, the
+    // working directory and the sandbox stay with the same folder, and a later link is refused.
+    let launcher = rightkit_fs::canonicalize_plain(workspace_root)
+        .map_err(|error| format!("workspace {workspace_root}: {error}"))
+        .and_then(|root| {
+            let folders = vec![root.clone()];
+            crate::main_runtime::governed_child_process_launcher_settled(folders, named_folder)
+                .map(|adapter| (adapter, root.to_string_lossy().into_owned()))
+        });
+    let (adapter, root) = match launcher {
+        Ok(launcher) => launcher,
         Err(error) => {
             return CommandRecord {
                 command_id,
@@ -1941,12 +1945,18 @@ async fn run_launched_command<S: AsRef<str>>(
             }
         }
     };
+    let launch_context = rightkit_sandbox::execution::ProcessLaunchContext {
+        workspace_root: root.clone(),
+        sandbox_profile: sandboxed.then(|| "delivery".to_string()),
+        sandbox_required: sandboxed,
+        network_required: false,
+    };
     let result = managed_output_with_timeout(
         adapter.as_ref(),
         rightkit_sandbox::execution::CommandLaunchSpec {
             program: command.to_string(),
             argv,
-            cwd: workspace_root.to_string(),
+            cwd: root,
             context: launch_context,
             env,
         },
