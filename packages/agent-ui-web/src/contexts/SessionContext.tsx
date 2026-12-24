@@ -317,13 +317,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         const attempt = new AbortController()
         const abortAttempt = () => attempt.abort()
         controller.signal.addEventListener('abort', abortAttempt)
-        let stalled = false
         let deadTimer: ReturnType<typeof setTimeout> | undefined
         const armDeadBound = () => {
           if (!STREAM_REVISION_2_ENABLED) return
           if (deadTimer !== undefined) clearTimeout(deadTimer)
           deadTimer = setTimeout(() => {
-            stalled = true
             attempt.abort()
           }, STREAM_DEAD_BOUND_MS)
         }
@@ -347,14 +345,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
             stopped: () => cancelled,
             received: armDeadBound,
           })
-        } catch (err) {
+        } catch {
+          // Only teardown ends the loop: a slow replay also aborts, and must reconnect.
           if (cancelled) return
-          if (stalled) {
-            setOnline(false)
-          } else {
-            if (err instanceof DOMException && err.name === 'AbortError') return
-            setOnline(false)
-          }
+          setOnline(false)
         } finally {
           if (deadTimer !== undefined) clearTimeout(deadTimer)
           controller.signal.removeEventListener('abort', abortAttempt)

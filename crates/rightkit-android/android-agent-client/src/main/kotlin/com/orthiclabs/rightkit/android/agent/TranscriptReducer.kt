@@ -58,7 +58,7 @@ class TranscriptReducer(
                 }
             }
             "assistantMessageCompleted" -> {
-                val text = event.optString("text", "")
+                val text = event.optString("text").ifEmpty { event.optJSONObject("message")?.optString("content").orEmpty() }
                 val last = rows.lastOrNull()
                 if (last != null && last.kind == TranscriptRow.Kind.ASSISTANT && last.pending) {
                     rows[rows.lastIndex] = last.copy(text = text.ifEmpty { last.text }, pending = false)
