@@ -13802,12 +13802,14 @@ name = "rightkit-reframe"
 version = "0.2.2"
 dependencies = [
  "chrono",
+ "rightkit-engine-host",
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-models",
  "rightkit-onnx",
  "rightkit-timeline",
  "rightkit-transcript",
+ "rightkit-video-project",
  "serde",
  "serde_json",
  "sha2 0.10.9",
