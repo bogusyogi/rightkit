@@ -1,5 +1,6 @@
 # Changelog
 ## 0.6.120-rc.39
+- Additive, moved from an app (bogusyogi/prana#774): the `relay` set writes `admission-setup.sh <binary> <sha256>` (admission user and group, grant folder, bearer token, endpoint list, engine drop-in, admission unit, probes). The set's `name` may no longer be `root`. Not run.
 - Additive, moved from an app (bogusyogi/prana#774): the `relay` set of `server-scripts.mjs` also writes the nginx limits, `relay.toml.example` and the relay, admission, mailbox, revoke and cutoff units, and takes seven more values. Not run.
 
 - Moved from an app (bogusyogi/coderight#567): `linux-installer.mjs` packs a Linux install tarball with a POSIX sh installer whose uninstall removes only listed paths inside the prefix. It also refuses a listed path that climbs out with `..` and an empty checksum file, and replaces a symlinked completion file instead of writing through it. A folder link that leads out of the real prefix is followed only in a user install, to a folder the user owns; a destination that is a link to a folder is replaced (`mv -T`). An uninstall that skips a file keeps the manifest and exits non-zero. Not run.

@@ -113,7 +113,7 @@ test("every rendered script parses", onWindows, (t) => {
 });
 
 test("root and unsafe text are refused", () => {
-  for (const key of ["relayUser", "mailboxUser", "admitGroup", "admitUser", "siteUser"]) {
+  for (const key of ["name", "relayUser", "mailboxUser", "admitGroup", "admitUser", "siteUser"]) {
     assert.throws(() => checkServerScriptValues("relay", { ...RELAY, [key]: "root" }), new RegExp(key));
   }
   assert.throws(() => checkServerScriptValues("relay", { ...RELAY, container: "a; id" }), /container/);
@@ -327,4 +327,28 @@ test("the units, the limits and the admission config keep their rules", (t) => {
   has("relay-revoke.service", "StateDirectory=revoke", "StateDirectoryMode=0700");
   has("relay-revoke.timer", "OnUnitActiveSec=1min");
   has("relay-cutoff.timer", "OnUnitActiveSec=5min");
+});
+
+test("a new box gets its token, users, permissions and admission unit before the callback is probed", (t) => {
+  const setup = render(t, "relay", RELAY).text("admission-setup.sh");
+  const order = [
+    "admission binary checksum differs",
+    "groupadd --system admit",
+    "useradd --system --user-group --no-create-home --shell /usr/sbin/nologin -G admit admitter",
+    'install -d -o tool -g admit -m 2750 "$GRANTS_DIR"',
+    "( umask 077; printf 'IROH_RELAY_HTTP_BEARER_TOKEN=",
+    'chown root:root "$ENVF"; chmod 0600 "$ENVF"',
+    'install -d -o root -g admit -m 0750 "$(dirname "$LIST")"',
+    'chmod 0644 "$LIST.new"',
+    "the box's own id is not in",
+    "UMask=0027",
+    'install -m 0644 "$KIT/rightkit-mesh-admission.service" "$ADMIT_UNIT"',
+    "systemctl enable --now rightkit-mesh-admission.service",
+    "not tool:admit 640",
+    "admission refuses allowlisted",
+    "admission admits a random id",
+    "admission ignores the token",
+  ].map((step) => setup.indexOf(step));
+  assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1])), String(order));
+  assert.match(setup, /^Environment=TOOL_RELAY_ADMIT_FILE=\$GRANTS$/m);
 });

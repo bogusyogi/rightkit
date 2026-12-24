@@ -41,7 +41,8 @@ export const SERVER_SCRIPT_SETS = Object.freeze({
       grants: PATH,
       revokeStateDir: PATH,
       cutoffStateDir: PATH,
-      name: IDENT,
+      // The admission setup gives this user the grant folder.
+      name: NOT_ROOT_IDENT,
       product: TITLE,
       issue: ISSUE,
       host: HOST,
@@ -84,6 +85,7 @@ export const SERVER_SCRIPT_SETS = Object.freeze({
       // unit files and relay.nginx.conf.
       Object.freeze({ template: "harden-live-relay.sh", file: () => "harden-live-relay.sh" }),
       Object.freeze({ template: "mailbox-setup.sh", file: () => "mailbox-setup.sh" }),
+      Object.freeze({ template: "admission-setup.sh", file: () => "admission-setup.sh" }),
       Object.freeze({ template: "iroh-relay.service", file: () => "iroh-relay.service" }),
       Object.freeze({ template: "rightkit-mesh-admission.service", file: () => "rightkit-mesh-admission.service" }),
       Object.freeze({ template: "rightkit-mesh-mailbox.service", file: () => "rightkit-mesh-mailbox.service" }),
