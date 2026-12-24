@@ -2913,7 +2913,7 @@ fn batch_review(ctx: &Context, input: &Value) -> RecipeResult<Value> {
                 "applied_draft_ids": applied,
                 "failed_draft_id": draft_id,
                 "failed_decision": decision,
-                "note": "Decisions listed in applied_draft_ids were written before this failure and stay written; the rest were not.",
+                "note": "Decisions listed in applied_draft_ids were written before this failure and stay written. The failed draft may already read approved: read it again. Later ones were not written.",
                 "cause": cause,
             });
             return Err(e.with_details(details));
@@ -2924,6 +2924,7 @@ fn batch_review(ctx: &Context, input: &Value) -> RecipeResult<Value> {
 }
 
 /// Write one reviewed decision: approve through its gate when it has one, then the decision and asset.
+#[cfg(feature = "commands")]
 fn apply_batch_decision(
     ctx: &Context,
     draft_id: &str,
