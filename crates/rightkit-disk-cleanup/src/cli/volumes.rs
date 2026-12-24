@@ -155,3 +155,14 @@ pub fn rows(disks: Vec<MountedDisk>) -> Vec<Value> {
         Some(entry)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_startup_disk_has_a_drive_of_its_own() {
+        let startup = if cfg!(windows) { "C:\\" } else { "/" };
+        assert!(!has_no_drive(startup));
+    }
+}

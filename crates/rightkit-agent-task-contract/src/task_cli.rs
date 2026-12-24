@@ -714,14 +714,24 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    /// An application that keeps what it was asked to send.
+    /// An application that keeps what it was asked to send, and may have its tools switched off.
     #[derive(Default)]
-    struct Recorded(RefCell<Vec<Value>>);
+    struct Recorded(RefCell<Vec<Value>>, bool, RefCell<Vec<String>>);
 
     impl TaskHost for Recorded {
         fn call(&self, _: &str, params: Value) -> Result<Value, Failure> {
             self.0.borrow_mut().push(params);
             Ok(json!({}))
+        }
+        fn admit(&self, tool: &str) -> Result<(), CliError> {
+            self.2.borrow_mut().push(tool.to_string());
+            if self.1 {
+                return Err(CliError {
+                    body: None,
+                    exit: 7,
+                });
+            }
+            Ok(())
         }
         fn agent_actions_on(&self) -> bool {
             false
@@ -752,6 +762,33 @@ mod tests {
         assert_eq!(tool_name("journal"), Some("task_journal"));
         assert_eq!(tool_name("help"), None);
         assert_eq!(tool_name("--help"), None);
+    }
+
+    #[test]
+    fn a_switched_off_tool_is_refused_before_anything_reaches_the_engine() {
+        let host = Recorded(RefCell::default(), true, RefCell::default());
+        for line in [
+            &["submit", "{}"][..],
+            &["ask", "x"],
+            &["act", "x"],
+            &["cancel", "id"],
+            &["ask", "--help"],
+        ] {
+            let arguments = line.iter().map(|word| word.to_string()).collect();
+            let refused = run(&host, arguments);
+            assert!(matches!(refused, Err(CliError { exit: 7, .. })), "{line:?}");
+        }
+        assert!(host.0.borrow().is_empty());
+        assert_eq!(
+            *host.2.borrow(),
+            [
+                "task_submit",
+                "task_ask",
+                "task_act",
+                "task_cancel",
+                "task_ask"
+            ]
+        );
     }
 
     #[test]

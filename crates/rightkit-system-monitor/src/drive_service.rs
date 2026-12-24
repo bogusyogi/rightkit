@@ -99,3 +99,17 @@ impl Service {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_saved_report_leaves_out_mounts_with_no_drive() {
+        let dir = std::env::temp_dir().join("rightkit-drive-service-no-history");
+        let mounted = ["/Volumes/Data", "/Volumes/Image"].map(String::from);
+        let report = saved_report(&dir, mounted, |mount| mount.ends_with("Image"));
+        let shown: Vec<&str> = report.drives.iter().map(|d| d.mount.as_str()).collect();
+        assert_eq!(shown, ["/Volumes/Data"]);
+    }
+}
