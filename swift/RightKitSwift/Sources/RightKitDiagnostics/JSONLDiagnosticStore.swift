@@ -207,6 +207,32 @@ public struct JSONLDiagnosticStore: Sendable {
         }
     }
 
+    /// ``flush()`` for a caller about to exit: blocks for at most `timeout` seconds.
+    public func flush(waitingAtMost timeout: TimeInterval) {
+        let done = DispatchSemaphore(value: 0)
+        Self.queue(for: fileURL).async { done.signal() }
+        _ = done.wait(timeout: .now() + timeout)
+    }
+
+    /// ``enqueue(_:)`` for the first event of its name in this process; later ones are dropped.
+    public func enqueueOnce(_ event: DiagnosticEvent) {
+        guard Self.recordedOnce.insert("\(event.name)\n\(fileURL.path)") else { return }
+        enqueue(event)
+    }
+
+    private final class OnceSet: @unchecked Sendable {
+        private let lock = NSLock()
+        private var seen: Set<String> = []
+
+        func insert(_ key: String) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return seen.insert(key).inserted
+        }
+    }
+
+    private static let recordedOnce = OnceSet()
+
     private static let queues = QueueRegistry()
 
     private static func queue(for fileURL: URL) -> DispatchQueue {

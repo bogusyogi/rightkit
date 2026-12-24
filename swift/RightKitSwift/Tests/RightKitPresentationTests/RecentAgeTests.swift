@@ -9,6 +9,19 @@ final class RecentAgeTests: XCTestCase {
         XCTAssertEqual(RightKitRecentAge(from: now.addingTimeInterval(-7200), now: now), .hours(2))
     }
 
+    func testCompactAgeSteps() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let ages = [-5.0, 59, 60, 3600, 172_800].map { RightKitCompactAge.text(ms: 1_000_000_000 - $0 * 1000, now: now) }
+        XCTAssertEqual(ages, ["0s", "59s", "1m", "1h", "2d"])
+    }
+
+    func testACardPreviewFallsBackToTheRawText() {
+        let long = CompactText.preview("one two three", limit: 8, full: 100, expanded: false)
+        XCTAssertTrue(long.canExpand)
+        XCTAssertEqual(CompactText.preview("one two three", limit: 8, full: 100, expanded: true).body, "one two three")
+        XCTAssertEqual(CompactText.preview("---", limit: 8, full: 100, expanded: false).body, "---")
+    }
+
     func testElapsedRoundsToMinutes() {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         func elapsed(_ seconds: TimeInterval) -> RightKitElapsed { RightKitElapsed(from: now - seconds, now: now) }

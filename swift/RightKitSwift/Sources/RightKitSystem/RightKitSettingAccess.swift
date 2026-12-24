@@ -62,6 +62,12 @@ public struct RightKitSettingAccess<Owner: AnyObject> {
         }, options: allowed)
     }
 
+    /// Like ``oneOf(_:_:)``, and "" or null clears it.
+    public static func oneOfOrNone(_ path: ReferenceWritableKeyPath<Owner, String>, _ allowed: [String]) -> Self {
+        let one = oneOf(path, allowed + [""])
+        return Self(get: one.get, set: { one.set($0, $1 is NSNull ? "" : $1) }, options: allowed)
+    }
+
     public static func choice<Choice: RawRepresentable & CaseIterable>(
         _ path: ReferenceWritableKeyPath<Owner, Choice>
     ) -> Self where Choice.RawValue == String {
@@ -144,5 +150,10 @@ public enum RightKitSettingChange {
         guard next > 0 else { return false }
         guard let held = current.flatMap(place) else { return true }
         return next > held
+    }
+
+    /// Whether writing `on` for `id` would turn off the only one of `all` that is on.
+    public static func turnsOffLast<ID>(_ id: ID, on: Bool, all: [ID], isOn: (ID) -> Bool) -> Bool {
+        !on && isOn(id) && all.filter(isOn).count <= 1
     }
 }

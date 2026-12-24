@@ -89,6 +89,16 @@ public enum CompactText {
 }
 
 extension CompactText {
+    /// What a card shows of `text`: its excerpt, or the raw text when the excerpt is empty, cut to
+    /// `limit`, or to `full` once expanded; and whether there is more than `limit` to expand to.
+    public static func preview(_ text: String, limit: Int, full: Int, expanded: Bool) -> (body: String, canExpand: Bool) {
+        let whole = excerpt(text, limit: Int.max)
+        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shown = expanded ? full : limit
+        let body = excerpt(text, limit: shown)
+        return (body.isEmpty ? String(raw.prefix(shown)) : body, (whole.isEmpty ? raw : whole).count > limit)
+    }
+
     /// The first line, cut at a word boundary when longer than `limit`.
     public static func headline(_ text: String, limit: Int) -> String {
         let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text

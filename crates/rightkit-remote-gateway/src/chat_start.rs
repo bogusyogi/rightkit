@@ -197,9 +197,9 @@ mod imp {
             .replace("\r\n", "\n")
             .replace('\n', "\u{23ce}")
             .replace('\t', " ");
-        if shown_prompt.chars().any(char::is_control) {
+        if shown_prompt.chars().any(approvals::hides_in_display) {
             return Err(invalid(
-                "prompt holds control characters that cannot be shown",
+                "prompt holds control, invisible or direction-changing characters that cannot be shown",
             ));
         }
         let summary = format!(

@@ -334,16 +334,8 @@ public final class ActionChannelConnection: @unchecked Sendable {
         guard getsockopt(fd, kSolLocal, kLocalPeerToken, &token, &length) == 0,
               Int(length) == MemoryLayout<UInt32>.size * 8
         else { return false }
-        let tokenData = token.withUnsafeBytes { Data($0) }
-        var code: SecCode?
-        let attributes = [kSecGuestAttributeAudit: tokenData] as CFDictionary
-        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let guest = code
-        else { return false }
-        var parsed: SecRequirement?
-        guard SecRequirementCreateWithString(requirement as CFString, [], &parsed) == errSecSuccess,
-              let compiled = parsed
-        else { return false }
-        return SecCodeCheckValidity(guest, [], compiled) == errSecSuccess
+        return RightKitCodeIdentity.satisfies(
+            [kSecGuestAttributeAudit: token.withUnsafeBytes { Data($0) }], requirement: requirement)
     }
 }
 
