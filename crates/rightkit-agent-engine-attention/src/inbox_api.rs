@@ -531,7 +531,33 @@ pub fn needs_gate(on: bool, message: &str) -> Result<(), ApiError> {
     }
 }
 
+/// [`needs_gate`] for a task journal's submit check, which answers in the journal's error.
+///
+/// # Errors
+///
+/// `agent_off` with the host's sentence.
+#[cfg(feature = "host")]
+pub fn submit_gate(on: bool, message: &str) -> rightkit_job_queue::JobResult<()> {
+    needs_gate(on, message)
+        .map_err(|_| rightkit_job_queue::JobError::new("agent_off", message.to_string()))
+}
+
 /// Whether `method` only reads the Inbox.
 pub fn reads_only(method: &str) -> bool {
     matches!(method, LIST | GET)
+}
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_submit_is_refused_with_the_hosts_sentence_while_agent_requests_are_off() {
+        assert!(submit_gate(true, "off").is_ok());
+        let refused = submit_gate(false, "switched off").unwrap_err();
+        assert_eq!(
+            (refused.code.as_str(), refused.message.as_str()),
+            ("agent_off", "switched off")
+        );
+    }
 }

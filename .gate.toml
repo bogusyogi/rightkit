@@ -442,6 +442,9 @@ features = "mcp-server"
 [workspace.rightkit-spend]
 features = "project-budgets"
 
+[workspace.rightkit-agent-engine-attention]
+features = "host"
+
 [workspace.rightkit-agent-task-journal]
 features = "cli-run,drive-sync,link-replay,tool-broker"
 
