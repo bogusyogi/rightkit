@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.4
+- Additive, moved from a host. `question::yes_no`, a topmost yes or no system question. Not compiled or run.
 - Additive, moved from a host. `menu`: popup menu entries, built and tracked for one choice. Not compiled or run.
 
 - Additive, moved from a host. `locale::user_locale_name`. Not compiled or run.
