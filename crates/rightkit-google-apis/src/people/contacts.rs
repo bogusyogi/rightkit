@@ -208,25 +208,40 @@ fn is_saved(entry: &Value) -> bool {
 /// many the form can have shown.
 const LISTED_ENTRIES: usize = 100;
 
+/// Said when the contact Google has is no longer the one the form was filled from.
+const CHANGED_SINCE_LOADED: &str =
+    "this contact changed since it was loaded, so nothing was saved; \
+                                    reload the contacts and try again";
+
 /// The entries of one kind for the values the user left in the form, or `None` when those are the
-/// ones the contact has. The form has a line for every entry it was given, emptied or not: fewer
-/// lines than entries, or more entries than a list holds, means some were not on screen, and the
-/// edit is refused. A line that still holds its value keeps its entry, then a value that moved takes
-/// its own with it. A changed value takes the entry that stood in its place.
+/// ones the contact has, or the ones a list showed of it. The form has a line for every entry it was
+/// given, emptied or not: fewer lines than entries, or more entries than a list holds, means some
+/// were not on screen, and the edit is refused. A line that still holds its value keeps its entry,
+/// then a value that moved takes its own with it. A changed value takes the entry that stood in its
+/// place.
 fn edited_entries(current: &[Value], wanted: &[String]) -> Result<Option<Vec<Value>>, String> {
     let all_listed = current.len() <= LISTED_ENTRIES;
+    let shown = current.iter().take(LISTED_ENTRIES).map(value_of);
     let current: Vec<&Value> = current.iter().filter(|e| !value_of(e).is_empty()).collect();
     let wanted: Vec<&str> = wanted.iter().map(|value| value.trim()).collect();
     let filled = wanted.iter().copied().filter(|value| !value.is_empty());
-    if current.iter().map(|entry| value_of(entry)).eq(filled) {
+    if current
+        .iter()
+        .map(|entry| value_of(entry))
+        .eq(filled.clone())
+        || shown.filter(|value| !value.is_empty()).eq(filled)
+    {
         return Ok(None);
     }
-    if !all_listed || wanted.len() < current.len() {
+    if !all_listed {
         return Err(
-            "not all addresses and numbers of this contact were on screen, so nothing was \
-                    saved; edit it in Google Contacts"
+            "this contact has more addresses or numbers than can be shown here, so nothing was \
+             saved; edit it in Google Contacts"
                 .into(),
         );
+    }
+    if wanted.len() < current.len() {
+        return Err(CHANGED_SINCE_LOADED.into());
     }
     let mut left: Vec<Option<&Value>> = current.iter().copied().map(Some).collect();
     let mut kept: Vec<Option<&Value>> = wanted
@@ -324,14 +339,22 @@ async fn write_changes(
     let url = format!(
         "https://people.googleapis.com/v1/{resource_name}:updateContact?updatePersonFields={mask}"
     );
-    let _: Value = g.patch_json(&url, &changes).await.map_err(String::from)?;
-    Ok(())
+    match g.patch_json::<_, Value>(&url, &changes).await {
+        // Google's answer to an `etag` that is not the contact's any more.
+        Err(GoogleError::Http { status: 400, body })
+            if body.contains("FAILED_PRECONDITION") || body.contains("failedPrecondition") =>
+        {
+            Err(CHANGED_SINCE_LOADED.into())
+        }
+        answer => answer.map(drop).map_err(String::from),
+    }
 }
 
 /// Update an existing contact (requires its current `etag`): only the fields that changed are
 /// written, and a phone number or address that stays keeps its label. `emails` and `phones` hold a
 /// line for every one the contact was listed with, an emptied one as `""`; with fewer, or for a
-/// contact with more than a list holds, a change to them is refused and nothing is written.
+/// contact with more than a list holds, a change to them is refused and nothing is written. Lines
+/// left as they were listed are no change.
 /// Writable scope.
 #[allow(clippy::too_many_arguments)] // one argument per API field, as the host's call sites pass them
 pub async fn update_contact(
@@ -408,9 +431,10 @@ fn display_name(person: &Value) -> &str {
     name.unwrap_or_default().trim()
 }
 
-/// The fields of `primary` that change when everything `duplicates` hold goes into it. Another name
-/// becomes a nickname and notes are put below one another. Contacts with two birthdays or genders
-/// are refused, for one would go.
+/// The fields of `primary` that change when everything `duplicates` hold goes into it. A number or
+/// address saved under two labels stays twice. Another name becomes a nickname, notes are put below
+/// one another, and a phonetic spelling the kept name has no room for joins them. Contacts with two
+/// birthdays or genders are refused, for one would go.
 fn merged_changes(primary: &Value, duplicates: &[Value]) -> Result<Map<String, Value>, String> {
     let mut changes = Map::new();
     for field in LIST_FIELDS {
@@ -421,7 +445,18 @@ fn merged_changes(primary: &Value, duplicates: &[Value]) -> Result<Map<String, V
         for entry in duplicates.iter().flat_map(|d| entries(d, field)) {
             let id = identity(field, entry);
             let mut given = writable(entry);
-            if let Some(place) = held.iter().position(|other| *other == id) {
+            let agrees = |other: &Value| {
+                given.as_object().into_iter().flatten().all(|(key, value)| {
+                    key == "value"
+                        || key == "metadata"
+                        || other.get(key).is_none_or(|kept| kept == value)
+                })
+            };
+            let same = held
+                .iter()
+                .zip(&list)
+                .position(|(other, kept)| *other == id && agrees(kept));
+            if let Some(place) = same {
                 // The same number or address: what only the duplicate says about it, its label.
                 for (key, value) in given.as_object().into_iter().flatten() {
                     if key != "metadata" && list[place].get(key).is_none() {
@@ -444,6 +479,8 @@ fn merged_changes(primary: &Value, duplicates: &[Value]) -> Result<Map<String, V
     }
 
     let all = || std::iter::once(primary).chain(duplicates);
+    // Phonetic spellings the kept name does not take.
+    let mut unspoken: Vec<String> = Vec::new();
     if let Some(named) = all().find(|person| !display_name(person).is_empty()) {
         let known = |name: &str| name.to_lowercase() == display_name(named).to_lowercase();
         let mut name = writable(&named["names"][0]);
@@ -455,6 +492,19 @@ fn merged_changes(primary: &Value, duplicates: &[Value]) -> Result<Map<String, V
                     name[key.as_str()] = value.clone();
                     spoken = true;
                 }
+            }
+        }
+        for person in all() {
+            let lost: Vec<&str> = person["names"][0]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(key, value)| key.starts_with("phonetic") && name.get(key) != Some(*value))
+                .filter_map(|(_, value)| value.as_str())
+                .collect();
+            if !lost.is_empty() {
+                let of = display_name(person);
+                unspoken.push(format!("Phonetic name of {of}: {}", lost.join(", ")));
             }
         }
         if display_name(primary).is_empty() || spoken {
@@ -481,13 +531,15 @@ fn merged_changes(primary: &Value, duplicates: &[Value]) -> Result<Map<String, V
     }
 
     let mut notes: Vec<&str> = Vec::new();
-    for person in all() {
-        let note = value_of(&person["biographies"][0]);
-        if !notes.iter().any(|kept| kept.contains(note)) {
+    let written = all().map(|person| value_of(&person["biographies"][0]));
+    for note in written.chain(unspoken.iter().map(String::as_str)) {
+        // Whole paragraphs: "Owes me 10" is not in "Owes me 100".
+        let paragraphs = |text: &str| format!("\n\n{text}\n\n");
+        let wanted = paragraphs(note);
+        if !note.is_empty() && !notes.iter().any(|kept| paragraphs(kept).contains(&wanted)) {
             notes.push(note);
         }
     }
-    notes.retain(|note| !note.is_empty());
     let note = notes.join("\n\n");
     if note != value_of(&primary["biographies"][0]) {
         changes.insert("biographies".into(), json!([{ "value": note }]));
@@ -674,8 +726,15 @@ mod tests {
         let entries: Vec<Value> = numbers.iter().map(|n| json!({ "value": n })).collect();
         let person = json!({ "phoneNumbers": entries });
         let changes = |phones: &[String]| contact_changes(&person, "Ada Sample", &[], phones);
-        // The list showed the first hundred.
-        assert!(changes(&numbers[..100]).is_err());
+        // The first hundred, as the list showed them: only the name changes.
+        assert_eq!(
+            Value::Object(changes(&numbers[..100]).unwrap()),
+            json!({ "names": [{ "unstructuredName": "Ada Sample" }] })
+        );
+        // One of them changed.
+        let mut edited = numbers[..100].to_vec();
+        edited[0] = "030 0".into();
+        assert!(changes(&edited).is_err());
         // A line added to them would take the place of the one not shown.
         let mut added = numbers[..100].to_vec();
         added.push("030 1".into());
@@ -712,12 +771,41 @@ mod tests {
         let merged = merged_changes(&primary, &[duplicate]).unwrap();
         assert_eq!(
             Value::Object(merged),
-            json!({ "names": [{
-                "displayName": "Ada Example",
-                "phoneticGivenName": "AY-da",
-                "phoneticFamilyName": "ig-ZAM-pul"
-            }] })
+            json!({
+                "names": [{
+                    "displayName": "Ada Example",
+                    "phoneticGivenName": "AY-da",
+                    "phoneticFamilyName": "ig-ZAM-pul"
+                }],
+                "biographies": [{ "value": "Phonetic name of ada example: AH-da" }]
+            })
         );
+    }
+
+    #[test]
+    fn a_merge_keeps_both_labels_and_both_notes() {
+        let primary = json!({
+            "emailAddresses": [{ "value": "ada@example.com", "type": "work" }],
+            "biographies": [{ "value": "Owes me 100" }]
+        });
+        let duplicate = json!({
+            "emailAddresses": [{ "value": "ada@example.com", "type": "Mum's shop" }],
+            "biographies": [{ "value": "Owes me 10" }]
+        });
+        let duplicates = std::slice::from_ref(&duplicate);
+        let merged = merged_changes(&primary, duplicates).unwrap();
+        assert_eq!(
+            Value::Object(merged.clone()),
+            json!({
+                "emailAddresses": [
+                    { "value": "ada@example.com", "type": "work" },
+                    { "value": "ada@example.com", "type": "Mum's shop" }
+                ],
+                "biographies": [{ "value": "Owes me 100\n\nOwes me 10" }]
+            })
+        );
+        let repeated = merged_changes(&Value::Object(merged), duplicates).unwrap();
+        assert!(repeated.is_empty(), "{repeated:?}");
     }
 
     #[test]
