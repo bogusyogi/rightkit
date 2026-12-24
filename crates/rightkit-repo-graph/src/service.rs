@@ -1090,6 +1090,7 @@ impl NativeService {
         // filesystem state. Preserve those refreshes across a degraded
         // restart and replay them before taking a new snapshot; otherwise a
         // fresh watcher would incorrectly acknowledge the failed work.
+        let mut replayed = Vec::new();
         if !pending.is_empty() {
             let groups = refresh_groups(
                 pending
@@ -1104,7 +1105,10 @@ impl NativeService {
                     &group.events,
                     cancellation.clone(),
                 ) {
-                    Ok(value) => self.record_generation(&value),
+                    Ok(value) => {
+                        self.record_generation(&value);
+                        replayed.push((group.root.clone(), value));
+                    }
                     Err(error) => {
                         let mut inner = self.inner.lock().map_err(|_| {
                             ServiceError::Watcher("service_state_unavailable".into())
@@ -1191,6 +1195,9 @@ impl NativeService {
                 }
             }
         }
+        for (root, value) in &replayed {
+            mark_unread(&mut watchers, root, value);
+        }
         let mut inner = self
             .inner
             .lock()
@@ -1275,6 +1282,7 @@ impl NativeService {
                 Ok(value) => {
                     let clock = group.events.iter().map(|event| event.source_clock).max();
                     published.push((group.root.clone(), clock.unwrap_or(0)));
+                    mark_unread(&mut watchers, &group.root, &value);
                     if let (Some(id), Some(complete)) = (
                         value.get("generationId").and_then(Value::as_str),
                         value.get("complete").and_then(Value::as_bool),
@@ -1675,6 +1683,19 @@ fn request_dedup_key(request: &BlueprintRequest) -> Option<String> {
 fn response_for_request(mut response: BlueprintResponse, request_id: &str) -> BlueprintResponse {
     response.request_id = Some(request_id.to_owned());
     response
+}
+
+/// Hand the paths a refresh could not read back to their watcher, which holds them as seen.
+fn mark_unread(watchers: &mut [NativeWatcher], root: &str, refreshed: &Value) {
+    let Some(unread) = refreshed.get("unreadPaths").and_then(Value::as_array) else {
+        return;
+    };
+    for watcher in watchers
+        .iter_mut()
+        .filter(|watcher| watcher.root().to_string_lossy() == root)
+    {
+        watcher.mark_unread(unread.iter().filter_map(Value::as_str));
+    }
 }
 
 fn execute_refresh_group(

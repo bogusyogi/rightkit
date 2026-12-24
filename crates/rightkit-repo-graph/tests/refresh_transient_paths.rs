@@ -540,7 +540,7 @@ fn a_file_the_build_leaves_out_does_not_fail_the_refresh() {
         if fs::read(&closed).is_err() {
             let known = stored_hashes(&root)["src/closes.rs"].clone();
             let kept = refresh(&root, "modify", &["src/closes.rs"]);
-            assert_eq!(kept["refreshMode"], "incremental_noop");
+            assert_eq!(kept["unreadPaths"], json!(["src/closes.rs"]));
             assert_eq!(stored_hashes(&root).get("src/closes.rs"), Some(&known));
 
             fs::set_permissions(&closed, fs::Permissions::from_mode(0o644)).expect("open file");

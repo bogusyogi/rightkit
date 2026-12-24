@@ -449,16 +449,24 @@ impl ScanReport {
     /// True when the walk could not read `path` or a folder above it. What it holds is unknown, which
     /// is not the same as gone.
     pub(crate) fn could_not_read(&self, path: &str) -> bool {
+        self.unread().any(|entry| at_or_under(path, entry))
+    }
+
+    /// The files and folders the walk could not read, in path order.
+    pub(crate) fn unread(&self) -> impl Iterator<Item = &str> {
         self.skipped
             .iter()
             .filter(|entry| entry.state == UNREADABLE)
-            .any(|entry| {
-                entry.path.is_empty()
-                    || path
-                        .strip_prefix(entry.path.as_str())
-                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-            })
+            .map(|entry| entry.path.as_str())
     }
+}
+
+/// True for `entry` itself and for what lies in it; the empty path is the repository root.
+pub(crate) fn at_or_under(path: &str, entry: &str) -> bool {
+    entry.is_empty()
+        || path
+            .strip_prefix(entry)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// An entry this user may not read, or one that went away during the walk, is left out like an

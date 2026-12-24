@@ -1047,6 +1047,18 @@ impl NativeWatcher {
         self.callback_failures = self.callback_failures.saturating_add(1);
         self.last_callback_failure = Some(error);
     }
+    /// Forget what these files and folders held: a refresh could not read them. The next snapshot
+    /// reports each one that can be read by then, also when it has not changed since.
+    pub fn mark_unread<'a>(&mut self, paths: impl IntoIterator<Item = &'a str>) {
+        for path in paths {
+            for entry in self.previous.entries.iter_mut().filter(|entry| {
+                entry.kind == EntryKind::File && crate::graph::at_or_under(&entry.path, path)
+            }) {
+                entry.digest = None;
+                entry.reason = Some("unreadable".to_owned());
+            }
+        }
+    }
     pub fn is_shutdown(&self) -> bool {
         self.closed
     }
