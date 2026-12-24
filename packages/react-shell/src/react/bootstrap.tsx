@@ -2,6 +2,7 @@
 // picked by a query parameter. Imports `react-dom/client`, so it is not in `./headless`.
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { showStartFailure } from "./start-failure.js";
 
 /** One window kind: what it renders and what runs before. */
 export interface WindowView {
@@ -38,6 +39,12 @@ export interface BootstrapWindowsOptions {
   views?: Readonly<Record<string, WindowView>>;
   /** The view for any other window kind, and for none. */
   hub: WindowView;
+  /**
+   * The host's words for a start that fails. When `before`, `prepare`, `render` or the mount call throws, they replace
+   * the mount element's content as an alert, and the error is still thrown on. Errors React raises later, while it
+   * renders, are not covered: use an error boundary. Default: nothing is written.
+   */
+  failureMessage?: string;
 }
 
 /**
@@ -46,6 +53,15 @@ export interface BootstrapWindowsOptions {
  * Resolves after the mount call.
  */
 export async function bootstrapWindows(options: BootstrapWindowsOptions): Promise<void> {
+  try {
+    await mountWindow(options);
+  } catch (error) {
+    if (options.failureMessage !== undefined) showStartFailure(options.root, options.failureMessage);
+    throw error;
+  }
+}
+
+async function mountWindow(options: BootstrapWindowsOptions): Promise<void> {
   const { viewParam = "view", nativeViews = [], views = {}, hub } = options;
   options.before?.();
   const view = options.view !== undefined ? options.view : new URLSearchParams(window.location.search).get(viewParam);

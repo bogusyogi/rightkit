@@ -1045,3 +1045,4 @@ export type Shell = ReturnType<typeof createShell>;
 
 export * from './concealedClipboard.js';
 export * from './pickers.js';
+export * from './lazyTransport.js';

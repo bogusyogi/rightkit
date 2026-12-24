@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.5
+
+- `bootstrapWindows({ failureMessage })` (`./react`): a start that throws writes the host's words into the mount element as an alert and throws the error on. `navLabel(groups, id, fallback)`: the label of a destination, for a page title. Moved from RightPass; additive. Written, not compiled.
+
 ## 0.9.4
 - Fix: a forked conversation never takes the id of a removed one, and a row whose parent was removed is still listed. Written, not compiled.
 
