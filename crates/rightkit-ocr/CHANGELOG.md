@@ -4,8 +4,8 @@
 ## 0.3.1
 
 - Feature `page`: `page::PageOcr`, page recognition as a host service.
-- On a Mac a tall screenshot came back as "no text"; it is now read in overlapping horizontal bands. Not compiled.
-- Dark text on a transparent background came back as "no text"; transparent pictures are now laid on white, or on black when what they show is light. Not compiled.
+- On a Mac a tall screenshot came back as "no text"; it is now read in overlapping horizontal bands, row by row and left to right. Not compiled.
+- Dark text on a transparent background came back as "no text"; transparent pictures are now laid on white, or on black when what borders the transparency is light. Not compiled.
 
 ## 0.3.0
 

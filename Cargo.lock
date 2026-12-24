@@ -10076,6 +10076,7 @@ dependencies = [
  "futures-channel",
  "futures-core",
  "futures-util",
+ "h2",
  "http",
  "http-body",
  "http-body-util",
@@ -12544,7 +12545,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-http"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "bytes",
  "futures-util",

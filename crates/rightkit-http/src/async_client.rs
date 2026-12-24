@@ -162,6 +162,14 @@ impl AsyncClient {
         if !config.http2 {
             builder = builder.http1_only();
         }
+        // After sleep or a network change a pooled HTTP/2 connection is dead, and a request timing
+        // out does not close it. An unanswered ping does; pings are sent only while a request waits.
+        #[cfg(feature = "http2")]
+        {
+            builder = builder
+                .http2_keep_alive_interval(Duration::from_secs(5))
+                .http2_keep_alive_timeout(Duration::from_secs(10));
+        }
         // The vetting resolver returns only checked addresses. An `http` proxy is pinned to
         // its address by `proxy_url`; an `https` proxy named by host is resolved here like
         // any destination, so a private one must be listed with `allow_if`.

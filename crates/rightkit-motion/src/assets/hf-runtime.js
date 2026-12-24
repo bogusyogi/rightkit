@@ -51,28 +51,44 @@
     }, Promise.resolve());
   }
 
-  // Times inside a sub-composition count from its host's start.
-  function offsetOf(el, byId) {
-    var host = el.parentElement && el.parentElement.closest("[data-composition-src]");
-    return host ? startOf(host, byId) : 0;
+  function hostOf(el) {
+    return el.parentElement && el.parentElement.closest("[data-composition-src]");
   }
 
-  function startOf(el, byId) {
+  // Times inside a sub-composition count from its host's start.
+  function offsetOf(el, byId, seen) {
+    var host = hostOf(el);
+    return host ? startOf(host, byId, seen) : 0;
+  }
+
+  // An id means the one in the element's own sub-composition first: a file used twice repeats its ids.
+  function refOf(el, id, byId) {
+    var host = hostOf(el);
+    return (host && host.querySelector('[id="' + id + '"]')) || byId[id];
+  }
+
+  // `seen` holds the elements being resolved, so references that loop end.
+  function startOf(el, byId, seen) {
+    seen = (seen || []).concat(el);
     var raw = (el.getAttribute("data-start") || "0").trim();
     var n = parseFloat(raw);
-    if (/^[-+]?\d*\.?\d+$/.test(raw)) return offsetOf(el, byId) + n;
+    if (/^[-+]?\d*\.?\d+$/.test(raw)) return offsetOf(el, byId, seen) + n;
     var m = raw.match(/^([\w-]+)\s*([+-]\s*[\d.]+)?$/);
-    if (m && byId[m[1]]) {
-      var ref = byId[m[1]];
-      var end = startOf(ref, byId) + num(ref.getAttribute("data-duration"), 0);
+    var ref = m && refOf(el, m[1], byId);
+    // A host cannot start from a clip inside it: that clip's time counts from the host.
+    if (ref && seen.indexOf(ref) < 0 && !(el.hasAttribute("data-composition-src") && el.contains(ref))) {
+      var end = startOf(ref, byId, seen) + num(ref.getAttribute("data-duration"), 0);
       return end + (m[2] ? parseFloat(m[2].replace(/\s+/g, "")) : 0);
     }
-    return offsetOf(el, byId);
+    return offsetOf(el, byId, seen);
   }
 
   function clips() {
-    var byId = {};
-    Array.prototype.forEach.call(document.querySelectorAll("[id]"), function (e) { byId[e.id] = e; });
+    var byId = Object.create(null);
+    // The last element with an id wins, but one inside a sub-composition never hides one outside.
+    Array.prototype.forEach.call(document.querySelectorAll("[id]"), function (e) {
+      if (!byId[e.id] || !hostOf(e) || hostOf(byId[e.id])) byId[e.id] = e;
+    });
     return { byId: byId, list: Array.prototype.slice.call(document.querySelectorAll("[data-start]")) };
   }
 

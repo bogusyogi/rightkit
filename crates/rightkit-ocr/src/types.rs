@@ -179,15 +179,27 @@ pub fn decode_encoded(bytes: &[u8]) -> Result<RgbImage, String> {
     Ok(flatten_to_rgb(image))
 }
 
-/// RGB for a recognizer. A transparent picture is laid on white, or on black when what it shows is
-/// mostly light: dropping alpha alone turns dark text on a transparent page into solid black.
+/// RGB for a recognizer. A transparent picture is laid on white, or on black when what borders its
+/// transparency is mostly light: dropping alpha alone turns dark text on a transparent page into
+/// solid black.
 pub(crate) fn flatten_to_rgb(image: DynamicImage) -> RgbImage {
     if !image.color().has_alpha() {
         return image.into_rgb8();
     }
     let rgba = image.into_rgba8();
+    let (width, height) = rgba.dimensions();
+    let clear = |x: u32, y: u32| x < width && y < height && rgba.get_pixel(x, y).0[3] == 0;
     let (mut light, mut weight) = (0u64, 0u64);
-    for p in rgba.pixels() {
+    for (x, y, p) in rgba.enumerate_pixels() {
+        // Only what touches transparency can vanish into the background; a filled box's inside cannot.
+        // `wrapping_sub` puts the neighbour of column or row 0 outside the picture.
+        if !(clear(x.wrapping_sub(1), y)
+            || clear(x + 1, y)
+            || clear(x, y.wrapping_sub(1))
+            || clear(x, y + 1))
+        {
+            continue;
+        }
         let [r, g, b, a] = p.0.map(u64::from);
         light += (299 * r + 587 * g + 114 * b) / 1000 * a;
         weight += a;

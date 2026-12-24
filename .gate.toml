@@ -1140,7 +1140,9 @@ package = [
 features = "assemble,browser-source,encode,engine-commands,server"
 
 [workspace.rightkit-http]
-features = "async,gzip,untrusted"
+features = "async,gzip,http2,untrusted"
+[workspace.rightkit-notifications]
+features = "apns-http"
 
 [workspace.rightkit-oauth]
 features = "gateway-async,google,server"

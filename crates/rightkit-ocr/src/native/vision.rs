@@ -371,14 +371,30 @@ fn merge_bands(mut found: Vec<BandLine>) -> Vec<OcrLine> {
             kept.push(next);
         }
     }
-    let mut lines: Vec<OcrLine> = kept.into_iter().map(|k| k.line).collect();
-    lines.sort_by(|a, b| {
-        a.rect
-            .y
-            .total_cmp(&b.rect.y)
-            .then(a.rect.x.total_cmp(&b.rect.x))
-    });
-    lines
+    reading_order(kept.into_iter().map(|k| k.line).collect())
+}
+
+/// Top to bottom by row, left to right within one. A line is in a row when it shares more than half
+/// the smaller height with the row's first line: boxes of one printed line rarely start level.
+fn reading_order(mut lines: Vec<OcrLine>) -> Vec<OcrLine> {
+    let middle = |l: &OcrLine| l.rect.y + l.rect.height / 2.0;
+    lines.sort_by(|a, b| middle(a).total_cmp(&middle(b)));
+    let mut rows: Vec<Vec<OcrLine>> = Vec::new();
+    for line in lines {
+        match rows.last_mut() {
+            Some(row) if same_row(row[0].rect, line.rect) => row.push(line),
+            _ => rows.push(vec![line]),
+        }
+    }
+    for row in &mut rows {
+        row.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
+    }
+    rows.concat()
+}
+
+fn same_row(a: OcrRect, b: OcrRect) -> bool {
+    let shared = (a.y + a.height).min(b.y + b.height) - a.y.max(b.y);
+    shared * 2.0 > a.height.min(b.height)
 }
 
 /// Read a tall page in horizontal bands. It is never cut vertically: that would split every line.
@@ -538,6 +554,28 @@ mod band_tests {
         let text: Vec<_> = lines.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(text, ["top", "whole"]);
         assert!((lines[1].rect.y - 1780.0 / 3400.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_row_reads_left_to_right_when_its_right_side_starts_higher() {
+        let at = |text: &str, x: f32, y: f32| {
+            let mut found = BandLine {
+                band: 0,
+                cut: false,
+                line: line(text, y, 0.02),
+            };
+            found.line.rect.x = x;
+            found.line.rect.width = 0.2;
+            found
+        };
+        let lines = merge_bands(vec![
+            at("4.50", 0.7, 0.0997),
+            at("Tea", 0.1, 0.1),
+            at("3.00", 0.7, 0.1497),
+            at("Milk", 0.1, 0.15),
+        ]);
+        let text: Vec<_> = lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(text, ["Tea", "4.50", "Milk", "3.00"]);
     }
 
     #[test]
