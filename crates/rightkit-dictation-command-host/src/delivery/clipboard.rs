@@ -96,10 +96,18 @@ fn clear_clipboard() -> Result<(), ()> {
 /// with a synthetic Ctrl+C. The user's clipboard is saved first and restored
 /// after — the fetch is invisible to them. Returns None when nothing was
 /// selected (the Ctrl+C produced no new clipboard text within the poll
-/// window), letting the caller fall through to ordinary dictation.
+/// window), letting the caller fall through to ordinary dictation. Also None,
+/// with the clipboard untouched, when not everything on it could be saved.
 #[cfg(target_os = "windows")]
 pub fn fetch_selected_text_via_copy() -> Option<String> {
     let saved = rightkit_automation::desktop::windows::snapshot_general_clipboard()?;
+    if !saved.is_lossless() {
+        tracing::warn!(
+            formats_dropped = saved.dropped_formats(),
+            "selection_copy_skipped_clipboard_cannot_be_saved"
+        );
+        return None;
+    }
     let _ = clear_clipboard();
     let mut copied_sequence = rightkit_automation::desktop::windows::clipboard_sequence_number();
     if !rightkit_automation::desktop::windows::send_copy_keystroke() {
@@ -111,16 +119,19 @@ pub fn fetch_selected_text_via_copy() -> Option<String> {
     }
     // The target app processes Ctrl+C asynchronously — poll briefly (mirrors
     // the paste-settle reasoning: SendInput only QUEUES the keystroke).
+    let cleared = copied_sequence;
     let mut got = None;
     for _ in 0..10 {
         std::thread::sleep(std::time::Duration::from_millis(30));
-        if let Some(text) = read_clipboard_text() {
-            if !text.trim().is_empty() {
-                copied_sequence =
-                    rightkit_automation::desktop::windows::clipboard_sequence_number();
-                got = Some(text);
-                break;
-            }
+        let sequence = rightkit_automation::desktop::windows::clipboard_sequence_number();
+        if sequence == cleared {
+            continue;
+        }
+        // A copy without text (an image, files) is still ours to undo.
+        copied_sequence = sequence;
+        got = read_clipboard_text().filter(|text| !text.trim().is_empty());
+        if got.is_some() {
+            break;
         }
     }
     // Restore every prior clipboard format unless a newer writer won.
