@@ -6,6 +6,7 @@
 //!
 //! Nothing here logs a record's content, a key, a token or a code.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -438,6 +439,22 @@ impl SyncRuntime {
             if !self.host.may_sync(*family) {
                 continue;
             }
+            // A row that exists again before its deletion was written is an update, as a pass reads it: the queued deletion is
+            // withdrawn. A store that cannot be listed gets no pass, so nothing queued is written over a row not looked for.
+            if engine.metrics().pending_tombstones > 0 {
+                let store = self.host.store(*family, &run.device);
+                let withdrawn = store.all().and_then(|rows| {
+                    let ids: Vec<String> = rows.iter().map(|row| row.id().to_owned()).collect();
+                    engine.withdraw_pending_tombstones(&ids, &[])
+                });
+                if let Err(error) = withdrawn {
+                    self.host
+                        .step_failed("sync.delete_not_withdrawn", &error.to_string());
+                    last_error = Some(format!("{}_failed", family_word(*family)));
+                    families.push((family_word(*family), "failed".to_string()));
+                    continue;
+                }
+            }
             let report = engine.run_pass();
             reached |= matches!(
                 report.outcome,
@@ -637,6 +654,80 @@ impl SyncRuntime {
             self.wipe_done();
         }
         !unfinished
+    }
+
+    /// Runs the owner's `delete` and queues the rows of `family` it removed for deletion on the other computers
+    /// ([`SyncEngine::note_deleted_many`]), the family's last row too, which a pass cannot tell from a lost store. The removed
+    /// rows are those the host's store listed before `delete` and not after, and of them only those a pass has listed here and
+    /// the ledger knows the zone holds: a row never sent, or not yet seen by a pass, is left to the passes. `delete` always
+    /// runs, and is all that happens when it fails, or while this computer holds no sync key, is being wiped, or the store
+    /// cannot be listed. When more than one row was listed and none of them is left, the store is taken for lost and nothing
+    /// is queued: one call removes one choice of the owner's, not a whole family. No pass or wipe runs meanwhile, so this
+    /// waits for one in progress; `delete` must not call the runtime. A failure to queue goes to [`SyncHost::step_failed`]
+    /// as `sync.delete_not_queued`.
+    pub fn deleting<T, E>(
+        &self,
+        family: Family,
+        delete: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let failed = |error: &str| self.host.step_failed("sync.delete_not_queued", error);
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        if self.wiping().load(Ordering::SeqCst) {
+            return delete();
+        }
+        // No round has built the engines yet, or sync is off: the deletion is still queued for when it next runs.
+        let mut built = None;
+        if running.is_none() {
+            match self.wipe_marked() {
+                Ok(false) => match self.build() {
+                    Ok(run) => built = Some(run),
+                    Err(("sync_no_key" | "sync_no_device", _)) => {}
+                    Err((code, _)) => failed(code),
+                },
+                Ok(true) => {}
+                Err(error) => failed(&error),
+            }
+        }
+        let Some(run) = running.as_mut().or(built.as_mut()) else {
+            return delete();
+        };
+        let Some((_, engine)) = run.engines.iter_mut().find(|(f, _)| *f == family) else {
+            return delete();
+        };
+        let store = self.host.store(family, &run.device);
+        let ids = || -> SyncResult<BTreeSet<String>> {
+            Ok(store.all()?.iter().map(|i| i.id().to_owned()).collect())
+        };
+        let before = ids();
+        let out = delete();
+        if out.is_err() {
+            return out;
+        }
+        let queued = before.and_then(|before| {
+            let after = ids()?;
+            if before.len() > 1 && before.is_disjoint(&after) {
+                return Err(SyncError::Persistence("every row is gone at once".into()));
+            }
+            // Only a row a pass has listed here and the zone is known to hold. A deletion queued for any other id
+            // could erase a row another computer published under it, which this one never saw.
+            let ledger = engine.ledger();
+            let gone: Vec<String> = before
+                .difference(&after)
+                .filter(|id| {
+                    ledger.listed.contains(*id)
+                        && (ledger.remote_versions.contains_key(*id)
+                            || ledger.aliases.contains_key(*id))
+                })
+                .cloned()
+                .collect();
+            engine.note_deleted_many(&gone, &BTreeSet::new())
+        });
+        if let Err(error) = queued {
+            if self.host.may_sync(family) {
+                failed(&error.to_string());
+            }
+        }
+        out
     }
 
     /// The host's UI and command-line calls. Which of them need the owner is the host's to enforce before it calls.

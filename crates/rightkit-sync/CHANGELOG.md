@@ -2,6 +2,7 @@
 
 ## 0.4.7
 
+- Data loss fixed: with `infer_local_deletions`, a queued deletion was written although the row had been made again, for example while the pass was fetching; every device then erased it. The store is now listed again just before queued deletions are written: one whose row is listed is withdrawn, and when the store cannot be listed none is written. Such a host calls `note_deleted` only after the row is gone. Not compiled.
 - Requires `rightkit-child-process` 0.5.20: an older version has no `run_git_read` and the build failed against it. Not compiled.
 - Security: checking a memory export against its repository could start a program the repository's git config names. That read now starts none. Not compiled.
 - A device whose cloud storage is full still receives. A save the zone refuses as a whole (`Unavailable`, `RetryAfter`, `Transient`) used to end the pass before the downloads, also when only the device record of a `PassHooks::outbound` was refused. Now the pass sends nothing more, applies what it fetched, queues the changes it did not send and ends with that same error and back-off. The change token does not pass a request whose answer was refused. A download that the store deferred no longer replaces a local item that was edited since.
