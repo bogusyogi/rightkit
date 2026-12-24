@@ -143,6 +143,11 @@ export function formatChord(chord: string, platform: Platform = getPlatform(), o
   return formatChordFor(chord, platform, options);
 }
 
+/** The system's file manager, as "Show in …" names it. */
+export function fileManagerName(platform: Platform = getPlatform()): "Finder" | "Explorer" {
+  return platform === "macos" ? "Finder" : "Explorer";
+}
+
 export function platformCapabilities(platform: Platform = getPlatform()) {
   return {
     desktopWindowControls: platform === "macos" || platform === "windows" || platform === "linux",

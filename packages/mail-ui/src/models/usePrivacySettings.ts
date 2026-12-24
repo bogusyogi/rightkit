@@ -372,5 +372,11 @@ export function useRuntimeHealth(options: { active?: boolean } = {}) {
     /** A snapshot is shown while the newest refresh has failed. */
     stale: !!health && !!error,
     services,
+    /** The status of each part of the runtime; empty until the first snapshot. */
+    statuses: health
+      ? (["db", "sync", "outbox", "webview", "oauth"] as const).map((id) => ({ id, status: health[id].status }))
+      : [],
+    /** Seconds between refreshes. */
+    pollSeconds: HEALTH_POLL_MS / 1000,
   };
 }
