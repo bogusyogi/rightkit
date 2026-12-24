@@ -12,7 +12,7 @@ export function createCaptureConfirm(engine: CaptureWriter, onSaved: () => void)
   return {
     getState: store.get,
     subscribe: store.subscribe,
-    /** Writes the capture. After a save the host takes the capture away; the same controller serves the next one. */
+    /** Writes the capture. `onSaved` must take the capture away at once; the same controller serves the next one. */
     confirm: async (capture: CapturedLogin, items: readonly ItemSummary[], collections: readonly Collection[]): Promise<void> => {
       store.set({ busy: true, error: undefined });
       try {
