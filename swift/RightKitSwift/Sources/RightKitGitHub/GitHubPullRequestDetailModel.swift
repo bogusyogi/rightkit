@@ -44,6 +44,9 @@ extension GitHubCheckRun {
         default: return status == "completed" ? .unknown : .running
         }
     }
+
+    /// GitHub's word for the run: how it concluded, else where it stands.
+    public var outcome: String { conclusion ?? status }
 }
 
 /// One pull request with its diff, checks, files and comments, and the actions taken on it.

@@ -24,6 +24,13 @@ public final class LocalGitBranchModel {
     /// The checked-out branch cannot be deleted.
     public func canDelete(_ branch: String) -> Bool { branch != status?.branch }
 
+    public func canCreateBranch(_ name: String) -> Bool {
+        !isBusy && !name.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// Fetching needs a signed-in GitHub account and no fetch already under way.
+    public func canFetch(isConnected: Bool) -> Bool { isConnected && fetchOperationId == nil }
+
     public func refresh() async {
         isBusy = true
         defer { isBusy = false }

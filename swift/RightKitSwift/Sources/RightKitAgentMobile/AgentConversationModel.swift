@@ -72,6 +72,8 @@ public final class AgentConversationModel {
 
     public var queuedInstructions: [QueuedInstruction] { queue.items }
     public var queuePaused: Bool { queue.isPaused }
+    /// Queued messages can be started by hand only between turns.
+    public var canResumeQueue: Bool { !isTurnActive && !queuedInstructions.isEmpty }
     public var lastTurnStopped: Bool { feed.lastTurnStopped }
 
     public var isSessionOnScreen = true {

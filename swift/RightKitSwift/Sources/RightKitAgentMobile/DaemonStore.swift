@@ -105,6 +105,11 @@ public final class DaemonStore {
         }
     }
 
+    /// The paired runtimes of one kind, in pairing order.
+    public func daemons(of kind: DaemonConfig.TargetKind) -> [DaemonConfig] {
+        daemons.filter { $0.targetKind == kind }
+    }
+
     /// The active runtime when it is of this kind, else the first paired one that is.
     public func preferred(_ kind: DaemonConfig.TargetKind) -> DaemonConfig? {
         if let active, active.targetKind == kind { return active }

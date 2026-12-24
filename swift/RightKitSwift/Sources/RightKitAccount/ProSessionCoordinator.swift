@@ -130,6 +130,9 @@ public final class ProSessionCoordinator<Store: ProStorefront>: ProLicenseSource
         self.onBridgePublishFailure = onBridgePublishFailure
     }
 
+    /// There is a signed-in account and an App Store purchase to link to it.
+    public var canLinkPurchase: Bool { account.status.signedIn && storeKit.hasPro }
+
     public func load() {
         guard let token = loadToken() else {
             claims = nil

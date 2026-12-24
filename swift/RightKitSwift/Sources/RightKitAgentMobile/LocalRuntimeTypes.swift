@@ -16,6 +16,16 @@ public struct LocalSessionBriefing: Decodable, Equatable, Sendable {
     public let knowledgeBriefing: String
 }
 
+extension LocalSessionBriefing {
+    /// The recap to show: the briefing's when there is a briefing, else the plain one; nil when blank.
+    public static func shownRecap(_ briefing: LocalSessionBriefing?, fallback: String?) -> String? {
+        guard let text = (briefing?.recap ?? fallback)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty
+        else { return nil }
+        return text
+    }
+}
+
 public struct LocalGoalStatus: Decodable, Equatable, Sendable {
     public let goal: String
     public let state: String

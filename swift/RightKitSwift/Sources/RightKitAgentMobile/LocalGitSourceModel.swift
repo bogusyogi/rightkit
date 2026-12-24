@@ -10,8 +10,13 @@ public final class LocalGitSourceModel {
     }
 
     public struct DiscardPreview: Equatable, Sendable {
+        public static let excerptLimit = 600
+
         public let path: String
         public let text: String
+
+        /// The start of the changes a discard would lose; nil when there is no text to show.
+        public var excerpt: String? { text.isEmpty ? nil : String(text.prefix(Self.excerptLimit)) }
     }
 
     public private(set) var status: LocalGitStatus?
