@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.5.0
+- **Breaking:** `security::redact_for_egress` and `security::MAX_SECURITY_{INPUT,OUTPUT}_BYTES` are removed; `lib_redaction::redact_for_egress` is the one redaction. The removed function left the token after `Bearer ` in place and panicked on text outside ASCII.
+- Fixed: redaction covers an `Authorization:` line, a whole private key block rather than its first line, a bearer token containing `+`, `/` or `=`, a URL password that also occurs earlier in the URL or has no user name, short JWT segments, and a 40-character run ending in `=` or bounded by `_`.
 
 - Fixed: `search` with a byte bound that cannot hold its next candidate gave a cursor back to that same candidate, so a caller following cursors never ended. The candidate is now named in `candidate_byte_ceiling` and passed; when the answer does not fit even without it, there is no cursor and `byte_bound_too_small` says to ask with a larger `maxBytes`.
 - Fixed: a page whose receipts did not fit is cut again to fill the room that is left, instead of ending nearly empty; and a paged answer is no longer refused as `blueprint_oversized` while what it repeats on every page can still be dropped. The dropped entries are `byte_ceiling` omissions, evidence keeps its path and hash, and a tight page may hold one item in all. `staleSources.pathsCount` holds the full count when the list of changed files is cut; the label used to count what was left.
