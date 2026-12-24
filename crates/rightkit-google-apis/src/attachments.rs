@@ -144,7 +144,7 @@ pub(crate) async fn calendar_text(
             let url = format!(
                 "https://gmail.googleapis.com/gmail/v1/users/me/messages/{message_id}/attachments/{id}"
             );
-            let resp: AttachResp = g.get_json(&url, &[]).await.map_err(String::from)?;
+            let resp: AttachResp = g.get_bulk_json(&url, &[]).await.map_err(String::from)?;
             resp.data
         }
         _ => body.data.clone(),
@@ -218,7 +218,7 @@ pub async fn download_attachment_with(
     let url = format!(
         "https://gmail.googleapis.com/gmail/v1/users/me/messages/{message_id}/attachments/{attachment_id}"
     );
-    let resp: AttachResp = g.get_json(&url, &[]).await.map_err(String::from)?;
+    let resp: AttachResp = g.get_bulk_json(&url, &[]).await.map_err(String::from)?;
 
     Ok(decode_b64url(&resp.data))
 }
@@ -282,7 +282,7 @@ pub async fn inline_images_reporting(
             let aurl = format!(
                 "https://gmail.googleapis.com/gmail/v1/users/me/messages/{message_id}/attachments/{aid}"
             );
-            match g.get_json::<AttachResp>(&aurl, &[]).await {
+            match g.get_bulk_json::<AttachResp>(&aurl, &[]).await {
                 Ok(resp) => decode_b64url(&resp.data),
                 Err(_) => {
                     complete = false;
