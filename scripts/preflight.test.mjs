@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { addDays } from "../packages/release/app-check.mjs";
+import { addDays, readObjects } from "../packages/release/app-check.mjs";
 import { cargoPackage, lockPathPackages, looksBinary, main, RULES, runRules } from "./preflight.mjs";
 
 const tree = (t, files) => {
@@ -484,4 +484,45 @@ test("scripts/retire-rightkit-alias.mjs still finds what it takes from preflight
   const dry = spawnSync(process.execPath, [fileURLToPath(new URL("./retire-rightkit-alias.mjs", import.meta.url)), "--dry-run", "--repo", fileURLToPath(new URL("../desktop-app-template", import.meta.url))], { encoding: "utf8" });
   assert.equal(dry.status, 0, dry.stderr);
   assert.match(dry.stdout, /invocation\(s\) in \d+ file\(s\) would move to rustright/);
+});
+
+// The batched readers must answer what one git process per name answered: a lost object or path is a finding lost.
+test("batched git reads: names with spaces, non-ASCII, a folder, a missing or outside path, and each commit's own message and files", (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preflight-batch-"));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const as = ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false"];
+  git(repo, "init", "-q", "-b", "main");
+  fs.mkdirSync(path.join(repo, "docs"));
+  fs.writeFileSync(path.join(repo, "docs", "é c.md"), "# C\n\n## One\n");
+  fs.writeFileSync(path.join(repo, "docs", "C.md"), "# C\n\n## One\n");
+  git(repo, "add", "-A");
+  git(repo, ...as, "commit", "-q", "-m", "start (#1)");
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  git(repo, "checkout", "-q", "--detach");
+  const commit = (message, file, text) => {
+    if (file) { fs.writeFileSync(path.join(repo, file), text); git(repo, "add", "-A"); }
+    git(repo, ...as, "commit", "-q", "--allow-empty", "--allow-empty-message", "-m", message);
+    return git(repo, "rev-parse", "HEAD").trim();
+  };
+  const specs = ["HEAD:docs/é c.md", "HEAD:docs", "HEAD:docs/none.md", "HEAD:../none.md", "HEAD:./docs/C.md"];
+  const read = readObjects(repo, specs, { batchBytes: 1 });
+  assert.deepEqual(specs.map((spec) => read.get(spec)?.type), ["blob", "tree", undefined, undefined, "blob"]);
+  assert.equal(read.get("HEAD:docs/é c.md").bytes.toString("utf8"), "# C\n\n## One\n");
+  const unnamed = commit("", "a b é.mjs", "1\n");
+  const empty = commit("changes nothing");
+  const absent = commit("x (#1)\n\nContract: docs/none.md#One", "b.mjs", "1\n");
+  const outside = commit("y (#1)\n\nContract: ../none.md#One", "b.mjs", "2\n");
+  commit("good (#1)\n\nContract: docs/C.md#One", "b.mjs", "3\n");
+  const saved = process.env.RK_PUSH_BEFORE;
+  t.after(() => { if (saved === undefined) delete process.env.RK_PUSH_BEFORE; else process.env.RK_PUSH_BEFORE = saved; });
+  delete process.env.RK_PUSH_BEFORE;
+  const found = RULES.find((rule) => rule.id === "commit-citations").run({ repo, commit: "HEAD" }).map((f) => f.problem);
+  const at = (sha, subject) => `commit ${sha.slice(0, 12)} (${subject}) `;
+  assert.deepEqual(found, [
+    `${at(unnamed, "")}cites no issue`,
+    `${at(unnamed, "")}changes code or behaviour but has no \`Contract: <file>#<section>\` line`,
+    `${at(empty, "changes nothing")}cites no issue`,
+    `${at(absent, "x (#1)")}cites the contract file docs/none.md, which that commit does not hold`,
+    `${at(outside, "y (#1)")}cites the contract file ../none.md, which that commit does not hold`,
+  ]);
 });
