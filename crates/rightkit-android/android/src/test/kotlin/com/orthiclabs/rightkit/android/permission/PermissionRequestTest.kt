@@ -19,6 +19,27 @@ class PermissionRequestTest {
     }
 
     @Test
+    fun aSecondScreenDoesNotTakeTheFirstOnesAnswer() {
+        // What the platform registry keeps: one callback for each key, the last registered.
+        val callbacks = mutableMapOf<String, (Boolean) -> Unit>()
+        val asked = mutableListOf<String>()
+        fun screen(caller: String, onState: (PermissionState) -> Unit) =
+            PermissionRequest.register(false, "camera", caller, onState) { key, answer ->
+                callbacks[key] = answer
+                PermissionRequest.Launcher(launch = { asked += key }, release = { callbacks.remove(key) })
+            }
+        val first = screen("first") {}
+        val second = screen("second") {}
+
+        first.ask()
+        second.close()
+        callbacks.getValue(asked.single())(true)
+
+        assertEquals(PermissionState(granted = true), first.state)
+        assertEquals(PermissionState(granted = false), second.state)
+    }
+
+    @Test
     fun aRefusalIsKeptUntilTheNextAnswer() {
         val request = request(held = false)
         assertEquals(PermissionState(granted = false), request.state)
