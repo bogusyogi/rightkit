@@ -10,8 +10,14 @@ const CARGO_HEADER = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/;
 const CARGO_TARGET = /^target\s*\.\s*(?:'[^']*'|"[^"]*"|[^.'"]+)\s*\./;
 // The line up to its comment; a `#` inside a string is not one.
 const CARGO_CODE = /^(?:[^"'#]|"(?:[^"\\]|\\.)*"|'[^']*')*/;
-const CARGO_BARE = /^(\s*"?[A-Za-z0-9_-]+"?\s*=\s*")([=^~]?)(\d+\.\d+\.\d+)(")/;
-const CARGO_KEYED = /(\bversion\s*=\s*")([=^~]?)(\d+\.\d+\.\d+)(")/;
+// A pinned version, its pre-release part (`-rc.37`) included.
+const VERSION = String.raw`\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?`;
+const CARGO_BARE = new RegExp(String.raw`^(\s*"?[A-Za-z0-9_-]+"?\s*=\s*")([=^~]?)(${VERSION})(")`);
+const CARGO_KEYED = new RegExp(String.raw`(\bversion\s*=\s*")([=^~]?)(${VERSION})(")`);
+const OWN_VERSION = new RegExp(String.raw`^\s*version\s*=\s*"([=^~]?)(${VERSION})"`);
+const BARE_VALUE = new RegExp(String.raw`^"([=^~]?)(${VERSION})"`);
+const KEYED_VALUE = new RegExp(String.raw`\bversion\s*=\s*"([=^~]?)(${VERSION})"`);
+const NPM_SPEC = new RegExp(String.raw`^([\^~=]?)(${VERSION})$`);
 
 /**
  * The RightKit pins of one Cargo.toml: `name = "1"`, `name = { version = "1", package = "real" }` and own-table
@@ -41,7 +47,7 @@ export function cargoPins(text) {
       const pkg = line.match(/^\s*package\s*=\s*"([^"]+)"/);
       if (pkg) own.name = pkg[1];
       if (/^\s*(?:path|git)\s*=/.test(line)) own.skip = true;
-      const version = line.match(/^\s*version\s*=\s*"([=^~]?)(\d+\.\d+\.\d+)"/);
+      const version = line.match(OWN_VERSION);
       if (version) { own.index = index; own.current = version[2]; }
       return;
     }
@@ -50,10 +56,10 @@ export function cargoPins(text) {
     if (!dep) return;
     const value = dep[2];
     if (value.startsWith('"')) {
-      const bare = value.match(/^"([=^~]?)(\d+\.\d+\.\d+)"/);
+      const bare = value.match(BARE_VALUE);
       if (bare && dep[1].startsWith("rightkit-")) pins.push({ index, name: dep[1], current: bare[2], pattern: CARGO_BARE });
     } else if (value.startsWith("{") && !/\b(?:path|git)\s*=/.test(value)) {
-      const version = value.match(/\bversion\s*=\s*"([=^~]?)(\d+\.\d+\.\d+)"/);
+      const version = value.match(KEYED_VALUE);
       const name = value.match(/\bpackage\s*=\s*"([^"]+)"/)?.[1] ?? dep[1];
       if (version && name.startsWith("rightkit-")) pins.push({ index, name, current: version[2], pattern: CARGO_KEYED });
     }
@@ -71,7 +77,15 @@ export function loadRightkitVersions() {
 }
 
 const numeric = (value) => String(value).split("-")[0].split(".").map((part) => Number.parseInt(part, 10) || 0);
-const newer = (candidate, current) => { const a = numeric(candidate); const b = numeric(current); for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return a[i] > b[i]; return false; };
+const prerelease = (value) => String(value).match(/^[^-+]*-([^+]*)/)?.[1] ?? "";
+// The three numbers first; then a release is above its own pre-releases, and those order by their numbers (rc.5 < rc.37).
+const newer = (candidate, current) => {
+  const a = numeric(candidate); const b = numeric(current);
+  for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return a[i] > b[i];
+  const x = prerelease(candidate); const y = prerelease(current);
+  if (x === y) return false;
+  return !x || (y !== "" && x.localeCompare(y, "en", { numeric: true }) > 0);
+};
 export const breakingBump = (from, to) => { const a = numeric(from); const b = numeric(to); return a[0] === 0 && b[0] === 0 ? a[1] !== b[1] : a[0] !== b[0]; };
 const latestFor = (versions, ecosystem, name) => versions.registry
   ? versions.registry[ecosystem]?.[name]
@@ -91,7 +105,7 @@ export function rightkitDrift(appRoot, versions = loadRightkitVersions()) {
       let manifest; try { manifest = JSON.parse(text); } catch { continue; }
       for (const section of DEPENDENCY_SECTIONS) {
         for (const [name, spec] of Object.entries(manifest[section] ?? {})) {
-          const match = name.startsWith("@rightkit/") && typeof spec === "string" ? spec.match(/^([\^~=]?)(\d+\.\d+\.\d+)$/) : null;
+          const match = name.startsWith("@rightkit/") && typeof spec === "string" ? spec.match(NPM_SPEC) : null;
           const latest = match && latestFor(versions, "npm", name);
           if (latest && newer(latest, match[2])) drift.push({ ecosystem: "npm", name, file, current: match[2], latest, breaking: breakingBump(match[2], latest) });
         }
@@ -137,7 +151,8 @@ export function applyRightkitAdoption(appRoot, versions = loadRightkitVersions()
       const manifest = JSON.parse(text);
       for (const item of items) for (const section of DEPENDENCY_SECTIONS) {
         const spec = manifest[section]?.[item.name];
-        if (typeof spec === "string") manifest[section][item.name] = spec.replace(item.current, item.latest);
+        // Only the section that pins this very version: `0.6.120` is also the start of `0.6.120-rc.5`.
+        if (typeof spec === "string" && spec.match(NPM_SPEC)?.[2] === item.current) manifest[section][item.name] = spec.replace(item.current, item.latest);
       }
       text = `${JSON.stringify(manifest, null, 2)}\n`;
     } else {
