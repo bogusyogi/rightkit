@@ -32,3 +32,40 @@ impl RecentToasts {
         true
     }
 }
+
+/// The ids of messages already taken, so one delivered twice is shown once.
+#[derive(Debug, Default)]
+pub struct RecentIds {
+    seen: Vec<String>,
+}
+
+impl RecentIds {
+    pub const fn new() -> Self {
+        Self { seen: Vec::new() }
+    }
+
+    /// Whether `id` is new; remembers it, keeping at most `most`.
+    pub fn first_sight(&mut self, id: &str, most: usize) -> bool {
+        if self.seen.iter().any(|known| known == id) {
+            return false;
+        }
+        self.seen.push(id.to_string());
+        if self.seen.len() > most {
+            self.seen.remove(0);
+        }
+        true
+    }
+
+    pub fn last(&self) -> Option<&str> {
+        self.seen.last().map(String::as_str)
+    }
+}
+
+/// `message` without control characters, cut to `most` characters.
+pub fn plain(message: &str, most: usize) -> String {
+    message
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(most)
+        .collect()
+}

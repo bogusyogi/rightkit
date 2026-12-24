@@ -45,6 +45,7 @@ desktop-context = [
 rightkit-roots = { version = "0.3.0", path = "../rightkit-roots", optional = true }
 
 [target.'cfg(windows)'.dependencies]
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-child-process = { version = "0.5.14", path = "../rightkit-child-process", optional = true }
 serde_json = { version = "1" }
 windows = { version = "0.62", features = [
@@ -111,6 +112,13 @@ continuous = "held-resource"
 continuous_reason = "sleep: fixed settle and key-delay pauses inside one automation action (engine.rs, delivery.rs, macos/events.rs, macos/appkit.rs, win/sys.rs, desktop/verified_fill.rs: bounded settle, poll and restore waits inside one fill, each with a deadline of at most 1.5 s, plus one modal Win32 popup-menu loop in pick_native that ends when the user chooses or dismisses and owns its menu and owner window only for that call); thread-spawn: FocusWatch sampler (focus.rs) started and joined by finish() around one action, caller-bounded but it has no Drop stop so a forgotten finish() would leak a sampler; element store is capped at STORE_CAP 8; offscreen.rs: resident-static ACTIVE is one Mutex<Option<Active>> holding at most the single current offscreen session (install refuses a second; cleared by end), and launch_offscreen spawns the driven app as a child owned by OffscreenLaunch (killed by end() and on Drop, and on a failed launch) and polls its report file with 50 ms sleeps until the caller timeout; clipboard.rs / win/clip.rs: ClipboardWatcher owns one message-only listener window and its thread, stopped and joined by Drop (a macOS watcher is one polling thread of 100 ms NSPasteboard changeCount reads, stopped and joined by Drop), so none outlives its handle; macos/background.rs: waited short-lived lsappinfo, open, pgrep and screencapture children plus fixed event pauses; control/lease_store.rs: one small atomic file write per lease state change; no listener, timer or watcher (reviewed 2026-10-11, moved-in code reviewed 2026-10-15)"
 
 # One Cargo workspace and lock per crate (rightkit#1285).
+
+[[package.metadata.rightkit.resources]]
+api = "win::shown_chat::serve_typing"
+file = "src/win/shown_chat.rs"
+holds = ["thread", "memory"]
+scale = "one thread per process; it asks the host once per poll interval and types at most one request at a time"
+release = "process exit"
 
 [[package.metadata.rightkit.resources]]
 api = "PasteEventProbe::start"
