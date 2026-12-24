@@ -1,8 +1,6 @@
 // The `tauri_host` commands. `build.rs` publishes them to a dependent's build script
 // (`DEP_RIGHTKIT_DOCUMENT_WORKSPACE_COMMANDS`); `tests/command_list.rs` holds this list to the sources.
 
-pub const GROUP: &str = "rk-documents";
-
 pub const COMMANDS: &[&str] = &[
     "choose_site_root",
     "clear_recent",

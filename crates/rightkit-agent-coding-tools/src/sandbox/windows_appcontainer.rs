@@ -3153,7 +3153,7 @@ mod imp {
             let parts: Vec<&str> = path.split(';').collect();
             assert_eq!(parts[0], "C:\\Windows\\System32");
             assert_eq!(parts[1], "C:\\Windows");
-            assert!(parts.iter().any(|d| *d == "C:\\Program Files\\Git\\cmd"));
+            assert!(parts.contains(&"C:\\Program Files\\Git\\cmd"));
             assert!(parts.contains(&"D:\\tools"));
             assert_eq!(
                 parts

@@ -185,8 +185,8 @@ impl HelloOwnerKey {
             Some((id, _)) => {
                 let credential = self.key()?;
                 match credential.public_key().map_err(err)? {
-                    Some(public) if key_id_of(&pkcs1(public)?) == *id => Some(credential),
-                    _ => None,
+                    Some(public) => (key_id_of(&pkcs1(public)?) == *id).then_some(credential),
+                    None => None,
                 }
             }
             None => None,

@@ -706,7 +706,9 @@ mod network_folder_tests {
     use crate::documents::{FileFingerprint, RawDocument, WriteDocumentResult};
     use crate::folder_search::{run_folder_search, FolderSearchRequest};
     use crate::grants::authorize_existing_for_read;
-    use crate::library::{list_pins, toggle_pin_dir};
+    #[cfg(unix)]
+    use crate::library::list_pins;
+    use crate::library::toggle_pin_dir;
     use crate::path_text::text_below;
     use std::cell::RefCell;
 

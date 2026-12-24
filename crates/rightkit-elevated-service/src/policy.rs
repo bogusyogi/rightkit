@@ -1204,7 +1204,7 @@ mod tests {
             identity_stem(&PathBuf::from(system32()).join("cmd.exe")),
             Some("cmd")
         );
-        let hosts = PathBuf::from(system_root())
+        let hosts = system_root()
             .join("System32")
             .join("drivers")
             .join("etc")
