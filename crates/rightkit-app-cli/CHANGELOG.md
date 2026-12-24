@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0 (unpublished)
+- **Breaking**, not compiled: `PeerCommand::transient` is gone; `peer_job::TRANSIENT` names the refusals that are waited out.
 - Additive, moved from a host, not compiled: `devices::{listed_device, DeviceWords}`.
 - Additive, moved from an app, not compiled: `health::{Cause, CauseStanding, cause_standing}`, a health record whose details stand in for its reasons.
 - Additive, moved from an app, not compiled: `account_cmd::{AccountCommand, BadAccount}`, `args::help_asked`, `health::{Standing, standing}` and `engine::Failure::coded_line`.

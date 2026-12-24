@@ -233,3 +233,65 @@ pub fn answer_once(
     }
     Ok(text.to_string())
 }
+
+/// [`answer_once`] that keeps what it answered: `keep` hears the question and the answer, and
+/// `setup` is said instead of the reason when no provider can answer.
+pub fn answer_kept(
+    host: &dyn AnswerHost,
+    question: &str,
+    max_bytes: usize,
+    setup: &str,
+    keep: impl FnOnce(&str, &str),
+) -> Result<String, (&'static str, String)> {
+    kept(
+        answer_once(host, question, max_bytes),
+        question,
+        setup,
+        keep,
+    )
+}
+
+fn kept(
+    answered: Result<String, (&'static str, String)>,
+    question: &str,
+    setup: &str,
+    keep: impl FnOnce(&str, &str),
+) -> Result<String, (&'static str, String)> {
+    match answered {
+        Ok(answer) => {
+            keep(question, &answer);
+            Ok(answer)
+        }
+        Err(("no_provider", _)) => Err(("no_provider", setup.to_string())),
+        Err(refused) => Err(refused),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kept;
+
+    #[test]
+    fn only_an_answer_is_kept_and_no_provider_says_how_to_set_up() {
+        let mut heard = Vec::new();
+        let ok = kept(Ok("a".into()), " q ", "set up", |q, a| {
+            heard.push((q.to_string(), a.to_string()))
+        });
+        assert_eq!(ok, Ok("a".to_string()));
+        assert_eq!(heard, [(" q ".to_string(), "a".to_string())]);
+        let none = kept(
+            Err(("no_provider", "why".into())),
+            "q",
+            "set up",
+            |_, _| unreachable!(),
+        );
+        assert_eq!(none, Err(("no_provider", "set up".to_string())));
+        let failed = kept(
+            Err(("timed_out", "why".into())),
+            "q",
+            "set up",
+            |_, _| unreachable!(),
+        );
+        assert_eq!(failed, Err(("timed_out", "why".to_string())));
+    }
+}

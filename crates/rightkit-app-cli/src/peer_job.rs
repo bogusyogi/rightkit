@@ -87,6 +87,14 @@ pub fn parse(arguments: &[String]) -> Result<Parsed, Refused> {
     }))
 }
 
+/// Refusal codes of a peer job that pass on their own and are waited out.
+pub const TRANSIENT: [&str; 4] = [
+    "host_unreachable",
+    "request_failed",
+    "mesh_off",
+    "engine_unavailable",
+];
+
 /// What the program's remote job command is called, how long it waits and what it says.
 pub struct PeerCommand<'a> {
     /// The engine method, named in failure receipts.
@@ -103,8 +111,6 @@ pub struct PeerCommand<'a> {
     pub gave_up: &'a str,
     pub reconnect: Duration,
     pub retry: Duration,
-    /// Refusal codes that are waited out.
-    pub transient: &'a [&'a str],
     /// Why the id is missing when the engine did not return one.
     pub missing_id: &'a str,
     /// The line for `(device, id)` while the other computer's owner is asked.
@@ -164,7 +170,7 @@ pub fn run(
         gave_up: Failure::Unknown(spec.gave_up.to_string()),
         reconnect: spec.reconnect,
         retry: spec.retry,
-        transient: spec.transient,
+        transient: &TRANSIENT,
     };
     let followed = request::follow_job(&id, &rules, follow, |step| match step {
         JobStep::Reconnecting => {
@@ -218,6 +224,20 @@ fn exit_of(code: Option<i64>, timed_out: bool) -> Result<(), u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_refusals_that_pass_are_waited_out() {
+        assert_eq!(
+            TRANSIENT,
+            [
+                "host_unreachable",
+                "request_failed",
+                "mesh_off",
+                "engine_unavailable"
+            ]
+        );
+        assert!(!TRANSIENT.contains(&"denied"));
+    }
 
     #[test]
     fn only_a_job_that_finished_in_time_passes_its_code_on() {

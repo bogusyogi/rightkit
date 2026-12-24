@@ -421,6 +421,14 @@ impl<H: MeshHost> Mesh<H> {
         self.table().knows(transfer_id) || self.record_of(transfer_id).is_some()
     }
 
+    /// Refuses, with the error code, a transfer that neither the table nor a send record knows.
+    pub(crate) fn require_known(&'static self, transfer_id: &str) -> Result<(), &'static str> {
+        if self.knows_transfer(transfer_id) {
+            Ok(())
+        } else {
+            Err("not_found")
+        }
+    }
     pub(crate) fn record_of(&'static self, transfer_id: &str) -> Option<SendRecord> {
         self.records().of(transfer_id)
     }

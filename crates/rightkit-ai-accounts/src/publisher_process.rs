@@ -26,6 +26,17 @@ pub enum PublisherSeen {
     Unknown,
 }
 
+impl PublisherSeen {
+    /// Whether the publisher runs; `None` when the process list could not say.
+    pub fn running(self) -> Option<bool> {
+        match self {
+            PublisherSeen::Running(_) => Some(true),
+            PublisherSeen::Absent => Some(false),
+            PublisherSeen::Unknown => None,
+        }
+    }
+}
+
 /// The publisher's program installed beside `exe`, on macOS and Windows.
 pub fn program_beside(
     publisher: &Publisher<'_>,
@@ -236,4 +247,17 @@ pub fn process_alive(seen: PublisherProcess) -> bool {
     system
         .process(pid)
         .is_some_and(|p| p.start_time() == seen.started)
+}
+
+#[cfg(test)]
+mod seen_tests {
+    use super::*;
+
+    #[test]
+    fn an_unreadable_process_list_is_neither_running_nor_not() {
+        let process = PublisherProcess { pid: 1, started: 2 };
+        assert_eq!(PublisherSeen::Running(process).running(), Some(true));
+        assert_eq!(PublisherSeen::Absent.running(), Some(false));
+        assert_eq!(PublisherSeen::Unknown.running(), None);
+    }
 }
