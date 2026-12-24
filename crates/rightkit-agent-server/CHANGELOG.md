@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0
+- In the web client, approving a plan right after picking a mode such as Ask could switch the chat to accept-edits; `resolvePlan` now waits for the pick before approving, and if the pick fails sends nothing and leaves the plan pending. Not compiled.
 - Approving a plan set accept-edits even after the user had picked another mode such as Ask; it now switches only a chat still in Plan mode. Not compiled.
 - In the web client a message sent right after a mode pick could run in the old mode; `sendMessage` and `submitDraft` now wait for the pick, and send nothing if it fails. Not compiled.
 - Approving a plan answered before the chat had left Plan mode, so the screen could read Plan again, and a mode picked at once could be overwritten; `resolve-plan` now switches to accept-edits before it answers. Not compiled.

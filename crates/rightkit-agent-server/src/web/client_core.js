@@ -317,9 +317,13 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
   // The permission mode pick on its way, per session.
   const picks = new Map();
 
+  async function picksSettled(sessionId) {
+    for (let pick = picks.get(sessionId); pick; pick = picks.get(sessionId)) await pick;
+  }
+
   // Waits for it, and rejects with its error, sending nothing, when it fails.
   async function sendMessage(session, text) {
-    for (let pick = picks.get(session.id); pick; pick = picks.get(session.id)) await pick;
+    await picksSettled(session.id);
     const body = { text };
     if (session.workspaceRoot) body.workspaceRoot = session.workspaceRoot;
     return api("POST", `${sessionPath(session.id)}/messages`, body);
@@ -357,8 +361,11 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     api("POST", `${sessionPath(sessionId)}/tool-approval`, { toolCallId, approved });
   const answerQuestion = (sessionId, questionId, answers) =>
     api("POST", `${sessionPath(sessionId)}/answer-question`, { questionId, answers });
-  const resolvePlan = (sessionId, planId, approved) =>
-    api("POST", `${sessionPath(sessionId)}/resolve-plan`, { planId, approved });
+  // Approving also sets the mode at the daemon, so it waits for the pick as a send does.
+  async function resolvePlan(sessionId, planId, approved) {
+    if (approved) await picksSettled(sessionId);
+    return api("POST", `${sessionPath(sessionId)}/resolve-plan`, { planId, approved });
+  }
 
   // replies[i] = { typed, chosen } for questions[i]; an unanswered question is left out.
   function questionAnswers(questions, replies) {

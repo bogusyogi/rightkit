@@ -632,6 +632,8 @@ export async function resolvePlan(
   planId: string,
   approved: boolean,
 ): Promise<void> {
+  // Approving also sets the mode at the daemon, so a pick on its way must land first.
+  if (approved) await permissionModeSettled(sessionId);
   await requestDaemonApi(config, "postSessionsByIdResolvePlan", {
     pathParams: { id: sessionId },
     body: { planId, approved },
