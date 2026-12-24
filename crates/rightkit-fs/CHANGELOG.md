@@ -3,6 +3,10 @@
 ## 0.5.6
 
 - Additive: `trash::list_for`, the trash that holds what was at a path; on Windows only that drive's Recycle Bin is read. Written, not compiled.
+- Fixed: in a folder shared between computers, `sweep_owned_temps` could remove a temp another computer was still writing, because its process looked dead here. An owned-temp record now names its computer; records of another computer, and older records naming none, are kept. A computer named `localhost...` counts as unnamed, since two can share that name: its temps are never swept. Not compiled.
+- Fixed: two computers with the same name (cloned Linux machines, Windows names cut at 15 characters, containers) could remove each other's live temps on a shared folder. A record now also carries a hash of the machine id and one of the boot session (on Linux with the pid namespace), and `sweep_owned_temps` removes a temp only when name and both hashes match, so it keeps what was left before a reboot. Records lacking any of them, and computers where one cannot be read (systems other than Linux, macOS and Windows), keep their temps. The `fs` feature now pulls `sha2`. Not compiled.
+- Added: `sweep_owned_temps_in_local_only_dir`, for a folder only this computer writes. It needs name and machine id to match but not the boot session, so it also removes temps left before a reboot. Not compiled.
+- Fixed, not compiled (Mac, Linux): `FileKey::of_path` no longer opens the file. Closing it released every lock this process held on that file, those of a live SQLite database included. A file this process may not read now has an identity too.
 - Additive, from a host: `named` and additions to `tree`. Written, not compiled.
 - Fixed, not compiled: `publish_dir_retaining` and `RetainedPublish::rollback` work on a volume without an exclusive rename (exFAT, some shares), with the same directory fallback as `publish_dir`. They were refused there.
 - Fixed, not compiled: `RetainedPublish::commit` also removes read-only files of the previous tree (Windows), as `publish_dir` does.

@@ -620,7 +620,8 @@ export interface RouteAlternative {
   model: string;
   cloud: boolean;
   states: { configured: boolean; installed: boolean | null; qualified: boolean | null; usable: boolean };
-  est_usd: number;
+  /** `null` when no price is known (`est_source` is `unknown`). */
+  est_usd: number | null;
   est_source: string;
   eligible: boolean;
   reason: string;

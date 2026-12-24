@@ -1,6 +1,9 @@
 //! Canonical detokenization cases (mandatory fillers, digit joins): token sequences that an
 //! end-to-end run cannot feed one by one.
-use rightkit_asr::parakeet_core::{assemble_pieces, assemble_timed_pieces, DecodedPiece, DetokPolicy};
+use rightkit_asr::parakeet_core::{
+    assemble_pieces, assemble_timed_pieces, strip_mandatory_fillers_text,
+    strip_mandatory_fillers_text_for, DecodedPiece, DetokPolicy,
+};
 
 /// Name, vocabulary pieces, expected text.
 const CASES: &[(&str, &[&str], &str)] = &[
@@ -60,4 +63,24 @@ fn timed_detok_preserves_timing_and_applies_display_spacing() {
 fn ios_legacy_mode_does_not_secretly_add_at60_repair() {
     let got = assemble_pieces(["▁at", "6", "0"], DetokPolicy::sentencepiece_only(false));
     assert_eq!(got.text, "at60");
+}
+
+#[test]
+fn um_is_a_word_unless_the_speech_is_known_to_be_english() {
+    let pieces: Vec<DecodedPiece> = ["\u{2581}uh", "\u{2581}um", "\u{2581}fünf", "\u{2581}Um", "."]
+        .iter()
+        .enumerate()
+        .map(|(i, piece)| DecodedPiece {
+            token_id: i,
+            piece: (*piece).into(),
+            start: i as f32,
+            end: i as f32 + 1.0,
+        })
+        .collect();
+    let timed = assemble_timed_pieces(&pieces, DetokPolicy::canonical_rust());
+    assert_eq!(timed.text, "um fünf Um.");
+
+    assert_eq!(strip_mandatory_fillers_text("uh um homem"), "um homem");
+    assert_eq!(strip_mandatory_fillers_text_for("Uh, um, hello", false), "um, hello");
+    assert_eq!(strip_mandatory_fillers_text_for("Uh, um, hello", true), "hello");
 }

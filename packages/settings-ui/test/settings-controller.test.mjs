@@ -69,3 +69,42 @@ test("another failure reports its text and keeps the committed base", async () =
   await settings.settled();
   assert.deepEqual(seen.saves[1], [{ a: 1, b: 3 }, "r1"]);
 });
+
+test("a refused edit leaves the page, a later edit of the same key stays", async () => {
+  let refuse = 1;
+  const { seen, settings } = page(() => {
+    if (refuse-- > 0) throw new Error("folder not allowed");
+    return "r2";
+  });
+  await settings.load();
+  settings.save({ a: 2 });
+  await settings.settled();
+  assert.deepEqual(seen.shown, { a: 1, b: 1 });
+  assert.equal(seen.errors.at(-1), "Error: folder not allowed");
+
+  refuse = 1;
+  settings.save({ a: 3, b: 3 });
+  settings.save({ a: 4 });
+  await settings.settled();
+  assert.deepEqual(seen.shown, { a: 4, b: 1 });
+  assert.deepEqual(seen.saves.at(-1), [{ a: 4, b: 1 }, "r1"]);
+});
+
+test("an edit made while a conflict is being read again stays on the page once saved", async () => {
+  let release;
+  let conflict = true;
+  const p = page(() => {
+    if (!conflict) return "r8";
+    conflict = false;
+    p.write(new Promise((resolve) => (release = resolve)));
+    throw new Error("conflict");
+  });
+  await p.settings.load();
+  p.settings.save({ a: 2 });
+  await new Promise((resolve) => setImmediate(resolve));
+  p.settings.save({ b: 3 });
+  release({ settings: { a: 9, b: 9 }, revision: "r7" });
+  await p.settings.settled();
+  assert.deepEqual(p.seen.saves.at(-1), [{ a: 9, b: 3 }, "r7"]);
+  assert.deepEqual(p.seen.shown, { a: 9, b: 3 });
+});

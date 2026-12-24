@@ -72,6 +72,12 @@ function problemOf(e: unknown): LoginProblem {
   return e instanceof MissingNonce ? { kind: "key", key: "noApprovalNonce" } : { kind: "text", text: errText(e) };
 }
 
+/** The list in a host's answer. Throws `shapeError` when it is not a list. */
+export function listAnswer<T>(answer: unknown, shapeError: string): T[] {
+  if (!Array.isArray(answer)) throw new Error(shapeError);
+  return answer as T[];
+}
+
 /** The sites of a sign-in joined for a line, or null when there are none. */
 export function sitesList(sites: string[] | undefined): string | null {
   return sites && sites.length > 0 ? sites.join(", ") : null;
@@ -81,9 +87,11 @@ export function sitesList(sites: string[] | undefined): string | null {
 export function useBrowserLogins(client: BrowserLoginsClient, devices: BrowserDevice[]) {
   const [logins, setLogins] = useState<Record<string, DeviceLogins>>({});
   const [busy, setBusy] = useState<string | null>(null);
+  // Why an approve or deny failed, kept apart from the timed read so that read does not erase it.
+  const [failed, setFailed] = useState<Record<string, LoginProblem | null>>({});
   const key = devices.map((d) => d.id).join("\n");
 
-  const load = useCallback(() => {
+  const read = useCallback(() => {
     const ids = key === "" ? [] : key.split("\n");
     for (const id of ids) {
       Promise.all([client.pending(id), client.sessions(id)])
@@ -100,48 +108,61 @@ export function useBrowserLogins(client: BrowserLoginsClient, devices: BrowserDe
   }, [client, key]);
 
   useEffect(() => {
-    load();
-    const timer = visibleInterval(load, REFRESH_MS);
+    read();
+    const timer = visibleInterval(read, REFRESH_MS);
     return () => clearVisibleInterval(timer);
-  }, [load]);
+  }, [read]);
 
-  const setProblem = (device: string, e: unknown) => {
-    setLogins((all) => ({ ...all, [device]: { ...(all[device] ?? { requests: [], sessions: [] }), problem: problemOf(e) } }));
+  const load = useCallback(() => {
+    setFailed({});
+    read();
+  }, [read]);
+
+  const setProblem = (device: string, problem: LoginProblem | null) => {
+    setFailed((all) => ({ ...all, [device]: problem }));
   };
 
   const approve = (device: string, request: BrowserRequest) => {
     setBusy(request.id);
+    setProblem(device, null);
     client
       .challenge(device, request.id)
       .then((c) => {
         if (!c?.nonce) throw new MissingNonce();
         return client.approve(device, request.id, c.nonce);
       })
-      .catch((e: unknown) => setProblem(device, e))
+      .catch((e: unknown) => setProblem(device, problemOf(e)))
       .finally(() => {
         setBusy(null);
-        load();
+        read();
       });
   };
 
   const deny = (device: string, request: BrowserRequest) => {
     setBusy(request.id);
+    setProblem(device, null);
     client
       .deny(device, request.id)
-      .catch((e: unknown) => setProblem(device, e))
+      .catch((e: unknown) => setProblem(device, problemOf(e)))
       .finally(() => {
         setBusy(null);
-        load();
+        read();
       });
   };
 
-  return { logins, busy, load, approve, deny };
+  const shown = Object.fromEntries(
+    Object.entries(logins).map(([id, state]) => [id, { ...state, problem: failed[id] ?? state.problem }]),
+  );
+
+  return { logins: shown, busy, load, approve, deny };
 }
 
 /** The live page of one session the owner drives: frames read on a timer, and the clicks, keys, text and scrolls sent back. */
 export function useLiveSession(client: BrowserLoginsClient, device: string, session: string, onDone: () => void) {
   const [frame, setFrame] = useState<BrowserFrame | null>(null);
-  const [problem, setProblem] = useState<LoginProblem | null>(null);
+  const [readProblem, setReadProblem] = useState<LoginProblem | null>(null);
+  // Kept apart from `readProblem`: the next frame must not erase why an input or Done failed.
+  const [actionProblem, setActionProblem] = useState<LoginProblem | null>(null);
   const [text, setText] = useState("");
   const [reveal, setReveal] = useState(false);
   const seq = useRef(0);
@@ -158,13 +179,13 @@ export function useLiveSession(client: BrowserLoginsClient, device: string, sess
       client
         .frame(device, session, seq.current)
         .then((next) => {
-          setProblem(null);
+          setReadProblem(null);
           if (next && next.seq !== seq.current) {
             seq.current = next.seq;
             setFrame(next);
           }
         })
-        .catch((e: unknown) => setProblem(problemOf(e)))
+        .catch((e: unknown) => setReadProblem(problemOf(e)))
         .finally(() => {
           inFlight.current = false;
         });
@@ -182,7 +203,8 @@ export function useLiveSession(client: BrowserLoginsClient, device: string, sess
   );
 
   const send = (events: BrowserInput[]) => {
-    client.input(device, session, events).catch((e: unknown) => setProblem(problemOf(e)));
+    setActionProblem(null);
+    client.input(device, session, events).catch((e: unknown) => setActionProblem(problemOf(e)));
   };
 
   const onClick = (e: MouseEvent<HTMLImageElement>) => {
@@ -220,16 +242,18 @@ export function useLiveSession(client: BrowserLoginsClient, device: string, sess
     send(typed === "" ? [{ type: "key", key: "Enter" }] : [{ type: "text", text: typed }, { type: "key", key: "Enter" }]);
   };
 
+  // The view is closed only when Done worked: otherwise its error would go with it.
   const finish = () => {
+    setActionProblem(null);
     client
       .done(device, session)
-      .catch((e: unknown) => setProblem(problemOf(e)))
-      .finally(onDone);
+      .then(() => onDone())
+      .catch((e: unknown) => setActionProblem(problemOf(e)));
   };
 
   return {
     frame,
-    problem,
+    problem: actionProblem ?? readProblem,
     text,
     setText,
     reveal,

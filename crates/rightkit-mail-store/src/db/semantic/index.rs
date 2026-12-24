@@ -152,15 +152,20 @@ pub fn prepare_step(
 
     let rows = read_pending_batch(read_conn, account_id, state.cursor_rowid, INDEX_BATCH)?;
     if rows.is_empty() {
-        // Only mark "done" once the cursor has actually reached the current
-        // max rowid — an empty batch at a stale cursor is "caught up for
-        // now", not "done forever".
-        let max_rowid = max_message_rowid(read_conn, account_id)?;
-        state.embed_model_id = model_id.to_string();
-        state.embed_dim = STORED_DIM as i64;
-        state.pipeline_key = Some(pipeline_key.to_string());
-        state.done = state.cursor_rowid >= max_rowid;
-        storage::upsert_index_state(write_conn, &state)?;
+        // Read again on the writer, so no new message or rewind falls between
+        // these reads and the write.
+        let mut state = storage::get_index_state(write_conn, account_id)?;
+        let max_rowid = max_message_rowid(write_conn, account_id)?;
+        if read_pending_batch(write_conn, account_id, state.cursor_rowid, 1)?.is_empty() {
+            // Every message past the cursor already has a vector (a rewind
+            // re-embeds only the changed row), so the cursor moves to the end.
+            state.embed_model_id = model_id.to_string();
+            state.embed_dim = STORED_DIM as i64;
+            state.pipeline_key = Some(pipeline_key.to_string());
+            state.cursor_rowid = state.cursor_rowid.max(max_rowid);
+            state.done = true;
+            storage::upsert_index_state(write_conn, &state)?;
+        }
         return Ok(StepPlan::Idle);
     }
     Ok(StepPlan::Embed(PendingBatch { state, rows }))

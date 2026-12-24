@@ -12,7 +12,22 @@ export function appendTranscriptMessage(
     : [...rows.filter((existing) => existing.id !== row.id), row];
 }
 
+// Kinds the daemon never stores. Each carries the number of the newest stored event, so it is
+// neither a repeat of that event nor a new resume position.
+const LIVE_ONLY_KINDS: ReadonlySet<string> = new Set([
+  "assistantDelta",
+  "toolOutputDelta",
+  "toolArgumentsPartial",
+  "persistenceFailed",
+]);
+
+export function isLiveOnlyEvent(event: { $kind: string }): boolean {
+  return LIVE_ONLY_KINDS.has(event.$kind);
+}
+
 export function appendProtocolEvent(rows: ProtocolEvent[], event: ProtocolEvent): ProtocolEvent[] {
+  // A live event kept here would hide the stored event of the same number.
+  if (isLiveOnlyEvent(event)) return rows;
   return rows.some((row) => row.seq === event.seq) ? rows : [...rows, event];
 }
 
@@ -98,11 +113,12 @@ export class StreamReconciler {
       this.activeSessionId === null ||
       scope.generation !== this.generation ||
       scope.sessionId !== this.activeSessionId ||
-      event.sessionId !== this.activeSessionId ||
-      event.seq <= this.lastSeq
+      event.sessionId !== this.activeSessionId
     ) {
       return false;
     }
+    if (isLiveOnlyEvent(event)) return true;
+    if (event.seq <= this.lastSeq) return false;
     this.lastSeq = event.seq;
     return true;
   }

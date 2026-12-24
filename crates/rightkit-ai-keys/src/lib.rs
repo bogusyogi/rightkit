@@ -21,7 +21,7 @@
 use std::time::Duration;
 
 use rightkit_credentials::slots::{Slot, SlotOutcome, SlotStore};
-use rightkit_credentials::Store;
+use rightkit_credentials::{Config, GuardMode, Interaction, Namespace, Store, WindowsTarget};
 use serde::{Deserialize, Serialize};
 
 mod byok;
@@ -38,6 +38,39 @@ pub struct Provider {
     pub models_url: &'static str,
     /// Extra spellings the live check accepts for this provider, lowercase.
     pub aliases: &'static [&'static str],
+}
+
+pub const GROQ: Provider = Provider {
+    id: "groq",
+    display_name: "Groq",
+    models_url: "https://api.groq.com/openai/v1/models",
+    aliases: &[],
+};
+
+pub const OPENROUTER: Provider = Provider {
+    id: "openrouter",
+    display_name: "OpenRouter",
+    models_url: "https://openrouter.ai/api/v1/models",
+    aliases: &[],
+};
+
+pub const NVIDIA: Provider = Provider {
+    id: "nvidia",
+    display_name: "NVIDIA NIM",
+    models_url: "https://integrate.api.nvidia.com/v1/models",
+    aliases: &["nim", "nvidia_nim"],
+};
+
+/// Open the store of `service` whose Windows entries keep the `keyring` crate's target names.
+pub fn open_keyring_store(service: &str) -> Result<Store, String> {
+    let namespace = Namespace::new(service)
+        .map_err(|error| format!("could not open secure store: {error}"))?
+        .windows_target(WindowsTarget::KeyringCompat);
+    Ok(Store::open(
+        Config::new(namespace)
+            .interaction(Interaction::Interactive)
+            .guard_mode(GuardMode::Deny),
+    ))
 }
 
 /// Result of a live save-time key check. Deliberately distinguishes a provider-rejected key
@@ -298,12 +331,14 @@ where
 mod tests {
     use super::*;
 
-    const PROVIDERS: [Provider; 1] = [Provider {
-        id: "groq",
-        display_name: "Groq",
-        models_url: "https://api.groq.com/openai/v1/models",
-        aliases: &[],
-    }];
+    const PROVIDERS: [Provider; 3] = [GROQ, OPENROUTER, NVIDIA];
+
+    #[test]
+    fn a_provider_answers_to_its_id_and_its_aliases() {
+        for name in ["nvidia", " NIM ", "nvidia_nim"] {
+            assert_eq!(models_url(&PROVIDERS, name), Ok(NVIDIA.models_url));
+        }
+    }
 
     /// A check that must finish before any client exists, so it can send nothing.
     fn check_without_network(provider: &str, key: &str) -> Result<KeyCheckResult, String> {

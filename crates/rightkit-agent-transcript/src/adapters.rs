@@ -131,7 +131,6 @@ pub fn claude_events(obj: &Value) -> Vec<RawEvent> {
                 .get("isCompactSummary")
                 .and_then(Value::as_bool)
                 .unwrap_or(false)
-            || obj.get("toolUseResult").is_some()
             || obj
                 .get("origin")
                 .and_then(Value::as_object)
@@ -150,10 +149,14 @@ pub fn claude_events(obj: &Value) -> Vec<RawEvent> {
     };
 
     let mut events = Vec::new();
+    // A user row that carries a tool result also carries its text as a user
+    // message in the same row; that text was not typed by the user, so it is
+    // dropped while the `tool_result` blocks are kept.
+    let carries_tool_result = row_type == "user" && obj.get("toolUseResult").is_some();
 
     if let Some(text) = content.as_str() {
         let trimmed = text.trim();
-        if !trimmed.is_empty() {
+        if !trimmed.is_empty() && !carries_tool_result {
             let mut ev = RawEvent::new(&format!("{row_type}_message"));
             ev.role = Some(row_type.to_string());
             ev.timestamp = timestamp;
@@ -182,7 +185,7 @@ pub fn claude_events(obj: &Value) -> Vec<RawEvent> {
                     ev.role = Some(row_type.to_string());
                     ev.timestamp = timestamp.clone();
                     ev.text = text.to_string();
-                    if row_type != "user" || !injected_context(&ev.text) {
+                    if !carries_tool_result && (row_type != "user" || !injected_context(&ev.text)) {
                         events.push(ev);
                     }
                 }

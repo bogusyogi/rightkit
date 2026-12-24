@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 
 /// The component schema `name` as `GET /api/openapi.json` publishes it.
 pub(crate) fn component(name: &str) -> Value {
-    let document = super::openapi_document();
+    let document = super::openapi_document(super::daemon_api_endpoints());
     document["components"]["schemas"][name].clone()
 }
 

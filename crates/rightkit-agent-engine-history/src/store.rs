@@ -8,6 +8,13 @@ use std::path::{Path, PathBuf};
 
 /// Directory inside a session's history holding the stash of the last undo.
 const REDO_DIR: &str = "redo";
+/// Directory below the history root holding redo stashes that can no longer be
+/// redone, per session. [`slot_key`] never returns this name.
+const KEPT_DIR: &str = "%kept";
+/// Kept stashes older than this are removed...
+const KEPT_MAX_AGE_NS: u128 = 30 * 24 * 60 * 60 * 1_000_000_000;
+/// ...as are the oldest ones past this many bytes in one workspace.
+const KEPT_MAX_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 
 /// Why a rewind leaves a path that became a symlink after its snapshot.
 const SYMLINK_REFUSED: &str = "target is a symlink; left as it is";
@@ -307,6 +314,21 @@ impl HistoryStore {
         self.record_after_fingerprint(path, now)
     }
 
+    /// Whether the newest restore point of `path` was written at or after `since_ns` (nanoseconds
+    /// since the Unix epoch) with `content` as its post-edit state (`None`: deleted). A caller
+    /// that compares whole workspaces then need not record the same change again.
+    pub fn change_is_recorded(&self, path: &Path, since_ns: u128, content: Option<&[u8]>) -> bool {
+        let dir = self.slot_dir(path);
+        let newest = Self::entries_in_dir(&dir)
+            .ok()
+            .and_then(|mut entries| entries.pop());
+        newest.is_some_and(|(stem, _)| {
+            Self::stem_at_or_after(&stem, since_ns)
+                && std::fs::read_to_string(dir.join(format!("{stem}.after")))
+                    .is_ok_and(|recorded| recorded.trim() == fingerprint(content))
+        })
+    }
+
     fn record_after_fingerprint(&self, path: &Path, now: String) -> std::io::Result<()> {
         let dir = self.slot_dir(path);
         let Some((stem, kind)) = Self::entries_in_dir(&dir)?.pop() else {
@@ -431,11 +453,11 @@ impl HistoryStore {
         let Ok(slots) = std::fs::read_dir(&self.base) else {
             return report;
         };
-        // Only the most recent undo can be redone: a new rewind drops the old
-        // stash, but only once it is about to restore something, so a rewind
-        // that matches nothing (or refuses every file) keeps the redo.
+        // Only the most recent undo can be redone: a new rewind moves the old
+        // stash aside, but only once it is about to restore something, so a
+        // rewind that matches nothing (or refuses every file) keeps the redo.
         let redo_root = self.base.join(REDO_DIR);
-        let mut old_stash_dropped = false;
+        let mut old_stash_retired = false;
         let mut dirs: Vec<PathBuf> = slots
             .filter_map(|e| e.ok())
             .map(|e| e.path())
@@ -558,9 +580,15 @@ impl HistoryStore {
                     .push((origin, PARENT_ESCAPES_REFUSED.to_string()));
                 continue;
             }
-            if !old_stash_dropped {
-                let _ = std::fs::remove_dir_all(&redo_root);
-                old_stash_dropped = true;
+            if !old_stash_retired {
+                if let Err(error) = self.retire_redo() {
+                    report.failed.push((
+                        origin,
+                        format!("could not keep what the last rewind replaced: {error}"),
+                    ));
+                    continue;
+                }
+                old_stash_retired = true;
             }
             // The undone state is stashed first so `redo_since` can put it back.
             let stash = redo_root.join(dir.file_name().unwrap_or_default());
@@ -601,10 +629,7 @@ impl HistoryStore {
                         write_replacing(&target, &content)
                     })
                 }
-                EntryKind::New => match std::fs::remove_file(&target) {
-                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-                    _ => Ok(()),
-                },
+                EntryKind::New => remove_into(&target, &stash),
             };
             match outcome {
                 Ok(()) => {
@@ -616,8 +641,9 @@ impl HistoryStore {
                     }
                     report.restored.push(origin);
                 }
+                // A replace can fail after it has happened (directory sync), so the stash
+                // stays: it may hold the only copy.
                 Err(error) => {
-                    let _ = std::fs::remove_dir_all(&stash);
                     report
                         .failed
                         .push((origin, format!("could not restore: {error}")));
@@ -677,7 +703,8 @@ impl HistoryStore {
     /// stashed file goes back to the state it had before the undo, and its
     /// entries return to the slot so a later rewind still works. A file that
     /// no longer holds what the undo restored (another process, or a newer
-    /// edit) is left alone and reported. The stash is spent either way.
+    /// edit) is left alone and reported. The stash is spent either way; what was
+    /// not put back is kept in [`Self::kept_dir`].
     pub fn redo_since(&self) -> RestoreReport {
         let mut report = RestoreReport::default();
         let redo_root = self.base.join(REDO_DIR);
@@ -732,18 +759,28 @@ impl HistoryStore {
             match outcome {
                 Ok(()) => {
                     let slot = self.base.join(stash.file_name().unwrap_or_default());
+                    let mut moved = false;
                     if let Ok(files) = std::fs::read_dir(&stash) {
-                        for file in files.filter_map(|e| e.ok()).map(|e| e.path()) {
-                            let keep = file
+                        moved = true;
+                        for file in files {
+                            let Ok(file) = file.map(|e| e.path()) else {
+                                moved = false;
+                                continue;
+                            };
+                            let entry = file
                                 .extension()
                                 .and_then(|x| x.to_str())
                                 .is_some_and(|ext| matches!(ext, "snap" | "new" | "after"));
-                            if keep {
+                            if entry {
                                 if let Some(name) = file.file_name() {
-                                    let _ = std::fs::rename(&file, slot.join(name));
+                                    moved &= std::fs::rename(&file, slot.join(name)).is_ok();
                                 }
                             }
                         }
+                    }
+                    // The file holds these bytes again.
+                    if moved {
+                        let _ = std::fs::remove_dir_all(&stash);
                     }
                     report.restored.push(origin);
                 }
@@ -752,16 +789,54 @@ impl HistoryStore {
                     .push((origin, format!("could not redo: {error}"))),
             }
         }
-        let _ = std::fs::remove_dir_all(&redo_root);
+        // A failed move leaves the stash in place for the next rewind to keep.
+        let _ = self.retire_redo();
         report
     }
 
-    /// Drop the redo stash without applying it.
+    /// Give up the redo without applying it. Its bytes are kept in
+    /// [`Self::kept_dir`].
     pub fn discard_redo(&self) -> std::io::Result<()> {
-        match std::fs::remove_dir_all(self.base.join(REDO_DIR)) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
+        self.retire_redo()
+    }
+
+    /// Where this session's spent redo stashes are kept, one folder per time:
+    /// `<slot>/current` holds what a rewind replaced or removed and
+    /// `<slot>/PATH` the file it belongs to. Kept for 30 days and 5 GiB per
+    /// workspace; the newest is never removed. [`Self::delete_session`] leaves
+    /// this folder.
+    pub fn kept_dir(&self) -> PathBuf {
+        self.root.join(KEPT_DIR).join(&self.session)
+    }
+
+    /// Move the redo stash to [`Self::kept_dir`]. It is never deleted here.
+    fn retire_redo(&self) -> std::io::Result<()> {
+        let redo = self.base.join(REDO_DIR);
+        // An empty one holds nothing to keep.
+        if std::fs::remove_dir(&redo).is_ok() {
+            return Ok(());
         }
+        match std::fs::symlink_metadata(&redo) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+            Ok(_) => {}
+        }
+        let kept = self.kept_dir();
+        create_private_dir_all(&kept)?;
+        let mut ts = timestamp_ns();
+        while kept.join(format!("{ts:020}")).exists() {
+            ts += 1;
+        }
+        let retired = kept.join(format!("{ts:020}"));
+        std::fs::rename(&redo, &retired)?;
+        prune_kept(
+            &self.root.join(KEPT_DIR),
+            &retired,
+            timestamp_ns(),
+            KEPT_MAX_AGE_NS,
+            KEPT_MAX_BYTES,
+        );
+        Ok(())
     }
 
     /// Whether an undo can still be redone (a stash exists).
@@ -1268,6 +1343,73 @@ fn fingerprint_or_absent(path: &Path) -> String {
     fingerprint_file(path).unwrap_or_else(|_| fingerprint(None))
 }
 
+/// Take `target` away by moving it into `stash`, so a write made after it was
+/// copied there is kept too. Across volumes it is removed and the copy stands.
+fn remove_into(target: &Path, stash: &Path) -> std::io::Result<()> {
+    if std::fs::rename(target, stash.join("current")).is_ok() {
+        // Redo now writes `current` back.
+        let _ = std::fs::remove_file(stash.join("current.absent"));
+        return Ok(());
+    }
+    match std::fs::remove_file(target) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Remove kept stashes (`<kept>/<session>/<timestamp>`) older than `max_age_ns`,
+/// then the oldest until at most `max_bytes` remain. The newest and `just_kept`
+/// always stay (the clock may have moved back). Only real directories are read:
+/// a link in here is never followed. A failed removal is left for the next time.
+fn prune_kept(kept: &Path, just_kept: &Path, now_ns: u128, max_age_ns: u128, max_bytes: u64) {
+    fn folders(path: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
+        std::fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+    }
+    if !std::fs::symlink_metadata(kept).is_ok_and(|meta| meta.is_dir()) {
+        return;
+    }
+    let mut stashes: Vec<(u128, PathBuf, u64)> = Vec::new();
+    for session in folders(kept) {
+        for stash in folders(&session.path()) {
+            if let Ok(ts) = stash.file_name().to_string_lossy().parse::<u128>() {
+                stashes.push((ts, stash.path(), bytes_below(&stash.path())));
+            }
+        }
+    }
+    stashes.sort();
+    let mut total: u64 = stashes.iter().map(|(_, _, size)| size).sum();
+    stashes.pop();
+    for (ts, path, size) in stashes {
+        if path == just_kept {
+            continue;
+        }
+        if now_ns.saturating_sub(ts) <= max_age_ns && total <= max_bytes {
+            break;
+        }
+        if std::fs::remove_dir_all(path).is_ok() {
+            total = total.saturating_sub(size);
+        }
+    }
+}
+
+/// Bytes of the files below `path`, links not followed.
+fn bytes_below(path: &Path) -> u64 {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => std::fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| bytes_below(&entry.path()))
+            .sum(),
+        Ok(meta) => meta.len(),
+        Err(_) => 0,
+    }
+}
+
 /// Crash-atomic replace of `target` that keeps the old file's permissions.
 fn write_replacing(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let permissions = std::fs::metadata(target)
@@ -1458,5 +1600,107 @@ mod tests {
 
         store.consume_snapshot(&snapshot).unwrap();
         assert!(store.peek_latest(&path).unwrap().is_none());
+    }
+
+    /// Whether a kept stash of the session holds exactly `bytes`.
+    fn kept_holds(store: &HistoryStore, bytes: &[u8]) -> bool {
+        std::fs::read_dir(store.kept_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .flat_map(|time| {
+                std::fs::read_dir(time.path())
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+            })
+            .any(|slot| std::fs::read(slot.path().join("current")).is_ok_and(|held| held == bytes))
+    }
+
+    /// An edit of `path` from `before` to `after`, as the write path records it.
+    fn edit(store: &HistoryStore, path: &Path, before: &str, after: &str) {
+        std::fs::write(path, before).unwrap();
+        store.snapshot(path, before).unwrap();
+        std::fs::write(path, after).unwrap();
+        store.record_after(path, Some(after)).unwrap();
+    }
+
+    #[test]
+    fn a_refused_redo_keeps_its_bytes() {
+        let dir = tempdir().unwrap();
+        let store = HistoryStore::new(dir.path(), ".rightkit", "s1");
+        let path = dir.path().join("a.txt");
+        edit(&store, &path, "before", "after");
+        store.restore_since(dir.path(), 0);
+        std::fs::write(&path, "made again").unwrap();
+
+        let report = store.redo_since();
+
+        assert_eq!(report.failed.len(), 1);
+        assert!(kept_holds(&store, b"after"));
+        assert!(!store.has_redo());
+    }
+
+    #[test]
+    fn the_next_rewind_keeps_what_the_last_one_replaced() {
+        let dir = tempdir().unwrap();
+        let store = HistoryStore::new(dir.path(), ".rightkit", "s1");
+        let path = dir.path().join("a.txt");
+        edit(&store, &path, "one", "two");
+        store.restore_since(dir.path(), 0);
+        edit(&store, &path, "one", "three");
+
+        store.restore_since(dir.path(), 0);
+
+        assert!(kept_holds(&store, b"two"));
+    }
+
+    #[test]
+    fn a_rewind_restores_nothing_when_the_last_stash_cannot_be_kept() {
+        let dir = tempdir().unwrap();
+        let store = HistoryStore::new(dir.path(), ".rightkit", "s1");
+        let path = dir.path().join("a.txt");
+        edit(&store, &path, "one", "two");
+        store.restore_since(dir.path(), 0);
+        edit(&store, &path, "one", "three");
+        // A file where the kept folder goes.
+        std::fs::write(dir.path().join(".rightkit/history").join(KEPT_DIR), "").unwrap();
+
+        let report = store.restore_since(dir.path(), 0);
+
+        assert!(report.restored.is_empty());
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "three");
+    }
+
+    #[test]
+    fn the_bound_on_kept_stashes_never_removes_the_newest() {
+        let dir = tempdir().unwrap();
+        let kept = dir.path().join(KEPT_DIR);
+        let stashes = [("s1", 1u128), ("s2", 2), ("s1", 3)]
+            .map(|(session, ts)| kept.join(session).join(format!("{ts:020}")));
+        for stash in &stashes {
+            std::fs::create_dir_all(stash.join("slot")).unwrap();
+            std::fs::write(stash.join("slot").join("current"), [0u8; 10]).unwrap();
+        }
+
+        prune_kept(&kept, Path::new(""), 3, u128::MAX, 20);
+        assert_eq!(stashes.each_ref().map(|s| s.exists()), [false, true, true]);
+
+        prune_kept(&kept, Path::new(""), 1_000, 0, 0);
+        assert_eq!(stashes.each_ref().map(|s| s.exists()), [false, false, true]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pruning_never_follows_a_link_out_of_the_kept_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("photos");
+        std::fs::create_dir_all(outside.join("2023")).unwrap();
+        let kept = tmp.path().join("kept");
+        std::fs::create_dir_all(kept.join("s1/00000000000000003000")).unwrap();
+        std::os::unix::fs::symlink(&outside, kept.join("linked")).unwrap();
+        prune_kept(&kept, Path::new(""), 10_000, 0, 0);
+        assert!(outside.join("2023").exists());
     }
 }

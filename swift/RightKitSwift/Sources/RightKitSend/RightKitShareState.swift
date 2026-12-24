@@ -11,6 +11,18 @@ public struct RightKitShareDevice: Decodable, Equatable, Sendable {
     public let path: String?
     public var `protocol`: String?
 
+    /// How a device is reached now.
+    public enum Route: Sendable { case nearby, direct, relay, offline }
+
+    public var route: Route {
+        if isOffline { return .offline }
+        switch path {
+        case "relay": return .relay
+        case "direct": return .direct
+        default: return .nearby
+        }
+    }
+
     public var isPaired: Bool { `protocol` == "mesh" }
     public var isOffline: Bool { isPaired && (path == nil || path == "") }
     public var isDesktopPeer: Bool { isPaired && (deviceModel == "macOS" || deviceModel == "Windows") }

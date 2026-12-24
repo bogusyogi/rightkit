@@ -320,6 +320,8 @@ pub(crate) async fn prompt_agent_runtime(
                 .ok_or(StatusCode::CONFLICT)?,
         )
     };
+    let turn_files = PromptTurn::new(&session_id, &binding_id, false);
+    turn_files.begin().await;
     let result = executor
         .run_turn(
             &handle,
@@ -329,8 +331,9 @@ pub(crate) async fn prompt_agent_runtime(
                 continuation_token: None,
             },
         )
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        .await;
+    turn_files.end().await;
+    let result = result.map_err(|_| StatusCode::BAD_GATEWAY)?;
     // A finished turn that never took its attachments must not read as sent.
     if staged.as_ref().is_some_and(|staged| !staged.taken()) {
         return Err(StatusCode::BAD_GATEWAY.into());

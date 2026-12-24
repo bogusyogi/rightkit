@@ -5,6 +5,67 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { totalTokens } from "@rightkit/agent-ui-web/contexts/usage";
 import { COLLAPSE_THRESHOLD, INITIAL_SHOW, gutterNumber, parseDiff, visibleDiffLines } from "@rightkit/agent-ui-web/components/diffParse";
 import { matchingMessageIds, stepMatch, useTranscriptSearch } from "@rightkit/agent-ui-web/components/useTranscriptWindow";
+import { answerRows, readSessionStream, streamCursorAfter } from "@rightkit/agent-ui-web/contexts/SessionContext";
+
+const delta = (seq, text) => ({ $kind: "assistantDelta", seq, text, isReasoning: false });
+const completed = (seq, content) => ({ $kind: "assistantMessageCompleted", seq, message: { content } });
+const notice = { id: "goalProgressUpdated-7", role: "tool", text: "Goal active" };
+const said = (rows) => rows.map((row) => [row.role, row.text, Boolean(row.streaming)]);
+
+test("an answer with a notice under it is shown once", () => {
+  let rows = answerRows([], delta(7, "Hello "));
+  rows = answerRows([...rows, notice], delta(7, "world"));
+  rows = answerRows(rows, completed(8, "Hello world"));
+  assert.deepEqual(said(rows), [["assistant", "Hello world", false], ["tool", "Goal active", false]]);
+});
+
+test("text before a tool call stays its own row", () => {
+  let rows = answerRows([], delta(1, "Looking"));
+  rows = answerRows(rows, { $kind: "toolCallStarted", seq: 2, call: { id: "c1", name: "shell" } });
+  rows = answerRows([...rows, { id: "tc1", role: "tool", text: "shell" }], completed(3, "Done"));
+  assert.deepEqual(said(rows), [["assistant", "Looking", false], ["tool", "shell", false], ["assistant", "Done", false]]);
+});
+
+test("a resync reads the stored events after the cursor and never takes its own number", async () => {
+  const frames = [
+    { $kind: "toolCallStarted", seq: 5 },
+    { $kind: "streamResyncRequired", seq: 99 },
+  ];
+  const body = new Response(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join("")).body;
+  const pages = [
+    { events: [{ $kind: "toolApprovalRequested", seq: 6 }], next: 6, complete: false },
+    { events: [{ $kind: "toolApprovalResolved", seq: 7 }], next: 8, complete: true },
+  ];
+  const cursor = { current: 4 };
+  const applied = [];
+  const asked = [];
+  await readSessionStream({
+    body,
+    cursor,
+    apply: (event) => {
+      const next = streamCursorAfter(event, cursor.current);
+      if (next === null) return;
+      cursor.current = next;
+      applied.push(event.seq);
+    },
+    replayPage: async (after) => {
+      asked.push(after);
+      return Response.json(pages.shift());
+    },
+    stopped: () => false,
+  });
+  assert.deepEqual(applied, [5, 6, 7]);
+  assert.deepEqual(asked, [5, 6]);
+  assert.equal(cursor.current, 8);
+});
+
+test("live text sharing a stored event's number is kept and moves no cursor", () => {
+  const delta = { $kind: "assistantDelta", seq: 7 };
+  assert.equal(streamCursorAfter(delta, 7), 7);
+  assert.equal(streamCursorAfter({ $kind: "assistantDelta", seq: 8 }, 7), 7);
+  assert.equal(streamCursorAfter({ $kind: "assistantMessageCompleted", seq: 8 }, 7), 8);
+  assert.equal(streamCursorAfter({ $kind: "toolCallStarted", seq: 7 }, 7), null);
+});
 
 test("search ignores case, and an empty query matches nothing", () => {
   const msgs = [{ id: "a", role: "user", text: "Build it" }, { id: "b", role: "assistant", text: "done" }, { id: "c", role: "tool", text: "rebuild" }];

@@ -7,9 +7,11 @@ mod capture;
 mod child_usage;
 #[cfg(unix)]
 mod descriptors;
+mod detached_run;
 #[cfg(unix)]
 mod exit_watch;
 mod foreign;
+mod git_read;
 mod health;
 #[cfg(unix)]
 mod identity;
@@ -31,6 +33,7 @@ mod process_table;
 mod process_unix;
 #[cfg(windows)]
 mod process_windows;
+mod quiet;
 mod read_ledger;
 mod registry;
 mod restart;
@@ -63,6 +66,7 @@ pub use capture::{read_bounded, CapturedOutput, OutputCapture};
 pub use child_usage::ChildUsage;
 #[cfg(unix)]
 pub use descriptors::{jobserver_descriptors, SanitizeDescriptors};
+pub use detached_run::{limit_for, output_detached_within, status_detached_within, ArgLimit};
 pub use foreign::{
     find_processes, process_group_exists, suspend_current_process, sweep, sweep_descendants,
     sweep_matching, wait_process_group_empty, AdoptedIdentity, AdoptedSignal, CloseRequest,
@@ -71,6 +75,7 @@ pub use foreign::{
 };
 #[cfg(unix)]
 pub use foreign::{resume_session, signal_session, suspend_session};
+pub use git_read::{export_tree, git_program, run_git_read, run_git_read_with_stdin};
 pub use health::{HealthOutcome, HealthPolicy, HealthProbe, HealthTracker};
 pub use journal::{recover as recover_journal, JournalRecovery, WorkerJournal};
 pub use launch::{launch_app, launch_bundle, open_url};
@@ -89,6 +94,7 @@ pub use parent_tie::{tie_group_to_parent, tie_session_to_parent};
 pub use power::{PowerAssertion, PowerKind};
 pub use process_handle::ProcessHandle;
 pub use process_table::{process_table, ProcessEntry};
+pub use quiet::run_or_stderr;
 pub use read_ledger::ReadLedger;
 pub use registry::{owned_count, terminate_all_owned, TerminateAllReport};
 pub use restart::{

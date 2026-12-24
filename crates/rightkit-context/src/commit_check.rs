@@ -1,7 +1,7 @@
 //! `blueprint commit-check`: whether a commit's graph is fresh, complete, clean and without findings.
 
 use crate::modes::DispatchOutcome;
-use rightkit_child_process::{run_command_capture, CaptureOptions, OwnedCommand};
+use rightkit_child_process::{run_git_read, CaptureOptions};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -67,18 +67,11 @@ pub trait Source {
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = OwnedCommand::new("git");
-    command
-        .command_mut()
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0");
     let options = CaptureOptions::new()
         .stdout_cap(GIT_OUTPUT_CAP)
         .stderr_cap(GIT_ERROR_CAP)
         .timeout(GIT_DEADLINE);
-    let output = run_command_capture(command, None, &options)
+    let output = run_git_read(root, args, &options)
         .map_err(|error| format!("git {}: {error}", args.join(" ")))?;
     if output.timed_out {
         return Err(format!(

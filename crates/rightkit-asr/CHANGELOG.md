@@ -4,6 +4,8 @@ All notable changes to `rightkit-asr`. Versions follow Cargo semver; while the
 version is `0.x`, a minor bump may carry breaking changes.
 
 ## Unreleased
+- German and Portuguese transcripts lost the word "um" ("Ich treffe dich um fünf"). Only "uh" is now removed unless the speech is known to be English (`strip_mandatory_fillers_text_for`, additive); Parakeet has no language, so English speakers will see "um" again there. Not compiled.
+- Custom vocabulary with letters outside English ASCII ("Müller", "François", Cyrillic) boosted unrelated sounds or nothing. Such letters now stay in their word, composed (NFC) and lowercased. New dependency: `unicode-normalization`. Not compiled.
 
 - Add `static_ort` (the one place the statically linked ONNX Runtime API is installed; a refused installation is an error) and export the CoreML array functions from `whisper::coreml`, with `ml_f32`; `f16_set` and `i32_set` now panic on a wrong element type or an index past the end. Not compiled here.
 - BREAKING, NOT BUILT OR RUN: remove the `sortformer` and `multitalker` features and their modules (`sortformer`, `multitalker`, `model_multitalker`; `Sortformer`, `MultitalkerASR`, `MultitalkerConfig`, `LatencyMode`, `SpeakerTranscript`, `WordTimestamp`). Adrian, 4 Dec 2026: the 492 MB Sortformer model is too big to ship unless under 100 MB, and the port was added without his approval. No crate in this repo enabled either feature.

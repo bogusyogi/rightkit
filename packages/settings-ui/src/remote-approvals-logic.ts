@@ -1,7 +1,8 @@
 // The requests remote tools are waiting on: approve with the owner PIN, or deny. An "unlock" scope goes to its own
 // decision command and needs a PIN to have been set. The host owns the commands, the polling clock and every word.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errText } from "./errors.js";
+import { codedError, errText } from "./errors.js";
+import { OWNER_CHECK_CODES } from "./owner-pin-logic.js";
 
 export interface RemoteApproval {
   id: string;
@@ -36,9 +37,9 @@ export function pendingApprovals(answer: unknown, shapeError: string): RemoteApp
 
 export function unlockErrorText(error: unknown, noPinSetError: string): string {
   const text = errText(error);
-  const m = /^(pin_not_set|pin_wrong|pin_locked|pin_invalid|approval_changed|unlock_needs_auth): (.*)$/s.exec(text);
-  if (!m) return text;
-  return m[1] === "pin_not_set" ? noPinSetError : m[2]!;
+  const coded = codedError(text, [...OWNER_CHECK_CODES, "approval_changed"]);
+  if (!coded) return text;
+  return coded.code === "pin_not_set" ? noPinSetError : coded.message;
 }
 
 export const isUnlock = (a: RemoteApproval): boolean => a.scope === "unlock";
@@ -62,19 +63,23 @@ export function useRemoteApprovals(client: RemoteApprovalsClient, words: { shape
   wordsRef.current = words;
 
   const [items, setItems] = useState<RemoteApproval[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  // Kept apart: the list is read again after every decision, and a good read must not remove "wrong PIN".
+  const [readError, setReadError] = useState<string | null>(null);
+  const [decisionError, setDecisionError] = useState<{ id: string; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(() => {
     client
       .pending()
       .then((answer) => {
-        setItems(pendingApprovals(answer, wordsRef.current.shapeError));
-        setError(null);
+        const next = pendingApprovals(answer, wordsRef.current.shapeError);
+        setItems(next);
+        setReadError(null);
+        setDecisionError((error) => (error && next.some((a) => a.id === error.id) ? error : null));
       })
       .catch((e: unknown) => {
         setItems([]);
-        setError(errText(e));
+        setReadError(errText(e));
       });
   }, [client]);
 
@@ -97,15 +102,15 @@ export function useRemoteApprovals(client: RemoteApprovalsClient, words: { shape
 
   const decide = (a: RemoteApproval, approve: boolean, pin?: string) => {
     setBusy(a.id);
+    setDecisionError(null);
     setPin(a.id, "");
     (isUnlock(a) ? client.decideUnlock(a, approve, pin) : client.decide(a, approve, pin))
-      .then(() => { setError(null); })
-      .catch((e: unknown) => { setError(unlockErrorText(e, wordsRef.current.noPinSetError)); })
+      .catch((e: unknown) => { setDecisionError({ id: a.id, text: unlockErrorText(e, wordsRef.current.noPinSetError) }); })
       .finally(() => {
         setBusy(null);
         load();
       });
   };
 
-  return { items, error, busy, pins, setPin, pinSet, load, decide };
+  return { items, error: readError ?? decisionError?.text ?? null, busy, pins, setPin, pinSet, load, decide };
 }

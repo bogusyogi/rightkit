@@ -158,6 +158,11 @@ public final class BrowserLive<Picture> {
         self.decode = decode
     }
 
+    /// Drops typed text when the app or the view goes away.
+    public func sceneChanged(active: Bool) {
+        if !active { text = "" }
+    }
+
     /// A finished drag over the picture: a short one is a click, a longer one scrolls.
     public func drag(from start: CGPoint, translation: CGSize, in box: CGSize) {
         let fit = BrowserFrameFit(frame: pixels, in: box)

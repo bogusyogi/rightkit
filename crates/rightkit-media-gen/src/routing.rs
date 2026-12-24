@@ -29,6 +29,8 @@
 //!    the `spend: cheapest` preference names paid spending; otherwise the
 //!    result is `route_choice_required` with the alternatives and reasons.
 //! 5. Ties are broken by estimate, then provider id, then model id.
+//! 6. A cloud route with no price for this request is never chosen by price. Naming it (in the
+//!    request, or by model in a saved selection) still works.
 //!
 //! `quality` and `time` are stored and echoed but do not order routes: the
 //! catalogue holds no quality or latency facts to order them by.
@@ -191,15 +193,22 @@ pub struct Candidate {
     pub qualified: Option<bool>,
     /// `Some` when the estimate would be refused by a spend cap: the reason text.
     pub cap_refusal: Option<String>,
-    pub est_usd: f64,
-    /// `request` (the adapter's estimate for this request) | `default_output` (the model's default-size estimate).
+    /// `None` when no price is known.
+    pub est_usd: Option<f64>,
+    /// `request` (the adapter's estimate for this request) | `default_output` (the model's default-size estimate)
+    /// | `unknown` (no price).
     pub est_source: &'static str,
 }
 
 impl Candidate {
     /// A route that spends money: a cloud route, or any route with a non-zero estimate.
     pub fn paid(&self) -> bool {
-        self.cloud || self.est_usd > 0.0
+        self.cloud || self.est_usd.is_some_and(|v| v > 0.0)
+    }
+
+    /// Whether this route may be chosen by its price: a cloud route only by a price for this request.
+    pub fn priced_for_auto(&self) -> bool {
+        !self.cloud || self.est_source == "request"
     }
 
     pub fn blockers(&self) -> Vec<String> {
@@ -287,13 +296,18 @@ impl Row {
 
 fn order(a: &Candidate, b: &Candidate) -> Ordering {
     a.est_usd
-        .total_cmp(&b.est_usd)
+        .unwrap_or(f64::INFINITY)
+        .total_cmp(&b.est_usd.unwrap_or(f64::INFINITY))
         .then_with(|| a.provider.cmp(&b.provider))
         .then_with(|| a.model.cmp(&b.model))
 }
 
 fn usd(v: f64) -> String {
     format!("${v:.4}")
+}
+
+fn price(v: Option<f64>) -> String {
+    v.map_or_else(|| "price unknown".to_string(), usd)
 }
 
 fn row_reason(r: &Row, chosen: Option<&Candidate>, basis: &str, choice_required: bool) -> String {
@@ -306,40 +320,45 @@ fn row_reason(r: &Row, chosen: Option<&Candidate>, basis: &str, choice_required:
         return parts.join("; ");
     }
     match chosen {
-        Some(ch) => {
-            if r.c.paid() && !ch.paid() {
-                format!(
-                    "paid route ({}); a usable free route was chosen",
-                    usd(r.c.est_usd)
-                )
-            } else if r.c.est_usd > ch.est_usd + 1e-9 {
-                format!(
-                    "more expensive than {} by {}",
-                    ch.id(),
-                    usd(r.c.est_usd - ch.est_usd)
-                )
-            } else if r.c.est_usd < ch.est_usd - 1e-9 {
-                let why = if basis == "saved_selection" || basis == "request" {
-                    "the chosen route is the one named"
-                } else {
-                    "lower priority"
-                };
-                format!(
-                    "{} cheaper than {}; not chosen: {why}",
-                    usd(ch.est_usd - r.c.est_usd),
-                    ch.id()
-                )
-            } else {
-                format!(
-                    "same price as {}; ordered after it by provider and model",
-                    ch.id()
-                )
+        Some(ch) => match (r.c.est_usd, ch.est_usd) {
+            _ if r.c.paid() && !ch.paid() => format!(
+                "paid route ({}); a usable free route was chosen",
+                price(r.c.est_usd)
+            ),
+            _ if basis == "spend_preference" && !r.c.priced_for_auto() => {
+                "no price for this request; never chosen by price".to_string()
             }
-        }
+            (Some(est), Some(chosen_est)) => {
+                if est > chosen_est + 1e-9 {
+                    format!(
+                        "more expensive than {} by {}",
+                        ch.id(),
+                        usd(est - chosen_est)
+                    )
+                } else if est < chosen_est - 1e-9 {
+                    let why = if basis == "saved_selection" || basis == "request" {
+                        "the chosen route is the one named"
+                    } else {
+                        "lower priority"
+                    };
+                    format!(
+                        "{} cheaper than {}; not chosen: {why}",
+                        usd(chosen_est - est),
+                        ch.id()
+                    )
+                } else {
+                    format!(
+                        "same price as {}; ordered after it by provider and model",
+                        ch.id()
+                    )
+                }
+            }
+            _ => format!("price unknown; not compared with {}", ch.id()),
+        },
         None if choice_required => {
             format!(
                 "usable paid route ({}); spend needs your choice before any is used",
-                usd(r.c.est_usd)
+                price(r.c.est_usd)
             )
         }
         None => "usable".to_string(),
@@ -558,7 +577,12 @@ pub fn decide(
                     .to_string(),
             );
         } else {
-            let hit = rows.iter().position(|r| r.usable() && sel.matches(&r.c));
+            // A selection naming a model is the person's choice; a class alone (`api`) is ranked by price.
+            let fits = |r: &Row| r.usable() && sel.matches(&r.c);
+            let hit = rows
+                .iter()
+                .position(|r| fits(r) && r.c.priced_for_auto())
+                .or_else(|| rows.iter().position(|r| sel.model.is_some() && fits(r)));
             if let Some(i) = hit {
                 let reason = format!("saved selection for {}: {}", req.kind, sel.label());
                 return finish(
@@ -576,6 +600,9 @@ pub fn decide(
                 .map(|r| {
                     let mut parts: Vec<String> = r.ex.iter().cloned().collect();
                     parts.extend(r.c.blockers());
+                    if parts.is_empty() {
+                        parts.push("no price for this request".to_string());
+                    }
                     format!("{}: {}", r.c.id(), parts.join("; "))
                 })
                 .collect();
@@ -608,11 +635,15 @@ pub fn decide(
             selection_note,
         );
     }
-    if let Some(i) = rows.iter().position(Row::usable) {
-        if prefs.spend == "cheapest" {
+    if rows.iter().any(Row::usable) {
+        let by_price = prefs.spend == "cheapest";
+        let cheapest = rows
+            .iter()
+            .position(|r| r.usable() && r.c.priced_for_auto());
+        if let Some(i) = cheapest.filter(|_| by_price) {
             let reason = format!(
                 "spend preference cheapest: lowest-estimate usable paid route ({})",
-                usd(rows[i].c.est_usd)
+                price(rows[i].c.est_usd)
             );
             return finish(
                 rows,
@@ -624,8 +655,13 @@ pub fn decide(
             );
         }
         let n = rows.iter().filter(|r| r.usable()).count();
+        let why = if by_price {
+            "none has a price for this request"
+        } else {
+            "nothing names paid spending (saved selection or spend preference cheapest)"
+        };
         let reason = format!(
-            "no usable free route and {n} usable paid route(s); nothing names paid spending (saved selection or spend preference cheapest), so the choice is yours"
+            "no usable free route and {n} usable paid route(s); {why}, so the choice is yours"
         );
         return finish(
             rows,
@@ -741,6 +777,7 @@ pub fn load_selection(ctx: &Context, kind_word: &str) -> GenResult<Option<Select
 
 /// Every route that serves `kind`, with real state. Never contacts a provider: key presence is a
 /// passive check, `runtime_ready` reads files, and only cloud adapters' own `estimate_usd` runs.
+/// Higgsfield's asks its service with the stored key, so it runs only for a price the caller stated.
 pub fn gather(
     ctx: &Context,
     registry: &[Box<dyn Provider>],
@@ -775,15 +812,24 @@ pub fn gather(
                     prompt: prompt.to_string(),
                     params: params.clone(),
                 };
-                match p.estimate_usd(&req) {
-                    Ok(v) if v.is_finite() && v >= 0.0 => (v, "request"),
-                    _ => (mi.est_usd, "default_output"),
+                // Without `params.estimate_usd`, Higgsfield reads the stored key and sends the
+                // request to its estimate endpoint; `decide` has not applied privacy yet.
+                let remote = p.id() == "higgsfield"
+                    && params.get("estimate_usd").and_then(Value::as_f64).is_none();
+                let quoted = (!remote)
+                    .then(|| p.estimate_usd(&req).ok())
+                    .flatten()
+                    .filter(|v| v.is_finite() && *v > 0.0);
+                match quoted {
+                    Some(v) => (Some(v), "request"),
+                    None if mi.est_usd > 0.0 => (Some(mi.est_usd), "default_output"),
+                    None => (None, "unknown"),
                 }
             } else {
-                (mi.est_usd, "default_output")
+                (Some(mi.est_usd), "default_output")
             };
-            let cap_refusal = if est_usd > 0.0 {
-                match ledger::check(&db, est_usd) {
+            let cap_refusal = if let Some(est) = est_usd.filter(|v| *v > 0.0) {
+                match ledger::check(&db, est) {
                     Ok(()) => None,
                     Err(e) if e.code == "spend_cap" => Some(
                         if e.message.contains("monthly cap") {
@@ -922,7 +968,7 @@ fn refusal(code: &str, d: &Decision, p: &Plan) -> GenError {
         .alternatives
         .iter()
         .filter(|e| e.eligible && e.candidate.usable())
-        .map(|e| format!("{} ({})", e.candidate.id(), usd(e.candidate.est_usd)))
+        .map(|e| format!("{} ({})", e.candidate.id(), price(e.candidate.est_usd)))
         .collect();
     let mut message = d.note.clone();
     if !usable.is_empty() {
@@ -1057,6 +1103,9 @@ pub fn route_generate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::{
+        Durations, ModelInfo, Output, PollOutcome, ProviderError, SubmitOutcome,
+    };
 
     fn local(provider: &str, model: &str, installed: bool) -> Candidate {
         Candidate {
@@ -1067,7 +1116,7 @@ mod tests {
             installed: Some(installed),
             qualified: None,
             cap_refusal: None,
-            est_usd: 0.0,
+            est_usd: Some(0.0),
             est_source: "default_output",
         }
     }
@@ -1081,7 +1130,7 @@ mod tests {
             installed: None,
             qualified: None,
             cap_refusal: None,
-            est_usd: est,
+            est_usd: Some(est),
             est_source: "request",
         }
     }
@@ -1269,6 +1318,101 @@ mod tests {
             "{}",
             fal.reason
         );
+    }
+
+    #[test]
+    fn an_unpriced_cloud_route_is_chosen_only_when_named() {
+        let unknown = Candidate {
+            est_usd: None,
+            est_source: "unknown",
+            ..cloud("higgsfield", "k", true, 0.0)
+        };
+        // The estimate for this request failed: the default-size price is shown, not ranked.
+        let guessed = Candidate {
+            est_source: "default_output",
+            ..cloud("fal", "a", true, 0.01)
+        };
+        let priced = cloud("wavespeed", "b", true, 0.05);
+        let cheapest = Preferences {
+            spend: "cheapest".into(),
+            ..Preferences::default()
+        };
+        let all = [unknown.clone(), guessed.clone(), priced];
+        let d = decide(&req(None, None), &cheapest, None, &all);
+        assert_eq!(d.chosen.unwrap().candidate.provider, "wavespeed");
+
+        let none = [unknown.clone(), guessed];
+        for selection in [None, Some(sel("api", None))] {
+            let d = decide(&req(None, None), &cheapest, selection.as_ref(), &none);
+            assert_eq!(d.outcome, Outcome::ChoiceRequired);
+            assert!(d.chosen.is_none());
+        }
+
+        for (request, selection) in [
+            (req(Some("higgsfield"), Some("k")), None),
+            (req(None, None), Some(sel("api", Some("k")))),
+        ] {
+            let d = decide(&request, &cheapest, selection.as_ref(), &all);
+            let chosen = d.chosen.expect("named route").candidate;
+            assert_eq!(
+                (chosen.provider.as_str(), chosen.est_usd),
+                ("higgsfield", None)
+            );
+        }
+    }
+
+    /// Stands for Higgsfield, whose estimate reads the stored key and sends the prompt.
+    struct RemotePriced(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl Provider for RemotePriced {
+        fn id(&self) -> &'static str {
+            "higgsfield"
+        }
+        fn models(&self) -> &'static [ModelInfo] {
+            &[ModelInfo {
+                provider: "higgsfield",
+                model: "k",
+                kind: Kind::Video,
+                label: "k",
+                est_usd: 0.0,
+                durations: Durations::NONE,
+            }]
+        }
+        fn estimate_usd(&self, _r: &GenRequest) -> Result<f64, ProviderError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(0.5)
+        }
+        fn submit(&self, _r: &GenRequest, _k: &str) -> Result<SubmitOutcome, ProviderError> {
+            unreachable!("routing never submits")
+        }
+        fn poll(&self, _r: &GenRequest, _id: &str, _k: &str) -> Result<PollOutcome, ProviderError> {
+            unreachable!("routing never polls")
+        }
+        fn test_key(&self, _k: &str) -> Result<(), ProviderError> {
+            unreachable!("routing never tests a key")
+        }
+        fn fetch(&self, _o: &Output) -> Result<(Vec<u8>, String), ProviderError> {
+            unreachable!("routing never fetches")
+        }
+    }
+
+    #[test]
+    fn local_only_routing_never_asks_higgsfield_for_a_price() {
+        use crate::credentials::CredentialSource;
+        let creds = std::sync::Arc::new(crate::test_store::MemCreds::new());
+        creds.set("higgsfield", "id:secret").unwrap();
+        let dir = crate::test_store::test_temp_dir()
+            .join(format!("rightkit-routing-{}", uuid::Uuid::new_v4()));
+        let ctx = Context::new(dir).with_credentials(creds);
+        prefs_command(&ctx, &json!({"privacy": "local_only"})).unwrap();
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let registry: Vec<Box<dyn Provider>> = vec![Box::new(RemotePriced(asked.clone()))];
+        let out = route_command(&ctx, &registry, &json!({"kind": "video"})).unwrap();
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let route = &out["alternatives"][0];
+        assert_eq!(route["states"]["configured"], true);
+        assert_eq!(route["est_usd"], Value::Null);
+        assert_eq!(route["est_source"], "unknown");
     }
 
     #[test]

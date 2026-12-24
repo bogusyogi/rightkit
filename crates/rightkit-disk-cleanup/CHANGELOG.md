@@ -2,6 +2,7 @@
 
 ## 0.2.8
 - Fixed (Windows): a drive whose Recycle Bin cannot be read (a locked one) no longer fails the undo and the history of items on another drive. Needs `rightkit-fs` 0.5.6. Written, not compiled.
+- Fixed, not compiled: `cleanup_scan` apply measured an item's size after its liveness checks, so a program that started during a long measure could have its folder moved to Trash while in use. The measure now runs first, and the process list is read right before the checks that use it.
 - Additive, from a host: `drive_list` and additions to `cleanup_runs`, `compress_run`, `storage_index` and `cli::volumes`. Written, not compiled.
 - `cli::volumes::MountedDisk`, in no published version yet, gains `not_responding`; `cli::volumes::is_disk_image_within` is public. Written, not compiled.
 - Additive, moved from a host: `installer_card::ImageCardFlow` (Windows), the card for a mounted installer image. Not compiled or run.
@@ -9,6 +10,12 @@
 - Additive: `cli::requests` and `cli::storage` (bounded scan, saved-scan summary, storage, permission and compression params); written, not compiled.
 - Compatible number kept on purpose: `CleanupRule` and `Finding` gain public fields. The crate makes both itself; no caller builds one as a literal.
 - Additive, moved from a host: `volumes::share_of` and `volumes::capacity` on unix, which run `mount` and `df`. Not compiled.
+- A duplicate scan offered a copy in the Trash as the one to keep; Trash folders are now left out, and such a copy is refused as the kept one. Not compiled.
+- A duplicate extra changed or replaced while it was being compared was still moved to the Trash; it now stays. Not compiled.
+- A duplicate scan of `/` read files on network drives mounted below it; those folders are now skipped. Not compiled.
+- A failed copy to another drive moved the destination to the Trash, with anything others had put there; it now stays, and the message names it. Not compiled.
+- A file written while its folder was copied to another drive lost the later bytes to the Trash; the original now stays and the message says where the copy is. Not compiled.
+- The storage summary said it was kept up to date after a restart, a stopped scan or a lost watch; it now says so only while a watch runs. Not compiled.
 
 ## 0.2.7
 
