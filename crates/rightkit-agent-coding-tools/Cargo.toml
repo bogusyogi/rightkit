@@ -43,7 +43,7 @@ rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
 rightkit-agent-policy = { version = "0.2.5", path = "../rightkit-agent-policy" }
 rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config" }
 rightkit-mcp = { version = "0.11.0", path = "../rightkit-mcp", features = ["agent_mcp"] }
-rightkit-agent-engine-history = { version = "0.1.6", path = "../rightkit-agent-engine-history" }
+rightkit-agent-engine-history = { version = "0.1.7", path = "../rightkit-agent-engine-history" }
 rightkit-agent-host-traits = { version = "0.1.0", path = "../rightkit-agent-host-traits" }
 # `execution` (the launch-adapter types `ToolContext` carries) in every build; the PTY half (`pty`, which links `rightkit-pty`) only under `host`.
 rightkit-sandbox = { version = "0.7.0", path = "../rightkit-sandbox", default-features = false, features = ["execution"] }

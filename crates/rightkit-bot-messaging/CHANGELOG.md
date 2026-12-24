@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.4.0
+- Fixed: Telegram `/status` always answered "idle", because it read streamed deltas that history does not keep. It now shows the latest finished reply, and says when the session cannot be read. Not compiled.
+- Fixed: the first message from a chat after a restart or `/session` replayed the session's whole history into Telegram, with live approval buttons for settled calls. A chat now starts at the session's last event. **Breaking:** `DaemonClient` needs `newest_events`. Not compiled.
+- Fixed: Telegram `/stop` sent the text into the run, where it was treated as an ordinary message, while the bot answered that a stop was requested. It now interrupts the session, and says so when it could not. **Breaking:** `DaemonClient` needs `interrupt`. Not compiled.
 
 - **Security:** the Telegram approval prompt shows only a shell tool by its command; any other tool shows its arguments one per line, what it acts on first. A long command or argument is cut in the middle and says how much is missing; direction characters are removed.
 - Requires `rightkit-agent-daemon` 0.3.0.

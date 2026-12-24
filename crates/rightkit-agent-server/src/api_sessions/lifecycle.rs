@@ -1332,10 +1332,22 @@ async fn fork_session_once(
                 serde_json::Value::String(parent_id_for_storage.clone()),
             );
         }
+        // The fork is a top session, which a resume does not check against its source's: a
+        // sub-session's stored folder is checked here.
+        let workspace_root = match workspace_override {
+            Some(root) => root,
+            None if parent_row.parent_session_id.is_some() => {
+                let rows = store
+                    .list_sessions()
+                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                crate::api::inherited_child_root(&parent_row, &rows).ok_or(StatusCode::FORBIDDEN)?
+            }
+            None => parent_row.workspace_root.clone(),
+        };
         let row = rightkit_agent_engine_storage::SessionRow {
             id: id_for_storage.clone(),
             title: title.clone(),
-            workspace_root: workspace_override.unwrap_or_else(|| parent_row.workspace_root.clone()),
+            workspace_root,
             created_at: now.clone(),
             updated_at: now,
             parent_session_id: None,
@@ -2541,6 +2553,16 @@ mod stored_row_permission_mode_tests {
                 .await
                 .expect("binding row");
             assert_eq!(bound["permissionMode"], *expected, "binding row {id}");
+            // The session a message wakes, with no mode from the client, runs in that mode.
+            let live = state
+                .resume_session(id)
+                .await
+                .unwrap_or_else(|| panic!("{id} resumes"));
+            assert_eq!(
+                crate::api::session_row(&live)["permissionMode"],
+                *expected,
+                "resumed {id}"
+            );
         }
     }
 

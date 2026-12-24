@@ -1,6 +1,27 @@
 # Changelog
 
 ## 0.2.6
+- Security: after `set -o keyword`, `ls PATH=./x` or `git diff GIT_EXTERNAL_DIFF=./x` ran a project file unasked; `set` now runs unasked only with `e`, `f`, `u`, `x`, `-o pipefail`, `errexit`, `nounset` or `xtrace`, and words after `--`, sandboxed or not, and assigning `SHELLOPTS` asks. Not compiled.
+- Security: on macOS `cd sub && GIT status`, `FIND *` and `SED -n p src/x*` ran unasked past the checks for the lower-case names; a program name with a capital now asks. Not compiled.
+- Security: `zsh -c` and `ksh -c` scripts ran unasked although those shells run commands hidden in arithmetic subscripts; both now ask. Not compiled.
+- Security: `git log --format=%+G?` (also `%-G` and `% G`) ran the configured `gpg.program` unasked; it now asks. Not compiled.
+- Security: `yarn list` and the other `yarn` queries ran the file a project names in `yarnPath` unasked; `yarn` now asks. Not compiled.
+- Security: AutoSafe ran a command unasked when quoting, backslashes, braces, wildcards, heredoc backticks or unusual blank characters hid a deletion or a command (`find . \-delete`); it now asks. Not compiled.
+- Security: a command after or inside a here-document ran unasked when the shell and AutoSafe ended it at different places (an odd delimiter, a line that only starts with it, two on one line) or it held `$[`; only a delimiter of letters, digits and `_` with its own closing line is accepted now, and the rest asks. Not compiled.
+- Security: `bash --rcfile -c ls` ran a file named `ls` unasked; before `-c` only short options that take no value are accepted now. Not compiled.
+- Security: `bash \  -c ls` ran a file named by the escaped space unasked; a backslash before a space or tab now asks. Not compiled.
+- Security: `nice -n * ls` or `timeout * ls` could run a file name as a program; a leading wildcard after `nice`, `timeout`, `stdbuf`, `ionice`, `chrt` or `env` now asks. Not compiled.
+- Security: `printf '%n' PATH` changed a variable unasked; `%n` now asks. Not compiled.
+- Security: `find . -size -*`, `test -* x` or `printf a* PATH` ran unasked although a file name could become an option or a `%n` format; a wildcard in a word that starts with `-` after `find`, `test`, `git` and the other programs with such options, and any unquoted wildcard after `printf`, now asks. Not compiled.
+- Security: `ionice -c 3 -p 123 ls` changed a running process unasked; `ionice` with `-p`, `-P` or `-u` now asks. Not compiled.
+- Security: `sed` wrote a file unasked through a delimiter inside `[...]`, an unknown `s` flag or a wildcard that brings in a second script; each now asks. Not compiled.
+- Security: `tree -Lo 1 out` wrote `out` unasked; `I`, `L` or `P` inside a cluster now asks unless it is last or `L` has its number attached. Not compiled.
+- Security: `cd sub && git status` could run a program named by a bare repository in `sub`; `git` after `cd` or `pushd` now asks outside the sandbox. Not compiled.
+- Security: `diff -ul` ran `pr` unasked; it now asks. Not compiled.
+- Quoted words such as `grep "a\|b"` and `--include="*.rs"` are judged as the shell reads them, so they run unasked when nothing in them can expand. Not compiled.
+- Security: listed programs ran options that write files, change settings or run programs (`sed -e'w out'`, `git grep -lOsh`, `sort --co=`, `printf -v`); each program now has a list of allowed options, and any other option, or one before the subcommand, asks. Not compiled.
+- Security: `./env ls` or `./bash -c ls` was judged as `ls` although the project's own file ran; only bare names and `/bin`, `/usr/bin` paths are unwrapped now. Not compiled.
+- Security: the injection scanner stayed silent after a negation in an earlier sentence, checked only the first phrase of a kind, misplaced matches after non-ASCII text and could panic on it; all four are fixed. Not compiled.
 - Additive, moved from a host, not compiled: `assert_runtime_deny_in_effect`. (bogusyogi/coderight#567)
 - Security: new `names_other_computer(path)` tells a path like `\\server\share` (any mix of slashes, long and device forms) by its text. `exec_reason` on Windows refuses a script or program on another computer instead of opening it from outside the sandbox (bogusyogi/coderight#567).
 - Compatible number kept on purpose: AutoSafe asks before it reads a credential path. This is a security fix that existing hosts should get without a change of requirement.
