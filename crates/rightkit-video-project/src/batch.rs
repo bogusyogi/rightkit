@@ -332,19 +332,6 @@ fn corrupt(path: &Path, detail: impl std::fmt::Display) -> BatchError {
     )
 }
 
-/// The state file can arrive in an imported project, and the output key and cover path in it are
-/// written and deleted: the key is one file name, the cover is that name in the batch's own folder.
-fn paths_are_its_own(id: &str, o: &Output) -> bool {
-    let key_is_a_name = o.key == output_key(o.variant.as_deref(), &o.preset)
-        && !o.key.contains(['/', '\\', ':', '\0']);
-    key_is_a_name
-        && o.cover.as_ref().is_none_or(|cover| {
-            ["jpg", "png", "webp"]
-                .iter()
-                .any(|ext| cover.path == format!("exports/batches/{id}/covers/{}.{ext}", o.key))
-        })
-}
-
 fn read_batch(schema: &str, path: &Path, id: &str) -> Result<Batch, BatchError> {
     let bytes = std::fs::read(path).map_err(|e| io(format!("reading {}", path.display()), e))?;
     let batch: Batch = serde_json::from_slice(&bytes).map_err(|e| corrupt(path, e))?;
@@ -354,7 +341,14 @@ fn read_batch(schema: &str, path: &Path, id: &str) -> Result<Batch, BatchError> 
     if batch.id != id {
         return Err(corrupt(path, format!("it names id {:?}", batch.id)));
     }
-    if let Some(o) = batch.outputs.iter().find(|o| !paths_are_its_own(id, o)) {
+    if let Some(o) = batch.outputs.iter().find(|o| {
+        o.key != output_key(o.variant.as_deref(), &o.preset)
+            || !crate::fsutil::batch_names_stay_inside(
+                id,
+                &o.key,
+                o.cover.as_ref().map(|c| c.path.as_str()),
+            )
+    }) {
         return Err(corrupt(
             path,
             format!("output {:?} names a file outside the batch", o.key),
@@ -1368,54 +1362,4 @@ pub fn handle_method(
     METHODS
         .contains(&method)
         .then(|| dispatch(schema, method, params, host, dry_run, progress))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn state(key: &str, variant: Option<&str>, cover: &str) -> Value {
-        json!({
-            "schema": "test.batch",
-            "id": "b1",
-            "created_at": "2026-01-01T00:00:00Z",
-            "timeline_cursor": 0,
-            "recipe_ref": null,
-            "outputs": [{
-                "key": key, "variant": variant, "preset": "youtube", "qa_preset": "youtube",
-                "state": "qualified", "output": null, "output_blake3": null, "qa": null,
-                "cover": {"at_ms": 0, "path": cover, "blake3": ""},
-                "error": null, "attempts": 1
-            }]
-        })
-    }
-
-    fn read(state: &Value) -> Result<Batch, BatchError> {
-        let dir = tempfile::tempdir().expect("temporary project");
-        let path = state_path(dir.path(), "b1");
-        std::fs::create_dir_all(path.parent().expect("batches folder")).expect("folder");
-        std::fs::write(&path, state.to_string()).expect("state file");
-        load("test.batch", dir.path(), "b1")
-    }
-
-    #[test]
-    fn a_state_file_cannot_name_a_cover_or_key_outside_its_batch() {
-        let own = "exports/batches/b1/covers/main__youtube.jpg";
-        assert!(read(&state("main__youtube", None, own)).is_ok());
-        for cover in [
-            "project.json",
-            "exports/batches/b1/covers/../../../../project.json",
-            "C:/Users/someone/notes.txt",
-            "exports/batches/b2/covers/main__youtube.jpg",
-        ] {
-            assert!(
-                read(&state("main__youtube", None, cover)).is_err(),
-                "{cover}"
-            );
-        }
-        let climbing = "../../x__youtube";
-        let cover = format!("exports/batches/b1/covers/{climbing}.jpg");
-        assert!(read(&state(climbing, Some("../../x"), &cover)).is_err());
-        assert!(read(&state("other", None, own)).is_err());
-    }
 }

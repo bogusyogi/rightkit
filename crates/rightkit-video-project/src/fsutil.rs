@@ -35,6 +35,19 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), ProjectError> {
     })
 }
 
+/// A batch state file can arrive in an imported project, and its output key and cover path are
+/// written and deleted: the key has to be one file name, the cover that name in the batch's own
+/// covers folder.
+#[cfg(any(test, feature = "engine-commands"))]
+pub(crate) fn batch_names_stay_inside(id: &str, key: &str, cover: Option<&str>) -> bool {
+    !key.contains(['/', '\\', ':', '\0'])
+        && cover.is_none_or(|cover| {
+            ["jpg", "png", "webp"]
+                .iter()
+                .any(|ext| cover == format!("exports/batches/{id}/covers/{key}.{ext}"))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +90,26 @@ mod tests {
             })
             .count();
         assert_eq!(leftovers, 0);
+    }
+
+    #[test]
+    fn a_batch_cannot_name_a_cover_or_key_outside_its_folder() {
+        let own = "exports/batches/b1/covers/main__youtube.jpg";
+        assert!(batch_names_stay_inside("b1", "main__youtube", Some(own)));
+        assert!(batch_names_stay_inside("b1", "main__youtube", None));
+        for cover in [
+            "project.json",
+            "exports/batches/b1/covers/../../../../project.json",
+            "C:/Users/someone/notes.txt",
+            "exports/batches/b2/covers/main__youtube.jpg",
+        ] {
+            assert!(
+                !batch_names_stay_inside("b1", "main__youtube", Some(cover)),
+                "{cover}"
+            );
+        }
+        let climbing = "../../x__youtube";
+        let cover = format!("exports/batches/b1/covers/{climbing}.jpg");
+        assert!(!batch_names_stay_inside("b1", climbing, Some(&cover)));
     }
 }
