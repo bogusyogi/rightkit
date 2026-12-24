@@ -1,5 +1,4 @@
 export { daemonContract, readWithIncludes } from "./openapi-client.mjs";
-export { readDaemonSource } from "./daemon-source.mjs";
 export {
   canonicalRoutePath,
   offOptions,

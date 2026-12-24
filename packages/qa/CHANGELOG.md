@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.7.1 — unpublished
+- Added to `ui-checks`: `checkLockedFiles`, `checkColourRoles` and `checkForbiddenNames`; a host passes its files, values and names.
 - Removed: the iPhone device and screenshot evidence checks (`parseIosDevices`, `iosDeviceReadiness`, `findIosDevice`, `selectOneIosDevice`, `checkScreenshotEvidence`) moved to the Go kit, `qa/go/ios`.
 - Added: `test/page-probe.test.mjs`, run by the package test script: the control door's page probe in a real Chrome, with the names of masked fields.
 - Depends on `@rightkit/qa-chrome` 0.2.0: `launchChromeForTesting` takes `windowsHide` and `userDataDir`, `closeChromeGracefully` takes `keepProfile`; defaults are unchanged.

@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import path, { basename, relative, resolve } from "node:path";
 import { contrastRatio, parseCssColor } from "./dist/index.js";
@@ -670,3 +671,97 @@ export function checkMarkupContract({ appRoot, tag, surfaces, passed }) {
   console.log(`[${tag}] ok — ${passed}`);
   return 0;
 }
+
+const digestOf = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+
+export function checkLockedFiles({ appRoot, files, detail = "locked file changed" }) {
+  const { violations, add } = collector(appRoot);
+  for (const [file, expected] of Object.entries(files)) {
+    const target = resolve(appRoot, file);
+    if (!existsSync(target)) add(target, 0, "locked-file", "locked file is missing");
+    else if (digestOf(target) !== expected) add(target, 0, "locked-file", detail);
+  }
+  if (violations.length) return report("locked-files", violations);
+  console.log(`[locked-files] ok, ${Object.keys(files).length} files match`);
+  return 0;
+}
+
+/**
+ * `values` are the colours a token file must hold, `aliases` the tokens that must equal another token,
+ * and `reserved` a token name only `allowedFiles` may mention.
+ */
+export function checkColourRoles({ appRoot, tokens, values = {}, aliases = {}, reserved, allowedFiles = [], sources = "src/**/*.{ts,tsx}" }) {
+  const { violations, add } = collector(appRoot);
+  const tokenFile = resolve(appRoot, tokens);
+  const theme = JSON.parse(readFileSync(tokenFile, "utf8"));
+  const expected = { ...values, ...Object.fromEntries(Object.entries(aliases).map(([name, of]) => [name, theme[of]])) };
+  for (const [name, value] of Object.entries(expected)) {
+    if (theme[name] !== value) add(tokenFile, 0, "colour-roles", `token "${name}" is ${theme[name]}, expected ${value}`);
+  }
+  const allowed = new Set(allowedFiles);
+  const files = reserved ? sourcesIn(appRoot, sources) : [];
+  if (reserved && files.length === 0) add(resolve(appRoot, "."), 0, "colour-roles", `no source matches ${sources}`);
+  for (const file of files) {
+    if (allowed.has(relative(appRoot, file).split(path.sep).join("/"))) continue;
+    if (readFileSync(file, "utf8").includes(reserved)) add(file, 0, "colour-roles", `uses ${reserved}, which is reserved`);
+  }
+  if (violations.length) return report("colour-roles", violations);
+  console.log("[colour-roles] ok");
+  return 0;
+}
+
+const pick = (value, [key, ...rest]) => {
+  if (key === undefined) return [value];
+  if (key === "*") return (value ?? []).flatMap((item) => pick(item, rest));
+  return pick(value?.[key], rest);
+};
+
+/**
+ * No shipped name, asset or public text may match `pattern`, and no source line may match `claims.pattern`.
+ * `identity` reads values from files by dotted JSON `fields` (`*` walks an array) or a `capture` expression;
+ * `keys` checks every line of `keys.files` naming a key, and the value line under a plist `<key>`.
+ * File lists are git pathspecs.
+ */
+export function checkForbiddenNames({ repoRoot, pattern, identity = [], keys, images, documents = [], claims }) {
+  const violations = [];
+  const add = (file, line, detail) => violations.push({ file, line, rule: "forbidden-name", detail });
+  const read = (file) => readFileSync(resolve(repoRoot, file), "utf8");
+  const tracked = (specs) =>
+    execFileSync("git", ["ls-files", "--", ...specs], { cwd: repoRoot, encoding: "utf8" }).split("\n").filter(Boolean);
+  const matching = (file, expression, what) => {
+    read(file).split("\n").forEach((line, index) => {
+      if (expression.test(line)) add(file, index + 1, `${what}: ${line.trim().slice(0, 120)}`);
+    });
+  };
+  for (const { what, file, fields, capture } of identity) {
+    const text = read(file);
+    let value = capture ? text.match(capture)?.[1] : undefined;
+    if (fields) {
+      const json = JSON.parse(text);
+      value = fields.flatMap((field) => pick(json, field.split("."))).join(" | ");
+    }
+    if (pattern.test(value ?? "")) add(file, 0, `${what} matches: ${value}`);
+  }
+  for (const file of keys ? tracked(keys.files) : []) {
+    const lines = read(file).split("\n");
+    lines.forEach((line, index) => {
+      for (const key of keys.names) {
+        if (!line.includes(key)) continue;
+        const value = line.includes(`<key>${key}</key>`) ? (lines[index + 1] ?? "") : line;
+        if (pattern.test(value)) add(file, index + 1, `${key} matches: ${value.trim().slice(0, 120)}`);
+      }
+    });
+  }
+  const assets = images ? tracked(images.files).filter((file) => !(images.exclude ?? []).some((prefix) => file.startsWith(prefix))) : [];
+  for (const file of assets) {
+    if (pattern.test(basename(file))) add(file, 0, "image file name matches");
+    if (file.endsWith(".svg") && pattern.test(read(file))) add(file, 0, "SVG contents match");
+  }
+  for (const file of documents) matching(file, pattern, "public document matches");
+  const shipped = claims ? tracked(claims.sources) : [];
+  for (const file of shipped) matching(file, claims.pattern, "shipped source matches");
+  if (violations.length) return report("forbidden-names", violations);
+  console.log(`[forbidden-names] ok, ${identity.length} names, ${assets.length} images, ${documents.length} documents, ${shipped.length} source files`);
+  return 0;
+}
+

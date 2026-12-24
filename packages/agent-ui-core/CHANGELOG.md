@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- The daemon client checks a host ran moved here as package tests: the helper-to-operation table and scanner (`scripts/daemon-contract/helper-routes*.mjs`), the Rust mirror checks and the source rules. `readDaemonSource` is gone from `./daemon-contract`. Not run.
 - Added `formatScore`, moved from the desktop app. Not compiled.
 - The host command table has the `devices_*` commands and `orchestration_competing_results`, with their types in `lib/types/remote-core` and `lib/types/execution`. Not compiled.
 - New `hooks/usePendingConfirm`, `hooks/useNewSessionForm`, `hooks/usePendingSwitch` and `lib/conductorRoster`; `hooks/useCopyState` moved here from `agent-ui-workbench` and takes how long "copied" shows. Also `processOutputLine`, `isRemovableAccount`, `verifyCliProviderHarness` and the composer store's `appendToDraft`. Moved from the desktop and web apps. Not compiled.
