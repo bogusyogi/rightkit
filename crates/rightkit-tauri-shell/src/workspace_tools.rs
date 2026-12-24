@@ -524,10 +524,7 @@ mod user_name_tests {
 
     #[test]
     fn the_windows_name_is_read_before_the_unix_one_then_the_fallback() {
-        assert_eq!(
-            user_name(|name| Some(name.to_string()), "User"),
-            "USERNAME"
-        );
+        assert_eq!(user_name(|name| Some(name.to_string()), "User"), "USERNAME");
         assert_eq!(
             user_name(|name| (name == "USER").then(|| "unix".to_string()), "User"),
             "unix"

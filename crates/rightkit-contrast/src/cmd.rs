@@ -177,7 +177,11 @@ mod tests {
         assert!(err.message.contains("\"ratio\":4.48"), "{}", err.message);
         assert!(err.message.contains("#000/#fff"), "{}", err.message);
 
-        let ok = run("color.audit", json!({"pairs": [{"fg": "#000", "bg": "#fff"}]})).unwrap();
+        let ok = run(
+            "color.audit",
+            json!({"pairs": [{"fg": "#000", "bg": "#fff"}]}),
+        )
+        .unwrap();
         assert_eq!(ok["allPass"], true);
         assert_eq!(ok["rows"][0]["min"], 4.5);
     }
@@ -194,7 +198,11 @@ mod tests {
                 json!({"pairs": [{"fg": "#000", "bg": "#fff", "min": "4"}]}),
             ),
         ] {
-            assert_eq!(run(method, params).unwrap_err().code, "bad_input", "{method}");
+            assert_eq!(
+                run(method, params).unwrap_err().code,
+                "bad_input",
+                "{method}"
+            );
         }
         assert!(handle_method("color.nope", &json!({})).is_none());
     }

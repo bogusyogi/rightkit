@@ -14416,6 +14416,7 @@ dependencies = [
  "rightkit-sandbox",
  "rightkit-sidecar",
  "rightkit-signal",
+ "rightkit-speech-client",
  "rightkit-sys",
  "rightkit-wait",
  "rustls",

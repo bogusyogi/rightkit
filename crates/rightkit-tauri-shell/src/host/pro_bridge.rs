@@ -1031,9 +1031,8 @@ impl ProBridgeSpec {
     /// The platform gives no app config folder.
     pub fn build<R: Runtime>(&self, app: &AppHandle<R>) -> Result<ProBridge, String> {
         let state_path = config_state_path(app, self.state_folder, self.state_file)?;
-        let config =
-            ProBridgeConfig::new(self.helper_binary, self.sync_consent_marker, state_path)
-                .with_helper_team_id(self.helper_team_id);
+        let config = ProBridgeConfig::new(self.helper_binary, self.sync_consent_marker, state_path)
+            .with_helper_team_id(self.helper_team_id);
         let host = ClientBridgeHost {
             client: self.client,
             tier: self.tier,

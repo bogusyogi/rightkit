@@ -213,22 +213,13 @@ macro_rules! device_link_commands {
             webview: &::tauri::Webview<::tauri::Wry>,
             command: &str,
         ) -> ::std::result::Result<(), $error> {
-            $rpc.gate(
-                &$table,
-                webview.label(),
-                command,
-                $enabled,
-                $switched_off,
-            )
+            $rpc.gate(&$table, webview.label(), command, $enabled, $switched_off)
         }
 
         #[::tauri::command]
         pub async fn devices_list(
             webview: ::tauri::Webview<::tauri::Wry>,
-        ) -> ::std::result::Result<
-            ::std::vec::Vec<$crate::daemon_rpc::DeviceRecord>,
-            $error,
-        > {
+        ) -> ::std::result::Result<::std::vec::Vec<$crate::daemon_rpc::DeviceRecord>, $error> {
             device_gate(&webview, "devices_list")?;
             $rpc.list_devices($crate::daemon_rpc::methods::DEVICES_LIST)
                 .await
@@ -336,9 +327,8 @@ mod tests {
 
     #[test]
     fn a_gated_command_says_whether_the_caller_or_the_switch_stopped_it() {
-        let gate = |window, enabled| {
-            RPC.gate(&TABLE, window, "devices_list", enabled, switched_off)
-        };
+        let gate =
+            |window, enabled| RPC.gate(&TABLE, window, "devices_list", enabled, switched_off);
         assert_eq!(gate("main", true), Ok(()));
         assert_eq!(gate("main", false), Err("off".to_string()));
         for enabled in [true, false] {

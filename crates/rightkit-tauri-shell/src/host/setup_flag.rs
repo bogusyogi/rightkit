@@ -42,7 +42,11 @@ impl SetupFinish {
     ) {
         use rightkit_logs::Level;
         match self {
-            Self::Completed => (Level::Info, "onboarding_outcome", [("outcome", "completed")]),
+            Self::Completed => (
+                Level::Info,
+                "onboarding_outcome",
+                [("outcome", "completed")],
+            ),
             Self::WindowCloseFailed => (
                 Level::Warn,
                 "onboarding_window_close_failed",
