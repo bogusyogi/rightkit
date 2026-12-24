@@ -22,37 +22,54 @@ impl From<PathBuf> for ToolProgram {
     }
 }
 
-/// `name` as found on `PATH`; the bare name when it is nowhere on it.
-pub(crate) fn tool_program(name: &str) -> ToolProgram {
-    std::env::var_os("PATH")
-        .and_then(|search| find(name, &search))
-        .unwrap_or_else(|| PathBuf::from(name).into())
+/// A tool installed as a batch file that could only be started through `cmd.exe`,
+/// which reads characters of a file name such as `&` as commands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BatchOnly {
+    pub shim: PathBuf,
 }
 
-fn find(name: &str, search: &OsStr) -> Option<ToolProgram> {
+impl std::fmt::Display for BatchOnly {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = self.shim.file_name().unwrap_or_default().to_string_lossy();
+        write!(
+            formatter,
+            "{name} was not run: it is a batch file without a node script that node.exe can start"
+        )
+    }
+}
+
+/// `name` as found on `PATH`; the bare name when it is nowhere on it.
+pub(crate) fn tool_program(name: &str) -> Result<ToolProgram, BatchOnly> {
+    std::env::var_os("PATH")
+        .and_then(|search| find(name, &search))
+        .unwrap_or_else(|| Ok(PathBuf::from(name).into()))
+}
+
+fn find(name: &str, search: &OsStr) -> Option<Result<ToolProgram, BatchOnly>> {
     std::env::split_paths(search).find_map(|dir| in_dir(&dir, name, search))
 }
 
 #[cfg(not(windows))]
-fn in_dir(dir: &Path, name: &str, _search: &OsStr) -> Option<ToolProgram> {
+fn in_dir(dir: &Path, name: &str, _search: &OsStr) -> Option<Result<ToolProgram, BatchOnly>> {
     let path = dir.join(name);
-    path.is_file().then(|| path.into())
+    path.is_file().then(|| Ok(path.into()))
 }
 
 /// npm and pnpm put an extensionless `sh` script beside the `.cmd`, and Windows
 /// cannot start it. A shim that runs a node script is started as node itself,
-/// so that no argument passes through `cmd.exe`.
+/// so that no argument passes through `cmd.exe`; any other batch file is refused.
 #[cfg(windows)]
-fn in_dir(dir: &Path, name: &str, search: &OsStr) -> Option<ToolProgram> {
+fn in_dir(dir: &Path, name: &str, search: &OsStr) -> Option<Result<ToolProgram, BatchOnly>> {
     let exe = dir.join(format!("{name}.exe"));
     if exe.is_file() {
-        return Some(exe.into());
+        return Some(Ok(exe.into()));
     }
     let shim = dir.join(format!("{name}.cmd"));
     if !shim.is_file() {
         return None;
     }
-    Some(node_script(dir, &shim, search).unwrap_or_else(|| shim.into()))
+    Some(node_script(dir, &shim, search).ok_or(BatchOnly { shim }))
 }
 
 #[cfg(windows)]
@@ -66,10 +83,13 @@ fn node_script(dir: &Path, shim: &Path, search: &OsStr) -> Option<ToolProgram> {
         })
         .map(|rest| dir.join(rest.trim_start_matches('\\')))
         .find(|path| {
+            // Only what node runs: never another batch file or a program.
             path.is_file()
-                && path
-                    .extension()
-                    .is_none_or(|extension| !extension.eq_ignore_ascii_case("exe"))
+                && path.extension().is_none_or(|extension| {
+                    ["js", "cjs", "mjs"]
+                        .iter()
+                        .any(|script| extension.eq_ignore_ascii_case(script))
+                })
         })?;
     let node = std::iter::once(dir.to_path_buf())
         .chain(std::env::split_paths(search))
@@ -110,11 +130,30 @@ mod tests {
 
         assert_eq!(
             find("eslint", root.as_os_str()),
-            Some(ToolProgram {
+            Some(Ok(ToolProgram {
                 program: root.join("node.exe"),
                 leading_args: vec![script.into_os_string()],
                 read_roots: vec![root.join("node_modules")],
-            })
+            }))
         );
+    }
+
+    #[test]
+    fn a_batch_file_without_a_node_script_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("node.exe"), "").unwrap();
+        std::fs::write(root.join("real.cmd"), "@echo off\r\n").unwrap();
+        for (name, text) in [
+            ("plain", "@echo off\r\n"),
+            ("forwards", "\"%~dp0\\real.cmd\" %*\r\n"),
+        ] {
+            let shim = root.join(format!("{name}.cmd"));
+            std::fs::write(&shim, text).unwrap();
+            assert_eq!(
+                find(name, root.as_os_str()),
+                Some(Err(super::BatchOnly { shim }))
+            );
+        }
     }
 }

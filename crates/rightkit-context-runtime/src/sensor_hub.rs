@@ -130,7 +130,8 @@ fn language_of(path: &Path) -> Option<SensorLanguage> {
 fn discover_compilers() -> CompilerSet {
     let compilers = COMPILER_NAMES
         .iter()
-        .map(|name| tool_program(name).program)
+        // A compiler that is only a batch file is still one to deny.
+        .map(|name| tool_program(name).map_or_else(|batch| batch.shim, |found| found.program))
         .filter(|path| path.is_absolute())
         .collect();
     CompilerSet {
@@ -372,7 +373,7 @@ impl SensorHub {
         tool: &'static SensorTool,
         key: &SensorKey,
     ) -> Result<LspSession, String> {
-        let found = tool_program(tool.program);
+        let found = tool_program(tool.program).map_err(|refused| refused.to_string())?;
         let spec = AnalyserSpec {
             program: found.program,
             args: found
@@ -427,7 +428,7 @@ impl SensorHub {
 fn qualify_control(compilers: &CompilerSet, build: &str) {
     let interpreter = ["python3", "python"]
         .into_iter()
-        .map(|name| tool_program(name).program)
+        .filter_map(|name| tool_program(name).ok().map(|found| found.program))
         .find(|path| path.is_absolute());
     match qualify_recorded(&crate::cli::state_root(), compilers, interpreter, build) {
         Ok(control) => {

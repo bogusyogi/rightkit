@@ -65,7 +65,19 @@ pub fn run_tool(
     file: &Path,
     compilers: &CompilerSet,
 ) -> OneShotToolResult {
-    let found = tool_program(tool.program);
+    let found = match tool_program(tool.program) {
+        Ok(found) => found,
+        Err(refused) => {
+            stderr_line!("[sensor] {refused}");
+            return OneShotToolResult {
+                tool: tool.name,
+                tier: tool.tier,
+                complete: false,
+                exit_code: None,
+                stdout: String::new(),
+            };
+        }
+    };
     let spec = AnalyserSpec {
         program: found.program,
         args: found

@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
-- Fixed (Windows): tools installed with npm or pnpm (`eslint`, `tsc`, `typescript-language-server`, `pyright`) did not start, because the `sh` script beside their `.cmd` was picked. The `.cmd`'s node script is now run with `node.exe`, with read access to its `node_modules`. Not compiled.
+- Fixed (Windows): tools installed with npm or pnpm (`eslint`, `tsc`, `typescript-language-server`, `pyright`) did not start, because the `sh` script beside their `.cmd` was picked. The `.cmd`'s node script is now run with `node.exe`, with read access to its `node_modules`; a `.cmd` with no such script is not run, because `cmd.exe` would read file names as commands. Not compiled.
 - Fixed (data loss): Adapt insights were stored under the detector's name, so a later issue from the same detector replaced the earlier one and two in one batch failed it. Each is now stored under its issue id. Records already stored under a detector name are left as they are; applying that issue again adds a second record under its id. Not compiled.
 - Fixed (privacy): deleting or quarantining a memory left its full text in the search index, and deleting left its link targets. Both now go with the row. Index rows left by earlier deletions stay until a `reindex`; the immutable record of what an agent pushed is still removed only by erase or purge. Not compiled.
 - Fixed: rewriting a memory without naming an authority or influence reset them to `A2` and `reference`, and `curate` also turned the record into a plain `consolidated_memory`. A rewrite now keeps what is stored, and `curate` leaves `adapt` records alone. Not compiled.
