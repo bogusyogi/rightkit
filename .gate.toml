@@ -446,7 +446,7 @@ features = "project-budgets"
 features = "host"
 
 [workspace.rightkit-agent-task-journal]
-features = "cli-run,drive-sync,link-replay,tool-broker"
+features = "cli-run,drive-sync,engine-methods,link-replay,tool-broker"
 
 [workspace.rightkit-tauri-shell]
 features = "app-lock,background-update,companion,crash,daemon-host,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,pro-bridge,qa-probes,quick-fill,resident-attach,update,update-license,workspace-tools"
