@@ -32,6 +32,9 @@ server = ["dep:rightkit-http"]
 browser-source = ["encode", "server", "dep:rightkit-browser", "dep:tokio"]
 # Engine command handlers (`cmd`): `media.thumbnail` and `contactsheet.make` over a video project.
 engine-commands = ["dep:rightkit-engine-host", "rightkit-video-project/engine-commands", "dep:rightkit-ffmpeg", "dep:rightkit-cache", "dep:rightkit-fs", "dep:chrono"]
+# HTML composition project (`project`): template scaffold with one-pass parameter fill, a tolerant tag scanner and the
+# render plan (size 16-7680, fps 1-120). Adds no dependency; scaffold and plan read and write the project folder.
+project = []
 
 [dependencies]
 rightkit-engine-host = { version = "0.2.0", path = "../rightkit-engine-host", optional = true }
