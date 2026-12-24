@@ -9313,7 +9313,7 @@ impl MemoryStore {
                 })?;
                 Ok(MemoryBatchItem {
                     item_id: issue.issue_id.clone(),
-                    name: issue.payload.family.clone(),
+                    name: issue.issue_id.clone(),
                     content,
                     scope: issue
                         .payload
@@ -12824,5 +12824,86 @@ mod admission_material_tests {
             provenance_support_count(&["one".into(), "two".into(), "one".into()]),
             2
         );
+    }
+}
+
+#[cfg(test)]
+mod adapt_identity_tests {
+    use super::MemoryStore;
+    use rightkit_adapt::insights::sealed_issue::{
+        EpisodeRefV1, EvidenceQuality, InsightIssuePayloadV1, InsightIssueStateV1,
+        IssueStateReceiptV1, SealedInsightIssueV1, SEALED_ISSUE_SCHEMA,
+    };
+    use rightkit_adapt::insights::IssueState;
+
+    fn issue(signature: &str) -> SealedInsightIssueV1 {
+        let at = "2026-12-24T00:00:00Z".to_string();
+        let payload = InsightIssuePayloadV1 {
+            record_kind: "insight_issue".into(),
+            family: "repeated_command".into(),
+            recurrence_signature: signature.into(),
+            canonical_description: format!("the command {signature} repeats"),
+            applicability: Default::default(),
+            authority_class: "reference".into(),
+            influence_class: "diagnostic_reference".into(),
+            episode_refs: vec![EpisodeRefV1 {
+                episode_id: "episode-1".into(),
+                episode_payload_sha256: "0".repeat(64),
+            }],
+            evidence_digests: vec![format!("sha256:{}", "0".repeat(64))],
+            confidence: 0.5,
+            evidence_quality: EvidenceQuality::Deterministic,
+            candidate_mechanisms: Vec::new(),
+            honesty_limit: "observed only".into(),
+            admission_policy_version: "policy-v1".into(),
+            redaction_contract_version: "redaction-v1".into(),
+            semantic_validator_receipt_id: None,
+        };
+        SealedInsightIssueV1 {
+            schema_version: SEALED_ISSUE_SCHEMA.into(),
+            contract: "InsightIssueV1".into(),
+            issue_id: rightkit_adapt::canonical::derive_issue_id(&payload.family, signature),
+            payload_sha256: rightkit_adapt::canonical::sha256_canonical(
+                &serde_json::to_value(&payload).unwrap(),
+            ),
+            payload,
+            state: InsightIssueStateV1 {
+                lifecycle: IssueState::Observed,
+                recurrence_count: 1,
+                first_seen: at.clone(),
+                last_seen: at.clone(),
+                updated_at: at.clone(),
+                mitigation_links: Vec::new(),
+                recurrence_after_mitigation: None,
+                receipts: vec![IssueStateReceiptV1 {
+                    transition: "issue_sealed".into(),
+                    at,
+                    actor: "test".into(),
+                    prev_status: None,
+                    new_status: "observed".into(),
+                    receipt_id: "receipt-1".into(),
+                    note: "sealed".into(),
+                }],
+            },
+        }
+    }
+
+    #[test]
+    fn two_issues_of_one_detector_are_two_memories() {
+        let store = MemoryStore::new();
+        let (first, second) = (issue("cargo"), issue("rustfmt"));
+        store
+            .try_put_verified_adapt_insights(&[first.clone()])
+            .unwrap();
+        store.try_put_verified_adapt_insights(&[second]).unwrap();
+        store
+            .try_put_verified_adapt_insights(&[first, issue("clippy")])
+            .unwrap();
+        let count: i64 = store
+            .db()
+            .lock()
+            .query_row("SELECT COUNT(*) FROM memories", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 3);
     }
 }
