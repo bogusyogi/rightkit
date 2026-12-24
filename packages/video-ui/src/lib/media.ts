@@ -398,15 +398,6 @@ export const framingStatus = (plan: ReframeSummary | undefined, auto: boolean) =
     ? plan.approval?.approver === "policy:auto" ? "approved_automatically" : "approved"
     : auto ? "automatic" : "needs_approval";
 
-const framingLabels = {
-  approved_automatically: "Approved automatically",
-  approved: "Framing approved",
-  automatic: "Framing: automatic",
-  needs_approval: "Needs framing approval",
-};
-export const framingLabel = (plan: ReframeSummary | undefined, auto: boolean): string =>
-  framingLabels[framingStatus(plan, auto)];
-
 export const settingsGet = (dir?: string) =>
   engineCall<{ app: Record<string, unknown>; project: Record<string, unknown>; revision: string }>(
     "settings.get",
@@ -613,17 +604,6 @@ export const reframeRender = (dir: string, source: string, aspect?: string, tag?
     tag,
   );
 
-/** Caption looks the engine renders, with the labels the screens show. */
-export const CAPTION_STYLES = [
-  ["classic-box", "Classic box"],
-  ["clean-outline", "Clean outline"],
-  ["shorts-pop", "Shorts pop"],
-  ["karaoke-pop", "Karaoke pop"],
-  ["karaoke-fill", "Karaoke fill"],
-  ["card-classic", "Card classic"],
-  ["card-emphasis", "Card emphasis"],
-  ["minimal-lower", "Minimal lower"],
-] as const;
 /** The caption look used when none is chosen; matches the engine default (`captions_cmd.rs`). */
 export const DEFAULT_CAPTION_STYLE = "classic-box";
 
