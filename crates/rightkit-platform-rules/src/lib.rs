@@ -1380,13 +1380,13 @@ mod tests {
     fn sunset_makes_a_sourced_rule_stale() {
         let c = Catalog::bundled();
         let rev = c.revision("linkedin");
-        let p = Planned::text("all", "api_version", "any", "202510");
+        let p = Planned::text("all", "api_version", "any", "202609");
         assert_eq!(
-            c.check_at(&rev, std::slice::from_ref(&p), "2026-10-15"),
+            c.check_at(&rev, std::slice::from_ref(&p), "2027-09-15"),
             Ok(())
         );
         assert!(matches!(
-            c.check_at(&rev, &[p], "2026-10-16"),
+            c.check_at(&rev, &[p], "2027-09-16"),
             Err(Violation::Blocked {
                 status: Status::Stale,
                 ..

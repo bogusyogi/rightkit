@@ -11482,7 +11482,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-content-plan"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "rightkit-fs",
  "rightkit-platform-rules",
@@ -13556,7 +13556,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-platform-rules"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",

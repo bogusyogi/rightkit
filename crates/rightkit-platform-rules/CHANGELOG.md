@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.1.1 (unpublished)
+## 0.2.0 (unpublished)
 
+- PostRight's overlay records moved in (`assets/platform-rules.json`, 81 records in all): 50 new rules at revision 1 and revision 2 of `instagram.carousel.item_count` (unit `items`) and `linkedin.api_version`, each superseding the bundled revision 1. Carried as recorded: `sourceDate` stays `not_stated` where the record had none. The catalog that `Catalog::bundled()` returns now equals the old overlay merge; no app needs to merge the overlay.
 - Unit tests and debug-assertion switches removed (Adrian, 2026-11-03: end-to-end tests only; no debug assertions). Release behaviour unchanged.
 
 ## 0.1.0 (2026-10-17)

@@ -83,7 +83,8 @@ pub trait VariantStore: WriteTxn {
     fn list_variants(&self, scope: &Scope, brief_id: &str) -> Result<Vec<BriefVariant>, Fail>;
 }
 
-fn slug(value: &str, name: &str) -> Result<(), Fail> {
+/// A lower-case slug: 1 to 64 characters from `a-z`, `0-9`, `_` and `-`. Shared with the signature and account-set module.
+pub fn slug(value: &str, name: &str) -> Result<(), Fail> {
     let ok = !value.is_empty()
         && value.len() <= 64
         && value
@@ -120,7 +121,7 @@ fn one_of(value: &str, allowed: &[&str], name: &str) -> Result<(), Fail> {
 }
 
 /// A platform is one of the account vocabulary, `PLATFORMS`. Rules are for account platforms only.
-fn platform_ok(platform: &str) -> Result<(), Fail> {
+pub fn platform_ok(platform: &str) -> Result<(), Fail> {
     if PLATFORMS.contains(&platform) {
         Ok(())
     } else {
@@ -391,7 +392,7 @@ fn check_rule_age(
 /// revision: the caption length (`caption.length`, else `text.length`, in characters), the hashtag count
 /// (`caption.hashtags`) and, when a positive duration is given, `video.duration` (reel, else video) in the
 /// rule's own unit. A rule that is unsourced or past its sunset refuses.
-fn check_catalog(
+pub fn check_catalog(
     catalog: &Catalog,
     platform: &str,
     caption: &str,

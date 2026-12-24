@@ -3344,7 +3344,7 @@
       "pkId": "PK38",
       "id": "ci/consumers/rightkit-platform-rules/src/main.rs",
       "files": {
-        "Cargo.toml": "d4aafcbf47f595070c4e54d3d8c80b283234d0a3d72551944854f3e26b2d364e",
+        "Cargo.toml": "094379e33a2cee0ae2cc33744385aedad34c51dd1a867a27c5f2c7597cd31fa8",
         "README.md": "a5486e116627f6908f8a63b25b3c53f801ddd8f8c1a71498fa80a20a4c7a31e2",
         "src/main.rs": "91a883d8ad8b921ac865b77ff75c8e11ce711e9aff2b251e3e7c3eae8324145c"
       }
@@ -4159,7 +4159,7 @@
       "pkId": "PK136",
       "id": "ci/consumers/rightkit-content-plan/src/main.rs",
       "files": {
-        "Cargo.toml": "04f4516e8c9f46f6135ca12c78d4feca605a9b252a2c3728e7924bf7564b9578",
+        "Cargo.toml": "79230932cb30b62a79d1aff57e9b86b0a3e359aa94b3cbbcf4fa22053132d3ab",
         "README.md": "2e145bf38f05968b2413c03870da60fa58c144f5da71f62cc41e1a6c04dc7b72",
         "src/main.rs": "fed72de9df3e10a3d0751ea292e3469d94043f6647d0b76f0b9cea42d7b8bb7e"
       }
