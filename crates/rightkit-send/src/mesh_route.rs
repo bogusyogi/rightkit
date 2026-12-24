@@ -372,7 +372,7 @@ impl<H: MeshHost> Mesh<H> {
     }
 
     fn switched_on(&self) -> Result<(), SendError> {
-        if self.host.enabled() {
+        if self.host.switches().on() {
             Ok(())
         } else {
             Err(SendError::refused("send_off", self.say(Words::SendOff)))
@@ -935,8 +935,11 @@ mod tests {
             unreachable!()
         }
         fn security(&self, _: &str, _: Value) {}
-        fn enabled(&self) -> bool {
-            true
+        fn switches(&self) -> crate::mesh::MeshSwitches {
+            crate::mesh::MeshSwitches {
+                send: true,
+                nearby: true,
+            }
         }
         fn phone_receive_on(&self) -> bool {
             false

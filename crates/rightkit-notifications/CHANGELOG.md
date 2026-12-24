@@ -2,6 +2,7 @@
 
 ## 0.1.4
 
+- Changed before its first release, not compiled: `PhoneAlerts::around_chat_send` replaces the public `chat_send_starts` and `chat_sent`; the watch is prepared before the send and added only when it succeeds.
 - Additive, moved from a host: `background::send` (Windows), a notification raised from its own thread with COM initialised. Not compiled or run.
 - Additive, from a host, written, not compiled: `push::PhoneAlerts` with `PhoneAlertsHost`, `AlertTitles`, `OwedPhoneAlert`, `ReplyMark`, `ChatWatch`, `PASS_EVERY`. Requires `rightkit-wait`.
 - Additive, written, not compiled: `push::register_params`.

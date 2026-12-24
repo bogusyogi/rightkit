@@ -40,6 +40,20 @@ pub struct ProtectedSync<'a> {
     pub peer_mirrors: PathBuf,
 }
 
+/// The Codex sessions folder and every Claude `sessions` folder of one account.
+type AccountFolders = (PathBuf, Vec<PathBuf>);
+
+/// Those of the account on this computer.
+fn account_folders() -> AccountFolders {
+    (
+        deliver_codex::codex_home().join("sessions"),
+        deliver_claude::sessions_dirs()
+            .into_iter()
+            .map(|(sessions, _)| sessions)
+            .collect(),
+    )
+}
+
 /// How a mirror label stands: ended when its pairing was revoked and no paired computer goes by it.
 fn pairing_of(label: &str, (peers, ended): &Registry) -> Pairing {
     let is_for = |id: &str| peer_mirror::label_is_for(label, id);
@@ -62,11 +76,23 @@ impl TranscriptSources {
         pending: impl FnOnce() -> Option<Vec<String>>,
         gone: impl FnOnce(io::Result<()>),
     ) -> ManifestChange {
+        self.protected_in(state, input, registry, account_folders, pending, gone)
+    }
+
+    fn protected_in(
+        &self,
+        state: &Path,
+        input: ProtectedSync<'_>,
+        registry: impl FnOnce() -> Option<Registry>,
+        account: impl FnOnce() -> AccountFolders,
+        pending: impl FnOnce() -> Option<Vec<String>>,
+        gone: impl FnOnce(io::Result<()>),
+    ) -> ManifestChange {
         let Some(protected) = input.protected else {
             return ManifestChange::None;
         };
         let registry = registry();
-        self.sync_local(
+        self.local_in(
             state,
             LocalSync {
                 on: protected
@@ -77,6 +103,7 @@ impl TranscriptSources {
                 chatgpt_export: input.chatgpt_export,
                 peer_mirrors: input.peer_mirrors,
             },
+            account,
             pending,
             gone,
         )
@@ -88,6 +115,17 @@ impl TranscriptSources {
         &self,
         state: &Path,
         input: LocalSync<'_>,
+        pending: impl FnOnce() -> Option<Vec<String>>,
+        gone: impl FnOnce(io::Result<()>),
+    ) -> ManifestChange {
+        self.local_in(state, input, account_folders, pending, gone)
+    }
+
+    fn local_in(
+        &self,
+        state: &Path,
+        input: LocalSync<'_>,
+        account: impl FnOnce() -> AccountFolders,
         pending: impl FnOnce() -> Option<Vec<String>>,
         gone: impl FnOnce(io::Result<()>),
     ) -> ManifestChange {
@@ -105,14 +143,14 @@ impl TranscriptSources {
                 now_ms: u64::try_from(rightkit_time::unix_millis_now()).unwrap_or(0),
                 pairing: pairing.as_ref().map(|of| of as &dyn Fn(&str) -> Pairing),
             },
-            || TranscriptFolders {
-                codex_sessions: deliver_codex::codex_home().join("sessions"),
-                claude_sessions: deliver_claude::sessions_dirs()
-                    .into_iter()
-                    .map(|(sessions, _)| sessions)
-                    .collect(),
-                chatgpt_export,
-                peer_mirrors: Some(peer_mirrors),
+            || {
+                let (codex_sessions, claude_sessions) = account();
+                TranscriptFolders {
+                    codex_sessions,
+                    claude_sessions,
+                    chatgpt_export,
+                    peer_mirrors: Some(peer_mirrors),
+                }
             },
             pending,
             gone,
@@ -158,7 +196,7 @@ mod protected_tests {
             std::fs::create_dir_all(&state).unwrap();
             let mut protected = Map::new();
             protected.insert("lane".to_string(), value);
-            TranscriptSources::new().sync_protected(
+            TranscriptSources::new().protected_in(
                 &state,
                 ProtectedSync {
                     protected: Some(&protected),
@@ -167,6 +205,7 @@ mod protected_tests {
                     peer_mirrors: dir.join("mirrors"),
                 },
                 || None,
+                || (dir.join("codex"), vec![dir.join("claude")]),
                 || None,
                 |_| {},
             );

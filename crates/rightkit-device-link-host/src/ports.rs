@@ -218,10 +218,11 @@ pub trait OwnerServices: Send + Sync + 'static {
     fn chat_was_read(&self, phone: &str, answer: &Value);
     fn push_forget(&self, device: &str);
     fn push_key_digest(&self, key: &str, team: &str, p8: &str) -> String;
-    /// Also tells the alert sender that the key changed.
     fn push_key_set(&self, key: &str, team: &str, p8: &str) -> Result<(), HostError>;
-    /// Whether there was a key. Also tells the alert sender that the key changed.
+    /// Whether there was a key.
     fn push_key_clear(&self) -> Result<bool, HostError>;
+    /// Tells the alert sender to load the key again. Called after a set or a clear that succeeded.
+    fn push_key_changed(&self);
     fn push_key_status(&self) -> Result<Value, HostError>;
     /// The Google sign-in made here and not carried yet.
     fn google_pending(&self) -> Result<Option<PendingGrant>, HostError>;

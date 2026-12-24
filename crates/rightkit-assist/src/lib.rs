@@ -22,6 +22,8 @@ pub mod facts;
 pub mod file_store;
 #[cfg(feature = "google")]
 pub mod google;
+#[cfg(feature = "host")]
+pub mod host_errors;
 pub mod host_pass;
 pub mod instruction;
 pub mod markup;

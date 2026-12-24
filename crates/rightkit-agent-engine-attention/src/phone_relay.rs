@@ -109,8 +109,9 @@ mod service {
         fn act_kind(&self) -> &str;
         fn policy_ref(&self) -> &str;
         fn local_device(&self) -> Option<String>;
-        /// Marks who submitted the body, as the host's journal expects it.
-        fn stamp(&self, body: &Value) -> JobResult<Value>;
+        /// Marks who submitted the body, as the host's journal expects it: the local process that
+        /// asked, if any, and whether the owner did.
+        fn stamp(&self, body: &Value, caller_pid: Option<u32>, owner_ui: bool) -> JobResult<Value>;
     }
 
     /// `task.relay`, `task.relay.result` and `task.relay.cancel` from the paired server.
@@ -180,7 +181,8 @@ mod service {
             policy_ref: host.policy_ref(),
         })
         .map_err(|e| fail("invalid_params", &format!("request envelope: {e}")))?;
-        let stamped = host.stamp(&body).map_err(|e| (e.code, e.message))?;
+        let stamped = crate::phone_act::as_owner(|pid, owner_ui| host.stamp(&body, pid, owner_ui))
+            .map_err(|e| (e.code, e.message))?;
         let receipt = journal.submit(&stamped).map_err(|e| (e.code, e.message))?;
         host.sink().info(
             "relay.started",

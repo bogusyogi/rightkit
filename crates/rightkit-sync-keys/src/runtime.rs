@@ -43,6 +43,15 @@ const DIRECT_REQUIRED_TEXT: &str = "the sync key is handed over only while both 
 pub struct Switches {
     pub sync: bool,
     pub deadman: bool,
+    /// The owner's profile data; its family is left out of a round while off.
+    pub profile: bool,
+}
+
+impl Switches {
+    /// Whether a round runs `family`'s pass.
+    fn includes(self, family: Family) -> bool {
+        self.profile || !matches!(family, Family::Profile)
+    }
 }
 
 /// The names and wording that are the host's.
@@ -87,10 +96,6 @@ pub trait SyncHost: Send + Sync {
     fn copies(&self) -> Vec<Box<dyn LocalCopy>>;
     /// The families that sync, in pass order.
     fn families(&self) -> &'static [Family];
-    /// `false` while the owner has switched the family's data off: its pass is not run then.
-    fn may_sync(&self, _family: Family) -> bool {
-        true
-    }
     fn store(&self, family: Family, device: &str) -> Arc<dyn LocalStore<FamilyItem>>;
     /// A family's pass reached `Synced`. By default a memory pass is told to
     /// [`SyncHost::memory_synced`].
@@ -147,6 +152,35 @@ impl LocalCopy for DirCopy {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e),
         }
+    }
+}
+
+/// A store the host opens some time after it starts, erased in place. `erase` answers `None` until
+/// then, and the erase fails, so a wipe stays pending and is tried again.
+pub struct LateCopy<E> {
+    name: &'static str,
+    not_open: &'static str,
+    erase: E,
+}
+
+impl<E: Fn() -> Option<std::io::Result<()>> + Send + Sync> LateCopy<E> {
+    /// `not_open` is the host's error while the store is not open.
+    pub fn new(name: &'static str, not_open: &'static str, erase: E) -> Self {
+        LateCopy {
+            name,
+            not_open,
+            erase,
+        }
+    }
+}
+
+impl<E: Fn() -> Option<std::io::Result<()>> + Send + Sync> LocalCopy for LateCopy<E> {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn erase(&self) -> std::io::Result<()> {
+        (self.erase)().unwrap_or_else(|| Err(std::io::Error::other(self.not_open)))
     }
 }
 
@@ -444,7 +478,10 @@ impl SyncRuntime {
             .manager()
             .map_err(|e| fail("sync_key_unavailable", e))?;
         if !manager.is_enrolled().unwrap_or(false) {
-            return Err(fail("sync_no_key", "this computer does not hold the sync key yet (ask another of your computers to approve it)"));
+            return Err(fail(
+                "sync_no_key",
+                "this computer does not hold the sync key yet (ask another of your computers to approve it)",
+            ));
         }
         let client = drive_client();
         let tokens = Arc::new(CachedTokens::new(host));
@@ -502,7 +539,7 @@ impl SyncRuntime {
         let mut last_error = None;
         let mut reached = false;
         for (family, engine) in run.engines.iter_mut() {
-            if !self.host.may_sync(*family) {
+            if !self.host.switches().includes(*family) {
                 continue;
             }
             // A row that exists again before its deletion was written is an update, as a pass reads it: the queued deletion is
@@ -792,7 +829,7 @@ impl SyncRuntime {
             engine.note_deleted_many(&gone, &BTreeSet::new())
         });
         if let Err(error) = queued {
-            if self.host.may_sync(family) {
+            if self.host.switches().includes(family) {
                 failed(&error.to_string());
             }
         }

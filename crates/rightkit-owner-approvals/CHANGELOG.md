@@ -2,6 +2,7 @@
 
 ## 0.1.6
 - Additive, moved from a host: `pending::{Asker, Heading, heading}`, who a card of waiting requests names and when it counts them. Tests for the grants of a narrow approval. Not compiled or run.
+- Changed before its first release, not compiled: `phone_held::ApprovalLists::ready` has no default. A host that left it out listed schedules and rules while switched off; now it does not compile.
 - Additive, moved from a host, not compiled: `phone_held::ApprovalLists::ready`, the host's switch, asked before every read of the schedule and rule lists.
 - Additive, moved from a host, not compiled: `inbox_queue::{Grant, approval_grants}`, `browser_queue::Offer` and `BrowserCard::{offers, closable}`.
 - Additive, moved from a host: `pending::{Payment::rows, PaymentRow, PaymentLimit}`, what a payment card discloses. Not compiled.
