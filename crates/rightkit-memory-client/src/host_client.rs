@@ -415,6 +415,16 @@ impl HostClient {
         self.json(&["memory", "review-prepare"])
     }
 
+    /// The revoked transcript sources the engine still has rows of; `None` when it cannot say.
+    pub fn transcript_revocations_pending(&self) -> Option<Vec<String>> {
+        let status = self.json(&["history", "status", "--json"]).ok()?;
+        status.get("revocationsPending")?.as_array().map(|ids| {
+            ids.iter()
+                .filter_map(|id| id.as_str().map(str::to_string))
+                .collect()
+        })
+    }
+
     /// Totals and the latest of the context receipts.
     pub fn receipts(&self) -> Value {
         let empty = json!({ "receipts": 0, "byState": {}, "byEvent": {}, "sessions": 0, "last": null, "recent": [] });
