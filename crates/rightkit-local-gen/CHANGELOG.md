@@ -2,6 +2,7 @@
 
 ## 0.1.5
 
+- Fixed, not compiled: `http::Http` calls `127.0.0.1`, `localhost` and `::1` without a proxy. With `HTTP_PROXY` set and no `NO_PROXY`, the local image server never became ready.
 - `machine::report` says `"state": "unknown"` with the `error` when the machine lock cannot be checked, instead of `"free"`.
 
 ## 0.1.4
