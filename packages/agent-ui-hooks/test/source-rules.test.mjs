@@ -40,15 +40,22 @@ const RULES = [
   ]],
 ];
 
+const holds = (text, patterns) => {
+  for (const pattern of patterns) assert.match(text, pattern);
+};
+
 for (const [rule, file, patterns] of RULES) {
-  test(`${rule}: ${file}`, () => {
-    const text = read(file);
-    for (const pattern of patterns) assert.match(text, pattern);
-  });
+  test(`${rule}: ${file}`, () => holds(read(file), patterns));
 }
 
-test("a recipe deep link fills the form and never runs the recipe by itself", () => {
-  const hook = read("hooks/runtime/useRecipesRuntime.ts");
+test("every rule in the table fails on a file without what it asks for", () => {
+  for (const [rule, file, patterns] of RULES) {
+    assert.ok(patterns.length > 0, `${rule}: ${file} asks for nothing`);
+    for (const pattern of patterns) assert.throws(() => holds("", [pattern]), assert.AssertionError, `${rule}: ${file} ${pattern}`);
+  }
+});
+
+const deeplinkOnlyFills = (hook) => {
   const body = hook.slice(
     hook.indexOf("const openRecipeDeeplink = useCallback("),
     hook.indexOf("const openRecipeSchedule = useCallback("),
@@ -57,4 +64,12 @@ test("a recipe deep link fills the form and never runs the recipe by itself", ()
   assert.doesNotMatch(body, /runRecipe\s*\(/);
   assert.match(body, /press Run to run it/);
   assert.match(body, /setRecipeParamsDraft\(JSON\.stringify\(parsed\.params/);
+};
+
+test("a recipe deep link fills the form and never runs the recipe by itself", () => {
+  const hook = read("hooks/runtime/useRecipesRuntime.ts");
+  deeplinkOnlyFills(hook);
+  const running = hook.replace("const openRecipeDeeplink = useCallback(", "const openRecipeDeeplink = useCallback( runRecipe(config);");
+  assert.throws(() => deeplinkOnlyFills(running), assert.AssertionError);
+  assert.throws(() => deeplinkOnlyFills(""), assert.AssertionError);
 });

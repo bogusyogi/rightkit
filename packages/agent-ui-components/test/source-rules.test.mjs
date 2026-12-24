@@ -129,13 +129,24 @@ const RULES = [
   ]],
 ];
 
+const holds = (text, patterns) => {
+  for (const pattern of patterns) assert.match(text, pattern);
+};
+
 for (const [rule, file, patterns] of RULES) {
-  test(`${rule}: ${file}`, () => {
-    const text = read(file);
-    for (const pattern of patterns) assert.match(text, pattern);
-  });
+  test(`${rule}: ${file}`, () => holds(read(file), patterns));
 }
 
+test("every rule in the table fails on a file without what it asks for", () => {
+  for (const [rule, file, patterns] of RULES) {
+    assert.ok(patterns.length > 0, `${rule}: ${file} asks for nothing`);
+    for (const pattern of patterns) assert.throws(() => holds("", [pattern]), assert.AssertionError, `${rule}: ${file} ${pattern}`);
+  }
+});
+
+const holdsNoSshSetup = (text) => assert.doesNotMatch(text, /setShowSshSetup/);
+
 test("shell state holds no SSH setup switch", () => {
-  assert.doesNotMatch(read("hooks/useShellUiState.ts"), /setShowSshSetup/);
+  holdsNoSshSetup(read("hooks/useShellUiState.ts"));
+  assert.throws(() => holdsNoSshSetup("const [open, setShowSshSetup] = useState(false);"), assert.AssertionError);
 });

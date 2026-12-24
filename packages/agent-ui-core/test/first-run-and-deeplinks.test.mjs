@@ -7,10 +7,10 @@ import {
 } from "@rightkit/agent-ui-core/lib/providerPresets";
 import { sessionIdFromDeeplink } from "@rightkit/agent-ui-core/lib/sessionLinks";
 
-test("first-run offers the hosted presets and one keyless local route", () => {
-  assert.equal(ENABLE_PROVIDER_PRESET_SETUP, true);
-  assert.deepEqual(HOSTED_PROVIDER_PRESETS.map((preset) => preset.id), ["openrouter", "minimax"]);
-  for (const provider of HOSTED_PROVIDER_PRESETS) {
+const offersFirstRun = (enabled, hosted, local) => {
+  assert.equal(enabled, true);
+  assert.deepEqual(hosted.map((preset) => preset.id), ["openrouter", "minimax"]);
+  for (const provider of hosted) {
     assert.equal(provider.kind, "hosted");
     assert.equal(provider.transport, "openai-compatible");
     assert.equal(provider.requiresApiKey, true);
@@ -19,10 +19,25 @@ test("first-run offers the hosted presets and one keyless local route", () => {
     assert.ok(provider.defaultBaseUrl?.startsWith("http"), `${provider.id} has a base URL`);
     assert.ok(provider.docsUrl.startsWith("http"), `${provider.id} has provider docs`);
   }
-  assert.equal(LOCAL_PROVIDER_PRESET.id, "custom-local");
-  assert.equal(LOCAL_PROVIDER_PRESET.kind, "local");
-  assert.equal(LOCAL_PROVIDER_PRESET.requiresApiKey, false);
-  assert.equal(LOCAL_PROVIDER_PRESET.supportsLocalSmoke, true);
+  assert.equal(local.id, "custom-local");
+  assert.equal(local.kind, "local");
+  assert.equal(local.requiresApiKey, false);
+  assert.equal(local.supportsLocalSmoke, true);
+};
+
+test("first-run offers the hosted presets and one keyless local route", () => {
+  offersFirstRun(ENABLE_PROVIDER_PRESET_SETUP, HOSTED_PROVIDER_PRESETS, LOCAL_PROVIDER_PRESET);
+});
+
+test("a preset list that breaks first-run fails that rule", () => {
+  const [first, second] = HOSTED_PROVIDER_PRESETS;
+  for (const [enabled, hosted, local] of [
+    [false, HOSTED_PROVIDER_PRESETS, LOCAL_PROVIDER_PRESET],
+    [true, [first], LOCAL_PROVIDER_PRESET],
+    [true, [{ ...first, env: "" }, second], LOCAL_PROVIDER_PRESET],
+    [true, [{ ...first, requiresApiKey: false }, second], LOCAL_PROVIDER_PRESET],
+    [true, HOSTED_PROVIDER_PRESETS, { ...LOCAL_PROVIDER_PRESET, requiresApiKey: true }],
+  ]) assert.throws(() => offersFirstRun(enabled, hosted, local), assert.AssertionError);
 });
 
 test("a session deeplink names its session and nothing else does", () => {

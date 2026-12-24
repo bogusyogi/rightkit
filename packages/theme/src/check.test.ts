@@ -28,5 +28,9 @@ test("a tree scan skips exempt files and build folders and names a missing root"
   const report = scanHardcodedColorsInTree(root, { ...banned, scanRoots: ["src", "gone"], extensions: [".ts"], exempt: ["src/exempt.ts"] });
   assert.deepEqual(report.findings.map((finding) => finding.file), ["src/a.ts"]);
   assert.deepEqual(report.missing, ["gone"]);
+  assert.deepEqual(report.empty, []);
+  mkdirSync(join(root, "docs"));
+  assert.deepEqual(scanHardcodedColorsInTree(root, { ...banned, scanRoots: ["docs"], extensions: [".ts"] }).empty, ["docs"]);
+  assert.throws(() => scanHardcodedColorsInTree(root, { ...banned, scanRoots: [], extensions: [".ts"] }), /no folder/);
   rmSync(root, { recursive: true, force: true });
 });

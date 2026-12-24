@@ -142,14 +142,22 @@ const RULES = [
   )],
 ];
 
+const holds = (text, patterns) => {
+  for (const pattern of patterns) assert.match(text, pattern);
+};
+
 for (const [rule, file, patterns] of RULES) {
-  test(`${rule}: ${file}`, () => {
-    const text = read(file);
-    for (const pattern of patterns) assert.match(text, pattern);
-  });
+  test(`${rule}: ${file}`, () => holds(read(file), patterns));
 }
 
-test("the published contract carries the routes of the recipe, local model and spec screens", () => {
+test("every rule in the table fails on a file without what it asks for", () => {
+  for (const [rule, file, patterns] of RULES) {
+    assert.ok(patterns.length > 0, `${rule}: ${file} asks for nothing`);
+    for (const pattern of patterns) assert.throws(() => holds("", [pattern]), assert.AssertionError, `${rule}: ${file} ${pattern}`);
+  }
+});
+
+const carriesScreenRoutes = (text) => {
   for (const route of [
     "/recipes/install", "/recipes/install-file", "/recipes/install-url", "/recipes/validate", "/recipes/render",
     "/recipes/deeplink/parse", "/recipes/:id/run", "/recipes/:id/schedule", "/recipes/:id/deeplink",
@@ -157,17 +165,34 @@ test("the published contract carries the routes of the recipe, local model and s
     "/local-models/add-provider",
     "/specs", "/specs/:id/tasks", "/specs/:id/clarify", "/specs/:id/plan", "/specs/:id/checklist", "/specs/:id/analyze",
     "/specs/:id/implement", "/specs/:id/trace", "/sessions/:id/spec", "/sessions/:id/spec/completion",
-  ]) assert.ok(contract.includes(route), `missing ${route}`);
+  ]) assert.ok(text.includes(route), `missing ${route}`);
+};
+
+test("the published contract carries the routes of the recipe, local model and spec screens", () => {
+  carriesScreenRoutes(contract);
+  assert.throws(() => carriesScreenRoutes(contract.replaceAll("/sessions/:id/spec/completion", "/gone")), /missing/);
 });
 
-test("schedule runs and admin audit events carry their run context and details", () => {
-  const types = read("lib/types/schedules.ts");
+const carriesRunContext = (types) => {
   const body = (name) => types.match(new RegExp(`export interface ${name}[^{]*\\{[\\s\\S]*?\\n\\}`))?.[0] ?? "";
   for (const field of ["mode", "toolset", "executionBackend", "workdir", "skills", "deliveryKinds", "sourceRecipeId"]) {
     assert.match(body("ScheduleRunEvent"), new RegExp(`${field}\\??:`), `ScheduleRunEvent must expose ${field}`);
   }
   assert.match(body("ScheduleAdminAuditEvent"), /details\??:/);
+};
+
+test("schedule runs and admin audit events carry their run context and details", () => {
+  const types = read("lib/types/schedules.ts");
+  carriesRunContext(types);
+  assert.throws(() => carriesRunContext(types.replaceAll("sourceRecipeId", "gone")), /sourceRecipeId/);
+  assert.throws(() => carriesRunContext(""), assert.AssertionError);
 });
+
+const reachesTools = (module) => {
+  assert.match(module("shell"), /sandbox_disabled_for_workspace/);
+  assert.match(module("repl_tool"), /sandbox_required = true/);
+  assert.match(module("background_shell"), /apply_local_sandbox/);
+};
 
 test("the host's sandbox switch reaches the shell, REPL and background tools", () => {
   const crate = "../../crates/rightkit-agent-coding-tools/src";
@@ -179,7 +204,6 @@ test("the host's sandbox switch reaches the shell, REPL and background tools", (
       .map((file) => fs.readFileSync(file, "utf8"))
       .join("\n");
   };
-  assert.match(module("shell"), /sandbox_disabled_for_workspace/);
-  assert.match(module("repl_tool"), /sandbox_required = true/);
-  assert.match(module("background_shell"), /apply_local_sandbox/);
+  reachesTools(module);
+  assert.throws(() => reachesTools(() => ""), assert.AssertionError);
 });

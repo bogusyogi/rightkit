@@ -22,6 +22,7 @@ test("a locked file passes only with its recorded digest", () => {
   assert.equal(checkLockedFiles({ appRoot, files: { "icon.bin": digest } }), 0);
   assert.equal(checkLockedFiles({ appRoot, files: { "icon.bin": "0".repeat(64) } }), 1);
   assert.equal(checkLockedFiles({ appRoot, files: { "gone.bin": digest } }), 1);
+  assert.equal(checkLockedFiles({ appRoot, files: {} }), 1);
 });
 
 test("colour roles hold their values and the reserved token stays in its files", () => {
@@ -31,6 +32,14 @@ test("colour roles hold their values and the reserved token stays in its files",
   assert.equal(checkColourRoles({ appRoot: tree({ "tokens.json": tokens, "src/Other.tsx": "mark-red" }), ...rules }), 1);
   const drifted = JSON.stringify({ go: "#111111", accent: "#222222" });
   assert.equal(checkColourRoles({ appRoot: tree({ "tokens.json": drifted, "src/Mark.tsx": "" }), ...rules }), 1);
+  const appRoot = tree({ "tokens.json": tokens, "src/Mark.tsx": "" });
+  for (const change of [
+    { tokens: "gone.json" },
+    { values: {}, aliases: {}, reserved: undefined },
+    { aliases: { ghost: "absent" } },
+    { allowedFiles: ["src/Gone.tsx"] },
+    { sources: "gone/**/*.tsx" },
+  ]) assert.equal(checkColourRoles({ appRoot, ...rules, ...change }), 1, JSON.stringify(change));
 });
 
 test("a forbidden name is found in names, plist values, images, documents and claims", () => {
@@ -54,11 +63,11 @@ test("a forbidden name is found in names, plist values, images, documents and cl
     "README.md": "App",
     "src/a.ts": "const vendorx = 1;",
   };
-  const run = (change) => {
+  const run = (change, override = {}) => {
     const repoRoot = tree({ ...clean, ...change });
     execFileSync("git", ["init", "-q"], { cwd: repoRoot });
     execFileSync("git", ["add", "-A"], { cwd: repoRoot });
-    return checkForbiddenNames({ repoRoot, ...rules });
+    return checkForbiddenNames({ repoRoot, ...rules, ...override });
   };
   assert.equal(run({}), 0);
   for (const change of [
@@ -69,4 +78,24 @@ test("a forbidden name is found in names, plist values, images, documents and cl
     { "README.md": "VendorX" },
     { "src/a.ts": "// beats vendorx" },
   ]) assert.equal(run(change), 1, JSON.stringify(change));
+  for (const change of [
+    { "conf.json": JSON.stringify({ app: { windows: [{}] } }) },
+    { "conf.json": JSON.stringify({ app: { windows: [] } }) },
+    { "index.html": "<h1>App</h1>" },
+    { "Info.plist": "<dict/>" },
+  ]) assert.equal(run(change), 1, JSON.stringify(change));
+  for (const override of [
+    { identity: [{ what: "gone", file: "gone.json", fields: ["name"] }] },
+    { identity: [{ what: "unread", file: "conf.json" }] },
+    { keys: { files: ["*.yml"], names: ["CFBundleName"] } },
+    { keys: { files: ["*.plist", "gone/*.yml"], names: ["CFBundleName"] } },
+    { keys: { files: [], names: ["CFBundleName"] } },
+    { keys: { files: ["*.plist"], names: [] } },
+    { images: { files: ["*.webp"] } },
+    { images: { files: [] } },
+    { documents: ["GONE.md"] },
+    { claims: { pattern: /beats vendorx/i, sources: ["gone/*.ts"] } },
+    { claims: { pattern: /beats vendorx/i, sources: [] } },
+    { identity: [], keys: undefined, images: undefined, documents: [], claims: undefined },
+  ]) assert.equal(run({}, override), 1, JSON.stringify(override));
 });

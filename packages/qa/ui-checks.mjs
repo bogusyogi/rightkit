@@ -676,6 +676,7 @@ const digestOf = (file) => createHash("sha256").update(readFileSync(file)).diges
 
 export function checkLockedFiles({ appRoot, files, detail = "locked file changed" }) {
   const { violations, add } = collector(appRoot);
+  if (Object.keys(files).length === 0) add(resolve(appRoot, "."), 0, "locked-file", "files lists no locked file");
   for (const [file, expected] of Object.entries(files)) {
     const target = resolve(appRoot, file);
     if (!existsSync(target)) add(target, 0, "locked-file", "locked file is missing");
@@ -693,7 +694,20 @@ export function checkLockedFiles({ appRoot, files, detail = "locked file changed
 export function checkColourRoles({ appRoot, tokens, values = {}, aliases = {}, reserved, allowedFiles = [], sources = "src/**/*.{ts,tsx}" }) {
   const { violations, add } = collector(appRoot);
   const tokenFile = resolve(appRoot, tokens);
+  if (!existsSync(tokenFile)) {
+    add(tokenFile, 0, "colour-roles", "token file is missing");
+    return report("colour-roles", violations);
+  }
   const theme = JSON.parse(readFileSync(tokenFile, "utf8"));
+  if (!reserved && Object.keys(values).length + Object.keys(aliases).length === 0) {
+    add(tokenFile, 0, "colour-roles", "values, aliases and reserved name nothing to check");
+  }
+  for (const [name, of] of Object.entries(aliases)) {
+    if (theme[of] === undefined) add(tokenFile, 0, "colour-roles", `alias "${name}" names the missing token "${of}"`);
+  }
+  for (const file of allowedFiles) {
+    if (!existsSync(resolve(appRoot, file))) add(resolve(appRoot, file), 0, "colour-roles", "allowed file is missing");
+  }
   const expected = { ...values, ...Object.fromEntries(Object.entries(aliases).map(([name, of]) => [name, theme[of]])) };
   for (const [name, value] of Object.entries(expected)) {
     if (theme[name] !== value) add(tokenFile, 0, "colour-roles", `token "${name}" is ${theme[name]}, expected ${value}`);
@@ -720,45 +734,90 @@ const pick = (value, [key, ...rest]) => {
  * No shipped name, asset or public text may match `pattern`, and no source line may match `claims.pattern`.
  * `identity` reads values from files by dotted JSON `fields` (`*` walks an array) or a `capture` expression;
  * `keys` checks every line of `keys.files` naming a key, and the value line under a plist `<key>`.
- * File lists are git pathspecs.
+ * File lists are git pathspecs. Every input must be there to be checked: an empty list, a pathspec of `keys`
+ * or `claims` matching no tracked file, `images` matching none, a missing document or a missing identity
+ * value is refused by name.
  */
 export function checkForbiddenNames({ repoRoot, pattern, identity = [], keys, images, documents = [], claims }) {
   const violations = [];
   const add = (file, line, detail) => violations.push({ file, line, rule: "forbidden-name", detail });
   const read = (file) => readFileSync(resolve(repoRoot, file), "utf8");
-  const tracked = (specs) =>
+  // `git ls-files` with no pathspec lists everything, so an empty list is refused before it is asked.
+  const listed = (specs) =>
     execFileSync("git", ["ls-files", "--", ...specs], { cwd: repoRoot, encoding: "utf8" }).split("\n").filter(Boolean);
+  const eachTracked = (specs = [], what) => {
+    if (specs.length === 0) add(what, 0, "lists no pathspec");
+    const found = specs.flatMap((spec) => {
+      const files = listed([spec]);
+      if (files.length === 0) add(spec, 0, `${what} matches no tracked file`);
+      return files;
+    });
+    return [...new Set(found)];
+  };
+  const present = (file, what) => {
+    const there = existsSync(resolve(repoRoot, file));
+    if (!there) add(file, 0, `${what} is missing`);
+    return there;
+  };
   const matching = (file, expression, what) => {
     read(file).split("\n").forEach((line, index) => {
       if (expression.test(line)) add(file, index + 1, `${what}: ${line.trim().slice(0, 120)}`);
     });
   };
+  if (identity.length + documents.length === 0 && !keys && !images && !claims) add(".", 0, "nothing to check");
   for (const { what, file, fields, capture } of identity) {
+    if (!fields?.length && !capture) add(file, 0, `${what} names no field or capture`);
+    if (!present(file, what)) continue;
     const text = read(file);
-    let value = capture ? text.match(capture)?.[1] : undefined;
-    if (fields) {
-      const json = JSON.parse(text);
-      value = fields.flatMap((field) => pick(json, field.split("."))).join(" | ");
+    const values = [];
+    if (capture) {
+      const captured = text.match(capture)?.[1];
+      if (!captured) add(file, 0, `${what} is missing: ${capture} captures nothing`);
+      else values.push(captured);
     }
-    if (pattern.test(value ?? "")) add(file, 0, `${what} matches: ${value}`);
-  }
-  for (const file of keys ? tracked(keys.files) : []) {
-    const lines = read(file).split("\n");
-    lines.forEach((line, index) => {
-      for (const key of keys.names) {
-        if (!line.includes(key)) continue;
-        const value = line.includes(`<key>${key}</key>`) ? (lines[index + 1] ?? "") : line;
-        if (pattern.test(value)) add(file, index + 1, `${key} matches: ${value.trim().slice(0, 120)}`);
+    const json = fields?.length ? JSON.parse(text) : undefined;
+    for (const field of fields ?? []) {
+      const found = pick(json, field.split("."));
+      if (found.length === 0 || found.some((value) => value === undefined || value === null || value === "")) {
+        add(file, 0, `${what} is missing: field ${field}`);
       }
-    });
+      values.push(...found);
+    }
+    const value = values.join(" | ");
+    if (pattern.test(value)) add(file, 0, `${what} matches: ${value}`);
   }
-  const assets = images ? tracked(images.files).filter((file) => !(images.exclude ?? []).some((prefix) => file.startsWith(prefix))) : [];
+  if (keys) {
+    if (!keys.names?.length) add("keys.names", 0, "lists no key");
+    const files = eachTracked(keys.files, "keys.files");
+    let named = 0;
+    for (const file of files) {
+      const lines = read(file).split("\n");
+      lines.forEach((line, index) => {
+        for (const key of keys.names ?? []) {
+          if (!line.includes(key)) continue;
+          named += 1;
+          const value = line.includes(`<key>${key}</key>`) ? (lines[index + 1] ?? "") : line;
+          if (pattern.test(value)) add(file, index + 1, `${key} matches: ${value.trim().slice(0, 120)}`);
+        }
+      });
+    }
+    if (files.length > 0 && named === 0) add(keys.files.join(", "), 0, `no line names ${(keys.names ?? []).join(", ")}`);
+  }
+  let assets = [];
+  if (images) {
+    const specs = images.files ?? [];
+    // Image extensions are alternatives: the set as a whole must hold a file.
+    assets = specs.length ? listed(specs).filter((file) => !(images.exclude ?? []).some((prefix) => file.startsWith(prefix))) : [];
+    if (assets.length === 0) add("images.files", 0, `matches no tracked file: ${specs.join(", ")}`);
+  }
   for (const file of assets) {
     if (pattern.test(basename(file))) add(file, 0, "image file name matches");
     if (file.endsWith(".svg") && pattern.test(read(file))) add(file, 0, "SVG contents match");
   }
-  for (const file of documents) matching(file, pattern, "public document matches");
-  const shipped = claims ? tracked(claims.sources) : [];
+  for (const file of documents) {
+    if (present(file, "public document")) matching(file, pattern, "public document matches");
+  }
+  const shipped = claims ? eachTracked(claims.sources, "claims.sources") : [];
   for (const file of shipped) matching(file, claims.pattern, "shipped source matches");
   if (violations.length) return report("forbidden-names", violations);
   console.log(`[forbidden-names] ok, ${identity.length} names, ${assets.length} images, ${documents.length} documents, ${shipped.length} source files`);

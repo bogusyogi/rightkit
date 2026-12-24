@@ -68,25 +68,35 @@ export interface TreeScanReport {
   findings: TokenFinding[];
   /** Scan roots that do not exist. */
   missing: string[];
+  /** Scan roots holding no file with one of the extensions: nothing under them was checked. */
+  empty: string[];
 }
 
 /** `scanHardcodedColors` over source folders, skipping `node_modules`, `target` and dot folders inside them. */
 export function scanHardcodedColorsInTree(root: string, options: TreeScanOptions): TreeScanReport {
+  if (options.scanRoots.length === 0) throw new Error("scanRoots lists no folder to scan");
   const exempt = new Set(options.exempt ?? []);
-  const report: TreeScanReport = { findings: [], missing: [] };
+  const report: TreeScanReport = { findings: [], missing: [], empty: [] };
+  let read = 0;
   const walk = (relative: string) => {
     for (const entry of readdirSync(join(root, relative), { withFileTypes: true })) {
       const file = `${relative}/${entry.name}`;
       if (entry.isDirectory()) {
         if (entry.name !== "node_modules" && entry.name !== "target" && !entry.name.startsWith(".")) walk(file);
-      } else if (options.extensions.includes(extname(entry.name)) && !exempt.has(file)) {
-        report.findings.push(...scanHardcodedColors(file, readFileSync(join(root, file), "utf8"), options));
+      } else if (options.extensions.includes(extname(entry.name))) {
+        read += 1;
+        if (!exempt.has(file)) report.findings.push(...scanHardcodedColors(file, readFileSync(join(root, file), "utf8"), options));
       }
     }
   };
   for (const scanRoot of options.scanRoots) {
-    if (existsSync(join(root, scanRoot))) walk(scanRoot);
-    else report.missing.push(scanRoot);
+    if (!existsSync(join(root, scanRoot))) {
+      report.missing.push(scanRoot);
+      continue;
+    }
+    const before = read;
+    walk(scanRoot);
+    if (read === before) report.empty.push(scanRoot);
   }
   return report;
 }
