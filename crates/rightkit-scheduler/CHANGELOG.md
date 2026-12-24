@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.4.0
+
+- Additive, moved from a host, not compiled: `service::job_error` (feature `jobs`).
+
 - A schedule added for Tokyo, Berlin, Chicago and most other listed zones never ran, and London and New York stopped after 2027. The runner now uses the same zone rules as `add`, so every accepted zone runs. Not compiled.
 - Adding an "every N" schedule always failed. It now starts from the time it is added. Not compiled.
 - A run due just after you confirmed a schedule was skipped, and a one-time schedule was then lost for good. `service::confirm` now starts the runner's cursor, in one transaction with the confirmation. Not compiled.

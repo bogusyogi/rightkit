@@ -46,6 +46,30 @@ pub enum ServiceError {
 
 pub type ServiceResult<T> = Result<T, ServiceError>;
 
+/// `error` as a job error. A storage failure is told to `warn` and refused as `schedule_unavailable`,
+/// without its detail.
+#[cfg(feature = "jobs")]
+pub fn job_error(
+    error: ServiceError,
+    warn: impl FnOnce(&str, Value),
+) -> rightkit_job_queue::JobError {
+    use rightkit_job_queue::JobError;
+    match error {
+        ServiceError::BadInput(message) => JobError::bad_input(message),
+        ServiceError::Refused { code, message } => JobError::new(code, message),
+        ServiceError::Storage(message) => {
+            warn(
+                "schedule.store_failed",
+                serde_json::json!({ "message": message }),
+            );
+            JobError::new(
+                "schedule_unavailable",
+                "the schedules could not be read or written",
+            )
+        }
+    }
+}
+
 fn refuse(code: &'static str, message: impl Into<String>) -> ServiceError {
     ServiceError::Refused {
         code,
@@ -527,5 +551,34 @@ mod tests {
             json!({ "id": "s", "kind": "daily", "time": "02:30", "zone": "America/New_York" });
         let (mut conn, _) = confirmed(dir.path(), params, 1_805_000_410_000);
         assert_eq!(claimed(&mut conn, 1_805_007_630_000), [1_805_007_600 / 60]);
+    }
+}
+
+#[cfg(all(test, feature = "jobs"))]
+mod job_error_tests {
+    use super::*;
+
+    #[test]
+    fn a_storage_failure_is_logged_and_refused_without_its_detail() {
+        let mut logged = None;
+        let error = job_error(
+            ServiceError::Storage("disk path".into()),
+            |event, fields| {
+                logged = Some((event.to_string(), fields));
+            },
+        );
+        assert_eq!(error.code, "schedule_unavailable");
+        assert!(!error.message.contains("disk path"));
+        let (event, fields) = logged.expect("logged");
+        assert_eq!(event, "schedule.store_failed");
+        assert_eq!(fields["message"], "disk path");
+        let refused = ServiceError::Refused {
+            code: "schedule_changed",
+            message: "no".into(),
+        };
+        assert_eq!(
+            job_error(refused, |_, _| panic!("logged")).code,
+            "schedule_changed"
+        );
     }
 }

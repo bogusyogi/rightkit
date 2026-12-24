@@ -37,6 +37,9 @@ rightkit-sys = { version = "0.1.0", path = "../rightkit-sys" }
 rightkit-fsindex = { version = "0.6.6", default-features = false, path = "../rightkit-fsindex" }
 rightkit-sysmem = { version = "0.1.0", path = "../rightkit-sysmem" }
 
+[target.'cfg(any(unix, windows))'.dependencies]
+rightkit-system-monitor = { version = "0.3.6", path = "../rightkit-system-monitor" }
+
 [target.'cfg(windows)'.dependencies]
 # Win32_Storage_IndexServer, Win32_System_Search and Win32_System_Services are not called from this crate. They are the part of
 # Pulse's engine `windows` 0.62.2 feature set (from rightkit-fsindex) that Pulse's root graph lacked, so both Pulse graphs

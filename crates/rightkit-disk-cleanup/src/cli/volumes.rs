@@ -15,6 +15,23 @@ pub struct MountedDisk {
     pub not_responding: bool,
 }
 
+#[cfg(any(unix, windows))]
+impl From<rightkit_system_monitor::DiskStatus> for MountedDisk {
+    fn from(disk: rightkit_system_monitor::DiskStatus) -> Self {
+        Self {
+            not_responding: matches!(
+                disk.capability,
+                rightkit_system_monitor::Capability::NotResponding
+            ),
+            mount_point: disk.mount_point,
+            total_bytes: disk.total_bytes,
+            available_bytes: disk.available_bytes,
+            reclaimable_bytes: disk.reclaimable_bytes,
+            removable: disk.removable,
+        }
+    }
+}
+
 /// Whether `mount` is a mounted disk image (asks `diskutil`).
 #[cfg(unix)]
 pub fn is_disk_image(mount: &str) -> bool {
@@ -187,5 +204,30 @@ mod tests {
         hdiutil(&["detach", "-force", &mount]);
         std::fs::remove_dir_all(&root).unwrap();
         assert!(found);
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+mod monitor_disk_tests {
+    use super::MountedDisk;
+    use rightkit_system_monitor::{Capability, DiskStatus};
+
+    #[test]
+    fn only_a_silent_listing_is_not_responding() {
+        let disk = |capability| DiskStatus {
+            mount_point: "/m".into(),
+            total_bytes: Some(2),
+            available_bytes: Some(1),
+            reclaimable_bytes: None,
+            removable: true,
+            capability,
+        };
+        let silent = MountedDisk::from(disk(Capability::NotResponding));
+        assert!(silent.not_responding && silent.removable);
+        assert_eq!(
+            (silent.total_bytes, silent.available_bytes),
+            (Some(2), Some(1))
+        );
+        assert!(!MountedDisk::from(disk(Capability::Available)).not_responding);
     }
 }

@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.6.8
+
+- Additive, moved from a host, not compiled: `policy::bare_scope`.
+
 - Additive, written, not compiled: `supervisor::{LimitKeys, Limits::from_settings}`.
 - Fixed: a name search ignores case in letters beyond ASCII too ("für" finds "FÜR.pdf"), and composed and decomposed accents match (a decomposed "Für.pdf" too). Not compiled.
 - Fixed: a folder replaced by another of the same name (an app update) no longer keeps its old contents in the index; a changed file id lists it again. Not compiled.

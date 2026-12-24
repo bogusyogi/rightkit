@@ -2,6 +2,8 @@
 
 ## 0.1.6
 
+- `engine_source::sealed_body` takes the device id as a `Result` and refuses a missing one `no_device_id`. Not compiled.
+
 - Additive, moved from an app, not compiled: `task_cli::tool_name` and `TaskHost::admit`, asked before a command runs.
 - Fix: `task ask -- <text>` and `act` printed the help and sent nothing, with exit 0, when the text held `-h` or `--help`. Text after `--` is sent. Not compiled.
 - Additive, written, not compiled: `relay_task::{direct_envelope, direct_body, DirectAsk}` and `Principal::local_client`.

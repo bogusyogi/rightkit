@@ -646,6 +646,34 @@ pub fn call<H: MethodHost>(host: &H, method: &str, params: &Value) -> ApiResult<
     }
 }
 
+/// [`call`] with its refusals as job errors. A storage failure is told to `warn` and refused as
+/// `rules_unavailable`, without its detail.
+#[cfg(feature = "journal")]
+pub fn call_job<H: MethodHost>(
+    host: &H,
+    method: &str,
+    params: &Value,
+    warn: impl FnOnce(&str, Value),
+) -> rightkit_job_queue::JobResult<Value> {
+    call(host, method, params).map_err(|error| job_error(error, warn))
+}
+
+#[cfg(feature = "journal")]
+fn job_error(error: ApiError, warn: impl FnOnce(&str, Value)) -> rightkit_job_queue::JobError {
+    use rightkit_job_queue::JobError;
+    match error {
+        ApiError::BadInput(message) => JobError::bad_input(message),
+        ApiError::Refused { code, message } => JobError::new(code, message),
+        ApiError::Storage(message) => {
+            warn("rules.store_failed", json!({ "message": message }));
+            JobError::new(
+                "rules_unavailable",
+                "the rules could not be read or written",
+            )
+        }
+    }
+}
+
 /// A [`RunQueue`] over the task journal. `body` is the host's submit body for a run.
 #[cfg(feature = "journal")]
 pub struct JournalQueue<'a> {
@@ -819,5 +847,31 @@ mod method_tests {
     fn only_a_scheduled_rule_runs_on_the_schedule_trigger() {
         assert_eq!(run_trigger(true), EngineTrigger::Schedule);
         assert_eq!(run_trigger(false), EngineTrigger::Signal);
+    }
+}
+
+#[cfg(all(test, feature = "journal"))]
+mod job_error_tests {
+    use super::*;
+
+    #[test]
+    fn a_storage_failure_is_logged_and_refused_without_its_detail() {
+        let mut logged = None;
+        let error = job_error(ApiError::Storage("disk path".into()), |event, fields| {
+            logged = Some((event.to_string(), fields));
+        });
+        assert_eq!(error.code, "rules_unavailable");
+        assert!(!error.message.contains("disk path"));
+        let (event, fields) = logged.expect("logged");
+        assert_eq!(event, "rules.store_failed");
+        assert_eq!(fields["message"], "disk path");
+        let refused = ApiError::Refused {
+            code: "not_found",
+            message: "no".into(),
+        };
+        assert_eq!(
+            job_error(refused, |_, _| panic!("logged")).code,
+            "not_found"
+        );
     }
 }
