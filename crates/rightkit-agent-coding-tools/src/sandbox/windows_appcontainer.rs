@@ -350,6 +350,7 @@ mod imp {
     const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
     const SE_FILE_OBJECT: u32 = 1;
     const GRANT_ACCESS: i32 = 1;
+    const SET_ACCESS: i32 = 2;
     const REVOKE_ACCESS: i32 = 4;
     /// `SE_GROUP_ENABLED` — attribute for a capability SID in the token.
     const SE_GROUP_ENABLED: u32 = 0x0000_0004;
@@ -935,6 +936,88 @@ mod imp {
     struct LeaseEntry {
         count: usize,
         writable: bool,
+        /// Held while this process needs the ACE; other processes see it.
+        mark: GrantMark,
+    }
+
+    /// The profile SID depends only on the workspace path, so several processes share one ACE (or
+    /// loopback exemption). Each keeps a named mutex open while it needs it; the one that lets go
+    /// last removes it. A process that dies loses its handles, and with them its marks.
+    struct GrantMark(*mut c_void);
+
+    // SAFETY: an owned kernel handle, only closed in `drop`; any thread may close a mutex handle.
+    unsafe impl Send for GrantMark {}
+
+    impl GrantMark {
+        fn name(key: &str, writable: bool) -> Vec<u16> {
+            let mode = if writable { "w" } else { "r" };
+            let hash = workspace_hash(Path::new(key));
+            wide(&format!(
+                "Local\\rightkit-agent-grant-use.{hash:016x}.{mode}"
+            ))
+        }
+
+        fn hold(key: &str, writable: bool) -> std::io::Result<Self> {
+            let name = Self::name(key, writable);
+            // SAFETY: a NUL-terminated name that outlives the call; default security attributes.
+            let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+            if handle.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(Self(handle))
+        }
+
+        fn held_anywhere(key: &str, writable: bool) -> bool {
+            let name = Self::name(key, writable);
+            // SAFETY: a NUL-terminated name that outlives the call.
+            let open = unsafe { OpenMutexW(MUTEX_SYNCHRONIZE, 0, name.as_ptr()) };
+            if open.is_null() {
+                return false;
+            }
+            // SAFETY: `open` came from OpenMutexW and is closed once.
+            unsafe { CloseRawHandle(open) };
+            true
+        }
+    }
+
+    impl Drop for GrantMark {
+        fn drop(&mut self) {
+            // SAFETY: the handle came from CreateMutexW and is closed once.
+            unsafe { CloseRawHandle(self.0) };
+        }
+    }
+
+    /// Owned by one thread of one process at a time, so that looking for marks and changing the
+    /// ACL or exemption list happen as one step.
+    struct GrantLock(*mut c_void);
+
+    impl GrantLock {
+        fn take() -> std::io::Result<Self> {
+            let name = wide("Local\\rightkit-agent-grant-change");
+            // SAFETY: a NUL-terminated name that outlives the call; default security attributes.
+            let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+            if handle.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            // SAFETY: `handle` is the live mutex above. An abandoned mutex is owned too.
+            if unsafe { WaitRawHandle(handle, u32::MAX) } == u32::MAX {
+                let error = std::io::Error::last_os_error();
+                // SAFETY: closed once; it was never owned.
+                unsafe { CloseRawHandle(handle) };
+                return Err(error);
+            }
+            Ok(Self(handle))
+        }
+    }
+
+    impl Drop for GrantLock {
+        fn drop(&mut self) {
+            // SAFETY: this thread owns the mutex since `take`; released and closed once.
+            unsafe {
+                ReleaseRawMutex(self.0);
+                CloseRawHandle(self.0);
+            }
+        }
     }
 
     type LeaseMap = std::collections::HashMap<String, LeaseEntry>;
@@ -1009,17 +1092,24 @@ mod imp {
             match registry.get_mut(&key) {
                 Some(entry) => {
                     if writable && !entry.writable {
+                        let _change = GrantLock::take()?;
+                        let mark = GrantMark::hold(&key, true)?;
                         grant_sid_path_access(path, sid, writable)?;
-                        entry.writable |= writable;
+                        entry.mark = mark;
+                        entry.writable = true;
                     }
                     entry.count += 1;
                 }
                 None => {
-                    // No live lease in this process owns the key, so a
+                    // No live lease in any process holds a write on this key, so a
                     // write-capable ACE for this SID is stale (leaked by a
                     // crashed run): remove it before granting the narrower
                     // read/execute access.
-                    if !writable && path_has_write_grant(path, sid) {
+                    let _change = GrantLock::take()?;
+                    if !writable
+                        && !GrantMark::held_anywhere(&key, true)
+                        && path_has_write_grant(path, sid)
+                    {
                         apply_sid_path_entry(
                             path,
                             sid,
@@ -1035,6 +1125,7 @@ mod imp {
                             step_error(format!("revoke stale write ACE on {}", path.display()), e)
                         })?;
                     }
+                    let mark = GrantMark::hold(&key, writable)?;
                     grant_sid_path_access(path, sid, writable).map_err(|e| {
                         step_error(
                             format!(
@@ -1045,7 +1136,14 @@ mod imp {
                             e,
                         )
                     })?;
-                    registry.insert(key.clone(), LeaseEntry { count: 1, writable });
+                    registry.insert(
+                        key.clone(),
+                        LeaseEntry {
+                            count: 1,
+                            writable,
+                            mark,
+                        },
+                    );
                 }
             }
             Ok(Self {
@@ -1069,19 +1167,32 @@ mod imp {
             if entry.count > 0 {
                 return;
             }
-            registry.remove(&self.key);
-            let revoked = sid_from_string(&self.sid_text).and_then(|sid| {
-                let outcome = apply_sid_path_entry(
-                    &self.path,
-                    sid,
-                    REVOKE_ACCESS,
-                    0,
-                    if self.path.is_dir() {
-                        SUB_CONTAINERS_AND_OBJECTS_INHERIT
-                    } else {
-                        0
-                    },
-                );
+            let writable = entry.writable;
+            let change = GrantLock::take();
+            // Closes this process's mark before looking for anyone else's.
+            drop(registry.remove(&self.key).map(|entry| entry.mark));
+            // Without the lock nothing says who else holds the grant: it stays.
+            let revoked = change.and_then(|_change| {
+                if GrantMark::held_anywhere(&self.key, true) {
+                    return Ok(());
+                }
+                let readers = GrantMark::held_anywhere(&self.key, false);
+                if readers && !writable {
+                    return Ok(());
+                }
+                // Readers elsewhere keep read and execute, and lose this process's write.
+                let (mode, permissions) = if readers {
+                    (SET_ACCESS, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE)
+                } else {
+                    (REVOKE_ACCESS, 0)
+                };
+                let inheritance = if self.path.is_dir() {
+                    SUB_CONTAINERS_AND_OBJECTS_INHERIT
+                } else {
+                    0
+                };
+                let sid = sid_from_string(&self.sid_text)?;
+                let outcome = apply_sid_path_entry(&self.path, sid, mode, permissions, inheritance);
                 // SAFETY: sid came from ConvertStringSidToSidW; freed once.
                 unsafe { LocalFree(sid.0) };
                 outcome
@@ -1424,7 +1535,7 @@ mod imp {
     /// failure is environmental, typically a missing elevation).
     #[derive(Default)]
     struct LoopbackRegistry {
-        live: std::collections::HashMap<String, usize>,
+        live: std::collections::HashMap<String, (usize, GrantMark)>,
         failed: std::collections::HashSet<String>,
     }
 
@@ -1435,9 +1546,13 @@ mod imp {
     }
 
     /// A loopback exemption held for the lifetime of a profile's commands and
-    /// removed when the last one in the process ends, like every other grant.
+    /// removed when the last one in any process ends, like every other grant.
     pub(crate) struct LoopbackLease {
         sid_text: String,
+    }
+
+    fn loopback_key(sid_text: &str) -> String {
+        format!("loopback|{sid_text}")
     }
 
     impl LoopbackLease {
@@ -1448,17 +1563,19 @@ mod imp {
             if registry.failed.contains(sid_text) {
                 return Ok(None);
             }
-            if let Some(count) = registry.live.get_mut(sid_text) {
+            if let Some((count, _)) = registry.live.get_mut(sid_text) {
                 *count += 1;
                 return Ok(Some(Self {
                     sid_text: sid_text.to_string(),
                 }));
             }
+            let _change = GrantLock::take()?;
+            let mark = GrantMark::hold(&loopback_key(sid_text), false)?;
             if let Err(error) = update_loopback_exemption(sid, true) {
                 registry.failed.insert(sid_text.to_string());
                 return Err(error);
             }
-            registry.live.insert(sid_text.to_string(), 1);
+            registry.live.insert(sid_text.to_string(), (1, mark));
             Ok(Some(Self {
                 sid_text: sid_text.to_string(),
             }))
@@ -1470,15 +1587,20 @@ mod imp {
             let mut registry = loopback_registry()
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            let Some(count) = registry.live.get_mut(&self.sid_text) else {
+            let Some((count, _)) = registry.live.get_mut(&self.sid_text) else {
                 return;
             };
             *count = count.saturating_sub(1);
             if *count > 0 {
                 return;
             }
-            registry.live.remove(&self.sid_text);
-            let outcome = sid_from_string(&self.sid_text).and_then(|sid| {
+            let change = GrantLock::take();
+            drop(registry.live.remove(&self.sid_text));
+            let outcome = change.and_then(|_change| {
+                if GrantMark::held_anywhere(&loopback_key(&self.sid_text), false) {
+                    return Ok(());
+                }
+                let sid = sid_from_string(&self.sid_text)?;
                 let outcome = update_loopback_exemption(sid, false);
                 // SAFETY: sid came from ConvertStringSidToSidW; freed once.
                 unsafe { LocalFree(sid.0) };
@@ -2849,6 +2971,10 @@ mod imp {
         fn OpenMutexW(desired_access: u32, inherit_handle: i32, name: *const u16) -> *mut c_void;
         #[link_name = "CloseHandle"]
         fn CloseRawHandle(handle: *mut c_void) -> i32;
+        #[link_name = "WaitForSingleObject"]
+        fn WaitRawHandle(handle: *mut c_void, milliseconds: u32) -> u32;
+        #[link_name = "ReleaseMutex"]
+        fn ReleaseRawMutex(handle: *mut c_void) -> i32;
     }
 
     /// `SYNCHRONIZE`: enough to open a mutex only to see that it exists.
@@ -2949,6 +3075,32 @@ mod imp {
     #[cfg(test)]
     mod appcontainer_restored_tests {
         use super::*;
+
+        #[test]
+        fn a_grant_another_process_holds_survives_this_one() {
+            let dir = tempfile::tempdir().unwrap();
+            let sid_text = "S-1-15-2-1430990006-1-2-3-4-5-6";
+            let sid = sid_from_string(sid_text).unwrap();
+            let key = lease_key(sid_text, dir.path());
+            let lease = || GrantLease::acquire(sid, sid_text, dir.path(), true).unwrap();
+            let reads = || path_dacl_grants(dir.path(), sid, FILE_GENERIC_READ);
+
+            // A mark is all another process shows of its lease.
+            let writer = GrantMark::hold(&key, true).unwrap();
+            drop(lease());
+            assert!(path_has_write_grant(dir.path(), sid));
+            drop(writer);
+
+            let reader = GrantMark::hold(&key, false).unwrap();
+            drop(lease());
+            assert!(reads() && !path_has_write_grant(dir.path(), sid));
+            drop(reader);
+
+            drop(lease());
+            assert!(!reads());
+            // SAFETY: sid came from ConvertStringSidToSidW; freed once.
+            unsafe { LocalFree(sid.0) };
+        }
         use windows::Win32::Foundation::{
             ERROR_INVALID_NAME, ERROR_PATH_NOT_FOUND, E_ACCESSDENIED, E_INVALIDARG, E_UNEXPECTED,
         };
