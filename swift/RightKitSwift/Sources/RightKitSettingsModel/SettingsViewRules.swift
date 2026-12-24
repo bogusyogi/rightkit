@@ -180,12 +180,20 @@ public struct SettingsShortcutDraft: Sendable, Equatable {
 }
 
 extension SecureBoxModel {
-    /// Saves the number typed in a row, held to its limits. True when the row should drop its draft: the
-    /// value was accepted, or the text is not a number. A refused or unconfirmed value keeps the draft.
-    public func saveNumber(_ key: String, text: String, limits: ClosedRange<Int>, label: String? = nil) async -> Bool {
+    /// Saves the number typed in a row, held to its limits. Text that is not a number drops the row's draft
+    /// before this returns, and nothing is sent. A number drops it once the value is accepted; a refused or
+    /// unconfirmed value keeps it. Returns the save that was started.
+    @discardableResult
+    public func saveNumber(
+        _ key: String, text: String, limits: ClosedRange<Int>, label: String? = nil,
+        dropDraft: @escaping @MainActor () -> Void
+    ) -> Task<Void, Never>? {
         guard let next = SettingsRules.typedWhole(text, min: limits.lowerBound, max: limits.upperBound) else {
-            return true
+            dropDraft()
+            return nil
         }
-        return await saved(key, .number(next), label: label)
+        return Task {
+            if await saved(key, .number(next), label: label) { dropDraft() }
+        }
     }
 }

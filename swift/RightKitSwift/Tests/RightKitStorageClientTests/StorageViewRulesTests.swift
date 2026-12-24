@@ -148,4 +148,11 @@ final class StorageViewRulesTests: XCTestCase {
         model.toggleVolumeMenu()
         XCTAssertFalse(model.volumeMenu)
     }
+
+    func testAnUnreadDriveWithoutTheToolSaysOnlyThatItIsMissing() {
+        let unread = card(disk: "d", status: "unknown")
+        XCTAssertEqual(unread.state(toolAvailable: false), .toolMissing)
+        XCTAssertEqual(unread.notices(toolAvailable: false, onWindows: false), [.toolMissing])
+        XCTAssertEqual(unread.notices(toolAvailable: true, onWindows: false), [])
+    }
 }

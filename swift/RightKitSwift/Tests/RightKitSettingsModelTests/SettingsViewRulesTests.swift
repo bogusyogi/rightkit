@@ -9,11 +9,16 @@ import Testing
 private final class ScriptedEngine: EngineClient, @unchecked Sendable {
     var replies: [String: String] = [:]
     var hold: AsyncStream<Void>?
+    /// Methods that fail, with the engine's error code.
+    var failures: [String: String] = [:]
+    private(set) var sent: [(method: String, params: Data)] = []
 
     func call(
         _ method: String, params: Data, timeout: Duration?, onEvent: (@Sendable (Data) -> Void)?
     ) async throws -> Data {
         if let hold { for await _ in hold {} }
+        sent.append((method, params))
+        if let code = failures[method] { throw EngineError(code: code, message: code, retryable: false) }
         return Data((replies[method] ?? "{}").utf8)
     }
 
@@ -22,6 +27,11 @@ private final class ScriptedEngine: EngineClient, @unchecked Sendable {
     }
 
     var lifecycle: AsyncStream<EngineLifecycle> { AsyncStream { $0.finish() } }
+}
+
+@MainActor
+private final class Drafts {
+    var dropped = 0
 }
 
 private struct StateNotch: HubNotchBridge {
@@ -188,5 +198,36 @@ struct SettingsViewRulesTests {
         #expect(model.publishes("offered", .options))
         #expect(!model.publishes("empty", .options))
         #expect(!model.publishes("missing", .value))
+    }
+
+    @Test @MainActor func aTypedSecureNumberKeepsItsDraftUntilItIsAccepted() async throws {
+        let engine = ScriptedEngine()
+        engine.replies["remote.settings.challenge"] = #"{"needed":false}"#
+        let box = SecureBoxModel(engine: engine, ownerCommand: { data, _ in data }, wording: noWords)
+        let drafts = Drafts()
+        let drop: @MainActor () -> Void = { drafts.dropped += 1 }
+
+        let nothing = box.saveNumber("k", text: "x", limits: 1...10, dropDraft: drop)
+        #expect(nothing == nil)
+        #expect(drafts.dropped == 1)
+        #expect(engine.sent.isEmpty)
+
+        let save = box.saveNumber("k", text: "99", limits: 1...10, dropDraft: drop)
+        #expect(drafts.dropped == 1)
+        await save?.value
+        #expect(drafts.dropped == 2)
+        let written = try #require(engine.sent.last)
+        #expect(written.method == "remote.settings.set")
+        let body = try #require(try JSONSerialization.jsonObject(with: written.params) as? [String: Any])
+        #expect(body["value"] as? Int == 10)
+
+        engine.failures["remote.settings.set"] = "refused"
+        await box.saveNumber("k", text: "3", limits: 1...10, dropDraft: drop)?.value
+        #expect(drafts.dropped == 2)
+
+        box.ownerCheckMode = "pin"
+        await box.saveNumber("k", text: "3", limits: 1...10, dropDraft: drop)?.value
+        #expect(box.pinAsk?.key == "k")
+        #expect(drafts.dropped == 2)
     }
 }

@@ -17,8 +17,11 @@ extension StorageDriveCard {
     /// The panel's notices, in the order they are shown.
     public func notices(toolAvailable: Bool, onWindows: Bool) -> [StorageDriveNotice] {
         var list: [StorageDriveNotice] = []
-        if disk == nil { list.append(.unmatched) }
-        if disk != nil && !toolAvailable { list.append(.toolMissing) }
+        if state(toolAvailable: toolAvailable) == .unmatched {
+            list.append(.unmatched)
+        } else if !toolAvailable {
+            list.append(.toolMissing)
+        }
         if isUnavailable { list.append(.unavailable(lastAt: latest?.at)) }
         if latest?.needsAdministrator(onWindows: onWindows) == true { list.append(.needsAdministrator) }
         return list

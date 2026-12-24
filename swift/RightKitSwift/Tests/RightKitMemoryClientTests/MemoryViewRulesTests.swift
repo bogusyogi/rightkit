@@ -110,4 +110,15 @@ final class MemoryViewRulesTests: XCTestCase {
         XCTAssertEqual(MemoryOpenConditions(count: 0, error: nil), .open(0))
         XCTAssertEqual(MemoryOpenConditions(count: nil, error: "locked"), .unreadable(error: "locked"))
     }
+
+    func testAvailabilityWordsAreTypedAndAnUnknownOneIsKept() throws {
+        func kind(_ state: String) throws -> MemoryAvailabilityState {
+            try JSONDecoder().decode(
+                MemoryAvailability.self, from: Data(#"{"state":"\#(state)","reason":""}"#.utf8)).kind
+        }
+        XCTAssertEqual(try kind("ok"), .ok)
+        XCTAssertEqual(try kind("temporary"), .temporary)
+        XCTAssertEqual(try kind("fault"), .fault)
+        XCTAssertEqual(try kind("later"), .other("later"))
+    }
 }
