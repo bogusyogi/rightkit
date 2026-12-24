@@ -389,9 +389,9 @@ impl Library {
         let mut seen = std::collections::HashSet::new();
         let items: Vec<Value> = rows
             .into_iter()
-            .filter(|(_, _, _, _, _, pos, dur, _)| self.resumable(*pos, *dur))
-            // After the resume filter: a finished episode must not hide an unfinished one of the same title.
+            // The newest row of a title decides: once it is finished, earlier episodes stay off the list.
             .filter(|(media_id, ..)| seen.insert(media_id.clone()))
+            .filter(|(_, _, _, _, _, pos, dur, _)| self.resumable(*pos, *dur))
             .map(|(media_id, video_id, kind, name, poster, pos, dur, at)| {
                 json!({
                     "mediaId": media_id,
@@ -778,7 +778,7 @@ mod tests {
 
     // rk-test: pure
     #[test]
-    fn a_finished_episode_does_not_hide_an_unfinished_one() {
+    fn a_finished_latest_episode_keeps_the_title_off_the_list() {
         let (_d, lib) = lib();
         for (video, position) in [("1:1", 500.0), ("1:2", 990.0)] {
             lib.save_progress(&json!({"mediaId": "tt1", "videoId": video, "type": "series", "name": "A", "positionSec": position, "durationSec": 1000.0}))
@@ -794,8 +794,7 @@ mod tests {
             )
             .unwrap();
         let items = lib.progress().unwrap()["items"].as_array().unwrap().clone();
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["videoId"], "1:1");
+        assert!(items.is_empty());
     }
 
     // rk-test: pure
