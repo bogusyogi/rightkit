@@ -17,9 +17,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Words that make the drive rows and the saved cleanup report all match.
-const STORAGE_WORDS: [&str; 6] = ["disk", "storage", "space", "free", "clean", "cleanup"];
-
 /// An answer to the held-shortcut question.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Conflict {
@@ -102,6 +99,10 @@ pub struct Options {
     pub cleanup_page: &'static str,
     /// The engine method that answers the saved cleanup report.
     pub cleanup_method: &'static str,
+    /// Words that make the drive rows and the saved cleanup report all match.
+    pub storage_words: &'static [&'static str],
+    /// What is typed, in any case, for the row that closes every program.
+    pub quit_all_query: &'static str,
 }
 
 /// One of the application's pages: its row title, page id and subtitle.
@@ -411,7 +412,7 @@ fn app_items<H: ResultHost>(
 ) -> Vec<Item> {
     let limit = options.limits.apps;
     let mut out = Vec::new();
-    if text.eq_ignore_ascii_case("quit all") {
+    if text.eq_ignore_ascii_case(options.quit_all_query) {
         out.push(Item::new(
             "running",
             host.text(Text::QuitAll),
@@ -849,7 +850,8 @@ fn storage_rows<H: ResultHost>(host: H, text: &str, options: &Options) -> Vec<It
     if text.chars().count() < 2 || !options.own_commands {
         return Vec::new();
     }
-    let generic = STORAGE_WORDS
+    let generic = options
+        .storage_words
         .iter()
         .any(|&word| score(text, word).is_some());
     let mut out: Vec<Item> = Vec::new();
