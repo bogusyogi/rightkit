@@ -63,7 +63,10 @@ impl EngineRuntime {
     /// config carries no credential, so it must not queue behind keys (see
     /// `sync_sidecar_runtime_snapshot_for_start`).
     fn sync_sidecar_engine_config_with(&mut self, gated: bool) -> Result<(), String> {
-        let config_value = self.current_engine_config_value()?;
+        let mut config_value = self.current_engine_config_value()?;
+        if file_job_running() {
+            keep_loaded_speech_model(&mut config_value, self.last_sent_engine_config.as_ref());
+        }
         // H10 fix (see docs/PERF_AUDIT_2026-07-15.md): without this check, every
         // `start_dictation` would re-push this RPC under `runtime_lock` even when
         // nothing changed since the last push. `config_value` is recomputed fresh above, so
@@ -324,5 +327,35 @@ impl EngineRuntime {
             }),
             _ => Err("unexpected sidecar file transcript payload".to_string()),
         }
+    }
+}
+
+/// A new speech model or language makes the engine reload, which fails a running file job, so
+/// both stay as last pushed until it ends. The rest of the config still goes.
+fn keep_loaded_speech_model(config: &mut serde_json::Value, last_sent: Option<&serde_json::Value>) {
+    let Some(last_sent) = last_sent else {
+        return;
+    };
+    for key in ["asr_backend", "dictation_language"] {
+        config[key] = last_sent[key].clone();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_file_job_holds_the_speech_model_and_language_but_not_the_rest() {
+        let last =
+            json!({"asr_backend": "parakeet-tdt", "dictation_language": "auto", "l3_policy": 1});
+        let mut next =
+            json!({"asr_backend": "whisper", "dictation_language": "de", "l3_policy": 2});
+        keep_loaded_speech_model(&mut next, Some(&last));
+        assert_eq!(
+            next,
+            json!({"asr_backend": "parakeet-tdt", "dictation_language": "auto", "l3_policy": 2})
+        );
     }
 }

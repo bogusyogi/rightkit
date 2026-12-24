@@ -22,6 +22,7 @@ import type {
   ToolGatewaySnapshot,
 } from "@rightkit/agent-ui-core/lib/types";
 import { useDiagnosticsStore } from "@rightkit/agent-ui-core/state/diagnosticsStore";
+import { awayDigestRead } from "./awayDigestRead.js";
 
 interface UseAppAdminActionsParams {
   config: DaemonConfig | null;
@@ -145,6 +146,7 @@ export function useAppAdminActions(params: UseAppAdminActionsParams) {
       const next = await getAwaySummary(config, selected.id, awaySummaryCursor);
       setAwaySummary(next);
       setAwaySummaryCursor(next.nextIndex);
+      awayDigestRead.add(selected.id);
       setStatus(next.hasActivity ? "Return digest refreshed" : "No new session activity");
     } catch (err) {
       setStatus(messageOf(err, "Away summary failed"));

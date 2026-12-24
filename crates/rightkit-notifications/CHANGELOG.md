@@ -6,6 +6,7 @@
 - Additive, from a host, written, not compiled: `push::PhoneAlerts` with `PhoneAlertsHost`, `AlertTitles`, `OwedPhoneAlert`, `ReplyMark`, `ChatWatch`, `PASS_EVERY`. Requires `rightkit-wait`.
 - Additive, written, not compiled: `push::register_params`.
 - Additive, moved from a host: `push::ApnsSender` with `ApnsHost` and `apns_key_changed` (feature `apns-http`), `ReplyWatches::{begin, read, pass}` with `ChatSource`, and `ApprovalsAlerts::deliver_due`. Not compiled.
+- Phone alerts never reached Apple because they were sent over HTTP/1.1; feature `apns-http` now sends them over HTTP/2. Not compiled.
 
 ## 0.1.3
 

@@ -42,6 +42,14 @@ export interface UseBrowserWorkspace {
   refreshLive: (browserSessionId: string) => Promise<void>;
 }
 
+/** A failed browser request in words for the pane. */
+export function browserErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return /needs the user's approval in this permission mode/i.test(message)
+    ? "This session's permission mode asks before each browser action, and this panel cannot ask yet. Only Full access lets this panel use the browser today."
+    : message;
+}
+
 export function useBrowserWorkspace(opts: UseBrowserWorkspaceOptions): UseBrowserWorkspace {
   const activeSessionId = useRef(opts.sessionId);
   const summaryRequest = useRef(0);
@@ -62,15 +70,16 @@ export function useBrowserWorkspace(opts: UseBrowserWorkspaceOptions): UseBrowse
     (e: unknown) => {
       const message = e instanceof Error ? e.message : String(e);
       if (/session not found/i.test(message)) return;
-      if (/needs the user's approval in this permission mode/i.test(message)) {
-        setError(
-          "This session's permission mode asks before each browser action, and this panel cannot ask yet. Only Full access lets this panel use the browser today.",
-        );
-        return;
-      }
-      setError(message);
+      setError(browserErrorMessage(e));
     },
     [setError],
+  );
+  const reportAndThrow = useCallback(
+    (error: unknown): never => {
+      reportLoadError(error);
+      throw error;
+    },
+    [reportLoadError],
   );
   const setScreenshot = useBrowserWorkspaceStore((s) => s.setScreenshot);
   const setAnnotations = useBrowserWorkspaceStore((s) => s.setAnnotations);
@@ -107,11 +116,11 @@ export function useBrowserWorkspace(opts: UseBrowserWorkspaceOptions): UseBrowse
   const open = useCallback(
     async (url: string, name?: string) => {
       setError(null);
-      const out = await client.openSession(opts.sessionId, url, name);
+      const out = await client.openSession(opts.sessionId, url, name).catch(reportAndThrow);
       await refresh();
       return out;
     },
-    [client, opts.sessionId, refresh, setError],
+    [client, opts.sessionId, refresh, setError, reportAndThrow],
   );
 
   const close = useCallback(
@@ -126,33 +135,33 @@ export function useBrowserWorkspace(opts: UseBrowserWorkspaceOptions): UseBrowse
   const navigate = useCallback(
     async (browserSessionId: string, url: string) => {
       setError(null);
-      await client.navigate(opts.sessionId, browserSessionId, url);
+      await client.navigate(opts.sessionId, browserSessionId, url).catch(reportAndThrow);
     },
-    [client, opts.sessionId, setError],
+    [client, opts.sessionId, setError, reportAndThrow],
   );
 
   const reload = useCallback(
     async (browserSessionId: string) => {
       setError(null);
-      await client.reload(opts.sessionId, browserSessionId);
+      await client.reload(opts.sessionId, browserSessionId).catch(reportAndThrow);
     },
-    [client, opts.sessionId, setError],
+    [client, opts.sessionId, setError, reportAndThrow],
   );
 
   const back = useCallback(
     async (browserSessionId: string) => {
       setError(null);
-      await client.back(opts.sessionId, browserSessionId);
+      await client.back(opts.sessionId, browserSessionId).catch(reportAndThrow);
     },
-    [client, opts.sessionId, setError],
+    [client, opts.sessionId, setError, reportAndThrow],
   );
 
   const forward = useCallback(
     async (browserSessionId: string) => {
       setError(null);
-      await client.forward(opts.sessionId, browserSessionId);
+      await client.forward(opts.sessionId, browserSessionId).catch(reportAndThrow);
     },
-    [client, opts.sessionId, setError],
+    [client, opts.sessionId, setError, reportAndThrow],
   );
 
   const setViewport = useCallback(

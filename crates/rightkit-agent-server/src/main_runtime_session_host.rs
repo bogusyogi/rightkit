@@ -639,7 +639,7 @@ impl InlineHost {
         )
         .await
         .map(|_| ())
-        .map_err(|status| format!("create inline session {session_id}: HTTP {status}"))
+        .map_err(|status| format!("create inline session {session_id}: HTTP {status} (409: the id is taken; if it is a stored session that could not be resumed, the log says why)"))
     }
 
     /// Submit with an idempotency nonce: the same nonce replays the first
@@ -1572,7 +1572,7 @@ impl SessionExecutionHost {
 
     async fn hooks_status(&self) -> Result<serde_json::Value, String> {
         match self {
-            Self::Inline(_) => Ok(crate::hooks::current_hook_status_value()),
+            Self::Inline(_) => crate::hooks::current_hook_status_value(),
             Self::Service(host) => host.client.hooks_status().await,
         }
     }

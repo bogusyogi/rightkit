@@ -91,49 +91,75 @@ pub fn classify(action: &str, detail: Option<&str>) -> CommandOutcome {
         return RunShortcut;
     }
     if action == "key_sequence" {
-        if haystack.contains("cmd+tab")
-            || haystack.contains("alt+tab")
-            || haystack.contains("ctrl+tab")
-            || haystack.contains("ctrl+shift+tab")
-        {
+        // Whole chords only: "ctrl+shift+z" is not "ctrl+s", and the description is free text.
+        let chords: Vec<&str> = detail
+            .split_once("chords=")
+            .and_then(|(_, rest)| rest.split_once("  desc="))
+            .map(|(list, _)| list.split('|').collect())
+            .unwrap_or_default();
+        let sent = |any_of: &[&str]| chords.iter().any(|chord| any_of.contains(chord));
+        if sent(&["cmd+tab", "alt+tab", "ctrl+tab", "ctrl+shift+tab"]) {
             return SwitchWindow;
         }
-        if haystack.contains("ctrl+c") || haystack.contains("cmd+c") {
+        if sent(&["ctrl+c", "cmd+c"]) {
             return Copy;
         }
-        if haystack.contains("ctrl+v") || haystack.contains("cmd+v") {
+        if sent(&["ctrl+v", "cmd+v"]) {
             return Paste;
         }
-        if haystack.contains("ctrl+s") || haystack.contains("cmd+s") {
+        if sent(&["ctrl+s", "cmd+s"]) {
             return Save;
         }
-        if haystack.contains("ctrl+z") || haystack.contains("cmd+z") {
+        if sent(&["ctrl+z", "cmd+z"]) {
             return Undo;
         }
-        if haystack.contains("ctrl+y")
-            || haystack.contains("cmd+shift+z")
-            || haystack.contains("ctrl+shift+z")
-        {
+        if sent(&["ctrl+y", "cmd+shift+z", "ctrl+shift+z"]) {
             return Redo;
         }
-        if haystack.contains("alt+left") || haystack.contains("cmd+[") {
+        if sent(&["alt+left", "cmd+["]) {
             return Back;
         }
-        if haystack.contains("alt+right") || haystack.contains("cmd+]") {
+        if sent(&["alt+right", "cmd+]"]) {
             return Forward;
         }
-        if haystack.contains("ctrl+r") || haystack.contains("cmd+r") || haystack.contains("f5") {
+        if sent(&["ctrl+r", "cmd+r", "f5"]) {
             return Refresh;
         }
-        if haystack.contains("ctrl+w") || haystack.contains("cmd+w") {
+        if sent(&["ctrl+w", "cmd+w"]) {
             return Close;
         }
-        if haystack.contains("ctrl+t") || haystack.contains("cmd+t") {
+        if sent(&["ctrl+t", "cmd+t"]) {
             return NewTab;
         }
-        if haystack.contains("ctrl+f") || haystack.contains("cmd+f") {
+        if sent(&["ctrl+f", "cmd+f"]) {
             return Find;
         }
     }
     Other
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The detail as `rightkit-dictation-command-host` writes it.
+    fn keys(chords: &str, description: &str) -> CommandOutcome {
+        let detail = format!("1 chord(s)  chords={chords}  desc=Some({description:?})");
+        classify("key_sequence", Some(&detail))
+    }
+
+    #[test]
+    fn a_key_command_is_named_by_its_whole_chord() {
+        assert_eq!(keys("ctrl+c", "Copy"), CommandOutcome::Copy);
+        assert_eq!(keys("ctrl+z", "Undo"), CommandOutcome::Undo);
+        assert_eq!(
+            keys("ctrl+shift+z", "Chord ctrl+shift+z"),
+            CommandOutcome::Redo
+        );
+        assert_eq!(
+            keys("ctrl+shift+x", "Chord ctrl+shift+x"),
+            CommandOutcome::Other
+        );
+        assert_eq!(keys("shift+end|ctrl+c", "Copy line"), CommandOutcome::Copy);
+    }
 }

@@ -15,6 +15,7 @@ mod worker_main;
 mod worker_tests;
 
 pub use unified_probe_lane::FileProgress;
+pub(crate) use unified_probe_lane::FILE_CANCELLED;
 
 pub use worker_api::{
     spawn_dummy_worker, spawn_worker, ControlCutStatus, FinalTranscript, StopEvidence, WorkerCmd,

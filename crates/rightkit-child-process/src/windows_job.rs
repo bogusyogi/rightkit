@@ -393,6 +393,13 @@ impl WindowsJob {
     }
 }
 
+impl std::os::windows::io::AsHandle for WindowsJob {
+    fn as_handle(&self) -> std::os::windows::io::BorrowedHandle<'_> {
+        // SAFETY: the handle stays open until this value is dropped.
+        unsafe { std::os::windows::io::BorrowedHandle::borrow_raw(self.handle.0) }
+    }
+}
+
 impl Drop for WindowsJob {
     fn drop(&mut self) {
         unsafe {

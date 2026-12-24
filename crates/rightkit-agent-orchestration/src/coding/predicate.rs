@@ -4,7 +4,62 @@
 //! "done" when the satisfied weight fraction crosses a threshold. Predicates are
 //! evaluated against the worker's output + a small evaluation context.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use rightkit_agent_engine_protocol::{CompletionPredicateResult, DoneWhenPredicate};
+
+// Both predicates search the output for "failed"/"error". A summary that counts none of them must
+// still pass, so recognised zero counts are removed first. Nothing else changes: with any nonzero
+// count in the output, nothing is removed.
+
+/// `0 failed` where a summary puts it, and ending as a summary does: `10 failed`, `1.0 failed`,
+/// `:0 failed`, `shard 0 failed` and `0 failed to parse` stay failures.
+static ZERO_COUNT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?m)(^|[;,(|\[\]]|\.[ \t]|\b(?:found|with|passed(?: and)?))[ \t]*0 (?:(?:tests )?failed|errors|failures|error\(s\))([;,.)|\]]|[ \t]+(?:in|out of)\b|[ \t\r]*$)",
+    )
+    .expect("static regex")
+});
+
+/// The same count written `Failed: 0`. It must also end there: `write failed: 0 bytes` stays.
+static ZERO_LABEL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?m)(^|[;,.|-][ \t]+|\()[ \t]*(?:failed|failures|errors):[ \t]+0([,;|)]|\.?[ \t\r]*$)",
+    )
+    .expect("static regex")
+});
+
+/// Any count of one or more, or a failed run that prints none (go, a killed compiler).
+static SOME_COUNT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b[1-9][0-9]*(?:,[0-9]{3})* (?:tests? )?(?:previous )?(?:failed|failures?|errors?)\b|\b(?:failed|failures?|errors?):[ \t]*0*[1-9]|(?m:^[ \t]*(?:--- fail|fail\b|error: could not compile))",
+    )
+    .expect("static regex")
+});
+
+/// `Failures: 2` or `Errors: 2` in a summary, which "tests pass" refuses too.
+static SOME_LABEL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)\b(?:failures|errors):[ \t]*0*[1-9][0-9]*(?:[,;|)]|\.?[ \t\r]*$)")
+        .expect("static regex")
+});
+
+/// `out` without its zero counts, or unchanged when it also counts something.
+fn without_zero_counts(out: &str) -> String {
+    let mut text = out.to_string();
+    if SOME_COUNT.is_match(out) {
+        return text;
+    }
+    // Neighbouring counts share a delimiter, so one pass can leave every second one.
+    loop {
+        let counts = ZERO_COUNT.replace_all(&text, "${1}${2}");
+        let next = ZERO_LABEL.replace_all(&counts, "${1}${2}").into_owned();
+        if next == text {
+            return text;
+        }
+        text = next;
+    }
+}
 
 /// Context available to predicate evaluation.
 pub struct PredicateContext<'a> {
@@ -34,15 +89,21 @@ impl PredicateEvaluator {
         if let Some(needle) = p.strip_prefix("contains:") {
             return out.contains(needle.trim());
         }
+        let failures = without_zero_counts(&out);
         match p.as_str() {
             "tests pass" | "tests_pass" | "tests passing" => {
-                ctx.success && !out.contains("failed") && !out.contains("error[")
+                ctx.success
+                    && !failures.contains("failed")
+                    && !failures.contains("error[")
+                    && !SOME_LABEL.is_match(&out)
             }
             "exit 0" | "exit_zero" | "exit code 0" => {
                 ctx.exit_code.map(|c| c == 0).unwrap_or(ctx.success)
             }
             "no_errors" | "no errors" => {
-                !out.contains("error") && !out.contains("panic") && !out.contains("failed")
+                !failures.contains("error")
+                    && !failures.contains("panic")
+                    && !failures.contains("failed")
             }
             "compiles" | "builds" => {
                 (out.contains("finished") || out.contains("compiled")) && !out.contains("error[")
@@ -201,6 +262,66 @@ mod tests {
         assert!(!PredicateEvaluator::evaluate_one(
             "no_errors",
             &ctx("panic!", true)
+        ));
+    }
+
+    #[test]
+    fn a_count_of_no_failures_is_a_pass() {
+        for output in [
+            "test result: ok. 12 passed; 0 failed; 0 ignored",
+            "12 passed, 0 failed in 1.2s",
+            "Found 0 errors.",
+            "0 errors, 2 warnings",
+            "    0 Error(s)",
+            "100% tests passed, 0 tests failed out of 12",
+            "0 tests failed",
+            "Failed: 0",
+            "12 passed; 0 failed; 0 errors",
+            "5 runs, 9 assertions, 0 failures, 0 errors, 0 skips",
+            "Tests run: 5, Failures: 0, Errors: 0",
+            "Passed!  - Failed:     0, Passed:    12",
+        ] {
+            for predicate in ["tests pass", "no_errors"] {
+                assert!(
+                    PredicateEvaluator::evaluate_one(predicate, &ctx(output, true)),
+                    "{predicate}: {output}"
+                );
+            }
+        }
+        for output in [
+            "2 passed; 10 failed",
+            "shard 0 failed",
+            "release 1.0 failed",
+            "0 failed; 1 failed",
+            "bind 127.0.0.1:0 failed: address in use",
+            "3 errors and 0 failed",
+            "2 passed, 0 failed, 3 errors",
+            "Tests run: 5, Failures: 0, Errors: 2",
+            "write failed: 0 bytes written",
+            "Failed: 10",
+            "5 passed; 0 failed\ncould not compile `b` (lib) due to 2 previous errors",
+            "port: 0 failed: address in use",
+            "0 failed to parse",
+            "5 passed; 0 failed;\n--- FAIL: TestX\nFAIL",
+            "5 passed; 0 failed;\nerror: could not compile `b` (lib)",
+        ] {
+            for predicate in ["tests pass", "no_errors"] {
+                assert!(
+                    !PredicateEvaluator::evaluate_one(predicate, &ctx(output, true)),
+                    "{predicate}: {output}"
+                );
+            }
+        }
+        for output in ["10 errors", "5 runs, 3 failures, 0 errors, 0 skips"] {
+            assert!(!PredicateEvaluator::evaluate_one(
+                "no_errors",
+                &ctx(output, true)
+            ));
+        }
+        // A test name that mentions errors does not fail a passing run.
+        assert!(PredicateEvaluator::evaluate_one(
+            "tests pass",
+            &ctx("\u{2713} shows 2 errors when empty\nTests: 5 passed", true)
         ));
     }
 

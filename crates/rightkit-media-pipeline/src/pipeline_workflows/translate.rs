@@ -78,20 +78,35 @@ fn parse_glossary(v: Option<&Value>) -> Vec<(String, String)> {
     }
 }
 
-fn apply_glossary(text: &str, glossary: &[(String, String)]) -> (String, usize) {
-    let mut out = text.to_string();
-    let mut applied = 0usize;
-    for (from, to) in glossary {
-        if from.is_empty() {
-            continue;
-        }
-        let count = out.matches(from.as_str()).count();
-        if count > 0 {
-            applied += count;
-            out = out.replace(from.as_str(), to);
+/// Replaces each glossary source term in one left-to-right pass. Inserted
+/// targets are never scanned again, so a target that contains a later term
+/// stays as written. Returns the text and the number of replacements.
+fn replace_terms(text: &str, glossary: &[(String, String)]) -> (String, usize) {
+    let mut out = String::with_capacity(text.len());
+    let mut count = 0usize;
+    let mut pos = 0usize;
+    while let Some(ch) = text[pos..].chars().next() {
+        let rest = &text[pos..];
+        match glossary
+            .iter()
+            .find(|(from, _)| !from.is_empty() && rest.starts_with(from.as_str()))
+        {
+            Some((from, to)) => {
+                out.push_str(to);
+                pos += from.len();
+                count += 1;
+            }
+            None => {
+                out.push(ch);
+                pos += ch.len_utf8();
+            }
         }
     }
-    (out, applied)
+    (out, count)
+}
+
+fn apply_glossary(text: &str, glossary: &[(String, String)]) -> (String, usize) {
+    replace_terms(text, glossary)
 }
 
 /// Terminology post-check for an LLM translation: every glossary pair whose
@@ -103,22 +118,17 @@ fn enforce_glossary(
     translated: &str,
     glossary: &[(String, String)],
 ) -> (String, usize, Vec<String>) {
-    let mut out = translated.to_string();
-    let mut enforced = 0usize;
-    let mut violations = Vec::new();
-    for (from, to) in glossary {
-        if from.is_empty() || to.is_empty() || !source.contains(from.as_str()) {
-            continue;
-        }
-        let leaked = out.matches(from.as_str()).count();
-        if leaked > 0 {
-            enforced += leaked;
-            out = out.replace(from.as_str(), to);
-        }
-        if !out.contains(to.as_str()) {
-            violations.push(format!("{from} -> {to}"));
-        }
-    }
+    let pairs: Vec<(String, String)> = glossary
+        .iter()
+        .filter(|(from, to)| !from.is_empty() && !to.is_empty() && source.contains(from.as_str()))
+        .cloned()
+        .collect();
+    let (out, enforced) = replace_terms(translated, &pairs);
+    let violations: Vec<String> = pairs
+        .iter()
+        .filter(|(_, to)| !out.contains(to.as_str()))
+        .map(|(from, to)| format!("{from} -> {to}"))
+        .collect();
     (out, enforced, violations)
 }
 
@@ -1033,6 +1043,19 @@ mod tests {
         let (open, actual) = totals(&db);
         assert!(open.abs() < 1e-9);
         assert!((actual - 0.03).abs() < 1e-9);
+    }
+
+    #[test]
+    fn glossary_chained_terms_are_replaced_once() {
+        let glossary = vec![
+            ("cat".to_string(), "dog".to_string()),
+            ("dog".to_string(), "horse".to_string()),
+        ];
+        assert_eq!(apply_glossary("cat", &glossary), ("dog".to_string(), 1));
+        let (out, enforced, violations) = enforce_glossary("cat dog", "cat dog", &glossary);
+        assert_eq!(out, "dog horse");
+        assert_eq!(enforced, 2);
+        assert!(violations.is_empty());
     }
 
     #[test]

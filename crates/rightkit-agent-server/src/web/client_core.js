@@ -170,7 +170,10 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
   function streamChanges(view, event) {
     const changes = [];
     const push = (type, fields) => changes.push({ type, ...fields });
-    if (event.$kind !== "streamResyncRequired" && typeof event.seq === "number" && event.seq > view.lastSeq) push("seq", { seq: event.seq });
+    // Kinds the daemon never stores carry the number of the newest stored event, and may be sent
+    // before it is stored: neither they nor a resync request move the resume position.
+    const unstored = ["assistantDelta", "toolOutputDelta", "toolArgumentsPartial", "persistenceFailed", "streamResyncRequired"];
+    if (!unstored.includes(event.$kind) && typeof event.seq === "number" && event.seq > view.lastSeq) push("seq", { seq: event.seq });
     switch (event.$kind) {
       case "userMessageSubmitted":
         push("endLive", { answer: true, reasoning: true });
@@ -314,7 +317,16 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
 
   const createSession = (fields) => api("POST", "/sessions", newSessionBody(fields));
 
-  function sendMessage(session, text) {
+  // The permission mode pick on its way, per session.
+  const picks = new Map();
+
+  async function picksSettled(sessionId) {
+    for (let pick = picks.get(sessionId); pick; pick = picks.get(sessionId)) await pick;
+  }
+
+  // Waits for it, and rejects with its error, sending nothing, when it fails.
+  async function sendMessage(session, text) {
+    await picksSettled(session.id);
     const body = { text };
     if (session.workspaceRoot) body.workspaceRoot = session.workspaceRoot;
     return api("POST", `${sessionPath(session.id)}/messages`, body);
@@ -352,8 +364,11 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     api("POST", `${sessionPath(sessionId)}/tool-approval`, { toolCallId, approved });
   const answerQuestion = (sessionId, questionId, answers) =>
     api("POST", `${sessionPath(sessionId)}/answer-question`, { questionId, answers });
-  const resolvePlan = (sessionId, planId, approved) =>
-    api("POST", `${sessionPath(sessionId)}/resolve-plan`, { planId, approved });
+  // Approving also sets the mode at the daemon, so it waits for the pick as a send does.
+  async function resolvePlan(sessionId, planId, approved) {
+    if (approved) await picksSettled(sessionId);
+    return api("POST", `${sessionPath(sessionId)}/resolve-plan`, { planId, approved });
+  }
 
   // replies[i] = { typed, chosen } for questions[i]; an unanswered question is left out.
   function questionAnswers(questions, replies) {
@@ -401,13 +416,22 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     };
   }
 
-  // Changes the permission mode and records it on every row of that session.
-  async function setMode(sessionId, mode, rows) {
-    const applied = daemonModeName(await api("POST", `${sessionPath(sessionId)}/permission-mode`, { mode }));
-    for (const row of rows) {
-      if (row && row.id === sessionId) row.permissionMode = applied || null;
-    }
-    return applied;
+  // Changes the permission mode and records it on every row of that session. Picks of one
+  // session are written one at a time, so the last one is the one a send waits for.
+  function setMode(sessionId, mode, rows) {
+    const write = async () => {
+      const applied = daemonModeName(await api("POST", `${sessionPath(sessionId)}/permission-mode`, { mode }));
+      for (const row of rows) {
+        if (row && row.id === sessionId) row.permissionMode = applied || null;
+      }
+      return applied;
+    };
+    const before = picks.get(sessionId) || Promise.resolve();
+    const pick = before.then(write, write).finally(() => {
+      if (picks.get(sessionId) === pick) picks.delete(sessionId);
+    });
+    picks.set(sessionId, pick);
+    return pick;
   }
 
   // commands is an object keyed by command name; the values are the host's descriptions.
