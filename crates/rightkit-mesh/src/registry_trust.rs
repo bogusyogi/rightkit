@@ -44,6 +44,18 @@ impl RegistryTrust {
             .map_err(|e| MeshError::Store(e.to_string()))
     }
 
+    /// The active paired devices and the ids of the revoked ones, from one read of the registry. A
+    /// device in neither list, such as a lapsed guest, is only not there now.
+    pub fn members_and_ended(&self) -> Result<(Vec<PeerInfo>, Vec<String>), MeshError> {
+        let registry = self.registry()?;
+        let active = registry.devices.iter().filter(|d| d.is_active());
+        let ended = registry.devices.iter().filter(|d| !d.is_unrevoked());
+        Ok((
+            active.filter_map(Self::info).collect(),
+            ended.map(|d| d.device.device_id.clone()).collect(),
+        ))
+    }
+
     fn info(record: &PairedDevice) -> Option<PeerInfo> {
         let endpoint = unhex::<32>(&record.public_key).ok()?;
         let platform = serde_json::to_value(record.device.platform)
@@ -281,6 +293,8 @@ mod tests {
     fn a_readable_registry_answers_for_active_revoked_and_unknown_keys() {
         let trust = RegistryTrust::new(registry());
         assert_eq!(trust.members().unwrap().len(), 1);
+        let (members, ended) = trust.members_and_ended().unwrap();
+        assert_eq!((members.len(), ended.len()), (1, 1));
         assert!(trust.peer(&PAIRED).unwrap().is_some());
         assert!(trust.peer(&REVOKED).unwrap().is_none());
         assert!(trust.peer(&UNKNOWN).unwrap().is_none());
