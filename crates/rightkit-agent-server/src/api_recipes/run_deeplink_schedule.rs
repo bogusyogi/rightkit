@@ -240,17 +240,18 @@ async fn schedule_recipe_handler(
                 now_millis()
             )
         });
-    let mut schedules = crate::api_schedules::load_api_schedules(&root)
+    let schedules = crate::api_schedules::load_api_schedules(&root)
         .map_err(|e| RecipeApiError::server_error(serde_json::json!({ "error": e })))?;
+    let exists = || RecipeApiError {
+        status: StatusCode::CONFLICT,
+        body: serde_json::json!({ "error": "schedule already exists" }),
+    };
     if schedules.contains_key(&schedule_id) {
-        return Err(RecipeApiError {
-            status: StatusCode::CONFLICT,
-            body: serde_json::json!({ "error": "schedule already exists" }),
-        });
+        return Err(exists());
     }
     let effective_toolset =
         recipe_effective_toolset(&installed.recipe, &rendered, body.toolset.as_deref(), &root)?;
-    let entry = crate::api_schedules::StoredScheduleEntry {
+    let entry = crate::scheduler::ScheduleEntry {
         id: schedule_id.clone(),
         cron_expr,
         prompt: rendered.rendered_prompt.clone(),
@@ -268,9 +269,19 @@ async fn schedule_recipe_handler(
         recipe_params: rendered.params.clone(),
         max_runtime_seconds: None,
     };
-    schedules.insert(schedule_id.clone(), entry.clone());
-    crate::api_schedules::save_api_schedules(&root, &schedules)
-        .map_err(|e| RecipeApiError::server_error(serde_json::json!({ "error": e })))?;
+    crate::api_schedules::schedule_store(&root)
+        .update(|records| {
+            if records.contains_key(&schedule_id) {
+                return Err(exists());
+            }
+            let mut record = serde_json::json!({});
+            rightkit_scheduler::store::set_entry(&mut record, &entry);
+            records.insert(schedule_id.clone(), record);
+            Ok(())
+        })
+        .map_err(|e| {
+            RecipeApiError::server_error(serde_json::json!({ "error": e.to_string() }))
+        })??;
     Ok((
         StatusCode::CREATED,
         Json(serde_json::json!({

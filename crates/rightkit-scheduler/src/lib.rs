@@ -8,6 +8,7 @@ pub mod profile;
 pub mod rows;
 pub mod runner;
 pub mod service;
+pub mod store;
 #[cfg(feature = "sync")]
 pub mod synced;
 pub mod ticker;
@@ -30,5 +31,6 @@ pub use runner::{
     record_outcome, Claim, RunOutcome, RunnerError, RunnerSchedule, TickOutcome,
     MAX_CATCHUP_MINUTES, ON_TIME_GRACE_MINUTES,
 };
+pub use store::{ScheduleRecords, ScheduleStore, ScheduleStoreError};
 pub use time::{current_epoch_minute, next_due_epoch_minute_in_time_zone};
 pub use timezone::{normalize_time_zone, time_zone_offset_minutes_at};
