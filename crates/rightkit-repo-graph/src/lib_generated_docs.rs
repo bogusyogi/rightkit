@@ -867,7 +867,12 @@ fn read_native_inputs(root: &Path) -> Option<(Value, Value, Value, Option<Value>
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
     let stale = json!({"missingReferences": missing_references, "staleClaims": stale_claims});
-    Some((map, Value::Array(claims), stale, None, index))
+    // Written by `phase2 seal`; `generate_docs` uses it only when its source generation matches.
+    let understanding = crate::incremental_phase2::read_artifact(
+        &crate::incremental_phase2::phase2_dir(root).join("understanding.json"),
+    )
+    .value;
+    Some((map, Value::Array(claims), stale, understanding, index))
 }
 
 /// Orchestrate a docs build from the native store. A missing or unreadable

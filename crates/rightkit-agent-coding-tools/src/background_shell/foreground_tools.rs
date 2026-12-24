@@ -196,6 +196,14 @@ impl Tool for ProcessTool {
                     Ok(bytes) => bytes,
                     Err(error) => return ToolResult::error(error),
                 };
+                // The shell reads typed text as a command, so the destructive guard applies here too.
+                if let Some(reason) =
+                    rightkit_agent_policy::catastrophic_reason(&String::from_utf8_lossy(&bytes))
+                {
+                    return ToolResult::error(format!(
+                        "Blocked by destructive guard ({reason}): this input is refused in any mode."
+                    ));
+                }
                 // #291: a human attached to this PTY always wins the input.
                 match shell.write_agent_input_with_lease(&bytes, epoch, sequence).await {
                     Ok(AgentInputOutcome::Written(lease)) => ToolResult::ok(json!({"processId": process_id, "bytesWritten": bytes.len(), "leaseEpoch": lease.epoch, "nextInputSequence": lease.next_input_sequence, "lastAckedInputSequence": lease.last_acked_input_sequence}).to_string()),

@@ -42,6 +42,18 @@ final class FileViewerDocumentTests: XCTestCase {
         XCTAssertEqual(document.etag, "e3")
     }
 
+    func testAnEmptiedFileDoesNotFillWithAnOlderRevision() {
+        var document = Document()
+        document.content = ""
+        document.originalContent = ""
+        document.etag = "e-empty"
+        let older = CachedFileRevision(path: document.filePath, etag: "e-old", content: "old text", fetchedAtMs: 2)
+        let empty = CachedFileRevision(path: document.filePath, etag: "e-empty", content: "", fetchedAtMs: 1)
+        document.received(revisions: [older, empty])
+        XCTAssertEqual(document.content, "")
+        XCTAssertEqual(document.etag, "e-empty")
+    }
+
     func testSimpleDiffMarksRemovedAndInsertedLines() {
         XCTAssertEqual(makeSimpleDiff(oldText: "a\nb", newText: "a\nc"), "  a\n- b\n+ c")
     }

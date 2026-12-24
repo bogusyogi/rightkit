@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed, not compiled: `mine` returned no episodes and a contract error when a message such as "why did you miss the migration?" matched, because three detector families were named differently from the frozen catalog. They use the catalog names now. Not compiled.
+
 ## 0.2.2
 
 - Additive: `delivery::select_delivery_candidates_matching` leaves out records whose rule shares no whole word with the query.

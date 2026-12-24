@@ -1,5 +1,13 @@
 # RightKitSwift changelog
 
+## Unreleased
+
+- Fixed, not compiled: a GitHub repository whose name contains `.git` (such as `ann.github.io`) was opened as `annhub.io`. Only a `.git` suffix is removed now. Not compiled.
+- Fixed, not compiled: GitHub pull request reads could show the cached open state after a merge or comment. They now skip the local cache. Not compiled.
+- Fixed, not compiled: the Files app offered Delete, Rename and Move for workspace files, which the extension does not implement. Those three are no longer offered. Not compiled.
+- Fixed, not compiled: an emptied file reopened with its older saved text, and the next save reported a conflict. Not compiled.
+- Fixed, not compiled: a CRLF file counted as one line in search, diff and jump-to-line. Lines now split on LF and keep their CR. Not compiled.
+
 ## 0.13.1 - 2026-12-23
 - Fixed: the dictation pill could stay hovered when the pointer left just as its state or hint changed, so the capsule stayed expanded and an error stayed on screen. The hover is now read from the pointer. Not compiled.
 - Security fix: a disk image from another developer team with the same bundle id as an installed app was offered as Replace with no warning, or replaced it silently with update-without-asking on. It is now asked about with the `DiskImageInstallCard.Warning.differentPublisher` warning (source-breaking for an exhaustive switch), and an app never replaces itself with one. Not compiled.

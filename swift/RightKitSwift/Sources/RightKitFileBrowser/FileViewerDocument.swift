@@ -91,7 +91,8 @@ extension FileViewerDocument {
 
     public mutating func received(revisions newRevisions: [CachedFileRevision]) {
         revisions = newRevisions
-        if content.isEmpty, let revision = newRevisions.first {
+        // Only before any load has succeeded: an emptied file has an etag, so an old revision stays out.
+        if etag.isEmpty, content.isEmpty, let revision = newRevisions.first {
             content = revision.content
             originalContent = revision.content
             etag = revision.etag

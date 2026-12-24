@@ -484,7 +484,7 @@ async fn fetch_and_extract_inner(url: &str, stealth: bool) -> Result<FetchResult
     let body = response.body;
     validate_text_payload(&content_type, &body)?;
     let html_text = String::from_utf8_lossy(&body);
-    let (title, body_text) = extract_readable(&html_text);
+    let (title, body_text) = fetched_text(&content_type, &html_text);
 
     Ok(FetchResult {
         url: current.to_string(),
@@ -609,6 +609,22 @@ fn is_mp4(body: &[u8]) -> bool {
 
 fn is_webm(body: &[u8]) -> bool {
     body.starts_with(&[0x1a, 0x45, 0xdf, 0xa3])
+}
+
+/// Title and text of a fetched body. Only HTML goes through the reader: parsing source code, JSON
+/// or plain text as HTML drops tags and collapses whitespace, so those bodies are returned as read.
+fn fetched_text(content_type: &str, body: &str) -> (String, String) {
+    let media_type = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if matches!(media_type.as_str(), "text/html" | "application/xhtml+xml") {
+        extract_readable(body)
+    } else {
+        (String::new(), body.to_string())
+    }
 }
 
 fn extract_readable(html: &str) -> (String, String) {
@@ -849,6 +865,26 @@ mod tests {
         assert!(blocked_fetch_host("http://localhost:5173/").is_none());
         assert!(blocked_fetch_host("http://127.0.0.1:3000/api").is_none());
         assert!(blocked_fetch_host("http://192.168.1.10/").is_none());
+    }
+
+    #[test]
+    fn plain_text_and_source_keep_their_tags_and_indentation() {
+        let source = "fn f() -> Vec<String> {\n    <script>x</script>\n}\n";
+        let (title, text) = fetched_text("text/plain; charset=utf-8", source);
+        assert_eq!(title, "");
+        assert_eq!(text, source);
+        let (_, json) = fetched_text("application/json", "{\"a\":\n  1}");
+        assert_eq!(json, "{\"a\":\n  1}");
+    }
+
+    #[test]
+    fn html_still_goes_through_the_reader() {
+        let (title, text) = fetched_text(
+            "text/html",
+            "<html><head><title>T</title></head><body><p>Hello</p></body></html>",
+        );
+        assert_eq!(title, "T");
+        assert!(text.contains("Hello"));
     }
 
     #[test]

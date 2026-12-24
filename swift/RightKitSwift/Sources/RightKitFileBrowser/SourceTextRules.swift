@@ -25,6 +25,12 @@ public enum SourceGrammar: Equatable, Sendable {
 }
 
 public enum SourceLines {
+    /// Lines split on LF only. A CR stays at the end of its line, so joining the lines gives back the file bytes.
+    static func lines(_ text: String) -> [String] {
+        text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { String(String.UnicodeScalarView($0)) }
+    }
+
     /// The character offset where a 1-based line starts; the end of the text for a line past it.
     public static func offset(ofLine line: Int, in content: String) -> Int {
         guard line > 1 else { return 0 }
@@ -34,7 +40,7 @@ public enum SourceLines {
             if currentLine >= line {
                 return content.distance(from: content.startIndex, to: offset)
             }
-            if content[offset] == "\n" {
+            if content[offset] == "\n" || content[offset] == "\r\n" {
                 currentLine += 1
             }
             content.formIndex(after: &offset)
