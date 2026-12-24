@@ -25,6 +25,8 @@ export interface FillPorts {
   activeTab(tabId: number): Promise<void>;
   // The browser's report of where a fill would go now, verified by the core.
   target(tabId: number): Promise<FillTarget>;
+  // Optionally load the packaged page agent into the exact document before any host secret request.
+  preparePage?(target: FillTarget): Promise<void>;
   // The page's forms as the content script reports them now, checked by the core.
   describePage(tabId: number, documentId: string): Promise<PageReport>;
 }
@@ -95,6 +97,7 @@ export async function fillTransaction<Answer, Step>(
   const first = await requireOpen(ports, operation);
   await ports.activeTab(tabId);
   const before = await ports.target(tabId);
+  if (ports.preparePage) await ports.preparePage(before);
   const pageBefore = await ports.describePage(tabId, before.documentId);
   spec.precheck(pageBefore, before);
   // The host took time from here. The agent may have started, and the page may not be the page asked about any more.

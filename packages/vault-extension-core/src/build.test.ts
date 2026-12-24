@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Script } from "node:vm";
 import { assertClassicScript, buildExtension, checkExtensionDist, pageRulesSource, VENDOR_DIR } from "./build/build.js";
-import { extensionPolicy, type ExtensionPolicy } from "./build/policy.js";
+import { codeOnly, extensionPolicy, type ExtensionPolicy } from "./build/policy.js";
 
 const COMPILED = fileURLToPath(new URL(".", import.meta.url));
 
@@ -21,13 +21,14 @@ const CORE_PAGE_JS = [
   "export function capturedPassword(values) { return values[0] ?? null; }",
   "export function startPageAgent(options) {}",
   "export function pageNotice(options) { return () => {}; }",
+  "export function extensionApi() { return globalThis.browser ?? globalThis.chrome; }",
   "",
 ].join("\n");
 
 test("build: the core's page rules go ahead of content.js as one const, with the export keywords stripped", () => {
   const rules = pageRulesSource(CORE_PAGE_JS);
   assert.match(rules, /^const pageRules = \(\(\) => \{/);
-  assert.match(rules, /return \{ originOf, submitTargetOf, visibleToPerson, capturedPassword, startPageAgent, pageNotice \};/);
+  assert.match(rules, /return \{ originOf, submitTargetOf, visibleToPerson, capturedPassword, startPageAgent, pageNotice, extensionApi \};/);
   assert.match(rules, /^function visibleToPerson\(facts\)/m);
   assert.equal(/^\s*export\b/m.test(rules), false);
   // Parsed as a classic script: an import or an export anywhere in it would be a syntax error here.
@@ -163,6 +164,29 @@ test("policy: the allowed manifest and sources pass, and each banned thing is re
     assert.throws(() => run("content script: it only starts"));
     writeFileSync(join(root, "manifest.json"), JSON.stringify({ ...MANIFEST, host_permissions: [] }));
     assert.throws(() => run("manifest: MV3"), /host_permissions/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("build: a trailing comment hides only its own line from the source bans", () => {
+  for (const hidden of ["let a = 1; //\nfetch(1);\n", "let a = 1; // prose\nfetch(1);\n", "let a = 1; //\u2028fetch(1);\n"]) assert.match(codeOnly(hidden), /fetch\(1\)/);
+  assert.doesNotMatch(codeOnly("let a = 1; // fetch(1)\n"), /fetch/);
+});
+
+test("build: gesture manifest checks the packaged script and repeat evaluation does not redeclare pageRules", () => {
+  const root = extension();
+  try {
+    const { content_scripts: _static, ...gesture } = MANIFEST;
+    writeFileSync(join(root, "manifest.json"), JSON.stringify(gesture));
+    buildExtension({ root, ...BUILD });
+    const dist = join(root, "dist");
+    const compiled = readFileSync(join(dist, "content.js"), "utf8");
+    const twice = new Script(`${compiled}\n${compiled}`);
+    twice.runInNewContext();
+    checkExtensionDist(dist, { ...DIST, gestureContentScript: "content.js" });
+    writeFileSync(join(dist, "manifest.json"), JSON.stringify(MANIFEST));
+    assert.throws(() => checkExtensionDist(dist, { ...DIST, gestureContentScript: "content.js" }), /must not auto-inject/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

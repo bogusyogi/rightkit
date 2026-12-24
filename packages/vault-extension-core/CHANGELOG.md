@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.2
+- Add an opt-in gesture-only controller using one packaged script in the exact user-selected document, with no passive capture or tab-wide lock broadcast. Existing static consumer APIs retain their defaults.
+- Gesture consumers omit alarm and badge configuration. Current lock/admission status belongs to the native-host-backed popup, not to a toolbar badge that cannot be kept current without polling. Static consumer behavior is unchanged.
+- The build and shared policy now validate gesture-only manifests without a declarative content script. This is source, not published-package or browser proof.
+
+## 0.3.1
+- Fix: `codeOnly` dropped the line after a trailing empty `//` comment, so the source bans did not read it. The policy also refuses a manifest with no public key or no Firefox id.
+- `extensionApi<T>()` (root and `pageRules`): Firefox's `browser` or Chromium's `chrome`. Additive. Moved from the RightPass extension. Not built.
+- `requestTimeoutMs`, `pollMinutes`, `maxMatches`, `maxChoices` and `maxItemIdChars` of `startBackground` are optional and default to the new `BACKGROUND_DEFAULTS` (15000, 0.5, 50, 50, 128), moved from the RightPass extension. Not built.
+
 ## 0.3.0
 
 - New `startPopup` with `POPUP_MESSAGES`: the popup's state, actions and refusals as data. A second click on a fill, or on a save or dismiss, is ignored while the first runs; a fill still goes out while a save waits.
