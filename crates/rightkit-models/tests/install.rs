@@ -469,6 +469,40 @@ fn preflight_asks_for_the_second_copy_of_the_file_being_downloaded() {
 }
 
 #[test]
+fn a_killed_downloads_temp_is_never_installed_and_does_not_outlive_an_upgrade() {
+    let fx = fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = local(Store::new(tmp.path(), "test-app"));
+    let plant = |path: std::path::PathBuf| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"half a model").unwrap();
+        path
+    };
+    // The names a killed process leaves beside `model.bin`.
+    let temp = ".model.bin.rktmp-4242-0-1a2b-0";
+
+    let staging = tmp.path().join(".incoming/demo.staging");
+    plant(staging.join("1@q4").join(temp));
+    let out = store.install(&fx.spec, &opts("1"), |_| {}).unwrap();
+    assert!(!out.dir.join(temp).exists(), "installed with the model");
+
+    // One already carried into the entry, one in an older revision's staging.
+    let carried = plant(out.dir.join(temp));
+    let stale = plant(staging.join("0@q4").join(temp));
+    let part = plant(staging.join("0@q4/model.bin.part"));
+    // Not this crate's: another file's temp, and a name that only holds the marker.
+    let others = plant(out.dir.join(".notes.rktmp-4242-0-1a2b-0"));
+    let lookalike = plant(out.dir.join(".model.bin.rktmp-1-final"));
+
+    let up = store.install(&fx.spec, &opts("2"), |_| {}).unwrap();
+    assert!(!carried.exists() && !up.dir.join(temp).exists());
+    assert!(!stale.exists());
+    assert!(part.exists(), "a resumable partial stays");
+    assert!(up.dir.join(others.file_name().unwrap()).exists());
+    assert!(up.dir.join(lookalike.file_name().unwrap()).exists());
+}
+
+#[test]
 fn hostile_ids_and_keys_cannot_leave_the_store_root() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("models");

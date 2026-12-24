@@ -27,8 +27,8 @@ use crate::ids::ModelId;
 use crate::platform::Platform;
 use crate::spec::{safe_rel_path, Extract, FileSpec, ModelSpec, RevisionSpec};
 use crate::store::{
-    is_link, manifest_for, remove_tree, write_atomic, AliasStatus, FileRecord, PausedInstall,
-    State, Store, VerifyMode,
+    is_link, manifest_for, remove_orphan_temps, remove_tree, write_atomic, AliasStatus, FileRecord,
+    PausedInstall, State, Store, VerifyMode,
 };
 use serde::Serialize;
 use std::collections::HashMap;
@@ -368,6 +368,8 @@ impl Store {
         let id = id.as_str();
         let _lock = self.acquire(id, opts.lock_wait)?;
         self.reject_links(id)?;
+        // What a killed run left in any revision's staging, before space is counted.
+        remove_orphan_temps(&self.staging_root(id)?, None, true)?;
         let mut state = self.state(id)?;
         state.id = id.to_string();
 
@@ -573,6 +575,7 @@ impl Store {
         let id = id.as_str();
         let _lock = self.acquire(id, opts.lock_wait)?;
         self.reject_links(id)?;
+        remove_orphan_temps(&self.staging_root(id)?, None, true)?;
         let mut state = self.state(id)?;
         state.id = id.to_string();
 
@@ -1008,6 +1011,16 @@ impl Store {
             None
         };
         if had_previous {
+            // An earlier install may have carried a killed download's temp into the entry;
+            // `carry_own_files` would take it for the app's own.
+            let owned: Vec<String> = state
+                .revisions
+                .values()
+                .flat_map(|revision| &revision.files)
+                .chain(&records)
+                .map(|record| record.path.clone())
+                .collect();
+            remove_orphan_temps(&dest, Some(&owned), true)?;
             crate::suite::archive::drop_aside(&aside).map_err(io)?;
             // Windows refuses to move a folder while a program has a file in it open: that is a
             // model in use, reported as such, with the installed entry exactly as it was.
