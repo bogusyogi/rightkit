@@ -485,7 +485,7 @@ pub fn cron_due(expr: &str, zone: &str, after: i64, through: i64) -> Result<Vec<
     let every_hour = expr
         .split_whitespace()
         .nth(1)
-        .is_some_and(|hour| hour.starts_with('*'));
+        .is_some_and(|hour| hour == "*" || hour == "*/1");
     let mut out = Vec::new();
     let mut prev = time_zone_offset_minutes_at(&zone, after)?;
     for u in (after + 1)..=through {

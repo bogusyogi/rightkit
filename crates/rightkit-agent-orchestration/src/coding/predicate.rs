@@ -9,25 +9,57 @@ use std::sync::LazyLock;
 use regex::Regex;
 use rightkit_agent_engine_protocol::{CompletionPredicateResult, DoneWhenPredicate};
 
-/// A count of no failures, as test and build summaries print it. What may stand before the `0`
-/// is listed so that `10 failed`, `1.0 failed`, `:0 failed` and `shard 0 failed` stay failures.
-static ZERO_FAILURES: LazyLock<Regex> = LazyLock::new(|| {
+// Both predicates search the output for "failed"/"error". A summary that counts none of them must
+// still pass, so recognised zero counts are removed first. Nothing else changes: with any nonzero
+// count in the output, nothing is removed.
+
+/// `0 failed` where a summary puts it, and ending as a summary does: `10 failed`, `1.0 failed`,
+/// `:0 failed`, `shard 0 failed` and `0 failed to parse` stay failures.
+static ZERO_COUNT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?m)(^|[;,:][ \t]|[(|]|\.[ \t]|\b(?:found|with|passed(?: and)?))[ \t]*0 (?:(?:tests )?failed\b|errors\b|error\(s\))",
+        r"(?m)(^|[;,(|\[\]]|\.[ \t]|\b(?:found|with|passed(?: and)?))[ \t]*0 (?:(?:tests )?failed|errors|failures|error\(s\))([;,.)|\]]|[ \t]+(?:in|out of)\b|[ \t\r]*$)",
     )
     .expect("static regex")
 });
 
 /// The same count written `Failed: 0`. It must also end there: `write failed: 0 bytes` stays.
-static ZERO_FAILED_LABEL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)(^|[;,.|-][ \t]+|\()[ \t]*failed:[ \t]+0([,;|)]|\.?[ \t\r]*$)")
+static ZERO_LABEL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?m)(^|[;,.|-][ \t]+|\()[ \t]*(?:failed|failures|errors):[ \t]+0([,;|)]|\.?[ \t\r]*$)",
+    )
+    .expect("static regex")
+});
+
+/// Any count of one or more.
+static SOME_COUNT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b[1-9][0-9]*(?:,[0-9]{3})* (?:tests? )?(?:previous )?(?:failed|failures?|errors?)\b|\b(?:failed|failures?|errors?):[ \t]*0*[1-9]",
+    )
+    .expect("static regex")
+});
+
+/// `Failures: 2` or `Errors: 2` in a summary, which "tests pass" refuses too.
+static SOME_LABEL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)\b(?:failures|errors):[ \t]*0*[1-9][0-9]*(?:[,;|)]|\.?[ \t\r]*$)")
         .expect("static regex")
 });
 
-/// A count of one or more errors, which "tests pass" refuses even beside `0 failed`.
-static SOME_ERRORS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b[1-9][0-9,]* errors?\b|\berrors?:[ \t]*0*[1-9]").expect("static regex")
-});
+/// `out` without its zero counts, or unchanged when it also counts something.
+fn without_zero_counts(out: &str) -> String {
+    let mut text = out.to_string();
+    if SOME_COUNT.is_match(out) {
+        return text;
+    }
+    // Neighbouring counts share a delimiter, so one pass can leave every second one.
+    loop {
+        let counts = ZERO_COUNT.replace_all(&text, "${1}${2}");
+        let next = ZERO_LABEL.replace_all(&counts, "${1}${2}").into_owned();
+        if next == text {
+            return text;
+        }
+        text = next;
+    }
+}
 
 /// Context available to predicate evaluation.
 pub struct PredicateContext<'a> {
@@ -57,14 +89,13 @@ impl PredicateEvaluator {
         if let Some(needle) = p.strip_prefix("contains:") {
             return out.contains(needle.trim());
         }
-        let counts = ZERO_FAILURES.replace_all(&out, "${1}");
-        let failures = ZERO_FAILED_LABEL.replace_all(&counts, "${1}${2}");
+        let failures = without_zero_counts(&out);
         match p.as_str() {
             "tests pass" | "tests_pass" | "tests passing" => {
                 ctx.success
                     && !failures.contains("failed")
                     && !failures.contains("error[")
-                    && !SOME_ERRORS.is_match(&out)
+                    && !SOME_LABEL.is_match(&out)
             }
             "exit 0" | "exit_zero" | "exit code 0" => {
                 ctx.exit_code.map(|c| c == 0).unwrap_or(ctx.success)
@@ -245,6 +276,9 @@ mod tests {
             "100% tests passed, 0 tests failed out of 12",
             "0 tests failed",
             "Failed: 0",
+            "12 passed; 0 failed; 0 errors",
+            "5 runs, 9 assertions, 0 failures, 0 errors, 0 skips",
+            "Tests run: 5, Failures: 0, Errors: 0",
             "Passed!  - Failed:     0, Passed:    12",
         ] {
             for predicate in ["tests pass", "no_errors"] {
@@ -265,6 +299,9 @@ mod tests {
             "Tests run: 5, Failures: 0, Errors: 2",
             "write failed: 0 bytes written",
             "Failed: 10",
+            "5 passed; 0 failed\ncould not compile `b` (lib) due to 2 previous errors",
+            "port: 0 failed: address in use",
+            "0 failed to parse",
         ] {
             for predicate in ["tests pass", "no_errors"] {
                 assert!(
@@ -273,9 +310,16 @@ mod tests {
                 );
             }
         }
-        assert!(!PredicateEvaluator::evaluate_one(
-            "no_errors",
-            &ctx("10 errors", true)
+        for output in ["10 errors", "5 runs, 3 failures, 0 errors, 0 skips"] {
+            assert!(!PredicateEvaluator::evaluate_one(
+                "no_errors",
+                &ctx(output, true)
+            ));
+        }
+        // A test name that mentions errors does not fail a passing run.
+        assert!(PredicateEvaluator::evaluate_one(
+            "tests pass",
+            &ctx("\u{2713} shows 2 errors when empty\nTests: 5 passed", true)
         ));
     }
 
