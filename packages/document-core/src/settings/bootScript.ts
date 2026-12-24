@@ -5,16 +5,20 @@
  *  script reads it. */
 export const LAST_INK_KEY = "vr.lastInk";
 
+/** How long the bundle has to show the window before the boot script does. */
+export const BOOT_SHOW_FALLBACK_MS = 4000;
+
 export interface BootScriptOptions {
   /** CSS custom property set on the root element to the last theme's ink. */
   backgroundVar: string;
-  /** Label of the window that launches hidden and is shown early. Default "main". */
+  /** Label of the window that launches hidden. Default "main". */
   windowLabel?: string;
 }
 
 /**
- * The source of a classic script that paints the last theme's ink before the bundle loads and shows
- * the hidden window without waiting for the bundle to parse (`useReadyShow` remains the fallback).
+ * The source of a classic script that paints the last theme's ink before the bundle loads, and shows
+ * the hidden window only if the bundle has not after {@link BOOT_SHOW_FALLBACK_MS}: `useReadyShow`
+ * shows it first, after its `beforeShow` has sized it, and a bundle that never runs still gets a window.
  * Serve it as an external file (for example with `themeBootAsset` from `@rightkit/config/vite`): a
  * `script-src 'self'` policy forbids it inline.
  */
@@ -28,15 +32,15 @@ export function bootScript({ backgroundVar, windowLabel = "main" }: BootScriptOp
 try {
   const internals = window.__TAURI_INTERNALS__;
   if (internals && typeof internals.invoke === "function") {
-    requestAnimationFrame(() => {
+    setTimeout(() => {
       try {
         internals.invoke("plugin:window|show", { label: ${JSON.stringify(windowLabel)} }).catch(() => {
-          /* useReadyShow() is the fallback */
+          /* nothing else can show it from here */
         });
       } catch {
-        /* useReadyShow() is the fallback */
+        /* nothing else can show it from here */
       }
-    });
+    }, ${BOOT_SHOW_FALLBACK_MS});
   }
 } catch {
   /* ignore: useReadyShow() shows the window after first paint */
