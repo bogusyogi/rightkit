@@ -7,7 +7,8 @@ use rightkit_daemon::{CallContext, ServiceError};
 
 use crate::access::{self, Apps, Methods};
 
-const UNVERIFIED: &str = "unverified";
+/// The label of a caller that fails verification.
+pub const UNVERIFIED: &str = "unverified";
 
 /// The host's sentences, each put after the method name, and its refusal reason.
 #[derive(Clone, Copy)]
