@@ -155,6 +155,28 @@ mod tests {
         v.as_object().cloned().expect("an object")
     }
 
+    #[cfg(feature = "engine-commands")]
+    #[test]
+    fn framing_is_approved_as_the_settings_say_and_never_on_a_dry_run() {
+        let tmp = tempfile::tempdir().expect("a temp dir");
+        let suite = rightkit_roots::Suite::per_run_temp("video-project-framing").expect("a suite");
+        let app = suite.app_root("app").expect("an app root");
+        let app_settings = app.path("settings.json").expect("the app settings");
+        let env = rightkit_engine_host::env::Env::new("windows", None, app, None);
+        let approves =
+            |dry_run| framing_auto_approves(tmp.path(), &env, dry_run).expect("readable settings");
+        let save = |path: &Path, value: &str| {
+            let body = json!({"framing_approval": value}).to_string();
+            std::fs::write(path, body).expect("settings written");
+        };
+        assert!(!approves(false), "no setting asks");
+        save(&app_settings, "auto");
+        assert!(approves(false), "the app's setting");
+        assert!(!approves(true), "a dry run");
+        save(&tmp.path().join("settings.json"), "review");
+        assert!(!approves(false), "the project's value wins");
+    }
+
     #[test]
     fn the_saved_colour_chain_is_outside_the_project_and_per_project() {
         let tmp = tempfile::tempdir().expect("a temp dir");

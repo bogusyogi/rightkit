@@ -37,8 +37,9 @@ pub use generated::import_generated_manifest;
 pub use host::{Defaults, Host, Sink};
 pub use library::{
     assets_list, assets_place, assets_relink, cover_silence, find_music, place_music,
+    source_silences,
 };
 pub use recover::{cancel_request, jobs, recover};
 pub use regenerate::regenerate;
 pub use rightkit_video_project::place::Tracks;
-pub use status::{locate_engine, models, status};
+pub use status::{locate_engine, locate_saved_engine, models, status};

@@ -23,6 +23,7 @@ import {
 import { findClip, type EditorClip, type EditorModel } from "./model.js";
 import type { CaptionCue } from "../lib/media.js";
 import { newClipId } from "../lib/project.js";
+import { supports, type CapabilityReport } from "./capabilities.js";
 import type { TimelineDrag } from "./useTimelineGestures.js";
 
 export type Edge = "in" | "out";
@@ -316,6 +317,16 @@ export function gestureSelection(selected: ReadonlySet<string>, clipId: string, 
   return selected.has(clipId) ? selected : new Set([clipId]);
 }
 
+/** A clip's context menu opens only while editing, and acts on that clip alone; null means no menu. */
+export const menuSelection = (editing: boolean, clipId: string): ReadonlySet<string> | null =>
+  editing ? new Set([clipId]) : null;
+
+/** Where drop slot `index` of a footage lane sits, in seconds: the end of the clip before it. */
+export function dropSlotTimeS(clips: readonly Pick<EditorClip, "start" | "duration">[], index: number): number {
+  const before = clips[index - 1];
+  return before ? before.start + before.duration : 0;
+}
+
 /** Drops ids the model no longer holds; returns `selected` itself when nothing changed. */
 export function liveSelection(model: EditorModel, selected: ReadonlySet<string>): ReadonlySet<string> {
   const live = new Set(model.lanes.flatMap((l) => l.clips.map((c) => c.id)));
@@ -357,10 +368,20 @@ export function timelineLanes(model: EditorModel, cues: CaptionCue[]): TimelineL
 export const videoClips = (model: EditorModel): EditorClip[] =>
   model.lanes.filter((l) => l.kind === "video").flatMap((l) => l.clips);
 
-/** Which timeline edits apply to a clip: footage and audio split and slip; unlinked audio can link. */
-export function clipEditOptions(model: EditorModel, clip: EditorClip): { cuttable: boolean; linkTarget: EditorClip | null } {
+/**
+ * Which timeline edits apply to a clip: footage and audio split and slip (when the engine can), and
+ * unlinked audio can link. `cuttable` says the split and slip rows show; `canSplit` and `canSlip` that they run.
+ */
+export function clipEditOptions(
+  model: EditorModel,
+  clip: EditorClip,
+  caps: CapabilityReport | null,
+): { cuttable: boolean; canSplit: boolean; canSlip: boolean; linkTarget: EditorClip | null } {
+  const cuttable = clip.ref.kind === "video" || clip.ref.kind === "audio";
   return {
-    cuttable: clip.ref.kind === "video" || clip.ref.kind === "audio",
+    cuttable,
+    canSplit: cuttable && supports("edit.split", caps),
+    canSlip: cuttable && supports("edit.slip", caps),
     linkTarget: clip.ref.kind === "audio" && !clip.link ? (videoClips(model)[0] ?? null) : null,
   };
 }

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use rightkit_media_gen_client::{
     Error as ClientError, ImportRecord, Journal, JournalData, MediaKind,
 };
+use rightkit_review::render_qa::{probe::detect_audio, QaTools};
 use rightkit_timeline::SourceId;
 use rightkit_video_project::place::{self, Asset, PlaceArgs, PlaceMode, Tracks};
 use rightkit_video_project::source::{hash_file, register_in_place};
@@ -210,6 +211,23 @@ pub fn assets_place(
     )
 }
 
+/// The `detect` of [`cover_silence`] over the render QA silence probe: `file`'s silences as
+/// `(start_ms, end_ms)`. A missing tool or a failed probe is `bad_input`.
+pub fn source_silences(
+    tools: &MediaTools,
+    file: &Path,
+    noise_db: f64,
+    min_silence_ms: i64,
+    duration_ms: i64,
+) -> Result<Vec<(i64, i64)>> {
+    let failed = |message: String| Error::new("bad_input", message);
+    let qa = QaTools::new(tools.ffmpeg.clone(), tools.ffprobe.clone())
+        .map_err(|e| failed(e.to_string()))?;
+    let (silences, _) = detect_audio(&qa, file, noise_db, min_silence_ms, duration_ms)
+        .map_err(|e| failed(e.to_string()))?;
+    Ok(silences.iter().map(|s| (s.start_ms, s.end_ms)).collect())
+}
+
 /// Covers the video track's source silences with library B-roll, keeping programme audio and
 /// captions. `params`: `{dir, asset_ids, min_silence_ms?, noise_db?}`. `detect(tools, file,
 /// noise_db, min_silence_ms, duration_ms)` returns a file's silences as `(start_ms, end_ms)`.
@@ -380,4 +398,21 @@ pub fn assets_relink(host: &Host<'_>, params: &Value, dry_run: bool) -> Result<V
         json!({"status": if refetch { "relinked" } else { "verified" }, "asset_id": rec.asset_id,
         "source": source_json(&info)}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_silence_probe_without_its_tools_is_bad_input() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tools = MediaTools {
+            ffmpeg: tmp.path().join("ffmpeg"),
+            ffprobe: tmp.path().join("ffprobe"),
+        };
+        let error = source_silences(&tools, tmp.path(), -30.0, 500, 1000).unwrap_err();
+        assert_eq!(error.code("demo"), "bad_input");
+        assert!(error.to_string().contains("ffmpeg"), "{error}");
+    }
 }

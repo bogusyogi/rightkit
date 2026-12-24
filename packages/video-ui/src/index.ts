@@ -81,6 +81,6 @@ export { assetUrl } from "./lib/asset.js";
 export { mediaSourceId, useMediaPlaybackId, isPlayable, mediaKind } from "./lib/mediaAdapters.js";
 
 // Hooks.
-export { useEngine, subscribeDoctor, getDoctor } from "./hooks/useEngine.js";
-export { useHdrToSdr, HDR_COLOR_PRESETS } from "./hooks/useHdrToSdr.js";
+export { useEngine, subscribeDoctor, getDoctor, engineHealth } from "./hooks/useEngine.js";
+export { useHdrToSdr, HDR_COLOR_PRESETS, isHdrPreset, hdrPresetUnavailable } from "./hooks/useHdrToSdr.js";
 export * from "./lib/presets.js";

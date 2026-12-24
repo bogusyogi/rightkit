@@ -23,9 +23,9 @@ function previewAspect(show: ProjectShow): string | null {
 }
 
 /** Revision-bound editor behavior; the host supplies presentation and tab labels. */
-export function useVideoTimelineEditor({ show, previewHost, onRefresh, busy }: {
+export function useVideoTimelineEditor({ show, previewHost = null, onRefresh, busy }: {
   show: ProjectShow;
-  previewHost: VideoTimelinePreviewHost | null;
+  previewHost?: VideoTimelinePreviewHost | null;
   onRefresh: () => Promise<unknown>;
   busy: boolean;
 }) {

@@ -4,9 +4,26 @@ import { assetUrl } from "../lib/asset.js";
 import { engineCall } from "../lib/engine.js";
 import { PLAYBACK_REFRESHED, thumbnails } from "../lib/media.js";
 import { errorText } from "./adapter.js";
+import { decimatePeaks } from "./vendor/hyperframes/audioWaveformPeaks.js";
 
 /** Peaks asked of `media.waveform` for a whole source. */
 export const WAVEFORM_BARS = 600;
+
+/**
+ * The bars for the source range a clip uses. Peaks span the whole source file, so without its duration
+ * the range cannot be placed on them and there is nothing to draw.
+ */
+export function clipWaveformBars(
+  peaks: readonly number[] | null,
+  sourceDurationS: number | undefined,
+  inS: number,
+  outS: number,
+  bars: number,
+): number[] {
+  return peaks && sourceDurationS !== undefined && sourceDurationS > 0
+    ? decimatePeaks(peaks, inS / sourceDurationS, outS / sourceDurationS, bars)
+    : [];
+}
 
 /** Frame times (ms) of a clip's thumbnail strip: 10%, 40% and 70% into its source range. */
 export const clipThumbTimesMs = (inS: number, outS: number) =>

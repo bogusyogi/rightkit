@@ -15,6 +15,7 @@ import {
   fitZoom,
   gestureSelection,
   liveSelection,
+  menuSelection,
   nextShuttle,
   planDragMove,
   planMoveGesture,
@@ -249,6 +250,13 @@ export function useTimelineGestures({
     await commit(actions, words.removeMany);
   };
 
+  /** Selects a right-clicked clip; false when no menu may open. */
+  const selectForMenu = (clip: EditorClip) => {
+    const next = menuSelection(editing, clip.id);
+    if (next) setSelected(next);
+    return next !== null;
+  };
+
   const removeClipNow = (clip: EditorClip) => {
     setSelected(new Set([clip.id]));
     void commit([removeClipAction(clip)], words.remove(clip.label));
@@ -322,6 +330,7 @@ export function useTimelineGestures({
     toggleSnapping: () => setSnapping((s) => !s),
     selected,
     setSelected,
+    selectForMenu,
     drag,
     error,
     seekTo,

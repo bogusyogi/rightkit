@@ -86,6 +86,22 @@ pub struct BatchRender<'a> {
     pub cancel: Arc<AtomicBool>,
 }
 
+/// The frame a `media.thumbnail` reply made, for [`BatchHost::thumbnail`].
+#[derive(Debug)]
+pub struct Thumbnail {
+    pub path: PathBuf,
+}
+
+impl Thumbnail {
+    /// The reply's first frame; a reply without one is `internal`.
+    pub fn from_reply(reply: &Value) -> Result<Self, BatchError> {
+        reply["frames"][0]["path"]
+            .as_str()
+            .map(|path| Self { path: path.into() })
+            .ok_or_else(|| internal("media.thumbnail reply has no frame"))
+    }
+}
+
 /// A QA report and the immutable render digest and preset it qualified.
 pub struct BatchQa {
     pub passed: bool,
@@ -1435,4 +1451,20 @@ pub fn handle_method(
     METHODS
         .contains(&method)
         .then(|| dispatch(schema, method, params, host, dry_run, progress))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thumbnail_is_the_first_frame_of_the_reply() {
+        let reply = json!({"frames": [{"path": "a.png"}, {"path": "b.png"}]});
+        let thumbnail = Thumbnail::from_reply(&reply).unwrap();
+        assert_eq!(thumbnail.path, Path::new("a.png"));
+        for reply in [json!({}), json!({"frames": []}), json!({"frames": [{}]})] {
+            let error = Thumbnail::from_reply(&reply).unwrap_err();
+            assert_eq!(error.code, "internal");
+        }
+    }
 }

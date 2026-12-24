@@ -89,30 +89,51 @@ pub fn render_saved_variant(
         env,
         &p,
         &tools,
-        &VariantRender {
-            variant: &variant,
-            preset,
-            out_name: request.out_name,
-            fit: None,
-            loudness: LoudnessSetting::default(),
-            reuse: false,
-            failure: None,
-        },
-        || {
-            let (guard, cancel) = start_job(request.stage_job, Arc::clone(&request.cancel))?;
-            Ok(RenderJob {
-                id: request.stage_job.to_string(),
-                cancel,
-                timeout: request
-                    .timeout_secs
-                    .map_or(default_timeout, Duration::from_secs),
-                guard,
-            })
-        },
+        &saved_variant_look(&variant, preset, request.out_name),
+        || stage_render_job(&request, default_timeout, start_job),
         |timeline, progress| finish(&p, &tools, timeline, preset, progress),
         progress,
     )?;
     Ok(file.output)
+}
+
+/// A batch renders a saved variant with the preset's own fit and default loudness, and never
+/// hands back an earlier file.
+fn saved_variant_look<'a>(
+    variant: &'a Variant,
+    preset: Preset,
+    out_name: &'a str,
+) -> VariantRender<'a> {
+    VariantRender {
+        variant,
+        preset,
+        out_name,
+        fit: None,
+        loudness: LoudnessSetting::default(),
+        reuse: false,
+        failure: None,
+    }
+}
+
+/// Registers the render under the stage job id and the run's cancellation flag, with the request's
+/// own timeout when it names one.
+fn stage_render_job(
+    request: &BatchRender<'_>,
+    default_timeout: Duration,
+    start_job: impl FnOnce(
+        &str,
+        Arc<AtomicBool>,
+    ) -> Result<(Box<dyn Any>, Arc<AtomicBool>), ProjectError>,
+) -> Result<RenderJob, ProjectError> {
+    let (guard, cancel) = start_job(request.stage_job, Arc::clone(&request.cancel))?;
+    Ok(RenderJob {
+        id: request.stage_job.to_string(),
+        cancel,
+        timeout: request
+            .timeout_secs
+            .map_or(default_timeout, Duration::from_secs),
+        guard,
+    })
 }
 
 /// QA of one output. The main timeline's render goes through `qa_run`, the host's `qa.run`
@@ -147,9 +168,111 @@ pub fn qa_output(
 
 #[cfg(test)]
 mod tests {
-    use rightkit_timeline::Fps;
+    use rightkit_autoedit::cuts::CutConfig;
+    use rightkit_timeline::{Fps, SourceId, SourceInfo, Ticks, VideoStreamInfo};
+    use rightkit_transcript::{
+        EndSource, ModelRef, Span, Transcript, Word, LEGACY_SCHEMA as SCHEMA,
+    };
 
     use super::*;
+
+    fn variant() -> Variant {
+        let hash = "ab".repeat(32);
+        let source = SourceInfo {
+            id: SourceId::new(hash.clone()).unwrap(),
+            duration: Ticks::from_millis(3_000),
+            video: Some(VideoStreamInfo {
+                width: 1920,
+                height: 1080,
+                duration: None,
+            }),
+            has_audio: true,
+        };
+        let transcript = Transcript {
+            schema: SCHEMA.into(),
+            source_blake3: hash,
+            language: "en".into(),
+            duration_ms: 3_000,
+            words: vec![Word {
+                text: "Hello.".into(),
+                start_ms: 500,
+                end_ms: 1_500,
+                confidence: Some(0.9),
+                end_source: EndSource::Model,
+            }],
+            vad: vec![Span {
+                start_ms: 500,
+                end_ms: 1_500,
+            }],
+            model: ModelRef {
+                id: "synthetic".into(),
+                revision: "1".into(),
+                backend: "synthetic".into(),
+            },
+        };
+        let fps = Fps::new(30, 1).unwrap();
+        variants::create_variant("tight", &source, &transcript, None, CutConfig::tight(), fps)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_saved_variant_is_rendered_fresh_with_the_presets_own_look() {
+        let variant = variant();
+        let look = saved_variant_look(&variant, Preset::Reels, "batch-b-tight");
+        assert_eq!(look.preset, Preset::Reels);
+        assert_eq!(look.out_name, "batch-b-tight");
+        assert!(look.fit.is_none() && look.failure.is_none() && !look.reuse);
+        assert_eq!(look.loudness, LoudnessSetting::default());
+    }
+
+    #[test]
+    fn a_variant_render_is_registered_under_the_stage_job() {
+        let default = Duration::from_secs(900);
+        for (asked, expected) in [(None, default), (Some(60), Duration::from_secs(60))] {
+            let request = request(Path::new("project"), asked);
+            let registered = Arc::new(AtomicBool::new(false));
+            let job = stage_render_job(&request, default, |id, cancel| {
+                assert_eq!(id, "batch-b-stage");
+                assert!(Arc::ptr_eq(&cancel, &request.cancel));
+                Ok((Box::new(()) as Box<dyn Any>, Arc::clone(&registered)))
+            })
+            .unwrap();
+            assert_eq!(job.id, "batch-b-stage");
+            assert!(Arc::ptr_eq(&job.cancel, &registered));
+            assert_eq!(job.timeout, expected);
+        }
+    }
+
+    #[test]
+    fn a_variant_render_that_cannot_start_registers_no_job() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("project");
+        Project::init(&dir, None, Fps::new(30, 1).unwrap()).unwrap();
+        variants::save_variant(&dir, &variant(), false).unwrap();
+        let suite = rightkit_roots::Suite::per_run_temp("shorts-batch").unwrap();
+        // No executable, so no bundled media tools either.
+        let env = Env::new("windows", None, suite.app_root("app").unwrap(), None);
+        let refused = |name: &str, preset: &str| {
+            let mut request = request(&dir, None);
+            request.preset = preset;
+            render_saved_variant(
+                &env,
+                name,
+                request,
+                Duration::from_secs(1),
+                |_, _| panic!("a refused render is not registered"),
+                |_, _, _, _, _| panic!("a refused render gets no look"),
+                &mut |_| {},
+            )
+            .unwrap_err()
+        };
+        assert_eq!(refused("tight", "cinema").code, "bad_input");
+        assert_eq!(refused("missing", "youtube").code, "bad_input");
+        assert_eq!(
+            refused("tight", "youtube").code,
+            ProjectError::MediaToolMissing(String::new()).code()
+        );
+    }
 
     fn request<'a>(dir: &'a Path, timeout_secs: Option<u64>) -> BatchRender<'a> {
         BatchRender {

@@ -1,10 +1,11 @@
 //! Finding the installed engine, its readiness report and its model catalog. No generation, no
 //! spend.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rightkit_engine_host::apps::{discover_installed, AppEntry};
 use rightkit_media_gen_client::{GenerationClient, ProcessRunner};
+use rightkit_video_project::engine::read_json;
 use serde_json::{json, Value};
 
 use crate::error::{Error, Result};
@@ -43,6 +44,22 @@ pub fn locate_engine(
             not_installed,
         )),
     }
+}
+
+/// [`locate_engine`] for a host whose app settings file keeps the path the person located, as
+/// `<engine_id>_engine_path`. A file that is missing or does not parse names none.
+pub fn locate_saved_engine(
+    settings: &Path,
+    apps: &[AppEntry],
+    engine_id: &str,
+    not_installed: &str,
+    no_engine: &str,
+) -> Result<PathBuf> {
+    let key = format!("{engine_id}_engine_path");
+    let saved = read_json::<Value>(settings)
+        .ok()
+        .and_then(|v| v[key.as_str()].as_str().map(String::from));
+    locate_engine(saved.as_deref(), apps, engine_id, not_installed, no_engine)
 }
 
 /// Discovery plus the engine's contract gate, as `{installed, ready, action, error, ..}`.
@@ -93,4 +110,31 @@ pub fn models(host: &Host<'_>, dry_run: bool) -> Result<Value> {
     }
     let client = GenerationClient::new(ProcessRunner::new(&engine));
     Ok(client.catalog()?.rows())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_saved_engine_path_is_used_while_it_names_a_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let engine = tmp.path().join("engine");
+        std::fs::write(&engine, b"").unwrap();
+        let settings = tmp.path().join("settings.json");
+        let locate = || locate_saved_engine(&settings, &[], "demo", "not installed", "no engine");
+        let save = |path: &Path| {
+            let body = json!({"demo_engine_path": path}).to_string();
+            std::fs::write(&settings, body).unwrap();
+        };
+        assert_eq!(
+            locate().unwrap_err().code("demo"),
+            "demo_not_installed",
+            "no settings file"
+        );
+        save(&engine);
+        assert_eq!(locate().unwrap(), engine);
+        save(&tmp.path().join("gone"));
+        assert_eq!(locate().unwrap_err().to_string(), "not installed");
+    }
 }

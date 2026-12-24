@@ -155,6 +155,112 @@ pub const VIDEO_LONG_METHODS: &[&str] = &[
     "models.install",
 ];
 
+/// How long a caller that supervises the shared video engine waits for one method. The caller
+/// chooses the duration of each class.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimeoutClass {
+    /// Answers at once.
+    Quick,
+    /// Hashes, probes or rewrites media: minutes.
+    Media,
+    /// Runs for as long as the work needs; the user cancels.
+    Long,
+}
+
+/// Waited for like a [`VIDEO_LONG_METHODS`] method, but served in line, so not in that list.
+const VIDEO_LONG_IN_LINE_METHODS: &[&str] = &["genright.recover"];
+
+const VIDEO_MEDIA_METHODS: &[&str] = &[
+    "source.add",
+    "edit",
+    "undo",
+    "redo",
+    "autoedit.analyze",
+    "shorts.propose",
+    "phrase.search",
+    "variants.create",
+    "variants.compare",
+    "variants.promote",
+    "captions.export",
+    "captions.preview",
+    "export.fcpxml",
+    "export.otio",
+    "retention.proposals",
+    "retention.apply",
+    "assets.place",
+    "assets.relink",
+    "media.waveform",
+    "media.thumbnail",
+    "colour.chain",
+    "source.probe",
+];
+
+const VIDEO_QUICK_METHODS: &[&str] = &[
+    "project.init",
+    "project.show",
+    "render.cancel",
+    "genright.status",
+    "genright.models",
+    "genright.jobs",
+    "genright.cancel",
+    "assets.list",
+    "assemble.status",
+    "assemble.cancel",
+    "projects.list",
+    "projects.create",
+    "storage.status",
+    "storage.clear",
+    "source.list",
+    "source.relink",
+    "transcribe.cancel",
+    "transcript.show",
+    "captions.show",
+    "editplan.list",
+    "variants.list",
+    "renders.list",
+    "settings.get",
+    "settings.set",
+    "retention.import",
+    "retention.list",
+    "retention.show",
+    "renders.delete",
+    "qa.list",
+    "models.status",
+    "reframe.show",
+    "reframe.approve",
+    "reframe.approve_checked",
+    "recipe.cancel",
+    "recipe.status",
+    "colour.get",
+    "colour.set",
+    "recipes.list",
+    "recipes.get",
+    "recipes.save",
+    "recipes.delete",
+    "recipes.save_from_project",
+    "recipes.apply",
+    "recipes.status",
+    "batch.create",
+    "batch.status",
+    "batch.list",
+    "batch.cover",
+    "doctor",
+];
+
+/// The deadline class of a shared video engine method, and of `doctor`; `None` for a method that
+/// has not been given one.
+pub fn video_timeout_class(method: &str) -> Option<TimeoutClass> {
+    if VIDEO_LONG_METHODS.contains(&method) || VIDEO_LONG_IN_LINE_METHODS.contains(&method) {
+        Some(TimeoutClass::Long)
+    } else if VIDEO_MEDIA_METHODS.contains(&method) {
+        Some(TimeoutClass::Media)
+    } else if VIDEO_QUICK_METHODS.contains(&method) {
+        Some(TimeoutClass::Quick)
+    } else {
+        None
+    }
+}
+
 /// The params that name the target of each shared video cancel method, most preferred first, for
 /// its dry run; `None` for a method that cancels nothing.
 pub fn video_cancel_keys(method: &str) -> Option<&'static [&'static str]> {
@@ -222,6 +328,37 @@ mod tests {
             method_capabilities(&["render", "render.cancel"]),
             [("render".to_string(), 1)]
         );
+    }
+
+    #[test]
+    fn a_video_method_has_one_timeout_class() {
+        let classed: Vec<&str> = [
+            VIDEO_LONG_METHODS,
+            VIDEO_LONG_IN_LINE_METHODS,
+            VIDEO_MEDIA_METHODS,
+            VIDEO_QUICK_METHODS,
+        ]
+        .concat();
+        assert_eq!(
+            classed.iter().collect::<HashSet<_>>().len(),
+            classed.len(),
+            "a method is listed twice"
+        );
+        for method in VIDEO_LONG_METHODS {
+            assert_eq!(video_timeout_class(method), Some(TimeoutClass::Long));
+        }
+        for method in classed.iter().filter(|m| video_cancel_keys(m).is_some()) {
+            assert_eq!(video_timeout_class(method), Some(TimeoutClass::Quick));
+        }
+        assert_eq!(
+            video_timeout_class("models.install"),
+            Some(TimeoutClass::Long)
+        );
+        assert_eq!(
+            video_timeout_class("genright.recover"),
+            Some(TimeoutClass::Long)
+        );
+        assert_eq!(video_timeout_class("no.such.method"), None);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.3
+- Additive, from a host, not compiled: `gate::TimeoutClass` and `gate::video_timeout_class`, how long a supervising caller waits for each shared video method, so a shell keeps only its allow-list. `models.install` and `colour.scopes`, long in `VIDEO_LONG_METHODS`, are classed long (a host that listed neither cut them off at its default).
 - Additive, moved from CutRight, not compiled: `is_dry_run`, and in `gate` the shared video engine's `VIDEO_LONG_METHODS`, `video_cancel_keys` and `method_capabilities`.
 - Additive, written, not compiled: `access` (`Apps`, `Methods`, `Family`, `may_call`, `owner_ui_required`, `ChatStart`), who may call what on a resident engine and the chat start gate (bogusyogi/prana#774).
 - Additive, written, not compiled: `sync_methods` (the `sync.*` method sets and `profile_call_deletes`).

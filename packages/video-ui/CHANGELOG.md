@@ -2,8 +2,12 @@
 
 ## 0.3.0
 
-- Added, moved from a host, not built or run: the engine's preset ids, shipped defaults, `MUSIC_LEVEL_DB`, `LUT_INTENSITY_PCT`, `recipeStages` and `musicChoiceId`; `retentionChart`, `shortsPlatform`, `modelKey`, `durationField` and `MAX_DURATION_S`. `videoFinishingSettings` and `videoEditingSettings` also answer each control's value; `useVideoAssets` answers `ifCurrent`, `useVideoAssetGeneration` `durationField`; `useVideoBatchDelivery` takes `captureSelection` and `create` an `onCreated`; `useDemoCatalog`.
-- Changed: `useVideoPrompt().shotDuration` offers up to 600 s, what the engine accepts, where a model names no limits (was 30).
+- Added, moved from a host, not built or run: the engine's preset ids, shipped defaults, `MUSIC_LEVEL_DB`, `LUT_INTENSITY_PCT`, `recipeStages` and `musicChoiceId`; `retentionChart`, `shortsPlatform`, `modelKey`, `durationField(control, freeMaxS)`, `MAX_DURATION_S` and `PROMPT_MAX_DURATION_S` (a prompt's free shot stops at 30 s). `videoFinishingSettings` and `videoEditingSettings` also answer each control's value; `useVideoAssets` answers `ifCurrent`, `useVideoAssetGeneration` `durationField`; `useVideoBatchDelivery` takes `captureSelection` and `create` an `onCreated`; `useDemoCatalog`.
+- Added, moved from a host, not built or run: `useNumberField`, `useGainSlider`, `parseNumberField`, `parseDuckDb` and `gainKeyStep` (`useDuckDraft` also answers a text setter); `batchRunState` and `batchProblem` (`useVideoBatchDelivery` answers `runAction`, `runBlocked` and `problem`); `clipWaveformBars`; `engineHealth`; `importComplete` (an `imported` bundle result answers `complete`); `menuSelection` and `dropSlotTimeS` (`useTimelineGestures` answers `selectForMenu`); `isHdrPreset` and `hdrPresetUnavailable`; `progressViewModel` answers `renderOutTimeMs`; `unlistedChoices` and `hostDetail`. `useVideoTimelineEditor` no longer needs a `previewHost`.
+- Changed: a waveform whose source duration is unknown or zero has no bars (`clipWaveformBars`).
+- Breaking: `useVideoBatchDelivery().create` takes a callback, `onCreated(id)`, run only while the person is still on the selection they created from.
+- Breaking: `durationField(control, freeMaxS)` needs the limit of a model without limits.
+- Breaking: `clipEditOptions(model, clip, caps)` needs the engine's capability report, and also answers `canSplit` and `canSlip`.
 
 Breaking: the package ships no screens, styles or wording. A host draws its own editor and pages and passes its words in.
 

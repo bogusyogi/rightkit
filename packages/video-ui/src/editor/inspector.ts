@@ -51,6 +51,19 @@ export const clipGainCorrectionDb = (model: EditorModel, clipId: string) =>
 export const nudgeGainDb = (db: number, direction: 1 | -1) =>
   Math.max(GAIN_LIMITS_DB.min, Math.min(GAIN_LIMITS_DB.max, db + direction * GAIN_LIMITS_DB.step));
 
+/** One arrow key on a gain slider; null for a key that does not step it. */
+export const gainKeyStep = (db: number, key: string): number | null =>
+  key === "ArrowRight" ? nudgeGainDb(db, 1) : key === "ArrowLeft" ? nudgeGainDb(db, -1) : null;
+
+/** A typed number. Blank reads as 0; text that is not a number is null, so the field keeps its value. */
+export function parseNumberField(text: string): number | null {
+  const value = Number(text);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** A typed duck amount; blank or not a number reads as 0 dB. */
+export const parseDuckDb = (text: string): number => Number(text) || 0;
+
 /** The duck amount a control opens with: the saved one while ducking, else the default. */
 export const duckDraftDb = (under: UnderMode) =>
   under.mode === "duck" ? milliDbToDb(under.amount) : DEFAULT_DUCK_DB;

@@ -66,6 +66,41 @@ type Selection = {
 type Detail = { doc: BatchDocument | null; reading: boolean; drift?: string[]; compareError?: string; readError?: string };
 const emptyDetail: Detail = { doc: null, reading: false };
 
+/**
+ * What the run control offers, and why it is held back: `drift` (finishing settings changed, so only a
+ * re-render applies) or `delivered` (every output is qualified and the settings could be compared).
+ */
+export function batchRunState({ loaded, drifted, compareError, readError, qualified, fullyDelivered }: {
+  loaded: boolean;
+  drifted: boolean;
+  compareError?: string;
+  readError?: string;
+  qualified: number;
+  fullyDelivered: boolean;
+}): { action: "run" | "resume" | "delivered"; blocked: "drift" | "delivered" | null } {
+  return {
+    action: !loaded || drifted ? "run" : fullyDelivered ? "delivered" : qualified ? "resume" : "run",
+    blocked: drifted ? "drift" : fullyDelivered && !compareError && !readError ? "delivered" : null,
+  };
+}
+
+export type BatchProblem = { kind: "cover"; key: string } | { kind: "cancelled" } | { kind: "error"; message: string };
+
+/** The one failure to show: a bad cover time, then an action or list error, a read error, the run's end. */
+export function batchProblem({ coverError, error, readError, cancelled, runError }: {
+  coverError?: string;
+  error?: string;
+  readError?: string;
+  cancelled: boolean;
+  runError?: string;
+}): BatchProblem | null {
+  if (coverError) return { kind: "cover", key: coverError };
+  const earlier = error ?? readError;
+  if (earlier === undefined && cancelled) return { kind: "cancelled" };
+  const message = earlier ?? runError;
+  return message ? { kind: "error", message } : null;
+}
+
 export function useVideoBatchDelivery({ dir, onChanged, captureSelection }: { dir: string; onChanged?: (dir: string) => void | Promise<void>; captureSelection?: () => () => boolean }) {
   const [variants, setVariants] = useState<string[]>([]);
   const [presets, setPresets] = useState<Set<BatchPreset>>(() => new Set(["youtube"]));
@@ -365,7 +400,13 @@ export function useVideoBatchDelivery({ dir, onChanged, captureSelection }: { di
     });
   };
 
+  const runState = batchRunState({ loaded: !!doc, drifted: !!drift, compareError, readError, qualified, fullyDelivered });
+  const problem = batchProblem({
+    coverError, error: actionError ?? listError, readError, cancelled: selectedRun?.cancelled ?? false, runError: selectedRun?.error,
+  });
+
   return {
+    runAction: runState.action, runBlocked: runState.blocked, problem,
     coverUrl: (cover: BatchCover) => coverUrl(dir, cover),
     presets, setPreset: (preset: BatchPreset, checked: boolean) => setPresets((old) => toggle(old, preset, checked)),
     timelines, setTimeline: (value: string, checked: boolean) => setTimelines((old) => toggle(old, value, checked)),

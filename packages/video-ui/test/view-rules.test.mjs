@@ -2,9 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { demoActive } from "../dist/app/demo/view.js";
 import { videoFinishingSettings } from "../dist/app/hooks/useVideoSettings.js";
-import { durationField, modelKey } from "../dist/app/lib/models.js";
+import { durationField, MAX_DURATION_S, modelKey, PROMPT_MAX_DURATION_S, unlistedChoices } from "../dist/app/lib/models.js";
 import { FINISHING_DEFAULTS, musicChoiceId, recipeStages } from "../dist/lib/presets.js";
-import { dragPreview } from "../dist/editor/gesture.js";
+import { clipEditOptions, dragPreview, dropSlotTimeS, menuSelection } from "../dist/editor/gesture.js";
+import { clipWaveformBars } from "../dist/editor/useClipMedia.js";
+import { engineHealth } from "../dist/hooks/useEngine.js";
+import { hdrPresetUnavailable } from "../dist/hooks/useHdrToSdr.js";
+import { batchProblem, batchRunState } from "../dist/app/hooks/useVideoBatchDelivery.js";
+import { importComplete } from "../dist/app/hooks/useVideoProjects.js";
+import { progressViewModel } from "../dist/app/lib/progressViewModel.js";
+import { hostDetail } from "../dist/app/lib/genright.js";
 import { readinessCheck } from "../dist/lib/readiness.js";
 import { qaVerdict, renderAspect, renderLoudness, shortsPlatform } from "../dist/lib/renderCard.js";
 import { retentionAt, retentionChart } from "../dist/lib/retention.js";
@@ -65,10 +72,12 @@ test("a render without captions still passes", () => {
   assert.deepEqual(verdict.failed, []);
 });
 
-// Fixed fault: a free duration stopped at 30 s in one screen and 600 s in another.
-test("a model without limits offers what the engine accepts", () => {
-  assert.deepEqual(durationField({ type: "free", initial: 4 }), { type: "number", min: 1, max: 600, step: 0.5 });
-  assert.deepEqual(durationField({ type: "range", min: 2, max: 8, initial: 2 }), { type: "number", min: 2, max: 8, step: 1 });
+// A prompt shot's estimate does not grow with its length, so its free field stays short.
+test("a model without limits is capped by the caller's screen", () => {
+  const free = { type: "free", initial: 4 };
+  assert.deepEqual(durationField(free, PROMPT_MAX_DURATION_S), { type: "number", min: 1, max: 30, step: 0.5 });
+  assert.deepEqual(durationField(free, MAX_DURATION_S), { type: "number", min: 1, max: 600, step: 0.5 });
+  assert.deepEqual(durationField({ type: "range", min: 2, max: 8, initial: 2 }, PROMPT_MAX_DURATION_S), { type: "number", min: 2, max: 8, step: 1 });
   assert.equal(modelKey({ provider: "p", model: "m" }), "p/m");
 });
 
@@ -104,4 +113,80 @@ test("unset finishing settings read as the recipe's defaults", () => {
   // "None" for audio is a saved choice, not an unset one.
   assert.equal(videoFinishingSettings({ audio_preset: "" }, async () => {}).audioPreset, "");
   assert.equal(videoFinishingSettings({ color_preset: "hdr-soft" }, async () => {}).hdrPresetInUse, true);
+});
+
+test("the run control says why it is held back", () => {
+  const state = { loaded: true, drifted: false, qualified: 2, fullyDelivered: true };
+  assert.deepEqual(batchRunState(state), { action: "delivered", blocked: "delivered" });
+  assert.deepEqual(batchRunState({ ...state, drifted: true }), { action: "run", blocked: "drift" });
+  assert.deepEqual(batchRunState({ ...state, readError: "r" }), { action: "delivered", blocked: null });
+  assert.deepEqual(batchRunState({ ...state, fullyDelivered: false }), { action: "resume", blocked: null });
+  assert.deepEqual(batchRunState({ ...state, loaded: false, fullyDelivered: false }), { action: "run", blocked: null });
+});
+
+test("a batch shows one failure, in order", () => {
+  const all = { coverError: "row", error: "action", readError: "read", cancelled: true, runError: "run" };
+  assert.deepEqual(batchProblem(all), { kind: "cover", key: "row" });
+  assert.deepEqual(batchProblem({ ...all, coverError: undefined }), { kind: "error", message: "action" });
+  assert.deepEqual(batchProblem({ readError: "read", cancelled: true }), { kind: "error", message: "read" });
+  assert.deepEqual(batchProblem({ cancelled: true, runError: "run" }), { kind: "cancelled" });
+  assert.deepEqual(batchProblem({ cancelled: false, runError: "run" }), { kind: "error", message: "run" });
+  assert.equal(batchProblem({ cancelled: false }), null);
+});
+
+// Fixed fault: an unknown source duration drew the wrong stretch of the file.
+test("a waveform without its source duration has no bars", () => {
+  assert.deepEqual(clipWaveformBars([0.1, 0.9], undefined, 0, 1, 2), []);
+  assert.deepEqual(clipWaveformBars([0.1, 0.9], 0, 0, 1, 2), []);
+  assert.deepEqual(clipWaveformBars(null, 2, 0, 1, 2), []);
+  assert.deepEqual(clipWaveformBars([0.1, 0.9], 2, 1, 2, 1), [0.9]);
+});
+
+test("a ready engine is ok; otherwise the first error wins", () => {
+  assert.deepEqual(engineHealth({ state: "ready", last_error: "old" }, null, null), { error: "old", tone: "ok" });
+  assert.deepEqual(engineHealth({ state: "failed", last_error: "engine" }, "status", "doctor"), { error: "status", tone: "bad" });
+  assert.deepEqual(engineHealth({ state: "failed", last_error: "engine" }, null, "doctor"), { error: "engine", tone: "bad" });
+  assert.deepEqual(engineHealth(null, null, null), { error: null, tone: "warn" });
+});
+
+test("an import succeeds only with nothing missing or unverified", () => {
+  assert.equal(importComplete({ missing: [], unverified: [] }), true);
+  assert.equal(importComplete({ missing: ["a"], unverified: [] }), false);
+  assert.equal(importComplete({ missing: [], unverified: ["a"] }), false);
+});
+
+test("a clip menu offers the edits the clip and the engine allow", () => {
+  const video = { id: "v", ref: { kind: "video" } };
+  const model = { lanes: [{ kind: "video", clips: [video] }] };
+  const audio = { id: "a", ref: { kind: "audio" } };
+  assert.deepEqual(clipEditOptions(model, video, { extensions: ["edit.split"] }), { cuttable: true, canSplit: true, canSlip: false, linkTarget: null });
+  assert.equal(clipEditOptions(model, audio, null).linkTarget, video);
+  assert.equal(clipEditOptions(model, { id: "t", ref: { kind: "title" } }, { extensions: ["edit.split"] }).canSplit, false);
+});
+
+test("a right-click selects only its clip, and a drop slot sits after the clip before it", () => {
+  assert.deepEqual(menuSelection(true, "c"), new Set(["c"]));
+  assert.equal(menuSelection(false, "c"), null);
+  assert.equal(dropSlotTimeS([{ start: 1, duration: 2 }], 1), 3);
+  assert.equal(dropSlotTimeS([{ start: 1, duration: 2 }], 0), 0);
+});
+
+test("HDR presets are unavailable only when the computer is known not to convert", () => {
+  assert.equal(hdrPresetUnavailable("hdr-soft", false), true);
+  assert.equal(hdrPresetUnavailable("hdr-soft", undefined), false);
+  assert.equal(hdrPresetUnavailable("neutral", false), false);
+});
+
+test("the render's output time is its progress, not time spent", () => {
+  const progress = { jobs: {}, stages: [], error: null, render: { out_time_ms: 1500, total_ms: 3000 } };
+  assert.equal(progressViewModel(progress, "failed", null, true, false).renderOutTimeMs, 1500);
+  assert.equal(progressViewModel({ ...progress, render: null }, "failed", null, true, false).renderOutTimeMs, undefined);
+});
+
+test("an unlisted pick is kept and a malformed host status is worded by the host", () => {
+  const choices = { providers: ["p"], models: [{ model: "m" }] };
+  assert.deepEqual(unlistedChoices(choices, "p", "m"), { provider: null, model: null });
+  assert.deepEqual(unlistedChoices(choices, "q", "n"), { provider: "q", model: "n" });
+  assert.equal(hostDetail({ state: "unavailable", malformedStatus: true }, "not ready"), "not ready");
+  assert.equal(hostDetail({ state: "unavailable", detail: "d" }, "not ready"), "d");
 });

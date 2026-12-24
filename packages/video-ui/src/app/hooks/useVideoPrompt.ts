@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { engineCall, errorMessage } from "../../lib/engine.js";
 import { genRightCallFailed, interpretHost, type HostInfo } from "../lib/genright.js";
-import { durationControl, durationField, findModel, ofKind, parseCatalog, pickModel, providersOf, spendTotal, type DurationControl, type DurationField, type ModelCatalog, type ModelKind, type ModelRow } from "../lib/models.js";
+import { durationControl, durationField, findModel, ofKind, PROMPT_MAX_DURATION_S, parseCatalog, pickModel, providersOf, spendTotal, type DurationControl, type DurationField, type ModelCatalog, type ModelKind, type ModelRow } from "../lib/models.js";
 import type { AssembleForm, ShotInput, TitleDraft } from "../lib/assemble.js";
 
 const defaults = {
@@ -128,7 +128,7 @@ export function useVideoPrompt({ busy, onSubmit }: { busy: boolean; onSubmit: (f
     : undefined;
   // A still has no model limits: it takes the free field.
   const shotDuration = (shot: VideoPromptShot): VideoPromptDuration =>
-    durationField(durationControl(shot.kind === "video" ? findModel(catalog, shot.provider, shot.model) : undefined));
+    durationField(durationControl(shot.kind === "video" ? findModel(catalog, shot.provider, shot.model) : undefined), PROMPT_MAX_DURATION_S);
   const form = useMemo<AssembleForm>(() => ({
     prompt, shots, narration: narrate ? { text: narration, ...voice } : null, titles, preset, render,
   }), [prompt, shots, narrate, narration, voice, titles, preset, render]);

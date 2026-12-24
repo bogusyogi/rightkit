@@ -3,7 +3,7 @@ import { videoAppHost } from "../../host.js";
 import { engineCall, errorMessage } from "../../lib/engine.js";
 import { DEFAULT_CAPTION_STYLE, storageClear, storageStatus } from "../../lib/media.js";
 import { FINISHING_DEFAULTS } from "../../lib/presets.js";
-import { HDR_COLOR_PRESETS } from "../../hooks/useHdrToSdr.js";
+import { isHdrPreset } from "../../hooks/useHdrToSdr.js";
 import { pickFile, pickFolder } from "../lib/dialog.js";
 
 /** Stable host-supplied controllers and application version. */
@@ -41,7 +41,7 @@ export function videoFinishingSettings(values: Record<string, unknown>, set: Set
   return {
     colorPreset,
     /** The saved colour preset needs HDR to SDR. */
-    hdrPresetInUse: (HDR_COLOR_PRESETS as readonly string[]).includes(colorPreset),
+    hdrPresetInUse: isHdrPreset(colorPreset),
     audioPreset: asShown(values.audio_preset, FINISHING_DEFAULTS.audio),
     lutPath: asShown(values.lut_path, ""),
     lutIntensity: asShown(values.lut_intensity, FINISHING_DEFAULTS.lutIntensity),

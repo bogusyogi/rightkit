@@ -58,4 +58,5 @@ rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto", optional = t
 # dependents, so every workspace that links rightkit-typeset carries the same vendored fix (vendor/citationberg/VENDORED.md).
 
 [dev-dependencies]
+rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
 tempfile = "3"

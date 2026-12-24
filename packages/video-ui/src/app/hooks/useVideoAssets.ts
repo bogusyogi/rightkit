@@ -386,6 +386,6 @@ export function useVideoAssetGeneration({ dir, open, onChanged, onSucceeded, onE
       });
     }
   };
-  return { kind, setKind, prompt, setPrompt, models, model, setModel, chooseModel, shownModels, duration, setDuration, durationControl: durationControl(model ?? undefined), durationField: durationField(durationControl(model ?? undefined)), needsSource, busy, error, canSubmit, submit };
+  return { kind, setKind, prompt, setPrompt, models, model, setModel, chooseModel, shownModels, duration, setDuration, durationControl: durationControl(model ?? undefined), durationField: durationField(durationControl(model ?? undefined), MAX_DURATION_S), needsSource, busy, error, canSubmit, submit };
 }
 
