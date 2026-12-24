@@ -49,6 +49,7 @@ impl Platform for SlowTarget {
     fn frontmost(&self) -> Option<FrontApp> {
         Some(FrontApp {
             pid: 7,
+            app_id: "editor".into(),
             window_id: None,
         })
     }
