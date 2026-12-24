@@ -56,6 +56,11 @@ rightkit-engine-host = { version = "0.2.0", path = "../rightkit-engine-host", op
 rightkit-transcript = { version = "0.4.0", path = "../rightkit-transcript", optional = true }
 
 # Citationberg is pulled by rightkit-typeset through rightkit-captions (video-project); see the vendored fix.
+# `project_paths` and its tests build without features.
+[dev-dependencies]
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false }
+tempfile = "3"
+
 [[bin]]
 name = "rightkit-render-critic"
 path = "src/bin/rightkit-render-critic.rs"

@@ -10,6 +10,7 @@ use rightkit_video_project::{Access, Project, ProjectError};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::project_paths::link_leading_out;
 use crate::render_qa::files::{list_reports, newest_render, sidecar_captions};
 use crate::render_qa::package::MANIFEST_FILE;
 use crate::render_qa::retranscribe::CHECK_ID;
@@ -37,7 +38,18 @@ fn latest(project_dir: &Path, host: &QaHost<'_>) -> Result<PathBuf, ProjectError
         .ok_or_else(|| bad(host.no_render))
 }
 
-fn read_text(path: PathBuf) -> Result<String, ProjectError> {
+/// The text of a captions file, sidecar or caller-named. It is quoted into responses and reports,
+/// so a link inside the project never leads this read outside it.
+fn read_captions(project_dir: &Path, path: PathBuf) -> Result<String, ProjectError> {
+    let link = link_leading_out(project_dir, &path)
+        .map_err(io_err(format!("reading {}", path.display())))?;
+    if let Some(link) = link {
+        return Err(bad(format!(
+            "captions {} not read: {} is a link that leads outside the project",
+            path.display(),
+            link.display()
+        )));
+    }
     std::fs::read_to_string(&path).map_err(io_err(format!("reading {}", path.display())))
 }
 
@@ -89,7 +101,9 @@ pub fn m_qa_run(
     let captions_judged = captions_path
         .as_ref()
         .map(|path| path.display().to_string());
-    let captions_srt = captions_path.map(read_text).transpose()?;
+    let captions_srt = captions_path
+        .map(|path| read_captions(&p.dir, path))
+        .transpose()?;
     let tools = media_tools(env)?;
     let qa_tools = (host.qa_tools)(tools.ffmpeg.clone(), tools.ffprobe.clone())
         .map_err(|e| bad(e.to_string()))?;
@@ -211,7 +225,7 @@ pub fn m_package_build(
     let captions_srt = q
         .captions
         .or_else(|| sidecar_captions(&render))
-        .map(read_text)
+        .map(|path| read_captions(&p.dir, path))
         .transpose()?;
     let tools = media_tools(env)?;
     let qa_tools =
