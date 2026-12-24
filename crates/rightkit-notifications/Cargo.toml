@@ -31,13 +31,13 @@ objc2-user-notifications = "0.3"
 block2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61", features = ["UI_Notifications", "Data_Xml_Dom", "Foundation"] }
+windows = { version = "0.61", features = ["UI_Notifications", "Data_Xml_Dom", "Foundation", "Win32_Foundation", "Win32_System_Com"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 notify-rust = { version = "4", default-features = false, features = ["z"] }
 
 [package.metadata.rightkit]
 continuous = false
-continuous_reason = "Posts a notification per call through the OS notification service; no polling loop, no network, spawns no thread of its own (permission waits block the caller); sender::deliver sleeps 1 s, then 2 s, between Retry attempts, and the caller blocks through those sleeps."
+continuous_reason = "Posts a notification per call through the OS notification service; no polling loop, no network, spawns no thread of its own except background::send, one short-lived thread per notification that ends with the send (permission waits block the caller); sender::deliver sleeps 1 s, then 2 s, between Retry attempts, and the caller blocks through those sleeps."
 
 # One Cargo workspace and lock per crate (rightkit#1285).
