@@ -23,7 +23,8 @@ use crate::spec::{
     Ask, Caller, Consequence, Effect, RunProfile, Surface, TargetDevice, ToolError, ToolSpec,
     ERR_NOT_ALLOWED, ERR_NOT_EXPOSED, ERR_UNKNOWN_TOOL,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Name tokens that are never exposed, for any app.
 pub const FORBIDDEN_TOKENS: &[&str] = &["paste", "pasting", "pasteboard", "clipboard"];
@@ -141,6 +142,44 @@ pub fn forbidden_with(name: &str, dictation: bool) -> Option<String> {
         }
     }
     None
+}
+
+/// Refuse `args` when any object in it, at any depth and inside arrays, has a key in `fields`
+/// (matched exactly, as a JSON reader matches it). For arguments a host forwards to its engine,
+/// where `fields` are the ones that carry authority an agent does not hold (an approval token, a
+/// spending-limit override). The refusal is [`ERR_NOT_ALLOWED`] and names the field's path, never
+/// its value. Parse arguments that arrive as JSON text first: a string is not looked inside.
+pub fn refuse_fields(args: &Value, fields: &[&str]) -> Result<(), ToolError> {
+    // A queue, not recursion: the depth is the caller's, and the shallowest field is reported.
+    let mut queue = VecDeque::from([(String::new(), args)]);
+    while let Some((path, value)) = queue.pop_front() {
+        match value {
+            Value::Object(map) => {
+                for (key, inner) in map {
+                    let at = if path.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{path}.{key}")
+                    };
+                    if fields.contains(&key.as_str()) {
+                        return Err(ToolError::new(
+                            ERR_NOT_ALLOWED,
+                            format!("`{at}` is not accepted from an agent"),
+                        ));
+                    }
+                    queue.push_back((at, inner));
+                }
+            }
+            Value::Array(items) => queue.extend(
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| (format!("{path}[{i}]"), item)),
+            ),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Generic control methods that can read arbitrary app content back out.
@@ -340,6 +379,35 @@ impl ExposureTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_forbidden_field_is_refused_at_any_depth() {
+        let fields = ["approval_token", "override_cap"];
+        for (args, path) in [
+            (r#"{"override_cap":true}"#, "override_cap"),
+            (
+                r#"{"params":{"override_cap":false}}"#,
+                "params.override_cap",
+            ),
+            (
+                r#"{"a":[1,{"b":{"approval_token":"secret-value"}}]}"#,
+                "a[1].b.approval_token",
+            ),
+            (r#"[[{"approval_token":null}]]"#, "[0][0].approval_token"),
+        ] {
+            let args: Value = serde_json::from_str(args).unwrap();
+            let refused = refuse_fields(&args, &fields).unwrap_err();
+            assert_eq!(refused.code, ERR_NOT_ALLOWED, "{path}");
+            assert!(refused.message.contains(&format!("`{path}`")), "{path}");
+            assert!(!refused.message.contains("secret-value"), "{path}");
+        }
+        // Values, other spellings and longer names are not the field.
+        let ordinary: Value = serde_json::from_str(
+            r#"{"prompt":"override_cap","params":{"Override_Cap":1,"override_capacity":2},"a":["approval_token"]}"#,
+        )
+        .unwrap();
+        assert!(refuse_fields(&ordinary, &fields).is_ok());
+    }
 
     #[test]
     fn pasteboard_is_refused_for_every_app() {

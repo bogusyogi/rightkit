@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Additive, security: `shell::{Minter, ShellKind, ApproveRequest, Admitted, Refused}`, the app shell's half of an approval, moved from a host. It refuses every webview label but the host's own window (the host's command had no such check) and every kind the host did not list. Written, not compiled.
+
 ## 0.2.0
 
 - **Breaking**: requires `rightkit-media-gen` 0.3.0, whose types are in this crate's API.

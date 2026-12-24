@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Additive, security: `exposure::refuse_fields` refuses tool arguments that carry a named field at any depth, for hosts that looked at the top level only. Written, not compiled.
+
 ## 0.4.11
 - Fixed: on Windows, `right-ctl qa close` starts the restore with no console window.
 
