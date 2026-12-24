@@ -40,7 +40,7 @@ export type BuildComposerPropsParams = {
   cacheReadTokens: number;
   usageCacheCreationTokens: number;
   usageNote?: string;
-  permissionMode: PermissionMode;
+  permissionMode: PermissionMode | null;
   runTarget: RunTarget;
   isWorking: boolean;
   showWorkspaceMenu: boolean;

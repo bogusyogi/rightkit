@@ -11,6 +11,9 @@ pub struct HistMsgWrap {
 }
 #[derive(Deserialize, Default)]
 pub struct HistoryRecord {
+    /// The cursor after this record.
+    #[serde(default)]
+    pub id: Option<String>,
     #[serde(rename = "messagesAdded", default)]
     pub messages_added: Vec<HistMsgWrap>,
     #[serde(rename = "messagesDeleted", default)]
@@ -48,6 +51,28 @@ pub fn collect_history_changes(records: &[HistoryRecord]) -> (HashSet<String>, H
         changed.remove(d);
     }
     (changed, deleted)
+}
+
+/// Most messages one delta fetches. At 60 quota units each and the sync share of the minute, more
+/// than this does not finish inside a pass deadline. Above every caller's "too many changes" limit.
+const DELTA_FETCH_MAX: usize = 150;
+
+/// How many leading records one pass takes: those that name at most `DELTA_FETCH_MAX` messages to
+/// fetch, and at least one record so that the cursor always moves.
+fn records_in_one_pass(records: &[HistoryRecord]) -> usize {
+    let mut named = HashSet::new();
+    for (at, record) in records.iter().enumerate() {
+        let fetched = record
+            .messages_added
+            .iter()
+            .chain(&record.labels_added)
+            .chain(&record.labels_removed);
+        named.extend(fetched.map(|m| m.message.id.as_str()));
+        if named.len() > DELTA_FETCH_MAX && at > 0 {
+            return at;
+        }
+    }
+    records.len()
 }
 
 /// One page of `history.list` (only the fields we act on).
@@ -148,6 +173,16 @@ pub async fn run_delta_sync_typed<A: IncrementalSyncApi>(
         }
     }
 
+    // A backlog is taken in parts: a pass that runs out of time stores nothing, so it must be one
+    // that can finish.
+    let taken = records_in_one_pass(&records);
+    if taken < records.len() {
+        if let Some(cut) = records[taken - 1].id.clone() {
+            new_history_id = Some(cut);
+            records.truncate(taken);
+        }
+    }
+
     let (changed_ids, deleted) = collect_history_changes(&records);
     let mut changed = Vec::with_capacity(changed_ids.len());
     let mut failed = 0usize;
@@ -189,4 +224,63 @@ pub async fn run_delta_sync_typed<A: IncrementalSyncApi>(
         failed,
         failed_ids,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gmail::{FetchedMessage, LabelInfo};
+
+    /// A mailbox with one change per record; every message is gone by the time it is fetched.
+    struct Backlog(usize);
+
+    impl FullSyncApi for Backlog {
+        async fn profile_history_id(&self) -> Result<String, GoogleError> {
+            Ok(String::new())
+        }
+        async fn labels(&self) -> Result<Vec<LabelInfo>, GoogleError> {
+            Ok(Vec::new())
+        }
+        async fn label_ids(&self, _: &str, _: u32) -> Result<Vec<String>, GoogleError> {
+            Ok(Vec::new())
+        }
+        async fn message(&self, _: &str) -> Result<FetchedMessage, GoogleError> {
+            Err(GoogleError::Http {
+                status: 404,
+                body: String::new(),
+            })
+        }
+    }
+
+    impl IncrementalSyncApi for Backlog {
+        async fn history_page(&self, _: &str, _: Option<&str>) -> Result<HistoryPage, GoogleError> {
+            Ok(HistoryPage {
+                history: (1..=self.0)
+                    .map(|n| HistoryRecord {
+                        id: Some(n.to_string()),
+                        labels_removed: vec![HistMsgWrap {
+                            message: HistMsgRef {
+                                id: format!("m{n}"),
+                            },
+                        }],
+                        ..Default::default()
+                    })
+                    .collect(),
+                history_id: Some("head".into()),
+                next_page_token: None,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_large_backlog_moves_the_cursor_one_pass_at_a_time() {
+        let cursor = |records| async move {
+            run_delta_sync(&Backlog(records), "0")
+                .await
+                .unwrap()
+                .new_history_id
+        };
+        assert_eq!(cursor(600).await.as_deref(), Some("150"));
+        assert_eq!(cursor(150).await.as_deref(), Some("head"));
+    }
 }

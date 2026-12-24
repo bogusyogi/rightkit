@@ -1,5 +1,10 @@
 # Changelog
 ## 0.6.120-rc.37
+- Fixed: on a host without a broker an iOS build stopped at its first `xcodegen` or `xcodebuild` step with a TypeError. The steps now run, and `xcodebuild` writes its archive, export and derived data under `.right-release/native` and reports them. Not compiled.
+- Fixed: `disk sweep` and `disk run` copied a folder to another volume and then threw the copy away when that volume stored the same files in fewer blocks, so the folder was never freed. The check now compares file sizes. Not compiled.
+- Fixed: when making the holding folder failed (full disk, no permission, a symlinked base), the item was deleted with no undo. It now stays where it is and the error is reported. Not compiled.
+- Fixed: a `disk run` with failed moves logged a normal run and exited 0. The run event now carries `failed` and the run exits 3. Not compiled.
+- Fixed: the disk log grew without limit and a failed write was silent. It now rotates at 16 MiB to `disk-hygiene.jsonl.1`, keeps the last calibration, full run and report, and a failed write is printed to stderr. Not compiled.
 - Fixed: the `tauri-authenticode` install no longer takes staged files (an entry with `dest` or `to`, such as a DLL) for sidecars. It refused such a config with `TAURI_AUTHENTICODE_SIDECAR_UNLISTED`.
 - Added: the QA adoption check takes Go journeys as a QA lane: a journey in the root `journeys.toml` whose named test exists in a module that requires the published Go kit.
 - Added `templates/nsis-own-scheme.nsh`: `RK_REMOVE_OWN_SCHEME` removes a URL scheme the app registered at run time, on uninstall and only while it still opens that install. Moved from MailRight (bogusyogi/mailright#81). An installer build with it: not run.

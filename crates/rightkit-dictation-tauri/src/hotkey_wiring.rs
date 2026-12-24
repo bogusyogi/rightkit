@@ -11,6 +11,8 @@ use crate::dictation_control::{
 };
 use crate::host::host;
 use crate::shell::{DictationShell, Shell, ShellEvent};
+#[cfg(any(target_os = "macos", test))]
+use crate::state::AppState;
 use crate::telemetry;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -165,6 +167,18 @@ pub fn on_middle_click(
     }
 }
 
+/// Make the next [`register_hotkeys_if_needed`] register again.
+pub(crate) fn forget_hotkey_registration() {
+    HOTKEYS_REGISTERED.store(false, Ordering::SeqCst);
+}
+
+/// Whether a push-to-talk stop, send or abort left audio to process. `Ok` alone does not say so:
+/// with nothing recording they succeed and change nothing.
+#[cfg(any(target_os = "macos", test))]
+fn shows_processing(result: &Result<AppState, String>) -> bool {
+    matches!(result, Ok(AppState::Transcribing { .. }))
+}
+
 /// Register the global hotkeys once. `register` performs the OS registration; `publish_conflict`
 /// receives `None` when the hotkeys are registered and `Some(error)` with the registration error
 /// when they are not (the shell builds and shows its own conflict from it). Returns the
@@ -208,7 +222,9 @@ mod macos {
     use crate::shell::{Shell, ShellEvent};
     use crate::telemetry;
 
-    use super::{emit_onboarding_shortcut, ignored_reason, release_mark_from_native};
+    use super::{
+        emit_onboarding_shortcut, ignored_reason, release_mark_from_native, shows_processing,
+    };
 
     static MACOS_FN_HOTKEY_STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -366,19 +382,22 @@ mod macos {
                     return;
                 };
                 telemetry::log_input_trigger("ptt_send");
-                match stop_dictation_and_send_inner_at(
+                let sent = stop_dictation_and_send_inner_at(
                     stop_send_shell.as_ref(),
                     if exact {
                         crate::runtime::OriginalReleaseMark::missing()
                     } else {
                         crate::runtime::OriginalReleaseMark::legacy_receipt()
                     },
-                ) {
-                    Ok(_) => emit_immediate_trigger_feedback("ptt_send", trigger_started, false),
-                    Err(err) => telemetry::log_message(
+                );
+                if shows_processing(&sent) {
+                    emit_immediate_trigger_feedback("ptt_send", trigger_started, false);
+                }
+                if let Err(err) = sent {
+                    telemetry::log_message(
                         "ptt_stop_send_error",
                         crate::dictation_error::error_log_code(&err),
-                    ),
+                    );
                 }
             }),
             // Abort: a chord formed mid-hold (Ctrl+C and the like). Preserve audio through
@@ -389,12 +408,16 @@ mod macos {
                     return;
                 };
                 telemetry::log_input_trigger("ptt_cancel");
-                match cancel_dictation_inner(cancel_shell.as_ref(), CancelSource::PttChordAbort) {
-                    Ok(_) => emit_immediate_trigger_feedback("ptt_cancel", trigger_started, false),
-                    Err(err) => telemetry::log_message(
+                let cancelled =
+                    cancel_dictation_inner(cancel_shell.as_ref(), CancelSource::PttChordAbort);
+                if shows_processing(&cancelled) {
+                    emit_immediate_trigger_feedback("ptt_cancel", trigger_started, false);
+                }
+                if let Err(err) = cancelled {
+                    telemetry::log_message(
                         "ptt_cancel_error",
                         crate::dictation_error::error_log_code(&err),
-                    ),
+                    );
                 }
             }),
         );
@@ -441,14 +464,16 @@ mod macos {
                             return;
                         };
                         telemetry::log_input_trigger("ptt_send");
-                        match stop_dictation_and_send_inner_at(stop_send_shell.as_ref(), released) {
-                            Ok(_) => {
-                                emit_immediate_trigger_feedback("ptt_send", trigger_started, false)
-                            }
-                            Err(err) => telemetry::log_message(
+                        let sent =
+                            stop_dictation_and_send_inner_at(stop_send_shell.as_ref(), released);
+                        if shows_processing(&sent) {
+                            emit_immediate_trigger_feedback("ptt_send", trigger_started, false);
+                        }
+                        if let Err(err) = sent {
+                            telemetry::log_message(
                                 "ptt_stop_send_error",
                                 crate::dictation_error::error_log_code(&err),
-                            ),
+                            );
                         }
                     }
                     // Cancel keeps its own callback.
@@ -770,5 +795,19 @@ pub mod windows {
             Ok(()) => telemetry::log_message("onboarding_ptt", if down { "down" } else { "up" }),
             Err(error) => telemetry::log_message("onboarding_ptt_error", &error),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn processing_shows_only_when_something_is_transcribing() {
+        assert!(shows_processing(&Ok(AppState::Transcribing {
+            session_id: "s".to_string()
+        })));
+        assert!(!shows_processing(&Ok(AppState::Armed)));
+        assert!(!shows_processing(&Err("refused".to_string())));
     }
 }

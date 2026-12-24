@@ -3,6 +3,10 @@
 ## 0.5.20
 - Fixed: `output_detached_within` no longer waits for ever when something the command left running keeps its output open; the caller gets what was printed until then. Not compiled or run.
 - Additive, moved from a host, written, not compiled: `ArgLimit`, `limit_for`, `status_detached_within`, `output_detached_within` and `sibling::find_beside`; `Cooldown::new` is now `const`.
+- Fixed (macOS): on an exFAT or FAT drive, `open` let `.pm`, `.rbw` and PHP script files (`.php`, `.php3`, `.php4`, `.ph3`, `.ph4`, `.phtml`) with no leading `#!` through. They are now refused like other scripts. Not compiled.
+- Fixed: `signal_session`, `suspend_session` and `resume_session` stopped at the first process group that refused the signal (`sudo` in front), so the groups after it kept running. They now signal every group and return that error only when none was reached. Not compiled.
+- Fixed (macOS): on an exFAT or FAT drive, `open` refused photos, transcripts and other documents as programs. It now ignores the execute bit there for a file with an extension; listed extensions, files without one, and script and Terminal profile files (by extension or a leading `#!`) are still refused. Not compiled.
+- Fixed: with fish as the login shell, `env_values` returned nothing, so keys set only in the shell were missing. It now writes a script fish can read. Not compiled.
 - `UsageSampler`: this process's usage once per interval, with the CPU percent since the sample before. Moved from a host.
 
 - Additive, from a host: `show`. Written, not compiled.

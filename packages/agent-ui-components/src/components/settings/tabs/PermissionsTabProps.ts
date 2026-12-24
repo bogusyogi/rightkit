@@ -9,7 +9,7 @@ import type { PermissionRuleDraft, PersistentPermissionRuleDraft } from "../type
 
 export interface PermissionsTabBaseProps {
   selectedSession: SessionRow | null;
-  permissionMode: PermissionMode;
+  permissionMode: PermissionMode | null;
   rules: PermissionRuleRow[];
   draft: PermissionRuleDraft;
   pendingId: string | null;
