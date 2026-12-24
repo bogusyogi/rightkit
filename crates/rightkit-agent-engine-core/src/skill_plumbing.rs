@@ -6,7 +6,7 @@
 //! host and come through [`rightkit_agent_host_traits::SkillCatalog`]; with no
 //! catalog installed no skill is ever triggered.
 
-use crate::tool_policy::{extract_command_arg, extract_path_arg};
+use crate::tool_policy::trigger_arguments;
 use rightkit_agent_engine_protocol::ToolCall;
 use rightkit_agent_host_traits::{skill_catalog, SkillEffects, TriggerContext, TriggeredSkill};
 use std::collections::{HashMap, HashSet};
@@ -148,8 +148,7 @@ fn triggered_skills_for_tool_call(
     workspace_root: &Path,
     call: &ToolCall,
 ) -> Vec<TriggeredSkill> {
-    let path_arg = extract_path_arg(&call.arguments_json);
-    let command_arg = extract_command_arg(&call.arguments_json);
+    let (path_arg, command_arg) = trigger_arguments(call);
     triggered_skills_for_context(skill_dirs, workspace_root, None, "PreToolUse", |ctx| {
         ctx.set("tool", &call.name);
         if let Some(path) = &path_arg {

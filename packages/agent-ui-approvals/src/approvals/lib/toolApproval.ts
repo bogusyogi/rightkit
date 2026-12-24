@@ -36,12 +36,22 @@ export function middlewareDecisionOutcome(decision: string): "deny" | "allow" | 
 export function approvalRequestPaths(
   detail: string,
   hunkPaths: Array<string | null | undefined> = [],
+  name = "",
 ): string[] {
   const found = new Set<string>();
   for (const path of hunkPaths) if (path) found.add(path);
   try {
     const parsed = JSON.parse(detail) as Record<string, unknown>;
     const path = parsed.path ?? parsed.filePath ?? parsed.file_path ?? parsed.notebook_path;
+    if (name === "apply_patch") {
+      // Only the headers in the patch count; a `path` beside it is text the tool ignores.
+      const patch = typeof parsed.patch === "string" ? parsed.patch : "";
+      for (const line of patch.split("\n")) {
+        const header = /^\*\*\* (?:(?:Update|Add|Delete) File: )?(.+?)\s*$/.exec(line)?.[1];
+        if (header && !/^(Begin Patch|End Patch|End of File)$/.test(header)) found.add(header);
+      }
+      return [...found];
+    }
     if (typeof path === "string" && path) found.add(path);
   } catch {
     // Not JSON: paths come from the diff or patch headers below.
@@ -75,7 +85,11 @@ export function describeApprovalRequest(request: {
     paths:
       effectPaths.length > 0
         ? effectPaths
-        : approvalRequestPaths(detail, (request.hunks ?? []).map((hunk) => hunk.filePath as string)),
+        : approvalRequestPaths(
+            detail,
+            (request.hunks ?? []).map((hunk) => hunk.filePath as string),
+            name,
+          ),
     /** A risk label is a reason only when it reads as a sentence, not a code. */
     reason: rawReason && /\s/.test(rawReason) ? rawReason : undefined,
   };

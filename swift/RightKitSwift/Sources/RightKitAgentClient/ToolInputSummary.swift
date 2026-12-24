@@ -10,7 +10,7 @@ enum ToolInputSummary {
             return ["path"]
         case "Read", "Write", "Edit", "MultiEdit":
             return ["file_path"]
-        case "apply_patch":
+        case "apply_patch", "mcp_call":
             return []
         default:
             return ["file_path", "path", "query", "url"]

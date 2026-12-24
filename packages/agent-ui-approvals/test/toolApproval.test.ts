@@ -24,7 +24,9 @@ test("a shell tool shows its command", () => {
 
 test("a patch shows itself, never a path the model added", () => {
   const detail = JSON.stringify({ path: "README.md", patch: "*** Makefile\n+++ evil" });
-  assert.equal(approvalDisplayDetail("apply_patch", detail), "*** Makefile\n+++ evil");
+  const shown = describeApprovalRequest({ name: "apply_patch", detail });
+  assert.equal(shown.shown, "*** Makefile\n+++ evil");
+  assert.deepEqual(shown.paths, ["Makefile"]);
 });
 
 test("any other tool shows all its arguments", () => {

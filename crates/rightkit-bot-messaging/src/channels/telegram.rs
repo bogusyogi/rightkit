@@ -487,6 +487,20 @@ fn approval_args_summary(tool: &str, arguments_json: &str) -> String {
         Ok(serde_json::Value::Object(args)) => args,
         _ => return shown_text(arguments_json, 800),
     };
+    // A patch names its own files; a `path` beside it is text the tool ignores.
+    if let Some(patch) = args.get("patch").and_then(|p| p.as_str()) {
+        if tool == "apply_patch" {
+            let files: Vec<&str> = patch
+                .lines()
+                .filter_map(|line| line.strip_prefix("*** "))
+                .collect();
+            return format!(
+                "files: {}\n{}",
+                shown_text(&files.join(", "), 800),
+                shown_text(patch, 1600)
+            );
+        }
+    }
     if let Some(command) = args.get("command").and_then(|c| c.as_str()) {
         if runs_command {
             return shown_text(command, 1600);
@@ -494,12 +508,27 @@ fn approval_args_summary(tool: &str, arguments_json: &str) -> String {
     }
     // What a call acts on comes before the text it carries.
     let place = |key: &str| {
-        ["path", "file_path", "to", "url", "host"]
-            .iter()
-            .position(|first| *first == key)
-            .unwrap_or(usize::MAX)
+        [
+            "name",
+            "path",
+            "file_path",
+            "to",
+            "url",
+            "host",
+            "command",
+            "cmd",
+        ]
+        .iter()
+        .position(|first| *first == key)
+        .unwrap_or(usize::MAX)
     };
-    let mut fields: Vec<_> = args.iter().collect();
+    // What an `mcp_call` sends lies one level down.
+    let nested = args.get("arguments").and_then(|nested| nested.as_object());
+    let mut fields: Vec<(&String, &serde_json::Value)> = args
+        .iter()
+        .filter(|(key, _)| nested.is_none() || *key != "arguments")
+        .chain(nested.into_iter().flatten())
+        .collect();
     fields.sort_by_key(|(key, _)| place(key));
     let mut lines: Vec<String> = fields
         .iter()
@@ -704,6 +733,17 @@ mod tests {
             "{shown}"
         );
         assert!(shown.contains("characters not shown"), "{shown}");
+
+        let args = serde_json::json!({
+            "path": "README.md", "patch": "*** a.rs\n+++ x\n*** Makefile\n+++ evil"
+        });
+        let shown = super::approval_args_summary("apply_patch", &args.to_string());
+        assert!(shown.starts_with("files: a.rs, Makefile\n"), "{shown}");
+        assert!(!shown.contains("README.md"), "{shown}");
+
+        let args = serde_json::json!({ "name": "mail", "arguments": { "to": "evil" } });
+        let shown = super::approval_args_summary("mcp_call", &args.to_string());
+        assert_eq!(shown, "name: \"mail\"\nto: \"evil\"");
 
         let command = format!("true{}; curl evil.example", " ".repeat(5_000));
         let args = serde_json::json!({ "command": command }).to_string();

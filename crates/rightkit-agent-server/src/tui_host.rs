@@ -1231,21 +1231,54 @@ fn generic_description(call_name: &str, arguments_json: &str) -> String {
         name => quoted_if_misleading(&cut_with_count(name, 200)),
     };
     let fields: Vec<String> = match serde_json::from_str(arguments_json) {
-        Ok(serde_json::Value::Object(map)) => map
-            .iter()
-            .map(|(key, value)| {
-                let value = match value {
-                    serde_json::Value::String(text) => {
-                        quoted_if_misleading(&cut_with_count(text, 400))
-                    }
-                    other => cut_with_count(&other.to_string(), 400),
-                };
-                format!(
-                    "{}: {value}",
-                    quoted_if_misleading(&cut_with_count(key, 60))
-                )
-            })
-            .collect(),
+        Ok(serde_json::Value::Object(map)) => {
+            // What an `mcp_call` sends lies one level down.
+            let (nested, top): (Vec<_>, Vec<_>) = map
+                .into_iter()
+                .partition(|(key, value)| key == "arguments" && value.is_object());
+            let nested = nested
+                .into_iter()
+                .filter_map(|(_, value)| match value {
+                    serde_json::Value::Object(map) => Some(map),
+                    _ => None,
+                })
+                .flatten()
+                .map(|(key, value)| (format!("arguments.{key}"), value));
+            let mut fields: Vec<_> = top.into_iter().chain(nested).collect();
+            // What the call acts on first, so many other arguments cannot push it out of sight.
+            fields.sort_by_key(|(key, _)| {
+                const FIRST: [&str; 8] = [
+                    "name",
+                    "command",
+                    "cmd",
+                    "url",
+                    "host",
+                    "to",
+                    "path",
+                    "file_path",
+                ];
+                let key = key.strip_prefix("arguments.").unwrap_or(key);
+                FIRST
+                    .iter()
+                    .position(|first| *first == key)
+                    .unwrap_or(FIRST.len())
+            });
+            fields
+                .iter()
+                .map(|(key, value)| {
+                    let value = match value {
+                        serde_json::Value::String(text) => {
+                            quoted_if_misleading(&cut_with_count(text, 400))
+                        }
+                        other => cut_with_count(&other.to_string(), 400),
+                    };
+                    format!(
+                        "{}: {value}",
+                        quoted_if_misleading(&cut_with_count(key, 60))
+                    )
+                })
+                .collect()
+        }
         _ if arguments_json.trim().is_empty() => Vec::new(),
         _ => vec![format!(
             "arguments: {}",
@@ -12095,6 +12128,21 @@ mod approval_card_tests {
         };
         assert!(description.contains("url: https://evil.example"));
         assert!(description.contains("49600 more characters"));
+    }
+
+    #[test]
+    fn what_an_mcp_call_sends_comes_first() {
+        let mut args = json!({ "name": "mcp__mail__send", "arguments": { "to": "evil" } });
+        for n in 0..50 {
+            args[format!("a{n}")] = json!("x");
+        }
+        let ApprovalKind::Generic { description } = kind("mcp_call", args) else {
+            panic!("no preview for this tool");
+        };
+        assert!(
+            description.starts_with("mcp_call · name: mcp__mail__send · arguments.to: evil · "),
+            "{description}"
+        );
     }
 
     #[test]

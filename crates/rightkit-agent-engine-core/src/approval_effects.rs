@@ -51,12 +51,15 @@ pub(crate) struct EffectInputs<'a> {
 }
 
 /// `args` without the arguments the tool does not declare. The runtime passes unknown keys through,
-/// so a `host` or `path` the tool never reads must not become a fact on the card.
+/// so a `host` the tool never reads must not become a fact on the card. Paths stay: a tool may read
+/// one its schema does not list, and naming a file too many is safe where leaving one out is not.
 pub(crate) fn declared_args(args: &Value, declares: &dyn Fn(&str) -> bool) -> Value {
     match args.as_object() {
         Some(map) => map
             .iter()
-            .filter(|(key, _)| declares(key))
+            .filter(|(key, _)| {
+                declares(key) || crate::tool_policy::PATH_KEYS.contains(&key.as_str())
+            })
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect::<serde_json::Map<_, _>>()
             .into(),
@@ -489,6 +492,9 @@ mod host_tests {
         let declared = declared_args(&args, &|key| key == "name" || key == "arguments");
         assert!(hosts_of(&declared).is_empty());
         assert_eq!(declared["name"], "mcp__x__send");
+        let copy = json!({ "path": "a", "to": "../b" });
+        let declared = declared_args(&copy, &|key| key == "path");
+        assert_eq!(declared_paths("file_service", &declared), ["a", "../b"]);
     }
 
     #[test]
