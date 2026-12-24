@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## Unreleased
+- Added, not compiled: `TranscriptDeletionConfirmation`, which holds a removal until the user confirms it, for hosts whose history has no undo (bogusyogi/rightkit#2960).
 - Moved from a host app (bogusyogi/rightkit#2960), written, not compiled: `DictationLaunchFlow.runQueuedWork` and `DictationLifecycleSteps.isHomeForced`; `LicenseController.resumeAtLaunch`; `RecordingIntentRunner.stop(from:unreportableFailure:cancelled:)` and `RecordingIntentActions.reportingStop`; `OnboardingTryOutState`; `DictationKeywordCommandKind`, `DictationKeywordLabels` and `DictationSpokenCommandClassifying`, with a default `spokenKind(of:)` for hosts that use them (`DictationSpokenCommandKind` is now `CaseIterable`); `TranscriptSelection.filterChanged(from:to:)`. Additive.
 - Fixed, not compiled: a host announced a new transcript after an edit or a deletion too (bogusyogi/rightkit#2960). `NewTranscriptWatch` reports only a transcript made after every one seen before.
 
