@@ -3,6 +3,7 @@ import { capabilitiesFor } from "../documents/capabilities.js";
 import type { DocxMenuApi } from "@rightkit/docx-editor/documents/docx/menuApi";
 import { markdownFormatEvent, type NativeMenuCommand } from "@rightkit/document-core/app/shell/nativeMenu";
 import { documentEvent } from "@rightkit/document-core/host";
+import { isMac } from "@rightkit/document-core/platform";
 
 /** The document facts the in-window and macOS menus are built from. */
 export interface DocumentMenuInput {
@@ -161,6 +162,16 @@ export function textMenuRules(doc: LoadedDocument, readOnly: boolean): TextMenuR
     markdownSource: viewSwitch && doc.format === "md" && !readOnly,
     mdxModes: viewSwitch && doc.format === "mdx" && !readOnly,
   };
+}
+
+/** A menu title with its Windows Alt-letter hint; macOS has none. */
+export function altMenuTitle(label: string, letter: string): string {
+  return isMac() ? label : `${label} (Alt+${letter})`;
+}
+
+/** Format and Insert are editing menus, so a Word document being read shows neither. */
+export function docxMenuRules(readOnly: boolean): { editingMenus: boolean } {
+  return { editingMenus: !readOnly };
 }
 
 /** Markdown and MDX keep the page/source segmented switch; other formats show none. */

@@ -707,7 +707,8 @@
       "surface": [
         ".",
         "./styles.css",
-        "./vite"
+        "./vite",
+        "./worker"
       ],
       "closure": {
         "install": {
@@ -719,7 +720,7 @@
       },
       "files": {
         "ci/consumers/npm/pdf-ui/README.md": "ebceb3da872e2c45869b5b7965d37d1371eb422ae8ace5c6933ab5cb1a9a998a",
-        "ci/consumers/npm/pdf-ui/consumer.mjs": "ea69683dc15d6e45f85051d9181ef4e2ac435ca6305342a5e348f2bb37ca21cf",
+        "ci/consumers/npm/pdf-ui/consumer.mjs": "854a4ff8d3e9f34c478e7975b8317892d05a344b13240afd1712eca146a1807b",
         "ci/consumers/npm/pdf-ui/package.json": "2af43b9ea982a2041e30873979bcacdfb71798ebb9abfa1c3184c08c24a867f6",
         "ci/consumers/npm/pdf-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -1630,6 +1631,7 @@
         "./settings/bootScript",
         "./settings/fonts",
         "./settings/markdownReading",
+        "./settings/readingLimits",
         "./settings/settings",
         "./settings/themes",
         "./state/bridgeEvents",
@@ -1663,7 +1665,7 @@
       },
       "files": {
         "ci/consumers/npm/document-core/README.md": "e9c74ad94c3471dfc03722b8492c7977d2fa2654b8fb121200e862e9026109a5",
-        "ci/consumers/npm/document-core/consumer.mjs": "d9e8b26388686c5830e25c7008999268000b08514cdefa0c6dfb88cacb5e1df7",
+        "ci/consumers/npm/document-core/consumer.mjs": "1ce9b9fa2c9643f7f513427d79a25f1b92632fc15957884e80c1ae84c6d0aa3d",
         "ci/consumers/npm/document-core/package.json": "069e3d52872300ef25e65b3a78f2d74f36bb90f43738503b341aced9c6b00309",
         "ci/consumers/npm/document-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"

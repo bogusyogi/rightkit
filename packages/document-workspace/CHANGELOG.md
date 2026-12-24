@@ -2,6 +2,8 @@
 
 ## 0.4.1
 
+- Added, moved from a host, not built or run: `DOCUMENT_SHORTCUTS` with `shortcutHint`, the one table of keys the handler, help overlay and hints read; `useSidebarRailModel`; `docxMenuRules`; a pane's `paneStyle` from `useDocumentRouterTableModel`.
+- **Breaking**: help groups list `[action, label]` instead of `[combo, label]`; `keyShortcutsAttr` takes an action; `shortcutChord` is removed.
 - Added, all moved from a host app's screens: `documentMenuKind`, `hasSideBySideView`, `hasScriptsSwitch`; `encodingNotice` (also on each pane of `useDocumentRouterTableModel`) and `paneGatedProps`; `contentPlaneState` and `recentMenuRows`; `explorerRowState` and `recentRowState`; `groupFolderSearchHits` (also `groups` from `useFolderSearchPanelModel`).
 - `useTabContextMenuModel` also answers `entries`, the rows the tab menu offers (new optional `pinned`, `pinLimitReached`). `useExplorerRowMountLimit` also answers `rows` and `showTruncated` and takes the active path as an optional third argument. `useThemeSectionModel` also answers `resolvedId`, `selectPrimary` and `selectSecondary`. Additive.
 

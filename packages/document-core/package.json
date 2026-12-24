@@ -152,6 +152,10 @@
       "types": "./dist/settings/markdownReading.d.ts",
       "import": "./dist/settings/markdownReading.js"
     },
+    "./settings/readingLimits": {
+      "types": "./dist/settings/readingLimits.d.ts",
+      "import": "./dist/settings/readingLimits.js"
+    },
     "./settings/settings": {
       "types": "./dist/settings/settings.d.ts",
       "import": "./dist/settings/settings.js"
