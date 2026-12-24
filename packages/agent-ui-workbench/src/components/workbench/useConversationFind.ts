@@ -178,6 +178,17 @@ export function useConversationFind({
     [findCount],
   );
 
+  const onFindKeyDown = useCallback(
+    (event: { key: string; shiftKey: boolean; preventDefault: () => void }) => {
+      const action = findKeyAction(event);
+      if (action === null) return;
+      event.preventDefault();
+      if (action === "close") closeFind();
+      else stepFind(action === "next" ? 1 : -1);
+    },
+    [closeFind, stepFind],
+  );
+
   return {
     findOpen,
     findQuery,
@@ -188,7 +199,14 @@ export function useConversationFind({
     supportsHighlight,
     closeFind,
     stepFind,
+    onFindKeyDown,
   };
+}
+
+/** What a key in the find box does: Enter steps forward, Shift+Enter back, Escape closes. */
+export function findKeyAction(event: { key: string; shiftKey: boolean }): "next" | "previous" | "close" | null {
+  if (event.key === "Enter") return event.shiftKey ? "previous" : "next";
+  return event.key === "Escape" ? "close" : null;
 }
 
 /** "2/5" while something is searched for, "0/0" otherwise. */
