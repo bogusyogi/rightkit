@@ -125,7 +125,14 @@ fn table_digest(conn: &Connection) -> rusqlite::Result<(usize, u64, String)> {
     ))
 }
 
-pub fn settle_interrupted_seal(store: &Path, key: &[u8; 32]) -> Result<(), String> {
+/// Whether a seal was started and not finished, by a process that was killed or is still at it.
+pub fn seal_unfinished(store: &Path) -> bool {
+    sealing_path(store).exists() || plaintext_backup_path(store).exists()
+}
+
+/// Settle what an interrupted seal left. The key is needed only when the store is sealed. The caller
+/// is the only process that may write the store: another one's seal would lose its files.
+pub fn settle_interrupted_seal(store: &Path, key: Option<&[u8; 32]>) -> Result<(), String> {
     let sealing = sealing_path(store);
     if sealing.exists() {
         std::fs::remove_file(&sealing)
@@ -134,6 +141,7 @@ pub fn settle_interrupted_seal(store: &Path, key: &[u8; 32]) -> Result<(), Strin
     let backup = plaintext_backup_path(store);
     if backup.exists() {
         if store_is_sealed(store) {
+            let key = key.ok_or("the store is sealed and its key is not known")?;
             let opened = DbOptions::new(store)
                 .with_raw_key(*key)
                 .open_read_only()
@@ -152,61 +160,80 @@ pub fn settle_interrupted_seal(store: &Path, key: &[u8; 32]) -> Result<(), Strin
     Ok(())
 }
 
+/// Open `store` as its only user, with everything in the one file. SQLite leaves WAL mode, and
+/// removes its two sidecar files, only when no other connection has the store open.
+fn open_alone(store: &Path) -> Result<Connection, String> {
+    let conn = DbOptions::new(store)
+        .open_writer()
+        .map_err(|error| format!("open the plaintext store: {error}"))?;
+    let mode = conn.query_row("PRAGMA journal_mode=DELETE", [], |row| {
+        row.get::<_, String>(0)
+    });
+    match mode {
+        Ok(mode) if mode.eq_ignore_ascii_case("delete") => Ok(conn),
+        _ => Err("the store is in use by another program".to_owned()),
+    }
+}
+
+/// Replace a plaintext store by its encrypted copy. A program that keeps the store open would go on
+/// writing the replaced file, so the caller holds the lock of the store's owner; a store that is
+/// open all the same is refused and stays as it is.
 pub fn seal_plaintext_store(store: &Path, key: &[u8; 32]) -> Result<SealReport, String> {
-    settle_interrupted_seal(store, key)?;
+    settle_interrupted_seal(store, Some(key))?;
     if !store.exists() || store_is_sealed(store) {
         return Ok(SealReport { tables: 0, rows: 0 });
     }
-    let plain = DbOptions::new(store)
-        .open_writer()
-        .map_err(|error| format!("open the plaintext store: {error}"))?;
-    plain
-        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
-        .map_err(|error| format!("checkpoint the plaintext store: {error}"))?;
+    let plain = open_alone(store).map_err(|error| format!("{error}; nothing was changed"))?;
     let before =
         table_digest(&plain).map_err(|error| format!("read the plaintext store: {error}"))?;
     drop(plain);
-    let backup = plaintext_backup_path(store);
-    rightkit_fs::copy_tree(store, &backup, rightkit_fs::CopyOptions::new(false, false))
-        .map_err(|error| format!("back up {}: {error}", store.display()))?;
     let sealing = sealing_path(store);
-    if let Err(error) = export_encrypted_copy(store, &sealing, key) {
+    if let Err(error) = write_checked_copy(store, &sealing, key, &before) {
         discard(std::fs::remove_file(&sealing));
-        discard(std::fs::remove_file(&backup));
-        return Err(format!("export the encrypted copy: {error}"));
-    }
-    let checked = DbOptions::new(&sealing)
-        .with_raw_key(*key)
-        .open_read_only()
-        .map_err(|error| error.to_string())
-        .and_then(|conn| table_digest(&conn).map_err(|error| error.to_string()));
-    match checked {
-        Ok(after) if after == before => {}
-        other => {
-            discard(std::fs::remove_file(&sealing));
-            discard(std::fs::remove_file(&backup));
-            return Err(match other {
-                Ok(_) => {
-                    "the encrypted copy does not match the plaintext store; nothing was changed"
-                        .to_owned()
-                }
-                Err(error) => format!("check the encrypted copy: {error}; nothing was changed"),
-            });
-        }
-    }
-    for sidecar in sidecars(store) {
-        if sidecar.exists() {
-            std::fs::remove_file(&sidecar)
-                .map_err(|error| format!("remove {}: {error}", sidecar.display()))?;
-        }
+        discard(std::fs::remove_file(plaintext_backup_path(store)));
+        return Err(format!("{error}; nothing was changed"));
     }
     rightkit_fs::publish_file(&sealing, store)
         .map_err(|error| format!("swap in the encrypted store: {error}"))?;
-    settle_interrupted_seal(store, key)?;
+    settle_interrupted_seal(store, Some(key))?;
     Ok(SealReport {
         tables: before.0,
         rows: before.1,
     })
+}
+
+/// Back `store` up and write its encrypted copy to `sealing`. `Ok` means that both hold `before` and
+/// that nobody wrote or opened the store meanwhile.
+fn write_checked_copy(
+    store: &Path,
+    sealing: &Path,
+    key: &[u8; 32],
+    before: &(usize, u64, String),
+) -> Result<(), String> {
+    let backup = plaintext_backup_path(store);
+    rightkit_fs::copy_tree(store, &backup, rightkit_fs::CopyOptions::new(false, false))
+        .map_err(|error| format!("back up {}: {error}", store.display()))?;
+    export_encrypted_copy(store, sealing, key)
+        .map_err(|error| format!("export the encrypted copy: {error}"))?;
+    let copy = DbOptions::new(sealing)
+        .with_raw_key(*key)
+        .open_read_only()
+        .map_err(|error| format!("open the encrypted copy: {error}"))?;
+    let after = table_digest(&copy).map_err(|error| format!("read the encrypted copy: {error}"))?;
+    if after != *before {
+        return Err("the encrypted copy does not match the plaintext store".to_owned());
+    }
+    let last = open_alone(store)?;
+    let now = table_digest(&last).map_err(|error| format!("read the plaintext store: {error}"))?;
+    if now != *before {
+        return Err("the store was written to while it was copied".to_owned());
+    }
+    drop(last);
+    // One that is there belongs to a program that has just opened the store.
+    if sidecars(store).iter().any(|sidecar| sidecar.exists()) {
+        return Err("the store is in use by another program".to_owned());
+    }
+    Ok(())
 }
 
 pub(crate) fn store_options(path: &Path) -> DbOptions {
@@ -535,6 +562,36 @@ mod tests {
         };
         assert_eq!(insert("adapter_heartbeat").unwrap(), 1);
         assert!(insert("not_a_kind").is_err());
+    }
+
+    #[test]
+    fn a_store_another_connection_has_open_is_not_sealed() {
+        let dir = std::env::temp_dir().join(format!(
+            "rightkit-memory-store-db-test-{}-seal",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("store.sqlite3");
+        let resident = open_store(&path).unwrap();
+        resident
+            .execute_batch("CREATE TABLE memories (id TEXT, content TEXT); INSERT INTO memories VALUES ('1', 'before');")
+            .unwrap();
+
+        let error = seal_plaintext_store(&path, &[7; 32]).unwrap_err();
+        assert!(error.contains("in use by another program"), "{error}");
+        assert!(!store_is_sealed(&path) && !seal_unfinished(&path));
+        resident
+            .execute_batch("INSERT INTO memories VALUES ('2', 'after');")
+            .unwrap();
+        drop(resident);
+        let conn = open_store_read_only(&path, Duration::from_millis(100)).unwrap();
+        let rows: i64 = conn
+            .query_row("SELECT count(*) FROM memories", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 2);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

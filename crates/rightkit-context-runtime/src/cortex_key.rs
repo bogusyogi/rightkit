@@ -1,6 +1,11 @@
 use std::path::Path;
+use std::time::Duration;
 
 use rightkit_credentials::{Config, Interaction, Namespace, Secret, Store};
+use rightkit_memory_store::db;
+
+use crate::cli::{owner_lock, SERVING_REFUSAL};
+use crate::service::EngineOwner;
 
 /// Where a host keeps the main store's key and what turns sealing on.
 pub struct KeySettings<'a> {
@@ -12,9 +17,9 @@ pub struct KeySettings<'a> {
 
 struct HeldKey([u8; 32]);
 
-impl rightkit_memory_store::db::StoreKeyProvider for HeldKey {
+impl db::StoreKeyProvider for HeldKey {
     fn key_for(&self, label: &str) -> Option<[u8; 32]> {
-        (label == rightkit_memory_store::db::MAIN_KEY_LABEL).then_some(self.0)
+        (label == db::MAIN_KEY_LABEL).then_some(self.0)
     }
 }
 
@@ -74,6 +79,35 @@ fn mint_key(store: &Store, account: &str) -> Result<[u8; 32], String> {
         .ok_or_else(|| "cortex_key_unavailable: the minted key did not read back".to_owned())
 }
 
+const STAYS_PLAIN: &str = concat!(
+    "the Cortex store stays unencrypted for now, because it is in use: quit ",
+    env!("RIGHTKIT_CONTEXT_HOST_TITLE"),
+    " and run this again"
+);
+
+/// The owner lock, when this start has to seal the store or settle an unfinished seal; `None` when
+/// there is nothing to do. Sealing replaces the file, and a resident that has it open would go on
+/// writing the old one, so while a resident holds the lock the seal is refused.
+fn claim_store(
+    on: bool,
+    state_root: &Path,
+    main_store: &Path,
+) -> Result<Option<EngineOwner>, String> {
+    let unfinished = db::seal_unfinished(main_store);
+    let plain = main_store.exists() && !db::store_is_sealed(main_store);
+    if !unfinished && !(on && plain) {
+        return Ok(None);
+    }
+    // The files of an unfinished seal may be those of a process that is sealing now: wait for it.
+    let wait = Duration::from_secs(if unfinished { 30 } else { 0 });
+    match owner_lock(state_root.to_path_buf(), wait) {
+        Ok(owner) => Ok(Some(owner)),
+        Err(error) if error != SERVING_REFUSAL => Err(error),
+        Err(_) if on && plain => Err(STAYS_PLAIN.to_owned()),
+        Err(_) => Ok(None),
+    }
+}
+
 /// Give the memory store its key before any store is opened. Nothing happens while the switch is
 /// off and the store is plain; a sealed store whose key is missing is an error, never a new key.
 pub fn install(
@@ -82,9 +116,14 @@ pub fn install(
     main_store: &Path,
 ) -> Result<(), String> {
     let on = switched_on(settings.switch);
-    let sealed = rightkit_memory_store::db::store_is_sealed(main_store);
+    let owner = claim_store(on, state_root, main_store)?;
+    // Read after the claim: the process that was waited for may have sealed the store.
+    let sealed = db::store_is_sealed(main_store);
     if !on && !sealed {
-        return Ok(());
+        return match owner {
+            Some(_owner) => db::settle_interrupted_seal(main_store, None),
+            None => Ok(()),
+        };
     }
     let store = credentials(settings.service)?;
     let account = account(state_root);
@@ -98,11 +137,13 @@ pub fn install(
         }
         None => mint_key(&store, &account)?,
     };
-    rightkit_memory_store::db::install_key_provider(Box::new(HeldKey(key)));
-    if on {
-        rightkit_memory_store::db::seal_plaintext_store(main_store, &key)?;
-    } else {
-        rightkit_memory_store::db::settle_interrupted_seal(main_store, &key)?;
+    db::install_key_provider(Box::new(HeldKey(key)));
+    if let Some(_owner) = owner {
+        if on {
+            db::seal_plaintext_store(main_store, &key)?;
+        } else {
+            db::settle_interrupted_seal(main_store, Some(&key))?;
+        }
     }
     Ok(())
 }
@@ -124,5 +165,60 @@ mod tests {
         let root = Path::new("a-state-root-that-does-not-exist");
         assert_eq!(account(root), account(root));
         assert!(account(root).starts_with("cortex-main-"));
+    }
+
+    const RESIDENT_STATE: &str = "CORTEX_KEY_TEST_RESIDENT_STATE";
+
+    fn write(conn: &rightkit_db::rusqlite::Connection, id: &str) {
+        conn.execute("INSERT INTO memories VALUES (?1, 'text')", [id])
+            .unwrap();
+    }
+
+    /// The resident of the test below, in a process of its own: it owns the store, has it open and
+    /// writes once more when its standard input closes. Does nothing in a normal run.
+    #[test]
+    fn a_resident_for_the_seal_test() {
+        let Some(state) = std::env::var_os(RESIDENT_STATE).map(std::path::PathBuf::from) else {
+            return;
+        };
+        let _owner = owner_lock(state.clone(), Duration::ZERO).unwrap();
+        let conn = rightkit_db::DbOptions::new(state.join("cortex.db"))
+            .open_writer()
+            .unwrap();
+        conn.execute_batch("CREATE TABLE memories (id TEXT, content TEXT)")
+            .unwrap();
+        write(&conn, "before");
+        std::fs::write(state.join("ready"), "").unwrap();
+        std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap();
+        write(&conn, "after");
+    }
+
+    #[test]
+    fn a_store_is_claimed_for_sealing_only_once_the_resident_has_stopped() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (state, store) = (scratch.path(), scratch.path().join("cortex.db"));
+        let mut resident = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["cortex_key::tests::a_resident_for_the_seal_test", "--exact"])
+            .env(RESIDENT_STATE, state)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        while !state.join("ready").exists() {
+            assert!(resident.try_wait().unwrap().is_none(), "the resident ended");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        let refused = claim_store(true, state, &store).err();
+        assert_eq!(refused.as_deref(), Some(STAYS_PLAIN));
+        assert!(claim_store(false, state, &store).unwrap().is_none());
+        drop(resident.stdin.take());
+        assert!(resident.wait().unwrap().success());
+
+        let _owner = claim_store(true, state, &store).unwrap().unwrap();
+        let conn = rightkit_db::DbOptions::new(&store).open_writer().unwrap();
+        let rows: i64 = conn
+            .query_row("SELECT count(*) FROM memories", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 2);
     }
 }
