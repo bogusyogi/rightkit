@@ -861,7 +861,8 @@ impl SyncRuntime {
         params: &Value,
     ) -> Result<Value, (String, String)> {
         let refuse = |code: &str, message: &str| (code.to_string(), message.to_string());
-        if !self.host.switches().sync {
+        // A wipe is obeyed with sync off too: a revoked computer keeps its key and its copy otherwise.
+        if method != "sync.wipe" && !self.host.switches().sync {
             return Err(refuse("sync_off", self.host.words().sync_off));
         }
         if method.starts_with("sync.key.") && !self.host.on_direct_local_path(device) {

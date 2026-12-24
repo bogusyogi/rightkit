@@ -284,6 +284,20 @@ fn a_computer_revoked_after_another_one_is_wiped_and_only_then_called_told() {
 }
 
 #[test]
+fn a_computer_with_sync_off_obeys_a_wipe_and_refuses_everything_else() {
+    let ((owner, _), (target, runtime)) = (computer("asleep-owner"), computer("asleep-target"));
+    share_key(owner, target);
+    target.sync.store(false, Ordering::SeqCst);
+    let asked = runtime.on_peer("asleep-owner", "sync.key.transfer", &json!({}));
+    assert_eq!(asked.unwrap_err().0, "sync_off");
+    let notice = wipe_notice(owner, target);
+    let told = runtime.on_peer("asleep-owner", "sync.wipe", &notice);
+    assert_eq!(told.unwrap()["outcome"], "wiped");
+    assert!(!has_data(target) && !target.keys.enrolled());
+    clean(&[owner, target]);
+}
+
+#[test]
 fn the_deadman_does_not_count_the_time_sync_was_off() {
     let (host, runtime) = computer("off");
     host.keys.create().unwrap();

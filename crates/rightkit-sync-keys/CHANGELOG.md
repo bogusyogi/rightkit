@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.1
+- Fixed: a computer with sync turned off obeys `sync.wipe` from a paired computer. It answered `sync_off` and kept the key and the synced copy. Written, not compiled.
 - Fixed: a wipe stops the pass in progress and waits for it before it erases anything, and no round runs while a wipe is unfinished; each round tries to finish it. A round over half-erased stores could carry the missing rows to the other computers as deletions. `RevokeWipe::handle_notice_with` takes the host's step for this. New `lastError` word `wipe_unfinished`. Written, not compiled.
 - Fixed: a computer revoked after another one, before it was approved for the new key, is reached: `revoke_device` issues a notice under every key version held, `publish` is called with the version and `notify` answers with `Delivery`. `notified` is true only when the computer answered that it wiped. `published` is false and `older_keys_missing` true when the revoking computer lacks an older key version. Revoking a computer again repeats the notices. The revocation record is one per device and key version (`publish_revocation`, `learned_of_revocation`, which returns `Revocation`).
 - Fixed: the deadman does not count time in which sync was off, does not wipe in the first failed round after a long sleep (`FAILED_ROUNDS`, six hours of running), and counts a round in which the revocation record could be read as reached, also while a family waits for consent or a new key.
