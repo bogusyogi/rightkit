@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (273)
+## Rust crates (274)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -119,6 +119,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-device` | crates.io | 0.5.4 | 0.5.3 | 0.5.4 | staged, not yet published | tauri-host-adapters | Native host services for Right Suite Tauri license and device adapters. |
 | `rightkit-device-link` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | device-link-reliable | Reliable ordered message delivery between linked devices over a relay: sequence numbers, cumulative ACK on handler accept, bounded fragments and buffers, replay after reconnect, skip markers, version fail-closed. Sans-IO, std only. |
 | `rightkit-device-link-core` | crates.io | 0.2.0 | 0.1.4 | 0.2.0 | staged, not yet published | device-link-core | Transport-agnostic device link: pairing, the paired-device registry, the device circle, revocation, resume tickets, per-request authorization, phone policy and host helpers. No iroh, no tokio, no async runtime. |
+| `rightkit-device-link-host` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | device-link-host | The host of a device link: pairing, paired devices, the device circle, the mesh, the phone door, the mailbox and relay admission as one service. The app supplies names, words, settings and its own work. |
 | `rightkit-device-link-types` | crates.io | 0.1.5 | 0.1.4 | 0.1.5 | staged, not yet published | device-link-types | Record types of the device link: device reference, effect classes, principals, paired-device registry records and the signed device-circle records. |
 | `rightkit-dictation-app-runtime` | crates.io | 0.4.0 | 0.3.4 | 0.4.0 | staged, not yet published | dictation-app-runtime | Dictation app runtime: the shell-side engine supervisor (spawn, launch frame, health, restart, sidecar logs) and engine process handle for a dictation app. |
 | `rightkit-dictation-command-host` | crates.io | 0.4.0 | 0.3.8 | 0.4.0 | staged, not yet published | dictation-command-host | Dictation command host: voice command dispatch (keys, app launch, Shortcuts, power with confirmation), text delivery and insertion, focus checks and screen capture for a dictation app. |
