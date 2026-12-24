@@ -11722,7 +11722,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.11"
+version = "0.9.12"
 dependencies = [
  "core-foundation 0.10.1",
  "futures-util",

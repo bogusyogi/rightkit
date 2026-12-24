@@ -8,7 +8,7 @@ Version columns: **Source** is the manifest version. **Published** is the latest
 
 Flags: `ok` means source, published and staged agree. `staged, not yet published` is in-flight work. `private` has no registry record by design. `MISMATCH` needs a release decision.
 
-Flagged mismatches: 1.
+Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
@@ -111,7 +111,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-crash` | crates.io | 0.4.6 | 0.4.5 | 0.4.6 | staged, not yet published | crash-reporting | Privacy-first panic capture, redacted crash reports, native dumps and support bundles for Right Suite apps. |
 | `rightkit-credentials` | crates.io | 0.5.18 | 0.5.17 | 0.5.18 | staged, not yet published | os-credential-store | Per-app OS credential storage for Right Suite apps: Keychain / Credential Manager / Linux Secret Service / Android Keystore, passive presence checks, non-interactive mode, guards that deny, DB-key provisioning, and migration. |
 | `rightkit-crypto` | crates.io | 0.1.4 | 0.1.4 | 0.1.4 | ok | crypto-primitives | Neutral crypto primitives: SHA-256, HMAC, constant-time compare, base64/base64url, hex, BLAKE3, canonical JSON, approval tokens, Ed25519, ECDSA/RSA verify, AES-GCM and ChaCha20-Poly1305, HKDF, PBKDF2, TOTP, RNG and a wiped secret. |
-| `rightkit-daemon` | crates.io | 0.9.12 | 0.9.8 | 0.9.11 | **MISMATCH staged 0.9.11 != source 0.9.12** | local-services | One discovery/auth convention for Right Suite local services: service.json, ranking and takeover, current-user-only Unix socket / named pipe, per-app request allowlist. |
+| `rightkit-daemon` | crates.io | 0.9.12 | 0.9.8 | 0.9.12 | staged, not yet published | local-services | One discovery/auth convention for Right Suite local services: service.json, ranking and takeover, current-user-only Unix socket / named pipe, per-app request allowlist. |
 | `rightkit-daemon-remote` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | daemon-remote | Remote side of a Right Suite daemon: the daemon-api v1 HTTPS host for enrolled devices, the blocking rk-link/1 device client and the rk-relay/1 blind relay protocol. |
 | `rightkit-db` | crates.io | 0.5.14 | 0.5.13 | 0.5.14 | staged, not yet published | sqlite-storage | Correct-by-default SQLite and SQLCipher connection bootstrap for Right Suite apps. |
 | `rightkit-decimal` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | decimal-compare | Exact decimal owner: parse a decimal string, canonical form, total ordering and lt/le/eq/ge/gt comparison with no floats, bounded input, std only. |
