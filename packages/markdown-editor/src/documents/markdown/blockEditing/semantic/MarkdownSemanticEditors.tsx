@@ -1,13 +1,18 @@
-import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { RootContent } from "mdast";
+import { useMemo, useState, type ComponentType, type KeyboardEvent, type ReactNode } from "react";
 import type { MarkdownDocumentCore } from "../../core/MarkdownDocumentCore.js";
-import { buildBlocks } from "../../semanticBlocks.js";
-import { parseToTree } from "../../parseMarkdown.js";
-import type { FaqData } from "../../semanticBlocks.js";
-import type { StepperData } from "../../semanticBlocks.js";
-import type { ComparisonData } from "../../semanticBlocks.js";
-import type { RichTableData } from "../../semanticBlocks.js";
-import { useMarkdownBlockDraft } from "../useMarkdownBlockDraft.js";
+import { MarkdownRawBlockEditor } from "../raw/MarkdownRawBlockEditor.js";
+import {
+  comparisonForm,
+  faqForm,
+  stepperForm,
+  tableForm,
+  type BlockForm,
+  type ComparisonForm,
+  type FaqForm,
+  type StepperForm,
+  type TableForm,
+} from "./semanticBlockForms.js";
+import { useBlockTextAtOpen, useMarkdownBlockDraft } from "../useMarkdownBlockDraft.js";
 import { MarkdownBlockDraftStatus } from "../MarkdownBlockDraftStatus.js";
 
 interface SemanticEditorProps {
@@ -16,25 +21,24 @@ interface SemanticEditorProps {
   onClose?: () => void;
 }
 
-type BlockModel<T> = T | null;
+interface FormProps<T> extends SemanticEditorProps {
+  form: BlockForm<T>;
+}
 
-function useBlockModel<T>(
-  core: MarkdownDocumentCore,
-  range: { from: number; to: number },
-  kind: string,
-): BlockModel<T> {
-  return useMemo(() => {
-    const snap = core.snapshot();
-    const source = snap.logicalSource.slice(range.from, range.to);
-    const tree = parseToTree(source);
-    const blocks = buildBlocks(tree.children);
-    for (const block of blocks) {
-      if (block.kind === "semantic" && block.hit.kind === kind) {
-        return block.hit.data as T;
-      }
-    }
-    return null;
-  }, [core, range.from, range.to, kind]);
+/** The form for the block, or its source when the form could not write all of it back. */
+function formOrSource<T>(
+  read: (source: string) => BlockForm<T> | null,
+  Form: ComponentType<FormProps<T>>,
+) {
+  return function SemanticBlockEditor({ core, range, onClose }: SemanticEditorProps): ReactNode {
+    const text = useBlockTextAtOpen(core, range);
+    const form = useMemo(() => read(text), [text]);
+    return form ? (
+      <Form core={core} range={range} onClose={onClose} form={form} />
+    ) : (
+      <MarkdownRawBlockEditor core={core} range={range} onClose={onClose} />
+    );
+  };
 }
 
 type SemanticDraft = ReturnType<typeof useMarkdownBlockDraft>;
@@ -82,38 +86,13 @@ function discardOnEscape(event: KeyboardEvent, draft: SemanticDraft, onClose?: (
   });
 }
 
-function textFromRootContent(nodes: RootContent[]): string {
-  return nodes
-    .map((node) => {
-      if ("children" in node && Array.isArray(node.children)) {
-        return node.children.map((child) => ("value" in child ? child.value : "")).join("");
-      }
-      return "";
-    })
-    .join("\n");
-}
-
-export function MarkdownFaqEditor({ core, range, onClose }: SemanticEditorProps): ReactNode {
-  const initial = useBlockModel<FaqData>(core, range, "faq");
-  const [items, setItems] = useState<{ question: string; answer: string }[]>(
-    () =>
-      initial?.items.map((item) => ({
-        question: item.question,
-        answer: textFromRootContent(item.answer),
-      })) ?? [],
-  );
+function FaqFields({ core, range, onClose, form }: FormProps<FaqForm>): ReactNode {
+  const [items, setItems] = useState(form.value.items);
   const draft = useMarkdownBlockDraft(core, "faq", range);
 
-  const commit = (next: { question: string; answer: string }[]) => {
+  const commit = (next: FaqForm["items"]) => {
     setItems(next);
-    draft.update(
-      serializeFaq({
-        items: next.map((item) => ({
-          question: item.question,
-          answer: [paragraphNode(item.answer)],
-        })),
-      }),
-    );
+    draft.update(form.write({ items: next }));
   };
 
   return (
@@ -149,16 +128,15 @@ export function MarkdownFaqEditor({ core, range, onClose }: SemanticEditorProps)
   );
 }
 
-export function MarkdownStepperEditor({ core, range, onClose }: SemanticEditorProps): ReactNode {
-  const initial = useBlockModel<StepperData>(core, range, "stepper");
-  const [title, setTitle] = useState(initial?.title ?? "");
-  const [steps, setSteps] = useState(initial?.steps ?? []);
+function StepperFields({ core, range, onClose, form }: FormProps<StepperForm>): ReactNode {
+  const [title, setTitle] = useState(form.value.title ?? "");
+  const [steps, setSteps] = useState(form.value.steps);
   const draft = useMarkdownBlockDraft(core, "stepper", range);
 
   const commit = (nextTitle: string, nextSteps: string[]) => {
     setTitle(nextTitle);
     setSteps(nextSteps);
-    draft.update(serializeStepper({ title: nextTitle || null, steps: nextSteps }));
+    draft.update(form.write({ title: nextTitle || null, steps: nextSteps }));
   };
 
   return (
@@ -194,12 +172,11 @@ export function MarkdownStepperEditor({ core, range, onClose }: SemanticEditorPr
   );
 }
 
-export function MarkdownComparisonEditor({ core, range, onClose }: SemanticEditorProps): ReactNode {
-  const initial = useBlockModel<ComparisonData>(core, range, "comparison");
-  const [leftTitle, setLeftTitle] = useState(initial?.left.title ?? "");
-  const [rightTitle, setRightTitle] = useState(initial?.right.title ?? "");
-  const [leftItems, setLeftItems] = useState(initial?.left.items ?? []);
-  const [rightItems, setRightItems] = useState(initial?.right.items ?? []);
+function ComparisonFields({ core, range, onClose, form }: FormProps<ComparisonForm>): ReactNode {
+  const [leftTitle, setLeftTitle] = useState(form.value.left.title);
+  const [rightTitle, setRightTitle] = useState(form.value.right.title);
+  const [leftItems, setLeftItems] = useState(form.value.left.items);
+  const [rightItems, setRightItems] = useState(form.value.right.items);
   const draft = useMarkdownBlockDraft(core, "comparison", range);
 
   const commit = (next: {
@@ -213,10 +190,9 @@ export function MarkdownComparisonEditor({ core, range, onClose }: SemanticEdito
     setLeftItems(next.leftItems);
     setRightItems(next.rightItems);
     draft.update(
-      serializeComparison({
+      form.write({
         left: { title: next.leftTitle, items: next.leftItems },
         right: { title: next.rightTitle, items: next.rightItems },
-        tone: initial?.tone ?? "neutral",
       }),
     );
   };
@@ -280,23 +256,15 @@ export function MarkdownComparisonEditor({ core, range, onClose }: SemanticEdito
   );
 }
 
-export function MarkdownRichTableEditor({ core, range, onClose }: SemanticEditorProps): ReactNode {
-  const initial = useBlockModel<RichTableData>(core, range, "richTable");
-  const [headers, setHeaders] = useState(initial?.headers ?? []);
-  const [rows, setRows] = useState(initial?.rows ?? []);
+function TableFields({ core, range, onClose, form }: FormProps<TableForm>): ReactNode {
+  const [headers, setHeaders] = useState(form.value.headers);
+  const [rows, setRows] = useState(form.value.rows);
   const draft = useMarkdownBlockDraft(core, "richTable", range);
 
   const commit = (nextHeaders: string[], nextRows: string[][]) => {
     setHeaders(nextHeaders);
     setRows(nextRows);
-    draft.update(
-      serializeRichTable({
-        headers: nextHeaders,
-        rows: nextRows,
-        numericColumns: [],
-        align: [],
-      }),
-    );
+    draft.update(form.write({ headers: nextHeaders, rows: nextRows }));
   };
 
   return (
@@ -353,44 +321,7 @@ export function MarkdownRichTableEditor({ core, range, onClose }: SemanticEditor
   );
 }
 
-function paragraphNode(text: string): {
-  type: "paragraph";
-  children: { type: "text"; value: string }[];
-} {
-  return { type: "paragraph", children: [{ type: "text", value: text }] };
-}
-
-function serializeFaq(data: FaqData): string {
-  return data.items
-    .map((item) => `### Q: ${item.question}\n\n${textFromRootContent(item.answer)}`)
-    .join("\n\n");
-}
-
-function serializeStepper(data: StepperData): string {
-  const lines: string[] = data.title ? [`# ${data.title}`] : [];
-  data.steps.forEach((step, i) => lines.push(`${i + 1}. ${step}`));
-  return lines.join("\n");
-}
-
-function serializeComparison(data: ComparisonData): string {
-  const lines: string[] = [];
-  lines.push(`# ${data.left.title}`, "");
-  data.left.items.forEach((item) => lines.push(`- ${item}`));
-  lines.push("", `# ${data.right.title}`, "");
-  data.right.items.forEach((item) => lines.push(`- ${item}`));
-  return lines.join("\n");
-}
-
-function escapeMarkdownCell(text: string): string {
-  return text.replace(/\|/g, "\\|").replace(/\n/g, " ");
-}
-
-function serializeRichTable(data: RichTableData): string {
-  const rows: string[] = [];
-  rows.push(`| ${data.headers.map(escapeMarkdownCell).join(" | ")} |`);
-  rows.push(`| ${data.headers.map(() => "---").join(" | ")} |`);
-  data.rows.forEach((row) => {
-    rows.push(`| ${row.map(escapeMarkdownCell).join(" | ")} |`);
-  });
-  return rows.join("\n");
-}
+export const MarkdownFaqEditor = formOrSource(faqForm, FaqFields);
+export const MarkdownStepperEditor = formOrSource(stepperForm, StepperFields);
+export const MarkdownComparisonEditor = formOrSource(comparisonForm, ComparisonFields);
+export const MarkdownRichTableEditor = formOrSource(tableForm, TableFields);
