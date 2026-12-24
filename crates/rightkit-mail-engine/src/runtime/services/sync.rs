@@ -522,6 +522,14 @@ impl SyncService {
                     &refresh,
                 )
                 .await;
+                crate::sync::run_labels_sync_step(
+                    app,
+                    &client_id,
+                    &client_secret,
+                    &account_id,
+                    &refresh,
+                )
+                .await;
                 crate::sync::run_contacts_sync_step(
                     app,
                     &client_id,

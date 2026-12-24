@@ -11,6 +11,7 @@
 - **Fixed:** addresses of accounts removed earlier stayed in the database; they are now deleted once, when the store is opened. Not compiled. (audit viewright-004-5)
 - **Fixed:** an account added again within 6 hours of its removal had no contacts. Not compiled. (audit viewright-004-6)
 - **Fixed:** a label deleted in Gmail stayed listed; a full sync now drops the user labels that Gmail no longer lists. Not compiled. (audit viewright-004-7)
+- **Fixed:** that label also stayed listed between full syncs. New `db::replace_labels` and `db::forget_label` for the engine to call. Not compiled. (audit viewright-004-7)
 - **Fixed:** a contact whose name has non-ASCII capitals was not found by name; search now folds both sides the same way. Not compiled. (audit viewright-004-8)
 - **Fixed:** adding a connected account again replaced its custom name; the name is now kept. Not compiled. (audit viewright-004-9)
 - **Breaking:** `db::audit` returns `Result<(), String>`; it used to drop a failed insert. `db::apply_sync_work` stores a sync result, its audit record and its cursor in one transaction, and `safety::guard` refuses an action it cannot record. (bogusyogi/mailright#81)

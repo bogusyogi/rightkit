@@ -47,6 +47,29 @@ pub fn apply_labels(
     Ok(())
 }
 
+/// Bring the stored catalog in line with a label list just fetched whole from Gmail. A failed
+/// fetch has no list to pass here, and an empty one removes nothing.
+pub fn replace_labels(
+    conn: &Connection,
+    account_id: &str,
+    labels: &[LabelInfo],
+) -> Result<(), String> {
+    crate::db::in_txn(conn, || {
+        apply_labels(conn, account_id, labels)?;
+        drop_deleted_labels(conn, account_id, labels)
+    })
+}
+
+/// Remove the catalog row of a user label that Gmail has just deleted. Mail is untouched.
+pub fn forget_label(conn: &Connection, account_id: &str, label_id: &str) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM labels WHERE account_id = ?1 AND id = ?2 AND type = 'user'",
+        params![account_id, label_id],
+    )
+    .map(|_| ())
+    .map_err(|e| format!("forget label: {e}"))
+}
+
 /// Drop the user labels that a full sync's label list no longer has. Gmail sends
 /// the whole list in one reply, and a failed read arrives as an empty list, which
 /// deletes nothing. System labels stay.
@@ -81,6 +104,48 @@ mod tests {
         crate::db::migrations::migrate(&conn).expect("migrate");
         crate::db::ensure_runtime_schema(&conn).expect("ensure runtime schema");
         conn
+    }
+
+    #[test]
+    fn a_label_refresh_or_a_delete_removes_only_the_user_labels_that_are_gone() {
+        let conn = test_conn();
+        let list = |ids: &[(&str, &str)]| -> Vec<LabelInfo> {
+            ids.iter()
+                .map(|(id, kind)| LabelInfo {
+                    id: id.to_string(),
+                    name: id.to_string(),
+                    label_type: kind.to_string(),
+                    color: None,
+                })
+                .collect()
+        };
+        let left = |account: &str| {
+            let mut ids: Vec<String> = list_label_catalog(&conn, account)
+                .unwrap()
+                .into_iter()
+                .map(|l| l.id)
+                .collect();
+            ids.sort();
+            ids
+        };
+        let all = list(&[
+            ("INBOX", "system"),
+            ("Label_1", "user"),
+            ("Label_2", "user"),
+        ]);
+        for account in ["a@x.com", "b@x.com"] {
+            upsert_account(&conn, account).unwrap();
+            replace_labels(&conn, account, &all).unwrap();
+        }
+        replace_labels(&conn, "a@x.com", &[]).unwrap();
+        assert_eq!(left("a@x.com"), ["INBOX", "Label_1", "Label_2"]);
+        let fewer = list(&[("INBOX", "system"), ("Label_2", "user")]);
+        replace_labels(&conn, "a@x.com", &fewer).unwrap();
+        assert_eq!(left("a@x.com"), ["INBOX", "Label_2"]);
+        forget_label(&conn, "a@x.com", "Label_2").unwrap();
+        forget_label(&conn, "a@x.com", "INBOX").unwrap();
+        assert_eq!(left("a@x.com"), ["INBOX"]);
+        assert_eq!(left("b@x.com"), ["INBOX", "Label_1", "Label_2"]);
     }
 
     #[test]

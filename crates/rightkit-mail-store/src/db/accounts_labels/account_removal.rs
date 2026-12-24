@@ -4,7 +4,7 @@ use super::*;
 // cap (L7 added the transactional variant here alongside the original).
 
 /// Settings kept once per account, each under `<name>:<account id>`.
-const ACCOUNT_SETTINGS: [&str; 11] = [
+const ACCOUNT_SETTINGS: [&str; 12] = [
     "contacts_synced_at",
     "delta_failed_ids",
     "download_all_active",
@@ -12,6 +12,7 @@ const ACCOUNT_SETTINGS: [&str; 11] = [
     "download_all_held",
     "download_all_token",
     "full_archive",
+    "labels_synced_at",
     "metadata_backfill_done",
     "metadata_backfill_held",
     "metadata_backfill_token",
