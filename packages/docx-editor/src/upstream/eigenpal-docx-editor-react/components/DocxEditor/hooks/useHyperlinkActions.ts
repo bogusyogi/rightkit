@@ -37,13 +37,23 @@ export function useHyperlinkActions({
       const url = data.url || '';
       const tooltip = data.tooltip;
       const { empty } = view.state.selection;
+      // With only the cursor in a link, that link is the one being edited.
+      const hit = empty ? findHyperlinkRangeAt(view.state) : null;
 
-      if (empty && data.displayText) {
-        insertHyperlink(data.displayText, url, tooltip)(view.state, view.dispatch);
+      if (hit) {
+        const mark = view.state.schema.marks.hyperlink.create({ href: url, tooltip });
+        const tr = view.state.tr;
+        if (data.displayText && data.displayText !== tr.doc.textBetween(hit.start, hit.end)) {
+          const others = (tr.doc.nodeAt(hit.start)?.marks ?? []).filter((m) => m.type !== mark.type);
+          tr.replaceWith(hit.start, hit.end, view.state.schema.text(data.displayText, [...others, mark]));
+        } else {
+          tr.removeMark(hit.start, hit.end, mark.type).addMark(hit.start, hit.end, mark);
+        }
+        view.dispatch(tr);
       } else if (!empty) {
         setHyperlink(url, tooltip)(view.state, view.dispatch);
-      } else if (data.displayText) {
-        insertHyperlink(data.displayText, url, tooltip)(view.state, view.dispatch);
+      } else {
+        insertHyperlink(data.displayText || url, url, tooltip)(view.state, view.dispatch);
       }
 
       hyperlinkDialog.close();

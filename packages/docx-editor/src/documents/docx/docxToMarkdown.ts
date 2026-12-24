@@ -12,12 +12,14 @@ function runText(run: Run): string {
   return out;
 }
 
+const escaped = (text: string) => text.replace(/([\\*_`[\]|])/g, "\\$1");
+
 function styledRun(run: Run): string {
   const text = runText(run);
   if (!text.trim()) return text;
   const lead = text.match(/^\s*/)?.[0] ?? "";
   const trail = text.match(/\s*$/)?.[0] ?? "";
-  let core = text.trim().replace(/([\\*_`[\]|])/g, "\\$1");
+  let core = escaped(text.trim());
   const f = run.formatting;
   if (f?.bold && f?.italic) core = `***${core}***`;
   else if (f?.bold) core = `**${core}**`;
@@ -26,19 +28,29 @@ function styledRun(run: Run): string {
   return lead + core + trail;
 }
 
-function inline(items: readonly Inline[]): string {
+/** What a reader sees: inserted and moved-in text, field results and content controls, not deleted text. */
+function inlineText(items: readonly Inline[]): string {
   let out = "";
   for (const item of items) {
     if (item.type === "run") out += styledRun(item);
     else if (item.type === "hyperlink") {
       const label = item.children.map((c) => (c.type === "run" ? styledRun(c) : "")).join("");
-      out += item.href && label.trim() ? `[${label.trim()}](${item.href})` : label;
-    } else if (item.type === "insertion") {
-      out += inline((item as unknown as { content: Inline[] }).content ?? []);
-    }
+      // A bar in the address would split a table cell.
+      out += item.href && label.trim() ? `[${label.trim()}](${item.href.replace(/\|/g, "%7C")})` : label;
+    } else if (item.type === "complexField") out += inlineText(item.fieldResult);
+    else if (item.type === "mathEquation") out += escaped(item.plainText ?? "");
+    else if (
+      item.type === "insertion" ||
+      item.type === "moveTo" ||
+      item.type === "simpleField" ||
+      item.type === "inlineSdt"
+    )
+      out += inlineText(item.content);
   }
-  return out.replace(/[ \t]+/g, " ").trim();
+  return out;
 }
+
+const inline = (items: readonly Inline[]) => inlineText(items).replace(/[ \t]+/g, " ").trim();
 
 function paragraph(p: Paragraph): string {
   const text = inline(p.content);
@@ -78,7 +90,7 @@ function nestedTableText(t: Table): string {
 
 function table(t: Table): string {
   const rows = t.rows.map((row) =>
-    row.cells.map((cell) => cellText(cell.content).replace(/\|/g, "\\|")),
+    row.cells.map((cell) => cellText(cell.content)),
   );
   if (!rows.length) return "";
   const width = Math.max(...rows.map((r) => r.length), 1);

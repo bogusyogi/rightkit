@@ -12,6 +12,7 @@ import type { CSSProperties } from 'react';
 import type { SectionProperties } from '@eigenpal/docx-editor-core/types/document';
 import { TWIPS_PER_INCH } from '../../coreUtils';
 import { useTranslation } from '../../i18n';
+import { enterConfirms } from './enterConfirms';
 
 /** Common page sizes in twips (width x height in portrait orientation) */
 const PAGE_SIZES = [
@@ -240,7 +241,7 @@ export function PageSetupDialog({
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
-      if (e.key === 'Enter') handleApply();
+      if (enterConfirms(e)) handleApply();
     },
     [onClose, handleApply]
   );

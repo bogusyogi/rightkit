@@ -118,7 +118,7 @@ export function useKeyboardShortcuts({
         } else if (e.key.toLowerCase() === 'k') {
           e.preventDefault();
           const view = pagedEditorRef.current?.getView();
-          if (view) {
+          if (view?.editable) {
             const selectedText = getSelectedText(view.state);
             const existingLink = getHyperlinkAttrs(view.state);
             if (existingLink) {
