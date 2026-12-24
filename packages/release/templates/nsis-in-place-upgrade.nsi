@@ -29,6 +29,23 @@ ManifestDPIAwareness PerMonitorV2
 ;   RK_CHECK_RUNNING_BY_NAME         the running-app check is given the program's file name, not its path
 ;   RK_KEEP_UNINSTALLER_ON_REINSTALL an uninstall chosen on the reinstall page leaves uninstall.exe and the folder
 ;   RK_HOW_TO_INSTALL_OLD_KEY        that page's subtitle reads only the old `choowHowToInstall` string
+;   RK_NO_REINSTALL_PAGE             no maintenance page at all; a disabled downgrade is then refused in every mode
+;   RK_NEVER_STOP_APP                neither installer nor uninstaller stops a running app
+;   RK_KEEP_APP_DATA                 no "delete app data" box; the uninstaller keeps app data and forgets the install folder
+;   RK_FIXED_INSTALL_ROOT            a per-user install defaults to $LOCALAPPDATA\<product>, whatever /D or an earlier install say
+;   RK_REFRESH_SHORTCUT_IDENTITIES   existing shortcuts get the bundle id as AUMID again on every install
+;   RK_KEEP_URL_SCHEMES              the uninstaller leaves the deep-link scheme keys
+;   RK_NO_AUTO_CLOSE                 passive and update runs leave the progress window open
+;   RK_INSTALL_LOG                   steps are appended to $INSTDIR\logs\install-<version>.log
+;   RK_VERIFIED_INSTALL              a plain install that refuses while a program file is held (20 s wait), checks the
+;                                    copy, and on failure removes only what a first install wrote. The app defines:
+;                                      RK_REQUIRED_FILE        a program file under $INSTDIR that must also be free and present
+;                                      RK_TEXT_STILL_RUNNING   shown when a program file stays held
+;                                      RK_TEXT_NO_ROLLBACK     logged when an install over an existing one fails
+;                                      !macro RK_ABORT_INSTALL_FAILED STEP CODE LOG   the app's Abort message
+;                                    and may define !macro RK_APP_BEFORE_COPY, run after the files are known to be free
+;   RK_REFUSE_UNINSTALL_WHILE_HELD   the uninstaller removes nothing while the program (or RK_REQUIRED_FILE) is held for
+;                                    20 s; the app defines RK_TEXT_UNINSTALL_STILL_RUNNING
 
 !include MUI2.nsh
 !include FileFunc.nsh
@@ -81,6 +98,30 @@ ${StrLoc}
 !define UNINSTALLERSIGNCOMMAND "{{uninstaller_sign_cmd}}"
 !define ESTIMATEDSIZE "{{estimated_size}}"
 !define STARTMENUFOLDER "{{start_menu_folder}}"
+
+!ifdef RK_VERIFIED_INSTALL
+  !define /ifndef RK_PLAIN_INSTALL
+  Var RkInstallStep
+  Var RkHadInstall
+!endif
+!ifdef RK_SHORTCUT_AUMID
+  !define /ifndef RK_REFRESH_SHORTCUT_IDENTITIES
+!endif
+
+; >>> rk-log
+!macro RkLog TEXT
+  !ifdef RK_INSTALL_LOG
+    CreateDirectory "$INSTDIR\logs"
+    ClearErrors
+    FileOpen $9 "$INSTDIR\logs\install-${VERSION}.log" a
+    ${IfNot} ${Errors}
+      FileSeek $9 0 END
+      FileWrite $9 "${TEXT}$\r$\n"
+      FileClose $9
+    ${EndIf}
+  !endif
+!macroend
+; <<< rk-log
 
 Var PassiveMode
 Var UpdateMode
@@ -206,6 +247,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 ; 4. Custom page to ask user if he wants to reinstall/uninstall
 ;    only if a previous installation was detected
+!ifndef RK_NO_REINSTALL_PAGE
 Var ReinstallPageCheck
 Page custom PageReinstall PageLeaveReinstall
 
@@ -442,6 +484,7 @@ Function PageLeaveReinstall
     !endif
   reinst_done:
 FunctionEnd
+!endif
 
 ; 5. Choose install directory page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
@@ -481,6 +524,7 @@ FunctionEnd
 
 ; Uninstaller Pages
 ; 1. Confirm uninstall page
+!ifndef RK_KEEP_APP_DATA
 Var DeleteAppDataCheckbox
 Var DeleteAppDataCheckboxState
 !define /ifndef WS_EX_LAYOUTRTL         0x00400000
@@ -518,6 +562,7 @@ FunctionEnd
 Function un.ConfirmLeave
   SendMessage $DeleteAppDataCheckbox ${BM_GETCHECK} 0 0 $DeleteAppDataCheckboxState
 FunctionEnd
+!endif
 !define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipIfPassive
 !insertmacro MUI_UNPAGE_CONFIRM
 
@@ -588,14 +633,24 @@ Function .onInit
     !insertmacro MULTIUSER_INIT
   !endif
 
+  !ifdef RK_FIXED_INSTALL_ROOT
+    StrCpy $INSTDIR "$LOCALAPPDATA\${PRODUCTNAME}"
+  !endif
+
   ; Abort downgrades if they are disabled, in the modes that skip the reinstall page choice:
   ; silent, passive and update
   !if "${ALLOWDOWNGRADES}" == "false"
+  !ifndef RK_NO_REINSTALL_PAGE
   ${If} ${Silent}
   ${OrIf} $PassiveMode = 1
   ${OrIf} $UpdateMode = 1
+  !endif
     ; Compare with the same installation the reinstall page would: a WiX one first
-    Call FindWixInstall
+    !ifndef RK_NO_REINSTALL_PAGE
+      Call FindWixInstall
+    !else
+      StrCpy $R6 ""
+    !endif
     ${If} $R6 != ""
       ReadRegStr $R0 HKLM "$R6" "DisplayVersion"
     ${Else}
@@ -617,7 +672,9 @@ Function .onInit
       ${EndIf}
       Abort
     ${EndIf}
+  !ifndef RK_NO_REINSTALL_PAGE
   ${EndIf}
+  !endif
   !endif
 FunctionEnd
 
@@ -931,20 +988,95 @@ FunctionEnd
 ; <<< rk-rollback-functions
 !endif
 
+; >>> rk-require-closed (the NSIS tests build installers and uninstallers from this block)
+; Stack: a program file. Waits 20 seconds for it to be free and refuses otherwise; nothing is stopped. NSIS keeps
+; installer and uninstaller functions apart, so each side that asks gets its own copy.
+!macro RkRequireClosedFunction PREFIX TEXT
+Function ${PREFIX}RkRequireClosed
+  Exch $0
+  Push $R1
+  StrCpy $R1 0
+  ${DoWhile} ${FileExists} "$0"
+    ClearErrors
+    FileOpen $9 "$0" a
+    ${IfNot} ${Errors}
+      FileClose $9
+      ${ExitDo}
+    ${EndIf}
+    IntOp $R1 $R1 + 1
+    ${If} $R1 >= 40
+      !insertmacro RkLog "refused: $0 is in use"
+      Abort "${TEXT}"
+    ${EndIf}
+    Sleep 500
+  ${Loop}
+  Pop $R1
+  Pop $0
+FunctionEnd
+!macroend
+!ifdef RK_VERIFIED_INSTALL
+  !insertmacro RkRequireClosedFunction "" "${RK_TEXT_STILL_RUNNING}"
+!endif
+!ifdef RK_REFUSE_UNINSTALL_WHILE_HELD
+  !insertmacro RkRequireClosedFunction "un." "${RK_TEXT_UNINSTALL_STILL_RUNNING}"
+!endif
+; <<< rk-require-closed
+
+!ifdef RK_VERIFIED_INSTALL
+; >>> rk-verified-functions (nsis-verified-install.test.mjs builds an installer from this block)
+; No copy of the previous version exists, so an install over one is left as it is; only a first install is cleared.
+Function RkInstallFailed
+  !insertmacro RkLog "$RkInstallStep exit=$R0"
+  ${If} $RkHadInstall = 1
+    !insertmacro RkLog "${RK_TEXT_NO_ROLLBACK}"
+  ${Else}
+    Delete "$INSTDIR\${MAINBINARYNAME}.exe"
+    {{#each resources}}
+      Delete "$INSTDIR\\{{this.[1]}}"
+    {{/each}}
+    {{#each binaries}}
+      Delete "$INSTDIR\\{{this}}"
+    {{/each}}
+  ${EndIf}
+  !insertmacro RK_ABORT_INSTALL_FAILED "$RkInstallStep" "$R0" "$INSTDIR\logs\install-${VERSION}.log"
+FunctionEnd
+; <<< rk-verified-functions
+!endif
+
 Section Install
   SetOutPath $INSTDIR
+  !insertmacro RkLog "install ${VERSION} begin"
 
   !ifmacrodef NSIS_HOOK_PREINSTALL
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
 
+  !ifndef RK_NEVER_STOP_APP
   !ifdef RK_CHECK_RUNNING_BY_NAME
     !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
   !else
     !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
   !endif
+  !endif
 
   !ifdef RK_PLAIN_INSTALL
+  ; >>> rk-plain-install (nsis-verified-install.test.mjs builds an installer from this block)
+    !ifdef RK_VERIFIED_INSTALL
+      StrCpy $RkHadInstall 0
+      ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+        StrCpy $RkHadInstall 1
+      ${EndIf}
+      Push "$INSTDIR\${MAINBINARYNAME}.exe"
+      Call RkRequireClosed
+      Push "$INSTDIR\${RK_REQUIRED_FILE}"
+      Call RkRequireClosed
+      !ifmacrodef RK_APP_BEFORE_COPY
+        !insertmacro RK_APP_BEFORE_COPY
+      !endif
+      StrCpy $RkInstallStep "extract-in-place"
+      ClearErrors
+    !endif
+
     ; Copy main executable
     File "${MAINBINARYSRCPATH}"
 
@@ -960,6 +1092,20 @@ Section Install
     {{#each binaries}}
       File /a "/oname={{this}}" "{{no-escape @key}}"
     {{/each}}
+
+    !ifdef RK_VERIFIED_INSTALL
+      ${If} ${Errors}
+        Call RkInstallFailed
+      ${EndIf}
+      !insertmacro RkLog "extract-in-place ok"
+      StrCpy $RkInstallStep "verify-install"
+      ${IfNot} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+      ${OrIfNot} ${FileExists} "$INSTDIR\${RK_REQUIRED_FILE}"
+        Call RkInstallFailed
+      ${EndIf}
+      !insertmacro RkLog "verify-install ok"
+    !endif
+  ; <<< rk-plain-install
   !else
   ; >>> rk-install-files (nsis-in-place-rollback.test.mjs builds an installer from this block)
   ; A killed installer may have left the previous files set aside: put them back first.
@@ -1129,18 +1275,22 @@ Section Install
   ${EndIf}
 
   ; Update and repair keep existing shortcuts, so their AUMID is rewritten here
-  !ifdef RK_SHORTCUT_AUMID
+  !ifdef RK_REFRESH_SHORTCUT_IDENTITIES
     Call RkRefreshShortcutIdentities
   !endif
 
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
+  !insertmacro RkLog "register ok"
+  !insertmacro RkLog "install ${VERSION} complete"
 
   ; Auto close this page for passive mode
+  !ifndef RK_NO_AUTO_CLOSE
   ${If} $PassiveMode = 1
     SetAutoClose true
   ${EndIf}
+  !endif
 SectionEnd
 
 Function .onInstSuccess
@@ -1176,16 +1326,29 @@ Function un.onInit
   ${EndIf}
 FunctionEnd
 
+; >>> rk-uninstall (nsis-uninstall.test.mjs builds an uninstaller from this block)
 Section Uninstall
 
   !ifmacrodef NSIS_HOOK_PREUNINSTALL
     !insertmacro NSIS_HOOK_PREUNINSTALL
   !endif
 
+  !ifndef RK_NEVER_STOP_APP
   !ifdef RK_CHECK_RUNNING_BY_NAME
     !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
   !else
     !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !endif
+  !endif
+
+  ; Before anything is removed: a program still running would keep its files and lose its uninstall entry.
+  !ifdef RK_REFUSE_UNINSTALL_WHILE_HELD
+    Push "$INSTDIR\${MAINBINARYNAME}.exe"
+    Call un.RkRequireClosed
+    !ifdef RK_REQUIRED_FILE
+      Push "$INSTDIR\${RK_REQUIRED_FILE}"
+      Call un.RkRequireClosed
+    !endif
   !endif
 
   ; Delete the app directory and its content from disk
@@ -1210,12 +1373,14 @@ Section Uninstall
   {{/each}}
 
   ; Delete deep links
+  !ifndef RK_KEEP_URL_SCHEMES
   {{#each deep_link_protocols as |protocol| ~}}
     ReadRegStr $R7 SHCTX "Software\Classes\\{{protocol}}\shell\open\command" ""
     ${If} $R7 == "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
       DeleteRegKey SHCTX "Software\Classes\\{{protocol}}"
     ${EndIf}
   {{/each}}
+  !endif
 
 
   ; Delete uninstaller
@@ -1278,6 +1443,10 @@ Section Uninstall
 
   ; Delete app data if the checkbox is selected
   ; and if not updating
+  !ifdef RK_KEEP_APP_DATA
+  DeleteRegKey SHCTX "${MANUPRODUCTKEY}"
+  DeleteRegKey /ifempty SHCTX "${MANUKEY}"
+  !else
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
     ; Clear the install location $INSTDIR from registry
@@ -1293,17 +1462,21 @@ Section Uninstall
     RmDir /r "$APPDATA\${BUNDLEID}"
     RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
   ${EndIf}
+  !endif
 
   !ifmacrodef NSIS_HOOK_POSTUNINSTALL
     !insertmacro NSIS_HOOK_POSTUNINSTALL
   !endif
 
   ; Auto close if passive mode or updating
+  !ifndef RK_NO_AUTO_CLOSE
   ${If} $PassiveMode = 1
   ${OrIf} $UpdateMode = 1
     SetAutoClose true
   ${EndIf}
+  !endif
 SectionEnd
+; <<< rk-uninstall
 
 Function RestorePreviousInstallLocation
   ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
@@ -1372,7 +1545,7 @@ Function CreateOrUpdateStartMenuShortcut
   !endif
 FunctionEnd
 
-!ifdef RK_SHORTCUT_AUMID
+!ifdef RK_REFRESH_SHORTCUT_IDENTITIES
 Function RkRefreshShortcutIdentities
   !if "${STARTMENUFOLDER}" != ""
     IfFileExists "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" 0 +2

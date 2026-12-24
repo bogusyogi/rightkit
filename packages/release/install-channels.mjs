@@ -4,9 +4,10 @@ import { resolveCloudflareApiToken } from "./protected-credentials.mjs";
 import { PublicationError } from "./publication-artifacts.mjs";
 import { uploadVerifiedR2File } from "./r2-verified-upload.mjs";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { importReleaseConfig } from "./release-config.mjs";
 
 export class InstallChannelsError extends Error {
   constructor(message) { super(message); this.name = "InstallChannelsError"; this.code = "RK_INSTALL_CHANNELS"; }
@@ -289,7 +290,76 @@ export async function publishInstallScripts(rawFacts, out, { approve, env = proc
   return planned.map((item) => item.key);
 }
 
+// The facts of one release, read from the app's release and Tauri configs and the installers on disk. The app's
+// `installChannels` section gives the wording: { description, homepage, windowsExe }.
+export function appChannelFacts({ config, tauri, host, downloadHost, tap, macDmg, windowsInstaller }) {
+  const channels = config.installChannels;
+  if (!isObject(channels)) fail("the release config declares no installChannels section");
+  const base = downloadHost.replace(/\/+$/, "");
+  const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+  const object = (platform, file) => ({
+    url: `${base}/${config.targets?.[platform]?.installer?.artifacts?.[0]?.versionedKey}`,
+    sha256: sha256(file),
+    size: statSync(file).size,
+  });
+  const facts = {
+    app: config.app,
+    productName: tauri.productName,
+    version: tauri.version,
+    publisher: tauri.bundle?.publisher,
+    description: channels.description,
+    homepage: channels.homepage,
+    host,
+  };
+  if (tap) facts.tap = tap;
+  facts.mac = {
+    ...object("mac", macDmg),
+    teamId: tauri.bundle?.macOS?.providerShortName,
+    bundleId: tauri.identifier,
+    appName: `${tauri.productName}.app`,
+    destination: "/Applications",
+  };
+  if (windowsInstaller) {
+    facts.windows = {
+      ...object("win", windowsInstaller),
+      signerSubject: `CN=${tauri.bundle?.publisher}`,
+      installDirectory: `%LOCALAPPDATA%\\${tauri.productName}`,
+      exe: channels.windowsExe,
+    };
+  }
+  renderInstallChannels(facts);
+  return facts;
+}
+
+const FACTS_USAGE = "usage: right-release install-channels facts --config <release config> --host <https origin> --download-host <https origin> [--tap <owner/name>] --mac-dmg <path> [--windows-installer <path>] --out <facts.json>";
+
+async function factsMain(argv) {
+  const refuse = (message) => { console.error(`right-release install-channels facts: ${message}\n${FACTS_USAGE}`); return 2; };
+  const known = new Set(["--config", "--host", "--download-host", "--tap", "--mac-dmg", "--windows-installer", "--out"]);
+  const opts = {};
+  for (let i = 0; i < argv.length; i += 2) {
+    const flag = argv[i];
+    if (!known.has(flag)) return refuse(`unknown flag: ${flag}`);
+    const value = argv[i + 1];
+    if (value === undefined || value.startsWith("--")) return refuse(`missing value for ${flag}`);
+    opts[flag.slice(2)] = value;
+  }
+  for (const required of ["config", "host", "download-host", "mac-dmg", "out"]) if (!opts[required]) return refuse(`missing --${required}`);
+  try {
+    const configPath = path.resolve(opts.config);
+    const config = await importReleaseConfig(configPath);
+    const tauri = JSON.parse(readFileSync(path.resolve(path.dirname(configPath), config.legal?.tauriConfig ?? "src-tauri/tauri.conf.json"), "utf8"));
+    const facts = appChannelFacts({ config, tauri, host: opts.host, downloadHost: opts["download-host"], tap: opts.tap, macDmg: opts["mac-dmg"], windowsInstaller: opts["windows-installer"] });
+    writeFileSync(opts.out, `${JSON.stringify(facts, null, 2)}\n`);
+    console.log(`facts: ${opts.out}`);
+    console.log(`mac sha256: ${facts.mac.sha256}`);
+    if (facts.windows) console.log(`windows sha256: ${facts.windows.sha256}`);
+    return 0;
+  } catch (error) { console.error(`right-release install-channels facts: ${error.message}`); return 1; }
+}
+
 export async function main(argv = process.argv.slice(2)) {
+  if (argv[0] === "facts") return factsMain(argv.slice(1));
   let factsFile; let out; let check = false; let approve;
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === "--facts" && argv[i + 1]) { factsFile = argv[i + 1]; i += 1; }
