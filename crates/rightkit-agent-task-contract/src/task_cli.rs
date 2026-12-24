@@ -72,6 +72,27 @@ pub trait TaskHost {
     fn texts(&self) -> TaskTexts {
         TaskTexts::default()
     }
+    /// Refuses a command whose tool ([`tool_name`]) the application has switched off. The
+    /// default admits every command.
+    fn admit(&self, _tool: &str) -> Result<(), CliError> {
+        Ok(())
+    }
+}
+
+/// The agent tool each task command is, for an application that switches tools on and off.
+pub fn tool_name(command: &str) -> Option<&'static str> {
+    match command {
+        "submit" => Some("task_submit"),
+        "ask" => Some("task_ask"),
+        "act" => Some("task_act"),
+        "status" => Some("task_status"),
+        "result" => Some("task_result"),
+        "cancel" => Some("task_cancel"),
+        "events" => Some("task_events"),
+        "list" => Some("task_list"),
+        "journal" => Some("task_journal"),
+        _ => None,
+    }
 }
 
 use std::io::Read;
@@ -150,6 +171,9 @@ pub fn run(host: &dyn TaskHost, arguments: Vec<String>) -> Result<(), CliError> 
         return Ok(());
     }
     let command = arguments.remove(0);
+    if let Some(tool) = tool_name(&command) {
+        host.admit(tool)?;
+    }
     match command.as_str() {
         "submit" => submit(host, arguments),
         "ask" => send_request(host, arguments, AGENT_REQUEST_KIND),
@@ -720,6 +744,14 @@ mod tests {
         fn submitter_chat(&self) -> Option<String> {
             None
         }
+    }
+
+    #[test]
+    fn every_task_command_is_a_tool_and_nothing_else_is() {
+        assert_eq!(tool_name("ask"), Some("task_ask"));
+        assert_eq!(tool_name("journal"), Some("task_journal"));
+        assert_eq!(tool_name("help"), None);
+        assert_eq!(tool_name("--help"), None);
     }
 
     #[test]
