@@ -28,6 +28,10 @@ pub enum ShellCommandClassification {
 #[derive(Debug, Clone)]
 struct PlainCommand {
     words: Vec<String>,
+    /// `words` with the quotes and backslashes of unquoted words removed.
+    unquoted: Vec<String>,
+    /// The shell may see other words than `words`.
+    obscured: bool,
 }
 
 impl PlainCommand {
@@ -164,34 +168,31 @@ fn classify_posix(command: &str, depth: usize, sandboxed: bool) -> ShellCommandC
         );
     }
 
+    let destructive = commands.iter().any(|parsed| {
+        segment_is_destructive(parsed.words()) || segment_is_destructive(&parsed.unquoted)
+    });
     for parsed in &commands {
-        let raw = parsed.words();
-        let inner = unwrap_wrappers(raw);
-        if let Some(script) = shell_dash_c_script(inner) {
-            if let ShellCommandClassification::RequiresApproval {
-                reason,
-                destructive,
-            } = classify_posix(script, depth + 1, sandboxed)
-            {
-                return approval_with_destructive(
-                    format!("nested shell requires approval: {reason}"),
-                    destructive,
-                );
-            }
-            continue;
+        let mut refused = segment_refusal(parsed.words(), depth, sandboxed);
+        if refused.is_none() && parsed.unquoted != parsed.words {
+            refused = segment_refusal(&parsed.unquoted, depth, sandboxed);
         }
-        if !(command_is_routine(inner) || (sandboxed && command_is_routine_when_sandboxed(inner))) {
-            return approval_with_destructive(
-                format!(
-                    "shell segment is not on the AutoSafe command allowlist: {}",
-                    display_segment(inner)
-                ),
-                segment_is_destructive(inner),
-            );
+        if let Some((reason, nested_destructive)) = refused {
+            return approval_with_destructive(reason, destructive || nested_destructive);
         }
     }
 
-    // Last, so that a destructive command on such a path keeps its destructive mark.
+    // These come after the segments, so that a destructive command keeps its mark.
+    let continued = command.contains("\\\n");
+    if (!sandboxed && (continued || commands.iter().any(|parsed| parsed.obscured)))
+        || has_hidden_separator(command)
+        || parser_misses_text(tree.root_node(), command)
+    {
+        return approval_with_destructive(
+            "shell command is written in a way the classifier does not read",
+            destructive,
+        );
+    }
+
     if let Some(path) = withheld_read_path(tree.root_node(), command) {
         return approval(format!(
             "shell command names a credential or key path the file tools refuse to read: {path}"
@@ -200,6 +201,128 @@ fn classify_posix(command: &str, depth: usize, sandboxed: bool) -> ShellCommandC
 
     ShellCommandClassification::Routine
 }
+
+/// Why one segment asks, and whether a script nested in it is destructive.
+fn segment_refusal(words: &[String], depth: usize, sandboxed: bool) -> Option<(String, bool)> {
+    // A script is read behind any wrapper, so that its destructive mark is kept.
+    let loose = unwrap_wrappers(words, true);
+    let inner = unwrap_wrappers(words, false);
+    if let Some(script) = shell_dash_c_script(loose) {
+        if let ShellCommandClassification::RequiresApproval {
+            reason,
+            destructive,
+        } = classify_posix(script, depth + 1, sandboxed)
+        {
+            return Some((
+                format!("nested shell requires approval: {reason}"),
+                destructive,
+            ));
+        }
+        if loose.len() == inner.len() && program_name(&inner[0]).is_some() {
+            return None;
+        }
+    }
+    if command_is_routine(inner) || (sandboxed && command_is_routine_when_sandboxed(inner)) {
+        return None;
+    }
+    Some((
+        format!(
+            "shell segment is not on the AutoSafe command allowlist: {}",
+            display_segment(inner)
+        ),
+        segment_is_destructive(inner),
+    ))
+}
+
+/// The shell splits words only at spaces, tabs and newlines; the parser also splits at
+/// other blank characters, which can turn a command into a comment.
+fn has_hidden_separator(command: &str) -> bool {
+    command
+        .chars()
+        .any(|c| (c.is_control() && c != '\n' && c != '\t') || (!c.is_ascii() && c.is_whitespace()))
+}
+
+/// Whether the shell may run or pass on text that the parser does not show as words:
+/// arguments after a redirect, backticks in an unquoted heredoc, and a `#` it takes for a
+/// comment although the shell reads it as part of a word.
+fn parser_misses_text(root: Node<'_>, src: &str) -> bool {
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        let mut cursor = node.walk();
+        match node.kind() {
+            "comment" => {
+                let before = &src[..node.start_byte()];
+                let starts_word = before.is_empty()
+                    || before.ends_with([' ', '\t', '\n', ';', '&', '|', '('])
+                        && !["\\ ", "\\\t", "\\\n"]
+                            .iter()
+                            .any(|escape| before.ends_with(escape));
+                if !starts_word {
+                    return true;
+                }
+            }
+            "file_redirect" => {
+                if node
+                    .children_by_field_name("destination", &mut cursor)
+                    .count()
+                    > 1
+                {
+                    return true;
+                }
+            }
+            "heredoc_redirect" => {
+                if node
+                    .children_by_field_name("argument", &mut cursor)
+                    .next()
+                    .is_some()
+                {
+                    return true;
+                }
+                let quoted = node.children(&mut cursor).any(|child| {
+                    child.kind() == "heredoc_start"
+                        && child
+                            .utf8_text(src.as_bytes())
+                            .is_ok_and(|start| start.contains(['\'', '"', '\\']))
+                });
+                let has_backtick = node
+                    .utf8_text(src.as_bytes())
+                    .map_or(true, |text| text.contains('`'));
+                if !quoted && has_backtick {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        stack.extend(node.children(&mut cursor));
+    }
+    false
+}
+
+/// The name of a program written bare or as a system path. `./env` is the project's own file.
+fn program_name(word: &str) -> Option<&str> {
+    let name = word
+        .strip_prefix("/usr/bin/")
+        .or_else(|| word.strip_prefix("/bin/"))
+        .unwrap_or(word);
+    (!name.contains(['/', '\\'])).then_some(name)
+}
+
+/// The text of one unquoted word without quoting, and whether the shell may read it
+/// differently from how it is written.
+fn read_unquoted(raw: &str) -> (String, bool) {
+    if raw.contains(['\\', '\'', '"']) {
+        return (raw.replace(['\\', '\'', '"'], ""), true);
+    }
+    let braces = raw.contains('{') && (raw.contains(',') || raw.contains(".."));
+    (raw.to_owned(), braces)
+}
+
+/// Programs with an option that writes or runs something: a wildcard at the start of an
+/// argument could expand to a file named like that option.
+const GLOB_SENSITIVE: &[&str] = &[
+    "cargo", "date", "diff", "file", "find", "git", "go", "hostname", "kubectl", "npm", "pnpm",
+    "printf", "rg", "sed", "sort", "test", "tree", "yarn",
+];
 
 fn approval(reason: impl Into<String>) -> ShellCommandClassification {
     approval_with_destructive(reason, false)
@@ -357,20 +480,27 @@ fn parse_plain_command_from_node(
     if command.kind() != "command" {
         return None;
     }
-    let mut words = Vec::new();
+    let mut words: Vec<String> = Vec::new();
+    let mut unquoted: Vec<String> = Vec::new();
+    let mut obscured = false;
     let mut cursor = command.walk();
     for child in command.named_children(&mut cursor) {
+        let text = child.utf8_text(src.as_bytes()).ok()?;
         match child.kind() {
             "variable_assignment" => {}
-            "command_name" => {
-                let word = child.named_child(0)?;
-                if word.kind() != "word" {
+            "command_name" | "word" | "number" | "concatenation" => {
+                if child.kind() == "command_name" && child.named_child(0)?.kind() != "word" {
                     return None;
                 }
-                words.push(word.utf8_text(src.as_bytes()).ok()?.to_owned());
-            }
-            "word" | "number" => {
-                words.push(child.utf8_text(src.as_bytes()).ok()?.to_owned());
+                let (plain, hidden) = read_unquoted(text);
+                let wildcard = !words.is_empty()
+                    && text.starts_with(['*', '?', '['])
+                    && words
+                        .iter()
+                        .any(|word| GLOB_SENSITIVE.contains(&word.as_str()));
+                obscured |= hidden || wildcard;
+                words.push(text.to_owned());
+                unquoted.push(plain);
             }
             "string" => {
                 // A double-quoted string of literal text only. The parser splits the text
@@ -393,35 +523,36 @@ fn parse_plain_command_from_node(
                         return None;
                     }
                 }
-                let text = child.utf8_text(src.as_bytes()).ok()?;
-                words.push(
-                    text.strip_prefix('"')
-                        .and_then(|text| text.strip_suffix('"'))?
-                        .to_owned(),
-                );
+                let inside = text
+                    .strip_prefix('"')
+                    .and_then(|text| text.strip_suffix('"'))?;
+                obscured |= inside.contains(['\\', '`']);
+                words.push(inside.to_owned());
+                unquoted.push(inside.to_owned());
             }
             "raw_string" => {
-                let text = child.utf8_text(src.as_bytes()).ok()?;
-                words.push(
-                    text.strip_prefix('\'')
-                        .and_then(|text| text.strip_suffix('\''))?
-                        .to_owned(),
-                );
-            }
-            "concatenation" => {
-                words.push(child.utf8_text(src.as_bytes()).ok()?.to_owned());
+                let inside = text
+                    .strip_prefix('\'')
+                    .and_then(|text| text.strip_suffix('\''))?;
+                words.push(inside.to_owned());
+                unquoted.push(inside.to_owned());
             }
             // Under the sandbox an argument may be an expansion; it stays an opaque word (its
             // raw text). The program itself must be a literal word (`command_name` above).
             "simple_expansion" | "expansion" | "command_substitution" | "ansi_c_string"
                 if sandboxed =>
             {
-                words.push(child.utf8_text(src.as_bytes()).ok()?.to_owned());
+                words.push(text.to_owned());
+                unquoted.push(text.to_owned());
             }
             _ => return None,
         }
     }
-    Some(PlainCommand { words })
+    Some(PlainCommand {
+        words,
+        unquoted,
+        obscured,
+    })
 }
 
 fn is_env_assignment(token: &str) -> bool {
@@ -464,8 +595,14 @@ fn env_scan(command: &[String]) -> usize {
     index
 }
 
-fn strip_wrapper_command(command: &[String]) -> Option<&[String]> {
-    let head = command.first()?.rsplit(['/', '\\']).next()?;
+/// `loose` matches a wrapper by file name alone; it is only for finding what to refuse.
+fn strip_wrapper_command(command: &[String], loose: bool) -> Option<&[String]> {
+    let first = command.first()?;
+    let head = if loose {
+        first.rsplit(['/', '\\']).next()?
+    } else {
+        program_name(first)?
+    };
     let mut index = 1;
     match head {
         "timeout" => {
@@ -532,10 +669,10 @@ fn strip_wrapper_command(command: &[String]) -> Option<&[String]> {
     (!inner.is_empty()).then_some(inner)
 }
 
-fn unwrap_wrappers(words: &[String]) -> &[String] {
+fn unwrap_wrappers(words: &[String], loose: bool) -> &[String] {
     let mut current = words;
     for _ in 0..8 {
-        match strip_wrapper_command(current) {
+        match strip_wrapper_command(current, loose) {
             Some(inner) => current = inner,
             None => break,
         }
@@ -653,7 +790,7 @@ fn command_env_is_unsafe(words: &[String]) -> bool {
                 }
             }
         }
-        match strip_wrapper_command(current) {
+        match strip_wrapper_command(current, true) {
             Some(inner) => current = inner,
             None => break,
         }
@@ -776,34 +913,271 @@ fn command_is_routine(words: &[String]) -> bool {
         return false;
     }
     let head = raw_head.to_ascii_lowercase();
+    let args = &words[1..];
     match head.as_str() {
-        "cargo" => safe_subcommand(words, CARGO_SAFE_SUBCOMMANDS),
-        "git" => git_command_is_routine(words),
-        "npm" | "pnpm" | "yarn" => safe_subcommand(words, PACKAGE_SAFE_SUBCOMMANDS),
-        "go" => go_command_is_routine(words),
-        "kubectl" => safe_subcommand(words, &["get", "logs", "describe", "version"]),
+        "cargo" => subcommand_is_routine(
+            args,
+            CARGO_SAFE_SUBCOMMANDS,
+            "qvVd",
+            "eipfF",
+            "all-features charset color depth duplicates edges exclude features filter-platform \
+             format format-version frozen invert locked manifest-path no-dedupe \
+             no-default-features no-deps offline package prefix quiet target verbose workspace",
+        ),
+        "git" => git_command_is_routine(args),
+        "npm" | "pnpm" | "yarn" => subcommand_is_routine(
+            args,
+            PACKAGE_SAFE_SUBCOMMANDS,
+            "aglpPqrD",
+            "w",
+            "all depth dev filter global include json long omit parseable prod production \
+             recursive workspace workspaces",
+        ),
+        "go" => go_command_is_routine(args),
+        "kubectl" => subcommand_is_routine(
+            args,
+            &["get", "logs", "describe", "version"],
+            "ApRw",
+            "cfLlno",
+            "all-containers all-namespaces client container context field-selector filename \
+             follow ignore-not-found label-columns limit-bytes namespace no-headers output \
+             previous recursive selector short show-labels since sort-by tail timestamps watch",
+        ),
         "find" => find_is_read_only(words),
         "sed" => sed_is_read_only(words),
-        // `--compress-program` runs a program; any `--o...` is `--output`, and a short
-        // cluster holding `o` (`-ro file`) is `-o`.
-        "sort" => !words.iter().skip(1).any(|word| {
-            word.starts_with("--o") || word.starts_with("--comp") || short_flag_contains(word, 'o')
-        }),
-        "tree" => !words
-            .iter()
-            .skip(1)
-            .any(|word| word.starts_with("--output") || short_flag_contains(word, 'o')),
-        "rg" => !words
-            .iter()
-            .skip(1)
-            .any(|word| word == "--pre" || word.starts_with("--pre=")),
-        "ls" | "pwd" | "echo" | "printf" | "cat" | "head" | "tail" | "wc" | "grep" | "which"
-        | "type" | "true" | "false" | "test" | "[" | "tr" | "cut" | "diff" | "jq" | "date"
-        | "whoami" | "hostname" | "uname" | "nproc" | "printenv" | "stat" | "file" | "basename"
-        | "dirname" | "realpath" | "readlink" | "strings" | "sleep" | "df" | "du" | "ps"
-        | "top" | "htop" | "cd" | "pushd" | "popd" | "set" => true,
-        _ => false,
+        // These builtins write nothing whatever their arguments.
+        "echo" | "true" | "false" => true,
+        // `-v name` assigns a variable, and bash runs a `$(...)` in its subscript.
+        "printf" => args
+            .first()
+            .is_none_or(|word| !word.starts_with('-') || word == "--" || word == "-"),
+        "test" | "[" => !args.iter().any(|word| word == "-v" || word == "-R"),
+        // A plain operand sets the clock; `-f`, `-s` and `--set` are not listed.
+        "date" => {
+            options_allowed(
+                args,
+                "jRu",
+                "dIrv",
+                "date iso-8601 reference rfc-3339 rfc-email universal utc",
+            ) && args.iter().enumerate().all(|(index, word)| {
+                word.starts_with(['-', '+'])
+                    || index.checked_sub(1).is_some_and(|before| {
+                        ["-d", "-r", "--date", "--reference"].contains(&args[before].as_str())
+                    })
+            })
+        }
+        // An operand or `-F file` sets the host name.
+        "hostname" => {
+            args.iter().all(|word| word.starts_with('-'))
+                && options_allowed(
+                    args,
+                    "AdfiIs",
+                    "",
+                    "all-ip-addresses domain fqdn ip-address long short",
+                )
+        }
+        _ => read_only_options(&head)
+            .is_some_and(|(flags, values, long)| options_allowed(args, flags, values, long)),
     }
+}
+
+/// The options of the other listed programs as (flags, options taking a value, long names).
+/// None of them writes a file, runs a program or reads configuration that can run one.
+fn read_only_options(head: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match head {
+        "ls" => (
+            "1@aAbBcCdeEfFgGhHiklLmnNoOpPqQrRsStuUvWxXZ",
+            "ITw",
+            "all almost-all block-size classify color directory format full-time \
+             group-directories-first hide human-readable ignore indicator-style inode literal \
+             no-group numeric-uid-gid quote-name recursive reverse si size sort time time-style",
+        ),
+        "pwd" => ("LP", "", ""),
+        "cat" => (
+            "AbeEnstTuv",
+            "",
+            "number number-nonblank show-all show-ends show-nonprinting show-tabs squeeze-blank",
+        ),
+        "head" => (
+            "0123456789qvz",
+            "cn",
+            "bytes lines quiet silent verbose zero-terminated",
+        ),
+        "tail" => (
+            "0123456789fFqrvz",
+            "bcns",
+            "bytes follow lines max-unchanged-stats pid quiet retry silent sleep-interval \
+             verbose zero-terminated",
+        ),
+        "wc" => ("clLmw", "", "bytes chars lines max-line-length words"),
+        "grep" => (
+            "0123456789abcEFGhHiIJlLnoOpPqrRsSTUvVwxyzZ",
+            "ABCdDefm",
+            "after-context basic-regexp before-context binary-files byte-offset color colour \
+             context count dereference-recursive devices directories exclude exclude-dir \
+             exclude-from extended-regexp file files-with-matches files-without-match \
+             fixed-strings ignore-case include include-dir invert-match label line-buffered \
+             line-number line-regexp max-count no-filename no-ignore-case no-messages null \
+             null-data only-matching perl-regexp quiet recursive regexp silent text \
+             with-filename word-regexp",
+        ),
+        // Not `--pre`, `--hostname-bin` or `-z`: each runs a program.
+        "rg" => (
+            ".0abcFHiIlLnNopPqsSuUvVwx",
+            "ABCdeEfgjmMrtT",
+            "after-context before-context byte-offset case-sensitive color colors column context \
+             context-separator count count-matches encoding file files files-with-matches \
+             files-without-match fixed-strings follow glob heading hidden iglob ignore-case \
+             invert-match json line-number line-regexp max-columns max-count max-depth \
+             max-filesize maxdepth multiline multiline-dotall no-filename no-heading no-ignore \
+             no-ignore-vcs no-line-number no-messages null one-file-system only-matching \
+             passthru pcre2 pretty quiet regexp replace smart-case sort sortr stats text threads \
+             trim type type-list type-not unrestricted vimgrep with-filename word-regexp",
+        ),
+        // Not `-o`, `-T`, `--output` or `--compress-program`; long names must be whole.
+        "sort" => (
+            "bcCdfghiMmnRrsuVz",
+            "kSt",
+            "buffer-size check dictionary-order field-separator general-numeric-sort \
+             human-numeric-sort ignore-case ignore-leading-blanks ignore-nonprinting key merge \
+             month-sort numeric-sort parallel random-sort reverse sort stable unique \
+             version-sort zero-terminated",
+        ),
+        // Not `-o` or `-R`: both write files.
+        "tree" => (
+            "aAcCdDfFghilnNpqQrsStuUvxXJ",
+            "ILP",
+            "charset dirsfirst du filelimit gitignore ignore-case matchdirs noreport prune si sort",
+        ),
+        "which" => ("as", "", "all"),
+        "type" => ("afpPt", "", ""),
+        "tr" => (
+            "cCdstu",
+            "",
+            "complement delete squeeze-repeats truncate-set1",
+        ),
+        "cut" => (
+            "nsz",
+            "bcdf",
+            "bytes characters complement delimiter fields only-delimited output-delimiter \
+             zero-terminated",
+        ),
+        // Not `-l`/`--paginate`: it runs `pr`.
+        "diff" => (
+            "0123456789abBdeEfinNpqrstTuwyZ",
+            "cCFILSuUWxX",
+            "brief color context exclude exclude-from expand-tabs ignore-all-space \
+             ignore-blank-lines ignore-case ignore-space-change ignore-tab-expansion label \
+             minimal new-file no-index recursive report-identical-files show-c-function \
+             side-by-side strip-trailing-cr suppress-common-lines text unified width",
+        ),
+        "jq" => (
+            "abcCejMnrRsS",
+            "fL",
+            "arg argjson args ascii-output color-output compact-output exit-status from-file \
+             indent join-output jsonargs monochrome-output null-input raw-input raw-output \
+             raw-output0 rawfile slurp slurpfile sort-keys stream tab unbuffered version",
+        ),
+        "whoami" => ("", "", ""),
+        "uname" => (
+            "amnoprsv",
+            "",
+            "all kernel-name kernel-release kernel-version machine",
+        ),
+        "nproc" => ("", "", "all ignore"),
+        "printenv" => ("0", "", "null"),
+        "stat" => (
+            "FLlnqrsx",
+            "cft",
+            "dereference file-system format printf terse",
+        ),
+        // Not `-C` (writes a compiled magic file), `-z` or `-Z` (run decompressors).
+        "file" => (
+            "0bhiIkLNnrs",
+            "efFmP",
+            "brief dereference extension files-from keep-going magic-file mime mime-encoding \
+             mime-type no-dereference print0 separator",
+        ),
+        "basename" => ("az", "s", "multiple suffix zero"),
+        "dirname" => ("z", "", "zero"),
+        "realpath" => (
+            "eLmPqsz",
+            "",
+            "canonicalize-existing canonicalize-missing no-symlinks quiet relative-base \
+             relative-to strip zero",
+        ),
+        "readlink" => (
+            "efmnqsvz",
+            "",
+            "canonicalize canonicalize-existing canonicalize-missing no-newline quiet silent \
+             verbose zero",
+        ),
+        "strings" => (
+            "0123456789afovw",
+            "enst",
+            "all bytes encoding print-file-name radix",
+        ),
+        "sleep" => ("", "", ""),
+        "df" => (
+            "ahHgiklmPT",
+            "Btx",
+            "all block-size exclude-type human-readable inodes local portability print-type si \
+             total type",
+        ),
+        "du" => (
+            "0abcDghHklLmPrsSx",
+            "BdtX",
+            "all apparent-size block-size bytes count-links dereference exclude human-readable \
+             inodes max-depth one-file-system si summarize threshold time total",
+        ),
+        "ps" => (
+            "aAcCdefhHjlmMrsSTvwxXZE",
+            "gGnNoOptuU",
+            "forest format no-headers pid ppid sort user",
+        ),
+        "top" => ("1bcHiS", "dlnopsuU", ""),
+        "htop" => (
+            "C",
+            "dpstu",
+            "delay no-color pid readonly sort-key tree user",
+        ),
+        "cd" | "pushd" | "popd" => ("eLnP", "", ""),
+        "set" => ("efux", "o", ""),
+        _ => return None,
+    })
+}
+
+/// Every word that starts with `-` must be listed, so an unknown or shortened option asks.
+/// A value in a word of its own is judged like any other word, which only errs towards asking.
+fn options_allowed(args: &[String], flags: &str, values: &str, long: &str) -> bool {
+    args.iter().all(|word| {
+        if let Some(option) = word.strip_prefix("--") {
+            let name = option.split('=').next().unwrap_or(option);
+            return option.is_empty() || long.split_whitespace().any(|listed| listed == name);
+        }
+        for letter in word.strip_prefix('-').unwrap_or("").chars() {
+            if values.contains(letter) {
+                return true;
+            }
+            if !flags.contains(letter) {
+                return false;
+            }
+        }
+        true
+    })
+}
+
+/// The subcommand must be the first argument: an option before it can load configuration.
+fn subcommand_is_routine(
+    args: &[String],
+    allowed: &[&str],
+    flags: &str,
+    values: &str,
+    long: &str,
+) -> bool {
+    args.split_first().is_some_and(|(subcommand, rest)| {
+        allowed.contains(&subcommand.as_str()) && options_allowed(rest, flags, values, long)
+    })
 }
 
 /// Interpreters and test runners: arbitrary code, so routine only inside an enforcing OS
@@ -848,7 +1222,7 @@ fn command_is_routine_when_sandboxed(words: &[String]) -> bool {
 /// central permission engine receives its per-call `destructive` flag. Unknown
 /// commands still ask, but are not mislabeled merely because they are unlisted.
 fn segment_is_destructive(words: &[String]) -> bool {
-    let words = unwrap_wrappers(words);
+    let words = unwrap_wrappers(words, true);
     let Some(head) = words
         .first()
         .and_then(|word| word.rsplit(['/', '\\']).next())
@@ -877,11 +1251,10 @@ fn segment_is_destructive(words: &[String]) -> bool {
     }
     match head.as_str() {
         "find" => !find_is_read_only(words),
-        "sed" => words.iter().skip(1).any(|word| {
-            word == "--in-place"
-                || word.starts_with("--in-place=")
-                || short_flag_contains(word, 'i')
-        }),
+        "sed" => words
+            .iter()
+            .skip(1)
+            .any(|word| word.starts_with("--i") || short_flag_contains(word, 'i')),
         "sort" => option_takes_output_path(words, &["-o", "--output"]),
         "uniq" => {
             words
@@ -929,52 +1302,71 @@ const GIT_SAFE_SUBCOMMANDS: &[&str] = &[
 ];
 const PACKAGE_SAFE_SUBCOMMANDS: &[&str] = &["list", "ls", "outdated", "why", "view", "info"];
 
-fn go_command_is_routine(words: &[String]) -> bool {
-    let Some(subcommand) = words
-        .iter()
-        .skip(1)
-        .find(|word| !word.starts_with('-'))
-        .map(String::as_str)
-    else {
+// `go env -w/-u` (also `--w`) rewrites the user's Go settings.
+fn go_command_is_routine(args: &[String]) -> bool {
+    let Some((subcommand, rest)) = args.split_first() else {
         return false;
     };
-    match subcommand {
-        "version" => true,
-        // `go env -w/-u` mutates the user's persistent Go environment.
-        "env" => !words.iter().skip(2).any(|word| {
-            word == "-w" || word.starts_with("-w=") || word == "-u" || word.starts_with("-u=")
-        }),
-        _ => false,
-    }
+    let allowed: &[&str] = match subcommand.as_str() {
+        "version" => &["-m", "-v"],
+        "env" => &["-json", "--json", "-changed", "--changed"],
+        _ => return false,
+    };
+    rest.iter()
+        .all(|word| !word.starts_with('-') || allowed.contains(&word.as_str()))
 }
 
-fn safe_subcommand(words: &[String], allowed: &[&str]) -> bool {
-    words
-        .iter()
-        .skip(1)
-        .find(|word| !word.starts_with('-'))
-        .is_some_and(|word| allowed.contains(&word.as_str()))
-}
-
-fn git_command_is_routine(words: &[String]) -> bool {
-    if !safe_subcommand(words, GIT_SAFE_SUBCOMMANDS)
-        || option_takes_output_path(words, &["--output"])
+// Not `--output`, `--ext-diff`, `--textconv`, `--show-signature` or `diff-merges`: they write
+// or run a program. Nothing but `--no-pager` may precede the subcommand.
+fn git_command_is_routine(args: &[String]) -> bool {
+    let start = args.iter().take_while(|word| *word == "--no-pager").count();
+    let Some((subcommand, rest)) = args[start..].split_first() else {
+        return false;
+    };
+    // A `%G` format placeholder runs the configured `gpg.program`.
+    if !GIT_SAFE_SUBCOMMANDS.contains(&subcommand.as_str())
+        || rest.iter().any(|word| word.contains("%G"))
     {
         return false;
     }
-    let subcommand = words
-        .iter()
-        .skip(1)
-        .find(|word| !word.starts_with('-'))
-        .map(String::as_str);
-    if subcommand == Some("grep") {
-        return !words.iter().skip(2).any(|word| {
-            word.starts_with("-O")
-                || word == "--open-files-in-pager"
-                || word.starts_with("--open-files-in-pager=")
-        });
+    if subcommand == "grep" {
+        // Not `-O`/`--open-files-in-pager`, alone or inside a cluster.
+        return options_allowed(
+            rest,
+            "0123456789aEFGhHiIlLnopPqrvwWz",
+            "ABCefm",
+            "after-context all-match and basic-regexp before-context break cached color column \
+             context count exclude-standard extended-regexp files-with-matches \
+             files-without-match fixed-strings full-name function-context heading ignore-case \
+             index invert-match line-number max-count max-depth name-only no-color \
+             no-exclude-standard no-index not null only-matching or perl-regexp quiet \
+             recurse-submodules show-function text threads untracked word-regexp",
+        );
     }
-    true
+    options_allowed(
+        rest,
+        "0123456789abcdefhikmopqRstuvwWzEFPr",
+        "BCGLlMnOSUXx",
+        "abbrev abbrev-commit abbrev-ref absolute-git-dir after all always ancestor author \
+         author-date-order before binary boundary branches cached cherry cherry-pick color \
+         color-words column committer contains count date date-order decorate deleted dense \
+         diff-algorithm diff-filter dirty dst-prefix exact-match exclude exclude-standard \
+         find-copies find-copies-harder find-renames first-parent follow fork-point format \
+         full-diff full-history full-index full-name git-common-dir git-dir graph grep heads \
+         histogram ignore-all-space ignore-blank-lines ignore-space-at-eol ignore-space-change \
+         ignore-submodules ignored incremental independent invert-grep is-ancestor \
+         is-bare-repository is-inside-git-dir is-inside-work-tree is-shallow-repository killed \
+         left-only left-right line-porcelain long match max-count max-parents merge merge-base \
+         merges min-parents minimal modified name-only name-status no-abbrev-commit no-color \
+         no-decorate no-ext-diff no-index no-merges no-notes no-patch no-prefix no-renames \
+         no-textconv no-walk notes numstat octopus oneline others parents patch \
+         patch-with-stat patience pickaxe-all pickaxe-regex porcelain pretty quiet raw \
+         recurse-submodules relative remotes renames reverse right-only root short shortstat \
+         show-cdup show-current show-email show-name show-number show-prefix show-stash \
+         show-superproject-working-tree show-toplevel since skip src-prefix stage staged stat \
+         summary symbolic symbolic-full-name tags topo-order unified unmerged until \
+         untracked-files verify walk-reflogs word-diff word-diff-regex",
+    )
 }
 
 fn option_takes_output_path(words: &[String], options: &[&str]) -> bool {
@@ -997,40 +1389,51 @@ fn sed_is_read_only(words: &[String]) -> bool {
     while index < words.len() {
         let word = words[index].as_str();
         index += 1;
-        if word == "--in-place" || word.starts_with("--in-place=") || word == "--file" {
-            return false;
-        }
-        if word == "--expression" {
-            have_expression = true;
-            match words.get(index) {
-                Some(script) => scripts.push(script),
-                None => return false,
-            }
-            index += 1;
-        } else if let Some(script) = word.strip_prefix("--expression=") {
-            have_expression = true;
-            scripts.push(script);
-        } else if word.starts_with("--") {
-            if word.starts_with("--file") || word.starts_with("--in") {
+        // `None`: not a script option. `Some(None)`: the script is the next word.
+        let mut script: Option<Option<&str>> = None;
+        if let Some(option) = word.strip_prefix("--") {
+            if option == "expression" {
+                script = Some(None);
+            } else if let Some(attached) = option.strip_prefix("expression=") {
+                script = Some(Some(attached));
+            } else if !matches!(
+                option,
+                "" | "null-data"
+                    | "posix"
+                    | "quiet"
+                    | "regexp-extended"
+                    | "separate"
+                    | "silent"
+                    | "unbuffered"
+            ) {
                 return false;
             }
-        } else if word.starts_with('-') && word.len() > 1 {
-            if short_flag_contains(word, 'i')
-                || short_flag_contains(word, 'f')
-                || short_flag_contains(word, 'l')
-            {
-                return false;
-            }
-            if short_flag_contains(word, 'e') {
-                have_expression = true;
-                match words.get(index) {
-                    Some(script) => scripts.push(script),
-                    None => return false,
+        } else if let Some(cluster) = word.strip_prefix('-').filter(|rest| !rest.is_empty()) {
+            for (position, letter) in cluster.char_indices() {
+                if letter == 'e' {
+                    let attached = &cluster[position + 1..];
+                    script = Some((!attached.is_empty()).then_some(attached));
+                    break;
                 }
-                index += 1;
+                if !"nErsuz".contains(letter) {
+                    return false;
+                }
             }
         } else if !have_expression && scripts.is_empty() {
             scripts.push(word);
+        }
+        if let Some(attached) = script {
+            have_expression = true;
+            match attached {
+                Some(script) => scripts.push(script),
+                None => {
+                    let Some(next) = words.get(index) else {
+                        return false;
+                    };
+                    scripts.push(next);
+                    index += 1;
+                }
+            }
         }
     }
     !scripts.is_empty() && scripts.iter().all(|script| sed_script_is_read_only(script))
@@ -1131,13 +1534,39 @@ fn short_flag_contains(word: &str, flag: char) -> bool {
     word.starts_with('-') && !word.starts_with("--") && word[1..].contains(flag)
 }
 
+const FIND_MUTATING_ACTIONS: &[&str] = &[
+    "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls",
+];
+
 fn find_is_read_only(words: &[String]) -> bool {
-    const MUTATING_ACTIONS: &[&str] = &[
-        "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls",
-    ];
-    !words
+    const FLAGS: &str = "-H -L -P -E -X -a -d -daystart -depth -empty -executable -false -follow \
+         -ls -mount -nogroup -noleaf -not -nouser -o -and -or -print -print0 -prune -quit \
+         -readable -s -true -writable -x -xdev";
+    // Each takes the next word as its value, as in `-mtime -7`.
+    const WITH_VALUE: &str = "-amin -anewer -atime -cmin -cnewer -ctime -gid -group -ilname \
+         -iname -inum -ipath -iregex -iwholename -links -lname -maxdepth -mindepth -mmin -mtime \
+         -name -newer -newermt -path -perm -printf -regex -regextype -samefile -size -type -uid \
+         -user -wholename -xtype";
+    // An action asks wherever it stands: the parser leaves `==` out of the words, so the
+    // word taken for a value may be an action.
+    if words
         .iter()
-        .any(|word| MUTATING_ACTIONS.contains(&word.as_str()))
+        .any(|word| FIND_MUTATING_ACTIONS.contains(&word.as_str()))
+    {
+        return false;
+    }
+    let mut rest = words.iter().skip(1);
+    while let Some(word) = rest.next() {
+        if !word.starts_with('-') {
+            continue;
+        }
+        if WITH_VALUE.split_whitespace().any(|listed| listed == word) {
+            rest.next();
+        } else if !FLAGS.split_whitespace().any(|listed| listed == word) {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -1395,6 +1824,112 @@ mod tests {
         // Other processes stay on the normal approval path (not a hard deny).
         let verdict = autosafe("kill 1", ShellDialect::Posix);
         assert_ne!(verdict.decision, PermissionDecision::Deny);
+    }
+
+    #[test]
+    fn hidden_writes_runs_and_project_programs_require_approval() {
+        for command in [
+            r"find . \-delete",
+            r#"find . "-"delete"#,
+            "find . -{delete,print}",
+            "find . -del\\\nete",
+            "find *",
+            "find . </dev/null -delete",
+            "sort input </dev/null --compress-program=x",
+            "find . <<EOF -delete\nx\nEOF",
+            r"ls \ #; obscure-binary",
+            r#"bash -c "echo \`id\`""#,
+            "cat <<EOF\n`id`\nEOF",
+            "ls\r#; obscure-binary",
+            "sed -n -e'w out' p README",
+            "sed -n '-ew out' p README",
+            "sed --i s/a/b/ file",
+            "sed --expr=p file",
+            "git grep -lOsh pattern",
+            "git --git-dir=./x status",
+            "git log --format=%GG",
+            "sort --co=prog input",
+            "sort -T . input",
+            "printf -v PATH ./x && ls",
+            "test -v 'a[$(id)]'",
+            "cargo --config=x.toml metadata",
+            "kubectl --kubeconfig=./x get pods",
+            "go env --w GOFLAGS=x",
+            "rg --hostname-bin=./x pattern",
+            "rg -z pattern",
+            "tree -R",
+            "date 010100002030",
+            "hostname other",
+            "file -C -m magic",
+            "diff -l a b",
+            "./env ls",
+            "tools/timeout 5 ls",
+            "./bash -c ls",
+        ] {
+            assert_eq!(
+                autosafe(command, ShellDialect::Posix).decision,
+                PermissionDecision::Ask,
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_read_only_commands_stay_routine() {
+        for command in [
+            "git status",
+            "git status -sb",
+            "git log --oneline -5",
+            "git --no-pager diff --stat HEAD~1 -- src",
+            "git log -p -S needle --since=yesterday",
+            "git grep -n needle",
+            "ls -la",
+            "grep -rn needle src",
+            "cat Cargo.toml",
+            "head -n 5 Cargo.toml",
+            "tail -n +2 data.csv",
+            "find . -name '*.rs' -mtime -7 -print",
+            "sed -n '1,20p' file",
+            "sed -n -e 1p -e '$p' file",
+            "sort -k2 -t, data.csv",
+            "rg -n --glob '*.rs' needle",
+            "ps aux",
+            "date +%s",
+            "/bin/bash -c ls",
+            "/usr/bin/env ls",
+            "timeout 5 ls",
+        ] {
+            assert_eq!(
+                autosafe(command, ShellDialect::Posix).decision,
+                PermissionDecision::Allow,
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn destructive_mark_survives_quoting_and_path_wrappers() {
+        for command in [
+            r"find . \-delete",
+            "./timeout 5 rm -rf target",
+            "./bash -c 'rm -rf target'",
+            "ls --unknown && rm -rf target",
+        ] {
+            assert!(
+                matches!(
+                    classify_shell_command(command, ShellDialect::Posix),
+                    ShellCommandClassification::RequiresApproval {
+                        destructive: true,
+                        ..
+                    }
+                ),
+                "{command}"
+            );
+        }
+        assert_ne!(
+            classify_shell_command_in(r"find . \-delete", ShellDialect::Posix, true),
+            ShellCommandClassification::Routine
+        );
     }
 
     #[test]

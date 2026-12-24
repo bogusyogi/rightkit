@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.2.6
+- Security: AutoSafe ran a command unasked when quoting, backslashes, braces, wildcards, heredoc backticks or unusual blank characters hid a deletion or a command (`find . \-delete`); it now asks. A quoted value glued to an option (`--include="*.rs"`, `-d' '`) and a backslash inside double quotes now ask too. Not compiled.
+- Security: listed programs ran options that write files, change settings or run programs (`sed -e'w out'`, `git grep -lOsh`, `sort --co=`, `printf -v`); each program now has a list of allowed options, and any other option, or one before the subcommand, asks. Not compiled.
+- Security: `./env ls` or `./bash -c ls` was judged as `ls` although the project's own file ran; only bare names and `/bin`, `/usr/bin` paths are unwrapped now. Not compiled.
+- Security: the injection scanner stayed silent after a negation in an earlier sentence, checked only the first phrase of a kind, misplaced matches after non-ASCII text and could panic on it; all four are fixed. Not compiled.
 - Additive, moved from a host, not compiled: `assert_runtime_deny_in_effect`. (bogusyogi/coderight#567)
 - Security: new `names_other_computer(path)` tells a path like `\\server\share` (any mix of slashes, long and device forms) by its text. `exec_reason` on Windows refuses a script or program on another computer instead of opening it from outside the sandbox (bogusyogi/coderight#567).
 - Compatible number kept on purpose: AutoSafe asks before it reads a credential path. This is a security fix that existing hosts should get without a change of requirement.
