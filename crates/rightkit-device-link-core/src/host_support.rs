@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use super::LinkError;
 use super::transport::ChannelError;
+use super::wire::unhex;
 
 // ---- request lines and secrets -----------------------------------------------------------
 
@@ -308,6 +309,87 @@ pub fn host_record_relay(devices: &[PairedDevice]) -> Option<String> {
         .map(|(_, relay)| relay)
 }
 
+/// [`read_learned_relay`], unless the host has a relay setting of its own (`configured`, whatever
+/// its value), which wins.
+pub fn learned_relay(root: &Path, configured: bool) -> Option<String> {
+    if configured {
+        return None;
+    }
+    read_learned_relay(root)
+}
+
+/// Keep the relay a join token named: `Ok(true)` when it was written. Nothing is written for a
+/// missing or unusable URL, or when the host has a relay setting of its own.
+pub fn keep_learned_relay(
+    root: &Path,
+    relay: Option<&str>,
+    configured: bool,
+) -> Result<bool, String> {
+    let Some(relay) = relay.filter(|r| relay_url_ok(r)) else {
+        return Ok(false);
+    };
+    if configured {
+        return Ok(false);
+    }
+    write_learned_relay(root, relay)?;
+    Ok(true)
+}
+
+/// The relay a host's own setting names. `Ok(None)`: none set (or blank, or over 256 bytes). A set
+/// relay is used only with an authenticated admission (`allowlist` or `callback`) and an `https`
+/// URL; otherwise `Err` names the reason, `not_https` first.
+pub fn admitted_relay(
+    url: Option<&str>,
+    admission: Option<&str>,
+) -> Result<Option<String>, &'static str> {
+    let Some(url) = url
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && t.len() <= 256)
+    else {
+        return Ok(None);
+    };
+    let admission = admission
+        .map(|t| t.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let authenticated = matches!(admission.as_str(), "allowlist" | "callback");
+    if !relay_url_ok(url) {
+        return Err("not_https");
+    }
+    if !authenticated {
+        return Err("admission_not_authenticated");
+    }
+    Ok(Some(url.to_string()))
+}
+
+/// The mailbox a host's setting names, lowercased. `Ok(None)`: none set; `Err`: the value is not
+/// an endpoint id (32 bytes of hex).
+pub fn mailbox_id(value: Option<&str>) -> Result<Option<String>, &'static str> {
+    let Some(id) = value
+        .map(|t| t.trim().to_ascii_lowercase())
+        .filter(|t| !t.is_empty())
+    else {
+        return Ok(None);
+    };
+    if unhex::<32>(&id).is_err() {
+        return Err("not_an_endpoint_id");
+    }
+    Ok(Some(id))
+}
+
+// ---- this computer ------------------------------------------------------------------------
+
+/// This computer's name, when the system gives one.
+pub fn host_label() -> Option<String> {
+    #[cfg(windows)]
+    {
+        rightkit_env::non_empty("COMPUTERNAME")
+    }
+    #[cfg(unix)]
+    {
+        rightkit_sys::host::hostname()
+    }
+}
+
 // ---- relay admission state ---------------------------------------------------------------
 
 /// The admitting computer's record of one guest link (`relay-admit-state.json`): who minted it,
@@ -586,4 +668,27 @@ impl PathAggregate {
         }
         (changed, lines)
     }
+}
+
+/// The active rows of a `device.list` answer, as other surfaces show them (`linkUp` reads as
+/// `online`).
+pub fn active_device_rows(listed: &serde_json::Value) -> Vec<serde_json::Value> {
+    listed["devices"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| row["state"] == "active")
+                .map(|row| {
+                    serde_json::json!({
+                        "name": row["name"],
+                        "online": row["linkUp"].as_bool().unwrap_or(false),
+                        "deviceId": row["deviceId"],
+                        "platform": row["platform"],
+                        "role": row["role"],
+                        "state": row["state"],
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }

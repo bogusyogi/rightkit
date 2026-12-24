@@ -34,6 +34,34 @@ pub enum TunnelEnd {
     Failed(String),
 }
 
+impl TunnelEnd {
+    /// The log outcome word and, unless it ended well, the reason.
+    pub fn outcome(&self) -> (&'static str, Option<&str>) {
+        match self {
+            TunnelEnd::Ok => ("ok", None),
+            TunnelEnd::Refused(reason) => ("refused", Some(reason)),
+            TunnelEnd::Failed(reason) => ("failed", Some(reason)),
+        }
+    }
+}
+
+/// The fields of one tunnel's log line; the device id is cut to 12 characters.
+pub fn log_fields(
+    side: &str,
+    device_id: &str,
+    outcome: &str,
+    reason: Option<&str>,
+    started: std::time::Instant,
+) -> serde_json::Value {
+    serde_json::json!({
+        "side": side,
+        "device": device_id.chars().take(12).collect::<String>(),
+        "outcome": outcome,
+        "reason": reason,
+        "ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+    })
+}
+
 fn pumped(tcp: TcpStream, stream: BlockingStream, limits: TunnelLimits) -> TunnelEnd {
     let (reader, writer) = stream.split(limits.read, limits.write);
     match tunnel_end_reason(pump_socket(

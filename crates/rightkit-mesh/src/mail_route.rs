@@ -5,6 +5,7 @@ use std::marker::PhantomData;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use rightkit_device_link_core::policy::is_phone_platform;
 use rightkit_fs::digest::hex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -36,7 +37,7 @@ impl MailItem {
 
 /// Only the owner's own computers use the mailbox: never a guest or a phone.
 pub fn own_computer_platform(peer: &PeerInfo) -> bool {
-    !peer.guest && !matches!(peer.platform.as_str(), "ios" | "android")
+    !peer.guest && !is_phone_platform(&peer.platform)
 }
 
 /// The host's method names that may arrive late.
@@ -137,7 +138,6 @@ pub trait MailNames {
     const STATE_FILE: &'static str;
     /// How long the mailbox keeps an item.
     const KEPT_MS: u64;
-    fn error_code(error: &MeshError) -> &'static str;
     fn log(level: LogLevel, event: &'static str, fields: Value);
 }
 
@@ -151,7 +151,7 @@ pub fn open_keys<N: MailNames>(
     let (store, unreadable) = SealedKeyStore::open(path, domain, record, seed);
     if let Some(reason) = unreadable {
         let reason = match reason {
-            KeysUnreadable::Sealed(error) => N::error_code(&error).to_string(),
+            KeysUnreadable::Sealed(error) => error.code().to_string(),
             KeysUnreadable::Read(kind) => kind.to_string(),
         };
         N::log(
@@ -189,7 +189,6 @@ impl<N: MailNames> Mail<N> {
         let host = QueueHost {
             eligible: own_computer_platform,
             receipt,
-            error_code: N::error_code,
             log: N::log,
             kept_ms: N::KEPT_MS,
         };
