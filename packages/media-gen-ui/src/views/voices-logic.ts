@@ -227,9 +227,9 @@ const ERRORS: Record<string, { text: string; next?: string }> = {
   transport: { text: 'The download could not reach the server.', next: 'Check the connection and run Install again; it resumes where it stopped.' },
   verify_pending: { text: 'The on-device voice model is not installed yet, so this voice cannot be checked.', next: 'It stays unverified until the model files are installed.' },
   daily_cap_exceeded: { text: 'The daily spend cap would be exceeded.', next: 'Raise the cap in Settings.' },
-  ffmpeg_missing: { text: 'No ffmpeg is available for conversion.', next: 'Export as WAV, or install ffmpeg.' },
+  ffmpeg_missing: { text: 'No ffmpeg is available for conversion.', next: 'Install ffmpeg, then export again.' },
   nothing_to_export: { text: 'Nothing has finished in this batch yet.', next: 'Wait for lines to complete, then export.' },
-  export_failed: { text: 'The audio conversion failed.', next: 'Try WAV output, or check that the source files still exist.' },
+  export_failed: { text: 'The audio conversion failed.', next: 'Check that the source files still exist, then export again.' },
   file_not_found: { text: 'The source audio file no longer exists.', next: 'Regenerate or re-export from the batch.' }
 };
 

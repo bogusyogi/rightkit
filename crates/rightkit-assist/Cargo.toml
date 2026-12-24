@@ -18,6 +18,8 @@ path = "src/lib.rs"
 [features]
 # `synced`: these records as `rightkit-sync` families.
 sync = ["dep:rightkit-sync"]
+# `google`: Google mail and calendar records as the assistant's inputs.
+google = ["dep:rightkit-google-apis"]
 
 [dependencies]
 rightkit-sync = { version = "0.4.7", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
@@ -26,6 +28,7 @@ rightkit-agent-engine-attention = { version = "0.2.1", path = "../rightkit-agent
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "digest"] }
 rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
+rightkit-google-apis = { version = "0.3.0", path = "../rightkit-google-apis", optional = true }
 rightkit-time = { version = "0.1.4", path = "../rightkit-time" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1" }

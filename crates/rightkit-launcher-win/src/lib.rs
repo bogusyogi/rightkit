@@ -12,11 +12,19 @@ pub mod apps;
 #[cfg(windows)]
 pub mod chat;
 
+/// The strip window over clipboard history.
+#[cfg(windows)]
+pub mod clip_strip;
+
 #[cfg(windows)]
 pub mod host;
 /// The launcher panel.
 #[cfg(windows)]
 pub mod panel;
+
+/// The launcher's result list and actions.
+#[cfg(windows)]
+pub mod results;
 
 #[cfg(windows)]
 pub mod snippets;

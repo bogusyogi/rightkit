@@ -132,7 +132,9 @@ Added in 0.2.0:
   (`Store::with_legacy_alias_root`: `<alias root>/<id>` links to the entry
   directory, maintained on install, adopt, uninstall and GC; see "One store").
 - Disk preflight credits staged, same-key installed (hard-linked) and shared
-  files whose pins match (`Event::PreflightCredit`).
+  files whose pins match (`Event::PreflightCredit`). A file being downloaded is
+  on disk twice until it commits (`.part` and the staged copy), and the preflight
+  asks for that room.
 - Shared runtimes: `FileSpec::shared = Some(kind)` places a file under the
   app-configured `Store::with_shared_root(kind, dir)`; traversal-checked,
   pinned, never overwritten (`ErrorCode::Conflict`), kept on uninstall.

@@ -14,6 +14,12 @@ public enum RightKitAccountHome {
         return env
     }
 
+    /// `path` with the home folder written as `~`.
+    public static func abbreviated(_ path: String, home: String) -> String {
+        guard path.hasPrefix(home + "/") else { return path }
+        return "~" + path.dropFirst(home.count)
+    }
+
     public static func childEnvironment(_ inherited: [String: String] = ProcessInfo.processInfo.environment,
                                         profilesFolder: String,
                                         removing: [String]) -> [String: String] {

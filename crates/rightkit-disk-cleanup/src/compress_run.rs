@@ -44,7 +44,7 @@ pub struct CompressRun<'a> {
 }
 
 /// The written copy, measured from the files on disk.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Compressed {
     pub source: PathBuf,
     pub output: PathBuf,
@@ -322,4 +322,64 @@ pub fn compress_file(
             })
         }
     }
+}
+
+/// The FFmpeg build a host that compresses media ships on this system.
+#[cfg(target_os = "macos")]
+pub const HOST_VARIANT: &str = rightkit_ffmpeg::EXPORT_ASS_VARIANT;
+#[cfg(target_os = "windows")]
+pub const HOST_VARIANT: &str = rightkit_ffmpeg::EXPORT_ASS_ZIMG_VARIANT;
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub const HOST_VARIANT: &str = rightkit_ffmpeg::DECODE_VARIANT;
+
+/// The formats [`compress_path`] accepts.
+pub const FORMATS: [&str; 4] = ["jpeg", "png", "mp4", "mov"];
+
+/// What the host fixes for every compression.
+pub struct CompressDefaults<'a> {
+    pub quality: u8,
+    pub output_folder_name: &'a str,
+    pub temp_prefix: &'a str,
+    pub video_limit: std::time::Duration,
+}
+
+pub enum CompressPathError {
+    NotAbsolute,
+    Run(CompressRunError),
+}
+
+/// Compresses the file at `path`. An unset quality takes the default and any is clamped to
+/// 1..=100; `max_dimension` above zero resizes, else the size is kept.
+pub fn compress_path(
+    path: &str,
+    quality: Option<u8>,
+    max_dimension: Option<u32>,
+    defaults: &CompressDefaults<'_>,
+    ffmpeg: impl FnOnce() -> Result<VerifiedFfmpeg, String>,
+) -> Result<Compressed, CompressPathError> {
+    let source = PathBuf::from(path);
+    if !source.is_absolute() {
+        return Err(CompressPathError::NotAbsolute);
+    }
+    let format = CompressionFormat::from_path_extension(&source)
+        .ok_or(CompressPathError::Run(CompressRunError::UnsupportedFormat))?;
+    let quality = quality.unwrap_or(defaults.quality).clamp(1, 100);
+    let resize = match max_dimension {
+        Some(n) if n > 0 => ResizePolicy::MaxDimension(n),
+        _ => ResizePolicy::Keep,
+    };
+    compress_file(
+        &CompressRun {
+            source: &source,
+            format,
+            quality,
+            resize,
+            output_folder_name: defaults.output_folder_name,
+            temp_prefix: defaults.temp_prefix,
+            video_limit: defaults.video_limit,
+        },
+        ffmpeg,
+        &CancellationToken::new(),
+    )
+    .map_err(CompressPathError::Run)
 }

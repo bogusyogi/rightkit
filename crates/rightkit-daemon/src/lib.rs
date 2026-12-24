@@ -48,6 +48,8 @@
 mod attach;
 pub mod chunk;
 mod client;
+#[cfg(feature = "companion")]
+pub mod companion;
 pub mod contract;
 pub mod crash_latch;
 mod discovery;
@@ -59,6 +61,7 @@ pub mod event_log;
 mod fail_limit;
 pub mod hang_dump;
 pub mod heartbeat;
+pub mod helper_status;
 mod host_call;
 mod host_identity;
 mod incumbent;
