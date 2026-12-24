@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## Unreleased
+- Added, not compiled: `RightKitPillStatusCapsule.size`, the status capsule width rule a Mac pill held itself (bogusyogi/rightkit#2960).
 - Added, not compiled: rules HeardRight's iPhone app and Mac pill still held (bogusyogi/rightkit#2960). `MicrophoneTestFlow.toggle`; `OnboardingTryOut`; `OnboardingFlow.showsHome` and `mayRunShortcutAtLaunch`; `OnboardingModelSteps.goBack`, `goForward`, `leaveDownload`, `finishSetup` and `toggleTryOut`; `TranscriptSelection.delete(_:perform:)`; `TieredProStoreController.offeredFullProductID` and `offeredFullProduct`; `DictationLaunchRecovery.run(store:lease:controlState:...)`; `DictationShortcutFlow.consumeAtTestLaunch`; `View.debugDynamicTypeSize(_:flag:)` and `DebugRecordingPreview`; `MetricKitDiagnosticSubscriber.register(onlyInBundle:)`; `ModelRetirementReset.runOnce(...storageFolderName:stagingAppGroup:...)`; `DictationSessionHardwareHost` (`RightKitDictationCapture` now depends on `RightKitHotkeys` on iOS); `RecordingActivityLimitWarningStoring`; `RightKitPillDataSoundPlayer(queueLabel:tone:log:)`; `RightKitFonts.register(names:in:workingDirectoryRoots:)`.
 
 - Added, not compiled: two more edge bar state rules a Mac app held itself (bogusyogi/prana#774). `RightKitOverlay`: `RightKitCutoutProximity.readsAcross(_:showsReadings:cellCount:)` and `barDepth(_:isExpanded:resting:expanded:merged:)`; the host passes its own depths.

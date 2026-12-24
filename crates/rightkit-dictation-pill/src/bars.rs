@@ -3,7 +3,8 @@
 //! mic-independent sweep for the processing state.
 //!
 //! Every number that shapes the motion is a [`BarTunings`] field the host supplies; drawing the
-//! bars (widths, heights, colours) is the host's painter.
+//! bars (widths, heights, colours) is the host's painter, which takes a bar's height from
+//! [`bar_height`] and a shorter row's slots from [`centered`].
 
 use crate::anim::Mode;
 
@@ -198,5 +199,38 @@ impl<const N: usize> BarState<N> {
 impl<const N: usize> Default for BarState<N> {
     fn default() -> Self {
         BarState::new()
+    }
+}
+
+/// The height of a level bar: `minimum` at silence, `travel` more at full level (`level` 0...1).
+pub fn bar_height(level: f32, minimum: f32, travel: f32) -> f32 {
+    minimum.max(minimum + level.clamp(0.0, 1.0) * travel)
+}
+
+/// The middle `count` values of `levels`, or all of them when there are fewer.
+pub fn centered<T>(levels: &[T], count: usize) -> &[T] {
+    let start = levels.len().saturating_sub(count) / 2;
+    &levels[start..start + count.min(levels.len())]
+}
+
+#[cfg(test)]
+mod level_row_tests {
+    use super::{bar_height, centered};
+
+    #[test]
+    fn a_bar_runs_from_the_minimum_to_minimum_plus_travel() {
+        assert_eq!(bar_height(0.0, 3.5, 16.5), 3.5);
+        assert_eq!(bar_height(1.0, 3.5, 16.5), 20.0);
+        assert_eq!(bar_height(2.0, 3.0, 16.0), 19.0);
+        assert_eq!(bar_height(-1.0, 3.0, 16.0), 3.0);
+        assert_eq!(bar_height(f32::NAN, 3.0, 16.0), 3.0);
+    }
+
+    #[test]
+    fn a_shorter_row_takes_the_middle_levels() {
+        let levels: [usize; 25] = std::array::from_fn(|i| i);
+        assert_eq!(centered(&levels, 11), &levels[7..18]);
+        assert_eq!(centered(&levels[..4], 11), &levels[..4]);
+        assert!(centered(&levels, 0).is_empty());
     }
 }
