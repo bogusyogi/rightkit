@@ -46,6 +46,12 @@ public enum FileBrowserStep: Sendable {
     /// The host presents this; `run` does nothing with it.
     case openFile(FileOpenRequest)
 
+    /// Whether this step cancels an earlier one of its kind that is still running.
+    public var replacesRunning: Bool {
+        if case .saveTreeCache = self { return true }
+        return false
+    }
+
     /// Do the storage work. Nil when there is nothing to report back: a cache write, or `openFile`.
     public func run(on fileSystem: any FilePreviewFileSystem) async -> FileBrowserEvent? {
         switch self {
@@ -157,5 +163,41 @@ extension FileBrowserListing {
                 FileOpenRequest(
                     threadId: threadId, rootPath: effectiveRootPath, filePath: filePath, focusLine: focusLine))
         ]
+    }
+}
+
+/// A listing that also shows one file at a time.
+public protocol FileBrowserViewing: FileBrowserListing {
+    associatedtype Viewer
+    var viewer: Viewer? { get set }
+    static func makeViewer(for request: FileOpenRequest) -> Viewer
+}
+
+extension FileBrowserViewing {
+    /// Switching threads also closes the file shown for the previous one.
+    public mutating func switchThread(to thread: FilePreviewThread?) {
+        reset(to: thread)
+        viewer = nil
+    }
+
+    /// Apply one event, show the file it opens, and return the rest of the work it asks for.
+    public mutating func work(for event: FileBrowserEvent, unresolvedReference: String) -> [FileBrowserStep] {
+        var steps: [FileBrowserStep] = []
+        for step in handle(event, unresolvedReference: unresolvedReference) {
+            if case .openFile(let request) = step {
+                viewer = Self.makeViewer(for: request)
+            } else {
+                steps.append(step)
+            }
+        }
+        return steps
+    }
+}
+
+extension FileBrowserListing {
+    /// The starting state of a browser over one folder, shown from its root.
+    public mutating func showRoot(_ rootPath: String, threadId: String) {
+        activeThread = FilePreviewThread(threadId: threadId, cwd: rootPath)
+        currentPath = rootPath
     }
 }

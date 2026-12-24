@@ -52,3 +52,14 @@ public enum WasmSelfTestReply: Equatable, Sendable {
         self = object["ok"] as? Bool == true ? .passed : .failed(object["error"] as? String)
     }
 }
+
+extension MobileCapabilityStatus {
+    public static let onDeviceInferenceID = "onDeviceInference"
+}
+
+extension MobileCapabilityReport {
+    /// The capabilities a person is shown. On-device inference is not offered.
+    public var listedCapabilities: [MobileCapabilityStatus] {
+        capabilities.filter { $0.id != MobileCapabilityStatus.onDeviceInferenceID }
+    }
+}

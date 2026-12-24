@@ -114,3 +114,17 @@ public final class DeviceDiagnosticsModel {
         }
     }
 }
+
+extension DeviceDiagnosticsModel {
+    /// The checks on this device, followed by the connection checks when a computer is paired.
+    public func checks(
+        pairedWith daemon: DaemonConfig?, connection: (DaemonConfig) -> [DiagnosticCheck]
+    ) -> [DiagnosticCheck] {
+        localChecks + (daemon.map(connection) ?? [])
+    }
+}
+
+extension Array where Element == DiagnosticCheck {
+    /// What a shared report holds: one line per check, without recovery hints.
+    public var exportText: String { map { "\($0.title): \($0.detail)" }.joined(separator: "\n") }
+}

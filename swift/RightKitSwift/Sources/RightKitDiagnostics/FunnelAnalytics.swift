@@ -158,3 +158,10 @@ public final class HTTPFunnelSink: FunnelSink {
         JSONEventDelivery.post(body, to: endpoint(), onFailure: onFailure)
     }
 }
+
+extension HTTPFunnelSink {
+    /// A UI QA run must not report to the real backend: true when `qaKey` is "1" and no other backend is named.
+    public static func isSuppressedForQA(_ environment: [String: String], qaKey: String, backendKey: String) -> Bool {
+        environment[qaKey] == "1" && environment[backendKey] == nil
+    }
+}
