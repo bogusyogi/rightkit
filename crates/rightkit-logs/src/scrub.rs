@@ -182,8 +182,8 @@ pub fn redact_json_pairs_with_marker(text: &str, keys: &[&str], marker: &str) ->
 }
 
 /// The one scan of both. Free text may hold a quote that opens nothing (`5" disk`), so the quote
-/// that ends a string is also tried as the start of the next one; only the quotes of a redacted
-/// pair are certain.
+/// that ends a string is also tried as the start of the next one. That holds after a redacted value
+/// too: one that was cut off ends at the first quote of whatever follows it.
 fn redact_pairs(text: &str, is_key: impl Fn(&str) -> bool, marker: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
@@ -214,7 +214,7 @@ fn redact_pairs(text: &str, is_key: impl Fn(&str) -> bool, marker: &str) -> Stri
         out.push_str(&text[flushed..=value]);
         out.push_str(marker);
         flushed = end;
-        i = end + 1;
+        i = end;
     }
     out.push_str(&text[flushed..]);
     out
@@ -1164,6 +1164,10 @@ mod url_text_tests {
         // A body that was cut off inside the value.
         for out in both(r#"{"keep":"yes","access_token":"S1\"S2"#) {
             assert_eq!(out, r#"{"keep":"yes","access_token":"<redacted>"#);
+        }
+        // The same, with another body behind it.
+        for out in both("{\"access_token\":\"S1\n{\"access_token\":\"S2\"}") {
+            assert!(!out.contains("S1") && !out.contains("S2"), "{out}");
         }
         for text in [r#"{"keep":"access_token","x":"y"}"#, r#"ends with ""#] {
             for out in both(text) {

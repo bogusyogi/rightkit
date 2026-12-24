@@ -33,7 +33,6 @@ import {
 } from '../lib/gallery-filters.js';
 import { NOT_RECORDED, factsRows } from '../lib/asset-facts.js';
 import { LibraryResults, ImportPanel } from './GalleryLibrary.js';
-import { hostAppName } from "../appName.js";
 
 /** Artifacts fetched per page; the engine walks every root and returns newest first. */
 const GALLERY_PAGE = 200;

@@ -24,15 +24,18 @@ export function MaskEditor({ src, onSave, onChange, disabled }: Props) {
   const [note, setNote] = useState<string | null>(null);
   // Counts the changes, so that a save that ends after a later one is not taken for the current mask.
   const edits = useRef(0);
-  const changed = () => {
+  const saved = useRef(false);
+  const changed = (mask: boolean) => {
     edits.current += 1;
-    setNote(null);
+    // A saved mask is taken back here: without a word the request would go out without one.
+    setNote(saved.current && mask ? 'Mask changed. Press "Use mask" again.' : null);
     onChange(null);
   };
 
   useEffect(() => {
     setInvert(false);
-    changed();
+    saved.current = false;
+    changed(false);
     return () => { edits.current += 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src]);
@@ -43,17 +46,18 @@ export function MaskEditor({ src, onSave, onChange, disabled }: Props) {
       setNote('Paint the area to repaint first.');
       return;
     }
-    const saved = edits.current;
+    const at = edits.current;
     setBusy(true);
     setNote(null);
     try {
       const png = await painter.current.exportPng({ invert });
       const path = await onSave(png);
-      if (edits.current !== saved) return;
+      if (edits.current !== at) return;
+      saved.current = true;
       onChange(path);
       setNote('Mask saved.');
     } catch (e) {
-      if (edits.current === saved) setNote(e instanceof Error ? e.message : String(e));
+      if (edits.current === at) setNote(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -63,7 +67,7 @@ export function MaskEditor({ src, onSave, onChange, disabled }: Props) {
     <div className="gen-mask" role="group" aria-label="Mask">
       <div className="gen-refs-head">
         <span className="eyebrow">Mask · {invert ? 'unpainted area repaints' : 'painted area repaints'}</span>
-        <Button type="button" variant="ghost" aria-pressed={invert} onClick={() => { setInvert((v) => !v); changed(); }}>Invert</Button>
+        <Button type="button" variant="ghost" aria-pressed={invert} onClick={() => { setInvert(!invert); changed(hasMask || !invert); }}>Invert</Button>
         <Button type="button" variant="secondary" disabled={busy || disabled || (!hasMask && !invert)} onClick={() => void save()}>
           {busy ? 'Saving…' : 'Use mask'}
         </Button>
@@ -73,7 +77,7 @@ export function MaskEditor({ src, onSave, onChange, disabled }: Props) {
         src={src}
         onMaskChange={(painted) => {
           setHasMask(painted);
-          changed();
+          changed(painted || invert);
         }}
       />
       {note ? <Notice tone="warn" className="li-warn">{note}</Notice> : null}
