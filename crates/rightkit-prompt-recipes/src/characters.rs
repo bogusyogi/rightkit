@@ -1562,6 +1562,7 @@ fn dataset_hash(lines: &str) -> String {
 /// Everything `train` needs, with blockers instead of errors for things the
 /// user can still fix in the dialog (cost cap, key, daily cap).
 fn plan(ctx: &Context, input: &Value) -> RecipeResult<Value> {
+    close_stopped_runs(ctx)?;
     let character = resolve_character(ctx, text(input, "character_id").unwrap_or(""))?;
     let trainer = find_trainer(text(input, "trainer"))?;
     let defaults = trainers();
@@ -1785,30 +1786,85 @@ fn unstarted(rec: &Value) -> bool {
 }
 
 #[cfg(feature = "commands")]
-/// A training record. One still held without an acceptance gives way to the receipt of that
-/// acceptance.
-fn load_training(ctx: &Context, id: &str) -> Option<Value> {
-    let rec = read_json(&training_path(ctx, id));
-    if rec
-        .as_ref()
-        .is_some_and(|r| r["status"].as_str() != Some(HELD) || accepted(r))
-    {
-        return rec;
-    }
-    read_json(&receipt_path(ctx, id)).or(rec)
+/// A record that cannot be read may be a paid job: nothing goes on as if it were not there.
+fn unreadable_record(path: &Path, why: impl std::fmt::Display) -> RecipeError {
+    err(
+        "training_record_unreadable",
+        format!("{} cannot be read as a training record ({why}); nothing is trained until it is repaired or moved away", path.display()),
+    )
 }
 
 #[cfg(feature = "commands")]
-fn training_ids(ctx: &Context) -> Vec<String> {
-    std::fs::read_dir(root(ctx).join("_trainings"))
-        .map(|rd| {
-            rd.filter_map(|e| e.ok())
-                .map(|e| e.path())
-                .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
-                .filter_map(|p| p.file_stem().and_then(|n| n.to_str()).map(String::from))
-                .collect()
-        })
-        .unwrap_or_default()
+/// Only a missing file is `None`.
+fn read_record(path: &Path) -> RecipeResult<Option<Value>> {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let rec: Value =
+                serde_json::from_slice(&bytes).map_err(|e| unreadable_record(path, e))?;
+            if !rec["status"].is_string() {
+                return Err(unreadable_record(path, "it has no status"));
+            }
+            Ok(Some(rec))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(unreadable_record(path, e)),
+    }
+}
+
+#[cfg(feature = "commands")]
+/// A training record. One still held without an acceptance, or unreadable, gives way to the
+/// receipt of that acceptance.
+fn load_training(ctx: &Context, id: &str) -> RecipeResult<Option<Value>> {
+    let rec = read_record(&training_path(ctx, id));
+    if let Ok(Some(r)) = &rec {
+        if r["status"].as_str() != Some(HELD) || accepted(r) {
+            return rec;
+        }
+    }
+    match read_record(&receipt_path(ctx, id))? {
+        Some(receipt) => Ok(Some(receipt)),
+        None => rec,
+    }
+}
+
+#[cfg(feature = "commands")]
+fn training_ids(ctx: &Context) -> RecipeResult<Vec<String>> {
+    let dir = root(ctx).join("_trainings");
+    let unreadable = |e: std::io::Error| unreadable_record(&dir, e);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(unreadable(e)),
+    };
+    let mut ids = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(&unreadable)?.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        if let Some(id) = path.file_stem().and_then(|n| n.to_str()) {
+            ids.push(id.to_string());
+        }
+    }
+    Ok(ids)
+}
+
+#[cfg(feature = "commands")]
+/// Release the reservations of runs that stopped before the submit. They count against the daily
+/// cap, so this comes before any plan. A run still on its way holds its lock and is left alone.
+fn close_stopped_runs(ctx: &Context) -> RecipeResult<()> {
+    for id in training_ids(ctx)? {
+        let Some(rec) = load_training(ctx, &id)?.filter(unstarted) else {
+            continue;
+        };
+        let Ok(_submit) = submit_lock(ctx, rec["character_id"].as_str().unwrap_or("")) else {
+            continue;
+        };
+        if let Some(rec) = load_training(ctx, &id)?.filter(unstarted) {
+            close_unstarted(ctx, &training_path(ctx, &id), rec)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(feature = "commands")]
@@ -1955,7 +2011,7 @@ fn resolve_held(
     // Never resolve a submit that is still in flight; read the record again once it cannot be.
     let _submit = submit_lock(ctx, rec["character_id"].as_str().unwrap_or(""))?;
     let id = rec["training_id"].as_str().unwrap_or("").to_string();
-    rec = load_training(ctx, &id).unwrap_or(rec);
+    rec = load_training(ctx, &id)?.unwrap_or(rec);
     if rec["status"].as_str() != Some(HELD) {
         return Ok(rec);
     }
@@ -2069,8 +2125,8 @@ fn submit_lock(ctx: &Context, character_id: &str) -> RecipeResult<rightkit_fs::F
 /// The record that stops a new paid run of this plan: a held one (same plan or character) is an
 /// error, a live one of the same plan is returned instead of paying twice.
 fn live_training(ctx: &Context, plan_id: &str, character_id: &str) -> RecipeResult<Option<Value>> {
-    for id in training_ids(ctx) {
-        let Some(mut r) = load_training(ctx, &id) else {
+    for id in training_ids(ctx)? {
+        let Some(mut r) = load_training(ctx, &id)? else {
             continue;
         };
         let same_plan = plan_of(&r) == Some(plan_id);
@@ -2268,8 +2324,17 @@ fn start_training(
         Err((cause, true)) => return Err(hold(record, &cause.code, &cause.message)),
     };
     // fal has the job: commit the money before anything else, so that no later step can release
-    // it, whatever happens to the record. A commit that fails leaves it reserved at the same amount.
-    let _ = ledger::reconcile(&mut conn, &job_id, 1, cost);
+    // it, whatever happens to the record. A commit that fails leaves it reserved at the same amount,
+    // and is said in the record and in every answer of this call.
+    let uncommitted = ledger::reconcile(&mut conn, &job_id, 1, cost)
+        .err()
+        .map(|e| {
+            format!(" The spend ledger could not commit the ${cost:.2} ({}); it is only reserved. fal has this job: do not resolve it with \"release\".", e.message)
+        });
+    if let Some(u) = &uncommitted {
+        record["note"] = json!(u.trim());
+    }
+    let uncommitted = uncommitted.unwrap_or_default();
     record["accepted"] = json!(true);
     record["resolve"] = json!(["abandon"]);
     record["request_id"] = submitted["request_id"].clone();
@@ -2277,11 +2342,13 @@ fn start_training(
     record["response_url"] = submitted["response_url"].clone();
     // Without both addresses the job cannot be polled: it stays held.
     if text(&submitted, "status_url").is_none() || text(&submitted, "response_url").is_none() {
-        return Err(hold(
+        let mut e = hold(
             record,
             "bad_response",
             "fal accepted the submit without a status_url and response_url",
-        ));
+        );
+        e.message.push_str(&uncommitted);
+        return Err(e);
     }
     record["status"] = json!("submitted");
     record["updated_at"] = json!(store::now());
@@ -2304,7 +2371,7 @@ fn start_training(
         };
         return Err(err(
             HELD,
-            format!("fal accepted training {training_id} (request {request_id}, status at {status_url}) but its record could not be saved ({}); ${cost:.2} is counted as spent as {job_id} and it is not retried. {kept}", w.message),
+            format!("fal accepted training {training_id} (request {request_id}, status at {status_url}) but its record could not be saved ({}); ${cost:.2} is counted against the cap as {job_id} and it is not retried. {kept}{uncommitted}", w.message),
         )
         .with_details(json!({
             "training_id": training_id,
@@ -2418,10 +2485,11 @@ fn train_status(ctx: &Context, input: &Value) -> RecipeResult<Value> {
 }
 
 #[cfg(feature = "commands")]
-/// Close a training whose status fal refuses for good: the money stays counted as spent.
+/// Close a training that fal will not report (the status refused for good, or the result not
+/// served): the money stays counted as spent.
 fn abandon_unpollable(ctx: &Context, id: &str, rec: Value, code: u16) -> RecipeResult<Value> {
     let _submit = submit_lock(ctx, rec["character_id"].as_str().unwrap_or(""))?;
-    let mut rec = load_training(ctx, id).unwrap_or(rec);
+    let mut rec = load_training(ctx, id)?.unwrap_or(rec);
     if terminal(rec["status"].as_str().unwrap_or("")) {
         return Ok(rec);
     }
@@ -2429,10 +2497,31 @@ fn abandon_unpollable(ctx: &Context, id: &str, rec: Value, code: u16) -> RecipeR
     let mut conn = store::open(ctx)?;
     ledger::reconcile(&mut conn, &format!("training:{id}"), 1, spent)?;
     rec["status"] = json!("failed");
-    rec["error"] = json!({"code": "unpollable_abandoned", "message": format!("abandoned by the user; fal answered {code} to the status request, so ${spent:.2} stays counted as spent")});
+    rec["error"] = json!({"code": "unpollable_abandoned", "message": format!("abandoned by the user; fal answered {code}, so ${spent:.2} stays counted as spent")});
     rec["updated_at"] = json!(store::now());
     write_json(&training_path(ctx, id), &rec)?;
     Ok(rec)
+}
+
+#[cfg(feature = "commands")]
+/// Save what a poll learned. The poll ran without the lock, so the record is read again under it:
+/// one closed or held meanwhile is returned as it is. While another run holds the lock nothing is
+/// written; the next poll saves it.
+fn while_live(
+    ctx: &Context,
+    id: &str,
+    rec: Value,
+    save: impl FnOnce(Value) -> RecipeResult<Value>,
+) -> RecipeResult<Value> {
+    let lock = submit_lock(ctx, rec["character_id"].as_str().unwrap_or(""));
+    if let Some(current) = load_training(ctx, id)? {
+        let status = current["status"].as_str().unwrap_or("");
+        if terminal(status) || status == HELD || lock.is_err() {
+            return Ok(current);
+        }
+    }
+    let _submit = lock?;
+    save(rec)
 }
 
 #[cfg(feature = "commands")]
@@ -2448,10 +2537,10 @@ fn train_status_with(
             // Latest training for a character.
             let c = resolve_character(ctx, text(input, "character_id").unwrap_or(""))?;
             let mut best: Option<Value> = None;
-            for r in training_ids(ctx)
-                .iter()
-                .filter_map(|i| load_training(ctx, i))
-            {
+            for id in training_ids(ctx)? {
+                let Some(r) = load_training(ctx, &id)? else {
+                    continue;
+                };
                 if r["character_id"].as_str() == Some(c.id.as_str())
                     && best
                         .as_ref()
@@ -2476,12 +2565,12 @@ fn train_status_with(
         return Err(err("invalid_input", "invalid training_id"));
     }
     let path = training_path(ctx, &id);
-    let mut rec = load_training(ctx, &id)
+    let mut rec = load_training(ctx, &id)?
         .ok_or_else(|| err("training_not_found", format!("unknown training {id}")))?;
     if unstarted(&rec) {
         // Busy means the run is still on its way; with the lock, it is over.
         let _submit = submit_lock(ctx, rec["character_id"].as_str().unwrap_or(""))?;
-        rec = load_training(ctx, &id).unwrap_or(rec);
+        rec = load_training(ctx, &id)?.unwrap_or(rec);
         if unstarted(&rec) {
             return close_unstarted(ctx, &path, rec);
         }
@@ -2498,7 +2587,7 @@ fn train_status_with(
         {
             // One install at a time, and never over a record that was closed meanwhile.
             let _submit = submit_lock(ctx, rec["character_id"].as_str().unwrap_or(""))?;
-            rec = load_training(ctx, &id).unwrap_or(rec);
+            rec = load_training(ctx, &id)?.unwrap_or(rec);
             if rec["status"].as_str() != Some(HELD) {
                 return Ok(rec);
             }
@@ -2530,11 +2619,17 @@ fn train_status_with(
         // LoRA URL holds the training with the reservation SETTLED at the prediction. It is never
         // released to zero on a failed or unusable result fetch.
         if matches!(rc, 408 | 429 | 500..=599) {
+            if text(input, "resolve") == Some("abandon") {
+                return abandon_unpollable(ctx, &id, rec, rc);
+            }
             rec["note"] = json!(format!(
-                "fal reported the training complete but the result fetch answered {rc}; try again"
+                "fal reported the training complete but the result fetch answered {rc}; try again, or close it with resolve=\"abandon\""
             ));
-            write_json(&path, &rec)?;
-            return Ok(rec);
+            rec["resolve"] = json!(["abandon"]);
+            return while_live(ctx, &id, rec, |rec| {
+                write_json(&path, &rec)?;
+                Ok(rec)
+            });
         }
         let url = if (200..300).contains(&rc) {
             extract_url(&result["diffusers_lora_file"])
@@ -2546,7 +2641,7 @@ fn train_status_with(
             Some(url) => {
                 rec["lora_url"] = json!(url);
                 rec["config_url"] = json!(extract_url(&result["config_file"]));
-                return finish_training(ctx, &path, rec);
+                return while_live(ctx, &id, rec, |rec| finish_training(ctx, &path, rec));
             }
             None => {
                 let job_id = format!("training:{id}");
@@ -2573,8 +2668,10 @@ fn train_status_with(
             "submitted"
         });
     }
-    write_json(&path, &rec)?;
-    Ok(rec)
+    while_live(ctx, &id, rec, |rec| {
+        write_json(&path, &rec)?;
+        Ok(rec)
+    })
 }
 
 #[cfg(feature = "commands")]
@@ -2793,6 +2890,8 @@ mod tests {
     fn a_crash_during_the_upload_is_released_once_the_run_is_gone() {
         let ctx = fresh("upload-crash");
         let c = hero(&ctx);
+        // Checked outside: `catch_unwind` would swallow a failed assertion inside.
+        let during = Cell::new(false);
         let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             run_plan(
                 &ctx,
@@ -2802,13 +2901,14 @@ mod tests {
                 || {
                     // While the run holds the lock it is not closed under its feet.
                     let id = only(&ctx)["training_id"].clone();
-                    let busy = train_status(&ctx, &json!({"training_id": id})).unwrap_err();
-                    assert_eq!(busy.code, "training_busy");
+                    let busy = train_status(&ctx, &json!({"training_id": id}));
+                    during.set(busy.is_err_and(|e| e.code == "training_busy"));
                     panic!("crash");
                 },
                 || panic!("sent"),
             )
         }));
+        assert!(during.get());
         assert!(crash.is_err());
         let rec = only(&ctx);
         assert_eq!(row(&ctx, &job(&rec)), (1.0, None));
@@ -2830,6 +2930,134 @@ mod tests {
         let e = run(&ctx, &c, 1.0, &Cell::new(false), rejected).unwrap_err();
         assert!(e.message.contains("could not be released"));
         assert_eq!(only(&ctx)["nothing_started"], true);
+    }
+
+    #[test]
+    fn an_unreadable_record_or_folder_stops_a_new_run() {
+        let ctx = fresh("unreadable");
+        let c = hero(&ctx);
+        let dir = root(&ctx).join("_trainings");
+        std::fs::create_dir_all(dir.join("train_folder.json")).unwrap();
+        let consumed = Cell::new(false);
+        let refused = |name: &str| {
+            let e = run(&ctx, &c, 1.0, &consumed, || panic!("sent")).unwrap_err();
+            assert_eq!(e.code, "training_record_unreadable");
+            assert!(e.message.contains(name), "{}", e.message);
+        };
+        refused("train_folder.json");
+        std::fs::remove_dir(dir.join("train_folder.json")).unwrap();
+        std::fs::write(dir.join("train_cut.json"), b"{cut").unwrap();
+        refused("train_cut.json");
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, b"not a folder").unwrap();
+        refused("_trainings");
+        assert!(!consumed.get());
+    }
+
+    #[test]
+    fn a_stopped_run_is_released_before_the_next_plan_meets_the_daily_cap() {
+        let ctx = fresh("cap-after-crash");
+        let c = hero(&ctx);
+        let input = json!({"character_id": "na/hero", "allow_extreme_dataset_size": true});
+        // Checked outside: `catch_unwind` would swallow a failed assertion inside.
+        let during = Cell::new(true);
+        let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_plan(
+                &ctx,
+                &c,
+                &planned(&c, 5.0),
+                &Cell::new(false),
+                || {
+                    // A run still on its way keeps its reservation.
+                    during.set(plan(&ctx, &input).unwrap()["daily_cap_ok"] == true);
+                    panic!("crash");
+                },
+                || panic!("sent"),
+            )
+        }));
+        assert!(!during.get());
+        assert!(crash.is_err());
+        let job_id = job(&only(&ctx));
+        assert_eq!(plan(&ctx, &input).unwrap()["daily_cap_ok"], true);
+        assert_eq!(row(&ctx, &job_id), (5.0, Some(0.0)));
+    }
+
+    #[test]
+    fn a_commit_the_ledger_refuses_is_reported() {
+        let ctx = fresh("no-commit");
+        let c = hero(&ctx);
+        // A row already released refuses the commit.
+        let release = || {
+            let job_id = job(&only(&ctx));
+            ledger::reconcile(&mut store::open(&ctx).unwrap(), &job_id, 1, 0.0).unwrap();
+        };
+        let rec = run(&ctx, &c, 1.0, &Cell::new(false), || {
+            release();
+            Ok(submit_reply())
+        })
+        .unwrap();
+        assert!(rec["note"].as_str().unwrap().contains("could not commit"));
+        assert_eq!(only(&ctx)["accepted"], true);
+
+        let ctx = fresh("no-commit-held");
+        let c = hero(&ctx);
+        let e = run(&ctx, &c, 1.0, &Cell::new(false), || {
+            let job_id = job(&only(&ctx));
+            ledger::reconcile(&mut store::open(&ctx).unwrap(), &job_id, 1, 0.0).unwrap();
+            Ok(json!({"request_id": "r1"}))
+        })
+        .unwrap_err();
+        assert!(e.message.contains("could not commit"));
+    }
+
+    #[test]
+    fn a_result_fal_keeps_failing_to_serve_can_be_abandoned() {
+        let ctx = fresh("no-result");
+        let c = hero(&ctx);
+        let rec = run(&ctx, &c, 1.0, &Cell::new(false), || Ok(submit_reply())).unwrap();
+        let fal = |url: &str| -> RecipeResult<(u16, Value, String)> {
+            Ok(match url.ends_with("/r") {
+                true => (503, Value::Null, String::new()),
+                false => (200, json!({"status": "COMPLETED"}), String::new()),
+            })
+        };
+        let waiting = train_status_with(&ctx, &json!({"training_id": rec["training_id"]}), fal);
+        assert_eq!(waiting.unwrap()["resolve"], json!(["abandon"]));
+        let abandon = json!({"training_id": rec["training_id"], "resolve": "abandon"});
+        let closed = train_status_with(&ctx, &abandon, fal).unwrap();
+        assert_eq!(closed["status"], "failed");
+        assert_eq!(row(&ctx, &job(&rec)), (1.0, Some(1.0)));
+        assert!(run(&ctx, &c, 1.0, &Cell::new(false), || Ok(submit_reply())).is_ok());
+    }
+
+    #[test]
+    fn a_slow_poll_does_not_overwrite_a_closed_record() {
+        let ctx = fresh("slow-poll");
+        let c = hero(&ctx);
+        let rec = run(&ctx, &c, 1.0, &Cell::new(false), || Ok(submit_reply())).unwrap();
+        let path = training_path(&ctx, rec["training_id"].as_str().unwrap());
+        let input = json!({"training_id": rec["training_id"]});
+        for answer in ["IN_PROGRESS", "COMPLETED"] {
+            write_json(&path, &rec).unwrap();
+            let polled = train_status_with(&ctx, &input, |url: &str| {
+                // Another call closes the record while fal is being asked.
+                let mut closed = rec.clone();
+                closed["status"] = json!("failed");
+                write_json(&path, &closed)?;
+                Ok(match url.ends_with("/r") {
+                    true => (
+                        200,
+                        json!({"lora_file": "https://example.com/lora"}),
+                        String::new(),
+                    ),
+                    false => (200, json!({"status": answer}), String::new()),
+                })
+            })
+            .unwrap();
+            assert_eq!(polled["status"], "failed");
+            assert_eq!(only(&ctx)["status"], "failed");
+        }
+        assert!(!c.dir.join("lora").join(LORA_MANIFEST).exists());
     }
 
     #[test]
