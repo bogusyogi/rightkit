@@ -113,6 +113,59 @@ final class DiskImagePublisherTests: XCTestCase {
         XCTAssertFalse(described.differentPublisher)
     }
 
+    func testACopyThatLostItsTeamAfterTheImageWasReadIsReplacedOnlyWhenAsked() async throws {
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: folder) }
+        _ = try makeApp("Example.app")
+        let image = try makeApp("image/Example 2.app")
+        let engine = DiskImageEngine(selfInstallPrefix: "rightkit-test-", applicationsFolder: folder)
+        // Neither publisher flag is set: the copy still named its team when the image was read.
+        let read = DiskImageApp(
+            mountURL: folder.appendingPathComponent("mount"), appURL: image,
+            imageURL: folder.appendingPathComponent("Example.dmg"), imageID: nil,
+            name: "Example", bundleID: "dev.rightkit.publisher-test",
+            version: DiskImageVersion(short: "2.0", build: "2"),
+            signatureValid: false, notarized: false, differentPublisher: false,
+            publisherUnknown: false, refusedByRunningApp: false,
+            copies: [], nameTaken: false, destinationURL: folder.appendingPathComponent("Example 2.app"))
+        // Nothing can be moved out of a locked folder, so an install that passes verification stops at
+        // the Trash step and nothing leaves the temporary folder.
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+
+        let unasked = await engine.install(read, replacing: true, trashDownload: false,
+                                           control: DiskImageInstallControl())
+        let asked = await engine.install(read, replacing: true, trashDownload: false,
+                                         control: DiskImageInstallControl(), askedToReplace: true)
+
+        guard case .failed(.verification) = unasked.outcome else {
+            return XCTFail("a copy with no team was to be replaced without a question")
+        }
+        guard case .failed(.replace) = asked.outcome else {
+            return XCTFail("the replacement the user chose did not pass verification")
+        }
+    }
+
+    /// The running copy here is a stand-in in a temporary folder, signed with a real app's executable.
+    func testDescribeReportsAnImageTheRunningAppRefuses() throws {
+        let signed = try developerIDApp()
+        let executable = try XCTUnwrap(Bundle(url: signed.url)?.executableURL)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let running = try makeApp("Example.app", executable: executable)
+        let image = try makeApp("image/Example 2.app")
+        let mount = folder.appendingPathComponent("image")
+        let dmg = folder.appendingPathComponent("Example.dmg")
+        var engine = DiskImageEngine(selfInstallPrefix: "rightkit-test-", applicationsFolder: folder)
+
+        let notRunning = engine.describe(image, on: mount, image: dmg)
+        engine.runningApp = running
+        let described = engine.describe(image, on: mount, image: dmg)
+
+        XCTAssertTrue(notRunning.differentPublisher)
+        XCTAssertFalse(notRunning.refusedByRunningApp)
+        XCTAssertTrue(described.refusedByRunningApp)
+    }
+
     /// Needs an installed Developer ID app; it is only read.
     private func developerIDApp() throws -> (url: URL, team: String) {
         let engine = DiskImageEngine(selfInstallPrefix: "rightkit-test-")

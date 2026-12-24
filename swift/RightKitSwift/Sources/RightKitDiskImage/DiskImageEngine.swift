@@ -372,6 +372,13 @@ public struct DiskImageEngine: Sendable {
 
     public func install(_ app: DiskImageApp, replacing: Bool, trashDownload: Bool,
                         control: DiskImageInstallControl) async -> DiskImageInstallResult {
+        await install(app, replacing: replacing, trashDownload: trashDownload, control: control,
+                      askedToReplace: false)
+    }
+
+    /// `askedToReplace`: the user was shown this image and chose to replace.
+    func install(_ app: DiskImageApp, replacing: Bool, trashDownload: Bool,
+                 control: DiskImageInstallControl, askedToReplace: Bool) async -> DiskImageInstallResult {
         let fm = FileManager.default
         let destination = app.destinationURL
 
@@ -402,6 +409,10 @@ public struct DiskImageEngine: Sendable {
         // That choice never covers the running app, whatever name the image gives its copy.
         let compared = copies.map(\.url).filter { !app.differentPublisher || isRunningApp($0) }
         if passes { passes = !isFromDifferentPublisher(staged, than: compared) }
+        // With neither flag set every copy named a team; one that has lost it is not replaced unasked.
+        if passes && !askedToReplace && !app.differentPublisher && !app.publisherUnknown {
+            passes = !copies.contains { teamIdentifier(of: $0.url) == nil }
+        }
         if control.isCancelled { discard(staging); return .init(outcome: .cancelled) }
         guard passes else { discard(staging); return .init(outcome: .failed(.verification)) }
 
@@ -530,9 +541,9 @@ public struct DiskImageEngine: Sendable {
         return x.isEqual(y)
     }
 
+    /// The folder is this install's own and holds only its copy, so it is deleted, not put in the Trash.
     private func discard(_ staging: URL) {
-        if rmdir(staging.path) == 0 { return }
-        try? FileManager.default.trashItem(at: staging, resultingItemURL: nil)
+        try? FileManager.default.removeItem(at: staging)
     }
 
     private func renameWithoutOverwriting(_ from: URL, to: URL) -> Bool {

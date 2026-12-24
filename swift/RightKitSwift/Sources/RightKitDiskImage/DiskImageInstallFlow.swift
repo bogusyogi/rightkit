@@ -373,7 +373,7 @@ public final class DiskImageInstallFlow {
         switch choice {
         case .install, .replace, .quitAndUpdate:
             guard !busy, case .app(let app) = current else { return }
-            runInstall(app, replacing: choice != .install && !app.copies.isEmpty)
+            runInstall(app, replacing: choice != .install && !app.copies.isEmpty, askedToReplace: true)
         case .undo:
             undo()
         case .openInstalled:
@@ -407,7 +407,7 @@ public final class DiskImageInstallFlow {
         if !on { scheduleExpiry(after: 3) }
     }
 
-    private func runInstall(_ app: DiskImageApp, replacing: Bool) {
+    private func runInstall(_ app: DiskImageApp, replacing: Bool, askedToReplace: Bool = false) {
         let token = UUID()
         jobToken = token
         let control = DiskImageInstallControl { [weak self] in
@@ -451,7 +451,8 @@ public final class DiskImageInstallFlow {
                 }
             }
             let result = await Task.detached {
-                await engine.install(app, replacing: replacing, trashDownload: trashDownload, control: control)
+                await engine.install(app, replacing: replacing, trashDownload: trashDownload, control: control,
+                                     askedToReplace: askedToReplace)
             }.value
             self.finish(app, result, token, replacing, reopen)
         }
