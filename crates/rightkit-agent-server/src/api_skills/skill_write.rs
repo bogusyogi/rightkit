@@ -54,10 +54,9 @@ fn refuse_hiding_a_skill(dirs: &[PathBuf], dir: &FsPath, slug: &str) -> Result<(
     if dir.join(format!("{slug}.md")).exists() {
         return Ok(());
     }
-    let bundled = bundled_skills_dir();
     let others: Vec<PathBuf> = dirs
         .iter()
-        .filter(|other| other.as_path() != dir && Some(*other) != bundled.as_ref())
+        .filter(|other| other.as_path() != dir && !is_bundled_skills_dir(other))
         .cloned()
         .collect();
     match find_skill_item(&others, slug) {
@@ -94,6 +93,15 @@ fn replaceable_skill_text(
         .any(|version| version.slug == slug && version.content_hash == hash)
         .then_some(Some(text))
         .ok_or(StatusCode::CONFLICT)
+}
+
+/// A skill as the API answers it. `fingerprint` is the SHA-256 of `content`, as for a workspace file.
+fn skill_with_content_json(item: &SkillItem, content: &str) -> serde_json::Value {
+    serde_json::json!({
+        "skill": skill_item_json(item),
+        "content": content,
+        "fingerprint": rightkit_fs::digest::sha256_bytes(content.as_bytes()),
+    })
 }
 
 fn skill_content_hash(content: &str) -> String {

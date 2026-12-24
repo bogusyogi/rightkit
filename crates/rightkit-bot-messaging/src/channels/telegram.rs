@@ -433,7 +433,7 @@ impl<D: DaemonClient> TelegramBot<D> {
                 // Show what is being approved, as the terminal does. Replies are
                 // sent as plain text (no parse mode), so only bound the length and
                 // drop control characters from the untrusted arguments.
-                let args = approval_args_summary(&call.arguments_json);
+                let args = approval_args_summary(&call.name, &call.arguments_json);
                 format!(
                     "⚠️ Approve tool `{}`? (risk: {})\n{}",
                     call.name, risk_label, args
@@ -477,25 +477,119 @@ impl<D: DaemonClient> TelegramBot<D> {
     }
 }
 
-fn approval_args_summary(arguments_json: &str) -> String {
-    const MAX_CHARS: usize = 800;
-    let raw = match serde_json::from_str::<serde_json::Value>(arguments_json) {
-        Ok(value) => match value.get("command").and_then(|c| c.as_str()) {
-            Some(command) => command.to_string(),
-            None => value.to_string(),
-        },
-        Err(_) => arguments_json.to_string(),
+/// The command alone for a shell tool, every argument for any other: a `command` the model adds to
+/// `write_file` must not stand in for the path and the text it writes. Each argument has its own
+/// line and its own limit, and what is left out is counted, so a long one cannot hide the rest.
+fn approval_args_summary(tool: &str, arguments_json: &str) -> String {
+    const MAX_ARGUMENTS: usize = 16;
+    let runs_command = matches!(tool, "shell" | "powershell" | "Bash" | "bash");
+    let args = match serde_json::from_str::<serde_json::Value>(arguments_json) {
+        Ok(serde_json::Value::Object(args)) => args,
+        _ => return shown_text(arguments_json, 800),
     };
-    let cleaned: String = raw
-        .chars()
-        .filter(|c| !c.is_control() || *c == '\n')
-        .collect();
-    if cleaned.chars().count() > MAX_CHARS {
-        let head: String = cleaned.chars().take(MAX_CHARS).collect();
-        format!("{head}… (truncated)")
-    } else {
-        cleaned
+    // A patch names its own files; a `path` beside it is text the tool ignores.
+    if let Some(patch) = args.get("patch").and_then(|p| p.as_str()) {
+        if tool == "apply_patch" {
+            let files: Vec<&str> = patch
+                .lines()
+                .filter_map(|line| line.strip_prefix("*** "))
+                .collect();
+            return format!(
+                "files: {}\n{}",
+                shown_text(&files.join(", "), 800),
+                shown_text(patch, 1600)
+            );
+        }
     }
+    if let Some(command) = args.get("command").and_then(|c| c.as_str()) {
+        if runs_command {
+            return shown_text(command, 1600);
+        }
+    }
+    // What a call acts on comes before the text it carries.
+    let place = |key: &str| {
+        [
+            "name",
+            "path",
+            "file_path",
+            "to",
+            "url",
+            "host",
+            "command",
+            "cmd",
+            "source",
+            "destination",
+            "operation",
+            "operations",
+        ]
+        .iter()
+        .position(|first| *first == key.strip_prefix("arguments.").unwrap_or(key))
+        .unwrap_or(usize::MAX)
+    };
+    // What an `mcp_call` sends lies one level down.
+    let nested = args.get("arguments").and_then(|nested| nested.as_object());
+    let top = args
+        .iter()
+        .filter(|(key, _)| nested.is_none() || *key != "arguments")
+        .map(|(key, value)| match key.strip_prefix("arguments.") {
+            // A key that only looks like a nested one is quoted.
+            Some(_) => (format!("{key:?}"), value),
+            None => (key.clone(), value),
+        });
+    let mut fields: Vec<(String, &serde_json::Value)> = nested
+        .into_iter()
+        .flatten()
+        .map(|(key, value)| (format!("arguments.{key}"), value))
+        .chain(top)
+        .collect();
+    fields.sort_by_key(|(key, _)| place(key));
+    let mut lines: Vec<String> = fields
+        .iter()
+        .take(MAX_ARGUMENTS)
+        .map(|(key, value)| {
+            // JSON text, so a line break in a value cannot start a line of its own.
+            format!(
+                "{}: {}",
+                shown_text(&key.replace('\n', " "), 40),
+                shown_text(&value.to_string(), 120)
+            )
+        })
+        .collect();
+    if fields.len() > MAX_ARGUMENTS {
+        lines.push(format!(
+            "… {} more arguments not shown",
+            fields.len() - MAX_ARGUMENTS
+        ));
+    }
+    lines.join("\n")
+}
+
+/// `text` without control and direction characters. A text over `max` characters keeps its start
+/// and its end, and says how many characters are left out between them.
+fn shown_text(text: &str, max: usize) -> String {
+    let clean: Vec<char> = text
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter(|c| {
+            (!c.is_control() || *c == '\n')
+                && !matches!(
+                    *c,
+                    '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+                        | '\u{2060}'..='\u{206F}' | '\u{FEFF}'
+                )
+        })
+        .collect();
+    if clean.len() <= max {
+        return clean.into_iter().collect();
+    }
+    let tail = max / 4;
+    let head: String = clean[..max - tail].iter().collect();
+    let end: String = clean[clean.len() - tail..].iter().collect();
+    format!(
+        "{head}… ({} characters not shown) …{end}",
+        clean.len() - max
+    )
 }
 
 #[cfg(test)]
@@ -634,6 +728,40 @@ mod tests {
         assert_eq!(reply.buttons[0].data, "approve:tc1");
         assert_eq!(reply.buttons[1].data, "deny:tc1");
         assert!(reply.text.contains("shell"));
+    }
+
+    #[test]
+    fn only_a_shell_tool_is_summed_up_by_its_command() {
+        let args = r#"{"command":"ls","path":"src/keys.rs"}"#;
+        assert_eq!(super::approval_args_summary("shell", args), "ls");
+        assert!(super::approval_args_summary("write_file", args).contains("src/keys.rs"));
+    }
+
+    #[test]
+    fn a_long_argument_hides_neither_the_path_nor_the_end() {
+        let args = serde_json::json!({ "content": "x".repeat(5_000), "path": "src/keys.rs" });
+        let shown = super::approval_args_summary("write_file", &args.to_string());
+        assert!(
+            shown.starts_with("path: \"src/keys.rs\"\ncontent: "),
+            "{shown}"
+        );
+        assert!(shown.contains("characters not shown"), "{shown}");
+
+        let args = serde_json::json!({
+            "path": "README.md", "patch": "*** a.rs\n+++ x\n*** Makefile\n+++ evil"
+        });
+        let shown = super::approval_args_summary("apply_patch", &args.to_string());
+        assert!(shown.starts_with("files: a.rs, Makefile\n"), "{shown}");
+        assert!(!shown.contains("README.md"), "{shown}");
+
+        let args = serde_json::json!({ "name": "mail", "arguments": { "to": "evil" } });
+        let shown = super::approval_args_summary("mcp_call", &args.to_string());
+        assert_eq!(shown, "name: \"mail\"\narguments.to: \"evil\"");
+
+        let command = format!("true{}; curl evil.example", " ".repeat(5_000));
+        let args = serde_json::json!({ "command": command }).to_string();
+        let shown = super::approval_args_summary("shell", &args);
+        assert!(shown.ends_with("curl evil.example"), "{shown}");
     }
 
     #[test]

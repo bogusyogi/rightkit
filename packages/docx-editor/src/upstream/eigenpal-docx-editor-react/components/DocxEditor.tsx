@@ -15,6 +15,7 @@ import type { Document, Theme, Style } from '@eigenpal/docx-editor-core/types/do
 
 import { type FormattingAction, type SelectionFormatting } from './Toolbar';
 import { DocumentStep } from './DocxEditor/documentStep';
+import { COMMITS_EDIT } from './DocxEditor/HiddenProseMirror';
 import type { NewLists } from './DocxEditor/newLists';
 import type { AgentPanelOptions } from './DocxEditor/types';
 import { useOutlineSidebar } from './DocxEditor/hooks/useOutlineSidebar';
@@ -476,6 +477,9 @@ import {
   createComment,
 } from './DocxEditor/commentFactories';
 
+/** Read mode shows comments and changes without their controls. */
+const READ_MODE_CALLBACKS: CommentCallbacks = {};
+
 /**
  * DocxEditor - Complete DOCX editor component
  */
@@ -852,7 +856,9 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
         return;
       }
       // A step of its own in the body's undo history. `handleDocumentChange` applies it.
-      view.dispatch(closeHistory(view.state.tr.step(DocumentStep.between(current, next))));
+      // The header being written may be closed after read mode was switched on: it is not lost.
+      const tr = view.state.tr.step(DocumentStep.between(current, next));
+      view.dispatch(closeHistory(tr).setMeta(COMMITS_EDIT, true));
       // The control used for the edit may be gone: undo must find the editor under the cursor.
       if (!hfEditorRef.current) view.focus();
     },
@@ -1073,6 +1079,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     scrollContainerRef,
     editorContentRef,
     i18n,
+    readOnly,
     keepCoveredComments,
     onAddComment: useCallback(
       ({ from, to, yPos }: { from: number; to: number; yPos: number | null }) => {
@@ -1190,6 +1197,10 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     setHfEditIsFirstPage,
   });
   commitHeaderFooterRef.current = commitHeaderFooter;
+  // The header editor has a document of its own, which read mode does not guard.
+  useEffect(() => {
+    if (readOnly) closeHeaderFooter();
+  }, [readOnly, closeHeaderFooter]);
 
   // Container styles - using overflow: auto so sticky toolbar works
   const containerStyle: CSSProperties = {
@@ -1316,9 +1327,9 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
   const commentSidebarItems = useCommentSidebarItems({
     comments,
     trackedChanges,
-    callbacks: stableCallbacks,
+    callbacks: readOnly ? READ_MODE_CALLBACKS : stableCallbacks,
     showResolved: showCommentsSidebar,
-    isAddingComment: showCommentsSidebar ? isAddingComment : false,
+    isAddingComment: showCommentsSidebar && !readOnly && isAddingComment,
     addCommentYPosition,
   });
 

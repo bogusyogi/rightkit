@@ -337,12 +337,11 @@ impl<S: RecordStore, H: RevocationHost> RevocationStore<S, H> {
         }
     }
 
-    fn admits(&self, peer: &PeerInfo) -> bool {
-        !peer.guest
-            && self
-                .trust
-                .peer_by_device(&peer.device_id)
-                .is_some_and(|active| !active.guest && active.endpoint == peer.endpoint)
+    fn admit(&self, peer: &PeerInfo) -> Result<(), MeshError> {
+        let active = self.trust.peer_by_device(&peer.device_id)?;
+        let admitted = !peer.guest
+            && active.is_some_and(|active| !active.guest && active.endpoint == peer.endpoint);
+        admitted.then_some(()).ok_or(MeshError::NotPaired)
     }
 
     fn put_revocation(
@@ -352,9 +351,7 @@ impl<S: RecordStore, H: RevocationHost> RevocationStore<S, H> {
         version: u64,
         body: Option<Vec<u8>>,
     ) -> Result<(), MeshError> {
-        if !self.admits(peer) {
-            return Err(MeshError::NotPaired);
-        }
+        self.admit(peer)?;
         let sealed = body.ok_or(MeshError::Malformed("a revocation is never deleted"))?;
         let plain = self
             .host
@@ -427,7 +424,7 @@ impl<S: RecordStore, H: RevocationHost> RecordStore for RevocationStore<S, H> {
         if collection != collections::REVOCATION {
             return self.inner.changes_since(peer, collection, since, limit);
         }
-        if !self.admits(peer) {
+        if self.admit(peer).is_err() {
             return Vec::new();
         }
         self.ledger
@@ -449,7 +446,7 @@ impl<S: RecordStore, H: RevocationHost> RecordStore for RevocationStore<S, H> {
         if collection != collections::REVOCATION {
             return self.inner.head(peer, collection);
         }
-        if !self.admits(peer) {
+        if self.admit(peer).is_err() {
             return 0;
         }
         self.ledger.load().revision
@@ -469,7 +466,7 @@ impl<S: RecordStore, H: RevocationHost> RecordStore for RevocationStore<S, H> {
         if collection != collections::REVOCATION {
             return self.inner.get(peer, collection, id);
         }
-        if !self.admits(peer) {
+        if self.admit(peer).is_err() {
             return None;
         }
         let ledger = self.ledger.load();

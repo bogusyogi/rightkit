@@ -6,7 +6,7 @@
 //! host and come through [`rightkit_agent_host_traits::SkillCatalog`]; with no
 //! catalog installed no skill is ever triggered.
 
-use crate::tool_policy::{extract_command_arg, extract_path_arg};
+use crate::tool_policy::{shell_call_of, RuleArguments};
 use rightkit_agent_engine_protocol::ToolCall;
 use rightkit_agent_host_traits::{skill_catalog, SkillEffects, TriggerContext, TriggeredSkill};
 use std::collections::{HashMap, HashSet};
@@ -101,8 +101,13 @@ pub(crate) fn skill_effect_denial_for_tool_call(
     workspace_root: &Path,
     call: &ToolCall,
 ) -> Option<String> {
-    let matched = triggered_skills_for_tool_call(skill_dirs, workspace_root, call);
-    skill_effect_denial_for_matched_skills(&matched, call)
+    // What a skill says about the shell holds for the command of another tool too.
+    let shell = shell_call_of(call);
+    std::iter::once(call).chain(&shell).find_map(|call| {
+        triggered_skills_for_tool_call(skill_dirs, workspace_root, call)
+            .iter()
+            .find_map(|matched| skill_effect_denial_for_matched_skills(matched, call))
+    })
 }
 
 pub(crate) fn skill_toolset_ceiling_observations(
@@ -111,8 +116,11 @@ pub(crate) fn skill_toolset_ceiling_observations(
     call: &ToolCall,
     available_tool_names: &HashSet<String>,
 ) -> Vec<SkillToolsetCeilingObservation> {
+    let mut seen = HashSet::new();
     triggered_skills_for_tool_call(skill_dirs, workspace_root, call)
         .into_iter()
+        .flatten()
+        .filter(|skill| seen.insert(skill.slug.clone()))
         .filter_map(|skill| {
             if skill.effects.allowed_tools.is_empty() {
                 return None;
@@ -143,24 +151,30 @@ pub(crate) fn skill_toolset_ceiling_observations(
         .collect()
 }
 
+/// The skills triggered by each file and command of the call, one list for each: a skill that
+/// matches one file must not widen what is allowed for another.
 fn triggered_skills_for_tool_call(
     skill_dirs: &[PathBuf],
     workspace_root: &Path,
     call: &ToolCall,
-) -> Vec<TriggeredSkill> {
-    let path_arg = extract_path_arg(&call.arguments_json);
-    let command_arg = extract_command_arg(&call.arguments_json);
-    triggered_skills_for_context(skill_dirs, workspace_root, None, "PreToolUse", |ctx| {
-        ctx.set("tool", &call.name);
-        if let Some(path) = &path_arg {
-            ctx.set("file_path", path);
-        }
-        if let Some(command) = &command_arg {
-            ctx.set("command", command);
-        }
-        ctx.trigger_type = Some("tool_call".into());
-        ctx.trigger_payload = Some(call.name.clone());
-    })
+) -> Vec<Vec<TriggeredSkill>> {
+    RuleArguments::of(call)
+        .trigger_pairs()
+        .into_iter()
+        .map(|(command, path)| {
+            triggered_skills_for_context(skill_dirs, workspace_root, None, "PreToolUse", |ctx| {
+                ctx.set("tool", &call.name);
+                if let Some(path) = path {
+                    ctx.set("file_path", path);
+                }
+                if let Some(command) = command {
+                    ctx.set("command", command);
+                }
+                ctx.trigger_type = Some("tool_call".into());
+                ctx.trigger_payload = Some(call.name.clone());
+            })
+        })
+        .collect()
 }
 
 fn skill_effect_denial_for_matched_skills(

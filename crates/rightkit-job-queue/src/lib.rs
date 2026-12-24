@@ -45,6 +45,8 @@ mod store;
 mod supervisor;
 #[cfg(feature = "protocol")]
 mod wire;
+#[cfg(feature = "service")]
+pub mod worker_cli;
 
 #[cfg(feature = "supervisor")]
 pub use child_supervisor::{

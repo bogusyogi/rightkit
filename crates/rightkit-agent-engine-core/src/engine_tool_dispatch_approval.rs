@@ -81,7 +81,11 @@ impl SessionEngine {
         crate::approval_effects::approval_effects(&crate::approval_effects::EffectInputs {
             tool_name: &call.name,
             capability: self.capability_for_call(call),
-            args,
+            args: &crate::approval_effects::declared_args(args, &|key| {
+                self.declares_argument(&call.name, key)
+            }),
+            statement: rightkit_agent_coding_tools::tool_statement::state(&call.name, args)
+                .as_ref(),
             workspace_root: &self.workspace_root,
             sandbox,
             sandbox_grant,
@@ -479,6 +483,14 @@ impl SessionEngine {
                         .insert(call.id.clone(), tx);
                     let network = serde_json::from_str::<serde_json::Value>(&call.arguments_json)
                         .ok()
+                        .map(|args| {
+                            crate::approval_effects::declared_args(&args, &|key| {
+                                self.declares_argument(&call.name, key)
+                            })
+                        })
+                        // A call that also names another host in `url` is not described by its
+                        // `host` argument alone; the card's effects line names both.
+                        .filter(|args| crate::approval_effects::hosts_of(args).len() == 1)
                         .and_then(|args| {
                             let host = args.get("host")?.as_str()?.to_string();
                             let protocol = match args
@@ -522,7 +534,7 @@ impl SessionEngine {
                             request_id: Some(correlation.clone()),
                             tool_name: call.name.clone(),
                             binding,
-                            command: extract_command_arg(&call.arguments_json),
+                            command: crate::tool_policy::shell_command_arg(call),
                             payload_digest,
                             effects: Some(effects.clone()),
                             arguments_json: Some(call.arguments_json.clone()),

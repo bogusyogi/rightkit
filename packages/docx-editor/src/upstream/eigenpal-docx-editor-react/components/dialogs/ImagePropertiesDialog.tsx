@@ -10,6 +10,7 @@ import React, { useState, useCallback, useEffect } from 'react';
 import type { CSSProperties } from 'react';
 import { useTranslation } from '../../i18n';
 import { useAspectLockedSize } from '../../hooks/useAspectLockedSize';
+import { enterConfirms } from './enterConfirms';
 
 // ============================================================================
 // TYPES
@@ -177,7 +178,7 @@ export function ImagePropertiesDialog({
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
-      if (e.key === 'Enter' && !e.shiftKey) handleApply();
+      if (enterConfirms(e)) handleApply();
     },
     [onClose, handleApply]
   );

@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.3.6
+- Moved from a host, written, not compiled: `cli` (`procs`, `monitor`, `gpu-temperature`, status, worker process rows).
+- Fix: `drive_watch` tells two drives of one model apart by their serial numbers, which it now also saves in `drive-health.json`. Before, they shared one row, and a healthy drive could hide the warning of a failing one. Written, not compiled.
 - Additive, moved from a host: `history_worker::HistoryWorker`, the sampling thread a preference turns on and off. Written, not compiled.
 - Additive, moved from a host: `child_cap::ChildCapWatch`, when to read a supervised child's footprint, when it is over its cap and how often the cap may restart it. Written, not compiled.
 ## 0.3.5

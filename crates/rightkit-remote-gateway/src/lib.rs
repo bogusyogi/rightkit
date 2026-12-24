@@ -76,6 +76,7 @@
 use serde_json::{Value, json};
 
 pub mod agent_secrets;
+pub mod agent_tools;
 pub mod approvals;
 pub mod apps;
 pub mod audit;
@@ -89,6 +90,7 @@ pub mod chat;
 pub mod chat_phone;
 pub mod chat_start;
 pub mod chat_term;
+pub mod cli;
 pub mod clipboard;
 pub mod config;
 pub mod confine;

@@ -106,6 +106,49 @@ mod tests {
         assert!(fetched.content.contains("[record Done]"));
     }
 
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_task_with_a_command_is_a_shell_call() {
+        use rightkit_agent_policy::{CapabilityClass, DurableWriteKind};
+        let run = json!({"title": "t", "command": "rm -rf build"});
+        assert_eq!(
+            TaskCreateTool.capability_class_for(&run),
+            Some(CapabilityClass::Shell)
+        );
+        assert_eq!(
+            TaskCreateTool.durable_write_kind(&run),
+            Some(DurableWriteKind::ShellCommand)
+        );
+        for record in [json!({"title": "t"}), json!({"title": "t", "command": " "})] {
+            assert_eq!(TaskCreateTool.capability_class_for(&record), None);
+            assert_eq!(TaskCreateTool.durable_write_kind(&record), None);
+        }
+    }
+
+    /// Both commands are refused before anything starts, and leave no task behind.
+    #[cfg(feature = "host")]
+    #[tokio::test]
+    async fn a_task_command_passes_the_shell_tools_own_checks() {
+        for (mode, command, refusal) in [
+            (PermissionMode::Bypass, "rm -rf /", "destructive guard"),
+            (
+                PermissionMode::Ask,
+                "touch made-by-task",
+                "requires approval",
+            ),
+        ] {
+            let dir = tempdir().unwrap();
+            let ctx = ToolContext::new("s1", dir.path(), mode, WorkspaceTrust::Trusted);
+            let created = TaskCreateTool
+                .execute(json!({"title": "t", "command": command}), &ctx)
+                .await;
+            assert!(created.is_error, "{}", created.content);
+            assert!(created.content.contains(refusal), "{}", created.content);
+            let listed = TaskListTool.execute(json!({}), &ctx).await;
+            assert!(!listed.content.contains("shell"), "{}", listed.content);
+        }
+    }
+
     #[tokio::test]
     async fn local_agent_task_requires_spawner_context() {
         let dir = tempdir().unwrap();

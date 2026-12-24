@@ -125,7 +125,11 @@ mod tests {
     fn only_the_owner_switches_stay_under_the_host_prefix() {
         assert_eq!(
             PROVIDER_HOOKS[HOST_PREFIXED_HOOKS..],
-            ["DUMP_REQUEST_DIR", "CONTEXT_INSPECTION_PATH", "CONTEXT_INSPECTION_KEY"]
+            [
+                "DUMP_REQUEST_DIR",
+                "CONTEXT_INSPECTION_PATH",
+                "CONTEXT_INSPECTION_KEY"
+            ]
         );
     }
 }

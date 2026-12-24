@@ -45,7 +45,7 @@ export function TrackedChangeCard({
             <div style={{ fontSize: 11, color: 'var(--doc-text-muted)' }}>{formatDate(change.date)}</div>
           )}
         </div>
-        {isExpanded && (
+        {isExpanded && onAccept && (
           <div style={{ display: 'flex', gap: 4, marginTop: 2 }}>
             <button
               onClick={(e) => {
@@ -100,7 +100,7 @@ export function TrackedChangeCard({
 
       <ReplyThread replies={replies} isExpanded={isExpanded} />
 
-      {isExpanded && <ReplyInput onSubmit={(text) => onReply?.(change.revisionId, text)} />}
+      {isExpanded && onReply && <ReplyInput onSubmit={(text) => onReply(change.revisionId, text)} />}
     </div>
   );
 }

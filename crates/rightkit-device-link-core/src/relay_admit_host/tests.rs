@@ -218,3 +218,19 @@ fn the_published_list_holds_live_keys_and_no_revoked_one() {
     assert!(!text.contains(&boot(1)));
     assert!(!text.contains(&f.minter.public_key));
 }
+
+#[test]
+fn an_unreadable_registry_keeps_the_registrations_and_the_list() {
+    let f = fixture();
+    f.apply(&f.minter, &open(1), NOW).unwrap();
+    let list = f.dir.join("admit");
+    f.file().publish(&f.link, &list, NOW);
+    let before = std::fs::read(&list).unwrap();
+
+    std::fs::write(f.dir.join("registry.json"), b"{\"schema").unwrap();
+    let published = f.file().publish(&f.link, &list, NOW);
+    assert!(published.state_error.is_none());
+    assert!(published.list.is_err());
+    assert_eq!(f.state().len(), 1);
+    assert_eq!(std::fs::read(&list).unwrap(), before);
+}

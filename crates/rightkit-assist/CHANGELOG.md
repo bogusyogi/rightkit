@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.3
+- Additive: `cli_request`, command-line words read into schedule, rule, sender, brief, signal and fact params; written, not compiled.
 - `synced`: a mail cursor that could not be saved is offered again, and one that cannot be read no longer stops the family's sync for good.
 - Additive: `noticing` (`run_pass`, `replay`, `Recheck`, `spawn`), `calendar::organizer_is_self` and `PollState::calls_on`. New dependency `rightkit-wait`.
 - Additive: feature `sync`, module `synced` (`FactRows`, `InstructionRows`, `CursorRows`): these records as `rightkit-sync` families, same row ids and bodies.

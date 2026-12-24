@@ -17,6 +17,7 @@ pub mod duplicates;
 #[cfg(windows)]
 pub mod eject_windows;
 pub mod excluded_scan;
+pub mod export;
 pub mod find_answer;
 pub mod folder_growth;
 pub mod folder_index;

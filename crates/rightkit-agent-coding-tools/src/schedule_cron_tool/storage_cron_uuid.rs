@@ -1,44 +1,11 @@
-fn default_time_zone() -> String {
-    "UTC".to_string()
-}
-
-fn default_job_mode() -> String {
-    "agent".to_string()
-}
-
 fn schedules_path(ctx: &ToolContext) -> PathBuf {
     ctx.workspace_root
         .join(rightkit_agent_config::state_dir_name())
         .join("schedules.json")
 }
 
-fn load_workspace_schedules(ctx: &ToolContext) -> Result<HashMap<String, ScheduleEntry>, String> {
-    let path = schedules_path(ctx);
-    if !path.exists() {
-        return Ok(HashMap::new());
-    }
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| format!("Failed to read schedules '{}': {e}", path.display()))?;
-    serde_json::from_str::<HashMap<String, ScheduleEntry>>(&text)
-        .map_err(|e| format!("Invalid schedules JSON '{}': {e}", path.display()))
-}
-
-fn save_workspace_schedules(
-    ctx: &ToolContext,
-    schedules: &HashMap<String, ScheduleEntry>,
-) -> Result<(), String> {
-    let path = schedules_path(ctx);
-    let text = serde_json::to_string_pretty(schedules)
-        .map_err(|e| format!("Failed to serialize schedules: {e}"))?;
-    rightkit_fs::atomic_write_with(
-        &path,
-        rightkit_fs::AtomicOptions {
-            create_parents: true,
-            ..rightkit_fs::AtomicOptions::default()
-        },
-        |file| std::io::Write::write_all(file, text.as_bytes()),
-    )
-    .map_err(|e| format!("Failed to write schedules '{}': {e}", path.display()))
+fn schedule_store(ctx: &ToolContext) -> ScheduleStore {
+    ScheduleStore::new(schedules_path(ctx))
 }
 
 /// Parse a 5-field cron expression into a CronSchedule.

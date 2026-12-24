@@ -21,6 +21,7 @@ mod protocol;
 mod route;
 mod session_watch;
 mod stage;
+pub mod voice_card;
 
 pub use capture::{
     decide as decide_capture, AcquireOutcome, CaptureArbiter, CaptureCommand, CaptureDecision,

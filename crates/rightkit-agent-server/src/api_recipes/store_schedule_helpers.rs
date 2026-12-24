@@ -235,8 +235,8 @@ fn normalize_recipe_schedule_path(path: &FsPath) -> std::path::PathBuf {
 }
 
 fn validated_recipe_schedule_delivery(
-    delivery: Vec<crate::api_schedules::StoredDeliveryTarget>,
-) -> Result<Vec<crate::api_schedules::StoredDeliveryTarget>, RecipeApiError> {
+    delivery: Vec<crate::scheduler::DeliveryTarget>,
+) -> Result<Vec<crate::scheduler::DeliveryTarget>, RecipeApiError> {
     if delivery.iter().any(|target| target.kind.trim().is_empty()) {
         return Err(RecipeApiError::bad_request(serde_json::json!({
             "error": "delivery target kind is required"

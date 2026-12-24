@@ -11,7 +11,6 @@ import { DocumentToolbarShell } from "@rightkit/document-core/documents/Document
 // OOXML font size is in half-points (22 = 11pt). Inlined so we don't take a direct
 // dependency on @eigenpal/docx-editor-core (it's a transitive dep, not hoisted).
 const halfToPt = (hp: number) => hp / 2;
-const ptToHalf = (pt: number) => pt * 2;
 import { TBtn, Sep, Group, Dropdown, Item, ColorGrid } from "@rightkit/document-core/documents/toolbarPrimitives";
 import {
   IconUndo,
@@ -289,7 +288,7 @@ export function HostDocxToolbar({
                         key={pt}
                         active={sizePt === pt}
                         onRun={() => {
-                          cmd.fmt({ type: "fontSize", value: ptToHalf(pt) })();
+                          cmd.fmt({ type: "fontSize", value: pt })();
                           close();
                         }}
                       >
