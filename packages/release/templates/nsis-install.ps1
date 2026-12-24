@@ -26,7 +26,7 @@ switch ($Action) {
     $patience = (Get-Date).AddSeconds(5)
     while ($asked -and @(Get-Installed).Count -gt 0 -and (Get-Date) -lt $patience) { Start-Sleep -Milliseconds 200 }
     $deadline = (Get-Date).AddSeconds(20)
-    while (@($found = Get-Installed).Count -gt 0) {
+    while (($found = @(Get-Installed)).Count -gt 0) {
       if ((Get-Date) -ge $deadline) { exit 1 }
       $found | Stop-Process -Force -ErrorAction SilentlyContinue
       Start-Sleep -Milliseconds 200
@@ -46,7 +46,9 @@ switch ($Action) {
   }
   # Lists what the installer lays down, so the next install can tell its own files from files put there since.
   'manifest' {
-    $lines = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($root.Length + 1) })
+    # The full form of the path: listed names are cut from it, and a short (8.3) form would cut in the wrong place.
+    $base = [IO.Path]::GetFullPath($root).TrimEnd('\')
+    $lines = @(Get-ChildItem -LiteralPath $base -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($base.Length + 1) })
     Set-Content -LiteralPath (Join-Path $root '.rk-files') -Value $lines -Encoding UTF8
     exit 0
   }
