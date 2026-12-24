@@ -32,6 +32,7 @@
 !endif
 
 Var RkSetupResume
+Var RkLockTries
 
 Function RkRestoreInstallerBackup
   IfFileExists "$INSTDIR\${RK_MAIN_EXE}.install-backup" 0 rk_restore_done
@@ -114,14 +115,22 @@ FunctionEnd
       "${RK_TEXT_CLOSE_APP}" \
       IDRETRY rk_process_check_${RkSetupGateId} IDCANCEL rk_setup_cancel_${RkSetupGateId}
 
-  ; The app is gone but antivirus or Explorer can briefly retain the executable. Probe the exact
-  ; write access NSIS needs before moving the known-good executable aside.
+  ; The app is gone but antivirus or Explorer can briefly retain the executable. Probe for DELETE access, shared
+  ; with every holder that allows it, which is what moving the known-good executable aside needs.
   rk_lock_check_${RkSetupGateId}:
     IfFileExists "$INSTDIR\${RK_MAIN_EXE}" 0 rk_setup_done_${RkSetupGateId}
-    System::Call 'kernel32::CreateFileW(w "$INSTDIR\${RK_MAIN_EXE}", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r0'
-    StrCmp $R0 "-1" rk_file_locked_${RkSetupGateId} 0
-    System::Call 'kernel32::CloseHandle(p r0)'
+    StrCpy $RkLockTries 0
+  rk_lock_probe_${RkSetupGateId}:
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\${RK_MAIN_EXE}", i 0x00010000, i 7, p 0, i 3, i 0, p 0) p.R0'
+    StrCmp $R0 "-1" rk_lock_busy_${RkSetupGateId} 0
+    System::Call 'kernel32::CloseHandle(p R0)'
     Goto rk_setup_done_${RkSetupGateId}
+
+  ; A scanner lets go within moments, and a silent update cannot ask: wait ten seconds before calling the file locked.
+  rk_lock_busy_${RkSetupGateId}:
+    Sleep 250
+    IntOp $RkLockTries $RkLockTries + 1
+    IntCmp $RkLockTries 40 rk_file_locked_${RkSetupGateId} rk_lock_probe_${RkSetupGateId} rk_file_locked_${RkSetupGateId}
 
   rk_file_locked_${RkSetupGateId}:
     IfSilent rk_setup_cancel_${RkSetupGateId} 0
