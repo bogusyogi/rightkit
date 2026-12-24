@@ -159,6 +159,8 @@ export function useQueuedMessages({
   queuesRef.current = queues;
   const sessionRef = useRef<string | null>(sessionId);
   sessionRef.current = sessionId;
+  const workingRef = useRef(isWorking);
+  workingRef.current = isWorking;
   const flightsRef = useRef<Record<string, QueuedMessage>>({});
   const blockedRef = useRef(new Set<string>());
   const retriesRef = useRef(new Map<string, number>());
@@ -198,6 +200,27 @@ export function useQueuedMessages({
         }
         return;
       }
+      try {
+        await permissionModeSettled(sessionId);
+      } catch (err) {
+        // Held, as after a failed send: the queue would send it in the old mode.
+        setQueues((prev) =>
+          withSession(
+            prev,
+            sessionId,
+            (prev[sessionId] ?? []).map((message) => ({ ...message, held: true })),
+          ),
+        );
+        onStatus(formatError(err, "Steer failed"));
+        return;
+      }
+      // The wait has no time limit: the message may be gone by now, or the run over.
+      const queue = queuesRef.current[sessionId] ?? [];
+      if (!queue.some((message) => message.id === id)) return;
+      if (sessionRef.current !== sessionId || !workingRef.current) return;
+      const rest = queue.filter((message) => message.id !== id);
+      // Out of the ref at once, so a second press that waited too does not send it again.
+      queuesRef.current = withSession(queuesRef.current, sessionId, rest);
       setQueues((prev) =>
         withSession(
           prev,
@@ -205,23 +228,10 @@ export function useQueuedMessages({
           (prev[sessionId] ?? []).filter((message) => message.id !== id),
         ),
       );
-      let pickFailed = false;
       try {
-        await permissionModeSettled(sessionId).catch((error: unknown) => {
-          pickFailed = true;
-          throw error;
-        });
         await steerMessage(config, sessionId, msg.text);
       } catch (err) {
-        // Held after a failed pick, as a failed send is: the queue would send it in the old mode.
-        setQueues((prev) => {
-          const back = [msg, ...(prev[sessionId] ?? [])];
-          return withSession(
-            prev,
-            sessionId,
-            pickFailed ? back.map((message) => ({ ...message, held: true })) : back,
-          );
-        });
+        setQueues((prev) => withSession(prev, sessionId, [msg, ...(prev[sessionId] ?? [])]));
         onStatus(formatError(err, "Steer failed"));
       }
     },

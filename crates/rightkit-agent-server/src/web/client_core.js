@@ -314,7 +314,12 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
 
   const createSession = (fields) => api("POST", "/sessions", newSessionBody(fields));
 
-  function sendMessage(session, text) {
+  // The permission mode pick on its way, per session.
+  const picks = new Map();
+
+  // Waits for it, and rejects with its error, sending nothing, when it fails.
+  async function sendMessage(session, text) {
+    for (let pick = picks.get(session.id); pick; pick = picks.get(session.id)) await pick;
     const body = { text };
     if (session.workspaceRoot) body.workspaceRoot = session.workspaceRoot;
     return api("POST", `${sessionPath(session.id)}/messages`, body);
@@ -401,13 +406,22 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
     };
   }
 
-  // Changes the permission mode and records it on every row of that session.
-  async function setMode(sessionId, mode, rows) {
-    const applied = daemonModeName(await api("POST", `${sessionPath(sessionId)}/permission-mode`, { mode }));
-    for (const row of rows) {
-      if (row && row.id === sessionId) row.permissionMode = applied || null;
-    }
-    return applied;
+  // Changes the permission mode and records it on every row of that session. Picks of one
+  // session are written one at a time, so the last one is the one a send waits for.
+  function setMode(sessionId, mode, rows) {
+    const write = async () => {
+      const applied = daemonModeName(await api("POST", `${sessionPath(sessionId)}/permission-mode`, { mode }));
+      for (const row of rows) {
+        if (row && row.id === sessionId) row.permissionMode = applied || null;
+      }
+      return applied;
+    };
+    const before = picks.get(sessionId) || Promise.resolve();
+    const pick = before.then(write, write).finally(() => {
+      if (picks.get(sessionId) === pick) picks.delete(sessionId);
+    });
+    picks.set(sessionId, pick);
+    return pick;
   }
 
   // commands is an object keyed by command name; the values are the host's descriptions.

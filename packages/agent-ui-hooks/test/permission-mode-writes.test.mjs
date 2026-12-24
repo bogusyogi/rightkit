@@ -152,6 +152,43 @@ test("a queued message steered into a run is held when the mode pick fails", asy
   assert.deepEqual(api.queuedMessages.map((message) => [message.text, message.held]), [["now", true]]);
 });
 
+async function pressSteerDuringPick(sessionId) {
+  const messages = [];
+  const render = await mount(
+    (isWorking) =>
+      useQueuedMessages({
+        config, sessionId, readySessionId: sessionId, isWorking, hasPendingApproval: false, messages, ...queueCallbacks,
+      }),
+    true,
+  );
+  await act(async () => api.queueMessage("now"));
+  const id = api.queuedMessages[0].id;
+  const picked = setPermissionMode(config, sessionId, "plan");
+  const steered = [];
+  await act(async () => { steered.push(api.steerQueued(id)); });
+  await tick();
+  assert.deepEqual(api.queuedMessages.map((message) => message.text), ["now"]);
+  return { render, id, steered, picked };
+}
+
+test("a steer keeps its message queued until the mode pick is written, then sends it once", async () => {
+  const { id, steered, picked } = await pressSteerDuringPick("t3");
+  await act(async () => { steered.push(api.steerQueued(id)); });
+  release(200);
+  await act(async () => Promise.all([picked, ...steered]));
+  assert.deepEqual(paths, ["/sessions/t3/permission-mode", "/sessions/t3/steer"]);
+  assert.deepEqual(api.queuedMessages, []);
+});
+
+test("a run that ends during the mode pick gets no steer: the queue sends the message", async () => {
+  const { render, steered, picked } = await pressSteerDuringPick("t4");
+  await render(false);
+  release(200);
+  await act(async () => Promise.all([picked, ...steered]));
+  await tick();
+  assert.deepEqual(paths, ["/sessions/t4/permission-mode", "/sessions/t4/messages"]);
+});
+
 const goalOptions = {
   config, sessionId: "g1", formatError: (error) => error.message,
   onStatus() {}, onSessionPane() {}, onGoalCommitted: async () => {},

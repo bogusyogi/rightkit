@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.4.0
+- Approving a plan set accept-edits even after the user had picked another mode such as Ask; it now switches only a chat still in Plan mode. Not compiled.
+- In the web client a message sent right after a mode pick could run in the old mode; `sendMessage` and `submitDraft` now wait for the pick, and send nothing if it fails. Not compiled.
 - Approving a plan answered before the chat had left Plan mode, so the screen could read Plan again, and a mode picked at once could be overwritten; `resolve-plan` now switches to accept-edits before it answers. Not compiled.
 - **Data loss:** a text file that is not UTF-8 (an old Windows file, for example) was given out for editing with every foreign character replaced, and a save wrote that back over the whole file. `GET /workspace/file` now answers it as `binary` with a reason and no content, and `PUT /workspace/file` answers 415 for it. Not compiled. (audit rightkit16-007-1)
 - On Windows the workspace routes find a trust decision stored under the plain path; they looked for `\\?\C:\...` and answered 403. Not compiled.
