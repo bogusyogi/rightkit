@@ -18,6 +18,8 @@ default = []
 tauri = ["dep:tauri"]
 # The dictation tray over rightkit-tauri-shell (WebView2 0.39). Built for desktop targets only.
 tray = ["tauri", "dep:rightkit-tauri-shell", "rightkit-tauri-shell/wv2-0_39", "rightkit-tauri-shell/menubar-helper"]
+# The legal receipt kept in the dictation settings, over rightkit-tauri-shell's host services.
+host-services = ["dep:rightkit-tauri-shell", "rightkit-tauri-shell/host-services"]
 
 [dependencies]
 tauri = { version = "2", default-features = false, optional = true }

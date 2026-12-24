@@ -4,6 +4,13 @@
 use crate::hint::HintContent;
 use crate::tip::{catalog_entry, CatalogSchema};
 
+/// The number a native view reads for a hint kind: its place in `kinds` counted from 1, and 0 for
+/// no hint or a kind that is not listed.
+pub fn view_code(kinds: &[&str], kind: Option<&str>) -> i32 {
+    kind.and_then(|kind| kinds.iter().position(|name| *name == kind))
+        .map_or(0, |index| index as i32 + 1)
+}
+
 /// `builtins` are the host's own kinds with their auto-hide delays and take precedence; any other
 /// kind is looked up in `catalog_json` and hides after `catalog_hide_ms`.
 pub fn hint_content(

@@ -82,6 +82,7 @@ pub(crate) mod clock;
 pub(crate) mod cmd_queue;
 pub mod compose;
 pub mod config;
+pub mod controls;
 pub mod delayed;
 pub mod dispatch_queue;
 pub mod draw;

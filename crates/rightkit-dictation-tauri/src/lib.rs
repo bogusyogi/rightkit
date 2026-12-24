@@ -28,6 +28,8 @@ pub mod file_transcribe;
 pub mod hotkey_gates;
 #[cfg(feature = "tauri")]
 pub mod launch_notices;
+#[cfg(feature = "host-services")]
+pub mod legal_receipt;
 pub mod model_update_prompt_events;
 pub mod onboarding_gates;
 pub mod onboarding_hotkeys;

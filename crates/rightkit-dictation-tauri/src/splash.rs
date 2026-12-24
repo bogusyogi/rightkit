@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::Instant;
 
+#[cfg(feature = "tauri")]
+use crate::dictation_control as control;
 use crate::shell::Shell;
 use crate::telemetry;
 
@@ -87,4 +89,87 @@ pub fn retry(shell: &Shell) -> Result<(), String> {
 pub fn quit(shell: &Shell) {
     telemetry::log_message("splash_stall_action", "action=quit");
     shell.exit_app(0);
+}
+
+/// A button of a stalled native splash.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplashButton {
+    Retry,
+    Quit,
+    CopyDiagnostics,
+    RevealDiagnostics,
+}
+
+/// The application's words for the splash card: what it says once a press worked, and the advice
+/// when Retry could not relaunch.
+#[derive(Clone, Copy, Debug)]
+pub struct SplashNotes {
+    pub restarting: &'static str,
+    pub restart_failed: &'static str,
+    pub copied: &'static str,
+    pub revealed: &'static str,
+}
+
+/// The work of a press whose outcome the card shows.
+pub type SplashWork = Box<dyn FnOnce() -> Result<(), String> + Send>;
+
+/// What the buttons of a stalled native splash do. The splash window, its drawing and its button
+/// regions stay with the application.
+#[cfg(feature = "tauri")]
+pub struct SplashPresses<R: tauri::Runtime> {
+    /// The running app, `None` before it is ready.
+    pub app: fn() -> Option<tauri::AppHandle<R>>,
+    pub shell: fn(&tauri::AppHandle<R>) -> Shell,
+    pub read_diagnostics: fn() -> Result<String, String>,
+    pub reveal_diagnostics: fn() -> Result<(), String>,
+    pub notes: SplashNotes,
+}
+
+#[cfg(feature = "tauri")]
+impl<R: tauri::Runtime> SplashPresses<R> {
+    /// Run `button`. `note` runs the work off the calling thread and writes the given words, or
+    /// the failure, on the card. Quit runs on the main thread and writes nothing;
+    /// `not_scheduled` is called when it could not be scheduled.
+    pub fn press(
+        &self,
+        button: SplashButton,
+        note: impl FnOnce(&'static str, SplashWork),
+        not_scheduled: impl FnOnce(),
+    ) {
+        let (app, shell) = (self.app, self.shell);
+        match button {
+            SplashButton::Retry => {
+                let advice = self.notes.restart_failed;
+                note(
+                    self.notes.restarting,
+                    Box::new(move || {
+                        app()
+                            .ok_or_else(String::new)
+                            .and_then(|app| retry(&shell(&app)))
+                            .map_err(|_| advice.to_owned())
+                    }),
+                );
+            }
+            SplashButton::Quit => {
+                let scheduled = app().is_some_and(|app| {
+                    let target = app.clone();
+                    app.run_on_main_thread(move || quit(&shell(&target)))
+                        .is_ok()
+                });
+                if !scheduled {
+                    not_scheduled();
+                }
+            }
+            SplashButton::CopyDiagnostics => {
+                let read = self.read_diagnostics;
+                note(
+                    self.notes.copied,
+                    Box::new(move || read().and_then(control::copy_text_to_clipboard_inner)),
+                );
+            }
+            SplashButton::RevealDiagnostics => {
+                note(self.notes.revealed, Box::new(self.reveal_diagnostics));
+            }
+        }
+    }
 }

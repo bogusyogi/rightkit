@@ -3,6 +3,7 @@
 ## 0.4.0 (unpublished)
 
 - `ClipState::shows_alternate`: the single card shows its alternate payload. Moved from a host app. Additive.
+- `controls::Control`: the hit region and click action of each dictation control; `hint_catalog::view_code`: the number a native view reads for a hint kind; `hint_session::stand_in`: the tip kind a platform shows in place of one it has no card for. Moved from a host app. Additive. Not compiled.
 - **Breaking:** requires `rightkit-dictation-core` 0.4; its `PillEvent` is in the public API.
 - `session_policy::reveal_after_splash_overlay`: hide, wait for the splash to close, then the intro or preserving reveal, single flight. Moved from a host app. Additive. (bogusyogi/heardright#349)
 - `swift_pill_entry!`: the `native_view::Entry` over a Swift library that exports the RightKit pill C ABI under the host's prefixes. Moved from a host app. Additive.

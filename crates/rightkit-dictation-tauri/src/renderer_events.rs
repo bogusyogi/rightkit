@@ -10,7 +10,7 @@
 use std::sync::OnceLock;
 
 use serde::Serialize;
-use tauri::{Manager, Runtime};
+use tauri::{Listener, Manager, Runtime};
 
 use crate::renderer_routes::{self as routes, NativeDragDropPayload, NativeDragDropPosition};
 
@@ -52,6 +52,27 @@ pub fn forward_drag_drop(
             sink("native_drag_drop_emit_error", &error);
         }
     }
+}
+
+/// The page hears native events only through the renderer router: each time `event` is raised
+/// natively, send it on through `emit`. A payload that is not JSON, or an emit that fails, is
+/// logged as `error_event`.
+pub fn forward_native_event<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    event: &'static str,
+    emit: fn(&tauri::AppHandle<R>, &str, &serde_json::Value) -> Result<(), String>,
+    error_event: &'static str,
+    sink: fn(&str, &str),
+) {
+    let target = app.clone();
+    app.listen_any(event, move |raised| {
+        let sent = serde_json::from_str::<serde_json::Value>(raised.payload())
+            .map_err(|error| error.to_string())
+            .and_then(|payload| emit(&target, event, &payload));
+        if let Err(error) = sent {
+            sink(error_event, &error);
+        }
+    });
 }
 
 /// A host's renderer-event router: its route manifest, parsed once and kept. Declare it as a
