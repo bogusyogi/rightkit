@@ -29,6 +29,18 @@ pub fn call_unlabelled(
     params: &Value,
     dry_run: bool,
 ) -> JobResult<Value> {
+    admit(gate, host, method, dry_run)?
+        .call(method, params)
+        .map_err(JobError::from)
+}
+
+/// The checks of [`call_unlabelled`], in order; the host when the call may go on to it.
+fn admit<'h, H>(
+    gate: &Gate<'_>,
+    host: Option<&'h H>,
+    method: &str,
+    dry_run: bool,
+) -> JobResult<&'h H> {
     gate.owned(method)?;
     let host = host.ok_or_else(gate::no_device_link)?;
     if needs_owner_ui(method) {
@@ -37,7 +49,7 @@ pub fn call_unlabelled(
     if !reads_only(method) {
         gate::no_preview(method, dry_run)?;
     }
-    host.call(method, params).map_err(JobError::from)
+    Ok(host)
 }
 
 /// The paired computers of the owner's circle that are active, as `{devices}`. A read-only engine,
@@ -97,6 +109,37 @@ mod tests {
     fn a_call_needs_the_owning_engine_and_then_a_link() {
         assert_eq!(code(true, "device.list"), "read_only");
         assert_eq!(code(false, "device.list"), "device_link_unavailable");
+    }
+
+    fn with_a_host(method: &str, dry_run: bool) -> Option<String> {
+        let gate = Gate {
+            app: "Demo",
+            owner_surfaces: "the panel",
+            read_only: false,
+        };
+        admit(&gate, Some(&()), method, dry_run)
+            .err()
+            .map(|error| error.code)
+    }
+
+    #[test]
+    fn an_unlabelled_caller_approves_no_pairing() {
+        for dry_run in [false, true] {
+            assert_eq!(
+                with_a_host("device.pair.approve", dry_run).as_deref(),
+                Some("owner_ui_required")
+            );
+        }
+    }
+
+    #[test]
+    fn a_revoke_has_no_preview() {
+        assert_eq!(
+            with_a_host("device.revoke", true).as_deref(),
+            Some("dry_run_unsupported")
+        );
+        assert_eq!(with_a_host("device.revoke", false), None);
+        assert_eq!(with_a_host("device.list", true), None);
     }
 
     #[test]

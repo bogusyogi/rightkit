@@ -1,13 +1,16 @@
 //! The engine's answers to the gateway's own methods: the `remote.*` and `screen.*` methods of the
 //! owner's surfaces, and the approval questions other programs send. The host names its two
-//! surfaces and its sentences, and verifies which program is calling before it asks.
+//! surfaces and its sentences and verifies which program is calling; the refusal of a program that
+//! is not an owner surface, and of a read-only engine, are made here.
 
 use crate::engine_door::{RecoverySurfaces, take_settings};
 use crate::{
     Origin, Refusal, agent_secrets, approval_sig, approvals, owner_settings, protected_store,
     screen, unlock,
 };
+use rightkit_engine_host::gate::Gate;
 use rightkit_engine_host::params::{Failure, Reply, opt, req};
+use rightkit_job_queue::{JobError, JobResult};
 use serde_json::{Value, json};
 
 pub const APPROVALS_PENDING: &str = "remote.approvals.pending";
@@ -62,10 +65,71 @@ pub struct OwnerDoor<'a> {
 }
 
 impl OwnerDoor<'_> {
+    /// Every method [`OwnerDoor::owner`] serves; each is the owner's alone. A method that is not
+    /// listed here is not served.
+    pub const METHODS: &'static [&'static str] = &[
+        APPROVALS_PENDING,
+        APPROVALS_DECIDE,
+        UNLOCK_DECIDE,
+        UNLOCK_PIN_STATUS,
+        UNLOCK_PIN_SET,
+        SECURITY_RECOVER,
+        SECURITY_RECOVER_CHALLENGE,
+        OWNER_KEY_STATUS,
+        OWNER_KEY_REGISTER,
+        OWNER_KEY_ENROL_LOCAL,
+        OWNER_KEY_BIND_LOCAL,
+        OWNER_KEY_REVOKE,
+        OWNER_KEY_CHECK_REVOKE,
+        SETTINGS_SET,
+        SETTINGS_CHALLENGE,
+        SETTINGS_TAKE,
+        SECURE_PUT,
+        SECURE_LIST,
+        SECURE_REMOVE,
+        SCREEN_PERMISSIONS_STATUS,
+        SCREEN_PERMISSIONS_REQUEST,
+        SCREEN_SPOT_CURRENT,
+        SCREEN_SPOT_END,
+        SCREEN_LEASE_CURRENT,
+        SCREEN_LEASE_END,
+    ];
+
     /// An owner-surface method called by the program labelled `label`. `None` when `method` is
-    /// not one of the gateway's.
-    pub fn owner(&self, label: &str, method: &str, params: &Value) -> Option<Reply> {
-        self.answer(label, method, params).transpose()
+    /// not one of [`OwnerDoor::METHODS`].
+    ///
+    /// # Errors
+    ///
+    /// `owner_ui_required` or the method's own sentence for a program that may not call it,
+    /// `read_only` when another engine owns the computer, or the method's refusal.
+    pub fn owner(
+        &self,
+        gate: &Gate<'_>,
+        label: &str,
+        method: &str,
+        params: &Value,
+    ) -> Option<JobResult<Value>> {
+        if !Self::METHODS.contains(&method) {
+            return None;
+        }
+        if let Err(refusal) = self.admit(gate, label, method) {
+            return Some(Err(refusal));
+        }
+        self.answer(label, method, params)
+            .map_err(JobError::from)
+            .transpose()
+    }
+
+    /// Recovery and the queued settings changes refuse other programs in their own words.
+    fn admit(&self, gate: &Gate<'_>, label: &str, method: &str) -> JobResult<()> {
+        let own_words = matches!(
+            method,
+            SECURITY_RECOVER | SECURITY_RECOVER_CHALLENGE | SETTINGS_TAKE
+        );
+        if !own_words && label != self.shell && label != self.window {
+            return Err(gate.owner_ui_required(method));
+        }
+        gate.owned(method)
     }
 
     fn answer(&self, label: &str, method: &str, params: &Value) -> Result<Option<Value>, Failure> {
@@ -196,8 +260,26 @@ fn settings_set(p: &Value) -> Reply {
 
 /// An approval question from the program labelled `label`, which reached the engine by the door
 /// `origin`. `None` when `method` is not one of [`APPROVAL_QUERY_METHODS`].
-pub fn approval(label: &str, origin: Origin, method: &str, params: &Value) -> Option<Reply> {
-    answer_approval(label, origin, method, params).transpose()
+///
+/// # Errors
+///
+/// `read_only` when another engine owns the computer, or the question's refusal.
+pub fn approval(
+    gate: &Gate<'_>,
+    label: &str,
+    origin: Origin,
+    method: &str,
+    params: &Value,
+) -> Option<JobResult<Value>> {
+    if !APPROVAL_QUERY_METHODS.contains(&method) {
+        return None;
+    }
+    if let Err(refusal) = gate.owned(method) {
+        return Some(Err(refusal));
+    }
+    answer_approval(label, origin, method, params)
+        .map_err(JobError::from)
+        .transpose()
 }
 
 fn answer_approval(
@@ -254,9 +336,20 @@ mod tests {
         take_refused: "only the shell takes changes",
     };
 
-    fn refusal(label: &str, method: &str) -> Option<(&'static str, String)> {
-        match DOOR.owner(label, method, &json!({})) {
-            Some(Err(Failure::Coded(code, message))) => Some((code, message)),
+    const OWNING: Gate<'static> = Gate {
+        app: "Demo",
+        owner_surfaces: "the panel",
+        read_only: false,
+    };
+
+    const SECOND: Gate<'static> = Gate {
+        read_only: true,
+        ..OWNING
+    };
+
+    fn refusal(label: &str, method: &str) -> Option<(String, String)> {
+        match DOOR.owner(&OWNING, label, method, &json!({})) {
+            Some(Err(error)) => Some((error.code, error.message)),
             _ => None,
         }
     }
@@ -265,17 +358,60 @@ mod tests {
     fn queued_changes_and_recovery_are_refused_to_other_callers() {
         assert_eq!(
             refusal("window", SETTINGS_TAKE),
-            Some(("owner_ui_required", "only the shell takes changes".into()))
+            Some((
+                "owner_ui_required".into(),
+                "only the shell takes changes".into()
+            ))
         );
         assert_eq!(
             refusal("cli", SECURITY_RECOVER_CHALLENGE),
-            Some(("unlock_needs_auth", "recovery runs elsewhere".into()))
+            Some(("unlock_needs_auth".into(), "recovery runs elsewhere".into()))
         );
     }
 
     #[test]
+    fn every_method_is_refused_to_a_program_that_is_not_an_owner_surface() {
+        for method in OwnerDoor::METHODS {
+            for label in ["cli", "gateway", "unverified", ""] {
+                let code = refusal(label, method).map(|(code, _)| code);
+                let wanted = match *method {
+                    SECURITY_RECOVER | SECURITY_RECOVER_CHALLENGE => "unlock_needs_auth",
+                    _ => "owner_ui_required",
+                };
+                assert_eq!(code.as_deref(), Some(wanted), "{method} for {label:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_read_only_engine_serves_no_owner_method_and_no_approval_question() {
+        for method in OwnerDoor::METHODS {
+            let refused = DOOR.owner(&SECOND, "shell", method, &json!({}));
+            let code = refused.and_then(Result::err).map(|error| error.code);
+            assert_eq!(code.as_deref(), Some("read_only"), "{method}");
+        }
+        for method in APPROVAL_QUERY_METHODS {
+            let refused = approval(&SECOND, "shell", Origin::Local, method, &json!({}));
+            let code = refused.and_then(Result::err).map(|error| error.code);
+            assert_eq!(code.as_deref(), Some("read_only"), "{method}");
+        }
+    }
+
+    #[test]
+    fn an_owner_surface_is_admitted() {
+        for label in ["shell", "window"] {
+            let code = refusal(label, UNLOCK_PIN_SET).map(|(code, _)| code);
+            assert_eq!(code.as_deref(), Some("invalid_params"));
+        }
+    }
+
+    #[test]
     fn other_methods_are_not_the_gateways() {
-        assert!(DOOR.owner("shell", "profile.list", &json!({})).is_none());
-        assert!(approval("shell", Origin::Local, "profile.list", &json!({})).is_none());
+        let params = json!({});
+        assert!(
+            DOOR.owner(&OWNING, "shell", "profile.list", &params)
+                .is_none()
+        );
+        assert!(approval(&OWNING, "shell", Origin::Local, "profile.list", &params).is_none());
     }
 }

@@ -29,7 +29,7 @@ agent-run = [
     "rightkit-agent-task-journal/cli-run",
 ]
 # The engine host's side of the remote tools (`engine_door`).
-engine-door = ["dep:rightkit-engine-host"]
+engine-door = ["dep:rightkit-engine-host", "dep:rightkit-job-queue"]
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
