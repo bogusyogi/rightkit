@@ -1,29 +1,35 @@
 import JSZip from "jszip";
-import {
-  assertDocxWithinBudget,
-  DocxBudgetError,
-  DOCX_MAX_ENTRY_BYTES,
-  DOCX_MAX_RATIO,
-  DOCX_MAX_UNCOMPRESSED_BYTES,
-  DOCX_RATIO_FLOOR_BYTES,
-} from "./docxBudget.js";
+import { assertDocxWithinBudget, DocxBudgetError } from "./docxBudget.js";
 
-/** JSZip's public chunked read, which its type definitions leave out. */
-type StreamedPart = JSZip.JSZipObject & {
-  internalStream(type: "uint8array"): JSZip.JSZipStreamHelper<Uint8Array>;
+/** One step of JSZip's chunked read. It starts paused. */
+interface Worker {
+  pipe(next: Worker): Worker;
+  on(event: "data", listener: (chunk: { data: { length: number } }) => void): Worker;
+  on(event: "end", listener: () => void): Worker;
+  on(event: "error", listener: (error: Error) => void): Worker;
+  pause(): boolean;
+  resume(): boolean;
+}
+
+/** What JSZip keeps for a loaded part. Its own read checks the length in an `end` listener that
+ *  throws where nothing can catch it, so a part that is not as long as it declares leaves every
+ *  promise on that read unsettled. The part is inflated here without that step and compared below.
+ *  These are JSZip internals: the package pins one version of it. */
+type LoadedPart = JSZip.JSZipObject & {
+  _data: {
+    uncompressedSize: number;
+    compression: { uncompressWorker(): Worker };
+    getCompressedWorker(): Worker;
+  };
 };
 
+const refused = () => new DocxBudgetError("this Word document has a part that is not the size it declares; refusing to expand it");
+
 /** The declared-size budget, then every part inflated in chunks that are counted and dropped: a
- *  file that declares less than it holds is stopped at the limit, before anything reads a part
- *  whole. Malformed input is left for the editor to report. */
-export async function assertDocxSafeToExpand(
-  buffer: ArrayBuffer,
-  maxPartBytes: number = DOCX_MAX_ENTRY_BYTES,
-  maxBytes: number = Math.min(
-    DOCX_MAX_UNCOMPRESSED_BYTES,
-    Math.max(DOCX_RATIO_FLOOR_BYTES, buffer.byteLength * DOCX_MAX_RATIO),
-  ),
-): Promise<void> {
+ *  part is refused as soon as it holds more than it declares, and also when it holds less or
+ *  cannot be read. Only then do the declared sizes bound what the editor expands. A file that is
+ *  no ZIP at all is left for the editor to report. */
+export async function assertDocxSafeToExpand(buffer: ArrayBuffer): Promise<void> {
   assertDocxWithinBudget(buffer);
   let zip: JSZip;
   try {
@@ -31,22 +37,21 @@ export async function assertDocxSafeToExpand(
   } catch {
     return;
   }
-  let total = 0;
-  for (const part of Object.values(zip.files) as StreamedPart[]) {
+  for (const part of Object.values(zip.files) as LoadedPart[]) {
     if (part.dir) continue;
+    const { uncompressedSize: declared, compression } = part._data;
     await new Promise<void>((resolve, reject) => {
       let size = 0;
-      const stream = part.internalStream("uint8array");
-      stream
+      const worker = part._data.getCompressedWorker().pipe(compression.uncompressWorker());
+      worker
         .on("data", (chunk) => {
-          size += chunk.length;
-          total += chunk.length;
-          if (size <= maxPartBytes && total <= maxBytes) return;
-          stream.pause();
-          reject(new DocxBudgetError("this Word document expands far beyond its size; refusing to expand it"));
+          size += chunk.data.length;
+          if (size <= declared) return;
+          worker.pause();
+          reject(refused());
         })
-        .on("error", () => resolve())
-        .on("end", () => resolve())
+        .on("error", () => reject(refused()))
+        .on("end", () => (size === declared ? resolve() : reject(refused())))
         .resume();
     });
   }

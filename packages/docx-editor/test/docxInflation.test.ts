@@ -34,12 +34,16 @@ describe("docx budget against what JSZip really reads", () => {
     expect(() => assertDocxWithinBudget(data)).toThrow(DocxBudgetError);
   });
 
-  it("stops a part that holds more than it declares", async () => {
+  // JSZip's own read of such a part never settles: it throws past the promise.
+  it.each([
+    ["more", 10],
+    ["less", 200_000],
+  ])("refuses a part that holds %s than it declares", async (_, declared) => {
     const data = buffer(await zipped());
     const view = new DataView(data);
     // The declared uncompressed size in the central header of word/document.xml.
-    view.setUint32(signature(view, 0x02014b50) + 24, 10, true);
+    view.setUint32(signature(view, 0x02014b50) + 24, declared, true);
     expect(() => assertDocxWithinBudget(data)).not.toThrow();
-    await expect(assertDocxSafeToExpand(data, 1000, 1000)).rejects.toThrow(DocxBudgetError);
+    await expect(assertDocxSafeToExpand(data)).rejects.toThrow(DocxBudgetError);
   });
 });
