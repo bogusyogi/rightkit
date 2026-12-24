@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.8
+- Additive, moved from a host: `installer_card::ImageCardFlow` (Windows), the card for a mounted installer image. Not compiled or run.
 - Compatible number kept on purpose: `CleanupRule` and `Finding` gain public fields. The crate makes both itself; no caller builds one as a literal.
 - Additive, moved from a host: `volumes::share_of` and `volumes::capacity` on unix, which run `mount` and `df`. Not compiled.
 

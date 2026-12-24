@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.4
+- Additive: `event::try_post_message`, which returns the post's error. Not compiled or run.
 - Additive, moved from a host. `menu`: popup menu entries, built and tracked for one choice. Not compiled or run.
 
 - Additive, moved from a host. `locale::user_locale_name`. Not compiled or run.

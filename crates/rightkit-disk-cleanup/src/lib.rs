@@ -21,6 +21,8 @@ pub mod find_answer;
 pub mod folder_growth;
 pub mod folder_index;
 pub mod history;
+#[cfg(windows)]
+pub mod installer_card;
 pub mod item_actions;
 pub mod live_refresh;
 pub mod managed_sources;
