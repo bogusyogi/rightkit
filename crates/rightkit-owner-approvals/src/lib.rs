@@ -22,6 +22,7 @@ pub mod key_file_write;
 pub mod pending;
 pub mod pending_queue;
 pub mod phone_challenge;
+pub mod phone_held;
 pub mod protected_guard;
 pub mod unlock;
 #[cfg(windows)]

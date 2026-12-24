@@ -189,3 +189,44 @@ pub fn offers_desktop(words: &Value) -> bool {
             .any(|w| DESKTOP_WORDS.contains(&w))
     })
 }
+
+// ---- the owner's answer to a held request ------------------------------------------------------------------
+
+/// The answers an approval takes.
+pub const ANSWERS: [&str; 4] = ["once", "conversation", "always", "deny"];
+/// The answers a one-at-a-time approval takes.
+pub const ONE_TIME_ANSWERS: [&str; 2] = ["once", "deny"];
+
+/// The word in `answer` (or `grant`): `once` when neither is given; `always_here` reads as `always`.
+pub fn answer_word(params: &Value) -> &str {
+    params
+        .get("answer")
+        .or_else(|| params.get("grant"))
+        .and_then(Value::as_str)
+        .map(|word| {
+            if word == "always_here" {
+                "always"
+            } else {
+                word
+            }
+        })
+        .unwrap_or("once")
+}
+
+/// The answer to a held request that is approved one at a time: `once` or `deny`.
+pub fn one_time_answer(params: &Value) -> Result<&str, crate::PhoneError> {
+    let word = answer_word(params);
+    if !ANSWERS.contains(&word) {
+        return Err(crate::PhoneError::new(
+            "bad_answer",
+            "answer must be once, conversation, always or deny",
+        ));
+    }
+    if !ONE_TIME_ANSWERS.contains(&word) {
+        return Err(crate::PhoneError::new(
+            "scope_wide_refused",
+            "sending and running are approved one at a time; a whole-conversation or always answer is not accepted for them",
+        ));
+    }
+    Ok(word)
+}

@@ -21,6 +21,10 @@
 //!   `access_key` followed by `=` (or `:` for the first three words), up to a space, quote,
 //!   comma, semicolon or `&`.
 //!
+//! A sign-in code in a mail is a secret too, but a number alone does not show it:
+//! [`sign_in_codes`] names the codes of one mail and [`mask_values`] masks them in each part of it.
+//! [`SecretScan`] tells whether a long text holds a secret without keeping the text.
+//!
 //! The leak check ([`find_secret`], [`text_has_secret`], [`assert_clean`]) is the other half:
 //! it masks nothing, it reports a string in a response or an audit row that looks like a token
 //! (OAuth access and refresh tokens, `Bearer `, client secrets) or equals a secret the caller
@@ -116,6 +120,11 @@ pub fn secrets(bytes: &[u8]) -> Vec<Range<usize>> {
                 .map(|secret| at[secret.start]..at[secret.end - 1] + 1),
         );
     }
+    apart(found)
+}
+
+/// In order, with those that overlap joined.
+fn apart(mut found: Vec<Range<usize>>) -> Vec<Range<usize>> {
     found.sort_by_key(|secret| secret.start);
     let mut apart: Vec<Range<usize>> = Vec::with_capacity(found.len());
     for secret in found {
@@ -389,6 +398,234 @@ fn value_len(rest: &[u8]) -> usize {
             )
         })
         .count()
+}
+
+/// Looks for a secret in a text that comes in pieces, such as a large file that is being read.
+#[derive(Default)]
+pub struct SecretScan {
+    kept: Vec<u8>,
+    /// Secrets that end before this place in `kept` were looked for already.
+    seen: usize,
+    found: bool,
+}
+
+impl SecretScan {
+    pub fn push(&mut self, bytes: &[u8]) {
+        if self.found {
+            return;
+        }
+        self.kept.extend_from_slice(bytes);
+        if self.kept.len() < 8 * CONTEXT {
+            return;
+        }
+        // The last `CONTEXT` bytes may hold the start of a secret whose rest is still to come.
+        let sure = self.kept.len() - CONTEXT;
+        self.look(sure);
+        self.kept.drain(..sure - CONTEXT);
+        self.seen = CONTEXT;
+    }
+
+    /// The text has ended.
+    pub fn finish(&mut self) {
+        self.look(self.kept.len());
+    }
+
+    /// Whether a secret was found.
+    pub fn found(&self) -> bool {
+        self.found
+    }
+
+    fn look(&mut self, sure: usize) {
+        self.found |= secrets(&self.kept)
+            .iter()
+            .any(|secret| secret.end > self.seen && secret.start < sure);
+    }
+}
+
+/// Words for signing in, in lower case: a number right beside one is a code.
+const SIGN_IN: [&str; 12] = [
+    "sign in",
+    "sign-in",
+    "signin",
+    "signing in",
+    "log in",
+    "log-in",
+    "login",
+    "logging in",
+    "verify",
+    "verification",
+    "authenticat",
+    "one-time",
+];
+/// Words that name a code. "code" also ends a longer word, as in "Sicherheitscode".
+const CODE: [&str; 5] = ["code", "codes", "c\u{f3}digo", "otp", "pin"];
+/// What stands before "code" when it names something else: written as its own word, or as one word
+/// with it.
+const OTHER_CODE: [&str; 17] = [
+    "zip", "postal", "promo", "discount", "coupon", "voucher", "gift", "area", "country", "dress",
+    "source", "error", "sort", "product", "bar", "qr", "post",
+];
+const OTHER_CODE_JOINED: [&str; 3] = ["en", "de", "uni"];
+/// How far a code stands from the word that names it, in bytes.
+const CODE_AFTER: usize = 200;
+const CODE_BEFORE: usize = 80;
+const SIGN_IN_NEAR: usize = 40;
+/// A year stands in many mails: it is a code only this close to the word.
+const YEAR_NEAR: usize = 24;
+/// The most text looked at, and the most code words in it.
+const MAIL_MAX: usize = 64 * 1024;
+const NAMED_MAX: usize = 256;
+
+/// The sign-in codes of one mail: near a word such as "code", numbers of 4 to 8 digits (also in
+/// two halves or spaced out) and short runs of capitals and digits; beside a word for signing in,
+/// such numbers; and whatever stands after `code:` or `code=`. Give it the whole mail, subject
+/// first: one part names what the other shows. The first 64 KiB are looked at. A net for the
+/// common forms, like [`redact`]: a code in other words, or a link that signs in by itself, passes.
+pub fn sign_in_codes(text: &str) -> Vec<String> {
+    let mut end = text.len().min(MAIL_MAX);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let text = &text[..end];
+    let bytes = text.as_bytes();
+    let lower = text.to_ascii_lowercase();
+    let find = |words: &[&str]| -> Vec<Range<usize>> {
+        words
+            .iter()
+            .flat_map(|word| {
+                lower
+                    .match_indices(*word)
+                    .map(|(at, word)| at..at + word.len())
+                    .take(NAMED_MAX)
+            })
+            .collect()
+    };
+    let mut named = find(&CODE);
+    named.retain(|at| names_a_code(lower.as_bytes(), at));
+    let signing_in = find(&SIGN_IN);
+    let near = |place: &Range<usize>, words: &[Range<usize>], after: usize, before: usize| {
+        words.iter().any(|word| {
+            (word.end <= place.start && place.start - word.end <= after)
+                || (place.end <= word.start && word.start - place.end <= before)
+        })
+    };
+
+    let mut codes: Vec<String> = Vec::new();
+    for word in &named {
+        let rest = &text[word.end..];
+        let Some(value) = rest.strip_prefix([':', '=']) else {
+            continue;
+        };
+        let value = value.trim_start();
+        let value = value
+            .split(|c: char| c.is_whitespace() || "\"'&<>()[],;".contains(c))
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(['.', '*']);
+        if (4..=256).contains(&value.len()) {
+            codes.push(value.to_string());
+        }
+    }
+
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let run = bytes[at..].iter().take_while(|b| is_alnum(**b)).count();
+        if run > 0 {
+            runs.push(at..at + run);
+        }
+        at += run.max(1);
+    }
+    for (index, run) in runs.iter().enumerate() {
+        let spaced = runs[index..]
+            .windows(2)
+            .take_while(|pair| pair[0].len() == 1 && pair[1].len() == 1 && joined(bytes, pair))
+            .count();
+        let begins = index == 0 || !joined(bytes, &runs[index - 1..=index]);
+        let place = if begins && (3..=7).contains(&spaced) {
+            run.start..runs[index + spaced].end
+        } else {
+            match runs.get(index + 1) {
+                Some(next)
+                    if matches!(run.len(), 3 | 4)
+                        && run.len() == next.len()
+                        && joined(bytes, &runs[index..index + 2]) =>
+                {
+                    run.start..next.end
+                }
+                _ => run.clone(),
+            }
+        };
+        for place in [place, run.clone()] {
+            let shown = &text[place.clone()];
+            let plain: String = shown.chars().filter(char::is_ascii_alphanumeric).collect();
+            let digits = plain.bytes().all(|b| b.is_ascii_digit());
+            let year = plain.len() == 4 && (plain.starts_with("19") || plain.starts_with("20"));
+            let after = if year { YEAR_NEAR } else { CODE_AFTER };
+            let code = if digits {
+                (4..=8).contains(&plain.len())
+                    && (near(&place, &named, after, after.min(CODE_BEFORE))
+                        || (!year && near(&place, &signing_in, SIGN_IN_NEAR, SIGN_IN_NEAR)))
+            } else {
+                (5..=10).contains(&plain.len())
+                    && plain.bytes().any(|b| b.is_ascii_digit())
+                    && !plain.bytes().any(|b| b.is_ascii_lowercase())
+                    && near(&place, &named, CODE_AFTER, CODE_BEFORE)
+            };
+            if code {
+                codes.push(shown.to_string());
+                codes.push(plain);
+            }
+        }
+    }
+    codes.sort();
+    codes.dedup();
+    codes
+}
+
+/// Whether one space or hyphen stands between the two runs of `pair`.
+fn joined(bytes: &[u8], pair: &[Range<usize>]) -> bool {
+    pair[1].start == pair[0].end + 1 && matches!(bytes[pair[0].end], b' ' | b'-')
+}
+
+/// Whether the word at `at` of a lower-case text names a code that a person types.
+fn names_a_code(lower: &[u8], at: &Range<usize>) -> bool {
+    let before = &lower[..at.start];
+    if stands_alone(lower, at) {
+        let word_end = before.trim_ascii_end();
+        return !OTHER_CODE.iter().any(|other| {
+            word_end.ends_with(other.as_bytes())
+                && stands_alone(word_end, &(word_end.len() - other.len()..word_end.len()))
+        });
+    }
+    let ends_a_word =
+        lower[at.clone()].starts_with(b"code") && !lower.get(at.end).is_some_and(|b| is_alnum(*b));
+    ends_a_word
+        && !OTHER_CODE
+            .iter()
+            .chain(&OTHER_CODE_JOINED)
+            .any(|other| before.ends_with(other.as_bytes()))
+}
+
+/// No letter or digit touches `at`.
+fn stands_alone(bytes: &[u8], at: &Range<usize>) -> bool {
+    let word = |b: Option<&u8>| b.is_some_and(|b| is_alnum(*b));
+    !word(bytes[..at.start].last()) && !word(bytes.get(at.end))
+}
+
+/// [`redact`], and each of `values` masked where it stands alone.
+pub fn mask_values(text: &str, values: &[String]) -> (String, usize) {
+    let bytes = text.as_bytes();
+    let mut found = secrets(bytes);
+    for value in values.iter().filter(|value| !value.is_empty()) {
+        found.extend(
+            text.match_indices(value.as_str())
+                .map(|(at, _)| at..at + value.len())
+                .filter(|at| stands_alone(bytes, at)),
+        );
+    }
+    let (clean, count) = mask(bytes, &apart(found), 0..bytes.len());
+    (into_text(clean), count)
 }
 
 /// Markers the leak check treats as a token or secret in a response or audit row.

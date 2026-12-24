@@ -2,13 +2,20 @@
 //
 // What `inbox.act` decides before a host submits an acting task, with nothing in it that belongs
 // to one product: which action of an open item is taken, whether its ids and label are safe to
-// quote, the retry, the idempotency key and the utterance id derived from it, and the digest a
-// phone's signature is bound to. The host owns the task envelope, the words of the quoted request
-// and where the item lives. Time is passed in; nothing here reads a clock or a store.
+// quote, the retry, the idempotency key and the utterance id derived from it, the task envelope,
+// and the digest a phone's signature is bound to. The host owns the words of the quoted request,
+// its task kind and policy, and where the item lives. Time is passed in; nothing here reads a
+// clock.
 
-use serde_json::Value;
+use rightkit_agent_task_contract::engine_source::local_platform;
+use rightkit_agent_task_contract::relay_task::{direct_body, DirectAsk};
+use rightkit_agent_task_contract::Principal;
+use serde_json::{json, Value};
 
-use super::inbox::{plain_id, state_at, state_word, InboxItem, InboxState};
+use crate::host::HostSink;
+use crate::inbox_api::{self, ApiError};
+
+use super::inbox::{plain_id, state_at, state_word, InboxItem, InboxState, InboxStore};
 
 /// Most evidence and fact ids one act carries.
 pub const MAX_ACT_IDS: usize = 32;
@@ -293,4 +300,112 @@ pub fn clean_signed_params(params: &Value) -> Value {
         }
     }
     Value::Object(clean)
+}
+
+// ---- the act task -------------------------------------------------------------------------------------------
+
+/// What the host puts into an act task.
+pub struct ActTask<'a> {
+    pub kind: &'a str,
+    pub chat: &'a str,
+    pub policy_ref: &'a str,
+    pub device_id: Option<String>,
+    /// The refusal when this computer has no device id: code and message.
+    pub no_device: (&'a str, &'a str),
+    /// The quoted request, in the host's words.
+    pub quote: &'a dyn Fn(&ActChoice) -> String,
+}
+
+/// A planned act: the task body and which item and action it is for.
+#[derive(Debug, Clone)]
+pub struct ActPlan {
+    pub body: Value,
+    pub item_id: String,
+    pub action_id: String,
+}
+
+impl ActPlan {
+    /// Names the item and action in a stamped body's `params`.
+    pub fn carry(&self, mut stamped: Value) -> Value {
+        if let Some(Value::Object(params)) = stamped.get_mut("params") {
+            params.insert(
+                "inbox".into(),
+                json!({ "item": self.item_id, "action": self.action_id }),
+            );
+        }
+        stamped
+    }
+
+    /// Publishes that the act was submitted and names the item and action in the receipt.
+    pub fn acted(&self, sink: &dyn HostSink, mut receipt: Value) -> Value {
+        let task_id = receipt.get("task_id").cloned().unwrap_or(Value::Null);
+        let fields = json!({ "id": self.item_id, "action": self.action_id, "taskId": task_id });
+        sink.emit("inbox.acted", fields.clone());
+        sink.info("inbox.acted", fields);
+        if let Value::Object(map) = &mut receipt {
+            map.insert("itemId".into(), json!(self.item_id));
+            map.insert("actionId".into(), json!(self.action_id));
+        }
+        receipt
+    }
+}
+
+/// `inbox.act {id, action?, retry?, fromChat?}` as a task to submit.
+pub fn plan_act<S: InboxStore>(
+    store: &S,
+    now: i64,
+    params: &Value,
+    task: &ActTask<'_>,
+) -> Result<ActPlan, ApiError> {
+    let id = id_param(params, "id")?;
+    let item = inbox_api::load(store, &id)?;
+    let choice = choose_act(&item, now, params)?;
+    let Some(device_id) = task.device_id.clone() else {
+        return Err(ActRefusal::refuse(task.no_device.0, task.no_device.1).into());
+    };
+    let quote = (task.quote)(&choice);
+    let idempotency_key = act_idempotency_key(&choice.item_id, &choice.action_id, choice.retry);
+    let utterance_id = act_utterance_id(&idempotency_key);
+    let mut body = direct_body(DirectAsk {
+        kind: task.kind,
+        conversation_id: utterance_id.clone(),
+        utterance_id: utterance_id.clone(),
+        idempotency_key,
+        origin: Principal::local_client("inbox", device_id.clone()),
+        chat: task.chat,
+        from_device: device_id.clone(),
+        message_id: format!("{utterance_id}#1"),
+        quote,
+        target_device_id: device_id,
+        target_platform: local_platform(),
+        policy_ref: task.policy_ref,
+    })
+    .map_err(|e| ApiError::Refused(ActRefusal::bad_input(e.to_string())))?;
+    if let Some(chat) = &choice.from_chat {
+        body["params"]["fromChat"] = json!(chat);
+    }
+    Ok(ActPlan {
+        body,
+        item_id: choice.item_id,
+        action_id: choice.action_id,
+    })
+}
+
+/// A phone's act: the plan from its `id`, `action` and `retry` only, the request id its challenge is kept
+/// under and the digest it signs.
+pub fn plan_signed_act<S: InboxStore>(
+    store: &S,
+    now: impl Fn() -> i64,
+    params: &Value,
+    digest_scheme: &str,
+    request_prefix: &str,
+    task: &ActTask<'_>,
+) -> Result<(ActPlan, String, String), ApiError> {
+    let clean = clean_signed_params(params);
+    let plan = plan_act(store, now(), &clean, task)?;
+    let retry = opt_i64(&clean, "retry")?.unwrap_or(1);
+    let item = inbox_api::load(store, &plan.item_id)?;
+    let digest = act_digest(digest_scheme, &item, &plan.action_id, retry)?;
+    let request_id = signed_request_id(request_prefix, &plan.item_id, &plan.action_id, retry);
+    Ok((plan, request_id, digest))
 }
