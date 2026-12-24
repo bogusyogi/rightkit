@@ -108,12 +108,12 @@ impl SessionEngine {
         // Ending the turn here, once, on every path back through this
         // funnel, is equivalent to catching each exit individually but
         // cannot miss one.
+        self.end_active_run();
         // Once a turn ends unstopped its shells are earlier work, which a later stop leaves
         // alone. After a stop the baseline stays for the watchers that have yet to run.
         if !self.interrupt_rx.as_ref().is_some_and(|rx| *rx.borrow()) {
             self.protect_running_background_shells();
         }
-        self.end_active_run();
         self.prune_resolved_approval_markers();
         // Tools rule 58 `Interrupt`: fires once when a turn is interrupted
         // (user stop, live cancel, or interrupt during a provider request). A
@@ -764,7 +764,10 @@ impl SessionEngine {
             };
             // The model that answers this request is the one the route names now: the tool calls of
             // the reply may end plan mode (and so change the route) before the reply is recorded.
-            let request_prices = self.price_resolver.as_ref().map(|resolver| resolver());
+            // Set before the request, so a reply counted on a stop is priced the same way.
+            if let Some(prices) = self.price_resolver.as_ref().map(|resolver| resolver()) {
+                self.usage.use_prices(prices.as_ref());
+            }
             // The 1-hour write costs 2x the input price against 1.25x for 5 minutes, and only pays
             // when the prefix is read again after a pause longer than 5 minutes. Only a person
             // pauses that long between requests, so only a root session with a human client
@@ -1326,9 +1329,6 @@ impl SessionEngine {
                 self.enforce_worker_tool_limit(&mut response);
             }
 
-            if let Some(prices) = &request_prices {
-                self.usage.use_prices(prices.as_ref());
-            }
             self.record_reply_usage(&response, &stream_persistence, request_cache_retention);
             // ENG-85: surface explicit cache-breakpoint hit/cost accounting
             // at the point the turn loop has just learned this turn's cache
@@ -1722,28 +1722,44 @@ impl SessionEngine {
             metadata.cache_retention.unwrap_or_default(),
         );
         self.emit_usage_totals(sid);
+        self.emit_turn_usage(
+            sid,
+            response.prompt_tokens,
+            response.cache_read_tokens,
+            response.cache_creation_tokens,
+            response.completion_tokens,
+            persistence.reasoning_tokens,
+            persistence.ttft_ms,
+            persistence.total_ms,
+            persistence.rate_limit,
+        );
     }
 
     /// A stop drops the dispatch future, so an open approval card never reaches its own cleanup:
     /// close each one as cancelled.
     fn cancel_open_approvals(&mut self, sid: &str) {
-        let open: Vec<String> = self
+        let open: Vec<(String, Option<String>)> = self
             .pending_approval_contexts
             .lock()
             .unwrap()
             .drain()
-            .map(|(call_id, _)| call_id)
+            .map(|(call_id, context)| (call_id, context.policy_source))
             .collect();
-        for call_id in open {
+        for (call_id, policy_source) in open {
             self.pending_approvals.lock().unwrap().remove(&call_id);
+            let resolved_id = call_id.clone();
             self.emit(|seq| ProtocolEvent::ToolApprovalResolved {
                 session_id: sid.to_string(),
                 seq,
                 created_at: now_iso(),
-                tool_call_id: call_id,
+                tool_call_id: resolved_id,
                 approved: false,
                 reason: Some("cancelled".to_string()),
             });
+            if let Some(source) = policy_source {
+                let cause = "the card was cancelled";
+                self.emit_tool_policy_event(sid, &call_id, &source, "denied", cause);
+            }
         }
     }
 

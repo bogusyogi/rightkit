@@ -1585,8 +1585,8 @@ impl SessionEngine {
                 // The failed summary request is still billable, but it did not
                 // replace the full model-facing context.
                 self.usage.context_tokens = previous_context_tokens;
-                if let Some(usage) = compaction_usage {
-                    self.emit_compaction_usage(usage);
+                if compaction_usage.is_some() {
+                    self.emit_compaction_usage();
                 }
                 // Mechanism 6 (breaker), CR-17: route the failure through the
                 // SAME persistent breaker every attempt for this session
@@ -1634,8 +1634,8 @@ impl SessionEngine {
             ));
             if !compaction_reduces_tokens(tokens_before, tokens_after_estimate) {
                 self.usage.context_tokens = previous_context_tokens;
-                if let Some(usage) = compaction_usage {
-                    self.emit_compaction_usage(usage);
+                if compaction_usage.is_some() {
+                    self.emit_compaction_usage();
                 }
                 crate::compactor::note_attempt_failed_with_class(
                     &self.session_id,
@@ -1765,8 +1765,8 @@ impl SessionEngine {
                 Err(error) => {
                     record_external_failure(error.class, &snapshot);
                     self.usage.context_tokens = previous_context_tokens;
-                    if let Some(usage) = compaction_usage {
-                        self.emit_compaction_usage(usage);
+                    if compaction_usage.is_some() {
+                        self.emit_compaction_usage();
                     }
                     return Err(EngineError::Compaction(format!(
                         "pre-compaction transcript archive failed; context retained: {error}"
@@ -1779,8 +1779,8 @@ impl SessionEngine {
                 &snapshot,
             );
             self.usage.context_tokens = previous_context_tokens;
-            if let Some(usage) = compaction_usage {
-                self.emit_compaction_usage(usage);
+            if compaction_usage.is_some() {
+                self.emit_compaction_usage();
             }
             return Err(EngineError::Compaction(
                 "pre-compaction transcript archive unavailable; context retained".into(),
@@ -1853,8 +1853,8 @@ impl SessionEngine {
         // usage. Until then, avoid immediately retriggering the same summary.
         self.usage.context_tokens = tokens_after;
         self.reset_pressure_from_rebuilt_context(tokens_after);
-        if let Some(usage) = compaction_usage {
-            self.emit_compaction_usage(usage);
+        if compaction_usage.is_some() {
+            self.emit_compaction_usage();
         }
         Ok(CompactionOutcome {
             compacted: true,
@@ -2046,7 +2046,7 @@ impl SessionEngine {
         });
     }
 
-    pub(super) fn emit_compaction_usage(&mut self, _usage: crate::compactor::CompactionUsage) {
+    pub(super) fn emit_compaction_usage(&mut self) {
         let sid = self.session_id.clone();
         self.emit(|seq| ProtocolEvent::UsageUpdated {
             session_id: sid,
