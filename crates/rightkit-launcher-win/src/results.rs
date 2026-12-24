@@ -959,7 +959,7 @@ fn clip_rows<H: ResultHost>(host: H, text: &str, options: &Options) -> Vec<Item>
             .chars()
             .take(120)
             .collect();
-        let title = if title.is_empty() {
+        let title = if title.is_empty() || item.concealed {
             item.kind.as_str().to_string()
         } else {
             title

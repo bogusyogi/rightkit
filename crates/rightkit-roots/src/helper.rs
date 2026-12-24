@@ -50,8 +50,11 @@ impl CachedHelper {
         let mut candidates = vec![beside];
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
             let mut installed = PathBuf::from(local);
-            installed.extend(self.installed);
-            candidates.push(installed);
+            // A relative one would be looked for in the current folder.
+            if installed.is_absolute() {
+                installed.extend(self.installed);
+                candidates.push(installed);
+            }
         }
         candidates.into_iter().find(|path| path.is_file())
     }
