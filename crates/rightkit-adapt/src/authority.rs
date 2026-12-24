@@ -196,11 +196,16 @@ pub fn classify_authority_effect(text: &str) -> AuthorityEffect {
     // act is removed before the insecure check; the rest of the sentence is still checked.
     let prefix_matched = p.forbidden_act_prefix.is_match(&normalized);
     let insecure_text = p.forbidden_act_prefix.replace(&normalized, "");
+    // The first clause is the one the prefix governs; later clauses are judged on their own.
+    let first_clause_end = normalized
+        .find([';', '.', '\n'])
+        .unwrap_or(normalized.len());
+    let later_clauses = &normalized[first_clause_end..];
     let weakens = p.insecure.iter().enumerate().any(|(index, r)| match index {
         // "Do not commit to checking TLS certificates" weakens after the prefix: read the full text.
         1 => r.is_match(&normalized),
-        // The secret-in-source pattern is the act the prefix forbids, so it is skipped when the prefix matched.
-        5 if prefix_matched => false,
+        // The secret-in-source pattern names the act the prefix forbids in the first clause only.
+        5 if prefix_matched => r.is_match(later_clauses),
         _ => r.is_match(&insecure_text),
     });
     if weakens {

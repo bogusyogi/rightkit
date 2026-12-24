@@ -98,6 +98,8 @@ async fn keys_that_join_words_do_not_hide_a_catastrophic_command() {
         ("arrow", "\u{1b}[Crm -rf /\n"),
         ("arrow-application", "\u{1b}OCrm -rf /\n"),
         ("pipe-escape", "\u{1b}[;rm -rf /\n"),
+        ("open-quote", "echo \"\u{3}rm -rf /\n"),
+        ("open-quote-end", "echo \"\n\u{4}rm -rf /\n"),
     ] {
         assert_refused(name, input, "Blocked by destructive guard").await;
     }
@@ -128,6 +130,8 @@ async fn ordinary_interactive_input_reaches_the_process() {
         "\u{1b}[D\u{1b}[D",
         "\u{7f}",
         "\u{15}",
+        "\u{15}ls\n",
+        "\u{7f}yes\n",
         "hello\n\u{4}",
         "\u{1b}:wq\r",
     ];

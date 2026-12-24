@@ -908,8 +908,22 @@ fn mask_auth_headers(line: &str) -> String {
 }
 
 /// `key`/`token`/`secret`/`password`/`api_key`-style assignments with an
-/// opaque-looking value (`name = value`, `name: value`, `name=value`).
+/// opaque-looking value (`name = value`, `name: value`, `name=value`). Every such
+/// assignment on the line is masked.
 fn mask_kv_secrets(line: &str) -> String {
+    let mut current = line.to_string();
+    loop {
+        // A masked value is `SECRET_MASK`, which the next pass masks to the same text, so this ends.
+        let next = mask_first_kv_secret(&current);
+        if next == current {
+            return current;
+        }
+        current = next;
+    }
+}
+
+/// Masks the first assignment on the line that has a secret-looking value.
+fn mask_first_kv_secret(line: &str) -> String {
     const SENSITIVE_NAMES: &[&str] = &[
         "key",
         "api_key",
@@ -940,6 +954,14 @@ fn mask_kv_secrets(line: &str) -> String {
             if !name_boundary_ok {
                 continue;
             }
+            // A quoted bare `key` is an object key such as `"key": "PROJ-1234"`, not a secret's name.
+            let quoted_name = matches!(
+                line.as_bytes().get(name_start.wrapping_sub(1)),
+                Some(b'"' | b'\'')
+            ) && matches!(line.as_bytes().get(name_end), Some(b'"' | b'\''));
+            if *name == "key" && quoted_name {
+                continue;
+            }
             // A quoted key (`"api_key": "..."`) closes its quote before the separator.
             let after = line[name_end..]
                 .trim_start_matches(|c| c == '"' || c == '\'')
@@ -948,6 +970,10 @@ fn mask_kv_secrets(line: &str) -> String {
                 continue;
             };
             let value_region = after_sep.trim_start();
+            // Already masked: the next pass must not mask it again.
+            if value_region.starts_with(SECRET_MASK) {
+                continue;
+            }
             let value_start_in_line = line.len() - value_region.len();
             let mut value_end = value_start_in_line;
             let value_bytes = line.as_bytes();
@@ -1111,6 +1137,30 @@ mod tests {
             !masked.contains(concat!("hunter2", "value")),
             "got: {masked}"
         );
+    }
+
+    #[test]
+    fn every_secret_on_a_line_is_masked() {
+        let raw = concat!(
+            "{\"password\": \"hunter2",
+            "value\", \"token\": \"abcd1234",
+            "efgh\"}"
+        );
+        let masked = mask_secrets(raw);
+        assert!(
+            !masked.contains(concat!("hunter2", "value")),
+            "got: {masked}"
+        );
+        assert!(
+            !masked.contains(concat!("abcd1234", "efgh")),
+            "got: {masked}"
+        );
+    }
+
+    #[test]
+    fn a_quoted_object_key_with_an_issue_id_is_kept() {
+        let raw = "{\"key\": \"PROJ-1234\", \"name\": \"ordinary\"}";
+        assert_eq!(mask_secrets(raw), raw);
     }
 
     #[test]

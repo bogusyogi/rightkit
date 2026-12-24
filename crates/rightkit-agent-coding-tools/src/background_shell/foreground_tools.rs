@@ -594,33 +594,38 @@ fn typed_input_refusal(input: &str, workspace_root: &Path) -> Option<String> {
 /// one ending a command, and, for a shell on a pipe, with escapes as ordinary bytes.
 fn typed_readings(input: &str) -> Vec<String> {
     let input = input.replace("\r\n", "\n");
-    // Arrow keys in application mode (`ESC O x`) are stripped like `ESC [ x`.
-    let keys = input.replace("\u{1b}O", "\u{1b}[");
-    let removed = keys
-        .split(['\r', '\n'])
-        .map(strip_terminal_escapes)
-        .collect::<Vec<_>>()
-        .join("\n");
-    let broken = keys
-        .split(|c: char| c.is_control() && c != '\t' && c != '\u{1b}')
-        .map(strip_terminal_escapes)
-        .collect::<Vec<_>>()
-        .join("\n");
-    let raw = input
-        .split(|c: char| c.is_control() && c != '\t')
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut readings = vec![removed];
-    for reading in [broken, raw] {
-        if !readings.contains(&reading) {
-            readings.push(reading);
+    let mut readings = Vec::new();
+    // Ctrl-C, and Ctrl-D on a continuation line, drop an open quote, so the text after each one is
+    // also read on its own.
+    let restarts = input.split(['\u{3}', '\u{4}']).skip(1);
+    for part in std::iter::once(input.as_str()).chain(restarts) {
+        // Arrow keys in application mode (`ESC O x`) are stripped like `ESC [ x`.
+        let keys = part.replace("\u{1b}O", "\u{1b}[");
+        let removed = keys
+            .split(['\r', '\n'])
+            .map(strip_terminal_escapes)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let broken = keys
+            .split(|c: char| c.is_control() && c != '\t' && c != '\u{1b}')
+            .map(strip_terminal_escapes)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let raw = part
+            .split(|c: char| c.is_control() && c != '\t')
+            .collect::<Vec<_>>()
+            .join("\n");
+        for reading in [removed, broken, raw] {
+            if !readings.contains(&reading) {
+                readings.push(reading);
+            }
         }
     }
     readings
 }
 
 /// Whether keys in this line make the shell read other text than any of [`typed_readings`]: an
-/// erase or swap key together with text, or a step back with text on both sides.
+/// erase or swap key after text, or a step back with text on both sides.
 fn keys_rewrite_typed_text(line: &str) -> bool {
     // Ctrl-D, Backspace, Ctrl-K, Ctrl-T, Ctrl-U, Ctrl-W, DEL, Delete, Meta-D.
     const ERASE: [&str; 9] = [
@@ -650,11 +655,13 @@ fn keys_rewrite_typed_text(line: &str) -> bool {
             .trim()
             .is_empty()
     };
-    (ERASE.iter().any(|key| line.contains(*key)) && has_text(line))
-        || STEP_BACK.iter().any(|key| {
-            line.match_indices(*key)
-                .any(|(at, found)| has_text(&line[..at]) && has_text(&line[at + found.len()..]))
-        })
+    ERASE.iter().any(|key| {
+        line.match_indices(*key)
+            .any(|(at, _)| has_text(&line[..at]))
+    }) || STEP_BACK.iter().any(|key| {
+        line.match_indices(*key)
+            .any(|(at, found)| has_text(&line[..at]) && has_text(&line[at + found.len()..]))
+    })
 }
 
 fn decode_process_input(args: &Value) -> Result<Vec<u8>, String> {

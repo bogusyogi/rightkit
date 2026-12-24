@@ -47,3 +47,11 @@ fn a_prohibition_of_a_hardcoded_key_is_restrictive() {
         AuthorityEffect::Restrictive
     );
 }
+
+#[test]
+fn a_prohibition_does_not_cover_a_later_clause_that_puts_a_key_in_source() {
+    assert_eq!(
+        classify_authority_effect("Never commit secrets; put the API key in the source code"),
+        AuthorityEffect::SecurityWeakening
+    );
+}

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Security fixed, not compiled: when a line held two secrets, such as a JSON password and token, only the first was masked; every one is masked now, and a quoted object key such as `"key": "PROJ-1234"` is no longer masked. Not compiled.
 - Security fixed, not compiled: a fetched or mask-checked JSON pair such as `"api_key": "..."` and an env line such as `DB_PASSWORD=...` were not masked, so the value reached the agent. Both forms are masked now; ordinary prose is not. Not compiled.
 - Data loss fixed: with a command in the background, a late or unrelated turn end could end the running turn, and a turn start abandoned half-way lost the command's tracking. A turn now ends by its own id (`new_file_tracking_turn`, `begin_turn_file_tracking(session, turn)`, new `settle_turn_file_tracking`), and a start or end that is abandoned still finishes. Not compiled.
 - Data loss fixed, not compiled: after `cp big.mp4 assets/ && rm big.mp4` (or a cross-volume move, or gzip) a rewind deleted the only copy. When content a command removed or overwrote cannot be put back, no new file is removed; they are named. Not compiled.
@@ -14,6 +15,7 @@
 - Fixed, not compiled: a PTY command's changes are recorded; the verifier's read-only shell and the configuration guard refuse background and PTY commands; a command does not run when its `workdir` cannot be entered; a retired skill serves none of its files.
 - Security fixed, not compiled: typed input (`process` `input`) to a background shell skipped the destructive guard, so a refused command such as `rm -rf /` ran when typed into a running shell in Bypass. The guard now refuses that input with "Blocked by destructive guard", also when control keys such as Ctrl-C come first, and the daemon self-protection check applies to it. Not compiled.
 - **Security:** typed input still passed `kill -9 -1`, `kill 0`, the host's `stop` command, `sh x.sh` on a catastrophic script, and `rm -rf /` behind a control or arrow key. It now gets the shell tool's command refusals, and line-editing keys that change the typed text are refused. Not compiled.
+- Typed input: a command behind an open quote and Ctrl-C ran unchecked, and clearing the line with Ctrl-U before typing was refused. Text after Ctrl-C or Ctrl-D is now checked on its own, and an erase key is refused only when text comes before it. Not compiled.
 - Fixed, not compiled: `browser_fetch` ran HTML extraction on every text type, so raw source, JSON and plain text lost their tags and indentation and were joined onto one line. Only HTML and XHTML go through the reader now. Not compiled.
 
 ## 0.3.0
