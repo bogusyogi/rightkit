@@ -29,6 +29,8 @@ struct State {
     bad_sha: bool,
     ack_fails: bool,
     nope_accepted: bool,
+    /// `generate` refuses with this code before it creates a job.
+    refusal: Option<&'static str>,
     crash_next_generate: bool,
     running: bool,
     clean_on_ack: bool,
@@ -54,6 +56,7 @@ impl Default for State {
             bad_sha: false,
             ack_fails: false,
             nope_accepted: false,
+            refusal: None,
             crash_next_generate: false,
             running: false,
             clean_on_ack: false,
@@ -213,6 +216,9 @@ fn progress_line(id: &str, status: &str, stage: &str) -> Value {
 fn generate(st: &mut State, input: &Value) -> String {
     let model = input["model"].as_str().unwrap_or("");
     let rid = input["request_id"].as_str().unwrap_or("").to_string();
+    if let Some(code) = st.refusal {
+        return error(code, "refused before a job");
+    }
     if model == "nope" && !st.nope_accepted {
         return error("unknown_model", "no such model");
     }
@@ -625,6 +631,33 @@ fn a_permanent_rejection_is_journaled_and_never_retried() {
     ));
     assert!(o.recover().unwrap().is_empty());
     assert!(o.imports().unwrap().is_empty());
+}
+
+#[test]
+fn a_refusal_the_user_can_put_right_is_asked_again_only_when_submitted_again() {
+    for refusal in ["spend_cap", "no_credentials"] {
+        let h = harness();
+        let o = h.orchestrator();
+        h.fake.set(|st| st.refusal = Some(refusal));
+        for _ in 0..2 {
+            let err = o.submit(&spec(), Some("req-cap")).unwrap_err();
+            assert!(
+                matches!(err, Error::RequestFailed { ref code, .. } if code == refusal),
+                "{err:?}"
+            );
+            assert_eq!(o.request("req-cap").unwrap().state, RequestState::Failed);
+        }
+
+        // The limit is raised or the key stored: nothing is bought until the user asks again.
+        h.fake.set(|st| st.refusal = None);
+        assert!(o.recover().unwrap().is_empty());
+        let done = o.submit(&spec(), Some("req-cap")).unwrap();
+        assert!(!done.deduplicated);
+        let entry = o.request("req-cap").unwrap();
+        assert_eq!(entry.state, RequestState::Submitted);
+        assert_eq!(entry.job_id.as_deref(), Some(done.job_id.as_str()));
+        assert!(entry.error.is_none());
+    }
 }
 
 #[test]

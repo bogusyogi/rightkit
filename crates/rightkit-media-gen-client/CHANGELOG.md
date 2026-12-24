@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fix: a request refused for `spend_cap` or `no_credentials` can be submitted again under the same id once the limit is raised or the key is stored; before, the journaled refusal stood for good. `recover` still leaves it alone, so nothing is bought unasked. Not compiled. (audit 037-3)
+
 ## 0.1.2
 
 - Fix: a catalog row whose `min_duration_s` is above its `max_duration_s` states no range, as `models.durations` rows already did. It refused every duration. A length beyond 32 bits is ignored instead of cut.
