@@ -24,11 +24,15 @@ pub mod discovery;
 #[cfg(feature = "transport")]
 mod error;
 #[cfg(feature = "transport")]
+pub mod handoff;
+#[cfg(feature = "transport")]
 pub mod headless;
 #[cfg(feature = "transport")]
 pub mod host_info;
 pub mod hub;
 pub mod hub_client;
+#[cfg(feature = "transport")]
+pub mod identity_store;
 #[cfg(feature = "transport")]
 pub mod inbound;
 #[cfg(feature = "transport")]
@@ -39,6 +43,26 @@ pub mod job_queue;
 pub mod lan_first;
 #[cfg(feature = "transport")]
 pub mod manifest_store;
+#[cfg(feature = "mesh")]
+pub mod mesh;
+#[cfg(feature = "mesh")]
+mod mesh_batch;
+#[cfg(feature = "transport")]
+pub mod mesh_host;
+#[cfg(feature = "mesh")]
+mod mesh_inbox;
+#[cfg(feature = "mesh")]
+mod mesh_phone;
+#[cfg(feature = "mesh")]
+mod mesh_receive;
+#[cfg(feature = "mesh")]
+mod mesh_route;
+#[cfg(feature = "transport")]
+pub mod mesh_state;
+#[cfg(feature = "transport")]
+pub mod mesh_table;
+#[cfg(feature = "transport")]
+pub mod mesh_trust;
 #[cfg(feature = "transport")]
 pub mod net;
 #[cfg(feature = "transport")]
@@ -55,6 +79,8 @@ mod receive;
 pub mod resend;
 #[cfg(feature = "transport")]
 pub mod send;
+#[cfg(feature = "mesh")]
+pub mod supervisor;
 #[cfg(feature = "transport")]
 pub mod tagged;
 #[cfg(feature = "transport")]
@@ -62,8 +88,6 @@ pub mod transport;
 #[cfg(feature = "transport")]
 pub mod trust;
 pub mod trust_request;
-#[cfg(feature = "transport")]
-pub mod wake;
 #[cfg(feature = "transport")]
 mod workers;
 
@@ -156,6 +180,28 @@ pub struct Device {
 }
 
 #[cfg(feature = "transport")]
+impl Device {
+    /// The device answers `GET /info` within two seconds.
+    pub(crate) fn answers(&self) -> bool {
+        self.ip.parse::<IpAddr>().ok().is_some_and(|ip| {
+            net::request_json(
+                net::Endpoint {
+                    ip,
+                    port: self.port,
+                    https: self.protocol == "https",
+                    fingerprint: &self.fingerprint,
+                },
+                "GET",
+                &format!("{}/info", proto::API),
+                None,
+                Duration::from_secs(2),
+            )
+            .is_ok_and(|reply| reply.status == 200)
+        })
+    }
+}
+
+#[cfg(feature = "transport")]
 #[derive(Clone, Debug, Serialize)]
 pub struct IncomingFile {
     pub name: String,
@@ -185,16 +231,17 @@ pub struct Incoming {
 }
 
 #[cfg(feature = "transport")]
-/// One send or receive, from the first request to the last byte.
+/// One send or receive, from the first request to the last byte. The error is typed; a row of the
+/// host's own link ([`mesh_table`]) holds the host's words instead.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Transfer {
+pub struct Transfer<E = Error> {
     pub id: String,
     /// "send" or "receive".
     pub direction: String,
     pub peer: String,
     pub peer_fingerprint: String,
-    /// waiting, active, done, failed, cancelled or declined.
+    /// waiting, active, queued (the host's own link only), done, failed, cancelled or declined.
     pub state: String,
     pub total_bytes: u64,
     pub done_bytes: u64,
@@ -209,7 +256,7 @@ pub struct Transfer {
     pub accepted: bool,
     pub saved_to: Option<String>,
     pub saved_files: Vec<String>,
-    pub error: Option<Error>,
+    pub error: Option<E>,
     /// A received text message, shown with Copy rather than saved as a file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -221,9 +268,9 @@ pub struct Transfer {
 }
 
 #[cfg(feature = "transport")]
-impl Transfer {
+impl<E> Transfer<E> {
     pub fn is_open(&self) -> bool {
-        self.state == "waiting" || self.state == "active"
+        matches!(self.state.as_str(), "waiting" | "active" | "queued")
     }
 }
 
@@ -1429,21 +1476,7 @@ fn liveness_loop(inner: &Arc<Inner>) {
         for device in stale {
             let inner = inner.clone();
             thread::spawn(move || {
-                let alive = device.ip.parse::<IpAddr>().ok().is_some_and(|ip| {
-                    net::request_json(
-                        net::Endpoint {
-                            ip,
-                            port: device.port,
-                            https: device.protocol == "https",
-                            fingerprint: &device.fingerprint,
-                        },
-                        "GET",
-                        &format!("{}/info", proto::API),
-                        None,
-                        Duration::from_secs(2),
-                    )
-                    .is_ok_and(|reply| reply.status == 200)
-                });
+                let alive = device.answers();
                 let removed = {
                     let mut devices = lock(&inner.devices);
                     match devices

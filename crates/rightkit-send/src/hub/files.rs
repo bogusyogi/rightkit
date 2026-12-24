@@ -1,13 +1,12 @@
 //! The state and command files, and the files a transfer saved.
 
 use super::state::{self, State};
+use crate::hub_client::{COMMANDS_DIR, STATE_FILE};
 use rightkit_child_process::reveal::{PathScope, open, reveal};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const STATE_FILE: &str = "share-state.json";
-const COMMAND_DIR: &str = "share-commands";
 const MAX_STATE_BYTES: usize = 4 * 1024 * 1024;
 
 /// The state file's modification time and length, by which a change is noticed.
@@ -48,7 +47,7 @@ pub fn next_sequence() -> u64 {
 
 /// Writes one command for the service. True when the file is in place.
 pub fn write_command(dir: &Path, body: &str) -> bool {
-    let dir = dir.join(COMMAND_DIR);
+    let dir = dir.join(COMMANDS_DIR);
     if std::fs::create_dir_all(&dir).is_err() {
         return false;
     }

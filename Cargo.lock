@@ -11279,12 +11279,14 @@ dependencies = [
  "rightkit-db",
  "rightkit-device-link-types",
  "rightkit-env",
+ "rightkit-file-watch",
  "rightkit-fs",
  "rightkit-hooks",
  "rightkit-logs",
  "rightkit-notifications",
  "rightkit-sidecar",
  "rightkit-time",
+ "rightkit-wait",
  "ring",
  "ruzstd",
  "serde",
@@ -13920,12 +13922,17 @@ dependencies = [
 
 [[package]]
 name = "rightkit-send"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "libc 0.2.191",
  "rcgen",
+ "rightkit-app-cli",
  "rightkit-child-process",
+ "rightkit-credentials",
+ "rightkit-device-link-core",
  "rightkit-fs",
+ "rightkit-signal",
+ "rightkit-sys",
  "rightkit-wait",
  "rustls",
  "serde",
