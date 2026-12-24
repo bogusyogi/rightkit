@@ -135,7 +135,14 @@ async fn create_schedule(
     if schedules.contains_key(&id) {
         return Err(StatusCode::CONFLICT);
     }
-    let time_zone = normalize_schedule_time_zone(req.time_zone.as_deref().unwrap_or("UTC"))?;
+    // The runner reads the entry's zone, so the zone a cron trigger names is stored there.
+    let trigger_zone = req
+        .trigger
+        .as_ref()
+        .filter(|trigger| trigger.get("kind").and_then(Value::as_str) == Some("cron"))
+        .and_then(|trigger| trigger.get("timeZone").and_then(Value::as_str));
+    let time_zone =
+        normalize_schedule_time_zone(trigger_zone.or(req.time_zone.as_deref()).unwrap_or("UTC"))?;
     let cron_expr = if let Some(trigger) = &req.trigger {
         let kind = trigger
             .get("kind")

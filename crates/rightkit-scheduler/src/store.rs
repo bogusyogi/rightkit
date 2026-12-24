@@ -62,6 +62,12 @@ impl ScheduleStore {
         &self.path
     }
 
+    /// Whether the workspace has a schedules file. [`update`](Self::update) makes its directory,
+    /// so a caller that only changes what is there asks first.
+    pub fn exists(&self) -> bool {
+        self.path.exists()
+    }
+
     /// Every record as stored; none when there is no file.
     pub fn records(&self) -> Result<ScheduleRecords, ScheduleStoreError> {
         let text = match std::fs::read_to_string(&self.path) {
@@ -281,6 +287,20 @@ mod tests {
         set_entry(&mut record, &entry);
         assert_eq!(record["trigger"]["expression"], "30 7 * * *");
         assert_eq!(record["trigger"]["time_zone"], "UTC");
+    }
+
+    #[test]
+    fn a_new_time_zone_keeps_an_interval_without_a_start() {
+        let mut record = bot();
+        record["cron_expr"] = "interval:300:".into();
+        record["trigger"] =
+            json!({"kind": "interval", "every_seconds": 300, "start_unix_ms": null});
+        let trigger = record["trigger"].clone();
+        let mut entry = entry_of(&record).expect("entry");
+        entry.time_zone = "Asia/Kolkata".into();
+        set_entry(&mut record, &entry);
+        assert_eq!(record["time_zone"], "Asia/Kolkata");
+        assert_eq!(record["trigger"], trigger);
     }
 
     #[test]

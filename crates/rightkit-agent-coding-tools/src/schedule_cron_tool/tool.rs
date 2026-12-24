@@ -455,7 +455,11 @@ impl ScheduleCronTool {
     }
 
     fn cancel_schedule(&self, id: &str, ctx: &ToolContext) -> ToolResult {
-        match schedule_store(ctx).update(|records| records.remove(id).ok_or(())) {
+        let store = schedule_store(ctx);
+        if !store.exists() {
+            return ToolResult::error(format!("Schedule '{}' not found", id));
+        }
+        match store.update(|records| records.remove(id).ok_or(())) {
             Ok(Ok(_)) => ToolResult::ok(format!("Cancelled schedule '{}'", id)),
             Ok(Err(())) => ToolResult::error(format!("Schedule '{}' not found", id)),
             Err(error) => ToolResult::error(error.to_string()),

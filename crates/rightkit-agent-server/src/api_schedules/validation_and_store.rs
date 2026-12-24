@@ -123,7 +123,11 @@ async fn delete_schedule_handler(
     enforce_trusted_source_authority(&headers)?;
     require_license_feature(&state, "schedules")?;
     let root = schedule_workspace_root(&q);
-    let (removed, unpaused) = schedule_store(&root)
+    let store = schedule_store(&root);
+    if !store.exists() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let (removed, unpaused) = store
         .update(|records| {
             let removed = records.remove(&id).ok_or(StatusCode::NOT_FOUND)?;
             Ok::<_, StatusCode>((removed, unpaused_count(records)))
@@ -194,7 +198,11 @@ fn change_schedule(
     id: &str,
     change: impl FnOnce(&mut Value) -> Result<(), StatusCode>,
 ) -> Result<ScheduleEntry, StatusCode> {
-    schedule_store(root)
+    let store = schedule_store(root);
+    if !store.exists() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    store
         .update(|records| {
             let record = records.get_mut(id).ok_or(StatusCode::NOT_FOUND)?;
             change(record)?;
