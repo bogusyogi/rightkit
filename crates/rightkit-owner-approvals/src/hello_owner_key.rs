@@ -90,9 +90,14 @@ impl HelloOwnerKey {
         }))
     }
 
-    fn enrolled_key(&self) -> Option<(String, bool)> {
-        let status = (self.call)("remote.owner.key.status", json!({})).ok()?;
-        status["keys"].as_array()?.iter().find_map(|k| {
+    /// The enrolled Hello key and whether it is bound. A status that cannot be read is an error, never
+    /// "none enrolled": enrolling deletes the key this computer holds.
+    fn enrolled_key(&self) -> Result<Option<(String, bool)>, String> {
+        let status = (self.call)("remote.owner.key.status", json!({}))?;
+        let keys = status["keys"]
+            .as_array()
+            .ok_or("The engine did not list its owner keys")?;
+        Ok(keys.iter().find_map(|k| {
             (k["device"] == HELLO_DEVICE)
                 .then(|| {
                     k["keyId"]
@@ -100,7 +105,7 @@ impl HelloOwnerKey {
                         .map(|id| (id.to_string(), k["bound"] == true))
                 })
                 .flatten()
-        })
+        }))
     }
 
     fn binding(&self, credential: &ProtectedKey, public: &[u8]) -> Result<Option<Value>, String> {
@@ -150,7 +155,7 @@ impl HelloOwnerKey {
         if !hello_supported() {
             return Err("Windows Hello is not set up on this computer".to_string());
         }
-        let Some((id, bound)) = self.enrolled_key() else {
+        let Some((id, bound)) = self.enrolled_key()? else {
             return Ok(json!({ "bound": false, "reason": "no_key" }));
         };
         if bound {
@@ -175,14 +180,17 @@ impl HelloOwnerKey {
         if !hello_supported() {
             return Err("Windows Hello is not set up on this computer".to_string());
         }
-        let enrolled = self.enrolled_key();
-        let existing = self.key().ok().filter(|c| {
-            public_key(c).is_ok_and(|p| {
-                enrolled
-                    .as_ref()
-                    .is_some_and(|(id, _)| *id == key_id_of(&p))
-            })
-        });
+        let enrolled = self.enrolled_key()?;
+        let existing = match &enrolled {
+            Some((id, _)) => {
+                let credential = self.key()?;
+                match credential.public_key().map_err(err)? {
+                    Some(public) if key_id_of(&pkcs1(public)?) == *id => Some(credential),
+                    _ => None,
+                }
+            }
+            None => None,
+        };
         let bound = enrolled.as_ref().is_some_and(|(_, bound)| *bound);
         let fresh = existing.is_none();
         let credential = match existing {
@@ -283,7 +291,7 @@ impl HelloOwnerKey {
         let credential = self.key()?;
         let public = public_key(&credential)?;
         let enrolled = self
-            .enrolled_key()
+            .enrolled_key()?
             .is_some_and(|(id, _)| id == key_id_of(&public));
         if !enrolled {
             return Err(
@@ -292,5 +300,29 @@ impl HelloOwnerKey {
         }
         let sig = self.sign(&credential, &public, "recover", challenge, action, client)?;
         Ok(json!({ "challenge": challenge, "sig": sig }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn owner(call: fn(&str, Value) -> Result<Value, String>) -> HelloOwnerKey {
+        HelloOwnerKey {
+            credential: "test-owner-key",
+            reason: "test",
+            call,
+            bind_failed: |_| {},
+        }
+    }
+
+    #[test]
+    fn a_status_that_cannot_be_read_is_not_an_empty_one() {
+        assert!(owner(|_, _| Err("busy".into())).enrolled_key().is_err());
+        assert!(owner(|_, _| Ok(json!({}))).enrolled_key().is_err());
+        assert_eq!(
+            owner(|_, _| Ok(json!({ "keys": [] }))).enrolled_key(),
+            Ok(None)
+        );
     }
 }

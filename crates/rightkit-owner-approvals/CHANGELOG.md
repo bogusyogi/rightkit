@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.6
+- `HelloOwnerKey` no longer replaces the enrolled key when its status or the local public key cannot be read; it returns the error. Written, not compiled.
 
 - Additive, written, not compiled: `phone_held` (signed phone approvals over a host trait) and the answer words in `phone_challenge`.
 - Additive, moved from an app, written, not compiled: `owner_proof` (the parameters of an owner's change) and, on Windows, `hello_owner_key::HelloOwnerKey` (enrol, bind and sign with the Windows Hello owner-check key through the engine). Written, not compiled.
