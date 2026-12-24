@@ -13,6 +13,32 @@ export function normalizeFindQuery(query: string): string {
   return q.length >= FIND_MIN_CHARS ? q : "";
 }
 
+/** Keys of a find field: Enter steps (Shift + Enter back), Escape closes the field alone. */
+export function findKeyDown(
+  event: { key: string; shiftKey: boolean; preventDefault: () => void; stopPropagation: () => void },
+  actions: { onStep: (delta: number) => void; onClose: () => void },
+): void {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    actions.onStep(event.shiftKey ? -1 : 1);
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    // A window-level Escape handler must not close the view under the field too.
+    event.stopPropagation();
+    actions.onClose();
+  }
+}
+
+/** The active match of all matches, counted from one; null while nothing is typed. */
+export function findPosition(
+  query: string,
+  matchCount: number,
+  matchIndex: number,
+): { current: number; total: number } | null {
+  if (!query.trim()) return null;
+  return { current: matchCount === 0 ? 0 : matchIndex + 1, total: matchCount };
+}
+
 export function countMatches(text: string, query: string): number {
   const q = normalizeFindQuery(query).toLowerCase();
   if (!q) return 0;

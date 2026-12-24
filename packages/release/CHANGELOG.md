@@ -1,5 +1,7 @@
 # Changelog
 ## 0.6.120-rc.38
+- `runtimeStage.binaries.<name>.<platform>.ffmpegLgpl: true` holds a vendored ffmpeg to the same LGPL rule as an ffmpeg `sidecars` entry (`ffmpeg-license.mjs`).
+- The switch registry refuses the test switches of the ingest stack in every release binary, each with the source file that reads it.
 - Additive, moved from an app: `clear-staged-dir.mjs` empties a folder a build stages into and writes the marker a `command` sidecar produces. Not run.
 - Additive, moved from an app: `release-truth.mjs` `releaseIdentityProblems`, a product's bundle identity, update provider, own check among the build inputs and forbidden binary-scan names.
 - Additive, moved from an app, not built: `templates/nsis-file-type-icons.nsh`, per-format Explorer icons (`RK_FILE_TYPE_ICON`, `RK_REFRESH_SHELL_ICONS`). The shipped template already creates, identifies and removes the Start Menu shortcut, so a hooks file should not.
