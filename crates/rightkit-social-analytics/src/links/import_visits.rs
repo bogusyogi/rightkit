@@ -67,6 +67,18 @@ fn parse_report(text: &str, default_link: Option<&str>) -> Result<Vec<ReportRow>
     if lines.is_empty() {
         return Err(bad("report_csv has no header row"));
     }
+    // Spreadsheets end every line with a comma when an empty column trails: that column is not a column.
+    let trailing = lines[0].ends_with(',');
+    let lines: Vec<&str> = lines
+        .into_iter()
+        .map(|l| {
+            if trailing {
+                l.strip_suffix(',').unwrap_or(l)
+            } else {
+                l
+            }
+        })
+        .collect();
     let csv =
         parse_csv(&lines.join("\n")).map_err(|(code, why)| (code, format!("report_csv: {why}")))?;
     if csv.records.len() + 1 != lines.len() {
@@ -276,5 +288,16 @@ mod tests {
             parse_report(report, Some("d")).err().unwrap().0,
             "bad_input"
         );
+    }
+}
+
+#[cfg(test)]
+mod trailing_comma {
+    use super::parse_report;
+
+    #[test]
+    fn a_trailing_empty_column_is_read_as_before() {
+        let report = "visited_at,count,\n2026-12-24T10:00:00Z,1,\n";
+        assert_eq!(parse_report(report, Some("link")).map(|r| r.len()), Ok(1));
     }
 }
