@@ -1,14 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (unpublished)
 
 - Security: a write whose token was refused is sent again after a refresh only if the role, the approval, the account pause, the text gate and the claim check still allow it (Bluesky included); `lookup::lookup_unknown` calls `require_role` before it can refresh; the Mastodon first-comment repeat honours the account pause. Not compiled.
 - Breaking: `refresh::refresh` is crate-private.
 - Added: `queue` (`publish.enqueue`, `publish.get`, `publish.list`, `publish.cancel` over the host ports `PublishQueueStore`, `CalendarReader` and `PublishGate`), `drive` (`prepare_drive`, `publish.run`) and `check::check_post`, moved from PostRight. Changed from the PostRight code: `enqueue` runs the host's text gate and claim check and writes nothing without a pass from both; a non-blank `first_comment` on the calendar entry refuses the enqueue (`comment_unsupported`) on every platform (PostRight dropped it silently), because a lost comment answer would leave a `published` job `outcome_unknown`. Not compiled.
 - Breaking: `machine::step_once`, `machine::reconcile_once` and `drive::run` take `&dyn PublishGate` and ask the text gate and the claim check again immediately before every write; `step_once` and `reconcile_once` now call `require_role` first; `platforms::youtube::send` and `platforms::tiktok::send`, which wrote with neither, are crate-private. Not compiled.
-
-## 0.2.2
-
 - Security: error text goes through `rightkit_logs::redact_json_pairs_with_marker` instead of an own copy, which missed a token after a quote that opened nothing. Not compiled.
 - Added (#1497): `lookup::lookup_unknown` (`publish.lookup_unknown`) reads the recent posts of an `outcome_unknown` X, Mastodon, Threads, Facebook or LinkedIn job and answers `found`, `not_found`, `ambiguous` or `lookup_failed`. It never creates and never changes the job; `publish.resolve_unknown` records the outcome. Listing endpoints are the documented ones, unverified against live accounts.
 

@@ -4024,7 +4024,7 @@
       "pkId": "PK117",
       "id": "ci/consumers/rightkit-social-publish/src/main.rs",
       "files": {
-        "Cargo.toml": "b5050725c286038a95a4d7d4d859222c9c5b076fdaa7cd0a254b11acb5f2d547",
+        "Cargo.toml": "401d692cafb79b5e6bd340ac0d09d6b649d983d7a131216232b331f8f9c3ca0c",
         "README.md": "d80a288f901eefd9157d30bc836608b1734d4670d0e571bd9d3247d94d40fc34",
         "src/main.rs": "653581d912be3c913364675d6c95b342219e0b2008ecb28a6d5278403d1646d4"
       }
