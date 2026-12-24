@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/bogusyogi/rightkit/qa/go/appdriver"
+	"github.com/bogusyogi/rightkit/qa/go/desktopinput"
 	"github.com/bogusyogi/rightkit/qa/go/liveapp"
 	"github.com/bogusyogi/rightkit/qa/go/owner"
 )
@@ -93,4 +94,70 @@ func WaitPillCalm(t owner.TB, s appdriver.Doer, window, what string, within time
 		recording, err := appdriver.WindowMentions(s, window, "recording")
 		return struct{}{}, err == nil && !recording, err
 	})
+}
+
+const heldPoll = 50 * time.Millisecond
+
+// Held is one hold of a push-to-talk key.
+type Held struct {
+	Key desktopinput.Key
+	// Name is what notes and failures call the key.
+	Name string
+	For  time.Duration
+	// Window is the app window that shows the pill.
+	Window string
+	// Log is what the event log gained since the app's launch.
+	Log  func() (string, error)
+	Note func(string)
+	// Calm bounds the wait for an idle app before the press and End the wait for the press to be
+	// over. From IdleFrom after the key-up the app is watched for IdleFor for a recording left on.
+	Calm, End, IdleFrom, IdleFor time.Duration
+}
+
+func recordingLeftOn(log string) bool { return LastPill(log) == "recording" }
+
+// Hold presses the key of h into the target and fails the test unless the press is over in time and
+// leaves nothing recording.
+func (f Field) Hold(t owner.TB, s appdriver.Doer, h Held) {
+	t.Helper()
+	WaitPillCalm(t, s, h.Window, "the pill is idle before the next press", h.Calm, h.Log)
+	mark := f.app.mark(t)
+	released, err := desktopinput.HoldKey(f.Target, h.Key, h.For)
+	if err != nil {
+		t.Fatalf("hold %s: %v", h.Name, err)
+	}
+	ms := h.For.Milliseconds()
+	h.Note(fmt.Sprintf("%s held %d ms", h.Name, ms))
+
+	for time.Since(released) < h.End {
+		log := f.app.since(t, mark)
+		if PressEnded(Events(log)) && !recordingLeftOn(log) {
+			break
+		}
+		f.Pause(t, heldPoll)
+	}
+	log := f.app.since(t, mark)
+	if !PressEnded(Events(log)) {
+		t.Fatalf("a %d ms %s press did not end within %v of the key-up: %s", ms, h.Name, h.End, Describe(Events(log)))
+	}
+	if recordingLeftOn(log) {
+		t.Fatalf("a %d ms %s press left the pill on recording %v after the key-up: %s", ms, h.Name, h.End, Describe(Events(log)))
+	}
+
+	if wait := h.IdleFrom - time.Since(released); wait > 0 {
+		f.Pause(t, wait)
+	}
+	for idleUntil := time.Now().Add(h.IdleFor); time.Now().Before(idleUntil); {
+		log := f.app.since(t, mark)
+		mentioned := false
+		if !recordingLeftOn(log) {
+			mentioned, err = appdriver.WindowMentions(s, h.Window, "recording")
+			appdriver.Check(t, err)
+		}
+		if recordingLeftOn(log) || mentioned {
+			t.Fatalf("a %d ms %s press was recording %v after the key-up: %s", ms, h.Name, time.Since(released), Describe(Events(log)))
+		}
+		f.Pause(t, 4*heldPoll)
+	}
+	h.Note(fmt.Sprintf("%d ms press: %s", ms, Describe(Events(f.app.since(t, mark)))))
 }

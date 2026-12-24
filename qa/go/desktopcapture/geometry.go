@@ -131,3 +131,11 @@ func SigOf(obs []Obs) Sig {
 	})
 	return out
 }
+
+// FromRight is the point inset from the right edge, halfway down: a button at the end of a pill.
+func (r Rect) FromRight(inset float64) (float64, float64) { return r.X + r.W - inset, r.Y + r.H/2 }
+
+// FromCorner is the point inset from the right and bottom edges: a button in a card's corner.
+func (r Rect) FromCorner(inset float64) (float64, float64) {
+	return r.X + r.W - inset, r.Y + r.H - inset
+}
