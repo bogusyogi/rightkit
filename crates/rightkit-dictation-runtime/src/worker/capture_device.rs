@@ -130,6 +130,22 @@ impl CaptureDevice {
         }
     }
 
+    /// Open the selected stream paused after one was retired, as at startup.
+    pub(crate) fn reopen_paused(&mut self) {
+        let saved = crate::settings::input_device();
+        match open_capture_paused(saved.as_deref()) {
+            Ok((c, route)) => {
+                self.stream = Some(c);
+                self.route = route;
+                self.saved_device = saved;
+                tracing::info!("capture_reopened_paused");
+            }
+            Err(error) => {
+                tracing::warn!("capture_reopen_error {error}; the next start opens it");
+            }
+        }
+    }
+
     /// End attempt `attempt` for every purpose (warm-up fence and held release alike). Expiry is
     /// the one ending that raises only `attempt_floor`.
     fn close(&mut self, attempt: u64) {
