@@ -14,8 +14,10 @@ export function renderLoudness(record: RenderFile["record"]): number | null {
   return lufs != null && Number.isFinite(lufs) ? lufs : null;
 }
 
-export const failedQaChecks = <Check extends { status?: string }>(checks: readonly Check[] | undefined): Check[] =>
-  (checks ?? []).filter((check) => check.status !== "pass");
+/** The checks a card counts against a render. The speech check is on every report and is `not_applicable` when
+ *  nobody asked for it, which is not an issue; `qa.list` counts the same way. */
+export const failedQaChecks = <Check extends { id?: string; status?: string }>(checks: readonly Check[] | undefined): Check[] =>
+  (checks ?? []).filter((check) => check.status !== "pass" && !(check.id === "speech.retranscription" && check.status === "not_applicable"));
 
 /** A render passes only when the report's status is `pass` and it counts no issues. */
 export const qaVerdict = (report: QaReportRow) => ({

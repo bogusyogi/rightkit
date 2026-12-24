@@ -47,3 +47,10 @@ test("a session awaiting consent counts as active", () => {
   assert.equal(demoActive({ phase: "awaiting_consent" }), true);
   assert.equal(demoActive({ phase: "sealed" }), false);
 });
+
+test("a speech check nobody asked for is not an issue", () => {
+  const checks = [{ id: "speech.retranscription", status: "not_applicable" }];
+  assert.deepEqual(qaVerdict({ render_hash: "h", status: "pass", issues: 0, checks }).failed, []);
+  checks[0].status = "fail";
+  assert.equal(qaVerdict({ render_hash: "h", status: "fail", issues: 1, checks }).failed.length, 1);
+});
