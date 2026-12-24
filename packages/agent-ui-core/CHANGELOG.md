@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- `lib/crashSubsystem` also exports `crashDetails` and `copyCrashDetails`: the text a crashed surface offers to copy. Not compiled.
 - New `shellWindowActionQuietly` and `quietWindowControls` for the caption buttons a host draws; `formatShortcutForDisplay` takes the text between keys as a fourth argument. Not compiled.
 - New `lib/daemon/routePrefixes`: `DAEMON_ROUTE_PREFIXES`, the first path segment of every declared engine route, for a dev server's proxy. Not compiled.
 - Added `harnessIsolationLabel`: the host passes its wording, and a mode the rule does not know is shown as reported. Not compiled.
