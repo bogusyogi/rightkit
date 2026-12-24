@@ -1,0 +1,20 @@
+[package]
+name = "rightkit-reddit-reader"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Reddit thread reader: one anonymous GET of a subreddit listing, checked and stored per channel scope over a host-implemented store port. The host owns the on/off gate, the role gate and the store."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE", "rightkit-ownership.json"]
+
+[lib]
+name = "rightkit_reddit_reader"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-social-publish = { version = "0.3.0", path = "../rightkit-social-publish" }
+rightkit-http = { version = "0.4.0", path = "../rightkit-http" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }

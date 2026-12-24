@@ -2119,8 +2119,8 @@
         ]
       },
       "files": {
-        "ci/consumers/npm/social-ui/README.md": "52ce438812281093bc2357a6ef26ffa3b32e54454d2c6643f972a23abbacef4a",
-        "ci/consumers/npm/social-ui/consumer.mjs": "4e3bf2e3fc2f255a90678ea110ff45e54ef1491990d0dcb54000719b3c35d32a",
+        "ci/consumers/npm/social-ui/README.md": "80d901a96dfd754c13158ae8fc79d2e5179ac195183466ed2255cf29c7149fe9",
+        "ci/consumers/npm/social-ui/consumer.mjs": "adcdaad5ca320cfeb499312cccebe5eeda0757399a936bdce2204b5d846244e8",
         "ci/consumers/npm/social-ui/package.json": "d16435014d022f520650bb79f2b2b52e3a89436800c175e41d2971ad69d64438",
         "ci/consumers/npm/social-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -3348,7 +3348,7 @@
       "pkId": "PK38",
       "id": "ci/consumers/rightkit-platform-rules/src/main.rs",
       "files": {
-        "Cargo.toml": "d4aafcbf47f595070c4e54d3d8c80b283234d0a3d72551944854f3e26b2d364e",
+        "Cargo.toml": "094379e33a2cee0ae2cc33744385aedad34c51dd1a867a27c5f2c7597cd31fa8",
         "README.md": "a5486e116627f6908f8a63b25b3c53f801ddd8f8c1a71498fa80a20a4c7a31e2",
         "src/main.rs": "91a883d8ad8b921ac865b77ff75c8e11ce711e9aff2b251e3e7c3eae8324145c"
       }
@@ -3403,7 +3403,7 @@
       "pkId": "PK18",
       "id": "ci/consumers/rightkit-transcript/src/main.rs",
       "files": {
-        "Cargo.toml": "4eaaf03467a7b9487025a870f9853e5334839767df081d57d32632c0769c0a25",
+        "Cargo.toml": "4a890ead194b65a645c53b1fa8c5f8357c4c9c0efaefa9a9487a114428a8f2eb",
         "README.md": "f8294916cab1e38b6038879e02b161f2b42c907741ef32e16a37f7f3a1e7b492",
         "src/main.rs": "e5f9dc04a125096b79f4fd9063c00111860eb5d6ee613670722ebfe9f65b487c"
       }
@@ -4028,7 +4028,7 @@
       "pkId": "PK116",
       "id": "ci/consumers/rightkit-social-inbox/src/main.rs",
       "files": {
-        "Cargo.toml": "bb9c26d91cb2054ded24aa84433d7ff50d8183cf8898df8757a16f6828410706",
+        "Cargo.toml": "f4abee0213dd8ed065fbacecd2deb7a517bf6b32959a96c35d111d0bda46b7ba",
         "README.md": "4a4d6158e46267c8de2f6d99313c1cac826b19ccfb0dd2b922b44ec4a88556d3",
         "src/main.rs": "31e3472cd5e991815ff02f055d82bc2d8e3a27351eaa01bc6bbeba6c942deabc"
       }
@@ -4037,7 +4037,7 @@
       "pkId": "PK117",
       "id": "ci/consumers/rightkit-social-publish/src/main.rs",
       "files": {
-        "Cargo.toml": "b5050725c286038a95a4d7d4d859222c9c5b076fdaa7cd0a254b11acb5f2d547",
+        "Cargo.toml": "401d692cafb79b5e6bd340ac0d09d6b649d983d7a131216232b331f8f9c3ca0c",
         "README.md": "d80a288f901eefd9157d30bc836608b1734d4670d0e571bd9d3247d94d40fc34",
         "src/main.rs": "653581d912be3c913364675d6c95b342219e0b2008ecb28a6d5278403d1646d4"
       }
@@ -4172,7 +4172,7 @@
       "pkId": "PK136",
       "id": "ci/consumers/rightkit-content-plan/src/main.rs",
       "files": {
-        "Cargo.toml": "04f4516e8c9f46f6135ca12c78d4feca605a9b252a2c3728e7924bf7564b9578",
+        "Cargo.toml": "79230932cb30b62a79d1aff57e9b86b0a3e359aa94b3cbbcf4fa22053132d3ab",
         "README.md": "2e145bf38f05968b2413c03870da60fa58c144f5da71f62cc41e1a6c04dc7b72",
         "src/main.rs": "fed72de9df3e10a3d0751ea292e3469d94043f6647d0b76f0b9cea42d7b8bb7e"
       }
@@ -4181,7 +4181,7 @@
       "pkId": "PK137",
       "id": "ci/consumers/rightkit-content-proof/src/main.rs",
       "files": {
-        "Cargo.toml": "7e5ae1bf55ad66b1a5de5a603c057713d055118bc17e0dc90174573190b1efbc",
+        "Cargo.toml": "1fd8803869898e214d3ebdb9bdb1220cbedd50510268bca1351e62f93ce62bda",
         "README.md": "d6f9c78a0c9fe934dbf37c0a6966ba617bad48a84c0a108332a3536025f8b715",
         "src/main.rs": "0554072f63c1ca1ac1e016d3e93b153f2ad6bd8a3f122d0eb7b3c6ef9e908080"
       }
@@ -4293,7 +4293,7 @@
       "pkId": "PK153",
       "id": "ci/consumers/rightkit-social-analytics/src/main.rs",
       "files": {
-        "Cargo.toml": "335f0cc369678867676076b5cdf95a102e0e5c5857b60611cff110faf486f356",
+        "Cargo.toml": "836525933c63799e4d466d2c3c9c25f16df98c74adf8a1e9f0af4a6ed8ad6f13",
         "README.md": "ce2d622bdc4ae75cb2358d87b3aefdadae0c0e211b9f7b4bf4ded659eb815a8f",
         "src/main.rs": "205d261db93f9e0ad7d4c395ee22ab43fca23631c6d141bbf2c9ae6c00b0111a"
       }
@@ -5215,6 +5215,87 @@
         "Cargo.toml": "8577dce8b998895ac2e4a3c58f8e5e8178dd3c70d9679d80497879a968f56b01",
         "README.md": "dc58e116c0bbae8481e3866ede790db147cd20aa4155619cfe42872ea9f3531d",
         "src/main.rs": "27437b51c3ea9627018c9194fce3739e1dfe28d1b782b282b2fdb4c8b3bb2fa5"
+      }
+    },
+    "rightkit-social-store": {
+      "pkId": "PK305",
+      "id": "ci/consumers/rightkit-social-store/src/main.rs",
+      "files": {
+        "Cargo.toml": "12ee0d09f6206e0ab86b9b22f4c2854c4dc449ca40186866a3cf8659432d5290",
+        "README.md": "1db17b51a781724dfe9787820bdf8dc5f0edb968d613b4f1f5201cf99f1cd064",
+        "src/main.rs": "88b2d020a99489ab6cc2773e6d71a0edd0748dbf3ba614fd8d8eeafb48643fdc"
+      }
+    },
+    "rightkit-content-records": {
+      "pkId": "PK306",
+      "id": "ci/consumers/rightkit-content-records/src/main.rs",
+      "files": {
+        "Cargo.toml": "87140868b739bb8902e87dda7fd29f238d53056bee89937bc3ac8e98683d6a6e",
+        "README.md": "5508c1f26f96fc66f1d4c77f250fe7ddb27e8980aa294a9d7b640e8490595a6c",
+        "src/main.rs": "4de348542763718e072abac1b5b5f6cf92c298451a3feb3d9c472c103e7ba9e0"
+      }
+    },
+    "rightkit-text-gate": {
+      "pkId": "PK309",
+      "id": "ci/consumers/rightkit-text-gate/src/main.rs",
+      "files": {
+        "Cargo.toml": "c4a5bc448976bba57ee3ebb71bf8c49cb507172f50dec784ca4a2564062b006d",
+        "README.md": "d953c09049d2121306ffdf1b88e950811bdfdcb4a74bf156e74f9f3c80379b45",
+        "src/main.rs": "e03ce13e5d191c0edbf9c5ee5532294194eb381c502ecbc361936b5403dc77c8"
+      }
+    },
+    "rightkit-spend-cost": {
+      "pkId": "PK308",
+      "id": "ci/consumers/rightkit-spend-cost/src/main.rs",
+      "files": {
+        "Cargo.toml": "da0bcd20888295be801135f54090cb81203b83c3966f4cebbdb6d3a7b6d06eac",
+        "README.md": "1bf510e8230fe73e1a6de16bbd9f509294aa9cc174c884854dd2654993927d34",
+        "src/main.rs": "7e0028128887e57960cefc1c1770c97e1f297169b7adbad59cfbbdd0f6685f5b"
+      }
+    },
+    "rightkit-engine-dispatch": {
+      "pkId": "PK307",
+      "id": "ci/consumers/rightkit-engine-dispatch/src/main.rs",
+      "files": {
+        "Cargo.toml": "747c9c142dcc98e9137438d3245bd859b0861e093107ed979a844dc765bbfb62",
+        "README.md": "1a011689597887e64518d87d9e6e6a7e49aaf9efbcbe98be38e63eea07309aa2",
+        "src/main.rs": "95a3f9c57452ded3f413d1b673a4aef5ef38a002bf015400b83d4b9e7cf25d14"
+      }
+    },
+    "rightkit-social-triggers": {
+      "pkId": "PK301",
+      "id": "ci/consumers/rightkit-social-triggers/src/main.rs",
+      "files": {
+        "Cargo.toml": "9ab351fbb372b055988ae1102d2bc476b6f305960027dfc4d719f91a49c156b2",
+        "README.md": "5085da663859312af512e692cc2d9cc015a386f36fe5c2180eea0af83e22ec78",
+        "src/main.rs": "5edb8e3b9cadbdfab9a0e0bee3defb84f26cf2069fcb2c9975f9848ef12adb28"
+      }
+    },
+    "rightkit-reddit-reader": {
+      "pkId": "PK302",
+      "id": "ci/consumers/rightkit-reddit-reader/src/main.rs",
+      "files": {
+        "Cargo.toml": "ca4bbc4613eecebbd27adad153a0a23c015c3b6b98cec8cc5ba7d120f178af15",
+        "README.md": "438795449bbd0935e7f1d41b08a86b06bbaafe8fa82b2c8dff2f11323e7d1751",
+        "src/main.rs": "c18dd6b86c65cb06234a7e11392142eeacad3214f90aa63643662517c3a8feef"
+      }
+    },
+    "rightkit-research-digest": {
+      "pkId": "PK303",
+      "id": "ci/consumers/rightkit-research-digest/src/main.rs",
+      "files": {
+        "Cargo.toml": "728cba5fa009f657526654e79bcbb88ec1012d856481d939c6e601decec2f2b5",
+        "README.md": "8fdbdfc0922190e373ece7eac80c9164949d2648913a480bde691f0d8cd1810c",
+        "src/main.rs": "3c27d0d3b2f35034dabe78ce8fd2b72592992a31a8e9df0c3ec0e136b49d459a"
+      }
+    },
+    "rightkit-creator-acquisition": {
+      "pkId": "PK304",
+      "id": "ci/consumers/rightkit-creator-acquisition/src/main.rs",
+      "files": {
+        "Cargo.toml": "d867e98f0bf74df824ae5fed0716c143a83666b1a6cd566d1dcccb74f0650e22",
+        "README.md": "95196f5d2352c2cfde167ea8a4699c5b99de9058c3e9a27ed8c40f2550e3b861",
+        "src/main.rs": "1232efc21c37988dbc47310b5ea275a1a3a1222cfc129f8d467179b8f5457498"
       }
     },
     "rightkit-media-services": {

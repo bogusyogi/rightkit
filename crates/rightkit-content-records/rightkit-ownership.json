@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-content-records",
+  "capabilities": [
+    {
+      "capability": "content-records",
+      "summary": "Content records: reusable media with stable occurrence ids, per-platform cooldowns, expiry, withdrawal, caption and CTA variants and experiment verdicts, over a host store port.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

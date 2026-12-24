@@ -19,6 +19,7 @@ pub mod align;
 pub mod contract;
 pub mod export;
 pub mod parse;
+pub mod seconds;
 pub mod segment;
 pub mod words;
 
@@ -29,6 +30,7 @@ pub use contract::{
 };
 pub use export::{subtitle_timestamp, to_plain_text, to_srt, to_timing_json, to_vtt, Newline};
 pub use parse::{parse_srt, parse_timing_json, parse_vtt, words_from_cues, ParseError, ParsedCue};
+pub use seconds::{check_seconds_timing, SecondsTimingError, SecondsWord, SECONDS_EPSILON};
 pub use segment::{
     build_cues, build_cues_with_metrics, cues_from_spans, group_words, normalize_words, wrap_lines,
     CaptionConfig, Cue, GroupRules, LineMetrics, Profile,

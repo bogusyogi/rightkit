@@ -1,0 +1,27 @@
+[package]
+name = "rightkit-text-gate"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Text gate over rightkit-review: versioned per-scope policy, claim citation and number rules, stored verdict records and one pass-or-refuse call for publishers."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "data/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_text_gate"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-content-proof = { version = "0.1.2", path = "../rightkit-content-proof" }
+rightkit-db = { version = "0.5.3", features = ["bundled"], path = "../rightkit-db" }
+rightkit-fs = { version = "0.5.0", default-features = false, features = ["digest"], path = "../rightkit-fs" }
+rightkit-review = { version = "0.6.1", path = "../rightkit-review" }
+rightkit-social-publish = { version = "0.3.0", path = "../rightkit-social-publish" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "one rule evaluation and a few SQLite statements per call on the caller's connection; no thread-spawn, task-spawn, sleep, timer, listener or watcher in non-test src (checked by runtime-budgets.mjs)"

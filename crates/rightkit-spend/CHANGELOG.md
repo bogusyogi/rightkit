@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `Ledger::oldest_unacknowledged_overrun_on`: the reservation an overrun block waits for, readable on the caller's connection. Additive; no ledger behaviour changes (`release` still accepts an `in_flight` reservation). Written, not compiled.
+- `Ledger::commit_late_in`: counts a charge on an `expired` or `released` reservation. Additive. Written, not compiled.
+
 ## 0.2.5
 
 - `Store::approval_request` and `approval_commit`, and `engine_code`, from the app; written, not compiled.

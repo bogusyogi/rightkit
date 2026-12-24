@@ -3,7 +3,9 @@
 //!
 //! 1. Under a write transaction: load the job, refuse a finished job, turn a leftover in-flight marker
 //!    into `outcome_unknown`, honour `next_attempt_at`, and (for a phase whose request creates something)
-//!    re-check the approval and the account pause, then store the in-flight marker. Commit.
+//!    re-check the approval and the account pause and ask the text gate and the claim check again
+//!    ([`PublishGate`]; a refusal or an error returns that error with nothing stored and nothing sent), then
+//!    store the in-flight marker. Commit.
 //! 2. With no transaction open: send exactly one request. Retries live here, not in the HTTP client.
 //! 3. Under a second write transaction: store the outcome and the remote id and advance the phase in
 //!    the same UPDATE. Commit.
@@ -78,6 +80,7 @@
 //! | other 4xx | `failed` `platform_rejected` | `published` without a permalink |
 use rightkit_http::{Client, Method};
 use serde_json::Value;
+use std::cell::RefCell;
 
 use crate::calendar_time as time;
 use crate::comment;
@@ -88,6 +91,7 @@ use crate::platforms::{
     bluesky, facebook, instagram, linkedin, mastodon, pinterest, threads, tiktok, x, youtube,
 };
 use crate::protocol::{PublishJob, PublishStepOutput, Scope};
+use crate::queue::{self, PublishGate};
 use crate::quota::{self, PublishQuotaStore};
 use crate::refresh;
 use crate::util::not_found;
@@ -758,7 +762,7 @@ fn gate(
             return Ok(Some((
                 "approval_invalidated",
                 format!("calendar entry {} no longer exists", job.entry_id),
-            )))
+            )));
         }
         Some(EntryGate {
             revision,
@@ -788,6 +792,68 @@ fn gate(
     Ok(None)
 }
 
+/// The text gate and the claim check over the job as frozen, asked again before a write to the platform. An
+/// approval that still stands does not show that either still passes. Call inside a write transaction.
+fn recheck(checks: &dyn PublishGate, job: &PublishJob) -> Result<(), Fail> {
+    queue::require_gate(
+        checks,
+        &job.scope,
+        &job.entry_id,
+        job.entry_revision,
+        &job.platform,
+        &job.remote_account,
+        &job.payload,
+    )
+}
+
+/// Asked between a refused token's refresh and the repeat of the request; `false` sends nothing more.
+type MayResend<'a> = &'a dyn Fn() -> bool;
+
+/// Why a write whose token was refused is not sent again.
+enum Stop {
+    /// The approval no longer holds, or the account is paused: the job is cancelled.
+    Cancel(&'static str, String),
+    /// The account is paused at the follow-up comment: the comment waits.
+    Wait(String),
+    /// The role, the text gate, the claim check or a port refused: the error is returned.
+    Fail(Fail),
+}
+
+fn comment_waits(platform: &str) -> String {
+    format!("the {platform} account is paused; the follow-up comment waits")
+}
+
+/// The role and stage 1's checks again, immediately before a write is repeated: the refresh takes time, and
+/// any of them may have changed since the first send. A read passes.
+fn before_resend(
+    store: &dyn MachineStore,
+    checks: &dyn PublishGate,
+    job: &PublishJob,
+) -> Result<(), Stop> {
+    let follow_up = job.phase == comment::PHASE;
+    if !follow_up && !platform::is_write_phase(&job.phase) {
+        return Ok(());
+    }
+    store.require_role().map_err(Stop::Fail)?;
+    let mut stop = None;
+    store
+        .write_txn(&mut || {
+            stop = if !follow_up {
+                gate(store, job)?.map(|(code, message)| Stop::Cancel(code, message))
+            } else if store.account_paused(&job.scope, &job.platform)? == Some(true) {
+                Some(Stop::Wait(comment_waits(&job.platform)))
+            } else {
+                None
+            };
+            if stop.is_none() {
+                recheck(checks, job)?;
+            }
+            Ok(())
+        })
+        .map_err(Stop::Fail)?;
+    stop.map_or(Ok(()), Err)
+}
+
 enum Early {
     Return(&'static str, Option<String>),
     Send,
@@ -799,6 +865,7 @@ enum Early {
 /// stored, nothing sent), and the send about to happen is recorded on the account's pacing state.
 fn stage_a(
     store: &dyn MachineStore,
+    checks: &dyn PublishGate,
     job: &mut PublishJob,
     d: &Drive,
     stamp: &str,
@@ -811,13 +878,13 @@ fn stage_a(
             return Ok(Early::Return(
                 "terminal",
                 Some(format!("job is {}", job.state)),
-            ))
+            ));
         }
         "outcome_unknown" => {
             return Ok(Early::Return(
                 "outcome_unknown",
                 Some("a request may have been accepted: run publish.reconcile".to_string()),
-            ))
+            ));
         }
         _ => {}
     }
@@ -844,14 +911,9 @@ fn stage_a(
         // The post is live: a changed approval cannot cancel it, so only the account pause is honoured, by
         // waiting (nothing is stored, the comment is sent when the account is resumed).
         if store.account_paused(&job.scope, &job.platform)? == Some(true) {
-            return Ok(Early::Return(
-                "not_due",
-                Some(format!(
-                    "the {} account is paused; the follow-up comment waits",
-                    job.platform
-                )),
-            ));
+            return Ok(Early::Return("not_due", Some(comment_waits(&job.platform))));
         }
+        recheck(checks, job)?;
         job.inflight = Some(job.phase.clone());
         job.next_attempt_at = None;
         store.save_job(job, stamp)?;
@@ -867,6 +929,7 @@ fn stage_a(
                 Some(format!("{code}: {message}")),
             ));
         }
+        recheck(checks, job)?;
         quota::before_write(store, job, d.now, pace)?;
         job.inflight = Some(job.phase.clone());
         job.state = "running".to_string();
@@ -910,8 +973,15 @@ pub(crate) fn current_token(d: &Drive) -> String {
 /// `refresh_token`, mints a new access JWT with `com.atproto.server.refreshSession` (the refresh JWT is the
 /// bearer) and sends the SAME request once more. An expired-token answer means the request was not applied,
 /// so the repeat cannot post twice (and a create carries the same record key anyway). A refresh that fails
-/// leaves the original `token_expired` answer. Neither JWT is stored or put in a message.
-fn bluesky_authed(d: &Drive, base: &str, send: impl Fn(&str) -> Reply) -> Reply {
+/// leaves the original `token_expired` answer. Neither JWT is stored or put in a message. `may_resend` is
+/// asked after the refresh and before the repeat; `false` sends nothing more (a write passes [`MayResend`]
+/// from `step_once`, a read passes `&|| true`).
+fn bluesky_authed(
+    d: &Drive,
+    base: &str,
+    may_resend: MayResend<'_>,
+    send: impl Fn(&str) -> Reply,
+) -> Reply {
     let reply = send(&current_token(d));
     if !matches!(reply, Reply::Unauthorized) {
         return reply;
@@ -933,7 +1003,11 @@ fn bluesky_authed(d: &Drive, base: &str, send: impl Fn(&str) -> Reply) -> Reply 
                 if let Ok(mut guard) = d.access.lock() {
                     *guard = Some(access.clone());
                 }
-                send(&access)
+                if may_resend() {
+                    send(&access)
+                } else {
+                    reply
+                }
             }
             None => reply,
         },
@@ -941,12 +1015,18 @@ fn bluesky_authed(d: &Drive, base: &str, send: impl Fn(&str) -> Reply) -> Reply 
     }
 }
 
-fn bluesky_create(job: &PublishJob, d: &Drive) -> Reply {
-    bluesky_create_at(job, d, &d.base, &job.remote_account)
+fn bluesky_create(job: &PublishJob, d: &Drive, may_resend: MayResend<'_>) -> Reply {
+    bluesky_create_at(job, d, &d.base, &job.remote_account, may_resend)
 }
 
 /// [`bluesky_create`] against `base` (the account's PDS) for the repo `repo`.
-fn bluesky_create_at(job: &PublishJob, d: &Drive, base: &str, repo: &str) -> Reply {
+fn bluesky_create_at(
+    job: &PublishJob,
+    d: &Drive,
+    base: &str,
+    repo: &str,
+    may_resend: MayResend<'_>,
+) -> Reply {
     let created_at = time::format_instant(d.now);
     let blobs = match media::stored(job.remote.container_id.as_deref(), job.payload.media.len()) {
         Ok(blobs) => blobs,
@@ -959,7 +1039,7 @@ fn bluesky_create_at(job: &PublishJob, d: &Drive, base: &str, repo: &str) -> Rep
         &created_at,
         &blobs,
     ) {
-        Ok((path, body)) => bluesky_authed(d, base, |token| {
+        Ok((path, body)) => bluesky_authed(d, base, may_resend, |token| {
             bluesky::normalize(http::send(
                 &d.client,
                 Method::Post,
@@ -986,7 +1066,7 @@ fn bluesky_read_at(job: &PublishJob, d: &Drive, base: &str, repo: &str) -> Reply
     let Some(path) = bluesky::read_path(repo, post_id) else {
         return Reply::Invalid("the stored bluesky post id is not an at:// uri".to_string());
     };
-    bluesky_authed(d, base, |token| {
+    bluesky_authed(d, base, &|| true, |token| {
         bluesky::normalize(http::send(
             &d.client,
             Method::Get,
@@ -1005,7 +1085,12 @@ fn bluesky_read_at(job: &PublishJob, d: &Drive, base: &str, repo: &str) -> Reply
 /// DID: a handle the DID does not claim, or that resolves to another DID, posts nothing
 /// (`handle_mismatch`). The reads here are public (no bearer) and are retried like any read; the create or
 /// read-back then goes to the discovered PDS, never to the base URL.
-fn bluesky_resolved_send(job: &PublishJob, d: &Drive, directory: &str) -> Sent {
+fn bluesky_resolved_send(
+    job: &PublishJob,
+    d: &Drive,
+    directory: &str,
+    may_resend: MayResend<'_>,
+) -> Sent {
     let refuse = |code: &'static str, message: String, calls: i64| Sent::Refused {
         code,
         message,
@@ -1040,7 +1125,7 @@ fn bluesky_resolved_send(job: &PublishJob, d: &Drive, directory: &str) -> Sent {
                         "did_unresolved",
                         "the handle resolved to no usable DID; nothing was posted".to_string(),
                         calls,
-                    )
+                    );
                 }
             },
             other => {
@@ -1048,7 +1133,7 @@ fn bluesky_resolved_send(job: &PublishJob, d: &Drive, directory: &str) -> Sent {
                     reply: other,
                     calls,
                     what: "the handle resolution",
-                }
+                };
             }
         }
     };
@@ -1076,7 +1161,7 @@ fn bluesky_resolved_send(job: &PublishJob, d: &Drive, directory: &str) -> Sent {
                     "the DID document is missing or names another DID; nothing was posted"
                         .to_string(),
                     calls,
-                )
+                );
             }
         },
         other => {
@@ -1084,7 +1169,7 @@ fn bluesky_resolved_send(job: &PublishJob, d: &Drive, directory: &str) -> Sent {
                 reply: other,
                 calls,
                 what: "the DID document read",
-            }
+            };
         }
     };
     let Some(pds) = doc.pds.as_deref() else {
@@ -1120,7 +1205,9 @@ fn bluesky_resolved_send(job: &PublishJob, d: &Drive, directory: &str) -> Sent {
                 if bluesky::resolved_did(&body).as_deref() != Some(did.as_str()) {
                     return refuse(
                         "handle_mismatch",
-                        format!("the handle {handle} does not resolve to this account's DID; nothing was posted"),
+                        format!(
+                            "the handle {handle} does not resolve to this account's DID; nothing was posted"
+                        ),
                         calls,
                     );
                 }
@@ -1130,12 +1217,12 @@ fn bluesky_resolved_send(job: &PublishJob, d: &Drive, directory: &str) -> Sent {
                     reply: other,
                     calls,
                     what: "the handle verification",
-                }
+                };
             }
         }
     }
     let reply = if job.phase == "create" {
-        bluesky_create_at(job, d, &pds, &did)
+        bluesky_create_at(job, d, &pds, &did, may_resend)
     } else {
         bluesky_read_at(job, d, &pds, &did)
     };
@@ -1179,7 +1266,7 @@ fn mastodon_create(job: &PublishJob, d: &Drive) -> Sent {
                 code,
                 message,
                 calls: 0,
-            }
+            };
         }
     };
     let media_ids =
@@ -1190,7 +1277,7 @@ fn mastodon_create(job: &PublishJob, d: &Drive) -> Sent {
                     code,
                     message,
                     calls: 0,
-                }
+                };
             }
         };
     let mut calls = 0;
@@ -1215,23 +1302,22 @@ fn mastodon_create(job: &PublishJob, d: &Drive) -> Sent {
                             "the token belongs to account {id}, which is not this job's remote_account; nothing was posted"
                         ),
                         calls,
-                    }
+                    };
                 }
-                None => {
-                    return Sent::Refused {
-                        code: "account_unverified",
-                        message: "the account check answered with no usable account id; nothing was posted"
+                None => return Sent::Refused {
+                    code: "account_unverified",
+                    message:
+                        "the account check answered with no usable account id; nothing was posted"
                             .to_string(),
-                        calls,
-                    }
-                }
+                    calls,
+                },
             },
             other => {
                 return Sent::Before {
                     reply: other,
                     calls,
                     what: "the account check",
-                }
+                };
             }
         }
     }
@@ -1318,7 +1404,7 @@ fn linkedin_create(job: &PublishJob, d: &Drive) -> Sent {
                     code,
                     message,
                     calls: 0,
-                }
+                };
             }
         };
     let prepared = match linkedin::prepare_with(&job.payload, &job.remote_account, &images) {
@@ -1328,7 +1414,7 @@ fn linkedin_create(job: &PublishJob, d: &Drive) -> Sent {
                 code,
                 message,
                 calls: 0,
-            }
+            };
         }
     };
     let version = match linkedin::api_version() {
@@ -1338,7 +1424,7 @@ fn linkedin_create(job: &PublishJob, d: &Drive) -> Sent {
                 code,
                 message,
                 calls: 0,
-            }
+            };
         }
     };
     let headers = linkedin::request_headers(version);
@@ -1459,7 +1545,7 @@ fn threads_send(job: &PublishJob, d: &Drive) -> Sent {
                 code,
                 message,
                 calls: 0,
-            }
+            };
         }
     };
     // The create_container step may make several requests (a carousel: one per item and the carousel's).
@@ -1546,7 +1632,7 @@ fn facebook_send(job: &PublishJob, d: &Drive) -> Sent {
                 code,
                 message,
                 calls: 0,
-            }
+            };
         }
     };
     let reply = match job.phase.as_str() {
@@ -1611,7 +1697,7 @@ fn x_send(job: &PublishJob, d: &Drive) -> Sent {
                 code,
                 message,
                 calls: 0,
-            }
+            };
         }
     };
     let media_ids =
@@ -1622,7 +1708,7 @@ fn x_send(job: &PublishJob, d: &Drive) -> Sent {
                     code,
                     message,
                     calls: 0,
-                }
+                };
             }
         };
     let reply = match job.phase.as_str() {
@@ -1713,7 +1799,7 @@ fn instagram_send(job: &PublishJob, d: &Drive) -> Sent {
                 code,
                 message,
                 calls: 0,
-            }
+            };
         }
     };
     let reply = match job.phase.as_str() {
@@ -1859,7 +1945,7 @@ fn pinterest_send(job: &PublishJob, d: &Drive) -> Sent {
                 code,
                 message,
                 calls: 0,
-            }
+            };
         }
     };
     let reply = http::send(
@@ -2000,7 +2086,7 @@ fn linkedin_upload_file(
 /// refusals that fail the job. On success every reference is returned for `remote.container_id`.
 /// `calls` counts each fetch and each upload request. The Bluesky upload goes through `bluesky_authed`, so an
 /// expired access JWT is refreshed once like any other Bluesky request.
-fn media_upload(job: &PublishJob, d: &Drive) -> Sent {
+fn media_upload(job: &PublishJob, d: &Drive, may_resend: MayResend<'_>) -> Sent {
     let platform = job.platform.as_str();
     let refuse = |code: &'static str, message: String, calls: i64| Sent::Refused {
         code,
@@ -2038,7 +2124,7 @@ fn media_upload(job: &PublishJob, d: &Drive) -> Sent {
                     reply,
                     calls,
                     what: "the media fetch",
-                }
+                };
             }
         };
         // A LinkedIn video or document has its own limits, types and upload protocol.
@@ -2075,7 +2161,7 @@ fn media_upload(job: &PublishJob, d: &Drive) -> Sent {
         calls += 1;
         let file_name = format!("media.{ext}");
         let reply = match platform {
-            bluesky::PLATFORM => bluesky_authed(d, &d.base, |token| {
+            bluesky::PLATFORM => bluesky_authed(d, &d.base, may_resend, |token| {
                 bluesky::normalize(http::send_body(
                     &d.client,
                     Method::Post,
@@ -2183,7 +2269,7 @@ fn media_upload(job: &PublishJob, d: &Drive) -> Sent {
                                 item.hash
                             ),
                             calls,
-                        )
+                        );
                     }
                 }
             }
@@ -2192,7 +2278,7 @@ fn media_upload(job: &PublishJob, d: &Drive) -> Sent {
                     reply: other,
                     calls,
                     what: "the media upload",
-                }
+                };
             }
         }
     }
@@ -2203,11 +2289,11 @@ fn media_upload(job: &PublishJob, d: &Drive) -> Sent {
 }
 
 /// Stage 2: the one request of this step.
-fn send_phase(job: &PublishJob, spec: &Spec, d: &Drive) -> Reply {
+fn send_phase(job: &PublishJob, spec: &Spec, d: &Drive, may_resend: MayResend<'_>) -> Reply {
     let url = |path: String| format!("{}{}", d.base, path);
     let key = job.idempotency_key.as_str();
     match job.phase.as_str() {
-        "create" if job.platform == bluesky::PLATFORM => bluesky_create(job, d),
+        "create" if job.platform == bluesky::PLATFORM => bluesky_create(job, d, may_resend),
         "read_permalink" if job.platform == bluesky::PLATFORM => bluesky_read(job, d),
         "read_permalink" if job.platform == mastodon::PLATFORM => mastodon_read(job, d),
         "read_permalink" if job.platform == linkedin::PLATFORM => linkedin_read(job, d),
@@ -2374,7 +2460,7 @@ fn apply_comment(job: &mut PublishJob, reply: Reply, d: &Drive) -> Outcome {
 }
 
 /// Stage 2: the request(s) of this step for the job's platform and phase.
-fn dispatch(job: &PublishJob, spec: &Spec, d: &Drive) -> Sent {
+fn dispatch(job: &PublishJob, spec: &Spec, d: &Drive, may_resend: MayResend<'_>) -> Sent {
     if job.phase == comment::PHASE {
         let reply = comment::send(job, d);
         let calls = if matches!(reply, Reply::Invalid(_)) {
@@ -2385,7 +2471,7 @@ fn dispatch(job: &PublishJob, spec: &Spec, d: &Drive) -> Sent {
         return Sent::Reply { reply, calls };
     }
     if needs_media_upload(job) {
-        media_upload(job, d)
+        media_upload(job, d, may_resend)
     } else if job.platform == mastodon::PLATFORM && job.phase == "create" {
         mastodon_create(job, d)
     } else if job.platform == linkedin::PLATFORM && job.phase == "create" {
@@ -2394,7 +2480,7 @@ fn dispatch(job: &PublishJob, spec: &Spec, d: &Drive) -> Sent {
         .then(|| bluesky::plc_directory(&job.payload.settings))
         .flatten()
     {
-        bluesky_resolved_send(job, d, &directory)
+        bluesky_resolved_send(job, d, &directory, may_resend)
     } else if job.platform == threads::PLATFORM {
         threads_send(job, d)
     } else if job.platform == instagram::PLATFORM {
@@ -2411,7 +2497,7 @@ fn dispatch(job: &PublishJob, spec: &Spec, d: &Drive) -> Sent {
         pinterest_send(job, d)
     } else {
         Sent::Reply {
-            reply: send_phase(job, spec, d),
+            reply: send_phase(job, spec, d, may_resend),
             calls: 1,
         }
     }
@@ -2420,30 +2506,41 @@ fn dispatch(job: &PublishJob, spec: &Spec, d: &Drive) -> Sent {
 /// Advance one job by exactly one phase or one poll. See the module comment for the three stages.
 /// `pace` says whether an opted-in account's pacing is enforced for this call (`quota::pace_for`); a 429
 /// seen by the step is recorded on the account in the same transaction that stores the outcome.
+///
+/// Refused by [`PublishJobStore::require_role`](crate::jobs::PublishJobStore::require_role) before anything
+/// else. `checks` is asked before every write; its refusal (`text_gate_*`, `claim_check_*`) or a port error is
+/// returned as the error, the job stays as it was and nothing is sent.
+///
+/// A write whose token was refused is sent again after a refresh only if the role, the approval, the account
+/// pause, `checks` still allow it; otherwise the job is left as a refused first send leaves it. The refresh has
+/// then already happened: take [`Drive::take_rotated_refresh`] after an error too.
 pub fn step_once(
     store: &dyn MachineStore,
+    checks: &dyn PublishGate,
     scope: &Scope,
     job_id: &str,
     d: &Drive,
     pace: &quota::Pace,
 ) -> Result<PublishStepOutput, Fail> {
+    store.require_role()?;
     let stamp = time::format_instant(d.now);
-    let mut job = {
-        let mut staged: Option<(PublishJob, Early)> = None;
+    let (mut job, loaded) = {
+        let mut staged: Option<(PublishJob, Early, PublishJob)> = None;
         store.write_txn(&mut || {
             let mut job = store
                 .load_job(scope, job_id)?
                 .ok_or_else(|| not_found(job_id))?;
-            let early = stage_a(store, &mut job, d, &stamp, pace)?;
-            staged = Some((job, early));
+            let loaded = job.clone();
+            let early = stage_a(store, checks, &mut job, d, &stamp, pace)?;
+            staged = Some((job, early, loaded));
             Ok(())
         })?;
-        let (job, early) =
+        let (job, early, loaded) =
             staged.ok_or_else(|| ("internal", "stage 1 produced no job".to_string()))?;
         if let Early::Return(outcome, detail) = early {
             return Ok(output(job, outcome, detail, 0));
         }
-        job
+        (job, loaded)
     };
     let spec = platform::spec(&job.platform).ok_or_else(|| {
         (
@@ -2451,7 +2548,15 @@ pub fn step_once(
             format!("no platform spec for {}", job.platform),
         )
     })?;
-    let mut sent = dispatch(&job, spec, d);
+    let stopped = RefCell::new(None);
+    let may_resend = || match before_resend(store, checks, &job) {
+        Ok(()) => true,
+        Err(stop) => {
+            *stopped.borrow_mut() = Some(stop);
+            false
+        }
+    };
+    let mut sent = dispatch(&job, spec, d, &may_resend);
     // A 401 means the request was not applied. A platform whose expired token a refresh grant can renew gets one
     // refresh and the same step once more (Bluesky refreshes inside its own requests).
     let mut extra_calls = 0;
@@ -2468,9 +2573,44 @@ pub fn step_once(
     {
         let (renewed, made) = refresh::refresh(&job.platform, d);
         extra_calls += made;
-        if renewed {
-            sent = dispatch(&job, spec, d);
+        if renewed && may_resend() {
+            sent = dispatch(&job, spec, d, &may_resend);
         }
+    }
+    if let Some(stop) = stopped.into_inner() {
+        // The refused request created nothing and no other followed it.
+        let calls = extra_calls
+            + match sent {
+                Sent::Reply { calls, .. }
+                | Sent::Before { calls, .. }
+                | Sent::Uploaded { calls, .. }
+                | Sent::Refused { calls, .. } => calls,
+            };
+        if let Stop::Cancel(code, message) = &stop {
+            job.state = "cancelled".to_string();
+            job.inflight = None;
+            job.next_attempt_at = None;
+            set_error(&mut job, code, message.clone());
+        } else {
+            job = PublishJob {
+                revision: job.revision,
+                ..loaded
+            };
+        }
+        store.write_txn(&mut || {
+            store.save_job(&mut job, &stamp)?;
+            quota::uncount_refused(store, &job, d.now)
+        })?;
+        return match stop {
+            Stop::Cancel(code, message) => Ok(output(
+                job,
+                "cancelled",
+                Some(format!("{code}: {message}")),
+                calls,
+            )),
+            Stop::Wait(detail) => Ok(output(job, "not_due", Some(detail), calls)),
+            Stop::Fail(fail) => Err(fail),
+        };
     }
     // A 429 (or the platform's equivalent, already normalised into `Reply::RateLimited`) on any request of
     // this step is the platform telling the account to wait: remember the instant, computed by the same
@@ -2655,7 +2795,7 @@ fn reconcile_bluesky(
         d.base,
         bluesky::lookup_path(&job.remote_account, &job.idempotency_key)
     );
-    let reply = bluesky_authed(d, &d.base, |token| {
+    let reply = bluesky_authed(d, &d.base, &|| true, |token| {
         bluesky::normalize(http::send(&d.client, Method::Get, &url, token, None, None))
     });
     record_reconcile_limit(store, &job, d, &reply)?;
@@ -2714,6 +2854,7 @@ fn reconcile_bluesky(
 /// case where it does not adopt, the job stays `outcome_unknown` and `reconcile_failed` says why.
 fn reconcile_mastodon(
     store: &dyn MachineStore,
+    checks: &dyn PublishGate,
     mut job: PublishJob,
     d: &Drive,
     stamp: &str,
@@ -2762,7 +2903,9 @@ fn reconcile_mastodon(
     // job's round (already counted by its first create), so it adds no count of its own; a refusal sends nothing.
     let mut refused: Option<Fail> = None;
     let written = store.write_txn(&mut || {
-        if let Err(fail) = quota::before_write(store, &job, d.now, pace) {
+        if let Err(fail) =
+            recheck(checks, &job).and_then(|()| quota::before_write(store, &job, d.now, pace))
+        {
             refused = Some(fail.clone());
             return Err(fail);
         }
@@ -2808,7 +2951,9 @@ fn reconcile_mastodon(
             };
             failed(
                 job,
-                format!("the repeated create did not return a status ({why}); the job stays outcome_unknown"),
+                format!(
+                    "the repeated create did not return a status ({why}); the job stays outcome_unknown"
+                ),
                 1,
             )
         }
@@ -3195,7 +3340,9 @@ fn reconcile_instagram(
             };
             failed(
                 job,
-                format!("the container status could not be read ({why}); the job stays outcome_unknown"),
+                format!(
+                    "the container status could not be read ({why}); the job stays outcome_unknown"
+                ),
                 calls,
             )
         }
@@ -3240,6 +3387,7 @@ fn adopt_comment(
 ///   and records what they saw with `publish.resolve_unknown` (the comment id when it is there, or `not_posted`).
 fn reconcile_comment(
     store: &dyn MachineStore,
+    checks: &dyn PublishGate,
     mut job: PublishJob,
     d: &Drive,
     stamp: &str,
@@ -3266,6 +3414,19 @@ fn reconcile_comment(
                 0,
             );
         }
+        // The post is live, so as in `step_once` only the pause and the checks are honoured, not the approval.
+        if let Err((code, message)) = store.write_txn(&mut || {
+            if store.account_paused(&job.scope, &job.platform)? == Some(true) {
+                return Err(("account_paused", comment_waits(&job.platform)));
+            }
+            recheck(checks, &job)
+        }) {
+            return failed(
+                job,
+                format!("the comment is not repeated: {code}: {message}"),
+                0,
+            );
+        }
         let reply = comment::send(&job, d);
         record_reconcile_limit(store, &job, d, &reply)?;
         let adopted = match &reply {
@@ -3283,7 +3444,9 @@ fn reconcile_comment(
                 };
                 failed(
                     job,
-                    format!("the repeated comment did not return a status ({why}); the job stays outcome_unknown"),
+                    format!(
+                        "the repeated comment did not return a status ({why}); the job stays outcome_unknown"
+                    ),
                     1,
                 )
             }
@@ -3359,13 +3522,18 @@ fn reconcile_comment(
 /// job continues at `read_permalink`); several matches are left for the operator; none returns the job
 /// to `queued` once. A container is not a post, so a job that was unsure at `create_container` skips
 /// the read.
+///
+/// Refused by [`PublishJobStore::require_role`](crate::jobs::PublishJobStore::require_role) before anything
+/// else. `checks` is asked before the two repeats that write (Mastodon's create and first comment).
 pub fn reconcile_once(
     store: &dyn MachineStore,
+    checks: &dyn PublishGate,
     scope: &Scope,
     job_id: &str,
     d: &Drive,
     pace: &quota::Pace,
 ) -> Result<PublishStepOutput, Fail> {
+    store.require_role()?;
     let stamp = time::format_instant(d.now);
     let mut job = store
         .load_job(scope, job_id)?
@@ -3389,13 +3557,13 @@ pub fn reconcile_once(
         );
     }
     if job.phase == comment::PHASE {
-        return reconcile_comment(store, job, d, &stamp);
+        return reconcile_comment(store, checks, job, d, &stamp);
     }
     if job.platform == bluesky::PLATFORM {
         return reconcile_bluesky(store, job, d, &stamp);
     }
     if job.platform == mastodon::PLATFORM {
-        return reconcile_mastodon(store, job, d, &stamp, pace);
+        return reconcile_mastodon(store, checks, job, d, &stamp, pace);
     }
     if job.platform == linkedin::PLATFORM {
         return reconcile_linkedin(store, job, d, &stamp);
@@ -3457,7 +3625,7 @@ pub fn reconcile_once(
                     describe(&other)
                 )),
                 1,
-            ))
+            ));
         }
     };
     let items: &[Value] = body

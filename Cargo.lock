@@ -11485,7 +11485,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-content-plan"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "rightkit-fs",
  "rightkit-platform-rules",
@@ -11497,7 +11497,16 @@ dependencies = [
 
 [[package]]
 name = "rightkit-content-proof"
-version = "0.1.1"
+version = "0.1.2"
+
+[[package]]
+name = "rightkit-content-records"
+version = "0.1.0"
+dependencies = [
+ "rightkit-social-publish",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "rightkit-content-views"
@@ -11695,6 +11704,17 @@ dependencies = [
  "tracing",
  "windows-sys 0.61.2",
  "zip",
+]
+
+[[package]]
+name = "rightkit-creator-acquisition"
+version = "0.1.0"
+dependencies = [
+ "rightkit-fs",
+ "rightkit-social-publish",
+ "rightkit-transcript",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -12312,6 +12332,19 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokenizers",
+]
+
+[[package]]
+name = "rightkit-engine-dispatch"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-contracts",
+ "rightkit-daemon",
+ "rightkit-fs",
+ "rightkit-social-publish",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -13617,7 +13650,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-platform-rules"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -13798,6 +13831,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-reddit-reader"
+version = "0.1.0"
+dependencies = [
+ "rightkit-http",
+ "rightkit-social-publish",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-reframe"
 version = "0.2.2"
 dependencies = [
@@ -13969,6 +14012,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-research-digest"
+version = "0.1.0"
+dependencies = [
+ "rightkit-content-plan",
+ "rightkit-social-publish",
+ "rightkit-time",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-review"
 version = "0.6.2"
 dependencies = [
@@ -14113,7 +14167,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-social-analytics"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "rightkit-fs",
  "rightkit-http",
@@ -14124,7 +14178,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-social-inbox"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "rightkit-crypto",
  "rightkit-http",
@@ -14138,7 +14192,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-social-publish"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "rightkit-cache",
  "rightkit-fs",
@@ -14146,6 +14200,31 @@ dependencies = [
  "rightkit-logs",
  "rightkit-platform-rules",
  "rightkit-time",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rightkit-social-store"
+version = "0.1.0"
+dependencies = [
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-social-publish",
+ "rightkit-spend",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "rightkit-social-triggers"
+version = "0.1.0"
+dependencies = [
+ "rightkit-channel-memory",
+ "rightkit-fs",
+ "rightkit-social-inbox",
+ "rightkit-social-publish",
  "serde",
  "serde_json",
 ]
@@ -14179,6 +14258,15 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-spend-cost"
+version = "0.1.0"
+dependencies = [
+ "rightkit-db",
+ "rightkit-spend",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -14343,6 +14431,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-text-gate"
+version = "0.1.0"
+dependencies = [
+ "rightkit-content-proof",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-review",
+ "rightkit-social-publish",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-text-polish"
 version = "0.1.5"
 dependencies = [
@@ -14380,7 +14481,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-transcript"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde",
  "serde_json",
