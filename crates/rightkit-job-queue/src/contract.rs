@@ -358,7 +358,8 @@ impl Dispatcher {
     }
     /// Opt-in (default: no cap): run at most `max` requests at once. A request past that is not
     /// run and answers a retryable `busy`, so a runaway caller cannot start work without bound.
-    /// `shutdown` is never refused: [`serve`] ends the session whatever it answers.
+    /// `shutdown` is never refused: [`serve`] ends the session whatever it answers. Nor is `ping`: a
+    /// supervisor's health check must not read a busy engine as a dead one.
     pub fn with_max_in_flight(mut self, max: usize) -> Self {
         self.max_in_flight = Some(max);
         self
@@ -552,7 +553,7 @@ impl Dispatcher {
         let name = canonical.as_deref().unwrap_or(method);
         let max = self
             .max_in_flight
-            .filter(|_| name != "shutdown")
+            .filter(|_| !matches!(name, "shutdown" | "ping"))
             .unwrap_or(usize::MAX);
         // Counted only when admitted, so a refused request never crowds out another.
         let before = self
