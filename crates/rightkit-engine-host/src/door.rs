@@ -182,9 +182,7 @@ impl Door {
     pub fn verify_program(&self, cx: &CallContext, method: &str) -> Result<(), ServiceError> {
         let methods = (self.methods)();
         if methods.window_ask.contains(&method) {
-            if self.gates.owner_gate(cx, method)? != self.apps.window {
-                return Err(access::owner_ui_required(method, self.words.window_needs));
-            }
+            self.only_window(method, self.gates.owner_gate(cx, method)?)?;
         } else if method == methods.admin_pending {
             self.gates.owner_gate(cx, method)?;
         } else {
@@ -197,6 +195,15 @@ impl Door {
             }
         }
         Ok(())
+    }
+
+    /// Refuses a verified owner program, labelled `owner`, that is not the settings window.
+    fn only_window(&self, method: &str, owner: &str) -> Result<(), ServiceError> {
+        if owner == self.apps.window {
+            Ok(())
+        } else {
+            Err(access::owner_ui_required(method, self.words.window_needs))
+        }
     }
 
     /// The checks of the one method that takes secret bytes, the identity handed over by the
@@ -350,6 +357,17 @@ mod tests {
 
     fn unreached() -> Result<(), ServiceError> {
         panic!("asked whether the engine serves before refusing the caller")
+    }
+
+    /// No signed program runs in a test, so the label `owner_gate` returns for a verified one is
+    /// given here.
+    #[test]
+    fn a_verified_owner_in_another_window_is_refused_a_window_method() {
+        let door = door();
+        assert!(door.only_window("ask.post", "window").is_ok());
+        let refused = door.only_window("ask.post", "shell").unwrap_err();
+        assert_eq!(refused.code, "owner_ui_required");
+        assert!(refused.message.contains("needs the window"));
     }
 
     #[test]
