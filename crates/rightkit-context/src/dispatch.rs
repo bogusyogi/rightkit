@@ -10,7 +10,7 @@ use std::ffi::OsString;
 
 /// Run one command line (argument zero is the program name) and return the exit code.
 ///
-/// A `hook`, `blueprint hook` or `receipts confirm` command line always returns 0: whatever the
+/// A `hook`, `blueprint hook` or `receipts confirm` command line returns 0 on a parse error or refusal: whatever the
 /// host passed, a hook that fails would fail the agent turn it is attached to (`confirm` runs from
 /// the host app's Stop hook), so its parse errors and refusals become one line on stderr.
 ///
