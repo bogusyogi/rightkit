@@ -8,6 +8,8 @@
 - **Fixed:** with more than 100 outbox rows a due message could stay unsent; a drain now reads every row (`db::list_outbox_all`). Not compiled. (audit viewright-004-4)
 - **Fixed:** removing an account left its correspondents' names and addresses in the database; they are now removed with it. Not compiled. (audit viewright-004-5)
 - **Fixed:** an account removed during download-all and added again skipped part of the archive; removal now clears its cursors and marks. Not compiled. (audit viewright-004-6)
+- **Fixed:** addresses of accounts removed earlier stayed in the database; they are now deleted once, when the store is opened. Not compiled. (audit viewright-004-5)
+- **Fixed:** an account added again within 6 hours of its removal had no contacts. Not compiled. (audit viewright-004-6)
 - **Fixed:** a label deleted in Gmail stayed listed; a full sync now drops the user labels that Gmail no longer lists. Not compiled. (audit viewright-004-7)
 - **Fixed:** a contact whose name has non-ASCII capitals was not found by name; search now folds both sides the same way. Not compiled. (audit viewright-004-8)
 - **Fixed:** adding a connected account again replaced its custom name; the name is now kept. Not compiled. (audit viewright-004-9)

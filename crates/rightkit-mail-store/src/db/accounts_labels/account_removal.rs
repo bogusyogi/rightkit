@@ -4,7 +4,8 @@ use super::*;
 // cap (L7 added the transactional variant here alongside the original).
 
 /// Settings kept once per account, each under `<name>:<account id>`.
-const ACCOUNT_SETTINGS: [&str; 10] = [
+const ACCOUNT_SETTINGS: [&str; 11] = [
+    "contacts_synced_at",
     "delta_failed_ids",
     "download_all_active",
     "download_all_deleted",
@@ -16,6 +17,24 @@ const ACCOUNT_SETTINGS: [&str; 10] = [
     "metadata_backfill_token",
     "new_mail_mark",
 ];
+
+/// Once per store: delete the recipient rows of accounts removed before removal did so itself.
+/// The rows are derived from `messages`. The test for a missing account and the delete are one
+/// write transaction, so an account is either there with its rows or not there at all.
+pub(crate) fn drop_orphan_recipients(conn: &Connection) -> Result<(), String> {
+    const DONE: &str = "orphan_recipients_dropped";
+    if crate::db::get_setting(conn, DONE)?.is_some() {
+        return Ok(());
+    }
+    crate::db::in_txn(conn, || {
+        conn.execute(
+            "DELETE FROM message_recipients WHERE account_id NOT IN (SELECT id FROM accounts)",
+            [],
+        )
+        .map_err(|e| format!("drop orphan recipients: {e}"))?;
+        crate::db::set_setting(conn, DONE, "1")
+    })
+}
 
 /// Transactional account removal (L7). Runs all the DELETEs plus the
 /// removal audit-log row in ONE transaction and propagates every error
@@ -175,6 +194,32 @@ mod tests {
             assert_eq!(get("a@x.com"), None, "{name}");
             assert_eq!(get("b@x.com").as_deref(), Some("1"), "{name}");
         }
+    }
+
+    #[test]
+    fn orphan_recipients_are_dropped_once_and_only_for_missing_accounts() {
+        let conn = test_conn();
+        seed_account(&conn, "a@x.com");
+        crate::db::recipients::backfill_message_recipients(&conn).unwrap();
+        let kept = count(&conn, "message_recipients", "account_id", "a@x.com");
+        assert!(kept > 0);
+        let orphan = || {
+            conn.execute(
+                "INSERT INTO message_recipients(account_id, message_id, kind, addr_norm)
+                 VALUES('gone@x.com', 'm1', 'from', 's@x.com')",
+                [],
+            )
+            .unwrap();
+        };
+        let left = |id: &str| count(&conn, "message_recipients", "account_id", id);
+        orphan();
+        drop_orphan_recipients(&conn).unwrap();
+        assert_eq!(left("gone@x.com"), 0);
+        assert_eq!(left("a@x.com"), kept);
+        // The flag is stored, so a later open does not scan again.
+        orphan();
+        drop_orphan_recipients(&conn).unwrap();
+        assert_eq!(left("gone@x.com"), 1);
     }
 
     /// Every table the removal clears loses the target account's rows in one transaction,
