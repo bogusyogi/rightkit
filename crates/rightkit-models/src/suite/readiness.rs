@@ -1,5 +1,6 @@
-//! What an app shows about store models: the row of a status answer and the `model.progress`
-//! events of an install. The words the person reads come from the app.
+//! What an app shows about store models: the row of a status answer, the `model.progress`
+//! events of an install, and the `models.status` / `models.install` answers over them. Which
+//! models the app offers and the words the person reads come from the app.
 
 use serde_json::{json, Value};
 
@@ -90,6 +91,59 @@ pub fn service_row(id: &str, label: &str, running: bool, offline: &str) -> Value
 }
 
 impl ModelStore {
+    /// The `models.status` answer: under the name the app calls it, a row per store model in
+    /// `models` ([`Self::readiness_row`]) and per row in `services` ([`service_row`]).
+    pub fn status_reply(
+        &self,
+        models: &[(&str, ModelSpec)],
+        services: &[(&str, Value)],
+        text: &NotReadyText<'_>,
+    ) -> Value {
+        let mut reply = json!({
+            "models_root": self.models_root().display().to_string(),
+            "signed_packs_only": true,
+        });
+        for (name, row) in services {
+            reply[*name] = row.clone();
+        }
+        for (name, spec) in models {
+            reply[*name] = self.readiness_row(spec, text);
+        }
+        reply
+    }
+
+    /// The `models.install {model}` command: install or repair one of `models`, sending
+    /// progress to `emit`. `elsewhere` names the models another app owns, each with the refusal
+    /// that says how to get it. A dry run downloads nothing.
+    pub fn install_command(
+        &self,
+        params: &Value,
+        models: &[(&str, ModelSpec)],
+        elsewhere: &[(&str, &str)],
+        dry_run: bool,
+        emit: &mut dyn FnMut(&Value),
+    ) -> Result<Value, String> {
+        let model = params
+            .get("model")
+            .and_then(Value::as_str)
+            .ok_or("missing param: model")?;
+        if let Some((_, refusal)) = elsewhere.iter().find(|(name, _)| *name == model) {
+            return Err((*refusal).to_string());
+        }
+        let (_, spec) = models
+            .iter()
+            .find(|(name, _)| *name == model)
+            .ok_or_else(|| format!("unknown model {model:?}"))?;
+        if dry_run {
+            return Ok(json!({
+                "dry_run": true,
+                "would": {"command": "models.install", "model": model},
+            }));
+        }
+        self.install_reporting(spec, model, emit)
+            .map_err(|e| format!("installing {model} model: {e}"))
+    }
+
     /// The row for `spec`, checked by size. A model that is not ready also carries `error`, the
     /// app's words for why.
     pub fn readiness_row(&self, spec: &ModelSpec, text: &NotReadyText<'_>) -> Value {
@@ -171,6 +225,37 @@ mod tests {
             json!({"event": "model.progress", "model": "face", "phase": "download",
                    "file": "a.onnx", "received": 1, "total": 2})
         );
+    }
+
+    #[test]
+    fn install_refuses_another_apps_model_and_a_dry_run_downloads_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ModelStore::at_models_root(dir.path(), "testapp");
+        let models = [("face", crate::suite::catalog::all_models().remove(0))];
+        let elsewhere = [("speech", "get the other app")];
+        let run = |model: &str| {
+            store.install_command(
+                &json!({ "model": model }),
+                &models,
+                &elsewhere,
+                true,
+                &mut |_| {},
+            )
+        };
+        assert_eq!(run("speech").unwrap_err(), "get the other app");
+        assert_eq!(run("nose").unwrap_err(), "unknown model \"nose\"");
+        assert_eq!(run("face").unwrap()["would"]["model"], "face");
+        let status = store.status_reply(
+            &models,
+            &[("speech", service_row("speech", "S", false, "off"))],
+            &NotReadyText {
+                missing: "gone",
+                partial: "damaged",
+                installing: "busy",
+            },
+        );
+        assert_eq!(status["face"]["error"], "gone");
+        assert_eq!(status["speech"]["error"], "off");
     }
 
     #[test]

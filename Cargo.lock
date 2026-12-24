@@ -13392,6 +13392,7 @@ dependencies = [
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-http",
+ "rightkit-timeline",
  "rightkit-transcript",
  "rightkit-video-project",
  "serde",

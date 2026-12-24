@@ -6,6 +6,7 @@
 
 pub mod autoedit;
 pub mod autonomy;
+pub mod beats;
 pub mod mic;
 pub mod retention;
 pub mod rules;

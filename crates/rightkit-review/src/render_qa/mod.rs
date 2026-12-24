@@ -14,6 +14,8 @@
 #[cfg(feature = "engine-commands")]
 pub mod batch;
 #[cfg(feature = "engine-commands")]
+pub mod clip_gate;
+#[cfg(feature = "engine-commands")]
 pub mod cmd;
 pub mod critic;
 pub mod error;

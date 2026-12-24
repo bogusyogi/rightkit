@@ -504,6 +504,9 @@ const SHARED_BEHAVIOR = new Set([
   "packages/video-ui/src/hooks/useRangePlayback.ts",
   "packages/video-ui/src/lib/projectCard.ts",
   "packages/video-ui/src/app/demo/view.ts",
+  "packages/video-ui/src/lib/renderCard.ts",
+  "packages/video-ui/src/lib/retention.ts",
+  "packages/video-ui/src/lib/readiness.ts",
 ]);
 const PRODUCT_NAME = /\b(?:HeardRight|ViewRight|Pulse|CodeRight|GenRight|CutRight|ScrapeRight|MailRight|PostRight)\b/;
 const PRODUCT_CLASS = /["'`](?:hr|vr|cr|gr|sr|mr|pr|pulse)-[a-z][\w-]*/i;

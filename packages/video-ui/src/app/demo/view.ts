@@ -2,9 +2,14 @@
 import { useState } from "react";
 import { demoErrorMessage, type DemoBundle, type DemoState } from "./bindings.js";
 
+const isLive = (state: DemoState) => state.phase === "armed" || state.phase === "recording" || state.phase === "stopping";
+
+/** A session is live or waiting on consent: another cannot start and the last recording cannot be discarded. */
+export const demoActive = (state: DemoState) => isLive(state) || state.phase === "awaiting_consent";
+
 export function demoView(state: DemoState, hasConsent: boolean) {
   /** A session is armed, recording or stopping: stop and kill are offered. */
-  const live = state.phase === "armed" || state.phase === "recording" || state.phase === "stopping";
+  const live = isLive(state);
   /** The last recording's result is due. */
   const finished = Boolean(state.bundle) && (state.phase === "sealed" || state.phase === "killed" || state.phase === "idle");
   return {

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.7.10
+- Additive, from a host: `ModelStore::status_reply` and `ModelStore::install_command`, the `models.status` and `models.install` answers over the models the app names. Written, not compiled.
 - Additive, from a host: `suite::readiness` (`NotReadyText`, `service_row`, `ModelStore::readiness_row`, `ModelStore::install_reporting`), the model rows and `model.progress` events an app's model settings show. Written, not compiled.
 
 - The temp file a killed app leaves behind, as large as what had been downloaded, is removed. It was installed with the model and then carried through every upgrade as the app's own file. Under the model lock, `Store` installs clear every revision's staging, an upgrade clears the replaced entry of temps of the model's own files, and `ensure_ready` does the same for its entry and archive. `.part` checkpoints stay resumable.

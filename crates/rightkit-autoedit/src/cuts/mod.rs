@@ -5,6 +5,7 @@
 //! (transcript evidence); `NextTokenStart` word ends are refined with VAD and
 //! the envelope before any pause is measured.
 
+mod beats;
 mod config;
 mod envelope;
 mod error;
@@ -14,6 +15,7 @@ mod retake_rules;
 mod style;
 mod text;
 
+pub use beats::{beat_cut, BeatClip, BeatCutConfig};
 pub use config::{CutConfig, ManualRemoval, Preset, RetakeConfig};
 pub use error::CutError;
 pub use plan::{plan_cuts, CutPlan, Decision, KeptRange, Removal, RemovalReason};

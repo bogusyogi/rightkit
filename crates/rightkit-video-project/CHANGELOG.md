@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.6 (unpublished)
+- New, moved from CutRight's cutaway and finish skills: `keeplist` (the `START END label` list an editor writes) and `cmd::reverb` (`audio.reverb_throw`: a dry clip whose last 0.7 s bloom into a SoX Freeverb tail, peak -3 dB). Needs `sox` on PATH. Not compiled.
+- Additive, moved from CutRight, not compiled: under `engine-commands`, `cmd::settings` (`settings.get`/`set` with revision, compare-and-set and the library caption-style copy; the host supplies its `recipe` check), `cmd::export` (`export.fcpxml`, `export.otio`) and `cmd::transcript` (`transcript.show`); with no feature, `project::default_project_home`, which `cmd::storage::default_project_root` now calls. Requires `rightkit-app-settings` 0.4.7.
 - New, moved from CutRight: `cmd::render` (the project `render` over a host's `RenderHost`, with the automatic caption placement and its saved evidence), `render::{RenderFinish, next_job_id}`, `Finishing::render_finish`, `source::{verify_id, verify_timeline, verify_placed}` and `captions::music_duck_windows`. Not compiled.
 - The refusal of a folder that is not a project names the product the host sets with `error::set_product_name`, and none when unset. Not compiled.
 - Additive, moved from CutRight: `transcribe` (feature `transcribe`, the `transcribe` command over `rightkit-transcribe`; the host supplies speech options and wording) and, under `engine-commands`, `waveform` (`rms_envelope`, `media.waveform` peaks and their cache). `engine::check_settings_values` and `engine::source_duration_ms` are the settings store's value rules and the transcript length cap, now public; `finishing::room_tone_on` is new. Requires `rightkit-ffmpeg` 0.3.6. Not compiled.

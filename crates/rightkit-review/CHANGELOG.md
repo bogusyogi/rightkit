@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.2 (unreleased)
+- Additive (feature `engine-commands`): `render_qa::clip_gate::gate_clip`, the quality gate of `clip.export` over a `QaHost`, moved from CutRight. Not compiled.
 - Additive (feature `engine-commands`): `render_qa::batch` (`batch_qa`, `cached_batch_qa`, `gate_timeline`), the QA evidence of a `rightkit_video_project::batch` output, moved from CutRight. Requires `rightkit-video-project` 0.1.6. Not compiled.
 - Additive (feature `engine-commands`, new dependency `rightkit-transcribe`): `render_qa::cmd::ServiceRetranscriber`, the speech-service `Retranscriber` and the engine evidence it records, moved from CutRight; the application passes its run settings and words. Not compiled.
 - Fix (feature `render-qa`): receipt verification refuses a passing report that lacks any check the gate always runs, so a hand-written pass with few or no checks no longer packages. Receipts stay unkeyed: a complete forged report still verifies. Not compiled.

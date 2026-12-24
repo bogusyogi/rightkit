@@ -27,6 +27,24 @@ fn q(s: &str) -> String {
 /// accessible-name computation.
 pub const ACCESSIBLE_LOCATOR_SCRIPT: &str = include_str!("page/locator.js");
 
+/// Finishes every animation that can be finished (an infinite one refuses and is left alone). A
+/// hidden window produces no frames, so an overlay would otherwise stay at its first, invisible one.
+pub const FINISH_ANIMATIONS_JS: &str =
+    "document.getAnimations().forEach(a => { try { a.finish(); } catch (_) {} });";
+
+/// A JS literal for a text to look for: `{"re": "..."}` becomes a `RegExp`, anything else its JSON.
+pub fn needle(v: &Value) -> String {
+    match v.get("re").and_then(Value::as_str) {
+        Some(re) => format!("new RegExp({})", Value::String(re.into())),
+        None => v.to_string(),
+    }
+}
+
+/// The [`needle`] value that matches `pattern` as a regular expression.
+pub fn re(pattern: &str) -> Value {
+    json!({ "re": pattern })
+}
+
 // ----------------------------------------------------------------- frames
 
 /// Index path from the top document to a nested frame (`[]` is the top document).

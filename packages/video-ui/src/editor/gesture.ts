@@ -23,6 +23,7 @@ import {
 import { findClip, type EditorClip, type EditorModel } from "./model.js";
 import type { CaptionCue } from "../lib/media.js";
 import { newClipId } from "../lib/project.js";
+import type { TimelineDrag } from "./useTimelineGestures.js";
 
 export type Edge = "in" | "out";
 
@@ -208,6 +209,19 @@ export function planDragMove(
   const deltaS = Math.abs(snapped - targetStart) <= SNAP_THRESHOLD_S ? snapped - (first?.start ?? 0) : rawDeltaS;
   const lane = first?.ref.kind === "video" ? model.lanes.find((l) => l.id === first.ref.trackId) : undefined;
   return { deltaS, dropIndex: first && lane ? videoDropIndex(lane, first.id, dropTimeS) : null };
+}
+
+/**
+ * Where `clip` is drawn while `drag` is in progress, in seconds. A move shifts every dragged audio and
+ * title clip; footage stays put (its track is gapless, so the drop slot shows the reorder). A trim moves
+ * the dragged clip's one edge. A scrub or a slip leaves clips where they are.
+ */
+export function dragPreview(clip: EditorClip, drag: TimelineDrag | null): { start: number; duration: number } {
+  const shift = drag?.kind === "move" && clip.ref.kind !== "video" && drag.clipIds.includes(clip.id) ? drag.deltaS : 0;
+  const trim = drag?.kind === "trim" && drag.clip.id === clip.id ? drag : null;
+  const trimIn = trim?.edge === "in" ? trim.deltaS : 0;
+  const trimOut = trim?.edge === "out" ? trim.deltaS : 0;
+  return { start: clip.start + shift + trimIn, duration: clip.duration + trimOut - trimIn };
 }
 
 /** A released trim handle: a drag under half a frame is a click, not a trim. */

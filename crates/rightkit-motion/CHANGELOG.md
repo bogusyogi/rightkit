@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Additive (feature `engine-commands`), moved from CutRight's cutaway skill: `cmd::keeplist`, `motion.score` (`motion_score.py`: camera movement per keep-list span, spike over 15, drop at two spikes or a maximum over 20, watch over 14) and `motion.storyboard` (`storyboard.sh`: a labelled frame a third into each span and a three-column sheet). Adds optional `rightkit-timeline`; requires `rightkit-video-project` 0.1.6. Not compiled.
 - Additive (feature `project`): `project` module for HTML composition projects, with templates supplied by the host. `scaffold` writes `index.html` and `meta.json` (one-pass `{{id}}` fill, so a value is never filled again; overwrite guard; atomic writes), `plan` returns the render plan (sizes 16-7680 as the renderer accepts, network and device paths refused by text, paths contained in the project folder, including rooted paths on Windows), and `scan::parse_tags` is the tolerant tag scanner. Written, not compiled.
 
 ## 0.4.2

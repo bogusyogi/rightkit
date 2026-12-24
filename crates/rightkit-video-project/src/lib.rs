@@ -21,8 +21,9 @@
 //! - `channel_recipe` (feature `channel-recipe`): the typed checks of a channel recipe body and of a project's recipe.
 //! - `recipe_library` (feature `channel-recipe`): the saved, versioned `recipes.*` library.
 //! - `recipe` (features `engine-commands` and `channel-recipe`): the resumable `recipe.run` pass.
-//! - `cmd` (feature `engine-commands`): `projects.create`, `slot.fill`, `storage.status` and
-//!   `storage.clear` handlers.
+//! - `cmd` (feature `engine-commands`): `projects.create`, `slot.fill`, `storage.status`,
+//!   `storage.clear`, `settings.get`, `settings.set`, `export.fcpxml`, `export.otio` and
+//!   `transcript.show` handlers.
 //! - `waveform` (feature `engine-commands`): the audio envelope and `media.waveform` peaks.
 //! - `transcribe` (feature `transcribe`): the `transcribe` command over `rightkit-transcribe`.
 
@@ -46,6 +47,7 @@ pub mod error;
 pub mod finishing;
 pub mod fsutil;
 pub mod ingest;
+pub mod keeplist;
 pub mod lock;
 pub mod loudness;
 pub mod place;

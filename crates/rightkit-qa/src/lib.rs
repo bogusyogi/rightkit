@@ -121,6 +121,8 @@ pub mod owner_launch;
 /// The `ui_*` scenario steps on the owner door: native windows, `text` and `all` selectors, attribute filters.
 pub mod owner_steps;
 pub mod page;
+/// Methods of `Control` that drive the page: polled waits, Tauri commands, shell engine calls and labelled form controls.
+mod page_drive;
 pub mod pass_mint;
 pub mod plugin;
 pub mod pool;

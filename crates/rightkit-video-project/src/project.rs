@@ -19,6 +19,15 @@ pub const TIMELINE_FILE: &str = "timeline.json";
 pub const MEDIA_DIR: &str = "media";
 pub const RENDERS_DIR: &str = "renders";
 pub const PROJECT_SCHEMA_VERSION: u32 = 1;
+
+/// Where a video app puts new projects: `~/Movies/<product>` on macOS,
+/// `%USERPROFILE%\Videos\<product>` on Windows. `os` is `std::env::consts::OS`. Needs no
+/// feature, so a desktop shell and the engine (`cmd::storage`) name the same folder.
+// See docs/rightkit-exceptions/M6.md#b2: user content stays outside app data.
+pub fn default_project_home(os: &str, home: &Path, product_folder: &str) -> PathBuf {
+    home.join(if os == "windows" { "Videos" } else { "Movies" })
+        .join(product_folder)
+}
 const PROJECT_KIND: &str = "cutright.project";
 
 /// Engine extensions `project.show` advertises to editor frontends; each id
