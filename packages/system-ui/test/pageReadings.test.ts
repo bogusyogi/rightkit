@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { deviceLoginsSummary, needsOwner } from "../src/browserLogins.js";
 import { chatStatusReading, linkReading } from "../src/chatState.js";
 import { movedSummary, reviewProblem } from "../src/duplicateReview.js";
-import { guestStanding } from "../src/guestsPage.js";
+import { canStopAll, guestStanding } from "../src/guestsPage.js";
 import { driveLine, drivePanelNotes } from "../src/healthReadings.js";
 import { countList, uptimeShown } from "../src/memoryEngine.js";
 import { connectedAccounts, shownNetwork } from "../src/overview.js";
@@ -50,4 +50,11 @@ it("orders the small readings", () => {
   expect(uptimeShown(61)).toEqual({ unit: "minutes", minutes: 1, seconds: 1 });
   expect(connectedAccounts([{ connected: true }, { connected: false }])).toHaveLength(1);
   expect(shownNetwork(undefined, [{ netDown: 1, netUp: 2 }])).toEqual({ down: 1, up: 2 });
+});
+
+it("offers stop all while a guest is listed or a link is out", () => {
+  expect(canStopAll(null, null)).toBe(false);
+  expect(canStopAll([], null)).toBe(false);
+  expect(canStopAll([{} as never], null)).toBe(true);
+  expect(canStopAll([], {} as never)).toBe(true);
 });

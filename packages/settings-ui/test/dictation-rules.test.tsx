@@ -4,7 +4,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { isCustomChord } from "../src/accelerator.js";
 import { useScrollToAnchor } from "../src/anchor-scroll.js";
 import { micAccessRow, useKeyRows } from "../src/dictation-host.js";
-import { dictationLanguagePick } from "../src/dictation-settings.js";
+import {
+  dictationLanguageOptions, dictationLanguagePick, HISTORY_RETENTIONS, pushToTalkKeyOf, pushToTalkKeys, transcriptCleanupFor,
+} from "../src/dictation-settings.js";
 import { useDraftCommit } from "../src/draft-commit.js";
 import { useHostRead } from "../src/host-read.js";
 
@@ -66,4 +68,23 @@ it("knows a chord of the person's own", () => {
   expect(isCustomChord({ key: "k" }, { k: "Ctrl+A" })).toBe(true);
   expect(isCustomChord({ key: "k" }, null)).toBe(false);
   expect(isCustomChord({ key: null }, {})).toBe(false);
+});
+
+it("offers each platform its push-to-talk keys, the default among them", () => {
+  expect(pushToTalkKeys(true)).toEqual(["ctrl", "lalt", "ralt"]);
+  expect(pushToTalkKeys(false)).toEqual(["lalt", "ralt", "rctrl"]);
+  for (const mac of [true, false]) expect(pushToTalkKeys(mac)).toContain(pushToTalkKeyOf(null, mac).key);
+});
+
+it("offers the history retentions and every Whisper language but Cantonese", () => {
+  expect(HISTORY_RETENTIONS).toEqual(["forever", "7_days", "30_days", "90_days", "1_year"]);
+  const codes = dictationLanguageOptions().map((l) => l.code);
+  expect(codes).toHaveLength(99);
+  expect(codes).not.toContain("yue");
+  expect(codes).toContain("en");
+});
+
+it("saves the cleanup mode an advanced-cleanup switch stands for", () => {
+  expect(transcriptCleanupFor(true)).toBe("aggressive");
+  expect(transcriptCleanupFor(false)).toBe("clean");
 });

@@ -2,6 +2,8 @@
 
 ## Unreleased
 - Rules moved from an app, additive, not compiled: `./rows-logic` `offeredWhenPublished`, `subSettingsShown` (now behind `windowManagementView().shown`), `onWindowsHost` and `numberBounds`; `./window-shortcuts-logic` `shortcutsReset`; `./account-logins-logic` `providerShortName`.
+
+- `./headless` `HISTORY_RETENTIONS`, `dictationLanguageOptions` (no `yue`), `pushToTalkKeys` and the type `PushToTalkKey`. Moved from an app; additive. Not compiled.
 - Rules moved from an app, additive, not compiled: `createProtectedSettings().needsOwner`; `./account-logins-logic` `ALL_MODELS_WINDOW` (now the default of `claudeColumns` and `claudeWindows`), `standardWindow` and `durationStep`; `./window-shortcuts-logic` `windowManagementView`.
 - Rules moved from an app, additive, not compiled: `./rows-logic` `dependentChoice`, a choice's declared default and its disabling while the switch it depends on is off.
 - Rules moved from an app, additive, not compiled: `useOwnerPinEntry().cancel`, which clears the typed PIN and leaves PIN setting before the host closes the card.
