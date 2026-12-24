@@ -87,11 +87,19 @@ left. `readVault` returns the queue with the rows, and the core rebuilds its que
 
 ## Sync records
 
-The `sync` store holds four records under explicit keys: `syncState` (the core's sync state, as text), `deviceKeys`
+The `sync` store holds these records under explicit keys: `syncState` (the core's sync state, as text), `deviceKeys`
 (this browser's device keys, sealed under the root key), `pin` (the roster position verified at join) and
-`recoveryRecord` (the old and new codes' devices, sealed under the root key). None is a plaintext secret. A sync
+`recoveryRecord` (the old and new codes' devices, sealed under the root key), and `generation` (a random mark that every
+write of the vault renews). None is a plaintext secret. A sync
 step (`sync.pass`, or a `recovery.finish` step) writes the state and the whole vault in one storage write, so a
 state never lands without the vault it describes.
+
+## Tabs
+
+Every tab has its own worker with its own open vault on the same storage. One tab at a time reads the vault, writes it or
+runs a sync step; a save in another tab waits for the step to end. A sync step replaces the stored vault, so it is refused
+as `stale`, before it sends anything, when another tab wrote since this one read. The page then locks, and the next unlock
+reads what the other tab saved.
 
 ## Recovery
 

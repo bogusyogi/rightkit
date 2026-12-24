@@ -86,6 +86,8 @@ pub mod probe_failure;
 mod record;
 mod registration;
 pub mod reload;
+pub mod resident_events;
+pub mod resident_run;
 pub mod resident_supervisor;
 mod server;
 mod service;
@@ -94,6 +96,7 @@ pub mod single_instance;
 pub mod stop;
 pub mod subscription;
 pub mod supervised_probe;
+pub mod supervision;
 pub mod supervisor;
 pub mod supervisor_record;
 mod takeover_watch;
@@ -122,7 +125,11 @@ pub use discovery::{
     discover_installed_cli_candidates, InstalledCliCandidate, InstalledCliCandidateState,
     InstalledCliDiscovery, InstalledCliProbeFailure,
 };
-pub use host_call::{call_sibling_host, discovery_bearer, SiblingCallError};
+pub use host_call::{
+    call_sibling_host, discovery_bearer, is_elevated, is_starting, EngineHost, SiblingCallError,
+    ENGINE_ELEVATED, ENGINE_SHUTTING_DOWN, ENGINE_STARTING, ENGINE_START_TIMEOUT,
+    ENGINE_UNRESPONSIVE,
+};
 pub use license_snapshot::{deliver_license_snapshot, SnapshotDeliveryError};
 pub use private::{
     exit_when_stdin_closes, watch_reader_eof, watch_stdin_eof, PrivateChild, PrivateSecret,

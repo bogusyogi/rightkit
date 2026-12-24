@@ -3,6 +3,7 @@
 ## 0.1.0 (unpublished)
 - `steps::StepTimers`: per-step time and call counts of a repeating loop, reported once per interval. Moved from a host. Not compiled.
 
+- Additive, moved from a host, written, not compiled: `recorder` (live samples, minute windows, roll-up and the per-minute series record).
 - `knobs`: the setting and constant row types, the published values and the rows of one subsystem; `note_run` records one
   command run. Moved from a host. Not compiled.
 - `cli`: the `measure` command (table, show, live, knobs, compare, run, self, export), taken over from the app. Not compiled here.

@@ -111,7 +111,8 @@ export function createVaultSession(options: VaultSessionOptions): VaultSession {
           client.lock();
         }
       }
-      if (isLockedError(error)) lockLocal();
+      // The person did not lock it, so say why.
+      if (isLockedError(error)) lockLocal(error instanceof VaultCallError && error.code === "stale" ? error.message : "");
       throw error;
     }
   };
