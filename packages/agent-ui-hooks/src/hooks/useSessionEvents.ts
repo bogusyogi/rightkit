@@ -259,11 +259,24 @@ export function useSessionEvents({
           useStreamingStore.getState().setReasoningExpanded(false);
           setMessages((rows) => appendTranscriptMessage(rows, event.message));
           clearStreaming();
+          // An interim answer does not end the turn; only `sessionTurnFinished` does.
+          if (event.phase === "final") handlers.onStatus("Ready");
+          break;
+        case "sessionTurnFinished":
+          clearStreaming();
           handlers.onWorking(false, event.sessionId);
           handlers.onResetApproval();
-          handlers.onStatus("Ready");
+          // A failed or cancelled turn keeps the status that says why.
+          if (event.status === "completed") handlers.onStatus("Ready");
           void handlers.onRefresh();
           void handlers.onLoadTasks();
+          break;
+        case "persistenceFailed":
+          // The session can no longer be saved: the engine stopped the turn and no `sessionTurnFinished` follows.
+          clearStreaming();
+          handlers.onWorking(false, event.sessionId);
+          handlers.onResetApproval();
+          handlers.onStatus(`The session could not be saved: ${event.reason}`);
           break;
         case "toolResultAdded":
           setStreamingToolName(null);

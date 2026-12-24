@@ -11,3 +11,9 @@ public protocol ApprovalSigning: Sendable {
     /// The words for a failure of the key itself, or nil when the error is not one.
     func failureMessage(for error: any Error) -> String?
 }
+
+extension ApprovalSigning {
+    /// What to tell the owner about `error`: the signer's words for a failure of the key, which carries none
+    /// of its own, else the error's.
+    public func words(for error: any Error) -> String { failureMessage(for: error) ?? error.localizedDescription }
+}

@@ -9,6 +9,7 @@ import {
   type BackgroundEntry,
   type LeftoverPart,
   type RelatedItem,
+  type StartupItem,
   type StartupReport,
   type UninstallResult,
   type UpdateJob,
@@ -66,6 +67,32 @@ export const LOCATIONS = [
 export function daysSinceUse(epoch: number): number {
   return Math.floor((Date.now() / 1000 - epoch) / DAY);
 }
+
+/** How long ago an app was last used, in the unit to show; "unknown" without a date. */
+export function lastUsedAge(epoch: number | null): { unit: "unknown" | "today" | "yesterday" } | { unit: "days" | "months"; count: number } {
+  if (epoch == null) return { unit: "unknown" };
+  const days = daysSinceUse(epoch);
+  if (days <= 0) return { unit: "today" };
+  if (days === 1) return { unit: "yesterday" };
+  return days < 60 ? { unit: "days", count: days } : { unit: "months", count: Math.floor(days / 30) };
+}
+
+/** The startup rows by who they start for, in list order; a scope with no rows is left out. */
+export const startupGroups = (rows: readonly StartupItem[]) =>
+  (["user", "all users", "system"] as const)
+    .map((scope) => ({ scope, rows: rows.filter((row) => row.scope === scope) }))
+    .filter((group) => group.rows.length > 0);
+
+/** The leftovers of each location in list order, with their total and whether all of them are picked. */
+const leftoverGroups = (items: readonly RelatedItem[], picked: ReadonlySet<string>) =>
+  LOCATIONS.map((location) => ({ location, rows: items.filter((i) => i.location === location) }))
+    .filter((group) => group.rows.length > 0)
+    .map((group) => ({
+      ...group,
+      paths: group.rows.map((i) => i.path),
+      bytes: group.rows.reduce((n, i) => n + i.size_bytes, 0),
+      allPicked: group.rows.every((i) => picked.has(i.path)),
+    }));
 
 function byPath(apps: AppUpdate[]): Record<string, AppUpdate> {
   return Object.fromEntries(apps.map((a): [string, AppUpdate] => [a.path, a]));
@@ -442,6 +469,7 @@ export function useAppDetail({
     error,
     setError,
     visible,
+    groups: leftoverGroups(visible, picked),
     pickedVisible,
     pickedBytes,
     adminPicked,

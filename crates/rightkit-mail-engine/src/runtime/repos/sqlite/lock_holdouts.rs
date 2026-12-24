@@ -17,6 +17,19 @@ impl SqliteMailWriteRepo {
         r
     }
 
+    /// The account's freshly fetched label list and the time it was read, for
+    /// `sync::run_labels_sync_step`.
+    pub fn replace_labels_and_stamp(
+        &self,
+        account_id: &str,
+        labels: &[crate::gmail::LabelInfo],
+        stamp_key: &str,
+    ) -> Result<(), String> {
+        with_writer(&self.app, |conn| {
+            db::replace_labels(conn, account_id, labels)?;
+            db::set_setting(conn, stamp_key, &db::now_ms().to_string())
+        })
+    }
     /// The account's new unread inbox mail since the last call (`db::take_new_mail`).
     pub fn take_new_mail(&self, account_id: &str) -> Result<db::NewMail, String> {
         let app = &self.app;

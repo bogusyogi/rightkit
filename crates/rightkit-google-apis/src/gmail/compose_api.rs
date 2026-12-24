@@ -208,7 +208,7 @@ pub async fn fetch_raw_message(
         refresh_token.to_string(),
     );
     let r: Raw = g
-        .get_json(
+        .get_bulk_json(
             &format!("{MSG_ENDPOINT}/{message_id}"),
             &[("format", "raw".to_string())],
         )

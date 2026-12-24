@@ -75,6 +75,29 @@ pub fn local_epoch_minute(time_zone: &str, utc_epoch_minute: i64) -> Result<i64,
     Ok(utc_epoch_minute + i64::from(time_zone_offset_minutes_at(&time_zone, utc_epoch_minute)?))
 }
 
+/// Whether `expr` is a 5-field cron expression this crate can run. Every item of every field is
+/// checked, so one that the matcher would only reach on some days is refused too.
+pub fn validate_cron(expr: &str) -> Result<(), String> {
+    let parts: Vec<&str> = expr.split_whitespace().collect();
+    if parts.len() != 5 {
+        return Err("cron expression must have exactly 5 fields".to_string());
+    }
+    let month = month_names(parts[3]);
+    let weekday = weekday_names(parts[4]);
+    for (field, min, max) in [
+        (parts[0], 0, 59),
+        (parts[1], 0, 23),
+        (parts[2], 1, 31),
+        (month.as_str(), 1, 12),
+        (weekday.as_str(), 0, 7),
+    ] {
+        for item in field.split(',') {
+            values_for_field(item, min, max)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn cron_matches_in_time_zone(
     expr: &str,
     epoch_minute: i64,
@@ -273,6 +296,21 @@ mod tests {
     fn cron_matches_in_time_zone_requires_exactly_five_fields() {
         assert!(cron_matches_in_time_zone("* * * *", 0, "UTC").is_err());
         assert!(cron_matches_in_time_zone("* * * * * *", 0, "UTC").is_err());
+    }
+
+    #[test]
+    fn validate_cron_takes_what_the_matcher_runs_and_nothing_else() {
+        for good in [
+            "0 9,17 * * *",
+            "0 9 * * MON-FRI",
+            "0 0 1 jan,jul 7",
+            "*/5 * * * *",
+        ] {
+            assert!(validate_cron(good).is_ok(), "{good}");
+        }
+        for bad in ["*/0 * * * *", "0 9,25 * * *", "0 9 * * MON,XYZ", "* * * *"] {
+            assert!(validate_cron(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

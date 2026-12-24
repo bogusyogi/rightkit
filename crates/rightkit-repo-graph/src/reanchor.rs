@@ -5,7 +5,30 @@
 //! no tier yields exactly one winner, the anchor is `stale` or `ambiguous`,
 //! never silently moved.
 
+use crate::model::GraphNode;
 use serde_json::{json, Value};
+
+/// The properties a node is re-anchored by. A [`GraphNode`] carries them in
+/// its evidence.
+const ANCHOR_KEYS: [&str; 5] = [
+    "portableId",
+    "entityPortableId",
+    "fingerprint",
+    "contentFingerprint",
+    "text",
+];
+
+/// A node in the shape [`reanchor_evidence`] reads: its anchor properties at
+/// the top level.
+pub(crate) fn anchor_candidate(node: &GraphNode) -> Value {
+    let mut value = serde_json::to_value(node).unwrap_or_else(|_| json!({"id": node.id}));
+    for key in ANCHOR_KEYS {
+        if let Some(found) = node.evidence.iter().find_map(|entry| entry.get(key)) {
+            value[key] = found.clone();
+        }
+    }
+    value
+}
 
 pub fn normalized_anchor_text(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")

@@ -3,8 +3,8 @@
 //! delivery method, the accessibility reads of the macOS shell) comes in here,
 //! so the delivery code carries no product name, no copy and no tuning value.
 //!
-//! No field has a default on purpose: a host spells out every bound, so a
-//! missing one is a compile error and never a silently different timeout.
+//! No field has a default on purpose: a host names every bound or takes
+//! [`DeliveryConfig::standard`], never a silently different timeout.
 
 #[cfg(target_os = "windows")]
 use std::path::PathBuf;
@@ -185,6 +185,81 @@ pub struct DeliveryConfig {
     /// error observation and a changed identity refuse. Streaming takes the same value through
     /// `StreamingHost::app_policy`. Not consulted on Windows.
     pub macos_app_policy: &'static AppTargetPolicy,
+}
+
+impl DeliveryConfig {
+    /// The bounds the dictation apps ship with. The lists and policies stay the host's.
+    pub const fn standard(
+        opaque_process_names: &'static [&'static str],
+        wezterm_gui_process_names: &'static [&'static str],
+        terminal_pane_security: TerminalPaneSecurity,
+        macos_app_policy: &'static AppTargetPolicy,
+    ) -> Self {
+        Self {
+            write_evidence_budget_ms: 800,
+            write_modifier_settle_cap_ms: 400,
+            paste_receipt_timeout_ms: 1_500,
+            restore_quiet_cap_ms: 1_000,
+            clipboard_restore_wait_ms: 1_500,
+            enter_insertion_settle_ms: 400,
+            enter_blind_settle_ms: 60,
+            enter_settle_interval_ms: 10,
+            paste_readback_timeout_ms: 650,
+            readback_retry_interval_ms: 5,
+            probe_extra_ms: 250,
+            probe_max_events: 8,
+            probe_ready_timeout_ms: 250,
+            probe_max_lifetime_ms: 2_000,
+            probe_poll_interval_ms: 10,
+            secure_retry_deadline_ms: 240,
+            secure_retry_interval_ms: 40,
+            settle_max_retries: 3,
+            settle_retry_interval_ms: 60,
+            terminal_paste_readback_timeout_ms: 2_500,
+            wezterm_dispatch_probe_ms: 400,
+            terminal_no_baseline_receipt_grace_ms: 300,
+            terminal_readback_poll_ms: 400,
+            readback_poll_ms: 100,
+            receipt_poll_ms: 5,
+            enter_settle_poll_budget_ms: 50,
+            late_receipt_wait_ms: 5_000,
+            late_receipt_poll_ms: 50,
+            uia_text_read_ms: 600,
+            wezterm_validate_budget_ms: 600,
+            start_capture_budget_ms: 1_500,
+            start_proof_wait_ms: 400,
+            start_proof_poll_ms: 10,
+            start_continuity_wait_ms: 150,
+            pin_retry_max_attempts: 4,
+            pin_retry_interval_ms: 120,
+            editor_read_max_chars: 1_500,
+            editor_read_max_attempts: 4,
+            editor_read_retry_interval_ms: 120,
+            bound_read_budget_ms: 150,
+            bound_read_attempts: 3,
+            bound_read_retry_interval_ms: 25,
+            uia_request_timeout_ms: 600,
+            uia_max_proof_utf16_units: 32_768,
+            uia_max_proof_utf8_bytes: 32_768,
+            uia_max_retained_stop_targets: 8,
+            uia_retained_stop_target_ttl_ms: 300_000,
+            uia_transient_retry_delay_ms: 140,
+            uia_web_walk_budget_ms: 400,
+            uia_web_walk_max_hops: 40,
+            uia_membership_max_hops: 64,
+            uia_terminal_max_rows: 256,
+            uia_max_abandoned_workers: 3,
+            uia_abandon_grace_ms: 200,
+            uia_provider_connection_timeout_ms: 500,
+            uia_provider_transaction_timeout_ms: 1_000,
+            wezterm_pin_resolve_budget_ms: 3_000,
+            wezterm_max_output_bytes: 32 * 1024,
+            opaque_process_names,
+            wezterm_gui_process_names,
+            terminal_pane_security,
+            macos_app_policy,
+        }
+    }
 }
 
 /// What the host app supplies. One `&'static DeliveryHost` is passed to every

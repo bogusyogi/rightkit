@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { clearVisibleInterval, visibleInterval } from "./visible.js";
 
 /** What one read ended with. */
@@ -67,4 +67,15 @@ export function useVisiblePoll<T>(
       ),
     [ms],
   );
+}
+
+/** The last value a visible poll read, and why its latest read failed. A failed read keeps the value. */
+export function useVisibleRead<T>(read: () => Promise<T>, ms: number): { value: T | null; failure: string | null } {
+  const [value, setValue] = useState<T | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  useVisiblePoll(read, ms, (outcome) => {
+    if (outcome.ok) setValue(outcome.value);
+    setFailure(outcome.ok ? null : String(outcome.error));
+  });
+  return { value, failure };
 }

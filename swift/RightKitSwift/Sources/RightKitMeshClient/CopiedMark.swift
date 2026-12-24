@@ -1,5 +1,8 @@
 import Foundation
 import Observation
+#if os(iOS)
+import UIKit
+#endif
 
 /// Copying a received item, and the short-lived mark on the one just copied.
 @MainActor @Observable
@@ -27,3 +30,16 @@ public final class CopiedMark {
         }
     }
 }
+
+#if os(iOS)
+extension CopiedMark {
+    /// Copies to the general pasteboard.
+    public func copy(_ entry: ReceivedEntry) {
+        copy(entry, text: { UIPasteboard.general.string = $0 }, image: { file in
+            guard let image = UIImage(contentsOfFile: file.path) else { return false }
+            UIPasteboard.general.image = image
+            return true
+        })
+    }
+}
+#endif

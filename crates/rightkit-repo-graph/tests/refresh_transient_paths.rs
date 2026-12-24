@@ -484,3 +484,145 @@ fn a_one_file_edit_rewrites_its_referrer_and_stores_the_hashes_a_full_build_stor
         full.result.expect("twin result")["sourceHash"]
     );
 }
+
+/// Each event here used to fail the refresh, and the service replays a failed event at every start,
+/// so nothing after it reached the graph.
+#[test]
+fn a_file_the_build_leaves_out_does_not_fail_the_refresh() {
+    use_shared_state();
+    let root = scratch("repo-left-out");
+    for name in ["keep", "grows", "goes", "folder", "binary", "closes"] {
+        write(
+            &root,
+            &format!("src/{name}.rs"),
+            &format!("pub fn {name}() {{}}\n"),
+        );
+    }
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "fixture"]);
+    let built = cli::run_one_shot(
+        "left-out-build",
+        Operation::Build,
+        root.to_string_lossy(),
+        None,
+    );
+    assert!(built.ok, "build failed: {:?}", built.error);
+    let too_long = "x".repeat(2 * 1024 * 1024 + 1);
+
+    write(&root, "data/dump.json", &too_long);
+    let new_dump = refresh(&root, "create", &["data/dump.json"]);
+    assert_eq!(new_dump["refreshMode"], "incremental_noop");
+
+    write(&root, "src/grows.rs", &too_long);
+    refresh(&root, "modify", &["src/grows.rs"]);
+    assert!(!stored_hashes(&root).contains_key("src/grows.rs"));
+
+    fs::remove_file(root.join("src/goes.rs")).expect("remove file");
+    refresh(&root, "modify", &["src/goes.rs"]);
+    assert!(!stored_hashes(&root).contains_key("src/goes.rs"));
+
+    fs::remove_file(root.join("src/folder.rs")).expect("remove file");
+    fs::create_dir(root.join("src/folder.rs")).expect("a folder of that name");
+    refresh(&root, "modify", &["src/folder.rs"]);
+    assert!(!stored_hashes(&root).contains_key("src/folder.rs"));
+
+    write(&root, "src/binary.rs", "pub fn binary() {}\0");
+    refresh(&root, "modify", &["src/binary.rs"]);
+    assert!(!stored_hashes(&root).contains_key("src/binary.rs"));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let closed = root.join("src/closes.rs");
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0)).expect("close file");
+        // Root reads everything, whatever the mode says.
+        if fs::read(&closed).is_err() {
+            let known = stored_hashes(&root)["src/closes.rs"].clone();
+            let kept = refresh(&root, "modify", &["src/closes.rs"]);
+            assert_eq!(kept["refreshMode"], "incremental_noop");
+            assert_eq!(stored_hashes(&root).get("src/closes.rs"), Some(&known));
+
+            fs::set_permissions(&closed, fs::Permissions::from_mode(0o644)).expect("open file");
+            write(&root, "src/closes.rs", "pub fn opened() {}\n");
+            refresh(&root, "modify", &["src/closes.rs"]);
+            assert_ne!(stored_hashes(&root).get("src/closes.rs"), Some(&known));
+        }
+    }
+
+    write(
+        &root,
+        "src/keep.rs",
+        "pub fn keep() {}\npub fn later() {}\n",
+    );
+    let later = refresh(&root, "modify", &["src/keep.rs"]);
+    assert_ne!(later["refreshMode"], "incremental_noop");
+    assert!(stored_hashes(&root).contains_key("src/keep.rs"));
+}
+
+/// The discovery for another event must not drop what it cannot read just then: the watcher saw no
+/// change in those files, so nothing would bring them back.
+#[cfg(unix)]
+#[test]
+fn a_folder_closed_after_the_build_keeps_its_files() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use_shared_state();
+    let root = scratch("repo-closed-later");
+    write(&root, "src/a.rs", "pub fn alpha() {}\n");
+    write(&root, "src/goes.rs", "pub fn goes() {}\n");
+    write(&root, "lib/b.rs", "pub fn beta() {}\n");
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "fixture"]);
+    let built = cli::run_one_shot(
+        "closed-later-build",
+        Operation::Build,
+        root.to_string_lossy(),
+        None,
+    );
+    assert!(built.ok, "build failed: {:?}", built.error);
+    let mode = |mode: u32| {
+        fs::set_permissions(root.join("lib"), fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    fs::remove_file(root.join("src/goes.rs")).expect("remove file");
+    mode(0);
+    refresh(&root, "modify", &["src/goes.rs"]);
+    mode(0o755);
+    let stored = stored_hashes(&root);
+    assert!(!stored.contains_key("src/goes.rs"));
+    assert!(stored.contains_key("lib/b.rs"));
+}
+
+/// A graph built beside a folder the user may not read counted as incomplete, and an incomplete
+/// graph refuses every refresh.
+#[cfg(unix)]
+#[test]
+fn a_repository_with_an_unreadable_folder_still_refreshes() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use_shared_state();
+    let root = scratch("repo-closed-folder");
+    write(&root, "src/a.rs", "pub fn alpha() {}\n");
+    write(&root, "closed/b.rs", "pub fn beta() {}\n");
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "fixture"]);
+    let mode = |mode: u32| {
+        fs::set_permissions(root.join("closed"), fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    mode(0);
+    let built = cli::run_one_shot(
+        "closed-build",
+        Operation::Build,
+        root.to_string_lossy(),
+        None,
+    );
+    let complete = built
+        .result
+        .as_ref()
+        .map(|result| result["complete"].clone());
+    write(&root, "src/a.rs", "pub fn alpha() {}\npub fn gamma() {}\n");
+    refresh(&root, "modify", &["src/a.rs"]);
+    mode(0o755);
+    assert!(built.ok, "build failed: {:?}", built.error);
+    assert_eq!(complete, Some(json!(true)));
+}

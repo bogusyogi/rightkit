@@ -52,3 +52,23 @@ export interface DictationSettingsBlob {
   legal_material_sha256?: string;
   schema_version?: number;
 }
+
+/** The choices a saved blob stands for, with the host's defaults filled in. */
+export const dictationChoices = (s: DictationSettingsBlob) => ({
+  usesWhisper: s.asr_backend === "whisper" || s.asr_backend === "whisper-cli",
+  language: s.dictation_language ?? "auto",
+  soundsOn: s.sound_effects_on === true,
+  soundVolume: s.sound_effects_volume ?? 50,
+  pushToTalk: s.push_to_talk !== false,
+  middleMouse: s.middle_mouse_recording !== false,
+  aggressiveCleanup: (s.transcript_cleanup ?? "aggressive") === "aggressive",
+  polish: s.ai_polish_enabled === true,
+  delivery: s.delivery_method ?? "paste",
+  screenshots: s.screenshot_destination === "disk" || s.screenshot_destination === "both" ? ("disk" as const) : ("clipboard" as const),
+});
+
+/** The push-to-talk key in effect, with the setting that holds it on this platform. */
+export const pushToTalkKeyOf = (s: DictationSettingsBlob | null, mac: boolean) =>
+  mac
+    ? { setting: "mac_push_to_talk_key" as const, key: s?.mac_push_to_talk_key ?? "ctrl" }
+    : { setting: "push_to_talk_key" as const, key: s?.push_to_talk_key ?? "ralt" };

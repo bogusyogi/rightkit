@@ -19,6 +19,14 @@ final class RightKitShareSessionTests: XCTestCase {
         XCTAssertEqual(try transfer("send", "active").fraction, 0.25)
     }
 
+    func testStageOfASend() throws {
+        XCTAssertEqual(RightKitShareSendStage(nil), .waiting(canCancel: false))
+        XCTAssertEqual(RightKitShareSendStage(try transfer("send", "waiting")), .waiting(canCancel: true))
+        XCTAssertEqual(RightKitShareSendStage(try transfer("send", "done")), .done(count: 1))
+        XCTAssertEqual(RightKitShareSendStage(try transfer("send", "failed")), .failed(canRetry: false))
+        XCTAssertNil(try transfer("send", "active").fileStep)
+    }
+
     @MainActor
     func testShelfReadsTheOldPathListAndKeepsTheNewestFirst() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

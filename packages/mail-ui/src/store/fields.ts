@@ -64,7 +64,7 @@ export function createFields(set: StoreSet): Omit<AppState, StoreActionKey> {
     savedSearches: getPref("savedSearches"),
     counts: { total: 0, per_account: [] },
     draftCount: 0,
-    showImages: false,
+    showImages: null,
     reloadKey: 0,
     selected: new globalThis.Set<string>(),
     destructiveOn: false,
