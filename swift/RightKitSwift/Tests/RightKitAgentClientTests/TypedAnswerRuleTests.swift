@@ -19,4 +19,23 @@ final class TypedAnswerRuleTests: XCTestCase {
         XCTAssertFalse(request.canAnswer("yes"))
         XCTAssertFalse(request.keepsAnswerDraft)
     }
+
+    func testTypedAnswersSurviveAChangeToTheSamePendingRequestOnly() {
+        func state(_ id: String, _ status: ToolInteractions.InteractionStatus = .pending) -> ToolInteractions.ApprovalState {
+            var state = ToolInteractions.ApprovalState()
+            state.current = .question(ToolInteractions.QuestionRequest(id: id, questions: [
+                ToolInteractions.QuestionItem(id: "a", header: nil, question: "A"),
+                ToolInteractions.QuestionItem(id: "b", header: nil, question: "B"),
+            ]))
+            state.status = status
+            return state
+        }
+        var noticed = state("q1")
+        noticed.errorMessage = "Unable to submit response"
+        XCTAssertEqual(state("q1").answerDrafts(["yes", "no"], carriedInto: noticed), ["yes", "no"])
+        XCTAssertEqual(state("q1").answerDrafts(["yes"], carriedInto: noticed), ["yes", ""])
+        XCTAssertEqual(state("q1").answerDrafts(["yes", "no"], carriedInto: state("q2")), ["", ""])
+        XCTAssertEqual(state("q1").answerDrafts(["yes", "no"], carriedInto: state("q1", .submitting)), ["", ""])
+        XCTAssertEqual(state("q1").answerDrafts(["yes"], carriedInto: ToolInteractions.ApprovalState()), [])
+    }
 }
