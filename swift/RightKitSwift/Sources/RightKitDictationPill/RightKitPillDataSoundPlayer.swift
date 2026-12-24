@@ -25,6 +25,14 @@ public final class RightKitPillDataSoundPlayer: @unchecked Sendable {
         self.log = log
     }
 
+    /// Plays a synthesized tone. `log` also receives the tone's length, except when it did not decode.
+    public convenience init(queueLabel: String, tone: RightKitPillSweepTone, log: @escaping @Sendable (String) -> Void) {
+        let milliseconds = Int((tone.duration * 1_000).rounded())
+        self.init(queueLabel: queueLabel, makeData: { tone.wavData() }, log: { outcome in
+            log(outcome == "outcome=error" ? outcome : "\(outcome) duration_ms=\(milliseconds)")
+        })
+    }
+
     public func play() {
         queue.async { [weak self] in
             self?.playOnQueue()
