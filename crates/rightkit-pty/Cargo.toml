@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-pty"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Async managed PTY child for Right Suite apps: owned tree, resize, bounded input, EOF, staged cancel, ConPTY and POSIX PTY."
@@ -27,4 +27,4 @@ tokio = { version = "1", default-features = false, features = ["io-util", "net",
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Pipes"] }
+windows = { workspace = true }
