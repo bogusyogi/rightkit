@@ -201,7 +201,8 @@ pub type Extras = BTreeMap<String, serde_json::Value>;
 /// (device announcements, request queues, ...).
 pub trait PassHooks: Send + Sync {
     /// Records to write at the start of a pass (e.g. device announce).
-    /// A failure to write them fails the pass.
+    /// A failure to write them fails the pass and drops the changed extras. When the zone only
+    /// takes no writes for now, the pass still brings in what others wrote.
     fn outbound(&self, _extras: &mut Extras) -> Vec<RawRecord> {
         Vec::new()
     }

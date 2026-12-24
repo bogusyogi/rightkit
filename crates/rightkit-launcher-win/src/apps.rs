@@ -10,6 +10,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongPtrW,
@@ -377,4 +378,27 @@ mod tests {
         assert_eq!(display_name("chrome"), "Chrome");
         assert_eq!(display_name(""), "");
     }
+}
+
+/// What a program path is called: an executable's product name, else its file name made readable.
+pub fn program_name(path: &str) -> String {
+    let stem = Path::new(path).file_stem().and_then(|s| s.to_str());
+    let is_program = path.to_lowercase().ends_with(".exe");
+    let named = if is_program { product_name(path) } else { None };
+    named.or_else(|| stem.map(display_name)).unwrap_or_default()
+}
+
+/// Whether a program with a window open has `needle` (lower case) in its name or path.
+pub fn running_named(needle: &str) -> bool {
+    running().iter().any(|app| {
+        app.name.to_lowercase().contains(needle) || app.path.to_lowercase().contains(needle)
+    })
+}
+
+/// Today's local date as `<month> <day>, <year>`, with the caller's month names.
+pub fn today(months: &[&str; 12]) -> String {
+    // SAFETY: plain call with no arguments.
+    let now = unsafe { GetLocalTime() };
+    let month = months[(usize::from(now.wMonth).clamp(1, 12)) - 1];
+    format!("{month} {}, {}", now.wDay, now.wYear)
 }

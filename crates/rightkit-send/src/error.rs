@@ -141,7 +141,7 @@ impl fmt::Display for Error {
             Error::PeerNeedsPin { peer } => write!(f, "{peer} requires a PIN"),
             Error::PeerBusy { peer } => write!(f, "{peer} is busy with another transfer"),
             Error::PeerTooLarge { peer } => {
-                write!(f, "{peer} refused: the request is over the unproven limit")
+                write!(f, "{peer} refused: this is more than it accepts")
             }
             Error::PeerRateLimited { peer } => write!(f, "{peer} is rate limiting requests"),
             Error::FileRefused { peer, file } => write!(f, "{peer} refused {file}"),

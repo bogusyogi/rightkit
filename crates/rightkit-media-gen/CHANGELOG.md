@@ -2,6 +2,8 @@
 
 ## 0.3.0
 
+- Fixed, data loss: a voice batch with an `output_dir` wrote `line-001.mp3` and so on over files of that name already in the folder. It now takes the next free name (`line-001 (1).mp3`) and never replaces a file; `studio.voices.export` with an `output_dir` does the same for its audio, zip and `manifest.json`. Read the names from the answer. Not compiled. (audit viewright-042-1)
+- Fixed: a WAV export without normalising copied the MP3 a cloud voice returns into a file named `.wav`. It is converted now, so this export needs ffmpeg too (`ffmpeg_missing`). A source that is already WAV is copied as before. Not compiled. (audit viewright-042-2)
 - **Breaking**, security: a local file goes to the user's fal storage only with the user's one-time approval of exactly those files and their contents. `confirm_fal_upload` is refused as an unknown field; a request field alone uploads nothing.
   - A refused request (`upload_confirmation_required`) names the approval in `details.approval` (`kind`, `id`) and the request to approve in `details.request`. The app mints a token for it and runs the request again with `approval_token` and `approval_nonce`.
   - The host installs the check with `host::set_consent_check`. Without one, nothing local is uploaded.

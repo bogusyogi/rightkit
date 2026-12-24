@@ -11276,6 +11276,7 @@ dependencies = [
  "rightkit-db",
  "rightkit-device-link-types",
  "rightkit-env",
+ "rightkit-file-watch",
  "rightkit-fs",
  "rightkit-hooks",
  "rightkit-logs",
@@ -11787,6 +11788,7 @@ name = "rightkit-desktop-tweaks"
 version = "0.3.2"
 dependencies = [
  "rightkit-automation",
+ "rightkit-child-process",
  "rightkit-hotkeys",
  "rightkit-overlay",
  "rightkit-wait",
@@ -12716,6 +12718,7 @@ dependencies = [
  "rightkit-automation",
  "rightkit-child-process",
  "rightkit-clipboard-history",
+ "rightkit-env",
  "rightkit-fs",
  "rightkit-hotkeys",
  "rightkit-launcher",

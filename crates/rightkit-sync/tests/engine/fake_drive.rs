@@ -49,6 +49,8 @@ pub struct DriveState {
     /// `(file id, removed)` in commit order; the change token is an index into it.
     changes: Vec<(String, bool)>,
     fail_next: VecDeque<FailNext>,
+    /// The account has no room: every upload is refused.
+    pub full: bool,
     before_patch: Option<Hook>,
     before_create: Option<Hook>,
     before_meta: Option<Hook>,
@@ -150,6 +152,11 @@ impl FakeDrive {
 
     pub fn base_url(&self) -> String {
         self.server.base_url()
+    }
+
+    /// Uploads are refused, as in an account without room, until this is taken back.
+    pub fn set_full(&self, full: bool) {
+        self.state.lock().unwrap().full = full;
     }
 
     /// The next request answers with this error (Google error body with `reason`).
@@ -331,6 +338,11 @@ fn handle(state: &Mutex<DriveState>, req: &RecordedRequest) -> MockResponse {
         .collect();
     let segs: Vec<&str> = decoded.iter().map(String::as_str).collect();
     match (req.method.as_str(), segs.as_slice()) {
+        ("POST" | "PATCH", ["upload", ..]) if st.full => err(
+            403,
+            "storageQuotaExceeded",
+            "The user's Drive storage quota has been exceeded.",
+        ),
         ("GET", ["drive", "v3", "files"]) => {
             if get("spaces").as_deref() != Some("appDataFolder") {
                 return err(400, "invalidArgument", "spaces=appDataFolder expected");

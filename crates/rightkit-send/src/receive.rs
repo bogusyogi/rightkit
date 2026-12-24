@@ -35,6 +35,46 @@ type Answer = (u16, Option<Vec<u8>>);
 /// constant that is not a host choice.
 const SESSION_IDLE: Duration = Duration::from_secs(120);
 
+impl Session {
+    /// No byte is arriving and none did for a while: the sender went away.
+    fn idle(&self) -> bool {
+        self.uploads == 0 && self.activity.elapsed() > SESSION_IDLE
+    }
+}
+
+/// Take out the sessions `ended` picks and report each as stopped by its sender. A transfer that
+/// has already ended keeps the result it has.
+fn end_sessions(inner: &Inner, ended: impl Fn(&Session) -> bool) {
+    let sessions: Vec<Session> = lock(&inner.sessions)
+        .extract_if(|_, session| ended(session))
+        .map(|(_, session)| session)
+        .collect();
+    for session in sessions {
+        session.cancel.store(true, Ordering::Relaxed);
+        inner.end_transfer(&session.transfer_id, "failed", Some(Error::SenderStopped));
+    }
+}
+
+/// Without this a transfer whose sender quit stays "active" until another request arrives.
+pub(crate) fn end_idle_sessions(inner: &Inner) {
+    end_sessions(inner, Session::idle);
+}
+
+/// An upload whose bytes are arriving; counted down however the upload ends.
+struct Arriving<'a> {
+    inner: &'a Inner,
+    session_id: &'a str,
+}
+
+impl Drop for Arriving<'_> {
+    fn drop(&mut self) {
+        if let Some(session) = lock(&self.inner.sessions).get_mut(self.session_id) {
+            session.uploads = session.uploads.saturating_sub(1);
+            session.activity = Instant::now();
+        }
+    }
+}
+
 fn json<T: Serialize>(status: u16, value: &T) -> Answer {
     (status, serde_json::to_vec(value).ok())
 }
@@ -190,27 +230,30 @@ fn prepare_upload(
         return message(403, "Rejected");
     }
 
-    // One transfer at a time; an abandoned one is cleared.
-    {
-        let mut sessions = lock(&inner.sessions);
-        let stale: Vec<String> = sessions
-            .iter()
-            .filter(|(_, s)| s.activity.elapsed() > SESSION_IDLE)
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in stale {
-            if let Some(session) = sessions.remove(&id) {
-                session.cancel.store(true, Ordering::Relaxed);
-                inner.end_transfer(&session.transfer_id, "failed", Some(Error::SenderStopped));
-            }
-        }
-        if !sessions.is_empty() || !lock(&inner.pending).is_empty() {
-            return message(409, "Blocked by another session");
-        }
+    // One transfer at a time. An abandoned one is cleared, and so is one that has failed: its
+    // sender may be the one asking again.
+    let failed = |id: &str| {
+        let transfers = lock(&inner.transfers);
+        !transfers.iter().any(|t| t.id == id && t.is_open())
+    };
+    end_sessions(inner, |s| {
+        s.idle() || (s.uploads == 0 && failed(&s.transfer_id))
+    });
+    if !lock(&inner.sessions).is_empty() || !lock(&inner.pending).is_empty() {
+        return message(409, "Blocked by another session");
     }
 
     let config = lock(&inner.cfg).clone();
     let is_message = proto::is_message(&parsed.files);
+    // Said before anyone is asked: a text cut short would be reported to its sender as delivered.
+    if is_message
+        && parsed.files.values().any(|file| {
+            let text = file.preview.as_deref().unwrap_or_default();
+            text.chars().count() > policy.max_message_chars
+        })
+    {
+        return message(413, "The text is too long");
+    }
     let alias: String = parsed
         .info
         .alias
@@ -353,10 +396,7 @@ fn prepare_upload(
             .values()
             .next()
             .and_then(|f| f.preview.clone())
-            .unwrap_or_default()
-            .chars()
-            .take(policy.max_message_chars)
-            .collect();
+            .unwrap_or_default();
         inner.update_transfer(&transfer_id, true, |t| t.message = Some(full));
         inner.end_transfer(&transfer_id, "done", None);
         return (204, None);
@@ -388,6 +428,7 @@ fn prepare_upload(
             files,
             cancel,
             activity: Instant::now(),
+            uploads: 0,
             saved: Vec::new(),
             save_dir,
             proven: certified,
@@ -443,7 +484,7 @@ fn upload(
                     if file.done {
                         Ok(None)
                     } else {
-                        session.activity = Instant::now();
+                        session.uploads += 1;
                         Ok(Some(Claimed {
                             meta: file.meta.clone(),
                             cancel: session.cancel.clone(),
@@ -470,6 +511,8 @@ fn upload(
             return answer;
         }
     };
+
+    let _arriving = Arriving { inner, session_id };
 
     let parts = proto::sanitize_relative(&claimed.meta.file_name);
     let final_path = match proto::reserve_unique(&claimed.save_dir, &parts) {
@@ -766,5 +809,33 @@ pub(crate) fn cancel_receive(inner: &Arc<Inner>, transfer_id: &str) -> bool {
             true
         }
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_is_not_idle_while_a_long_file_arrives() {
+        let Some(long_ago) = Instant::now().checked_sub(SESSION_IDLE * 2) else {
+            return;
+        };
+        let mut session = Session {
+            transfer_id: "t".into(),
+            peer_ip: IpAddr::from([127, 0, 0, 1]),
+            peer_fingerprint: String::new(),
+            files: HashMap::new(),
+            cancel: Arc::default(),
+            activity: long_ago,
+            uploads: 1,
+            remaining: 1,
+            saved: Vec::new(),
+            save_dir: PathBuf::new(),
+            proven: true,
+        };
+        assert!(!session.idle());
+        session.uploads = 0;
+        assert!(session.idle());
     }
 }

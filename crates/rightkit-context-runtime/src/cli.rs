@@ -346,7 +346,16 @@ pub const SERVING_REFUSAL: &str = concat!(
 /// Take the owner lock for the length of one maintenance write. A serving resident holds it for
 /// its whole life, so a one-shot writer gets a plain message instead of writing underneath it.
 fn acquire_owner_lock() -> Result<crate::service::EngineOwner, String> {
-    let state = state_root();
+    // Another one-shot writer holds the lock only for one write, so wait for it. A resident holds
+    // it for its whole life: after the wait the write is refused with the plain message.
+    owner_lock(state_root(), std::time::Duration::from_secs(5))
+}
+
+/// The owner lock of `state`, or [`SERVING_REFUSAL`] when it is still taken after `wait`.
+pub(crate) fn owner_lock(
+    state: PathBuf,
+    wait: std::time::Duration,
+) -> Result<crate::service::EngineOwner, String> {
     std::fs::create_dir_all(&state)
         .map_err(|error| format!("create {}: {error}", state.display()))?;
     let runtime = crate::service::Runtime {
@@ -355,10 +364,7 @@ fn acquire_owner_lock() -> Result<crate::service::EngineOwner, String> {
         stable_current: None,
         version_root: None,
     };
-    // Another one-shot writer holds the lock only for one write, so wait for it. A resident holds
-    // it for its whole life: after the wait the write is refused with the plain message.
-    match crate::service::EngineOwner::acquire_waiting(&runtime, std::time::Duration::from_secs(5))
-    {
+    match crate::service::EngineOwner::acquire_waiting(&runtime, wait) {
         Err(error) if error.starts_with("membrane_engine_already_owned") => {
             Err(SERVING_REFUSAL.to_owned())
         }
