@@ -158,12 +158,32 @@ impl AccountKeeper {
             .ok_or_else(|| {
                 StremioError::new("storage", "the OS credential store is not available")
             })?;
+        let failed = |e: String| StremioError::new("storage", e);
+        // A locked keychain, or no secret service, is found before the password goes.
+        store.get_text(&self.slot).map_err(failed)?;
         let account = send()?;
+        // Held over both writes, so no sign-out runs between them.
+        let mut current = self.current.lock().unwrap_or_else(|p| p.into_inner());
+        let before = store.get_text(&self.slot).map_err(failed)?;
         keep_key(store, &self.slot, &account)?;
-        self.storage
+        if let Err(e) = self
+            .storage
             .set(&self.record_key, Some(&account.without_key()))
-            .map_err(storage_error)?;
-        *self.current.lock().unwrap_or_else(|p| p.into_inner()) = Some(account.clone());
+        {
+            // The key goes back to what the record on disk goes with, as far as the store allows.
+            let _ = match before {
+                Some(item) => store
+                    .set_str(&self.slot, &item)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string()),
+                None => store
+                    .delete(&self.slot)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string()),
+            };
+            return Err(storage_error(e));
+        }
+        *current = Some(account.clone());
         Ok(account)
     }
 
@@ -274,9 +294,11 @@ mod tests {
         let (account, rewrite) = restore(record("secret"), Some(&store), "session");
         assert_eq!(account.expect("signed in").auth_key, "secret");
         let rewrite = rewrite.expect("record is rewritten");
-        assert!(!serde_json::to_string(&rewrite)
-            .expect("json")
-            .contains("secret"));
+        assert!(
+            !serde_json::to_string(&rewrite)
+                .expect("json")
+                .contains("secret")
+        );
         let (account, again) = restore(rewrite, Some(&store), "session");
         assert_eq!(account.expect("still signed in").auth_key, "secret");
         assert!(again.is_none());

@@ -5242,7 +5242,7 @@
       }
     },
     "rightkit-stremio": {
-      "pkId": "PK302",
+      "pkId": "PK320",
       "id": "ci/consumers/rightkit-stremio/src/main.rs",
       "files": {
         "Cargo.toml": "f1a19d17dd26e41183fa9b902d1db438147ae98edcac99daea4e13ce019e63f1",
