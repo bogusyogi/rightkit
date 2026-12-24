@@ -2,6 +2,7 @@
 
 ## 0.2.4
 
+- `rightkit_dictation_rewrite_instructions` and `rightkit_dictation_rewrite_models`: the cloud rewrite instructions and model ids for a shell that calls the provider itself. Additive; needs `rightkit-text-polish` 0.1.5. Not compiled.
 - On iOS, `rightkit_dictation_kws_runtime_init` returns an error when ort already holds another API binding, instead of ignoring the refusal. Needs the `rightkit-asr` release that adds `static_ort`.
 - New off-by-default feature `session`: a UniFFI `DictationCore` for Kotlin shells (model load, bounded 16 kHz PCM session, conditioning and greedy Parakeet TDT decode, BYOK polish over the `rightkit-llm` preset table; model id, instruction and user agent come from the host). Kotlin package `com.orthiclabs.rightkit.dictation.core`. Not compiled or run yet.
 - The wake-word result call is documented as it behaves: it returns the oldest unreported detection, so call until `keyword` is empty (#1529).

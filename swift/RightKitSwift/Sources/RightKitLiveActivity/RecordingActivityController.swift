@@ -1,3 +1,8 @@
+/// Why a required Live Activity could not be shown, for the host to word.
+public enum LiveActivityUnavailableReason: String, Sendable {
+    case disabled, denied, visibility, limit, unsupported, unavailable
+}
+
 #if canImport(ActivityKit) && os(iOS)
 @preconcurrency import ActivityKit
 import Foundation
@@ -443,11 +448,6 @@ where Attributes.ContentState: Sendable {
             .addingTimeInterval(configuration.maximumDuration)
             .addingTimeInterval(configuration.staleGrace)
     }
-}
-
-/// Why a required Live Activity could not be shown, for the host to word.
-public enum LiveActivityUnavailableReason: String, Sendable {
-    case disabled, denied, visibility, limit, unsupported, unavailable
 }
 
 public extension LiveActivityStartError {

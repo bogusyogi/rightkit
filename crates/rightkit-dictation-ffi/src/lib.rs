@@ -12,6 +12,7 @@ uniffi::setup_scaffolding!();
 use std::ffi::{c_char, CStr, CString};
 use std::sync::OnceLock;
 
+use rightkit_text_polish::rewrite_prompts;
 use rightkit_text_polish::text_pipeline::{BrandHomophones, HomophoneGuard};
 
 /// The process-wide brand homophone table for [`rightkit_dictation_polish`], installed once by
@@ -131,6 +132,47 @@ pub unsafe fn strip_kws_onset_cut_residue(input: *const c_char) -> *mut c_char {
     };
     let output = rightkit_text_polish::text_pipeline::strip_kws_onset_cut_residue(input);
     CString::new(output).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// The system instructions of one cloud rewrite, for a shell that calls the provider itself. `mode`
+/// is the number `rightkit_dictation_route_ai_transform` writes: 1 polish, 2 prompt, 3 summarize.
+/// Returns null for any other number, else UTF-8 released with `rightkit_dictation_string_free`.
+#[no_mangle]
+pub extern "C" fn rightkit_dictation_rewrite_instructions(mode: u8) -> *mut c_char {
+    let instructions = match mode {
+        1 => rewrite_prompts::polish_instructions(false),
+        2 => rewrite_prompts::PROMPT_SYS_CORE.to_string(),
+        3 => rewrite_prompts::SUMMARY_SYS_CORE.to_string(),
+        _ => return std::ptr::null_mut(),
+    };
+    CString::new(instructions).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// The models a rewrite tries in order with the user's own key, as a JSON array of model ids.
+/// `provider_id` is `groq` or `openRouter`. Returns null for null or any other id, else UTF-8
+/// released with `rightkit_dictation_string_free`.
+///
+/// # Safety
+///
+/// `provider_id` must be null or point to a valid NUL-terminated C string that stays
+/// valid for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn rightkit_dictation_rewrite_models(
+    provider_id: *const c_char,
+) -> *mut c_char {
+    if provider_id.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: `provider_id` is not null and, by this function's contract, NUL-terminated and valid.
+    let Ok(provider_id) = unsafe { CStr::from_ptr(provider_id) }.to_str() else {
+        return std::ptr::null_mut();
+    };
+    let Some(json) = rewrite_prompts::byok_models(provider_id)
+        .and_then(|models| serde_json::to_string(models).ok())
+    else {
+        return std::ptr::null_mut();
+    };
+    CString::new(json).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
 /// Releases a string returned by this library's `*mut c_char` functions.

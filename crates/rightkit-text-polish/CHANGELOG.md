@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.5
+- Add `rewrite_prompts`: the instructions and model ids of the cloud rewrites, moved from `rightkit-dictation-text-pipeline` so native shells send the same text; `byok_models` adds the OpenRouter model an iPhone host used. Additive. Not compiled.
 - The vocabulary store takes the changes moved from a host app. Written, not compiled.
 
 ## 0.1.4

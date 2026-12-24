@@ -1,3 +1,6 @@
+#if os(iOS)
+import AppIntents
+#endif
 import Foundation
 import RightKitStore
 
@@ -235,3 +238,35 @@ public struct RecordingIntentRunner {
         trace("dictation_stop_requested", ["source": source, "via": "command_queue"])
     }
 }
+
+#if os(iOS)
+extension RecordingIntentRunner {
+    /// ``start(source:isBackground:continueForPermission:continueAfterRefusal:)`` run from `intent`,
+    /// which is brought to the foreground with the host's dialogs. Before iOS 26 there is no
+    /// foreground continuation, so nothing is asked.
+    public func start(
+        source: String,
+        from intent: some AppIntent,
+        permissionDialog: IntentDialog,
+        refusalDialog: IntentDialog
+    ) async throws {
+        try await start(
+            source: source,
+            isBackground: {
+                guard #available(iOS 26.0, *) else { return false }
+                return intent.systemContext.currentMode == .background
+            },
+            continueForPermission: {
+                if #available(iOS 26.0, *) {
+                    try await intent.continueInForeground(permissionDialog, alwaysConfirm: false)
+                }
+            },
+            continueAfterRefusal: { _ in
+                if #available(iOS 26.0, *) {
+                    try await intent.continueInForeground(refusalDialog, alwaysConfirm: false)
+                }
+            }
+        )
+    }
+}
+#endif

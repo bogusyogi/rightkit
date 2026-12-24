@@ -178,7 +178,7 @@ let package = Package(
         .target(name: "RightKitDictationPill", dependencies: ["RightKitOverlay", "RightKitPillCABI"], path: "swift/RightKitSwift/Sources/RightKitDictationPill"),
         .testTarget(name: "RightKitDictationPillTests", dependencies: ["RightKitDictationPill", "RightKitPillCABI"], path: "swift/RightKitSwift/Tests/RightKitDictationPillTests"),
         .target(name: "RightKitVoiceCommand", dependencies: ["RightKitStore"], path: "swift/RightKitSwift/Sources/RightKitVoiceCommand"),
-        .target(name: "RightKitDictationCapture", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio", "RightKitSpeech"], path: "swift/RightKitSwift/Sources/RightKitDictationCapture"),
+        .target(name: "RightKitDictationCapture", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio", "RightKitSpeech", "RightKitLiveActivity"], path: "swift/RightKitSwift/Sources/RightKitDictationCapture"),
         .target(name: "RightKitDictationLifecycle", path: "swift/RightKitSwift/Sources/RightKitDictationLifecycle"),
         .testTarget(name: "RightKitDictationLifecycleTests", dependencies: ["RightKitDictationLifecycle"], path: "swift/RightKitSwift/Tests/RightKitDictationLifecycleTests"),
         .target(name: "RightKitUIKitHost", dependencies: ["RightKitSpeech"], path: "swift/RightKitSwift/Sources/RightKitUIKitHost", swiftSettings: [.swiftLanguageMode(.v5)]),

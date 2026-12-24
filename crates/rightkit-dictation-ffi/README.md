@@ -50,8 +50,8 @@ release streams & spotters through their matching destroy functions.
 
 ## ABI adoption & qualification
 
-`kws` remains default-on, preserving all 17 exports from 0.2.0; configuration adds export 18.
-Without default features, 8 core exports remain; KWS exports are absent. Detokenization still
+`kws` remains default-on, preserving all 17 exports from 0.2.0; configuration adds export 18, and the
+rewrite instructions and models add 19 and 20. Without default features, 10 core exports remain; KWS exports are absent. Detokenization still
 requires `rightkit-asr`, whose transitive `rightkit-onnx/session` & `ort` dependencies remain.
 Disabling `kws` promises no dependency-free or ONNX-free build. Define `RIGHTKIT_DICTATION_KWS` when including
 header only if linked library enables `kws`. Pointer nullability imports nullable Swift pointers;

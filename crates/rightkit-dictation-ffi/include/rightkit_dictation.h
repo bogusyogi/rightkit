@@ -69,6 +69,16 @@ bool rightkit_dictation_condition_for_asr(float *RK_NULLABLE samples, size_t len
  * result with rightkit_dictation_string_free. */
 char *RK_NULLABLE rightkit_dictation_route_ai_transform(const char *RK_NULLABLE input, uint8_t *RK_NULLABLE mode);
 
+/* System instructions of one cloud rewrite, for a shell that calls the provider itself. mode is
+ * the number rightkit_dictation_route_ai_transform writes: 1 polish, 2 prompt, 3 summarize. NULL
+ * for any other number. Release the result with rightkit_dictation_string_free. */
+char *RK_NULLABLE rightkit_dictation_rewrite_instructions(uint8_t mode);
+
+/* JSON array of the model ids a rewrite tries in order with the user's own key. provider_id is
+ * "groq" or "openRouter". NULL for NULL or any other id. Release the result with
+ * rightkit_dictation_string_free. */
+char *RK_NULLABLE rightkit_dictation_rewrite_models(const char *RK_NULLABLE provider_id);
+
 /* UTF-8 JSON array of SentencePiece strings -> canonical Rust detokenized UTF-8. *out_text is
  * reset to {NULL, 0} first when out_text is non-NULL. Pass an empty output slot; an existing
  * allocation must be released before reuse. Returns 0 on success, 1 json_ptr is NULL with json_len != 0,

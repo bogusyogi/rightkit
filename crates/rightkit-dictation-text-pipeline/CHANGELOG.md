@@ -2,6 +2,7 @@
 
 ## 0.3.0 (unpublished)
 
+- The rewrite instructions and model ids come from `rightkit_text_polish::rewrite_prompts` (requires 0.1.5). Same text.
 - **Breaking:** requires `rightkit-dictation-core` 0.4; its `SettingsBlob` and `app_data_root` are in the public API.
 - `host::{configure, HostSetup}`: the app-data root, settings, product terms, wire identity and brand homophone wiring in one call. Moved from a host app. Additive.
 
