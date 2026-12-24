@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { useDriverConductor } from "@rightkit/agent-ui-hooks/hooks/useDriverConductor";
+import { setPermissionMode } from "@rightkit/agent-ui-core/lib/daemon";
 
 const config = { url: "http://127.0.0.1:9171", token: "fake-token" };
 const session = (overrides) => ({ id: "session-1", title: "Session", model: "model", workspaceRoot: "/workspace", ...overrides });
@@ -22,7 +23,7 @@ beforeEach(() => {
     const text = await request.text();
     const path = new URL(request.url).pathname.replace("/sessions/session-1/", "");
     calls.push({ path, headers: request.headers, body: text ? JSON.parse(text) : undefined });
-    const answer = routes[path]?.();
+    const answer = await routes[path]?.();
     return answer === undefined ? new Response("{}", { status: 404 }) : Response.json(answer);
   };
 });
@@ -103,6 +104,51 @@ test("a later send reuses the started binding and its lease", async () => {
     calls.filter((call) => call.path === "driver/prompt").map((call) => [call.body.vendorSessionId, call.body.text]),
     [["vendor-99", "first"], ["vendor-99", "second"]],
   );
+});
+
+/** Picks a mode while the daemon is answering `route`, so after the send has begun. */
+function pickDuring(route) {
+  const answer = routes[route];
+  const pick = {};
+  routes[route] = () => {
+    pick.done = setPermissionMode(config, "session-1", "plan").then(() => "written", () => "refused");
+    return answer();
+  };
+  return pick;
+}
+
+test("a mode pick made while the driver starts is waited for before the prompt", async () => {
+  codexRoutes([binding({ vendorSessionId: "vendor-99" })]);
+  let answerPick;
+  routes["permission-mode"] = () => new Promise((resolve) => { answerPick = resolve; });
+  const pick = pickDuring("driver/start");
+  const sent = mount({ session: session({ driverKind: "codex" }) }).send("go");
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.equal(count("driver/prompt"), 0);
+  answerPick({});
+  await sent;
+  assert.equal(await pick.done, "written");
+  assert.equal(count("driver/prompt"), 1);
+});
+
+test("a mode pick that fails while the driver starts stops the prompt", async () => {
+  codexRoutes([binding({ vendorSessionId: "vendor-99" })]);
+  const pick = pickDuring("driver/start");
+  await assert.rejects(mount({ session: session({ driverKind: "codex" }) }).send("go"), /nothing was sent/);
+  assert.equal(await pick.done, "refused");
+  assert.equal(count("driver/prompt"), 0);
+});
+
+test("a mode pick that fails while the agent runtime opens stops the prompt", async () => {
+  Object.assign(routes, {
+    "agents/session-1/runtime/open": () => ({ bindingId: "binding-session-1", vendorSessionId: null }),
+    "agents/session-1/runtime/prompt": () => ({ accepted: true }),
+    "driver/status": () => ({ sessionId: "session-1", drivers: [] }),
+  });
+  const pick = pickDuring("agents/session-1/runtime/open");
+  await assert.rejects(mount({ session: session({ driverKind: "grok" }) }).send("go"), /nothing was sent/);
+  assert.equal(await pick.done, "refused");
+  assert.equal(count("agents/session-1/runtime/prompt"), 0);
 });
 
 test("a driver that is not signed in is refused before any lease", async () => {

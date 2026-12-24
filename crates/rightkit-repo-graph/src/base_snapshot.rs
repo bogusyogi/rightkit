@@ -76,7 +76,7 @@ fn is_object_id(text: &str) -> bool {
 
 fn git_text(root: &Path, args: &[&str]) -> Result<String, PinError> {
     let output = run_git(
-        Some(&plain_path(root)),
+        &plain_path(root),
         args.iter().copied(),
         Some(GIT_TIMEOUT),
         SMALL_OUTPUT,
@@ -187,7 +187,7 @@ fn inventory_digest(inventory: &BTreeMap<String, String>) -> String {
 pub fn snapshot(root: &Path, treeish: &str) -> Result<BaseSnapshot, PinError> {
     let pin = pin(root, treeish)?;
     let output = run_git(
-        Some(&plain_path(root)),
+        &plain_path(root),
         ["ls-tree", "-r", "-z", "--full-tree", pin.tree.as_str()],
         Some(GIT_TIMEOUT),
         TREE_OUTPUT_CAP,
@@ -212,7 +212,7 @@ pub fn changed_between(
     head: &PinnedBase,
 ) -> Result<Vec<TreeChange>, PinError> {
     let output = run_git(
-        Some(&plain_path(root)),
+        &plain_path(root),
         [
             "diff-tree",
             "-r",
@@ -239,7 +239,7 @@ pub fn read_base_file(root: &Path, base: &PinnedBase, path: &str) -> Result<Vec<
     }
     let spec = format!("{}:{path}", base.tree);
     let output = run_git(
-        Some(&plain_path(root)),
+        &plain_path(root),
         ["cat-file", "blob", spec.as_str()],
         Some(GIT_TIMEOUT),
         BLOB_OUTPUT_CAP,

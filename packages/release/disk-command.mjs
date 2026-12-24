@@ -732,13 +732,14 @@ export async function runDiskCommand(args = process.argv.slice(2), { env = proce
       }
       const p = planSweep({ policy, platform, env, staleDays: opts.days, light: true, ...lockCheck, ...deps.plan });
       const applied = applySweep({ plan: p, policy, platform, ...deps.apply });
+      const failed = applied.results.filter((r) => !r.ok).length;
       const purged = squeezed ? emergencyPurge(squeezed, floorsBefore) : null;
       const floors = checkFloors(floorOptions);
       const lead = leadFloor(floors);
       if (logReadError) stdout(`WARNING: the run log ${logFile} cannot be read (${logReadError.message}), so this run stays light`);
-      log({ event: "disk.run.light", pass: "light", freeBytes: lead.freeBytes ?? null, floorId: lead.id ?? lead.label, ...(logReadError ? { logReadError: logReadError.message } : {}), floors: floors.map((f) => ({ id: f.id ?? f.label, freeBytes: f.freeBytes ?? null, warn: f.warn })), movedBytes: applied.movedBytes, emergency: Boolean(purged), kept: p.skipped.filter((s) => s.reason === "kept").length, leased: p.skipped.filter((s) => s.reason === "leased").length });
+      log({ event: "disk.run.light", pass: "light", freeBytes: lead.freeBytes ?? null, floorId: lead.id ?? lead.label, ...(logReadError ? { logReadError: logReadError.message } : {}), floors: floors.map((f) => ({ id: f.id ?? f.label, freeBytes: f.freeBytes ?? null, warn: f.warn })), movedBytes: applied.movedBytes, failed, emergency: Boolean(purged), kept: p.skipped.filter((s) => s.reason === "kept").length, leased: p.skipped.filter((s) => s.reason === "leased").length });
       stdout(`light pass: moved ${formatBytes(applied.movedBytes)} (${applied.results.filter((r) => r.ok).length}/${applied.results.length}), ${lead.absent ? `${lead.label} is not readable` : `${lead.label} ${formatBytes(lead.freeBytes)} free`}`);
-      return { exitCode: 0, pass: "light", plan: p, applied, purged, floors, selfCheck: self };
+      return { exitCode: failed ? DISK_EXIT_WARNING : 0, pass: "light", plan: p, applied, purged, floors, selfCheck: self };
     }
 
     ensureScratchRoots({ policy, platform, env });
@@ -748,6 +749,7 @@ export async function runDiskCommand(args = process.argv.slice(2), { env = proce
     stdout(renderSweep(p));
     const applied = applySweep({ plan: p, policy, platform, ...deps.apply });
     stdout(`moved ${formatBytes(applied.movedBytes)} (${applied.results.filter((r) => r.ok).length}/${applied.results.length})`);
+    const failed = applied.results.filter((r) => !r.ok).length;
     const squeezed = emergencyFloor(before.floors ?? [before.floor]);
     let purged = squeezed ? emergencyPurge(squeezed, before.floors ?? [before.floor]) : null;
     if (!purged) {
@@ -758,7 +760,7 @@ export async function runDiskCommand(args = process.argv.slice(2), { env = proce
     const after = check();
     const warn = after.warn;
     const lead = leadFloor(after.floors ?? [after.floor]);
-    log({ event: warn ? "disk.floor.warn" : "disk.run.ok", pass: "full", warnings: after.warnings, freeBytes: lead.freeBytes ?? null, floorId: lead.id ?? lead.label, movedBytes: applied.movedBytes, kept: p.skipped.filter((s) => s.reason === "kept").length, leased: p.skipped.filter((s) => s.reason === "leased").length });
+    log({ event: warn ? "disk.floor.warn" : "disk.run.ok", pass: "full", warnings: after.warnings, freeBytes: lead.freeBytes ?? null, floorId: lead.id ?? lead.label, movedBytes: applied.movedBytes, failed, kept: p.skipped.filter((s) => s.reason === "kept").length, leased: p.skipped.filter((s) => s.reason === "leased").length });
     let previousReport = null;
     try { previousReport = lastEvent(logFile, ["disk.report"]); } catch {  }
     if (reportDue({ lastReportTs: previousReport?.ts, now: nowMs })) {
@@ -766,7 +768,7 @@ export async function runDiskCommand(args = process.argv.slice(2), { env = proce
       log(buildDiskReport({ check: after, previous: previousReport, now: nowMs, policy, scratchUnits, moved: applied.movedBytes, purged: purged.purgedBytes }));
     }
     if (warn) stdout(`WARNING: ${after.warnings.join("; ")}`);
-    return { exitCode: warn ? DISK_EXIT_WARNING : 0, pass: "full", before, after, applied, purged, selfCheck: self };
+    return { exitCode: warn || failed ? DISK_EXIT_WARNING : 0, pass: "full", before, after, applied, purged, selfCheck: self };
   }
   throw new Error("disk usage: check [--calibrate]|sweep [--dry-run|--delete] [--all]|allow-workspace-sweep [--off] [--days N]|purge [--dry-run] [--days N]|run [--auto|--light]|run-root <name> [--days N] [--release]|schedule install|uninstall|status|agent-env [--root dir] [--format sh|ps1|cmd|json] [--check] [--include-agent-homes]|probe  [--json]");
 }

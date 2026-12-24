@@ -258,6 +258,11 @@ impl WhisperCoreMl {
             .unwrap_or(LANG_EN)
     }
 
+    /// Whether a resolved language token is English.
+    pub(crate) fn is_english(lang_tok: i32) -> bool {
+        lang_tok == LANG_EN
+    }
+
     fn detok(&self, toks: &[u32]) -> Result<String, String> {
         Ok(self.vocab.decode(toks, true).trim().to_string())
     }

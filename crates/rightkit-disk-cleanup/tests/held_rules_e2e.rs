@@ -109,3 +109,37 @@ fn deep_recency_protects_an_item_with_a_recent_descendant() {
     let (_, moved) = apply(&home, rule(serde_json::json!({})));
     assert_eq!(moved.len(), 1);
 }
+
+#[test]
+fn bytes_are_measured_before_the_running_list_is_read() {
+    let home = Home::new("measure-first");
+    let path = home.0.join("cache").join("item");
+    let (dev, ino) = identity(&path);
+    let request = Request {
+        rule_id: "test.item".to_string(),
+        path: path.to_string_lossy().into_owned(),
+        dev: dev.to_string(),
+        ino: ino.to_string(),
+    };
+    let result = apply_run_with_rules(
+        &home.0,
+        &[request],
+        &mut || {
+            // Written after the measure, while the process list is read: not counted.
+            fs::write(path.join("late"), vec![0u8; 1 << 20]).unwrap();
+            Ok(Vec::new())
+        },
+        &[rule(serde_json::json!({}))],
+        None,
+        None,
+        &mut |_| Ok(()),
+        &mut |_| BinLookup::Missing,
+    )
+    .expect("apply");
+    assert_eq!(result.moved_items, 1, "skipped: {:?}", result.skipped);
+    assert!(
+        result.moved_bytes < 1 << 20,
+        "counted {} bytes",
+        result.moved_bytes
+    );
+}

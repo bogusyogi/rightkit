@@ -6,10 +6,10 @@ import {
   interruptRun,
   killExecutionProcess,
   orchestrate,
+  permissionModeSettled,
   rewindSession,
   runCommand,
   sendMessage,
-  setPermissionMode,
   writeExecutionProcessStdin,
   type Attachment,
   type PermissionMode,
@@ -60,7 +60,8 @@ interface UseAppInteractionActionsParams {
   workspaceRoot: string;
   providerKeyMissing: boolean;
   isWorking: boolean;
-  permissionMode: PermissionMode;
+  /** No longer read: only the mode picker writes a session's permission mode. */
+  permissionMode?: PermissionMode | null;
   messages: TranscriptMessage[];
   terminalInput: string;
   selectedTerminalProcessId: string | null;
@@ -102,7 +103,6 @@ export function useAppInteractionActions({
   workspaceRoot,
   providerKeyMissing,
   isWorking,
-  permissionMode,
   messages,
   terminalInput,
   selectedTerminalProcessId,
@@ -172,7 +172,6 @@ export function useAppInteractionActions({
     setIsWorking(true);
     setStatus("Sending...");
     try {
-      await setPermissionMode(config, selected.id, permissionMode);
       await sendMessage(
         config,
         selected.id,
@@ -333,6 +332,7 @@ export function useAppInteractionActions({
       composerState.rememberPrompt(text);
       composerState.clear();
       try {
+        if (selected) await permissionModeSettled(selected.id);
         await driverSend(text, undefined, attachments.length ? attachments : undefined);
       } catch (err) {
         restorePrompt({ text, attachments, references }, attachments.length > 0);

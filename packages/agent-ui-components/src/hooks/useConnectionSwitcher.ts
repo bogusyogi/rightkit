@@ -16,6 +16,9 @@ export interface ConnectionEditorState {
   authHeaderName: string;
   secret: string;
   trustPrivateNetwork: boolean;
+  /** Not edited here; sent back as saved. */
+  publicHeaders?: EditableConnectionInput["publicHeaders"];
+  manualModelIds?: EditableConnectionInput["manualModelIds"];
 }
 
 const EMPTY_EDITOR: ConnectionEditorState = {
@@ -38,6 +41,9 @@ function editorForProfile(profile: ConnectionProfile): ConnectionEditorState {
     protocol: profile.protocol,
     authKind: profile.authKind,
     authHeaderName: profile.authHeaderName ?? "",
+    trustPrivateNetwork: profile.trustPrivateNetwork ?? false,
+    publicHeaders: profile.publicHeaders,
+    manualModelIds: profile.manualModelIds,
   };
 }
 
@@ -108,8 +114,8 @@ export function useConnectionSwitcher({
       protocol: editor.protocol,
       authKind: editor.authKind,
       authHeaderName: editor.authHeaderName.trim() || null,
-      publicHeaders: {},
-      manualModelIds: [],
+      publicHeaders: editor.publicHeaders ?? {},
+      manualModelIds: editor.manualModelIds ?? [],
       trustPrivateNetwork: editor.trustPrivateNetwork,
     };
     if (!input.name || !input.normalizedBaseUrl) return;
