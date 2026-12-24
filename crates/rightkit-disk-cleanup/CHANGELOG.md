@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.8
+- Fixed (Windows): a drive whose Recycle Bin cannot be read (a locked one) no longer fails the undo and the history of items on another drive. Needs `rightkit-fs` 0.5.6. Written, not compiled.
 - Additive, from a host: `drive_list` and additions to `cleanup_runs`, `compress_run`, `storage_index` and `cli::volumes`. Written, not compiled.
 - `cli::volumes::MountedDisk`, in no published version yet, gains `not_responding`; `cli::volumes::is_disk_image_within` is public. Written, not compiled.
 - Additive, moved from a host: `installer_card::ImageCardFlow` (Windows), the card for a mounted installer image. Not compiled or run.

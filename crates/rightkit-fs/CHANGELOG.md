@@ -2,6 +2,7 @@
 
 ## 0.5.6
 
+- Additive: `trash::list_for`, the trash that holds what was at a path; on Windows only that drive's Recycle Bin is read. Written, not compiled.
 - Additive, from a host: `named` and additions to `tree`. Written, not compiled.
 - Fixed, not compiled: `publish_dir_retaining` and `RetainedPublish::rollback` work on a volume without an exclusive rename (exFAT, some shares), with the same directory fallback as `publish_dir`. They were refused there.
 - Fixed, not compiled: `RetainedPublish::commit` also removes read-only files of the previous tree (Windows), as `publish_dir` does.
