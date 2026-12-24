@@ -313,19 +313,6 @@ mod imp {
         }
     }
 
-    #[cfg(test)]
-    mod tests {
-        use super::literal_argument;
-
-        #[test]
-        fn a_final_semicolon_is_typed_not_read_as_a_separator() {
-            assert_eq!(literal_argument("ls;"), r"ls\;");
-            assert_eq!(literal_argument(";"), r"\;");
-            assert_eq!(literal_argument(r"find . \;"), r"find . \\;");
-            assert_eq!(literal_argument("a; b"), "a; b");
-        }
-    }
-
     /// `chat_term_write`. `args`: `chat`, `text` (1 to 1000 characters, no control characters),
     /// `enter` (press Return afterwards), `approval`.
     pub fn write(settings: &Settings, origin: Origin, args: &Value) -> Result<Value> {
@@ -413,6 +400,19 @@ mod imp {
             "returned": typed,
             "bytes": typed,
         }))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::literal_argument;
+
+        #[test]
+        fn a_final_semicolon_is_typed_not_read_as_a_separator() {
+            assert_eq!(literal_argument("ls;"), r"ls\;");
+            assert_eq!(literal_argument(";"), r"\;");
+            assert_eq!(literal_argument(r"find . \;"), r"find . \\;");
+            assert_eq!(literal_argument("a; b"), "a; b");
+        }
     }
 }
 

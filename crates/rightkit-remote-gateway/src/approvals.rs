@@ -108,17 +108,6 @@ fn clean_summary(text: &str) -> String {
         .collect()
 }
 
-#[cfg(test)]
-mod display_tests {
-    #[test]
-    fn a_summary_cannot_be_reordered_or_carry_unseen_characters() {
-        assert_eq!(
-            super::clean_summary("rm a\u{202e}txt\u{2066}b\u{200b}c\nd \u{e9}"),
-            "rm a txt b c d \u{e9}"
-        );
-    }
-}
-
 fn origin_name(origin: Origin) -> &'static str {
     origin.as_str()
 }
@@ -1230,4 +1219,15 @@ pub fn serve_revoke(family: &str) -> Result<usize> {
         super::unlock::forget_all_tokens()?;
     }
     Ok(removed)
+}
+
+#[cfg(test)]
+mod display_tests {
+    #[test]
+    fn a_summary_cannot_be_reordered_or_carry_unseen_characters() {
+        assert_eq!(
+            super::clean_summary("rm a\u{202e}txt\u{2066}b\u{200b}c\nd \u{e9}"),
+            "rm a txt b c d \u{e9}"
+        );
+    }
 }
