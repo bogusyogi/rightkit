@@ -143,6 +143,15 @@ impl KeyManager {
         self.read_version(version)
     }
 
+    /// Every key this device holds, newest version first.
+    pub(crate) fn held(&self) -> Result<Vec<DataKey>> {
+        let mut keys = vec![self.require_current()?];
+        for version in (1..keys[0].version()).rev() {
+            keys.extend(self.read_version(version)?);
+        }
+        Ok(keys)
+    }
+
     /// The held key (current or an older version) with this id, scanning versions newest first.
     pub fn find_by_id(&self, id: &KeyId) -> Result<Option<DataKey>> {
         let Some(current) = self.read_pointer()? else {

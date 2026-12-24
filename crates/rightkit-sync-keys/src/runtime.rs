@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rightkit_sync::adapter::Rows;
@@ -25,8 +25,8 @@ use rightkit_sync::{
 use serde_json::{json, Value};
 
 use crate::{
-    Deadman, HostKeys, KeyManager, LocalCopy, NoticeOutcome, RevokeWipe, SyncKeys, ZoneKeys,
-    REVOKED_ZONE,
+    Deadman, Delivery, HostKeys, KeyId, KeyManager, KeyProvider, LocalCopy, NoticeOutcome,
+    Revocation, RevokeWipe, SyncKeys, ZoneKey, ZoneKeys, REVOKED_ZONE,
 };
 
 /// A refused call: an error code and its message.
@@ -235,12 +235,51 @@ struct Running {
     carrier: Option<Box<dyn JournalCarrier>>,
 }
 
+/// Zone keys that seal under one held version instead of the current one: a revoked computer can read only what is sealed with the
+/// key it was given.
+struct KeysAt {
+    keys: ZoneKeys,
+    version: u32,
+}
+
+impl KeyProvider for KeysAt {
+    fn current_key(&self) -> crate::Result<ZoneKey> {
+        self.keys
+            .key_by_version(self.version)?
+            .ok_or(crate::Error::UnknownKey)
+    }
+
+    fn key_by_id(&self, key_id: &KeyId) -> crate::Result<Option<ZoneKey>> {
+        self.keys.key_by_id(key_id)
+    }
+
+    fn key_by_version(&self, version: u32) -> crate::Result<Option<ZoneKey>> {
+        self.keys.key_by_version(version)
+    }
+}
+
+fn sealed(
+    client: &rightkit_http::Client,
+    tokens: &Arc<CachedTokens>,
+    zone: &'static str,
+    keys: Arc<dyn KeyProvider>,
+) -> Arc<dyn Backend> {
+    let drive = DriveBackend::new(client.clone(), tokens.clone(), DriveConfig::new(zone));
+    Arc::new(EncryptingBackend::new_versioned(
+        Arc::new(drive),
+        zone,
+        Arc::new(SyncKeys::new(keys)),
+    ))
+}
+
 /// The sync of one application, kept in a `static`.
 pub struct SyncRuntime {
     host: &'static dyn SyncHost,
     running: Mutex<Option<Running>>,
     status: SharedStatus,
     stop: AtomicBool,
+    /// A wipe was started and has not finished. A pass in progress stops at its next step, and no round runs.
+    wiping: OnceLock<Arc<AtomicBool>>,
     carried: Mutex<Option<JournalRound>>,
     requested_from: Mutex<Option<String>>,
 }
@@ -296,6 +335,7 @@ impl SyncRuntime {
             running: Mutex::new(None),
             status: SharedStatus::new(),
             stop: AtomicBool::new(false),
+            wiping: OnceLock::new(),
             carried: Mutex::new(None),
             requested_from: Mutex::new(None),
         }
@@ -304,7 +344,9 @@ impl SyncRuntime {
     pub fn start(&'static self) {
         if !spawn_pass_thread(
             &self.stop,
-            move || self.resume_wipe(),
+            move || {
+                self.finish_wipe();
+            },
             move || self.run_once(),
             move || self.status.set_error("pass_panicked"),
         ) {
@@ -320,6 +362,10 @@ impl SyncRuntime {
         self.host.keys()
     }
 
+    fn wiping(&self) -> &Arc<AtomicBool> {
+        self.wiping.get_or_init(Arc::default)
+    }
+
     fn sealed_drive(
         &self,
         client: &rightkit_http::Client,
@@ -329,13 +375,7 @@ impl SyncRuntime {
     ) -> Result<(Arc<dyn Backend>, ZoneKeys), String> {
         let zone_keys =
             ZoneKeys::new(manager.clone(), self.keys().app(), zone).map_err(|e| e.to_string())?;
-        let provider = Arc::new(SyncKeys::new(Arc::new(zone_keys.clone())));
-        let drive = DriveBackend::new(client.clone(), tokens.clone(), DriveConfig::new(zone));
-        let backend: Arc<dyn Backend> = Arc::new(EncryptingBackend::new_versioned(
-            Arc::new(drive),
-            zone,
-            provider,
-        ));
+        let backend = sealed(client, tokens, zone, Arc::new(zone_keys.clone()));
         Ok((backend, zone_keys))
     }
 
@@ -363,11 +403,12 @@ impl SyncRuntime {
                 .sealed_drive(&client, &tokens, &manager, family.zone())
                 .map_err(|e| fail("sync_setup_failed", e))?;
             let account_tokens = tokens.clone();
+            let wiping = self.wiping().clone();
             let auth = Arc::new(KeyedAuth::new(
                 DriveAuth::new(tokens.clone()),
                 move || zone_keys.account_scope().ok(),
                 move || account_tokens.account(),
-                move || host.switches().sync,
+                move || host.switches().sync && !wiping.load(Ordering::SeqCst),
             ));
             let ledger = FileStorage::new(
                 host.state_dir()
@@ -469,8 +510,29 @@ impl SyncRuntime {
     fn run_once(&self) {
         let switches = self.host.switches();
         let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        let mut wiping = self.wiping().load(Ordering::SeqCst);
+        if !wiping && switches.sync && running.is_none() {
+            match self.wipe_marked() {
+                Ok(marked) => wiping = marked,
+                Err(_) => {
+                    self.status.set_error("sync_key_unavailable");
+                    return;
+                }
+            }
+        }
+        if wiping {
+            *running = None;
+            self.status.reset();
+            if self.finish_wipe() {
+                self.wipe_done();
+            } else {
+                self.status.set_error("wipe_unfinished");
+            }
+            return;
+        }
         if !switches.sync {
             *running = None;
+            self.deadman().restart();
             self.status.reset();
             return;
         }
@@ -487,17 +549,39 @@ impl SyncRuntime {
             return;
         };
         let now_ms = rightkit_time::unix_millis_now();
-        if self.learned_of_revocation(run) {
-            *running = None;
-            self.status.reset();
-            return;
+        let revocation = self.learned_of_revocation(run);
+        match &revocation {
+            Revocation::Wiped => {
+                *running = None;
+                self.wipe_done();
+                return;
+            }
+            Revocation::Unfinished(error) => {
+                self.wiping().store(true, Ordering::SeqCst);
+                self.host
+                    .step_failed("sync.wipe_failed", &error.to_string());
+                *running = None;
+                self.status.reset();
+                self.status.set_error("wipe_unfinished");
+                return;
+            }
+            Revocation::NotRevoked | Revocation::Unreached => {}
         }
-        let reached = self.round(run, now_ms);
+        // A family can fail in every round (it waits for the owner's consent or for a new key) while the account is reached.
+        let reached = self.round(run, now_ms) || revocation == Revocation::NotRevoked;
         if reached {
             self.deadman().record_heard(now_ms);
-        } else if switches.deadman && self.deadman().due(now_ms) && self.self_wipe().is_ok() {
+        } else if switches.deadman && self.deadman().count_failed_round(now_ms) {
+            self.wiping().store(true, Ordering::SeqCst);
             *running = None;
             self.status.reset();
+            match self.self_wipe() {
+                Ok(()) => self.wipe_done(),
+                Err(error) => {
+                    self.host.step_failed("sync.wipe_failed", &error);
+                    self.status.set_error("wipe_unfinished");
+                }
+            }
         }
     }
 
@@ -514,25 +598,38 @@ impl SyncRuntime {
             .self_wipe(&self.host.copies(), || self.keys().manager())
     }
 
-    fn learned_of_revocation(&self, run: &Running) -> bool {
-        crate::learned_of_revocation(run.revoked.as_ref(), &run.device, || {
-            let manager = self.keys().manager().ok()?;
+    fn learned_of_revocation(&self, run: &Running) -> Revocation {
+        let Ok(manager) = self.keys().manager() else {
+            return Revocation::Unreached;
+        };
+        let Ok(Some(key)) = manager.current() else {
+            return Revocation::Unreached;
+        };
+        crate::learned_of_revocation(run.revoked.as_ref(), &run.device, key.version(), || {
             RevokeWipe::new(manager, run.device.clone(), self.host.copies()).ok()
         })
     }
 
-    fn publish_revocation(
-        &self,
-        manager: &KeyManager,
-        device: &str,
-        notice: &[u8],
-    ) -> Result<(), String> {
-        let tokens = Arc::new(CachedTokens::new(self.host));
-        let (backend, _) = self.sealed_drive(&drive_client(), &tokens, manager, REVOKED_ZONE)?;
-        crate::publish_revocation(backend.as_ref(), device, notice)
+    /// Nothing of this computer's sync is left. Its clock goes too: approved again, it starts anew.
+    fn wipe_done(&self) {
+        self.deadman().restart();
+        self.wiping().store(false, Ordering::SeqCst);
+        self.status.reset();
     }
 
-    fn resume_wipe(&self) {
+    /// Whether a wipe was started and not finished, by an earlier run of the application too.
+    fn wipe_marked(&self) -> Result<bool, String> {
+        if self.deadman().is_pending() {
+            return Ok(true);
+        }
+        self.keys()
+            .manager()?
+            .wipe_pending()
+            .map_err(|e| e.to_string())
+    }
+
+    /// Finishes a wipe that was started and not finished. `false` when one is still unfinished: no round runs until it is.
+    fn finish_wipe(&self) -> bool {
         if let (Ok(manager), Some(device)) = (self.keys().manager(), self.host.device_id()) {
             if let Ok(wipe) = RevokeWipe::new(manager, device, self.host.copies()) {
                 if let Err(error) = wipe.resume() {
@@ -543,6 +640,9 @@ impl SyncRuntime {
         }
         self.deadman()
             .resume(&self.host.copies(), || self.keys().manager());
+        let unfinished = matches!(self.wipe_marked(), Ok(true));
+        self.wiping().store(unfinished, Ordering::SeqCst);
+        !unfinished
     }
 
     /// The host's UI and command-line calls. Which of them need the owner is the host's to enforce before it calls.
@@ -726,16 +826,30 @@ impl SyncRuntime {
             .device_id()
             .ok_or_else(|| fail("sync_no_device", "this computer has no device id yet"))?;
         let issued_at = rightkit_time::unix_millis_now() / 1000;
+        let (client, tokens) = (drive_client(), Arc::new(CachedTokens::new(self.host)));
+        let zone_keys = ZoneKeys::new(manager.clone(), self.keys().app(), REVOKED_ZONE)
+            .map_err(|e| fail("sync_revoke_failed", e.to_string()))?;
         let report = crate::revoke_device(
             &manager,
             &issuer,
             device,
             issued_at,
-            |notice| self.publish_revocation(&manager, device, notice).is_ok(),
-            |notice| {
-                self.host
-                    .peer_json(device, "sync.wipe", &json!({ "notice": b64(notice) }))
-                    .is_ok()
+            |version, notice| {
+                let keys = Arc::new(KeysAt {
+                    keys: zone_keys.clone(),
+                    version,
+                });
+                let zone = sealed(&client, &tokens, REVOKED_ZONE, keys);
+                crate::publish_revocation(zone.as_ref(), device, version, notice).is_ok()
+            },
+            |notice| match self.host.peer_json(
+                device,
+                "sync.wipe",
+                &json!({ "notice": b64(notice) }),
+            ) {
+                Ok(answer) if answer["outcome"] == "wiped" => Delivery::Wiped,
+                Ok(_) => Delivery::NotAccepted,
+                Err(_) => Delivery::Unreached,
             },
         )
         .map_err(|e| fail("sync_revoke_failed", e.to_string()))?;
@@ -801,10 +915,16 @@ impl SyncRuntime {
                 let wipe = RevokeWipe::new(manager, me, self.host.copies())
                     .map_err(|e| ("sync_wipe_failed".to_string(), e.to_string()))?;
                 let outcome = wipe
-                    .handle_notice(&notice)
+                    .handle_notice_with(&notice, || {
+                        // The pass in progress stops at its next step. The lock is kept until the erase is over.
+                        self.wiping().store(true, Ordering::SeqCst);
+                        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+                        *running = None;
+                        running
+                    })
                     .map_err(|e| ("sync_wipe_failed".to_string(), e.to_string()))?;
                 if outcome == NoticeOutcome::Wiped {
-                    self.forget_running();
+                    self.wipe_done();
                 }
                 Ok(json!({ "outcome": match outcome {
                     NoticeOutcome::Wiped => "wiped",
@@ -830,3 +950,7 @@ fn grant_consent(run: &mut Running, family: &str, to: &str) -> Result<(), Consen
         .grant_consent(to, ConsentChoice::Merge)
         .map_err(|e| ConsentError::Refused(e.to_string()))
 }
+
+#[cfg(test)]
+#[path = "runtime_tests.rs"]
+mod tests;
