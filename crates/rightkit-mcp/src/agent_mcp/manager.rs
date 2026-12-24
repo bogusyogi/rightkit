@@ -207,6 +207,23 @@ impl Default for McpManager {
     }
 }
 
+/// The rows a server name stands for. Gates get the name from a qualified tool name, where it is
+/// lower case with `_` for every other character, while the rows are kept under the configured
+/// name: `My-Server` must be found as `my_server`, or its limits would not apply. Several rows
+/// can match; dispatch refuses such a name, and a gate takes the strictest.
+fn rows_for<'a, T>(
+    rows: &'a HashMap<String, T>,
+    server_name: &'a str,
+) -> impl Iterator<Item = &'a T> + 'a {
+    let exact = rows.get(server_name);
+    let cleaned = sanitize_tool_name(server_name, "");
+    exact.into_iter().chain(
+        rows.iter()
+            .filter(move |(name, _)| exact.is_none() && sanitize_tool_name(name, "") == cleaned)
+            .map(|(_, row)| row),
+    )
+}
+
 impl McpManager {
     pub fn set_elicitation_handler(
         &self,
@@ -835,12 +852,12 @@ impl McpManager {
 
     /// Return the configured trust policy for a server.
     pub fn trust_policy(&self, server_name: &str) -> Option<&McpTrustPolicy> {
-        self.trust_policies.get(server_name)
+        rows_for(&self.trust_policies, server_name).next()
     }
 
     /// Return the configured runtime channel permissions for a server.
     pub fn channel_permissions(&self, server_name: &str) -> Option<&McpChannelPermissions> {
-        self.channel_permissions.get(server_name)
+        rows_for(&self.channel_permissions, server_name).next()
     }
 
     /// Whether a server may be used by the active UI/remote channel.
@@ -849,25 +866,21 @@ impl McpManager {
     /// existing `.mcp.json` files. Operators can opt into narrower policy by setting one or more
     /// explicit allowed channel ids.
     pub fn is_channel_allowed(&self, server_name: &str, channel: &str) -> bool {
-        let Some(permissions) = self.channel_permissions(server_name) else {
-            return true;
-        };
-        if permissions.allowed_channels.is_empty() {
-            return true;
-        }
-        permissions
-            .allowed_channels
-            .iter()
-            .any(|allowed| allowed.eq_ignore_ascii_case(channel))
+        rows_for(&self.channel_permissions, server_name).all(|permissions| {
+            permissions.allowed_channels.is_empty()
+                || permissions
+                    .allowed_channels
+                    .iter()
+                    .any(|allowed| allowed.eq_ignore_ascii_case(channel))
+        })
     }
 
     /// Whether a server allows tools that are not explicitly read-only.
     ///
     /// Servers without a channel-permissions row keep legacy behavior and allow all tool calls.
     pub fn is_mutating_allowed(&self, server_name: &str) -> bool {
-        self.channel_permissions(server_name)
-            .map(|permissions| permissions.allow_mutating)
-            .unwrap_or(true)
+        rows_for(&self.channel_permissions, server_name)
+            .all(|permissions| permissions.allow_mutating)
     }
 
     /// Whether a discovered tool can be invoked under the server's mutating-call policy.
