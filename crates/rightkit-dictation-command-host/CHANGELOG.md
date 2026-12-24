@@ -2,7 +2,7 @@
 
 ## 0.4.0 (unpublished)
 
-- `DeliveryConfig::standard`: the bounds the dictation apps ship with. Moved from a host app. Additive. Written, not compiled.
+- `DeliveryConfig::standard` and `StreamingConfig::STANDARD`: the bounds the dictation apps ship with. Moved from a host app. Additive. Written, not compiled.
 - **Breaking:** requires `rightkit-dictation-core` 0.4; its `RecordingContext` and `LastPasteCase` are in the public API.
 - Dependency requirements raised to the versions published with this release.
 

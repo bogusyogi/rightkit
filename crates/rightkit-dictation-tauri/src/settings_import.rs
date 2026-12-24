@@ -150,6 +150,95 @@ fn object(blob: &SettingsBlob) -> Result<Map<String, Value>, String> {
     }
 }
 
+/// The offered settings in which `source` differs from `held`. A held value that is not the default
+/// is a conflict, and so is a history retention that would delete history that is kept now.
+fn setting_differences(
+    source: &SettingsBlob,
+    held: &SettingsBlob,
+    default: &SettingsBlob,
+    keys: &[&'static str],
+    maps: &[&'static str],
+) -> Result<Vec<ImportItem>, String> {
+    let shortens_history = source.history_retention_or_default().cutoff_ms(u64::MAX)
+        > held.history_retention_or_default().cutoff_ms(u64::MAX);
+    let source = object(source)?;
+    let current = object(held)?;
+    let default = object(default)?;
+    let mut items = Vec::new();
+    for key in keys.iter().copied() {
+        let value = source.get(key).cloned().unwrap_or(Value::Null);
+        let held = current.get(key).cloned().unwrap_or(Value::Null);
+        if value.is_null() || value == held {
+            continue;
+        }
+        let deletes_history = key == "history_retention" && shortens_history;
+        let conflict = deletes_history || (!held.is_null() && default.get(key) != Some(&held));
+        items.push(ImportItem {
+            id: key.to_string(),
+            key,
+            entry: None,
+            value,
+            current: held,
+            conflict,
+            deletes_history,
+        });
+    }
+    for key in maps.iter().copied() {
+        let Some(entries) = source.get(key).and_then(Value::as_object) else {
+            continue;
+        };
+        for (entry, value) in entries {
+            let held = current
+                .get(key)
+                .and_then(|map| map.get(entry))
+                .cloned()
+                .unwrap_or(Value::Null);
+            if *value == held {
+                continue;
+            }
+            items.push(ImportItem {
+                id: format!("{key}:{entry}"),
+                key,
+                entry: Some(entry.clone()),
+                value: value.clone(),
+                conflict: !held.is_null(),
+                current: held,
+                deletes_history: false,
+            });
+        }
+    }
+    Ok(items)
+}
+
+/// Add to `rest` each map whose imported entries go back to what they were. An entry the user
+/// changed after the import stays as it is.
+fn put_back_entries(
+    rest: &mut BTreeMap<String, Value>,
+    current: &Map<String, Value>,
+    entries: &[JournalEntry],
+) {
+    for added in entries {
+        let map = rest.entry(added.key.clone()).or_insert_with(|| {
+            current
+                .get(&added.key)
+                .filter(|value| value.is_object())
+                .cloned()
+                .unwrap_or_else(|| Value::Object(Map::new()))
+        });
+        let Some(map) = map.as_object_mut() else {
+            continue;
+        };
+        if map.get(&added.entry) != Some(&added.imported) {
+            continue;
+        }
+        if added.before.is_null() {
+            map.remove(&added.entry);
+        } else {
+            map.insert(added.entry.clone(), added.before.clone());
+        }
+    }
+}
+
 /// The import of one application, for a `static`. Its calls take turns.
 pub struct SettingsImport {
     spec: ImportSpec,
@@ -228,56 +317,13 @@ impl SettingsImport {
             return Err(self.spec.text.source_too_new.to_string());
         }
         migrate(&mut source);
-        let held_blob = self.settings();
-        let shortens_history = source.history_retention_or_default().cutoff_ms(u64::MAX)
-            > held_blob.history_retention_or_default().cutoff_ms(u64::MAX);
-        let source = object(&source)?;
-        let current = object(&held_blob)?;
-        let default = object(&(self.spec.defaults)())?;
-        let mut items = Vec::new();
-        for key in self.spec.keys.iter().copied() {
-            let value = source.get(key).cloned().unwrap_or(Value::Null);
-            let held = current.get(key).cloned().unwrap_or(Value::Null);
-            if value.is_null() || value == held {
-                continue;
-            }
-            let deletes_history = key == "history_retention" && shortens_history;
-            let conflict = deletes_history || (!held.is_null() && default.get(key) != Some(&held));
-            items.push(ImportItem {
-                id: key.to_string(),
-                key,
-                entry: None,
-                value,
-                current: held,
-                conflict,
-                deletes_history,
-            });
-        }
-        for key in self.spec.maps.iter().copied() {
-            let Some(entries) = source.get(key).and_then(Value::as_object) else {
-                continue;
-            };
-            for (entry, value) in entries {
-                let held = current
-                    .get(key)
-                    .and_then(|map| map.get(entry))
-                    .cloned()
-                    .unwrap_or(Value::Null);
-                if *value == held {
-                    continue;
-                }
-                items.push(ImportItem {
-                    id: format!("{key}:{entry}"),
-                    key,
-                    entry: Some(entry.clone()),
-                    value: value.clone(),
-                    conflict: !held.is_null(),
-                    current: held,
-                    deletes_history: false,
-                });
-            }
-        }
-        Ok(items)
+        setting_differences(
+            &source,
+            &self.settings(),
+            &(self.spec.defaults)(),
+            self.spec.keys,
+            self.spec.maps,
+        )
     }
 
     fn new_terms(&self, dir: &Path) -> Result<Vec<(String, Vec<String>)>, String> {
@@ -476,26 +522,7 @@ impl SettingsImport {
                 commit(Value::Object(one))?;
             }
         }
-        for added in &journal.entries {
-            let map = rest.entry(added.key.clone()).or_insert_with(|| {
-                current
-                    .get(&added.key)
-                    .filter(|value| value.is_object())
-                    .cloned()
-                    .unwrap_or_else(|| Value::Object(Map::new()))
-            });
-            let Some(map) = map.as_object_mut() else {
-                continue;
-            };
-            if map.get(&added.entry) != Some(&added.imported) {
-                continue;
-            }
-            if added.before.is_null() {
-                map.remove(&added.entry);
-            } else {
-                map.insert(added.entry.clone(), added.before.clone());
-            }
-        }
+        put_back_entries(&mut rest, &current, &journal.entries);
         if !rest.is_empty() {
             (self.spec.store)().restore_keys(&rest)?;
             self.spec.surfaces.after_restore(&rest, "migration_undo");
@@ -513,6 +540,7 @@ impl SettingsImport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rightkit_transcript_library::history::HistoryRetention;
 
     #[test]
     fn a_second_import_keeps_the_first_values_to_go_back_to() {
@@ -532,5 +560,57 @@ mod tests {
         assert_eq!(saved.entries.len(), 1);
         assert_eq!(saved.entries[0].imported, Value::from("two"));
         assert_eq!(saved.terms, ["alpha", "beta"]);
+    }
+
+    #[test]
+    fn a_shorter_retention_is_flagged_even_over_the_default() {
+        let keep = |retention| SettingsBlob {
+            history_retention: Some(retention),
+            ..SettingsBlob::default()
+        };
+        let differ = |source, held| {
+            let items = setting_differences(
+                &keep(source),
+                &keep(held),
+                &keep(HistoryRetention::Forever),
+                &["history_retention"],
+                &[],
+            )
+            .unwrap();
+            (items[0].conflict, items[0].deletes_history)
+        };
+        use HistoryRetention::{Forever, SevenDays, ThirtyDays};
+        assert_eq!(differ(SevenDays, Forever), (true, true));
+        assert_eq!(differ(SevenDays, ThirtyDays), (true, true));
+        assert_eq!(differ(ThirtyDays, SevenDays), (true, false));
+        assert_eq!(differ(Forever, SevenDays), (true, false));
+    }
+
+    #[test]
+    fn undo_leaves_an_entry_the_user_changed_since() {
+        let entry = |name: &str, before: Value| JournalEntry {
+            key: "snippets".into(),
+            entry: name.into(),
+            before,
+            imported: "imported".into(),
+        };
+        let current = Map::from_iter([(
+            "snippets".to_string(),
+            serde_json::json!({ "new": "imported", "old": "imported", "edited": "mine" }),
+        )]);
+        let mut rest = BTreeMap::new();
+        put_back_entries(
+            &mut rest,
+            &current,
+            &[
+                entry("new", Value::Null),
+                entry("old", "earlier".into()),
+                entry("edited", "earlier".into()),
+            ],
+        );
+        assert_eq!(
+            rest["snippets"],
+            serde_json::json!({ "old": "earlier", "edited": "mine" })
+        );
     }
 }
