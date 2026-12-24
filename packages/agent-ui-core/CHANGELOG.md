@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- One edit turned every CRLF of a file into LF; `keepLineEndings` keeps an all-CRLF file so. Not compiled.
+- Editing a saved connection lost its private-network trust, headers and models; profiles now carry them. Not compiled.
+- A session showed "Ask first" whatever its mode; `permissionLabel(null)` is empty and `SessionRow` has `permissionMode`. Not compiled.
 - **Breaking:** `saveSkill` and `updateMarketplaceSkill` take `expectedFingerprint`; `SkillReadResponse` and `SkillSaveResponse` have `fingerprint`.
 
 - `SkillVersionRecord` has `previousContent`, the text a quarantine replaced.

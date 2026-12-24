@@ -49,8 +49,9 @@ interface UseAppShellActionsParams {
   setGitInfo: (value: { current: string; branches: string[] } | null) => void;
   config: DaemonConfig | null;
   selected: SessionRow | null;
-  permissionMode: PermissionMode;
-  setPermissionModeState: (value: PermissionMode) => void;
+  /** Null until the session's mode has been read. */
+  permissionMode: PermissionMode | null;
+  setPermissionModeState: (value: PermissionMode | null) => void;
   setStatus: (value: string) => void;
   messageOf: (error: unknown, fallback: string) => string;
   composerState: {
@@ -150,6 +151,8 @@ export function useAppShellActions(params: UseAppShellActionsParams) {
   }
 
   async function cyclePermissionMode(permissionCycle: PermissionMode[]) {
+    // Cycling from a mode not yet read would write one nobody chose.
+    if (!permissionMode) return;
     const next =
       permissionCycle[(permissionCycle.indexOf(permissionMode) + 1) % permissionCycle.length];
     await selectPermissionMode(next);

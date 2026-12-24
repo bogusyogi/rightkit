@@ -98,6 +98,13 @@ function mount() {
 
 const named = (seen, name) => seen.log.filter((entry) => entry[0] === name);
 
+test("writing to a reopened plan session leaves its permission mode alone", async () => {
+  const { actions } = mount();
+  await actions.sendSessionMessage("look around");
+  assert.equal(calls.filter((call) => call.path === "/sessions/s1/messages").length, 1);
+  assert.deepEqual(calls.filter((call) => call.path.includes("permission")), []);
+});
+
 test("the typed command is echoed into the transcript", async () => {
   const { actions, seen } = mount();
   await actions.runSlashCommand("/audit now");

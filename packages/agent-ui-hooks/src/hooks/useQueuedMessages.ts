@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
-import { sendMessage, setPermissionMode, steerMessage } from "@rightkit/agent-ui-core/lib/daemon";
+import { sendMessage, steerMessage } from "@rightkit/agent-ui-core/lib/daemon";
 import type { Attachment, PermissionMode } from "@rightkit/agent-ui-core/lib/daemon";
 import { removeStored, reportFailure, writeStored } from "@rightkit/agent-ui-core/lib/failures";
 import { DaemonApiError } from "@rightkit/agent-ui-core/lib/generated/daemon-openapi";
@@ -30,7 +30,8 @@ interface UseQueuedMessagesOptions {
   readySessionId: string | null;
   isWorking: boolean;
   hasPendingApproval: boolean;
-  permissionMode: PermissionMode;
+  /** No longer read: only the mode picker writes a session's permission mode. */
+  permissionMode?: PermissionMode | null;
   messages: TranscriptMessage[];
   addPendingUserNonce: (nonce: string) => void;
   dropPendingUserNonce: (nonce: string) => boolean;
@@ -143,7 +144,6 @@ export function useQueuedMessages({
   readySessionId,
   isWorking,
   hasPendingApproval,
-  permissionMode,
   messages,
   addPendingUserNonce,
   dropPendingUserNonce,
@@ -359,12 +359,6 @@ export function useQueuedMessages({
     };
     const dispatch = async () => {
       try {
-        await setPermissionMode(activeConfig, sid, permissionMode);
-      } catch (err) {
-        fail(err);
-        return;
-      }
-      try {
         await sendMessage(
           activeConfig,
           sid,
@@ -393,8 +387,7 @@ export function useQueuedMessages({
     onMessagesChanged,
     onStatus,
     onWorking,
-    permissionMode,
-    queues,
+      queues,
     readySessionId,
     sessionId,
     settledCount,

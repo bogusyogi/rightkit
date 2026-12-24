@@ -1,6 +1,19 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- The file tree jumped to the active row on a folder click or file change, and Enter opened a row other than the focused one; it now scrolls only when the active row moves, and a clicked or focused row is active. Not compiled.
+- The browser address, zoom, viewport and profile fields were overwritten while typing; they now change only when the value does. Not compiled.
+- Review showed "no diff body available" after the agent used a tool; the open diff is now read again. Not compiled.
+- A file edited again after Keep or Undo still showed kept or reverted; it now shows as unreviewed. Not compiled.
+- A refused browser action showed nothing; the pane now shows why. Not compiled.
+- Quiet hours such as "9:00-17:00" were silently dropped; one-digit hours are accepted and an unreadable window stops the save and is named. Not compiled.
+- **Breaking:** `splitTrigger` is gone (it listed every bot trigger as cron); show the trigger's `schedule` and `expression`. Not compiled.
+- Quick open listed only root names, folders included; it now lists files by path and, given `search`, finds nested ones through the daemon. Not compiled.
+- Editing a saved connection unticked "Trust private network" and wiped headers and manual models; they are now kept. Not compiled.
+- A dropped file that is not an image showed as attached and vanished on send; it is now refused with a message. Not compiled.
+- The "while you were away" card was never offered; returning to a session that moved on now offers it. Not compiled.
+- **Breaking:** changing session showed, and the next message applied, "Ask"; the mode is now read from the session, is `null` until read, and `setPermissionModeState` takes a state updater. Not compiled.
+- A failed CLI sign-in said nothing; `onLoginCliProvider` now rejects with the reason. Not compiled.
 - **Breaking:** `useSkillsRuntime` never saves over a skill that changed since it was read: the draft stays, `skillConflict` has the newer skill, and `keepSkillDraft` or `inspectSkill` settles it. `SettingsPaneProps` requires `skillConflict`, `onReReadSkill` and `onKeepSkillDraft`. Text typed while a save runs stays, and a late answer for one skill no longer lands in another.
 
 - `useTelegramState` also returns `failures` and `reset`; `useSessionLifecycle` uses the shared `parseToolList`.

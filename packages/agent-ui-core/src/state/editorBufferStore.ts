@@ -51,6 +51,16 @@ export interface EditorBuffer {
   externalChanged: boolean;
 }
 
+/**
+ * A textarea gives back LF line ends. When every line of `baseline` ends CRLF, so does every line of
+ * `content`; a mixed or LF baseline leaves the text as it is.
+ */
+export function keepLineEndings(content: string, baseline: string): string {
+  const lines = baseline.split("\n").length - 1;
+  if (lines === 0 || baseline.split("\r\n").length - 1 !== lines) return content;
+  return content.replace(/\r?\n/g, "\r\n");
+}
+
 export type ExternalChangeOutcome = "none" | "reload" | "flag";
 
 /**
@@ -144,10 +154,11 @@ export const useEditorBufferStore = create<EditorBufferStoreState>((set, get) =>
     });
   },
 
-  updateContent(bufferId, content) {
+  updateContent(bufferId, typed) {
     set((state) => {
       const buffer = state.buffers[bufferId];
       if (!buffer) return state;
+      const content = keepLineEndings(typed, buffer.baselineContent);
       return {
         buffers: {
           ...state.buffers,

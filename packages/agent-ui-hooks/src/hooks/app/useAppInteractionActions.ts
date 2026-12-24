@@ -10,7 +10,6 @@ import {
   rewindSession,
   runCommand,
   sendMessage,
-  setPermissionMode,
   writeExecutionProcessStdin,
   type Attachment,
   type PermissionMode,
@@ -61,7 +60,8 @@ interface UseAppInteractionActionsParams {
   workspaceRoot: string;
   providerKeyMissing: boolean;
   isWorking: boolean;
-  permissionMode: PermissionMode;
+  /** No longer read: only the mode picker writes a session's permission mode. */
+  permissionMode?: PermissionMode | null;
   messages: TranscriptMessage[];
   terminalInput: string;
   selectedTerminalProcessId: string | null;
@@ -103,7 +103,6 @@ export function useAppInteractionActions({
   workspaceRoot,
   providerKeyMissing,
   isWorking,
-  permissionMode,
   messages,
   terminalInput,
   selectedTerminalProcessId,
@@ -175,7 +174,6 @@ export function useAppInteractionActions({
     setIsWorking(true);
     setStatus("Sending...");
     try {
-      await setPermissionMode(config, selected.id, permissionMode);
       await sendMessage(
         config,
         selected.id,

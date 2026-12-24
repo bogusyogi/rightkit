@@ -2,6 +2,12 @@
 
 ## 0.2.0 (unpublished)
 
+- One edit turned every CRLF of a memory file into LF; a file that is all CRLF now stays so. Not compiled.
+- A save the server refused (403, 404, 413, 415) said nothing; `useEditorBuffer` now keeps the reason in `status` and `reason` until the next edit. Not compiled.
+- A file that stopped being text under an open draft was set "ready"; it is now flagged. Not compiled.
+- Sending a message rewrote the session's permission mode, turning Plan into Ask; only the mode picker writes it now. Not compiled.
+- A refused browser open, navigate, reload, back or forward showed nothing; the error is now reported. Not compiled.
+- `useAttachmentStaging` takes `imagesOnly`, and `onStatus` says which files were refused. Not compiled.
 - `useAppInteractionActions` runs slash commands through the shared `runCommand`; behaviour is unchanged.
 - Added useHunkDecisions, settleHunkDecision and hunkBodyRows for reviewing a diff hunk by hunk.
 - New `engineState`, `preferClaudeUsage`, `toolResultCount`, `latestTurnTests`, `resultForGroup`, `isSessionEmpty`, `isLearningProposalLocked` and `newestAuditEntriesFirst`.

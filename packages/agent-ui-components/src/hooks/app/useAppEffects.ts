@@ -1,13 +1,14 @@
 import { listen } from "@rightkit/agent-ui-core/host/tauriHost";
 import { invoke } from "@rightkit/agent-ui-core/host/tauriHost";
 import { useDismiss } from "@rightkit/platform-ui/headless";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { registerShortcut } from "@rightkit/agent-ui-core/lib/shortcuts/dispatcher";
 import { useEscapeOwner } from "@rightkit/react-shell/react";
 import {
   getGitBranches,
   getSystemUsername,
   isTauriHost,
+  listSessions,
   type PermissionMode,
 } from "@rightkit/agent-ui-core/lib/daemon";
 import type { PendingApproval } from "@rightkit/agent-ui-hooks/hooks/useApprovals";
@@ -80,7 +81,8 @@ export function useAppEffects(params: {
   /** The host's permissions store, when it keeps its own. Default: this package's store. */
   permissions?: Pick<ReturnType<typeof usePermissionsStore.getState>, "loadWorkspaceTrust" | "resetWorkspaceTrust">;
   resetGoal: () => void;
-  setPermissionModeState: (value: PermissionMode) => void;
+  /** Null means not read yet: show no mode. */
+  setPermissionModeState: React.Dispatch<React.SetStateAction<PermissionMode | null>>;
   setSessionCostUsd: (value: number) => void;
   setContextPercent: (value: number) => void;
   setUsagePromptTokens: (value: number) => void;
@@ -281,10 +283,39 @@ export function useAppEffects(params: {
     loadTelegramStatus,
   ]);
 
+  // The cursor is how much of the open session the user has seen. It follows the transcript while they
+  // are on it, and stays where they left off when they come back to more.
+  const awayRef = useRef({
+    session: null as string | null,
+    length: 0,
+    arriving: true,
+    behind: false,
+    seen: new Map<string, number>(),
+  });
   useEffect(() => {
-    setAwaySummary(null);
-    setAwaySummaryCursor(messagesLength);
-  }, [messagesLength, setAwaySummary, setAwaySummaryCursor]);
+    const away = awayRef.current;
+    if (away.session !== selectedSessionId) {
+      if (away.session && away.length > 0) away.seen.set(away.session, away.length);
+      away.session = selectedSessionId;
+      away.length = 0;
+      away.arriving = true;
+      away.behind = false;
+      setAwaySummary(null);
+      // `messagesLength` still counts the previous session here: offer nothing until this one's arrives.
+      setAwaySummaryCursor(Number.MAX_SAFE_INTEGER);
+      return;
+    }
+    if (!selectedSessionId || messagesLength === 0) return;
+    away.length = messagesLength;
+    if (away.arriving) {
+      away.arriving = false;
+      const seen = away.seen.get(selectedSessionId) ?? messagesLength;
+      away.behind = messagesLength > seen;
+      setAwaySummaryCursor(Math.min(seen, messagesLength));
+    } else if (!away.behind) {
+      setAwaySummaryCursor(messagesLength);
+    }
+  }, [messagesLength, selectedSessionId, setAwaySummary, setAwaySummaryCursor]);
 
   useEffect(() => {
     setTerminalInput("");
@@ -348,7 +379,7 @@ export function useAppEffects(params: {
     resetSubAgents();
     clearQueuedMessages?.();
     resetGoal();
-    setPermissionModeState("ask");
+    setPermissionModeState(null);
   }, [
     clearQueuedMessages,
     resetGoal,
@@ -363,6 +394,23 @@ export function useAppEffects(params: {
     setUsageContextTokens,
     setUsagePromptTokens,
   ]);
+
+  useEffect(() => {
+    if (!config || !selectedSessionId) return;
+    let cancelled = false;
+    void listSessions(config)
+      .then((rows) => {
+        const mode = rows.find((row) => row.id === selectedSessionId)?.permissionMode;
+        // A mode picked while this was loading stays.
+        if (!cancelled && mode) setPermissionModeState((current) => current ?? mode);
+      })
+      .catch((err) => {
+        if (!cancelled) setStatus(messageOf(err, "Permission mode could not be read"));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [config?.url, config?.token, selectedSessionId, setPermissionModeState]);
 
   const anyMenuOpen = showRunMenu || showWorkspaceMenu || showBranchMenu;
   const closeMenus = () => {
