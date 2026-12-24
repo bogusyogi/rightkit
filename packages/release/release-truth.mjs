@@ -24,7 +24,7 @@ export function releaseVersionProblems({ product, app, version, releaseConfig, t
 export function cargoVersionProblems(version, cargoManifests) {
   return Object.entries(cargoManifests).flatMap(([manifest, text]) => {
     const [, crateVersion] = text.match(/^\[package\][^[]*?^version = "([^"]+)"/m) ?? [];
-    return crateVersion === version ? [] : [`${manifest} must use the package version ${version}, not ${crateVersion}`];
+    return crateVersion && crateVersion === version ? [] : [`${manifest} must use the package version ${version}, not ${crateVersion}`];
   });
 }
 
