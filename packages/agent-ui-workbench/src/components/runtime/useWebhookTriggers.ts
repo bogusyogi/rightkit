@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { usePendingConfirm } from "@rightkit/agent-ui-core/hooks/usePendingConfirm";
 import type { WebhookTrigger } from "@rightkit/agent-ui-core/lib/types";
 import type { WebhookTriggerDraft } from "@rightkit/agent-ui-hooks/hooks/useRuntimeAggregates";
 
@@ -20,11 +21,13 @@ export interface UseWebhookTriggersOptions {
   daemonUrl: string;
   pendingId: string | null;
   draft: WebhookTriggerDraft;
+  onDelete: (id: string) => void;
 }
 
 /** Pending-delete and copied state, the save rule and the endpoint copy of a webhook trigger panel. */
-export function useWebhookTriggers({ connected, daemonUrl, pendingId, draft }: UseWebhookTriggersOptions) {
-  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+export function useWebhookTriggers({ connected, daemonUrl, pendingId, draft, onDelete }: UseWebhookTriggersOptions) {
+  const { pending: pendingDelete, ask: requestDelete, cancel: cancelDelete, confirm: confirmDelete } =
+    usePendingConfirm<string>(onDelete);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const saving = pendingId === "create" || pendingId === `edit:${draft.editingId}`;
   const canSave =
@@ -45,7 +48,7 @@ export function useWebhookTriggers({ connected, daemonUrl, pendingId, draft }: U
     }
   };
 
-  return { pendingDelete, setPendingDelete, deleting, copiedId, saving, canSave, copyEndpoint };
+  return { pendingDelete, requestDelete, cancelDelete, confirmDelete, deleting, copiedId, saving, canSave, copyEndpoint };
 }
 
 export function toTriggerProvider(value: string): "github" | "generic" {

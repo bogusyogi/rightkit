@@ -1,4 +1,5 @@
 import { persistentPermissionRuleKey } from "@rightkit/agent-ui-settings/components/settings/tabs/permissions/persistentPermissionRuleKey";
+import { ADD_RULE_PENDING, sessionRulePendingKey } from "@rightkit/agent-ui-settings/components/settings/tabs/permissions/permissionRulePending";
 import { create } from "zustand";
 
 import {
@@ -350,7 +351,7 @@ export const usePermissionsStore = create<PermissionsStoreState>((set, get) => (
     }
     const contextKey = permissionContextKey(config, selectedId);
     const contextRevision = rulesContextRevision;
-    set({ ruleActionPending: "add" });
+    set({ ruleActionPending: ADD_RULE_PENDING });
     try {
       await addPermissionRule(config, selectedId, pattern, get().ruleDraft.effect);
       const contextIsCurrent =
@@ -373,7 +374,7 @@ export const usePermissionsStore = create<PermissionsStoreState>((set, get) => (
     if (!config || !selectedId || get().ruleActionPending) return;
     const contextKey = permissionContextKey(config, selectedId);
     const contextRevision = rulesContextRevision;
-    set({ ruleActionPending: String(rule.index) });
+    set({ ruleActionPending: sessionRulePendingKey(rule) });
     try {
       await deletePermissionRule(config, selectedId, rule.index);
       const contextIsCurrent =
@@ -403,7 +404,7 @@ export const usePermissionsStore = create<PermissionsStoreState>((set, get) => (
     }
     const contextKey = permissionContextKey(config, activeWorkspace.trim());
     const contextRevision = persistentContextRevision;
-    set({ persistentActionPending: "add" });
+    set({ persistentActionPending: ADD_RULE_PENDING });
     try {
       await addPersistentPermissionRule(config, {
         scope: draft.scope,

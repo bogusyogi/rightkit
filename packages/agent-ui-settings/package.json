@@ -195,6 +195,10 @@
       "types": "./dist/hooks/useDriverControls.d.ts",
       "import": "./dist/hooks/useDriverControls.js"
     },
+    "./components/settings/tabs/permissions/permissionRulePending": {
+      "types": "./dist/components/settings/tabs/permissions/permissionRulePending.d.ts",
+      "import": "./dist/components/settings/tabs/permissions/permissionRulePending.js"
+    },
     "./package.json": "./package.json",
     "./components/settings/settingsConfigUnavailable": {
       "types": "./dist/components/settings/settingsConfigUnavailable.d.ts",

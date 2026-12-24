@@ -176,3 +176,8 @@ export function setCliDelegationPolicy(
     policy,
   );
 }
+
+/** Runs the engine's harness verification for one provider and returns the new snapshot. */
+export function verifyCliProviderHarness(config: DaemonConfig, providerId: CliProviderId) {
+  return mutateCliProvider(config, providerId, "verify-harness");
+}

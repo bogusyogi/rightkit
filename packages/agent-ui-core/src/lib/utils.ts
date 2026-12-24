@@ -133,6 +133,11 @@ export function quietProcessMs(quietSeconds: number | undefined): number | null 
   return typeof quietSeconds === "number" && quietSeconds >= 60 ? quietSeconds * 1000 : null;
 }
 
+/** The latest line a process wrote, under whichever name the engine gave it. */
+export function processOutputLine(process: { lastLine?: string; lastOutputLine?: string }): string | undefined {
+  return process.lastLine || process.lastOutputLine;
+}
+
 /** The first of `brands` named in the workspace path, else the folder name up to its first - or _. */
 export function projectBrandFor(workspaceRoot: string, brands: readonly string[]): string | null {
   const root = workspaceRoot.toLowerCase();

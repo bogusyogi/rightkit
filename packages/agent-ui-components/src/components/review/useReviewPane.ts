@@ -207,6 +207,7 @@ export function useReviewPane({
   }
 
   async function performUndo(entry: ChangeEntry) {
+    setConfirmUndo(null);
     if (!config || !runId || !workspaceRoot) return;
     try {
       const response = entry.proposal
@@ -304,7 +305,10 @@ export function useReviewPane({
   const selectedViewed = selectedEntry ? state.viewed.has(viewedKey(selectedEntry)) : false;
   const commentCount = state.comments.length;
 
-  const selectPath = (path: string) => dispatch({ type: "selectPath", path });
+  const selectPath = (path: string) => {
+    setConfirmUndo(null);
+    dispatch({ type: "selectPath", path });
+  };
   const toggleViewed = (entry: ChangeEntry) =>
     dispatch({ type: "viewed/toggle", key: viewedKey(entry) });
   const setSearch = (query: string) => dispatch({ type: "search/set", query });

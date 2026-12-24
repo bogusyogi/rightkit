@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Added `turnGroupState`, `isRunWorking`, `verdictLinksShown`; `useDaemonConnection` returns `saveUnsavedProviderKeys` and `retryConnection`; `useAppInteractionActions` treats an unset new-session driver as `native`. Moved from the desktop app. Not compiled.
 - `useDictation` returns `status` (see `dictationStatus`) and `useConductorSelection` returns `driverSend`, moved from the desktop app. Not compiled.
 - Added `workspaceStartupPhase` and `workspaceStartupNeedsUser`; `useDictation` returns `recording` and `working`. Not compiled.
 - Added `deleteSessionAndQueue`, `openIncomingDeeplinks`, `railTasks` and `workspaceStartupTaskPhase`, moved from the desktop app. Not compiled.

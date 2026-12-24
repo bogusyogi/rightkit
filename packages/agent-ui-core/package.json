@@ -677,6 +677,26 @@
       "types": "./dist/lib/trust.d.ts",
       "import": "./dist/lib/trust.js"
     },
+    "./hooks/usePendingConfirm": {
+      "types": "./dist/hooks/usePendingConfirm.d.ts",
+      "import": "./dist/hooks/usePendingConfirm.js"
+    },
+    "./hooks/useCopyState": {
+      "types": "./dist/hooks/useCopyState.d.ts",
+      "import": "./dist/hooks/useCopyState.js"
+    },
+    "./hooks/useNewSessionForm": {
+      "types": "./dist/hooks/useNewSessionForm.d.ts",
+      "import": "./dist/hooks/useNewSessionForm.js"
+    },
+    "./hooks/usePendingSwitch": {
+      "types": "./dist/hooks/usePendingSwitch.d.ts",
+      "import": "./dist/hooks/usePendingSwitch.js"
+    },
+    "./lib/conductorRoster": {
+      "types": "./dist/lib/conductorRoster.d.ts",
+      "import": "./dist/lib/conductorRoster.js"
+    },
     "./package.json": "./package.json",
     "./lib/accounts/accountSignIn": {
       "types": "./dist/lib/accounts/accountSignIn.d.ts",

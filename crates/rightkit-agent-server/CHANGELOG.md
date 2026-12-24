@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The web client core keeps a transcript at the bottom only for a reader who is near it (`keepAtBottom`).
 - The web client core has the rules a host page kept: `keepRenewed`, `canWrite`, `canStop`, `settleFirst`, `listSessions`, `defaultWorkspace`, `sessionRow`, `keepSessionAddress`, `usageParts`, `runSlash`, `browseRoot`, `forkBefore`, `rewindTo`, `undoTurn`, `redoTurn` and `pickMode`. Not compiled.
 
 - In the web client a stored event could be skipped after a reconnect, because live text moved the resume position. Live events no longer move it. Not compiled.

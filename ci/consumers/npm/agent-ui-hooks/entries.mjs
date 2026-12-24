@@ -52,7 +52,7 @@ export const entries = {
   "./hooks/useOpenRightPanel": {"values":["useOpenRightPanel"]},
   "./hooks/useEscapeClosesPanels": {"values":["useEscapeClosesPanels"]},
   "./hooks/useAttentionDensity": {"values":["useAttentionDensity"]},
-  "./hooks/useWorkbenchDerivations": {"values":["isSessionEmpty","latestTurnTests","resultForGroup","toolResultCount","useClearOnKeyChange","useRoleRuns","useTranscriptTurns"]},
+  "./hooks/useWorkbenchDerivations": {"values":["isRunWorking","isSessionEmpty","latestTurnTests","resultForGroup","toolResultCount","turnGroupState","useClearOnKeyChange","useRoleRuns","useTranscriptTurns","verdictLinksShown"]},
   "./hooks/app/useDeeplinkQueue": {"values":["openIncomingDeeplinks","queueDeeplinks","useDeeplinkQueue"]},
   "./components/workbench/diffModel": {"values":["buildStageDiffHunkPayload","looksLikeDiff","parseDiffHunks","parseDiffRows"],"types":["DiffHunk","DiffHunkDecision","DiffRow","StageDiffHunkPayload"]},
   "./components/workbench/useHunkDecisions": {"values":["hunkBodyRows","settleHunkDecision","useHunkDecisions"],"types":["HunkDecisionState"]},

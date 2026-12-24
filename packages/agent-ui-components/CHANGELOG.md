@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- `useDockSurfaces` returns `activeToolPanel`, `agentsPanelOpen`, `railShown` and `toggleMaximized`; `lib/shellLayout` adds `dockPresentation`, `headerToolsShown` and `maximizeToggled`; `EMPTY_PLUGIN_INSTALL_DRAFT` is exported; `useReviewPane` clears a pending undo on undo and on picking a file; `useBrowserPane` returns `cancelProfileShare` in place of the two confirm setters. Not compiled.
 - Added `groupMatchCount`, `searchHitRow`, `sessionRowTags` and `modelOptionState`; `useAttentionPanel` returns `snoozeControl`. Moved from the desktop app. Not compiled.
 - `SettingsNavItem` takes the host's icon type, `SettingsNavGroup` its group ids and `navItemForTab` its item list; `SkillsView` comes from `@rightkit/agent-ui-settings`. Not compiled.
 - `formatAgentElapsed` takes `{ hours: false }` to keep counting in minutes; it and `formatAgentTokens` read a fraction as its whole part and a value that is not a positive number as zero. Not compiled.

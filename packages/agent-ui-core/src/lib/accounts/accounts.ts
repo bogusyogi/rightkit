@@ -484,3 +484,8 @@ export function accountSwitchTarget(
   const accountId = conflict.requestedAccountId;
   return { accountId, name: accounts.find((account) => account.id === accountId)?.label ?? accountId };
 }
+
+/** Only a folder the person added can be removed; other accounts are not the host's to drop. */
+export function isRemovableAccount(account: Pick<Account, "source">): boolean {
+  return account.source === "linked";
+}
