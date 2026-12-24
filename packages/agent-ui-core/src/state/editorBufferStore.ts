@@ -82,8 +82,10 @@ export interface EditorBufferStoreState {
   setLoading: (bufferId: string, loading: boolean) => void;
   hydrate: (bufferId: string, response: WorkspaceFileResponse) => void;
   preserveDirtyRemote: (bufferId: string, response: WorkspaceFileResponse) => void;
-  markSaved: (bufferId: string, response: WorkspaceFileSaveResponse) => void;
+  /** `savedContent` is the text the save sent. Text typed since stays, as a draft on top of it. */
+  markSaved: (bufferId: string, response: WorkspaceFileSaveResponse, savedContent: string) => void;
   restoreBaseline: (bufferId: string) => void;
+  /** Keeps the draft over the other version, which the next save then replaces. */
   clearExternalChange: (bufferId: string) => void;
   dispose: (bufferId: string) => void;
   reset: () => void;
@@ -219,7 +221,7 @@ export const useEditorBufferStore = create<EditorBufferStoreState>((set, get) =>
     });
   },
 
-  markSaved(bufferId, response) {
+  markSaved(bufferId, response, savedContent) {
     set((state) => {
       const buffer = state.buffers[bufferId];
       if (!buffer) return state;
@@ -230,7 +232,7 @@ export const useEditorBufferStore = create<EditorBufferStoreState>((set, get) =>
         sizeBytes: response.sizeBytes,
         modifiedAt: response.modifiedAt,
         fingerprint: response.fingerprint,
-        content: buffer.content,
+        content: savedContent,
         permission: buffer.response?.permission ?? "",
         truncated: false,
         reason: null,
@@ -242,8 +244,8 @@ export const useEditorBufferStore = create<EditorBufferStoreState>((set, get) =>
             ...buffer,
             loaded: true,
             loading: false,
-            baselineContent: buffer.content,
-            dirty: false,
+            baselineContent: savedContent,
+            dirty: buffer.content !== savedContent,
             fingerprint: response.fingerprint,
             externalBaselineFingerprint: response.fingerprint,
             response: nextResponse,
@@ -272,12 +274,16 @@ export const useEditorBufferStore = create<EditorBufferStoreState>((set, get) =>
     set((state) => {
       const buffer = state.buffers[bufferId];
       if (!buffer) return state;
-      return {
-        buffers: {
-          ...state.buffers,
-          [bufferId]: { ...buffer, externalChanged: false, remoteConflict: null },
-        },
-      };
+      const kept = { ...buffer, externalChanged: false, remoteConflict: null };
+      const remote = buffer.remoteConflict;
+      if (remote?.kind === "file" && remote.content !== null) {
+        // The user saw this version: a save on the older fingerprint would be refused every time.
+        kept.response = remote;
+        kept.fingerprint = remote.fingerprint;
+        kept.baselineContent = remote.content;
+        kept.dirty = buffer.content !== remote.content;
+      }
+      return { buffers: { ...state.buffers, [bufferId]: kept } };
     });
   },
 

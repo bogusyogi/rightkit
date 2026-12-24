@@ -10,6 +10,8 @@
 - The document viewers and editors stay components of this package.
 - Fixed: Save As over a file that another tab shows with unsaved edits is refused (new notice `saveTargetHasEdits`); without edits, that tab closes. Edits made while a Word or image copy is written stay in the tab, which keeps its file; text typed while a text copy is written moves to the new file as unsaved.
 - Fixed: saving a Word document or an image, also with Save As over the open file, no longer replaces a version another program wrote since it was opened. The file stays, the edits stay in the tab, and the user is asked. Opening a file again whose Word, image or PDF tab has unsaved edits shows that tab, and one that did not change keeps its viewer. An image changed on disk is shown anew, without the edits saved before. Needs the `rightkit-document-workspace` 0.4.0 crate.
+- Fixed: values typed into a PDF form stay, and the tab stays unsaved, when you switch to Read or the form is read again. They show in Read mode and can be saved or discarded there.
+- Fixed: closing a web site tab with Save keeps the tab open when you typed in any of its pages while the save was running. The newer text used to be lost.
 
 ## 0.3.27
 

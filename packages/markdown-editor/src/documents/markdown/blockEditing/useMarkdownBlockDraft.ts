@@ -5,6 +5,32 @@ import type { BlockDraftRegistry, BlockDraftSnapshot } from "@rightkit/document-
 import type { MarkdownDocumentCore } from "../core/MarkdownDocumentCore.js";
 import type { BlockKind } from "./types.js";
 
+/**
+ * The text an editor opens with: the edited draft when the block has one, else its source. Read once,
+ * so a later change of the document does not swap the text under an editor in use.
+ */
+export function useBlockTextAtOpen(
+  core: MarkdownDocumentCore,
+  range: { from: number; to: number },
+): string {
+  const registry = useOptionalBlockDrafts();
+  return useMemo(
+    () =>
+      registry?.get(blockDraftIdentity(core, range.from, range.to))?.currentText ??
+      core.snapshot().logicalSource.slice(range.from, range.to),
+    [core, range.from, range.to, registry],
+  );
+}
+
+function blockDraftIdentity(core: MarkdownDocumentCore, from: number, to: number) {
+  return {
+    documentPath: core.state.documentId,
+    // A document can host several protected blocks at once. Keep each draft scoped to its
+    // authoritative source range so opening a second editor cannot update or commit the first.
+    pagePath: `${core.state.documentId}#markdown-block:${from}:${to}`,
+  };
+}
+
 export function useMarkdownBlockDraft(
   core: MarkdownDocumentCore,
   kind: BlockKind,
@@ -17,12 +43,7 @@ export function useMarkdownBlockDraft(
   }, [outerRegistry]);
   const registry = (outerRegistry ?? fallbackRegistry) as BlockDraftRegistry;
   const identity = useMemo(
-    () => ({
-      documentPath: core.state.documentId,
-      // A document can host several protected blocks at once. Keep each draft scoped to its
-      // authoritative source range so opening a second editor cannot update or commit the first.
-      pagePath: `${core.state.documentId}#markdown-block:${range.from}:${range.to}`,
-    }),
+    () => blockDraftIdentity(core, range.from, range.to),
     [core, range.from, range.to],
   );
   const original = useMemo(
