@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `useFirstVisibleHour(ref, hourHeight)`: a day or week grid opens scrolled to the first visible hour. Moved from a host app; additive. Written, not compiled.
+
 ## 0.5.0
 
 - `MonthCell.label`, the day in words.
