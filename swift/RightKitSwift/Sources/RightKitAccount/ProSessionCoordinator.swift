@@ -290,11 +290,11 @@ public final class ProSessionCoordinator<Store: ProStorefront>: ProLicenseSource
         }
     }
 
-    private func verify(token: String) -> LicenseClaims? {
-        guard !RightSuiteAPI.licensePublicKeyBase64url.isEmpty else { return nil }
+    func verify(token: String) -> LicenseClaims? {
+        let deviceId = deviceId
+        guard !publicKeyBase64url.isEmpty, !deviceId.isEmpty else { return nil }
         do {
-            let verifier = try LicenseVerifier(publicKeyBase64url: RightSuiteAPI.licensePublicKeyBase64url)
-            let deviceId = names.deviceID()
+            let verifier = try LicenseVerifier(publicKeyBase64url: publicKeyBase64url)
             let now = Int(Date().timeIntervalSince1970)
             return try verifier.verify(token: token, app: appID, deviceId: deviceId, now: now)
         } catch {
