@@ -1,7 +1,11 @@
 # Changelog
 
 ## 0.6.2 (unreleased)
+- Additive (feature `engine-commands`): `render_qa::cmd`, the engine methods `qa.run`, `qa.list` and `package.build`, moved from CutRight; the application passes `QaHost` (its `QaTools`, speech engine, default preset and no-render words). `render_qa::files` (feature `render-qa`) finds the newest render and caption sidecar and lists stored reports. Not compiled.
+- Security (feature `render-qa`): `package_render` refuses a symbolic link or junction anywhere between the project folder and the package folder or zip it replaces, so a linked `exports` can no longer replace and delete a folder outside the project.
+- Security (feature `engine-commands`): `qa.run` and `package.build` refuse captions, sidecar or caller-named, reached through a link inside the project that leads outside it. A caller's `captions` path outside the project still reads as before.
 - Extracting a thumbnail no longer calls `rightkit_fs::sweep_stale_temps` on the output folder: that call removes nothing, so behaviour is unchanged. Not compiled.
+
 
 ## 0.6.1
 
