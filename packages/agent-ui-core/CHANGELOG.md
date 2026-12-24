@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+
+- Fixed: a goal action finishing after a switch of session no longer shows the other session's goal there, or blanks the goal shown.
+- Fixed: `describeDriverRecovery` called every failed driver read through the agent runtime an unsupported version. It now goes by the daemon's `failureReason`, which `DriverBindingStatus` now declares.
 - **Breaking:** `saveSkill` and `updateMarketplaceSkill` take `expectedFingerprint`; `SkillReadResponse` and `SkillSaveResponse` have `fingerprint`.
 
 - `SkillVersionRecord` has `previousContent`, the text a quarantine replaced.
