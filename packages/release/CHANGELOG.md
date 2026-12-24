@@ -5,6 +5,7 @@
 - Added `release-truth.mjs`: `releaseVersionProblems` (one version in package.json, release config, Tauri config and Cargo manifests) and `releaseChannelProblems` (installer and updater key prefixes, `.sig` pairing, installer names, DMG and Windows signing inclusion). Moved from an app. Not run.
 
 ## 0.6.120-rc.37
+- Moved from an app (bogusyogi/heardright#349): `templates/nsis-app-hooks.nsh` (stop processes with retry, legacy-install cleanup, user PATH, relaunch after a passive update) and `templates/nsis-sparse-identity.nsh` (register, repair and remove a sparse MSIX identity, package AUMID on shortcuts); `requireFiles`, `requirePins`, `manifestPins`, `tauriTargets`, `renderInstallerArt` and `macBundleAppPath`. The shell commands are unchanged. An installer compiled with these templates: not run.
 - Fixed: the manifest a `runtime-manifest` sidecar writes for a bundle with FFmpeg now carries `ffmpeg`, `license`, `provenance` and `components` from the staged catalog rows; it listed only files and the ONNX identity. Not run.
 - Added `templates/nsis-kill-tree.nsh`: opt-in `installerHooks` file that ends the app's process tree before install. Moved from a host; an app that does not name it installs as before. Not compiled with makensis or run.
 - Fixed, not tested: `license-notices npm` takes a `LICENCE` file as well as a `LICENSE` one, and reads the files of every installed version, not only the first. An app's committed notices change on its next run. (audit mailright-014-1)
