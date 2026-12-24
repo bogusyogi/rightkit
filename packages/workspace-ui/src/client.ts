@@ -226,6 +226,7 @@ export interface WorkspaceClient {
   searchRecipients(accountId: string, query: string): Promise<Recipient[]>;
   listAllContacts(accountId: string): Promise<ContactFull[]>;
   createContact(accountId: string, name: string, emails: string[], phones: string[]): Promise<void>;
+  /** Takes the lists as the form has them: an emptied line as an empty string. */
   updateContact(accountId: string, resourceName: string, etag: string, name: string, emails: string[], phones: string[]): Promise<void>;
   /** Puts everything `duplicates` (resource names) hold into `resourceName`, then deletes them. */
   mergeContacts(accountId: string, resourceName: string, duplicates: string[]): Promise<void>;

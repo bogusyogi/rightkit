@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use serde_json::{json, Map, Value};
 
 use super::*;
@@ -208,15 +206,13 @@ fn is_saved(entry: &Value) -> bool {
 
 /// The entries of one kind for the values the user left in the form, or `None` when those are the
 /// ones the contact has. An entry whose value is still there keeps its label. A changed value takes
-/// the entry that stood in its place, unless one was removed and the places say nothing.
+/// the entry that stood in its place: an emptied line keeps the place of what stood there. When
+/// lines are missing the places say nothing.
 fn edited_entries(current: &[Value], wanted: &[String]) -> Option<Vec<Value>> {
     let current: Vec<&Value> = current.iter().filter(|e| !value_of(e).is_empty()).collect();
     let wanted: Vec<&str> = wanted.iter().map(|value| value.trim()).collect();
-    if current
-        .iter()
-        .map(|entry| value_of(entry))
-        .eq(wanted.iter().copied())
-    {
+    let filled = wanted.iter().copied().filter(|value| !value.is_empty());
+    if current.iter().map(|entry| value_of(entry)).eq(filled) {
         return None;
     }
     let mut left: Vec<Option<&Value>> = current.iter().copied().map(Some).collect();
@@ -236,7 +232,11 @@ fn edited_entries(current: &[Value], wanted: &[String]) -> Option<Vec<Value>> {
             }
         }
     }
-    let written = wanted.iter().zip(kept).filter_map(|(value, entry)| {
+    let filled = wanted
+        .iter()
+        .zip(kept)
+        .filter(|(value, _)| !value.is_empty());
+    let written = filled.filter_map(|(value, entry)| {
         let Some(entry) = entry else {
             return Some(json!({ "value": value }));
         };
@@ -265,12 +265,22 @@ fn contact_changes(
         .as_str()
         .unwrap_or_default();
     if current.trim() != name.trim() {
-        let names = if name.trim().is_empty() {
-            json!([])
-        } else {
-            json!([{ "unstructuredName": name.trim() }])
-        };
-        changes.insert("names".into(), names);
+        let mut names = Vec::new();
+        if !name.trim().is_empty() {
+            let mut written = Map::new();
+            written.insert("unstructuredName".into(), json!(name.trim()));
+            // How the name is spoken is not in the form.
+            let saved = entries(person, "names")
+                .iter()
+                .find(|entry| is_saved(entry));
+            for (key, value) in saved.and_then(Value::as_object).into_iter().flatten() {
+                if key.starts_with("phonetic") {
+                    written.insert(key.clone(), value.clone());
+                }
+            }
+            names.push(Value::Object(written));
+        }
+        changes.insert("names".into(), Value::Array(names));
     }
     for (field, wanted) in [("emailAddresses", emails), ("phoneNumbers", phones)] {
         if let Some(list) = edited_entries(entries(person, field), wanted) {
@@ -329,7 +339,7 @@ pub async fn update_contact(
 }
 
 /// Every field of a contact that can be written and may stand there more than once.
-const LIST_FIELDS: [&str; 21] = [
+const LIST_FIELDS: [&str; 20] = [
     "addresses",
     "calendarUrls",
     "clientData",
@@ -350,7 +360,6 @@ const LIST_FIELDS: [&str; 21] = [
     "sipAddresses",
     "urls",
     "userDefined",
-    "names",
 ];
 
 /// What makes two entries of a field the same one: a phone number in any spelling, an address in
@@ -373,43 +382,78 @@ fn identity(field: &str, entry: &Value) -> String {
     }
 }
 
-/// The fields of `primary` that change when everything `duplicates` hold goes into it. Notes are
-/// put below one another; contacts with two birthdays or genders are refused, for one would go.
+fn display_name(person: &Value) -> &str {
+    let name = person["names"][0]["displayName"].as_str();
+    name.unwrap_or_default().trim()
+}
+
+/// The fields of `primary` that change when everything `duplicates` hold goes into it. Another name
+/// becomes a nickname and notes are put below one another. Contacts with two birthdays or genders
+/// are refused, for one would go.
 fn merged_changes(primary: &Value, duplicates: &[Value]) -> Result<Map<String, Value>, String> {
     let mut changes = Map::new();
     for field in LIST_FIELDS {
-        let mut list: Vec<Value> = entries(primary, field).iter().map(writable).collect();
-        let had = list.len();
-        let mut seen: HashSet<String> = entries(primary, field)
-            .iter()
-            .map(|entry| identity(field, entry))
-            .collect();
+        let current = entries(primary, field);
+        let mut list: Vec<Value> = current.iter().map(writable).collect();
+        let mut held: Vec<String> = current.iter().map(|e| identity(field, e)).collect();
+        let mut changed = false;
         for entry in duplicates.iter().flat_map(|d| entries(d, field)) {
-            // A contact has one name.
-            if field == "names" && !list.is_empty() {
-                break;
-            }
-            if seen.insert(identity(field, entry)) {
-                let mut entry = writable(entry);
-                if let Some(fields) = entry.as_object_mut().filter(|_| !list.is_empty()) {
-                    fields.remove("metadata");
+            let id = identity(field, entry);
+            let mut given = writable(entry);
+            if let Some(place) = held.iter().position(|other| *other == id) {
+                // The same number or address: what only the duplicate says about it, its label.
+                for (key, value) in given.as_object().into_iter().flatten() {
+                    if key != "metadata" && list[place].get(key).is_none() {
+                        list[place][key.as_str()] = value.clone();
+                        changed = true;
+                    }
                 }
-                list.push(entry);
+                continue;
             }
+            if let Some(fields) = given.as_object_mut().filter(|_| !list.is_empty()) {
+                fields.remove("metadata");
+            }
+            list.push(given);
+            held.push(id);
+            changed = true;
         }
-        if list.len() > had {
+        if changed {
             changes.insert(field.into(), Value::Array(list));
         }
     }
 
     let all = || std::iter::once(primary).chain(duplicates);
+    if let Some(named) = all().find(|person| !display_name(person).is_empty()) {
+        if display_name(primary).is_empty() {
+            changes.insert("names".into(), json!([writable(&named["names"][0])]));
+        }
+        let mut nicknames = match changes.get("nicknames") {
+            Some(Value::Array(list)) => list.clone(),
+            _ => entries(primary, "nicknames").iter().map(writable).collect(),
+        };
+        let had = nicknames.len();
+        for other in all().map(display_name) {
+            let known = |name: &str| name.to_lowercase() == other.to_lowercase();
+            if !other.is_empty()
+                && !known(display_name(named))
+                && !nicknames.iter().any(|nickname| known(value_of(nickname)))
+            {
+                nicknames.push(json!({ "value": other }));
+            }
+        }
+        if nicknames.len() > had {
+            changes.insert("nicknames".into(), Value::Array(nicknames));
+        }
+    }
+
     let mut notes: Vec<&str> = Vec::new();
     for person in all() {
         let note = value_of(&person["biographies"][0]);
-        if !note.is_empty() && !notes.contains(&note) {
+        if !notes.iter().any(|kept| kept.contains(note)) {
             notes.push(note);
         }
     }
+    notes.retain(|note| !note.is_empty());
     let note = notes.join("\n\n");
     if note != value_of(&primary["biographies"][0]) {
         changes.insert("biographies".into(), json!([{ "value": note }]));
@@ -432,6 +476,41 @@ fn merged_changes(primary: &Value, duplicates: &[Value]) -> Result<Map<String, V
     Ok(changes)
 }
 
+/// The contacts to merge as Google has them now, the one that stays first. One that is gone, or
+/// that Google answers for with a contact already in the list, was merged before and is left out.
+async fn people_to_merge(
+    g: &Google,
+    resource_name: &str,
+    duplicates: &[String],
+) -> Result<Vec<Value>, String> {
+    let fields = format!(
+        "{},names,biographies,birthdays,genders",
+        LIST_FIELDS.join(",")
+    );
+    let query = [
+        ("personFields", fields),
+        ("sources", "READ_SOURCE_TYPE_CONTACT".to_string()),
+    ];
+    let mut people: Vec<Value> = Vec::new();
+    for name in std::iter::once(resource_name).chain(duplicates.iter().map(String::as_str)) {
+        let url = format!("https://people.googleapis.com/v1/{name}");
+        let person: Value = match g.get_json(&url, &query).await {
+            Err(GoogleError::Http { status: 404, .. }) if !people.is_empty() => continue,
+            answer => answer.map_err(String::from)?,
+        };
+        if person["resourceName"].as_str().is_none_or(str::is_empty) {
+            return Err("Google answered without the contact's name; nothing was merged".into());
+        }
+        if people
+            .iter()
+            .all(|other| other["resourceName"] != person["resourceName"])
+        {
+            people.push(person);
+        }
+    }
+    Ok(people)
+}
+
 /// Put everything the contacts `duplicates` hold into `resource_name`, then delete them. Their
 /// pictures are not carried over. Nothing is deleted unless the write went through; after a failed
 /// deletion the same call can be made again. Writable scope.
@@ -442,32 +521,29 @@ pub async fn merge_contacts(
     resource_name: &str,
     duplicates: &[String],
 ) -> Result<(), String> {
-    if duplicates
-        .iter()
-        .any(|duplicate| duplicate == resource_name)
-    {
-        return Err("a contact cannot be merged into itself".into());
-    }
     let g = Google::new(
         client_id.to_string(),
         client_secret.to_string(),
         refresh_token.to_string(),
     );
-    let fields = format!("{},biographies,birthdays,genders", LIST_FIELDS.join(","));
-    let mut people: Vec<Value> = Vec::new();
-    for name in std::iter::once(resource_name).chain(duplicates.iter().map(String::as_str)) {
-        let query = [
-            ("personFields", fields.clone()),
-            ("sources", "READ_SOURCE_TYPE_CONTACT".to_string()),
-        ];
-        let url = format!("https://people.googleapis.com/v1/{name}");
-        people.push(g.get_json(&url, &query).await.map_err(String::from)?);
-    }
-    let changes = merged_changes(&people[0], &people[1..])?;
-    let etag = people[0]["etag"].as_str().unwrap_or_default();
-    write_changes(&g, resource_name, etag, changes).await?;
-    for name in duplicates {
-        let url = format!("https://people.googleapis.com/v1/{name}:deleteContact");
+    let people = people_to_merge(&g, resource_name, duplicates).await?;
+    let Some((primary, duplicates)) = people.split_first() else {
+        return Ok(());
+    };
+    let name_of = |person: &Value| {
+        person["resourceName"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let changes = merged_changes(primary, duplicates)?;
+    let etag = primary["etag"].as_str().unwrap_or_default();
+    write_changes(&g, &name_of(primary), etag, changes).await?;
+    for duplicate in duplicates {
+        let url = format!(
+            "https://people.googleapis.com/v1/{}:deleteContact",
+            name_of(duplicate)
+        );
         g.delete_no_content(&url).await.map_err(String::from)?;
     }
     Ok(())
@@ -538,6 +614,11 @@ mod tests {
             changes("Ada Example", &emails, &list(&["020 2"])),
             json!({ "phoneNumbers": [{ "value": "020 2", "type": "home" }] })
         );
+        // The first one emptied, the second changed, one added.
+        assert_eq!(
+            changes("Ada Example", &emails, &list(&["", "020 9", "020 3"])),
+            json!({ "phoneNumbers": [{ "value": "020 9", "type": "home" }, { "value": "020 3" }] })
+        );
         // What the profile says is not saved into the contact.
         let more = list(&[
             "ada@example.com",
@@ -558,7 +639,7 @@ mod tests {
         let duplicate = json!({
             "names": [{ "displayName": "A. Example" }],
             "emailAddresses": [{ "value": "ADA@example.com" }, { "value": "ada@home.example.com", "type": "home" }],
-            "phoneNumbers": [{ "value": "+49 201", "canonicalForm": "+49201" }],
+            "phoneNumbers": [{ "value": "+49 201", "canonicalForm": "+49201", "type": "work" }],
             "organizations": [{ "name": "Example Ltd", "title": "Engineer" }],
             "addresses": [{ "streetAddress": "1 Example Street", "type": "home" }],
             "biographies": [{ "value": "Met in May" }],
@@ -566,6 +647,7 @@ mod tests {
         });
         let mut primary = ada();
         primary["biographies"] = json!([{ "value": "Plays chess" }]);
+        primary["phoneNumbers"] = json!([{ "value": "020 1", "canonicalForm": "+49201" }]);
         let merged = merged_changes(&primary, std::slice::from_ref(&duplicate)).unwrap();
         let mut fields: Vec<&str> = merged.keys().map(String::as_str).collect();
         fields.sort_unstable();
@@ -576,16 +658,32 @@ mod tests {
                 "biographies",
                 "birthdays",
                 "emailAddresses",
-                "organizations"
+                "nicknames",
+                "organizations",
+                "phoneNumbers"
             ]
         );
         assert_eq!(merged["emailAddresses"].as_array().unwrap().len(), 3);
         assert_eq!(merged["emailAddresses"][0]["type"], "work");
         assert_eq!(merged["organizations"][0]["title"], "Engineer");
+        assert_eq!(merged["nicknames"], json!([{ "value": "A. Example" }]));
+        assert_eq!(
+            merged["phoneNumbers"],
+            json!([{ "value": "020 1", "type": "work" }])
+        );
         assert_eq!(
             merged["biographies"][0]["value"],
             "Plays chess\n\nMet in May"
         );
+
+        // Merged again after a deletion that failed, nothing is added twice.
+        let mut again = primary.clone();
+        for (field, value) in &merged {
+            again[field.as_str()] = value.clone();
+        }
+        again["phoneNumbers"][0]["canonicalForm"] = json!("+49201");
+        let repeated = merged_changes(&again, std::slice::from_ref(&duplicate)).unwrap();
+        assert!(repeated.is_empty(), "{repeated:?}");
 
         primary["birthdays"] = json!([{ "date": { "month": 6, "day": 2 } }]);
         assert!(merged_changes(&primary, &[duplicate]).is_err());

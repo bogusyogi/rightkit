@@ -153,9 +153,11 @@ export function useContactsModel(o: ContactsModelOptions = {}) {
   function saveEditor() {
     if (!activeAccount || !editor) return;
     const name = editor.name.trim();
-    const emails = editor.emails.map((e) => e.trim()).filter(Boolean);
-    const phones = editor.phones.map((p) => p.trim()).filter(Boolean);
-    if (!name && emails.length === 0) {
+    // An emptied line stays in an update: its place tells which label belongs to which value.
+    const lines = (values: string[]) => values.map((v) => v.trim()).filter((v) => v || editor.resource_name);
+    const emails = lines(editor.emails);
+    const phones = lines(editor.phones);
+    if (!name && !emails.some(Boolean)) {
       setErr(labels.contactNeedsNameOrEmail);
       return;
     }
