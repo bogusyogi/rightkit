@@ -204,16 +204,26 @@ public final class MacPlatformServices: HubPlatformServices {
         }
     }
 
+    public func chooseFiles(multiple: Bool) async throws -> [String] {
+        await MainActor.run {
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = multiple
+            return panel.runModal() == .OK ? panel.urls.map(\.path) : []
+        }
+    }
+
     /// Shows an open panel that chooses one app, starting in /Applications. The id is the app's
     /// bundle identifier and the name is its file name without `.app`.
-    public func chooseApp(prompt: String) async throws -> HubChosenApp? {
+    public func chooseApp(prompt: String, button: String) async throws -> HubChosenApp? {
         let chosen = await MainActor.run { () -> URL? in
             let panel = NSOpenPanel()
             panel.allowedContentTypes = [.applicationBundle]
             panel.allowsMultipleSelection = false
             panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
             panel.message = prompt
-            panel.prompt = "Choose"
+            panel.prompt = button
             NSApp.activate()
             return panel.runModal() == .OK ? panel.url : nil
         }

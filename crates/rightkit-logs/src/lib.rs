@@ -14,8 +14,8 @@ mod event;
 mod host;
 pub mod identity;
 mod known;
-pub mod line_log;
 pub mod kv;
+pub mod line_log;
 #[cfg(feature = "log-bridge")]
 mod log_bridge;
 mod outbox;
@@ -40,6 +40,7 @@ pub mod timeline;
 mod tracing_file;
 mod upload;
 mod value_writer;
+mod webview_batch;
 mod writer;
 
 pub use changed::ChangedLines;
@@ -97,6 +98,7 @@ pub use upload::{
     PAYLOAD_SCHEMA_VERSION,
 };
 pub use value_writer::{LogSink, ValueWriter, ValueWriterConfig, WriterError};
+pub use webview_batch::{webview_batch, WebviewEvent};
 pub use writer::{AsyncWriter, FailureReporting, FailureStatus, StderrReporter};
 
 pub(crate) fn now_ms() -> i64 {

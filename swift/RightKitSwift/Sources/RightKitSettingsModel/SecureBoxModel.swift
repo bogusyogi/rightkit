@@ -312,6 +312,19 @@ public final class SecureBoxModel {
         return await put(body, saved: wording.cardSaved)
     }
 
+    /// Saves an opened form.
+    public func save(_ form: SecureBoxForm) async -> Bool {
+        switch form.kind {
+        case .none: return false
+        case .login:
+            return await saveLogin(
+                label: form.label, host: form.host, username: form.username, password: form.password,
+                totp: form.totp, pin: form.pin)
+        case .card: return await saveCard(form.card, pin: form.pin)
+        case .totp(let item): return await setTotp(id: item.id, totp: form.totp, pin: form.pin)
+        }
+    }
+
     private func put<Body: Encodable>(_ body: Body, saved: String) async -> Bool {
         busy = true
         status = nil
@@ -435,6 +448,31 @@ public final class SecureBoxModel {
 
     public func cancelPin() { pinAsk = nil }
 
+    /// Sends the PIN typed for an ask. The field is emptied before the call, and an empty one sends
+    /// nothing, since a change with no PIN would start the owner check instead.
+    public func confirmPin(_ ask: PinAsk, pin: inout String) {
+        let typed = pin
+        pin = ""
+        guard !typed.isEmpty else { return }
+        Task { await set(ask.key, ask.value, pin: typed) }
+    }
+
+    /// What a row shows under itself.
+    public enum RowNotice: Equatable {
+        case pin(PinAsk)
+        case problem(String)
+    }
+
+    /// The PIN ask of this row, else the last problem where the row may show it.
+    ///
+    /// - Parameter editing: whether the row holds an unsaved draft; nil for a row without drafts,
+    ///   which shows a problem only while no PIN is asked for anywhere.
+    public func notice(for key: String, editing: Bool?) -> RowNotice? {
+        if let ask = pinAsk, ask.key == key { return .pin(ask) }
+        guard let problem, editing ?? (pinAsk == nil) else { return nil }
+        return .problem(problem)
+    }
+
     public func setCap(_ key: String, text: String, label: String? = nil) async -> Bool {
         guard let cents = Self.cents(text), cents > 0 else {
             problem = wording.capInvalid
@@ -445,8 +483,9 @@ public final class SecureBoxModel {
         return pinAsk == nil && problem == nil
     }
 
-    public func setNumber(_ key: String, _ number: Double, label: String? = nil) async -> Bool {
-        await set(key, .number(number), label: label)
+    /// Saves a value and answers whether it was accepted, so the row can drop its draft.
+    public func saved(_ key: String, _ value: SettingsJSON, label: String? = nil) async -> Bool {
+        await set(key, value, label: label)
         return pinAsk == nil && problem == nil
     }
 
@@ -481,8 +520,47 @@ public final class SecureBoxModel {
         return capAuto.map { min(own, $0) } ?? own
     }
 
+    /// Whether a global cap holds the card's no-question amount down.
+    public func autoIsHeld(_ item: Item) -> Bool { effectiveAuto(item) != item.autoCents }
+
+    /// Whether a global cap holds the card's month limit down.
+    public func monthIsHeld(_ item: Item) -> Bool { effectiveMonth(item) != item.monthCents }
+
     public func effectiveMonth(_ item: Item) -> Int? {
         guard let own = item.monthCents else { return nil }
         return capMonth.map { min(own, $0) } ?? own
+    }
+}
+
+/// What is typed in the secure box's entry form.
+public struct SecureBoxForm {
+    public enum Kind: Equatable, Sendable {
+        case none, login, card
+        /// A one-time code for a saved login.
+        case totp(SecureBoxModel.Item)
+    }
+
+    public let kind: Kind
+    public var label = ""
+    public var host = ""
+    public var username = ""
+    public var password = ""
+    public var totp = ""
+    public var card = SecureBoxModel.CardEntry()
+    public var pin = ""
+
+    public init(_ kind: Kind = .none) { self.kind = kind }
+
+    /// Everything typed, for one save. The secrets leave this form first, so a save that fails does not keep them.
+    public mutating func takeSecrets() -> SecureBoxForm {
+        let typed = self
+        username = ""
+        password = ""
+        totp = ""
+        pin = ""
+        card.name = ""
+        card.number = ""
+        card.cvv = ""
+        return typed
     }
 }

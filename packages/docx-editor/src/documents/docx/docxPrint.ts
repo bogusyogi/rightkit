@@ -1,3 +1,5 @@
+import { localOnlyPrintMarkup } from "@rightkit/document-core/app/documentPrinting";
+
 const PRINTABLE_PAGE_CONTENT = ".layout-page-content, .layout-page-header, .layout-page-footer";
 const PRINTABLE_MARKUP = "img, svg, canvas, table, hr";
 
@@ -28,5 +30,6 @@ export function docxPrintMarkup(source: Element): string {
       page.style.pageBreakAfter = "always";
     }
   }
-  return clone.outerHTML;
+  // The pages hold the file's content: printing them must not fetch what the file names.
+  return localOnlyPrintMarkup(clone.outerHTML);
 }

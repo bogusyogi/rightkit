@@ -341,6 +341,20 @@ fn read_batch(schema: &str, path: &Path, id: &str) -> Result<Batch, BatchError> 
     if batch.id != id {
         return Err(corrupt(path, format!("it names id {:?}", batch.id)));
     }
+    if let Some(o) = batch.outputs.iter().find(|o| {
+        o.key != output_key(o.variant.as_deref(), &o.preset)
+            || !crate::fsutil::batch_names_stay_inside(
+                id,
+                &o.key,
+                o.cover.as_ref().map(|c| c.path.as_str()),
+                o.output.as_deref(),
+            )
+    }) {
+        return Err(corrupt(
+            path,
+            format!("output {:?} names a file outside the batch", o.key),
+        ));
+    }
     Ok(batch)
 }
 

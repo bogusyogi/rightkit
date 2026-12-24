@@ -128,6 +128,10 @@
       "types": "./dist/levels.d.ts",
       "import": "./dist/levels.js"
     },
+    "./memoryEngine": {
+      "types": "./dist/memoryEngine.d.ts",
+      "import": "./dist/memoryEngine.js"
+    },
     "./visiblePoll": {
       "types": "./dist/visiblePoll.d.ts",
       "import": "./dist/visiblePoll.js"

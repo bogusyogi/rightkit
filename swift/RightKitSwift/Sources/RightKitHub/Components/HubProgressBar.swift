@@ -35,14 +35,19 @@ public struct HubProgressBar: View {
 
 /// Places the first subview over the full bounds and the second over the leading `fraction` of the
 /// width, so the fill's width is set by layout and no clip or trim is needed.
-private struct HubFractionLayout: Layout {
-    var fraction: Double
+public struct HubFractionLayout: Layout {
+    private let fraction: Double
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    /// `fraction` runs from 0 to 1; values outside are clamped.
+    public init(fraction: Double) {
+        self.fraction = fraction.isFinite ? min(1, max(0, fraction)) : 0
+    }
+
+    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         CGSize(width: proposal.width ?? 100, height: proposal.height ?? 6)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard subviews.count >= 2 else { return }
         subviews[0].place(
             at: bounds.origin,
@@ -54,5 +59,33 @@ private struct HubFractionLayout: Layout {
             anchor: .topLeading,
             proposal: ProposedViewSize(width: bounds.width * fraction, height: bounds.height)
         )
+    }
+}
+
+/// Splits the width between the subviews by weight, from the leading edge, with a one-point gap after each.
+public struct HubWeightedLayout: Layout {
+    private let weights: [Double]
+
+    public init(weights: [Double]) {
+        self.weights = weights
+    }
+
+    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.width ?? 200, height: proposal.height ?? 22)
+    }
+
+    public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let total = weights.reduce(0, +)
+        guard total > 0 else { return }
+        var x = bounds.minX
+        for (index, subview) in subviews.enumerated() where index < weights.count {
+            let width = bounds.width * weights[index] / total
+            subview.place(
+                at: CGPoint(x: x, y: bounds.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: max(width - 1, 0.5), height: bounds.height)
+            )
+            x += width
+        }
     }
 }

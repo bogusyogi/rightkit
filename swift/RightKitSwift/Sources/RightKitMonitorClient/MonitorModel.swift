@@ -1,13 +1,7 @@
 import Foundation
 import Observation
 import RightKitEngineClient
-
-/// What the host's notch bridge gives the monitor. The host adapts its own bridge to this.
-public protocol MonitorNotchSource: Sendable {
-    func state() async -> Data?
-    func command(_ json: Data) async throws
-    func stateUpdates() -> AsyncStream<Data>
-}
+import RightKitHub
 
 /// The words and error text a host supplies. The model holds no user-facing copy of its own.
 public struct MonitorCopy: Sendable {
@@ -39,7 +33,7 @@ public struct MonitorCopy: Sendable {
 @Observable
 public final class MonitorModel {
     private let engine: any EngineClient
-    private let notch: any MonitorNotchSource
+    private let notch: any HubNotchBridge
     private let copy: MonitorCopy
     private let history = MonMetricsStore()
 
@@ -69,7 +63,7 @@ public final class MonitorModel {
     public static let historyProcesses = 2000
     public static let rowLimit = 150
 
-    public init(engine: any EngineClient, notch: any MonitorNotchSource, copy: MonitorCopy) {
+    public init(engine: any EngineClient, notch: any HubNotchBridge, copy: MonitorCopy) {
         self.engine = engine
         self.notch = notch
         self.copy = copy
@@ -182,11 +176,6 @@ public final class MonitorModel {
     public var notchDown: Bool { notchRead && notchState == nil }
 
     public var system: MonSystemReadings? { notchState?.system }
-
-    public var sensorCount: Int {
-        (system?.fans?.filter { $0.rpm != nil || $0.percent != nil }.count ?? 0)
-            + (system?.temperatures?.count ?? 0) + (system?.battery != nil ? 1 : 0)
-    }
 
     public var topMemory: Set<String> {
         Set(procs.sorted { $0.memoryBytes > $1.memoryBytes }.prefix(3).map { $0.key })

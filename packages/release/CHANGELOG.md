@@ -1,5 +1,6 @@
 # Changelog
 ## 0.6.120-rc.37
+- Fixed: on a host without a broker an iOS build stopped at its first `xcodegen` or `xcodebuild` step with a TypeError. The steps now run, and `xcodebuild` writes its archive, export and derived data under `.right-release/native` and reports them. Not compiled.
 - Fixed: the `tauri-authenticode` install no longer takes staged files (an entry with `dest` or `to`, such as a DLL) for sidecars. It refused such a config with `TAURI_AUTHENTICODE_SIDECAR_UNLISTED`.
 - Added: the QA adoption check takes Go journeys as a QA lane: a journey in the root `journeys.toml` whose named test exists in a module that requires the published Go kit.
 - Added `templates/nsis-own-scheme.nsh`: `RK_REMOVE_OWN_SCHEME` removes a URL scheme the app registered at run time, on uninstall and only while it still opens that install. Moved from MailRight (bogusyogi/mailright#81). An installer build with it: not run.

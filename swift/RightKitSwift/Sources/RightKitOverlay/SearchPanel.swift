@@ -94,9 +94,7 @@ public final class RightKitSearchPanel<Host: RightKitSearchPanelHost> {
             warming = false
             RightKitPanelPrewarm.finish(panel)
         }
-        let frontmost = NSWorkspace.shared.frontmostApplication
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        host.searchPanelWillShow(previousApp: frontmost?.processIdentifier == ownPID ? nil : frontmost)
+        host.searchPanelWillShow(previousApp: RightKitFrontmostApp.other)
         place(panel)
         pendingKeys = ""
         panel.makeKeyAndOrderFront(nil)

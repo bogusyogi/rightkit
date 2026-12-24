@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ActivityPage, ActivityPageEntry, ActivityTotal, SystemClient } from "./api.js";
+import type { ActivityPage, ActivityPageEntry, ActivityRow, ActivityTotal, SystemClient } from "./api.js";
 import { systemHost } from "./host.js";
 import { clearVisibleInterval, visibleInterval } from "./visible.js";
 import { useActivityLease } from "./activityLease.js";
@@ -116,4 +116,32 @@ export function useActivityTimeline() {
     more: Boolean(data?.cursor), busy, error,
     loadOlder: () => older.current?.(),
   };
+}
+
+const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+
+export interface TimelineDay {
+  key: number;
+  /** Null for a day before yesterday; the host then writes the date. */
+  day: "today" | "yesterday" | null;
+  rows: ActivityRow[];
+}
+
+/** The kinds present in the host's order, the kind in effect ("All" when the chosen one is absent), and its rows by day. */
+export function timelineView(rows: readonly ActivityRow[] | null, order: readonly ActivityRow["kind"][], filter: string, now = new Date()) {
+  const all = rows ?? [];
+  const kinds = order.filter((kind) => all.some((row) => row.kind === kind));
+  const current = kinds.includes(filter as ActivityRow["kind"]) ? filter : "All";
+  const visible = all.filter((row) => current === "All" || row.kind === current);
+  const today = startOfDay(now);
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  const days: TimelineDay[] = [];
+  for (const row of visible) {
+    const key = startOfDay(new Date(row.at * 1000)).getTime();
+    const last = days[days.length - 1];
+    if (last && last.key === key) last.rows.push(row);
+    else days.push({ key, day: key === today.getTime() ? "today" : key === yesterday.getTime() ? "yesterday" : null, rows: [row] });
+  }
+  return { kinds, current, visible, days };
 }

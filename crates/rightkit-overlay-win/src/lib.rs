@@ -86,6 +86,8 @@ pub mod icons;
 pub mod layer_cache;
 pub mod lease_banner;
 #[cfg(windows)]
+pub mod lease_runner;
+#[cfg(windows)]
 pub mod lease_window;
 pub mod raster;
 pub mod response_layout;
@@ -94,6 +96,8 @@ pub mod splash_card;
 pub mod splash_progress;
 pub mod takeover_layout;
 pub mod takeover_request;
+#[cfg(all(windows, feature = "takeover-loop"))]
+pub mod takeover_runner;
 #[cfg(windows)]
 pub mod takeover_window;
 

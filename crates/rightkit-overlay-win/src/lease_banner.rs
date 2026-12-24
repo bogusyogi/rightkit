@@ -44,6 +44,17 @@ impl LeaseStage {
         }
     }
 
+    /// [`LeaseStage::from_parts`] over the engine's reply: `active`, `state`, `app`,
+    /// `secondsLeft`.
+    pub fn from_reply(reply: &serde_json::Value) -> Option<LeaseStage> {
+        LeaseStage::from_parts(
+            reply["active"].as_bool(),
+            reply["state"].as_str(),
+            reply["app"].as_str().unwrap_or(""),
+            reply["secondsLeft"].as_u64().unwrap_or(0),
+        )
+    }
+
     /// Whether the agent holds the screen (the border shows).
     pub fn is_held(&self) -> bool {
         matches!(self, LeaseStage::Held { .. })
