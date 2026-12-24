@@ -109,6 +109,8 @@ export function useConversationList<R extends ListRow>(flagsKey: string) {
   const setFlag = (id: string, patch: RowFlags) => setFlags((all) => ({ ...all, [id]: { ...all[id], ...patch } }));
   return {
     rows,
+    /** Puts the host's rows in place; the list starts empty. */
+    setRows,
     flags,
     selected,
     renaming,
