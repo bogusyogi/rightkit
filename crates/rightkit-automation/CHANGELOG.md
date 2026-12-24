@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.7.15
+- Security, not compiled: a node that text can be written into has the cap `editable`, and `classify_risk` reads "bin" and "empty" as deleting.
 - Additive, not compiled: `Automation::set_key_gate` looks at the focused control just before keys or text are posted and can stop them.
 - Windows `win::console_helper` (feature `console-helper`): the helper process that runs `console_tab::focus`, its launch, time limit, outcome log and argument parsing. Moved from a host. Not compiled.
 - Security: a launch spec that is a network or device path (two leading slashes in any mix) is refused from its text, before the disk is asked. On Windows `is_file()` contacted that server before the allowlist, and the allowlist compares only the file name.

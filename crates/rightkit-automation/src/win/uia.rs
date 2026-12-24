@@ -957,6 +957,7 @@ pub fn read_node_passive(el: &El) -> Option<RawNode> {
         value_read_only,
         has_text_edit,
     ) {
+        caps.push("editable".into());
         caps.push("set_value".into());
         caps.push("insert_text".into());
     }
@@ -983,6 +984,10 @@ pub fn read_node(el: &El) -> Option<RawNode> {
             caps.push("set_value".into());
             caps.push("insert_text".into());
         }
+    }
+    // Text can be written into it: what tells a composer or a cell from a page to be read.
+    if el.is_editable() == Some(true) {
+        caps.push("editable".into());
     }
     Some(raw_node(el, native, secure, value, caps))
 }

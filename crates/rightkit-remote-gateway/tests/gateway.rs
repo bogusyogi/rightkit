@@ -70,4 +70,9 @@ fn a_space_outside_a_text_field_asks() {
     assert_eq!(press("Enter", true), Decision::Ask);
     assert_eq!(press("Alt+s", true), Decision::Ask);
     assert_eq!(press("Alt+Shift+s", false), Decision::Ask);
+    for key in ["s", "Shift+a", "7", "+", "Delete", "Backspace"] {
+        assert_eq!(press(key, false), Decision::Ask, "{key}");
+        assert_eq!(press(key, true), Decision::Go, "{key}");
+    }
+    assert_eq!(press("ArrowDown", false), Decision::Go);
 }

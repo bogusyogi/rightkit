@@ -619,14 +619,14 @@ fn bool_arg(args: &Value, key: &str) -> Result<bool> {
     }
 }
 
-/// A control as it was read: role and (redacted) name.
+/// A control as it was read: role, (redacted) name and whether text can be written into it.
 #[cfg(any(target_os = "macos", windows, test))]
-type Control = (String, String);
+type Control = (String, String, bool);
 
 /// True for a control that Space types into and does not press.
 #[cfg(any(target_os = "macos", windows, test))]
 fn text_control(control: Option<&Control>) -> bool {
-    control.is_some_and(|(role, _)| matches!(role.as_str(), "textfield" | "textarea" | "combobox"))
+    control.is_some_and(|(_, _, editable)| *editable)
 }
 
 /// Roles that carry text or hold other controls: pressing one with no name is not a button
@@ -645,7 +645,7 @@ fn inert_role(role: &str) -> bool {
 /// Whether pressing this control needs the owner: a button of the kind that sends, buys or
 /// deletes, or one that cannot be told apart.
 #[cfg(any(target_os = "macos", windows, test))]
-fn control_asks((role, name): &Control) -> bool {
+fn control_asks((role, name, _): &Control) -> bool {
     use rightkit_automation::{classify_risk, sensitive};
     if name.is_empty() {
         return !inert_role(role);
@@ -690,8 +690,8 @@ fn safe_chord(chord: &rightkit_automation::keys::Chord) -> bool {
 #[cfg(any(target_os = "macos", windows, test))]
 struct Keyed<'a> {
     /// The control the keys can press (Space, Return and their chords). `None`: nothing is
-    /// pressed. `Some(None)`: it cannot be known what is (the focus was not read, an earlier key
-    /// of the same call can move it, or `set_value` names a control that is not a text field).
+    /// pressed. `Some(None)`: it cannot be known what is (the focus was not read, or an earlier key
+    /// of the same call can move it).
     pressed: Option<Option<&'a Control>>,
     /// That press, or a typed newline, needs the owner.
     press_asks: bool,
@@ -753,7 +753,9 @@ fn judge_keys<'a>(
         Action::TypeText(text) | Action::SetValue(text) => {
             // A typed newline always asks.
             keyed.press_asks = matches!(action, Action::TypeText(_)) && newline(text);
-            if !posting && text_control(element) {
+            // Before the act `set_value` writes without keys, and so does text for a named text
+            // field. Keys that are posted after all are judged at the key gate.
+            if !posting && (matches!(action, Action::SetValue(_)) || text_control(element)) {
                 return keyed;
             }
             text.chars()
@@ -784,15 +786,12 @@ fn judge_keys<'a>(
     if !any {
         return keyed;
     }
-    // Before the act: `set_value` focuses its element before it types, so a button there gets
-    // the keys.
-    unseen |= !posting && matches!(action, Action::SetValue(_)) && !text_control(element);
     let pressed = focus.filter(|_| !unseen);
     keyed.pressed = Some(pressed);
     // A newline in a value is ordinary only in a multi-line field.
     keyed.press_asks |= pressed.is_none_or(control_asks)
         || matches!(action, Action::SetValue(text)
-            if newline(text) && pressed.is_some_and(|(role, _)| role != "textarea"));
+            if newline(text) && pressed.is_some_and(|(role, _, editable)| role != "textarea" || !editable));
     keyed
 }
 
@@ -880,7 +879,7 @@ mod imp {
         window: u64,
         title: String,
         /// Element id to (role, redacted name).
-        nodes: HashMap<String, (String, String)>,
+        nodes: HashMap<String, Control>,
         /// The element that had focus in the snapshot: the target of `type_text` and `keys` when no
         /// element is named.
         focused: Option<String>,
@@ -933,16 +932,16 @@ mod imp {
 
     /// The element a press or click lands on, from its role and name: unlabelled controls
     /// (icon-only buttons) are `Unknown`.
-    fn landing_of(node: Option<&(String, String)>) -> Landing<'_> {
+    fn landing_of(node: Option<&Control>) -> Landing<'_> {
         match node {
             None => Landing::Unknown,
-            Some((role, name)) if name.is_empty() && !inert_role(role) => Landing::Unknown,
-            Some((_, name)) => Landing::Known(name),
+            Some((role, name, _)) if name.is_empty() && !inert_role(role) => Landing::Unknown,
+            Some((_, name, _)) => Landing::Known(name),
         }
     }
 
     /// The deepest element whose frame holds the point, smallest on a tie.
-    fn element_at(issued: &Issued, x: f64, y: f64) -> Option<&(String, String)> {
+    fn element_at(issued: &Issued, x: f64, y: f64) -> Option<&Control> {
         issued
             .rects
             .iter()
@@ -1517,7 +1516,7 @@ mod imp {
 
     fn node_json(
         node: &Node,
-        nodes: &mut HashMap<String, (String, String)>,
+        nodes: &mut HashMap<String, Control>,
         rects: &mut Vec<NodeRect>,
         depth: usize,
         count: &mut u64,
@@ -1544,7 +1543,8 @@ mod imp {
             || node.identifier.as_deref().is_some_and(credential_label)
             || node.description.as_deref().is_some_and(credential_label);
         let name = masked(label);
-        nodes.insert(node.id.clone(), (node.role.clone(), name.clone()));
+        let editable = node.caps.iter().any(|c| c == "editable");
+        nodes.insert(node.id.clone(), (node.role.clone(), name.clone(), editable));
         let value = node.value.as_deref().map(|v| {
             if credential || looks_secret(v) {
                 "<withheld>".to_string()
@@ -1983,7 +1983,7 @@ mod imp {
 
     /// What the user is asked to approve, in words: the action and its payload (masked when it
     /// looks secret), the element and the window.
-    fn describe(action: &Action, element: Option<&(String, String)>) -> String {
+    fn describe(action: &Action, element: Option<&Control>) -> String {
         let payload = |text: &str| redact_payload(text, false, true);
         let what = match action {
             Action::Press => "press".to_string(),
@@ -2006,8 +2006,8 @@ mod imp {
             }
         };
         match element {
-            Some((role, name)) if name.is_empty() => format!("{what} on a {role}"),
-            Some((role, name)) => format!("{what} on {role} \"{name}\""),
+            Some((role, name, _)) if name.is_empty() => format!("{what} on a {role}"),
+            Some((role, name, _)) => format!("{what} on {role} \"{name}\""),
             None => what,
         }
     }
@@ -2050,7 +2050,7 @@ mod imp {
                     "no such snapshot for this caller, or it was dropped to make room (the newest 8 are kept); nothing was done, call screen.observe again",
                 )
             })?;
-        let (role, name) = issued.nodes.get(element).cloned().ok_or_else(|| {
+        let (role, name, _) = issued.nodes.get(element).cloned().ok_or_else(|| {
             Refusal::new(
                 "stale_ref",
                 "that element is not in the snapshot; nothing was done, call screen.observe again",
@@ -2334,8 +2334,8 @@ mod imp {
         // into that element so far (a card number typed a digit at a time across calls is one
         // card number), with separators, non-ASCII digits and multi-character key chords folded.
         let target_label: Option<&str> = match &action {
-            Action::SetValue(_) => node.map(|(_, name)| name.as_str()),
-            Action::TypeText(_) | Action::Keys(_) => typing_node.map(|(_, name)| name.as_str()),
+            Action::SetValue(_) => node.map(|(_, name, _)| name.as_str()),
+            Action::TypeText(_) | Action::Keys(_) => typing_node.map(|(_, name, _)| name.as_str()),
             _ => None,
         };
         let typed: Option<String> = match &action {
@@ -2398,7 +2398,7 @@ mod imp {
             (Action::MenuPress(path), _, _) => path.last().and_then(|l| classify_risk(l)),
             (_, name, node) => name
                 .and_then(classify_risk)
-                .or_else(|| node.and_then(|(_, name)| classify_risk(name))),
+                .or_else(|| node.and_then(|(_, name, _)| classify_risk(name))),
         };
         // Rule 3: a control that sends, buys, pays or publishes (or a typed newline or Return)
         // always asks; no grant covers it. So does a press, click or Space whose target is an
@@ -2420,7 +2420,7 @@ mod imp {
             masked(&window.title)
         );
         // The focused control that the keys press, when the call did not name it.
-        if let Some((role, name)) = keyed.pressed.flatten().filter(|c| node != Some(*c)) {
+        if let Some((role, name, _)) = keyed.pressed.flatten().filter(|c| node != Some(*c)) {
             summary.push_str(&format!(" (the focus is on {role} \"{name}\")"));
         }
         if let Some(class) = risk {
@@ -2473,7 +2473,7 @@ mod imp {
         let started = issued.started.unwrap_or(0).to_be_bytes();
         let pid = issued.pid.to_be_bytes();
         let window_id = issued.window.to_be_bytes();
-        let (role, name) = node.cloned().unwrap_or_default();
+        let (role, name, _) = node.cloned().unwrap_or_default();
         // The approval holds for this focus only.
         let canonical = format!("{action:?} {:?}", keyed.pressed);
         let bind = approvals::bind_of(&[
@@ -2663,7 +2663,8 @@ mod imp {
     fn control_of(raw: &RawNode) -> Control {
         let name = raw.name.as_deref().or(raw.description.as_deref());
         let name = name.or(raw.identifier.as_deref()).unwrap_or("");
-        (raw.role.clone(), masked(name))
+        let editable = raw.caps.iter().any(|c| c == "editable");
+        (raw.role.clone(), masked(name), editable)
     }
 
     fn find_node<'n>(node: &'n Node, id: &str) -> Option<&'n Node> {
@@ -2829,7 +2830,7 @@ mod tests {
     use rightkit_automation::Action;
 
     fn control(role: &str, name: &str) -> Control {
-        (role.to_string(), name.to_string())
+        (role.to_string(), name.to_string(), role == "textfield")
     }
 
     fn keys(spec: &str) -> Action {
@@ -2862,7 +2863,9 @@ mod tests {
             assert!(judge_keys(&action, None, Some(&field), false).press_asks);
         }
         let set = Action::SetValue(" ".into());
-        assert!(judge_keys(&set, Some(&send), Some(&field), false).press_asks);
+        // `set_value` writes without keys; a button that gets them after all is stopped at the gate.
+        assert!(!judge_keys(&set, Some(&send), Some(&field), false).press_asks);
+        assert!(judge_keys(&set, Some(&send), Some(&send), true).press_asks);
         assert!(!judge_keys(&keys("tab"), None, Some(&send), false).press_asks);
     }
 
@@ -2881,6 +2884,18 @@ mod tests {
         }
         assert!(!judge_keys(&text("see you at 5"), None, Some(&field), false).press_asks);
         assert!(!judge_keys(&keys("h i space y o u"), None, Some(&field), false).press_asks);
+    }
+
+    /// A web page is a `textarea` by role on Windows but cannot be written into: `delete` and `#`
+    /// there deleted mail.
+    #[test]
+    fn a_document_that_cannot_be_written_is_not_a_text_field() {
+        let page = control("textarea", "");
+        let composer = ("textarea".to_string(), "Body".to_string(), true);
+        for action in [keys("delete"), text("#")] {
+            assert!(judge_keys(&action, None, Some(&page), false).press_asks);
+            assert!(!judge_keys(&action, None, Some(&composer), false).press_asks);
+        }
     }
 
     /// `s` pressed a dialog's `&Send` by its mnemonic, and Delete removed the selected item.

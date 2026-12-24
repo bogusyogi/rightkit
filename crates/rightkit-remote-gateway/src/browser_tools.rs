@@ -152,7 +152,7 @@ pub enum Intent<'a> {
     },
     /// A click on a control.
     Click { control: &'a Control<'a> },
-    /// A key press. Enter submits whatever has focus; Space presses it unless it is a text field.
+    /// A key press. Enter submits; a character, Delete or Backspace acts unless a text field has focus.
     Press { key: &'a str, in_text_field: bool },
     /// Anything else: hover, select, scroll.
     Other,
@@ -196,11 +196,19 @@ pub fn decide(intent: &Intent<'_>, pay_cleared: impl FnOnce() -> bool) -> Decisi
             if asks { Decision::Ask } else { Decision::Go }
         }
         Intent::Press { key, in_text_field } => {
-            // As the browser reads a chord: the last part is the key.
-            let space = matches!(key.rsplit('+').next(), Some(" " | "Space"));
+            // As the browser reads a chord: the last part is the key, `+` itself included.
+            let last = if key.ends_with('+') {
+                "+"
+            } else {
+                key.rsplit('+').next().unwrap_or(key)
+            };
+            // Outside a text field a character presses a control (Space, an access key, a page's
+            // own shortcut), and Delete and Backspace remove what is selected.
+            let acts =
+                last.chars().count() == 1 || matches!(last, "Space" | "Delete" | "Backspace");
             // Alt with a key is an access key: it presses a control wherever the focus is.
             let alt = key.rsplit('+').skip(1).any(|modifier| modifier == "Alt");
-            if alt || sensitive::keys_submit(key) || (space && !in_text_field) {
+            if alt || last == "\n" || sensitive::keys_submit(key) || (acts && !in_text_field) {
                 Decision::Ask
             } else {
                 Decision::Go
