@@ -5,6 +5,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use super::renderer_status::delete_everywhere_for_renderer;
 use super::TranscriptSync;
 use crate::{RecoveryConsent, ReplayReceipt};
 
@@ -82,6 +83,18 @@ impl TranscriptSyncSlot {
         self.get()
             .map_err(|error| error.to_string())?
             .commit_recovery_if_authorized(receipt, consent, commit)
+    }
+
+    /// [`delete_everywhere_for_renderer`] over the process sync. A sync that could not be built
+    /// answers as one that is off: `sync_off_message`.
+    pub async fn delete_everywhere_for_renderer(
+        &self,
+        sync_off_message: &str,
+    ) -> Result<u32, String> {
+        match self.get() {
+            Ok(sync) => delete_everywhere_for_renderer(sync, sync_off_message).await,
+            Err(_) => Err(sync_off_message.to_string()),
+        }
     }
 
     pub fn enqueue_deleted_ids(&self, ids: &[String]) -> Result<(), String> {

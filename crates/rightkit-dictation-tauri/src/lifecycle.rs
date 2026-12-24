@@ -94,6 +94,12 @@ pub fn dictation_interaction_active() -> bool {
         || DICTATION_TRIGGER_IN_FLIGHT.load(Ordering::SeqCst)
 }
 
+/// The `busy_reason` of a background sync host: a closed tag while a dictation is in progress.
+#[cfg(target_os = "macos")]
+pub fn background_sync_busy_reason() -> Option<&'static str> {
+    dictation_interaction_active().then_some("dictation_active")
+}
+
 /// Emit pill feedback for a trigger SYNCHRONOUSLY, before any of the slow work that lives inside
 /// the inner dictation calls: that work must never gate the user's acknowledgment. `recording` is
 /// true for a trigger that begins a new capture, false for one that ends or cancels one.

@@ -2,6 +2,8 @@
 
 ## 0.6.13
 
+Added `Control::attach_in_owner_session`, moved from a host app. Not compiled.
+
 Fixed answers a tester needs that a picture cannot give. No order takes a script.
 
 - `ax`: a masked field has the name of its label, as other fields do; before, only `aria-label` and `placeholder` counted. Its value, its `title` and secret text inside a label stay out.

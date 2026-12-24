@@ -14,6 +14,8 @@ name = "rightkit_dictation_core"
 path = "src/lib.rs"
 
 [features]
+# `settings::{store_options, default_blob, DictationSettingsWrites}` over `rightkit-app-settings`.
+settings-store = ["dep:rightkit-app-settings"]
 tools = []
 
 [[bin]]
@@ -28,6 +30,7 @@ zeroize = "1"
 rightkit-credentials = { version = "0.5.1", path = "../rightkit-credentials" }
 rightkit-speech-client = { version = "=0.5.5", path = "../rightkit-speech-client" }
 rightkit-transcript-library = { version = "0.1.11", path = "../rightkit-transcript-library" }
+rightkit-app-settings = { version = "0.4.7", path = "../rightkit-app-settings", default-features = false, optional = true }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["app-dirs"] }
 rightkit-logs = { version = "0.4.0", path = "../rightkit-logs", default-features = false }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
