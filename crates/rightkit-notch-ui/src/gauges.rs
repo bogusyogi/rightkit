@@ -222,6 +222,14 @@ impl Gauge {
         Self::from_id(cell.id)
     }
 
+    /// Whether the gauge shows an account's usage.
+    pub fn shows_usage(self) -> bool {
+        matches!(
+            self,
+            Gauge::Claude | Gauge::Codex | Gauge::Profile(_) | Gauge::Account(_)
+        )
+    }
+
     /// The place of the live provider (Claude 0, Codex 1) this gauge shows the activity of.
     pub fn provider_slot(self) -> Option<usize> {
         match self {

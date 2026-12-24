@@ -61,6 +61,19 @@ pub fn account_email(
     }
 }
 
+/// The account a provider's card names: the reading's own, else as [`account_email`] gives it for
+/// the command line. `id` is empty for a card that is neither provider's own.
+pub fn card_account(
+    id: &str,
+    reading: &Usage,
+    claude: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    reading
+        .account
+        .clone()
+        .or_else(|| account_email(id, reading, claude, || None))
+}
+
 /// The publisher's words for the states a row reports as its last error.
 #[derive(Clone, Copy, Debug)]
 pub struct ErrorWords<'a> {

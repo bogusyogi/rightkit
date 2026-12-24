@@ -44,7 +44,19 @@ pub enum Phase {
     Failed(String),
 }
 
+impl Slot {
+    /// Whether a press may switch to this account: not the running one, and nothing is running.
+    pub fn can_switch(&self, phase: &Phase) -> bool {
+        !self.active && !phase.busy()
+    }
+}
+
 impl Phase {
+    /// A switch or an add is running.
+    pub fn busy(&self) -> bool {
+        matches!(self, Phase::Working(_))
+    }
+
     /// How long the card may keep a list before asking for a fresh one.
     pub fn refresh_limit(&self) -> Duration {
         if matches!(self, Phase::Waiting(_)) {

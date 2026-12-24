@@ -395,6 +395,18 @@ fn extras_loop(host: &'static Host) {
     }
 }
 
+/// How the helper is run: `program`'s `gpu-temperature` verb, a reading every three seconds, with
+/// its input and output piped.
+pub fn gpu_helper_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut command = rightkit_child_process::command_std(program);
+    command
+        .args(["gpu-temperature", "--every", "3"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    command
+}
+
 fn log_transition(host: &Host, transition: Transition, op: &str, ctx: &str) {
     match transition {
         Transition::Failed => (host.log)("sampler_failed", &[("op", op), ("ctx", ctx)]),

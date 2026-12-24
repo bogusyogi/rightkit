@@ -241,6 +241,18 @@ pub enum Age {
     Days(u64),
 }
 
+/// `just now`, `5 min ago`, `3 h ago` or `2 d ago`, in the host's words.
+pub fn ago_words(age: Age) -> String {
+    let (key, count) = match age {
+        Age::JustNow => return crate::host::t("just now").to_string(),
+        Age::Minutes(count) => ("{} min", count),
+        Age::Hours(count) => ("{} h", count),
+        Age::Days(count) => ("{} d", count),
+    };
+    let span = crate::host::tf(key, &[&count.to_string()]);
+    crate::host::tf("{} ago", &[&span])
+}
+
 /// The age at `now` of something dated `at`; a date in the future is just now.
 pub fn age(at: f64, now: f64) -> Age {
     let seconds = (now - at).max(0.0);

@@ -43,7 +43,39 @@ pub enum BrowserCard {
     Request(SignInRequest),
 }
 
+/// An answer a browser card offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// Open the live view of a session.
+    Open,
+    Approve,
+    Deny,
+}
+
+impl Offer {
+    pub fn choice(self) -> Choice {
+        match self {
+            Self::Open | Self::Approve => Choice::Accept,
+            Self::Deny => Choice::Decline,
+        }
+    }
+}
+
 impl BrowserCard {
+    /// The answers the card offers. A computer that cannot sign offers no approval.
+    pub fn offers(&self, signing: bool) -> &'static [Offer] {
+        match self {
+            Self::Session(_) => &[Offer::Open],
+            Self::Request(_) if signing => &[Offer::Approve, Offer::Deny],
+            Self::Request(_) => &[Offer::Deny],
+        }
+    }
+
+    /// Only a session's card can be closed without answering it.
+    pub fn closable(&self) -> bool {
+        matches!(self, Self::Session(_))
+    }
+
     fn key(&self, error: bool) -> String {
         match self {
             Self::Session(session) => format!("session:{}", session.id),
@@ -426,6 +458,23 @@ mod tests {
             self.take_down(&[CardKind::Browser]);
         }
         fn open_live_view(&self) {}
+    }
+
+    #[test]
+    fn only_a_computer_that_can_sign_offers_approval() {
+        let card = BrowserCard::Request(SignInRequest {
+            id: "r".to_string(),
+            device: Device {
+                id: "m".to_string(),
+                name: "m".to_string(),
+            },
+            sites: vec!["a.test".to_string()],
+            chat: String::new(),
+            reason: String::new(),
+        });
+        assert_eq!(card.offers(true), [Offer::Approve, Offer::Deny]);
+        assert_eq!(card.offers(false), [Offer::Deny]);
+        assert!(!card.closable());
     }
 
     #[test]

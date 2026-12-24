@@ -108,6 +108,27 @@ pub struct AgentSession {
     pub process: Option<(u32, u64)>,
 }
 
+/// The one thing a session row says about its session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionState {
+    Waiting,
+    Working,
+    Idle,
+}
+
+impl AgentSession {
+    /// A session that waits for its owner says so even while it works.
+    pub fn state(&self) -> SessionState {
+        if self.waiting {
+            SessionState::Waiting
+        } else if self.working {
+            SessionState::Working
+        } else {
+            SessionState::Idle
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile {
     pub id: String,
