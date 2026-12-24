@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Deprecated, not compiled: `FileViewerDocument.saved(etag:)` and the `FileViewerEvent.written` case marked text typed during a save as saved, so closing lost it. Use `saved(etag:content:)` and `writtenContent(sent:_:)`, which pass the text that was sent. Not compiled.
 - Data loss fixed, not compiled: text typed while a file save ran was marked saved, so closing the editor dropped it without asking. A new `FileViewerDocument.saved(etag:content:)` keeps the text that was written as the saved text, and `FileViewerEvent.writtenContent(sent:_:)` carries it from the write back to the document; the flow records the revision with the sent text. Hosts that still call `saved(etag:)` keep the old behaviour until they pass the written text.
 - Fixed, not compiled: `SourceLines.offset(ofLine:in:)` returns a UTF-16 offset, the unit a text view jumps by, so a line after an emoji lands on its own line instead of a few characters early.
 - Fixed, not compiled: a GitHub repository whose name contains `.git` (such as `ann.github.io`) was opened as `annhub.io`. Only a `.git` suffix is removed now. Not compiled.

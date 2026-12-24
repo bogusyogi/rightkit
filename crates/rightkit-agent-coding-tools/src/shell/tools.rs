@@ -609,6 +609,67 @@ fn clause_names_outside_symlink(
         })
 }
 
+/// The refusals that come from the files `cmd` runs, for the shell tool and for text typed into a
+/// running process. A clause naming a symlink that leaves the workspace is skipped, never read.
+pub(crate) fn launched_file_refusal(
+    cmd: &str,
+    run_cwd: &Path,
+    workspace_root: &Path,
+) -> Option<String> {
+    if !shell_exec_boundary_guard() && !rightkit_agent_policy::daemon_self_protection() {
+        return None;
+    }
+    let clauses: Vec<(String, Vec<String>)> = clause_programs(cmd)
+        .into_iter()
+        .filter(|(program, args)| {
+            !clause_names_outside_symlink(program, args, run_cwd, workspace_root)
+        })
+        .collect();
+
+    // With `set_shell_exec_boundary_guard`, exec-boundary destructive guard: inspect what the
+    // shell is about to launch. For every simple clause of the command, the file that its
+    // program (or interpreter operand) names is read and the destructive guard is applied to its
+    // text, so a file written by an earlier tool call, a `split` output, an `awk` writer in an
+    // earlier call or a planted repository script is checked when it exists at launch. A file
+    // created and run inside the SAME command line is covered only by the lexical guard
+    // (`catastrophic_reason`).
+    if shell_exec_boundary_guard() {
+        for (program, program_args) in &clauses {
+            if let Some(reason) = rightkit_agent_policy::exec_reason(program, program_args, run_cwd)
+            {
+                let clause = std::iter::once(program.as_str())
+                    .chain(program_args.iter().map(String::as_str))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                return Some(format!(
+                    "Blocked by destructive guard ({reason}): `{clause}` runs a file that contains a catastrophic command; this command is refused in any mode."
+                ));
+            }
+        }
+    }
+
+    // Daemon self-protection (B-17), when the host turned it on with
+    // `rightkit_agent_policy::set_daemon_self_protection`: the script file each clause runs is
+    // read and held to the same rule as the command line (no read of the daemon's secrets, no
+    // stop of the daemon), in every permission mode.
+    if rightkit_agent_policy::daemon_self_protection() {
+        let owner = rightkit_agent_policy::OwningProcess::current();
+        for (program, program_args) in &clauses {
+            if let Some(reason) = rightkit_agent_policy::daemon_self_protection_exec_reason(
+                program,
+                program_args,
+                run_cwd,
+                &owner,
+            ) {
+                return Some(format!(
+                    "Permission denied: {reason} (policy: shell-command:daemon-self-protection, in a file this command runs)"
+                ));
+            }
+        }
+    }
+    None
+}
+
 async fn execute_shell_unguarded(
     args: Value,
     ctx: &ToolContext,
@@ -740,63 +801,11 @@ async fn execute_shell_unguarded(
         None
     };
 
-    // With `set_shell_exec_boundary_guard`, exec-boundary destructive guard: inspect what the
-    // shell tool is about to launch. For every simple clause of the command, the file that its
-    // program (or interpreter operand) names is read and the destructive guard is applied to its
-    // text, so a file written by an earlier tool call, a `split` output, an `awk` writer in an
-    // earlier call or a planted repository script is checked when it exists at launch. A file
-    // created and run inside the SAME command line is covered only by the lexical guard
-    // (`catastrophic_reason` above). A clause naming a symlink whose target is outside the
-    // workspace is skipped, never read.
-    if shell_exec_boundary_guard() {
-        let run_cwd = workdir
-            .clone()
-            .unwrap_or_else(|| ctx.workspace_root.clone());
-        for (program, program_args) in clause_programs(&cmd) {
-            if clause_names_outside_symlink(&program, &program_args, &run_cwd, &ctx.workspace_root)
-            {
-                continue;
-            }
-            if let Some(reason) =
-                rightkit_agent_policy::exec_reason(&program, &program_args, &run_cwd)
-            {
-                let clause = std::iter::once(program.as_str())
-                    .chain(program_args.iter().map(String::as_str))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                return ToolResult::error(format!(
-                    "Blocked by destructive guard ({reason}): `{clause}` runs a file that contains a catastrophic command; this command is refused in any mode."
-                ));
-            }
-        }
-    }
-
-    // Daemon self-protection (B-17), when the host turned it on with
-    // `rightkit_agent_policy::set_daemon_self_protection`: the script file each clause runs is
-    // read and held to the same rule as the command line (no read of the daemon's secrets, no
-    // stop of the daemon), in every permission mode. A clause naming a symlink that leaves the
-    // workspace is skipped, never read.
-    if rightkit_agent_policy::daemon_self_protection() {
-        let run_cwd = workdir
-            .clone()
-            .unwrap_or_else(|| ctx.workspace_root.clone());
-        let owner = rightkit_agent_policy::OwningProcess::current();
-        for (program, program_args) in clause_programs(&cmd) {
-            if clause_names_outside_symlink(&program, &program_args, &run_cwd, &ctx.workspace_root)
-            {
-                continue;
-            }
-            if let Some(reason) = rightkit_agent_policy::daemon_self_protection_exec_reason(
-                &program,
-                &program_args,
-                &run_cwd,
-                &owner,
-            ) {
-                return ToolResult::error(format!(
-                    "Permission denied: {reason} (policy: shell-command:daemon-self-protection, in a file this command runs)"
-                ));
-            }
-        }
+    let run_cwd = workdir
+        .clone()
+        .unwrap_or_else(|| ctx.workspace_root.clone());
+    if let Some(refusal) = launched_file_refusal(&cmd, &run_cwd, &ctx.workspace_root) {
+        return ToolResult::error(refusal);
     }
 
     let engine = PermissionEngine::new();

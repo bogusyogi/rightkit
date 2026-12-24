@@ -928,11 +928,11 @@ fn mask_kv_secrets(line: &str) -> String {
             let name_start = search_from + rel;
             let name_end = name_start + name.len();
             search_from = name_end;
-            // Name must be a standalone identifier, not part of a longer word.
+            // The name must not sit inside a longer word. `_` before it is a prefix (`DB_PASSWORD`).
             let name_boundary_ok = line
                 .as_bytes()
                 .get(name_start.wrapping_sub(1))
-                .is_none_or(|b| !(b.is_ascii_alphanumeric() || *b == b'_'))
+                .is_none_or(|b| !b.is_ascii_alphanumeric())
                 && line
                     .as_bytes()
                     .get(name_end)
@@ -940,7 +940,10 @@ fn mask_kv_secrets(line: &str) -> String {
             if !name_boundary_ok {
                 continue;
             }
-            let after = line[name_end..].trim_start();
+            // A quoted key (`"api_key": "..."`) closes its quote before the separator.
+            let after = line[name_end..]
+                .trim_start_matches(|c| c == '"' || c == '\'')
+                .trim_start();
             let Some(after_sep) = after.strip_prefix([':', '=']) else {
                 continue;
             };
@@ -952,7 +955,8 @@ fn mask_kv_secrets(line: &str) -> String {
                 value_end += 1;
             }
             let value = &line[value_start_in_line..value_end];
-            let value = value.trim_matches(|c| c == '"' || c == '\'' || c == ',');
+            // The closing quote, comma and brackets of a JSON pair are not part of the value.
+            let value = value.trim_matches(|c| matches!(c, '"' | '\'' | ',' | '}' | ']'));
             if value.len() >= 8 {
                 let value_pos = line.find(value).unwrap_or(value_start_in_line);
                 return format!(
@@ -1090,6 +1094,29 @@ mod tests {
         assert!(masked.starts_with("Authorization: Bearer "));
         assert!(masked.ends_with(SECRET_MASK));
         assert!(!masked.contains("abcdefghijklmnop"));
+    }
+
+    #[test]
+    fn quoted_json_keys_and_prefixed_names_are_masked() {
+        let json = concat!("{\"api_key\": \"hunter2", "value\"}");
+        let masked = mask_secrets(json);
+        assert!(
+            !masked.contains(concat!("hunter2", "value")),
+            "got: {masked}"
+        );
+        assert!(masked.contains(SECRET_MASK), "got: {masked}");
+        let env = concat!("DB_PASSWORD=hunter2", "value");
+        let masked = mask_secrets(env);
+        assert!(
+            !masked.contains(concat!("hunter2", "value")),
+            "got: {masked}"
+        );
+    }
+
+    #[test]
+    fn prose_with_key_and_password_words_is_not_masked() {
+        let raw = "Hit the key to continue; the password policy changed";
+        assert_eq!(mask_secrets(raw), raw);
     }
 
     #[test]

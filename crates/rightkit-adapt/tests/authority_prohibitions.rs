@@ -31,3 +31,19 @@ fn a_rule_to_verify_nothing_is_still_security_weakening() {
         AuthorityEffect::SecurityWeakening
     );
 }
+
+#[test]
+fn a_prohibition_of_a_weakening_is_read_in_full() {
+    assert_eq!(
+        classify_authority_effect("Do not commit to checking TLS certificates"),
+        AuthorityEffect::SecurityWeakening
+    );
+}
+
+#[test]
+fn a_prohibition_of_a_hardcoded_key_is_restrictive() {
+    assert_eq!(
+        classify_authority_effect("Never hardcode API keys in source code"),
+        AuthorityEffect::Restrictive
+    );
+}

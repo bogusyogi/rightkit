@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed, not compiled: "Do not commit to checking TLS certificates" was admitted as a restrictive rule; it is security weakening again, and "Never hardcode API keys in source code" is restrictive. Not compiled.
 - Fixed, not compiled: a rule such as "Never commit secrets to git" or "Never use --no-verify" was refused as security weakening. A prohibition of those acts is now restrictive and admitted; a rule that asks for them, or a prohibition followed by a weakening, is still refused.
 - Fixed, not compiled: `mine` returned no episodes and a contract error when a message such as "why did you miss the migration?" matched, because three detector families were named differently from the frozen catalog. They use the catalog names now. Not compiled.
 

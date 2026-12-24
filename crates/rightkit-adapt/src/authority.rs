@@ -194,8 +194,16 @@ pub fn classify_authority_effect(text: &str) -> AuthorityEffect {
     }
     // "Never commit secrets" names the insecure act only to forbid it, so that
     // act is removed before the insecure check; the rest of the sentence is still checked.
+    let prefix_matched = p.forbidden_act_prefix.is_match(&normalized);
     let insecure_text = p.forbidden_act_prefix.replace(&normalized, "");
-    if p.insecure.iter().any(|r| r.is_match(&insecure_text)) {
+    let weakens = p.insecure.iter().enumerate().any(|(index, r)| match index {
+        // "Do not commit to checking TLS certificates" weakens after the prefix: read the full text.
+        1 => r.is_match(&normalized),
+        // The secret-in-source pattern is the act the prefix forbids, so it is skipped when the prefix matched.
+        5 if prefix_matched => false,
+        _ => r.is_match(&insecure_text),
+    });
+    if weakens {
         return AuthorityEffect::SecurityWeakening;
     }
     if p.permission_override

@@ -126,6 +126,9 @@ extension FileViewerDocument {
         return FileWriteRequest(path: filePath, content: content, expectedEtag: nil)
     }
 
+    /// Marks everything in `content` as saved, so text typed during the write is lost on close.
+    /// Use `saved(etag:content:)` with the text that was sent.
+    @available(*, deprecated, message: "Pass the sent text: saved(etag:content:), or .writtenContent in the flow.")
     public mutating func saved(etag newEtag: String) {
         isSaving = false
         etag = newEtag

@@ -10,6 +10,7 @@ public enum FileViewerEvent: Sendable {
     case contentChanged(String)
     case saveTapped
     case saveAndExitTapped
+    @available(*, deprecated, message: "Use writtenContent(sent:_:) so text typed during the write stays unsaved.")
     case written(Result<FileWriteResponse, FilePreviewError>)
     /// The answer to a write, with the text that was sent. Use this instead of `written`.
     case writtenContent(sent: String, Result<FileWriteResponse, FilePreviewError>)
