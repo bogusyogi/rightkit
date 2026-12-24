@@ -205,7 +205,7 @@ let package = Package(
         .testTarget(name: "RightKitHotkeysTests", dependencies: ["RightKitHotkeys"]),
         // Window placement commands, geometry and the zoom-button maximizer (macOS; the geometry is portable).
         .target(name: "RightKitWindowControl", dependencies: ["RightKitAccessibility", "RightKitEngineClient", "RightKitHotkeys", "RightKitOverlay", "RightKitSystem"], swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "RightKitWindowControlTests", dependencies: ["RightKitWindowControl"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitWindowControlTests", dependencies: ["RightKitWindowControl", "RightKitHotkeys"], swiftSettings: [.swiftLanguageMode(.v5)]),
         // Typed-keyword text expansion through an event tap (macOS only; empty elsewhere).
         .target(name: "RightKitTextExpansion", dependencies: ["RightKitAccessibility", "RightKitHotkeys"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitTextExpansionTests", dependencies: ["RightKitTextExpansion"], swiftSettings: [.swiftLanguageMode(.v5)]),
@@ -247,8 +247,8 @@ let package = Package(
         // Swift 5 mode: the monitors hand transcript readers and store caches to their own read queues.
         .target(name: "RightKitAgentSessions", dependencies: ["RightKitSystem", "RightKitWatch", "RightKitDB"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitAgentSessionsTests", dependencies: ["RightKitAgentSessions"], swiftSettings: [.swiftLanguageMode(.v5)]),
-        .target(name: "RightKitLauncher", dependencies: ["RightKitAccessibility", "RightKitHotkeys", "RightKitOverlay", "RightKitPresentation", "RightKitSystem"]),
-        .testTarget(name: "RightKitLauncherTests", dependencies: ["RightKitLauncher", "RightKitSystem"]),
+        .target(name: "RightKitLauncher", dependencies: ["RightKitAccessibility", "RightKitEngineClient", "RightKitHotkeys", "RightKitOverlay", "RightKitPresentation", "RightKitSystem"]),
+        .testTarget(name: "RightKitLauncherTests", dependencies: ["RightKitLauncher", "RightKitEngineClient", "RightKitSystem"]),
         .testTarget(name: "RightKitSettingsModelTests", dependencies: ["RightKitSettingsModel"]),
         // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
         .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials", "RightKitLauncher", "RightKitPresentation"], swiftSettings: [.swiftLanguageMode(.v5)]),

@@ -32,6 +32,11 @@ public struct RightKitCodexProfile: Equatable, Hashable, Sendable {
         return [.default(home: home)] + extras.sorted { $0.slug! < $1.slug! }
     }
 
+    /// The profiles whose usage is read: only the default one.
+    public static func reportingUsage(_ profiles: [RightKitCodexProfile]) -> [RightKitCodexProfile] {
+        profiles.filter { $0.slug == nil }
+    }
+
     public var authURL: URL { configDirectory.appendingPathComponent("auth.json") }
     public var stateURL: URL { configDirectory.appendingPathComponent("state_5.sqlite") }
     public var desktopStoreURL: URL { configDirectory.appendingPathComponent("sqlite/codex-dev.db") }

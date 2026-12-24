@@ -14,10 +14,11 @@ public enum RightKitPasteboardContent: Sendable {
 
 @MainActor
 public enum RightKitPasteboardWriter {
-    /// Replaces the general pasteboard with `content`; `marks` are extra strings on the first item,
+    /// Replaces `pasteboard` with `content`; `marks` are extra strings on the first item,
     /// which the host uses to recognise its own writes. False when nothing was written.
     public static func write(_ content: RightKitPasteboardContent,
-                             marks: [(type: NSPasteboard.PasteboardType, value: String)]) -> Bool {
+                             marks: [(type: NSPasteboard.PasteboardType, value: String)],
+                             to pasteboard: NSPasteboard = .general) -> Bool {
         let primary = NSPasteboardItem()
         var entries: [NSPasteboardItem] = [primary]
         switch content {
@@ -39,13 +40,12 @@ public enum RightKitPasteboardWriter {
             }
         }
         for mark in marks { primary.setString(mark.value, forType: mark.type) }
-        let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         return pasteboard.writeObjects(entries)
     }
 }
 
-/// Remembers the general pasteboard so it can be put back after a paste. A concealed or oversized
+/// Remembers a pasteboard so it can be put back after a paste. A concealed or oversized
 /// pasteboard is not read.
 public enum RightKitPasteboardRestore {
     public typealias Entry = [(type: NSPasteboard.PasteboardType, data: Data)]
@@ -55,8 +55,7 @@ public enum RightKitPasteboardRestore {
     public static let delaySeconds: TimeInterval = 1.5
 
     @MainActor
-    public static func snapshot() -> [Entry]? {
-        let board = NSPasteboard.general
+    public static func snapshot(of board: NSPasteboard = .general) -> [Entry]? {
         if board.types?.contains(concealedType) == true { return nil }
         var total = 0
         var items: [Entry] = []
@@ -76,11 +75,12 @@ public enum RightKitPasteboardRestore {
 
     /// Puts `saved` back unless the pasteboard changed again after `written`.
     @MainActor
-    public static func restore(_ saved: [Entry], ifChangeCount written: Int,
+    public static func restore(_ saved: [Entry], ifChangeCount written: Int, on pasteboard: NSPasteboard = .general,
                                restored: @escaping @MainActor @Sendable () -> Void) {
+        let name = pasteboard.name
         DispatchQueue.main.asyncAfter(deadline: .now() + delaySeconds) {
             MainActor.assumeIsolated {
-                let board = NSPasteboard.general
+                let board = NSPasteboard(name: name)
                 guard board.changeCount == written else { return }
                 board.clearContents()
                 var items: [NSPasteboardItem] = []

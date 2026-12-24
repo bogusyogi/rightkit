@@ -39,6 +39,9 @@ final class SessionAssignmentTests: XCTestCase {
         XCTAssertEqual(
             RightKitClaudeDesktopSessionIndex.sessionsFolder(home: URL(fileURLWithPath: "/tmp/home")).path,
             "/tmp/home/Library/Application Support/Claude/claude-code-sessions")
+        XCTAssertEqual(
+            RightKitClaudeDesktopSessionIndex.supportFolder(home: URL(fileURLWithPath: "/tmp/home")).path,
+            "/tmp/home/Library/Application Support/Claude")
     }
 }
 #endif

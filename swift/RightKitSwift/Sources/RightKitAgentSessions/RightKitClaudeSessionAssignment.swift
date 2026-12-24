@@ -2,9 +2,14 @@
 import Foundation
 
 extension RightKitClaudeDesktopSessionIndex {
+    /// Claude Desktop's data folder under a user's home folder.
+    public static func supportFolder(home: URL) -> URL {
+        home.appendingPathComponent("Library/Application Support/Claude", isDirectory: true)
+    }
+
     /// Where Claude Desktop keeps its session records under a user's home folder.
     public static func sessionsFolder(home: URL) -> URL {
-        home.appendingPathComponent("Library/Application Support/Claude/claude-code-sessions", isDirectory: true)
+        supportFolder(home: home).appendingPathComponent("claude-code-sessions", isDirectory: true)
     }
 }
 

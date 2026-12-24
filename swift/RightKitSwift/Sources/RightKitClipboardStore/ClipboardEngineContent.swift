@@ -97,7 +97,7 @@ extension ClipHistoryEngine {
         guard RightKitPasteboardWriter.write(content, marks: [
             (type: configuration.sourceType, value: configuration.sourceApp.id),
             (type: configuration.ownType, value: "1"),
-        ]) else { return false }
+        ], to: configuration.pasteboard) else { return false }
         noteOwnWrite()
         return true
     }

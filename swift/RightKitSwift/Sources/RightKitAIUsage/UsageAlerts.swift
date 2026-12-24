@@ -6,6 +6,15 @@ public enum UsageAlertKind: Equatable, Sendable {
     case reset
     case sessionLimitReached
     case weeklyLimitReached
+
+    /// Which of the person's alert choices govern this alert.
+    public var alertKind: RightKitAlertKind {
+        switch self {
+        case .reset: .usageResetNotice
+        case .sessionLimitReached: .sessionLimit
+        case .weeklyLimitReached: .weeklyLimit
+        }
+    }
 }
 
 /// A limit window that reset or ran out.

@@ -9,7 +9,7 @@ extension ClipHistoryEngine {
     }
 
     func paste(text: String, send: () -> Void) {
-        RightKitLauncherActions.copy(text)
+        RightKitLauncherActions.copy(text, to: configuration.pasteboard)
         noteOwnWrite()
         send()
     }

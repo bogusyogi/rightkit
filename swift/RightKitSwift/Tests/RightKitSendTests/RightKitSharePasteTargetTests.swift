@@ -12,7 +12,8 @@ final class RightKitSharePasteTargetTests: XCTestCase {
     private let denied = #"{"fingerprint":"denied","alias":"denied","state":"deny"}"#
 
     private func open(_ devices: [String], running: Bool = true,
-                         age: TimeInterval = 0) async throws -> RightKitShareSession<PasteHost> {
+                         age: TimeInterval = 0,
+                         pasteboard: NSPasteboard = .general) async throws -> RightKitShareSession<PasteHost> {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
@@ -33,7 +34,8 @@ final class RightKitSharePasteTargetTests: XCTestCase {
                                           shelfURL: folder.appendingPathComponent("shelf.json"),
                                           textCap: 16, tileCap: 8, truncatedMark: "~"),
             timings: RightKitShareTimings(choose: 1, sendStart: 1, sendProblem: 1, noteProblem: 1, note: 1,
-                                          afterHover: 1, heldSend: 1, receipt: 1))
+                                          afterHover: 1, heldSend: 1, receipt: 1),
+            pasteboard: pasteboard)
     }
 
     func testAPasteGoesToTheChosenDeviceElseToTheDefault() async throws {
@@ -67,14 +69,11 @@ final class RightKitSharePasteTargetTests: XCTestCase {
     }
 
     func testAnOfflineComputerIsReachableWhileTextCanWaitInItsMailbox() async throws {
-        let before = NSPasteboard.general.string(forType: .string)
-        defer {
-            NSPasteboard.general.clearContents()
-            if let before { NSPasteboard.general.setString(before, forType: .string) }
-        }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("queued", forType: .string)
-        let session = try await open([away])
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.setString("queued", forType: .string)
+        let session = try await open([away], pasteboard: pasteboard)
         let host = PasteHost()
         host.shareMailboxID = "box"
         session.host = host

@@ -17,11 +17,13 @@ public struct ClipEngineConfiguration {
     public var boardPalette: [String]
     public var neutralColour: String
     public var undoSeconds: TimeInterval
+    /// The pasteboard that is watched and written.
+    public var pasteboard: NSPasteboard
 
     public init(directory: @escaping @MainActor () -> URL, disk: ClipDisk, queueLabel: String, writer: String,
                 ownType: NSPasteboard.PasteboardType, sourceType: NSPasteboard.PasteboardType,
                 sourceApp: ClipSourceApp, boardPalette: [String], neutralColour: String,
-                undoSeconds: TimeInterval = 6) {
+                undoSeconds: TimeInterval = 6, pasteboard: NSPasteboard = .general) {
         self.directory = directory
         self.disk = disk
         self.queueLabel = queueLabel
@@ -32,6 +34,7 @@ public struct ClipEngineConfiguration {
         self.boardPalette = boardPalette
         self.neutralColour = neutralColour
         self.undoSeconds = undoSeconds
+        self.pasteboard = pasteboard
     }
 }
 
@@ -45,6 +48,8 @@ open class ClipHistoryEngine {
     public init(configuration: ClipEngineConfiguration, burst: @escaping @MainActor () -> RightKitCopyBurst?) {
         self.configuration = configuration
         self.burst = burst
+        watcher = RightKitPasteboardWatcher(interval: 0.4, idleInterval: 2, idleAfter: 20,
+                                            pasteboard: configuration.pasteboard)
         io = DispatchQueue(label: configuration.queueLabel, qos: .utility)
         sourceApps = RightKitPasteboardSource(sourceType: configuration.sourceType)
         watcher.isReady = { [weak self] in self.map { $0.isLoaded && $0.engineSettings.enabled } ?? false }
@@ -89,7 +94,7 @@ open class ClipHistoryEngine {
     @ObservationIgnored var appColourPending: Set<String> = []
     @ObservationIgnored private let pendingIndex = ClipPending<[ClipItem]>()
     @ObservationIgnored private let pendingBoards = ClipPending<[ClipBoard]>()
-    @ObservationIgnored private let watcher = RightKitPasteboardWatcher(interval: 0.4, idleInterval: 2, idleAfter: 20)
+    @ObservationIgnored private let watcher: RightKitPasteboardWatcher
     @ObservationIgnored private var retentionTimer: Timer? = nil
     @ObservationIgnored private var changePending = false
     @ObservationIgnored private var epoch = 0
@@ -260,7 +265,7 @@ open class ClipHistoryEngine {
     public func noteScreenshot(_ image: NSImage) {
         guard engineSettings.enabled, isLoaded, writable, loadState == .ok,
               engineSettings.captureImages else { return }
-        let pasteboard = NSPasteboard.general
+        let pasteboard = configuration.pasteboard
         noteOwnWrite()
         var input = ClipCaptureInput(kind: .image, at: Date().timeIntervalSince1970)
         input.source = configuration.sourceApp
