@@ -66,4 +66,6 @@ test("an end after N takes 1 to 730 repeats, and nothing else makes a rule", () 
   assert.deepEqual(["", " ", "0", "731", "-2", "1.5", "3x"].map(repeatCount), [null, null, null, null, null, null, null]);
   assert.equal(repeatRule({ ...opened, recurrence: "DAILY", recurEnd: "count", recurCount: "3" }), "RRULE:FREQ=DAILY;COUNT=3");
   assert.throws(() => repeatRule({ ...opened, recurrence: "DAILY", recurEnd: "count", recurCount: "" }), /COUNT/);
+  // An edit sends the rule too.
+  assert.throws(() => edited({ recurrence: "DAILY", recurEnd: "count", recurCount: "731" }), /COUNT/);
 });

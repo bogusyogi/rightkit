@@ -180,8 +180,8 @@ export function useCalendarModel(o: WorkspaceModelOptions = {}) {
       return;
     }
     const f = eventForm;
-    // Only a new event sends its repeat rule.
-    if (!f.id && f.recurrence && f.recurEnd === "count" && repeatCount(f.recurCount) === null) {
+    // A new event and an edit both send the repeat rule.
+    if (f.recurrence && f.recurEnd === "count" && repeatCount(f.recurCount) === null) {
       setErr(labels.calendarNeedsRepeatCount);
       return;
     }
