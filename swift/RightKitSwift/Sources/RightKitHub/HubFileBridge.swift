@@ -129,6 +129,11 @@ public final class HubFileBridge: HubNotchBridge, Sendable {
     private var stateURL: URL { directory.appendingPathComponent(names.stateFile) }
     private var commandsURL: URL { directory.appendingPathComponent(names.commandsDirectory, isDirectory: true) }
 
+    /// The refusal of a command that needs the owner channel; also for a bridge that has none.
+    public static func ownerChannelRequired(_ message: String) -> EngineError {
+        EngineError(code: "owner_channel_required", message: message, retryable: false)
+    }
+
     public func state() async -> Data? {
         Self.readState(stateURL)
     }
@@ -139,8 +144,7 @@ public final class HubFileBridge: HubNotchBridge, Sendable {
 
     private func deliver(_ json: Data) throws -> UInt64 {
         guard let owner else {
-            throw EngineError(
-                code: "owner_channel_required", message: wording.noOwnerChannel, retryable: false)
+            throw Self.ownerChannelRequired(wording.noOwnerChannel)
         }
         guard (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] != nil,
               let text = String(data: json, encoding: .utf8)
