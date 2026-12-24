@@ -197,7 +197,8 @@ fn redact_pairs(text: &str, is_key: impl Fn(&str) -> bool, marker: &str) -> Stri
         let Some(key_end) = closing_quote(bytes, i) else {
             break;
         };
-        let key = &text[i + 1..key_end];
+        // An escaped quote may have been the one that opened the key.
+        let key = text[i + 1..key_end].rsplit('"').next().unwrap_or_default();
         i = key_end;
         if !is_key(key) {
             continue;
@@ -1168,6 +1169,9 @@ mod url_text_tests {
         // The same, with another body behind it.
         for out in both("{\"access_token\":\"S1\n{\"access_token\":\"S2\"}") {
             assert!(!out.contains("S1") && !out.contains("S2"), "{out}");
+        }
+        for out in both(r#"saved "x" to C:\"access_token":"S1""#) {
+            assert!(!out.contains("S1"), "{out}");
         }
         for text in [r#"{"keep":"access_token","x":"y"}"#, r#"ends with ""#] {
             for out in both(text) {

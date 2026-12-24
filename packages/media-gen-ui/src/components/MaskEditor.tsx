@@ -34,9 +34,10 @@ export function MaskEditor({ src, onSave, onChange, disabled }: Props) {
 
   useEffect(() => {
     setInvert(false);
+    setHasMask(false);
     saved.current = false;
     changed(false);
-    return () => { edits.current += 1; };
+    return () => { edits.current += 1; onChange(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src]);
 
@@ -47,13 +48,13 @@ export function MaskEditor({ src, onSave, onChange, disabled }: Props) {
       return;
     }
     const at = edits.current;
+    saved.current = true;
     setBusy(true);
     setNote(null);
     try {
       const png = await painter.current.exportPng({ invert });
       const path = await onSave(png);
       if (edits.current !== at) return;
-      saved.current = true;
       onChange(path);
       setNote('Mask saved.');
     } catch (e) {

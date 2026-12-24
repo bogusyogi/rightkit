@@ -79,8 +79,9 @@ export function Motion() {
     void call<{ projects_root: string }>('status').then((r) => alive.current && setProjectsRoot(r.projects_root)).catch(() => undefined);
     if (isTauri()) void engineCommand<MotionStatus>('motion.status').then((s) => alive.current && setStatus(s)).catch(() => undefined);
     let unlisten: (() => void) | undefined;
-    if (isTauri()) void listenEngineTopic<Progress>('motion://progress', setProgress).then((u) => { if (alive.current) unlisten = u; else u(); }).catch(() => undefined);
-    return () => { alive.current = false; unlisten?.(); };
+    let closed = false;
+    if (isTauri()) void listenEngineTopic<Progress>('motion://progress', setProgress).then((u) => { if (closed) u(); else unlisten = u; }).catch(() => undefined);
+    return () => { alive.current = false; closed = true; unlisten?.(); };
   }, []);
 
   const resetOutcome = () => { setPlan(null); setApproved(false); setResult(null); setError(null); setNotice(null); };
