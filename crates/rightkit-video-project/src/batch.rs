@@ -262,7 +262,7 @@ fn io(context: impl Into<String>, e: std::io::Error) -> BatchError {
 }
 
 /// Project-relative path with `/` separators; absolute when `path` is outside `dir`.
-fn rel(dir: &Path, path: &Path) -> String {
+pub fn rel(dir: &Path, path: &Path) -> String {
     match path.strip_prefix(dir) {
         Ok(r) => r
             .components()
@@ -285,17 +285,83 @@ fn file_matches(path: &Path, expected: &str) -> Result<bool, BatchError> {
             == expected)
 }
 
-/// File extension of the image the bytes start as.
-fn image_ext(bytes: &[u8]) -> Option<&'static str> {
+/// `(mime type, extension)` of the image the bytes start as.
+fn image_kind(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some("jpg")
+        Some(("image/jpeg", "jpg"))
     } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        Some("png")
+        Some(("image/png", "png"))
     } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Some("webp")
+        Some(("image/webp", "webp"))
     } else {
         None
     }
+}
+
+/// An image copied out of a cache.
+pub struct KeptImage {
+    pub path: PathBuf,
+    pub mime: &'static str,
+    pub blake3: String,
+    pub bytes: u64,
+}
+
+/// Copies the image at `cached` to `<folder>/<stem>.<ext>`, with the extension its bytes call for,
+/// so the cache may evict the original.
+pub fn keep_image(cached: &Path, folder: &Path, stem: &str) -> Result<KeptImage, BatchError> {
+    let bytes =
+        std::fs::read(cached).map_err(|e| io(format!("reading {}", cached.display()), e))?;
+    let (mime, ext) = image_kind(&bytes).ok_or_else(|| {
+        internal(format!(
+            "{} is not a PNG, JPEG or WebP image",
+            cached.display()
+        ))
+    })?;
+    let path = folder.join(format!("{stem}.{ext}"));
+    rightkit_fs::atomic_write_with(
+        &path,
+        rightkit_fs::AtomicOptions {
+            create_parents: true,
+            ..Default::default()
+        },
+        |file| file.write_all(&bytes),
+    )
+    .map_err(|e| ProjectError::io(format!("writing {}", path.display()), e.into()))?;
+    Ok(KeptImage {
+        mime,
+        blake3: rightkit_fs::digest::blake3_bytes(&bytes),
+        bytes: bytes.len() as u64,
+        path,
+    })
+}
+
+/// A render's BLAKE3, size and `.render.json` record, checked to agree.
+pub struct VerifiedRender {
+    pub blake3: String,
+    pub bytes: u64,
+    pub record: Value,
+}
+
+pub fn verify_render(output: &Path) -> Result<VerifiedRender, BatchError> {
+    let (blake3, bytes) = rightkit_fs::digest::blake3_file_with_len(output)
+        .map_err(|e| io(format!("hashing {}", output.display()), e))?;
+    let record_file = record_path(output);
+    let record: Value = serde_json::from_slice(
+        &std::fs::read(&record_file)
+            .map_err(|e| io(format!("reading {}", record_file.display()), e))?,
+    )
+    .map_err(|e| internal(format!("{} is not JSON: {e}", record_file.display())))?;
+    if record["output_blake3"].as_str() != Some(blake3.as_str()) {
+        return Err(internal(format!(
+            "the render record disagrees with the BLAKE3 of {}",
+            output.display()
+        )));
+    }
+    Ok(VerifiedRender {
+        blake3,
+        bytes,
+        record,
+    })
 }
 
 fn valid_id(id: &str) -> Result<(), BatchError> {
@@ -984,20 +1050,7 @@ fn process(
             },
             progress,
         )?;
-        let hash = rightkit_fs::digest::blake3_file(&output)
-            .map_err(|e| io(format!("hashing {}", output.display()), e))?;
-        let record_file = record_path(&output);
-        let record: Value = serde_json::from_slice(
-            &std::fs::read(&record_file)
-                .map_err(|e| io(format!("reading {}", record_file.display()), e))?,
-        )
-        .map_err(|e| internal(format!("{} is not JSON: {e}", record_file.display())))?;
-        if record["output_blake3"].as_str() != Some(hash.as_str()) {
-            return Err(internal(format!(
-                "the render record disagrees with the BLAKE3 of {}",
-                output.display()
-            )));
-        }
+        let hash = verify_render(&output)?.blake3;
         let output_rel = rel(dir, &output);
         mutate(schema, dir, id, key, |x| {
             x.state = State::Rendered;
@@ -1120,28 +1173,11 @@ fn make_cover(
     let cached = ctx
         .host
         .thumbnail(ctx.dir, &file_name, at_ms, COVER_WIDTH, progress)?;
-    let bytes =
-        std::fs::read(&cached).map_err(|e| io(format!("reading {}", cached.display()), e))?;
-    let ext = image_ext(&bytes).ok_or_else(|| {
-        internal(format!(
-            "{} is not a PNG, JPEG or WebP image",
-            cached.display()
-        ))
-    })?;
-    let path = covers_dir(ctx.dir, ctx.id).join(format!("{}.{ext}", o.key));
-    rightkit_fs::atomic_write_with(
-        &path,
-        rightkit_fs::AtomicOptions {
-            create_parents: true,
-            ..Default::default()
-        },
-        |file| file.write_all(&bytes),
-    )
-    .map_err(|e| ProjectError::io(format!("writing {}", path.display()), e.into()))?;
+    let kept = keep_image(&cached, &covers_dir(ctx.dir, ctx.id), &o.key)?;
     Ok(Cover {
         at_ms,
-        path: rel(ctx.dir, &path),
-        blake3: rightkit_fs::digest::blake3_bytes(&bytes),
+        path: rel(ctx.dir, &kept.path),
+        blake3: kept.blake3,
     })
 }
 
