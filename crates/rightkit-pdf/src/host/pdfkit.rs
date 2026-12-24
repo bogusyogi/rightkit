@@ -786,7 +786,6 @@ impl HostBackend for PdfKitBackend {
             record.rotation = normalized_rotation(rotation);
             apply_user_rotation(&document, record.rotation, &mut record.base_rotations);
         }
-        let previous_panel = record.panel.clone();
         if let Some(panel) = request.panel.as_deref() {
             record.panel = match panel {
                 "" | "none" => None,
@@ -804,6 +803,8 @@ impl HostBackend for PdfKitBackend {
                     thumbnail.setPDFView(Some(&pdf_view));
                     superview.addSubview(&thumbnail);
                 }
+                // A rail made while the PDF view is hidden starts hidden with it.
+                thumbnail.setHidden(pdf_view.isHidden());
                 record.thumbnail = put(thumbnail);
             }
             let view_frame = pdf_view.frame();
@@ -816,7 +817,7 @@ impl HostBackend for PdfKitBackend {
             if let Some(thumbnail) = unsafe { borrow::<PDFThumbnailView>(record.thumbnail) } {
                 thumbnail.setFrame(thumbnail_frame);
             }
-        } else if record.panel.is_none() && previous_panel.as_deref() == Some("thumbs") {
+        } else if record.panel.as_deref() != Some("thumbs") {
             if let Some(thumbnail) = unsafe { take::<PDFThumbnailView>(record.thumbnail) } {
                 unsafe { thumbnail.setPDFView(None) };
                 thumbnail.removeFromSuperview();
