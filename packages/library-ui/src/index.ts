@@ -7,6 +7,7 @@ export * from "./contract.js";
 export * from "./host.js";
 export * from "./list/format.js";
 export * from "./list/useGroupSelection.js";
+export * from "./list/useLibraryActions.js";
 export * from "./list/useLibraryQuery.js";
 export * from "./list/useLibrarySelection.js";
 export * from "./list/useOriginIcon.js";

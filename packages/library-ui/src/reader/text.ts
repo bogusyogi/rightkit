@@ -64,3 +64,13 @@ export function splitSlideText(fullText: string, count: number): string[] {
 ${result[0]}` : caption;
   return result;
 }
+
+/** The views a detail has content for; plain text is always present. */
+export function availableViews(detail: LibraryDetail): LibraryDetailView[] {
+  const views: LibraryDetailView[] = ["txt"];
+  if (detail.timedText?.trim()) views.push("txtTime");
+  if (detail.markdown?.trim()) views.push("md");
+  if (detail.timedMarkdown?.trim()) views.push("mdTime");
+  if (detail.srt?.trim()) views.push("srt");
+  return views;
+}

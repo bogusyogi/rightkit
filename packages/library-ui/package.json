@@ -40,15 +40,12 @@
     "*.css"
   ],
   "dependencies": {
-    "@phosphor-icons/react": "^2.1.10",
-    "@rightkit/doc-render": "workspace:^",
     "@rightkit/media-ui": "workspace:^",
     "@rightkit/platform-ui": "workspace:^",
     "@rightkit/react-shell": "workspace:^",
     "@rightkit/tauri-shell": "workspace:^",
     "@tauri-apps/api": "~2.12.4",
-    "@tauri-apps/plugin-dialog": "~2.8.4",
-    "lucide-react": "^1.34.0"
+    "@tauri-apps/plugin-dialog": "~2.8.4"
   },
   "peerDependencies": {
     "react": ">=18 <21",

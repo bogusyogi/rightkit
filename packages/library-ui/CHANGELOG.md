@@ -3,6 +3,9 @@
 ## 0.4.0 (unpublished)
 - **Breaking**: no screens, styles or icons are left; each host draws its own. Written, not compiled.
   - Removed from the main entry: `LibraryScreen`, `LibraryRows`, `LibraryToolbar`, `LibraryActionsLine`, `LibraryConfirmDialog`, `LibraryRowView`, `LibraryNotice`, `LibraryContext`, `useLibraryContext`, `useLibraryButton`, `DEFAULT_LIBRARY_LABELS`, `RecoveryBanner`, `OriginIcon`, `LibraryReader`, `DetailShell`, `BackButton`, `TabButton`, `MediaPlayer`, `FindBar`, `TranscriptBody`, `CarouselLayout`, `ImageGrid`, the props and option types of these, and the class strings `rowActionChip`, `filterControl`, `badgeClass`, `emptyClass`, `surfaceClass` and `rowInputClass`.
+  - New: `useLibraryActions`, what the removed list did with its rows (copy, correct, delete one, selected or every match, keep-period with its confirmation and rollback, export, origin filter options), with `LibraryActionMessages`, `LibraryOriginFilter` and `LibraryFilterOption`. It holds no words: the host passes every sentence.
+  - New export: `availableViews`, the views a detail has content for.
+  - Dependencies dropped: `@phosphor-icons/react`, `@rightkit/doc-render`, `lucide-react`.
   - Removed export: `./styles.css`.
   - Kept: `useOriginIcon`, `countWords`, `readingMinutes`, `textForTab`, `splitSlideText`, `DetailTab`, every list hook and helper, the find rules, and all of `./queue`, `./delivery`, `./host` and `./tauri`.
 
