@@ -27,3 +27,8 @@ it("gives Windows rows their kind", () => {
   expect(kindOf("C:\\Users\\a\\AppData\\Local", true)).toBe("appdata");
   expect(kindOf("C:\\work\\app\\node_modules", true)).toBe("developer");
 });
+
+it("keeps the drive of a long-path form", () => {
+  expect(parentPath("\\\\?\\C:\\Users")).toBe("\\\\?\\C:\\");
+  expect(kindOf("\\\\?\\C:\\Users\\a\\Downloads", true)).toBe("downloads");
+});

@@ -573,7 +573,9 @@ export function useStorageScreen({ autoScan = true, scanOn = true }: { autoScan?
     let path = folder.path;
     while (path && path.length >= folder.root.length) {
       parts.unshift({ name: path === folder.root ? folder.root_label : baseName(path) || path, path });
-      const parent = parentPath(path);
+      let parent = parentPath(path);
+      // A share's root is written with its closing backslash.
+      if (`${parent}\\` === folder.root) parent = folder.root;
       if (path === folder.root || parent === path) break;
       path = parent;
     }

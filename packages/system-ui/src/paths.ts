@@ -14,5 +14,9 @@ export function parentPath(path: string): string {
   if (at < 0) return path;
   const parent = path.slice(0, at);
   if (parent === "") return path.slice(0, 1);
-  return /^[A-Za-z]:$/.test(parent) ? path.slice(0, at + 1) : parent;
+  // `\\?\C:` is a drive too.
+  return /^(\\\\\?\\)?[A-Za-z]:$/.test(parent) ? path.slice(0, at + 1) : parent;
 }
+
+/** A Windows path without its long-path prefix: `\\?\C:\a` is `C:\a`, `\\?\UNC\server\share` is `\\server\share`. */
+export const plainPath = (path: string): string => path.replace(/^\\\\\?\\UNC\\/, "\\\\").replace(/^\\\\\?\\/, "");

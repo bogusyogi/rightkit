@@ -8,7 +8,7 @@
 //  - `squarify` is the squarified treemap (Bruls, Huizing and van Wijk) that
 //    Petal's `src/treemap.rs` lays tiles out with, rewritten for SVG.
 
-import { baseName, isWindowsPath } from "./paths.js";
+import { baseName, isWindowsPath, plainPath } from "./paths.js";
 
 export type KindId =
   | "apps"
@@ -29,7 +29,7 @@ const DEV_NAMES = new Set([
 
 export function kindOf(path: string, isDir: boolean): KindId {
   const name = baseName(path);
-  const slashed = isWindowsPath(path) ? path.replace(/\\/g, "/") : path;
+  const slashed = isWindowsPath(path) ? plainPath(path).replace(/\\/g, "/") : path;
   const rel = slashed.replace(/^(?:[A-Za-z]:)?\/Users\/[^/]+/, "~");
   if (rel.includes("/Library/Caches") || rel.includes("/Library/Logs") || name === ".cache" || name === "Caches") return "caches";
   if (/^[A-Za-z]:\/Program Files( \(x86\))?(\/|$)/.test(rel)) return "apps";

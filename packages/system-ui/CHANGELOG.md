@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- Long-path forms (`\\?\C:\`, `\\?\UNC\server\share`) keep their drive or share breadcrumb and their kind colour. Not compiled.
 - The error of a failed resume goes once the agent runs again. Not compiled.
 - Undo on the Storage screen names what could not be put back, instead of closing as if everything had. Not compiled.
 - Windows paths are split on both separators: Storage breadcrumbs are one per folder and end at the drive, and rows get the right kind colour. Not compiled.
