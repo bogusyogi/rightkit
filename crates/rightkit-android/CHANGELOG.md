@@ -2,6 +2,7 @@
 
 ## 0.3.10
 
+- `dictation`: new `Context.hasRecordPermission`, `Context.copyPlainText`, `DictationController.requestRecordFrom(intent, extra)` and `DictationController.follow(owner)`, moved out of HeardRight; the extra name and clip label come from the app. Not compiled or run yet.
 - Fixed: the autofill and Credential Manager activities now keep their windows out of screenshots, screen recordings and the recents thumbnail. A dialog has its own window: show it with the new `unlock.ScreenProtection.show`.
 - `unlock.SecretFields.harden` sets the password input type after single line, so the field stays masked.
 - New `vault.NativeVaultEngine` and, with `vault-jni`, `export_vault_jni!(layout)`: the vault's JNI surface and its exports, under `com.orthiclabs.rightkit.android.vault.NativeVault`. New `provider.VaultBinding` and `VaultBound`, so an app says its configuration once; the members it defaults are now `open` instead of `abstract`. New `RightKitApplication`, and an opt-in `launcher` package (`-Prightkit.launcher=true`, adds `androidx.appcompat` 1.7.0) with `VaultLauncherActivity`. Moved out of the app; names, views and wording come from the app. Not compiled or run yet.
