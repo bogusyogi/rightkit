@@ -81,9 +81,13 @@ public struct RightKitLoginItem: Sendable {
     public var status: RightKitLoginItemStatus { RightKitLoginItemStatus(service.status) }
     public var isEnabled: Bool { status == .enabled }
 
-    /// Whether `bundleURL` (symlinks resolved) is exactly `expectedPath`. Pure.
-    public static func isInstalled(bundleURL: URL, at expectedPath: String) -> Bool {
-        bundleURL.resolvingSymlinksInPath().path == URL(fileURLWithPath: expectedPath).resolvingSymlinksInPath().path
+    /// Whether `bundleURL` (symlinks resolved) is exactly `expectedPath`. Pure. With `followingLink` false
+    /// the expected path is taken as written, so a link standing there does not count.
+    public static func isInstalled(bundleURL: URL, at expectedPath: String, followingLink: Bool = true) -> Bool {
+        let expected = followingLink
+            ? URL(fileURLWithPath: expectedPath).resolvingSymlinksInPath().path
+            : expectedPath
+        return bundleURL.resolvingSymlinksInPath().path == expected
     }
 
     /// True when this process may own the login item: no required path, or running from it.

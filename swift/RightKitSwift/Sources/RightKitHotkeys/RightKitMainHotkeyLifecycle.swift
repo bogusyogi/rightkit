@@ -3,7 +3,7 @@ import Foundation
 
 /// The host side of ``RightKitMainHotkeyLifecycle``: what goes with the main key as its settings change.
 @MainActor
-public protocol RightKitMainHotkeyLifecycleHost: RightKitMainHotkeyHost {
+public protocol RightKitMainHotkeyLifecycleHost: RightKitMainHotkeyHost, Sendable {
     /// Releases every key but the main one.
     func releaseOtherKeys()
     /// Binds those keys and returns a line for each that is not live.

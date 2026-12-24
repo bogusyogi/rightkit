@@ -214,6 +214,7 @@ let package = Package(
         .testTarget(name: "RightKitPrivilegedTrashTests", dependencies: ["RightKitPrivilegedTrash"]),
         // Finder Sync menu actions, extension-safe (macOS only; empty elsewhere).
         .target(name: "RightKitFinderMenu", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitFinderMenuTests", dependencies: ["RightKitFinderMenu"], swiftSettings: [.swiftLanguageMode(.v5)]),
         // Mounted disk image inspection, app install and eject (macOS only; empty elsewhere).
         .target(name: "RightKitDiskImage", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitDiskImageTests", dependencies: ["RightKitDiskImage"], swiftSettings: [.swiftLanguageMode(.v5)]),

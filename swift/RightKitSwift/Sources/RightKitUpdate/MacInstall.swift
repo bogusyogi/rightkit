@@ -138,16 +138,18 @@ public enum MacAppRelauncher {
     /// How long the helper waits for the app to quit before giving up.
     public static let defaultWaitSeconds = 60
 
+    /// Quits shortly, so whatever started the relaunch helper can still report before the app is gone.
+    @MainActor
+    public static func quitSoon(after delay: TimeInterval = 0.6) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            MainActor.assumeIsolated { NSApp.terminate(nil) }
+        }
+    }
+
     /// Starts the detached helper. Pass `workDirectory` to have it removed once the app is reopened
     /// (an update's staging folder); nil removes nothing besides the helper's own script.
     ///
     /// - Throws: ``UpdateError/installFailed(_:)`` when the helper cannot be written or started.
-    /// Quits shortly, so whatever started the relaunch helper can still report before the app is gone.
-    @MainActor
-    public static func quitSoon(after delay: TimeInterval = 0.6) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { NSApp.terminate(nil) }
-    }
-
     public static func spawn(
         reopening appURL: URL, workDirectory: URL? = nil,
         after pid: Int32 = ProcessInfo.processInfo.processIdentifier, waitSeconds: Int = defaultWaitSeconds
