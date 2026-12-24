@@ -227,6 +227,12 @@ public extension StorageHealthReading {
     var isWarning: Bool {
         passed == false || (critical_warning ?? 0) != 0 || (media_errors ?? 0) > 0
     }
+
+    /// The used share of the drive's rated life in whole percent, its fraction dropped.
+    var wholeWearPercent: Int? { wear_percent.map { Int($0) } }
+
+    /// The nearest whole degree a temperature is shown as.
+    static func wholeDegrees(_ celsius: Double) -> Int { Int(celsius.rounded()) }
 }
 
 /// How full a volume is, from its used share.

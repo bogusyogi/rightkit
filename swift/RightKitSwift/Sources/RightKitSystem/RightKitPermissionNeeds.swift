@@ -58,3 +58,24 @@ public struct RightKitPermissionNeeds: Equatable, Sendable {
         engine = on.remoteScreen
     }
 }
+
+extension RightKitPermissionNeeds.Features {
+    /// The features as a host's settings leave them on. Pasting what is sent needs `sharing` and its
+    /// card (`sendShown`); screenshot tools need their card (`toolsShown`); the launcher holds its
+    /// shortcut when the stored conflict answer is `takeOverAnswer`; observing or acting on the screen
+    /// is a remote screen.
+    public init(
+        sharing: Bool, sendShown: Bool, windowShortcuts: Bool, fnCommand: Bool, finderCutPaste: Bool,
+        dockClickMinimize: Bool, autoQuit: Bool, toolWheel: Bool, launcher: Bool,
+        launcherConflictAnswer: String, takeOverAnswer: String, snippetExpansion: Bool,
+        toolsShown: Bool, screenshotTools: Bool, remoteScreenObserve: Bool, remoteScreenAct: Bool
+    ) {
+        self.init(
+            sendPaste: sharing && sendShown, windowShortcuts: windowShortcuts, fnCommand: fnCommand,
+            finderCutPaste: finderCutPaste, dockClickMinimize: dockClickMinimize, autoQuit: autoQuit,
+            toolWheel: toolWheel, launcher: launcher,
+            launcherHoldsShortcut: launcherConflictAnswer == takeOverAnswer,
+            snippetExpansion: snippetExpansion, screenshotTools: toolsShown && screenshotTools,
+            remoteScreen: remoteScreenObserve || remoteScreenAct)
+    }
+}

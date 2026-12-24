@@ -81,6 +81,20 @@ final class RemoteGatewayPolicyTests: XCTestCase {
         XCTAssertNotNil(rules.refusal(["command": "set", "key": "chatUnlock"], verified: true))
     }
 
+    func testEveryOwnerRefusalReadsAsProtectedAndNoOtherDoes() throws {
+        let rules = HostCommandRules.remoteGateway(userSettable: ["plain"], userSettablePrefixes: [])
+        for (command, verified) in [
+            (["command": "quit"], false), (["command": "set", "key": "chatUnlock"], true),
+            (["command": "set", "key": "unlisted"], false),
+        ] {
+            let refusal = try XCTUnwrap(rules.refusal(command, verified: verified))
+            XCTAssertTrue(HostCommandRules.isProtectedRefusal(try XCTUnwrap(refusal["reason"])))
+        }
+        let keyless = try XCTUnwrap(rules.refusal(["command": "set"], verified: true))
+        XCTAssertFalse(HostCommandRules.isProtectedRefusal(try XCTUnwrap(keyless["reason"])))
+        XCTAssertFalse(HostCommandRules.isProtectedRefusal(""))
+    }
+
     @MainActor
     func testASigningCommandBindsOrSignsWithTheSentenceOfItsOperation() async {
         let reasons = OwnerSigningReasons(bind: "b", device: "d", savePushKey: "s", removePushKey: "r")
