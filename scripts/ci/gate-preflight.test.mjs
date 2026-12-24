@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { managedInputs, selectedRange, sourceRepositoryName } from "./gate-preflight.mjs";
+import { managedInputs, planBase, selectedRange, sourceRepositoryName } from "./gate-preflight.mjs";
 import { checkForeignSymbols } from "./foreign-symbols.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { RULES, sourceRulesFor } from "../preflight.mjs";
@@ -157,6 +157,26 @@ test("committing an unrelated edit cannot hide an earlier frozen-package violati
       assert.equal(sourceRulesFor(range.parent).find((r) => r.id === id).run(input).length, 1, `${id}: ${selected}`);
     }
   }
+});
+
+test("the rules read the whole branch, while the CI plan covers only the last commit", (t) => {
+  const { dir, git, commit: main } = history(t);
+  const save = (...args) => git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid", "-c", "commit.gpgsign=false", ...args);
+  git("checkout", "-qb", "branch");
+  save("commit", "--allow-empty", "-qm", "one");
+  const one = git("rev-parse", "HEAD");
+  save("commit", "--allow-empty", "-qm", "two");
+  const two = git("rev-parse", "HEAD");
+  assert.equal(selectedRange(dir, two).parent, main);
+  assert.equal(planBase(dir), one);
+  // What main changed is not this branch's change.
+  git("checkout", "-q", "--detach", main);
+  save("commit", "--allow-empty", "-qm", "main moved");
+  const moved = git("rev-parse", "HEAD");
+  git("update-ref", "refs/remotes/origin/main", moved);
+  git("checkout", "-q", "branch");
+  save("merge", "-q", "--no-ff", "-m", "main into the branch", moved);
+  assert.equal(planBase(dir), moved);
 });
 
 test("G34 freezes packaged non-Rust bytes without needing to read them as source", (t) => {
