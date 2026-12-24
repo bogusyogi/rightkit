@@ -134,3 +134,14 @@ public final class LocalHandoffStore {
         summary = nil
     }
 }
+
+extension LocalHandoffTarget {
+    /// Everywhere a session can move from here.
+    public var destinations: [LocalHandoffTarget] { Self.allCases.filter { $0 != self } }
+}
+
+extension LocalHandoffStore {
+    public func canBegin(to destination: LocalHandoffTarget?) -> Bool {
+        destination != nil && !phase.isInFlight
+    }
+}

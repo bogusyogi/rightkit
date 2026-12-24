@@ -57,6 +57,8 @@ public struct AgentSessionScreenHost {
     public let makeGit: () -> LocalGitService
     public let makeConnectors: @MainActor () -> LocalMCPConnectorStore
     public let launch: @MainActor (AgentSessionLaunch) async throws -> Void
+    /// Stops the microphone and anything being read aloud.
+    public let stopVoice: @MainActor () -> Void
 
     public init(
         providers: ProviderAccountStore,
@@ -74,7 +76,8 @@ public struct AgentSessionScreenHost {
         runtimeBridge: LocalRuntimeBridge,
         makeGit: @escaping () -> LocalGitService,
         makeConnectors: @escaping @MainActor () -> LocalMCPConnectorStore,
-        launch: @escaping @MainActor (AgentSessionLaunch) async throws -> Void
+        launch: @escaping @MainActor (AgentSessionLaunch) async throws -> Void,
+        stopVoice: @escaping @MainActor () -> Void
     ) {
         self.providers = providers
         self.routing = routing
@@ -92,6 +95,7 @@ public struct AgentSessionScreenHost {
         self.makeGit = makeGit
         self.makeConnectors = makeConnectors
         self.launch = launch
+        self.stopVoice = stopVoice
     }
 }
 

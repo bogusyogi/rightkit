@@ -61,8 +61,10 @@ public final class ProviderEditorModel {
             && (account != nil || !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
+    public var canSave: Bool { isValid && !checking }
+
     public func save(providers: ProviderAccountStore, gate: AppLockGate) async -> Saved? {
-        guard isValid, !checking else { return nil }
+        guard canSave else { return nil }
         checking = true
         error = nil
         defer { checking = false }

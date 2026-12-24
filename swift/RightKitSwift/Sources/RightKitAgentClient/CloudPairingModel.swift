@@ -123,3 +123,7 @@ public final class CloudPairingModel {
         return true
     }
 }
+
+extension CloudPairingModel {
+    public var canCheckConnectivity: Bool { canPair && connectivity != .checking }
+}

@@ -72,4 +72,9 @@ extension ProviderAccountStore {
         accounts.first { $0.id == id }?.label ?? removed
     }
 }
+
+extension ProviderCatalogRefreshModel {
+    /// Nothing is listed and nothing is on the way.
+    public func showsEmptyState(models: [String]) -> Bool { models.isEmpty && !isRefreshing }
+}
 #endif

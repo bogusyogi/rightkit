@@ -208,3 +208,10 @@ extension FileViewerDocument {
         showDiff = false
     }
 }
+
+extension FileViewerDocument {
+    public var hasUnsavedEdits: Bool { isEditing && isDirty }
+
+    /// Markdown reads as a rendered page unless a line was asked for.
+    public func showsMarkdownPreview(focusLine: Int?) -> Bool { isMarkdownDocument && focusLine == nil }
+}

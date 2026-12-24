@@ -77,6 +77,9 @@ extension AgentSessionRecord where Message == TranscriptMessage {
         currentSessionID: String?, isTurnActive: Bool, working: String, empty: String, limit: Int = 85
     ) -> String {
         if id == currentSessionID && isTurnActive { return working }
-        return String((messages.last?.text ?? empty).prefix(limit))
+        return String(lastLine(empty: empty).prefix(limit))
     }
+
+    /// The last message's text, or `empty` for a chat with none.
+    public func lastLine(empty: String) -> String { messages.last?.text ?? empty }
 }
