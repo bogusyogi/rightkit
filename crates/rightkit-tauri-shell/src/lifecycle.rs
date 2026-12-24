@@ -140,6 +140,36 @@ mod session_tests {
     use super::*;
 
     #[test]
+    fn each_session_kind_has_its_launch_rights() {
+        let rights = |owner_hidden| launch_rights(SessionKind::from_owner(owner_hidden));
+        let person = LaunchRights {
+            claim_instance: true,
+            activate: true,
+            discover: true,
+            start_identity: true,
+        };
+        // No owner session in the environment is the person's own launch.
+        assert_eq!(SessionKind::from_owner(None), SessionKind::default());
+        assert_eq!(rights(None), person);
+        assert_eq!(
+            rights(Some(false)),
+            LaunchRights {
+                claim_instance: false,
+                ..person
+            }
+        );
+        assert_eq!(
+            rights(Some(true)),
+            LaunchRights {
+                claim_instance: false,
+                activate: false,
+                discover: false,
+                start_identity: false,
+            }
+        );
+    }
+
+    #[test]
     fn a_hidden_session_stays_out_of_the_dock_and_takes_every_notice() {
         assert_eq!(activation_in_session(true), Activation::Accessory);
         assert_eq!(activation_in_session(false), Activation::Regular);
@@ -339,6 +369,53 @@ pub fn instance_mode(single_instance: bool, qa_exempt: bool, qa_hidden_env: bool
         (false, _) => InstanceMode::Disabled,
         (true, true) => InstanceMode::QaExempt,
         (true, false) => InstanceMode::Arbitrate,
+    }
+}
+
+/// Who drives this process and whether its windows are on screen. The default is the person.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum SessionKind {
+    #[default]
+    Person,
+    /// A tester drives it and its windows are on screen.
+    Owner,
+    /// A tester drives it and nothing is on screen.
+    Hidden,
+}
+
+impl SessionKind {
+    /// `owner_hidden`: `None` without an owner session, else whether that session is hidden.
+    pub fn from_owner(owner_hidden: Option<bool>) -> Self {
+        match owner_hidden {
+            None => Self::Person,
+            Some(false) => Self::Owner,
+            Some(true) => Self::Hidden,
+        }
+    }
+}
+
+/// What a launch may do beside the person's own copy of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaunchRights {
+    /// Claim the single instance, or forward to the running one.
+    pub claim_instance: bool,
+    /// Activate the app over the others (macOS).
+    pub activate: bool,
+    /// Look for the person's other devices.
+    pub discover: bool,
+    /// Start the person's identity.
+    pub start_identity: bool,
+}
+
+/// Only the person's launch takes the single instance. A hidden one also leaves the screen, the
+/// network discovery and the identity alone.
+pub fn launch_rights(session: SessionKind) -> LaunchRights {
+    let on_screen = session != SessionKind::Hidden;
+    LaunchRights {
+        claim_instance: session == SessionKind::Person,
+        activate: on_screen,
+        discover: on_screen,
+        start_identity: on_screen,
     }
 }
 

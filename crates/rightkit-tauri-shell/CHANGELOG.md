@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.8.24
+- Additive, moved from a host, not compiled: `lifecycle::{SessionKind, LaunchRights, launch_rights}`, what a person's, an owner and a hidden launch may claim, activate and start.
 - Fix: `lifecycle::qa_hidden` and `qa_background` answered false when a host never called `set_owner_reveal`, so the hidden-session guards opened. Without that call, a shell installed with `ShellBuilder::owner_session(true)`, or a hidden `startup_extension` presentation, now counts as hidden. A person's session is unchanged. Not compiled.
 - Additive, moved from a host, not compiled: what a tester's or a hidden session changes. `session_launch::launch` (the main window at launch), `ShellBuilder::owner_session`, `CarryOn::focus_unless_hidden`, `FirstRun::skip_when`, `OwnedView::{only_when_hidden, owned_or_live}`, `owned_view::live_window_unless_hidden`, `NativeWindowOptions::awake_in_hidden_session`, `macos_dock::show_in_dock_with_icon`, `Notices::on_while_window_visible`, `lifecycle::{activation_in_session, takes_notices}`.
 - Additive, moved from a host, not compiled: `start_refusal::{Refusal, admit}` (feature `start-refusal`, which leaves `rk_shell_pick_file` and `rk_shell_pick_folder` unsupported) and `HostServicesBuilder::license_client_or_free` (feature `license`).
