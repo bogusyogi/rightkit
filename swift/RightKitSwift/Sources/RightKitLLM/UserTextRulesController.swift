@@ -80,6 +80,16 @@ public final class UserTextRulesController: ObservableObject {
             && !replacement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// Whether the typed word can be added: there is room and it is not blank.
+    public func canAdd(vocabularyTerm term: String) -> Bool {
+        !isVocabularyFull && !term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Whether the typed snippet can be added: there is room and both texts are filled.
+    public func canAdd(snippetTrigger trigger: String, replacement: String) -> Bool {
+        !isSnippetListFull && Self.canAddSnippet(trigger: trigger, replacement: replacement)
+    }
+
     public func addSnippet(trigger: String, replacement: String) {
         guard !isSnippetListFull else { return }
         var next = rules
