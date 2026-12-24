@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Fix: an unfinished "Download all mail" kept its page token across a full sync, so it finished as complete without the bodies of the mail that sync stored as headers. A full sync now restarts the walk from the newest mail, also for a page already in flight. Not compiled. (audit rightkit-005-4)
 - Fix: a photo with an EXIF orientation showed sideways once cached: the re-encode dropped the tag without applying it. Images cached before this stay as they are until evicted or cleared. Not compiled. (audit rightkit-005-2)
 - Fix: a label change overtook an older queued one of the same thread, and the older one, replayed later, undid it. It is now queued behind the older one, and after a 5xx or a refusal the queue leaves that thread's later changes for the next pass. Not compiled. (audit rightkit-005-1)
 - Fix: `workspace.update_event` takes only the changed fields (`EventPatch`). Editing an event emptied its description and location on Google.
