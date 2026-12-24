@@ -91,8 +91,12 @@ final class DictationFinalizerTests: XCTestCase {
 
         let unsaved = FakeServices()
         unsaved.saveSucceeds = false
-        _ = await unsaved.run("open messages")
+        _ = await unsaved.run("shortcut evening notes")
         XCTAssertTrue(unsaved.fileExists)
+
+        let app = FakeServices()
+        _ = await app.run("open messages")
+        XCTAssertEqual(app.saved, [])
 
         let forced = FakeServices()
         _ = await forced.run("open messages", forcedAction: .copyTranscript)

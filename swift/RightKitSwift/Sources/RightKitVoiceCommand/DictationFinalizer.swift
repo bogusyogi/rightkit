@@ -221,12 +221,14 @@ public enum DictationFinalizer {
                commandResult.transcriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                isExternalLaunch(action) {
                 try requireOwnership()
-                // The words may have been dictation: keep them before the audio goes.
-                guard services.save(text, text, result.engine) else {
-                    throw TranscriptPersistenceFailed(message: services.saveFailedMessage)
+                // A shortcut name is free text, so it may have been dictation: keep the words.
+                if case .runShortcut = action {
+                    guard services.save(text, text, result.engine) else {
+                        throw TranscriptPersistenceFailed(message: services.saveFailedMessage)
+                    }
+                    services.didSave()
+                    try requireOwnership()
                 }
-                services.didSave()
-                try requireOwnership()
                 removeCapture()
                 await services.endSurface(.commandReady)
                 try requireOwnership()
