@@ -150,6 +150,14 @@ impl HistoryRecovery {
         self.ledger.take_recorded()
     }
 
+    /// Run `replay` when [`Self::take_recorded`] says this process recorded a quarantine. Call
+    /// after the history opened; a host without sync passes a closure that does nothing.
+    pub fn replay_if_recorded(&self, replay: impl FnOnce()) {
+        if self.take_recorded() {
+            replay();
+        }
+    }
+
     pub fn status(&self) -> Option<RecoveryStatus> {
         self.ledger.status()
     }
@@ -164,6 +172,21 @@ impl HistoryRecovery {
 
     pub fn finish_after_replay(&self, receipt: &ReplayReceipt) -> Result<(), String> {
         self.ledger.finish_after_replay(receipt)
+    }
+
+    /// For `TranscriptHost::recovery_complete`, and nothing else: the sync calls that only after
+    /// a fully synced pass (end of the feed reached, nothing left over), so the receipt states a
+    /// committed cursor.
+    pub fn finish_after_synced_pass(
+        &self,
+        scope: &str,
+        consent_generation: u64,
+    ) -> Result<(), String> {
+        self.finish_after_replay(&ReplayReceipt {
+            scope: scope.to_string(),
+            consent_generation,
+            cursor_committed: true,
+        })
     }
 }
 

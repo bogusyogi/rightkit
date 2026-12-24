@@ -310,6 +310,12 @@ impl ForwardedLaunch {
             .startup_ready
     }
 
+    /// Whether a page load may present the main window: only macOS waits for
+    /// [`Self::mark_startup_ready`].
+    pub fn page_load_ready(&self) -> bool {
+        !cfg!(target_os = "macos") || self.startup_ready()
+    }
+
     /// macOS: the native startup continuation is ready. Shows the app now when a launch was parked.
     /// Call from the native continuation on the macOS main thread.
     pub fn mark_startup_ready(&self, app: &tauri::AppHandle, show: fn(&tauri::AppHandle)) {

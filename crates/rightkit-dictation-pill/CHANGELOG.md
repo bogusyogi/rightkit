@@ -2,6 +2,7 @@
 
 ## 0.4.0 (unpublished)
 
+- `capsule_hwnd` (Windows): the capsule's own window handle. Moved from a host app. Additive. Not compiled.
 - Additive, moved from a host, not compiled: `controls::CardRoutes` (the hint and clip cards' region ids and action tags to their controls) and `hide_all_surfaces` (Windows).
 - `ClipState::shows_alternate`: the single card shows its alternate payload. Moved from a host app. Additive.
 - `controls::Control`: the hit region and click action of each dictation control; `hint_catalog::view_code`: the number a native view reads for a hint kind; `hint_catalog::SwiftHintCatalog`: the Swift hint text file a build script writes from the catalog; `hint_session::stand_in`: the tip kind a platform shows in place of one it has no card for. Moved from a host app. Additive. Not compiled.

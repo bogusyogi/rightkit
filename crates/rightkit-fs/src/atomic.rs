@@ -364,6 +364,17 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     atomic_write_with(path, AtomicOptions::default(), |f| f.write_all(bytes))
 }
 
+/// [`atomic_write`] that first creates the missing parent folders, in the shape of a host seam
+/// typed `fn(&Path, &[u8]) -> std::io::Result<()>`.
+pub fn atomic_write_creating_parents(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let options = AtomicWriteOptions {
+        create_parents: true,
+        ..Default::default()
+    };
+    atomic_write_with_options(path, options, |file| file.write_all(bytes))
+        .map_err(std::io::Error::from)
+}
+
 /// Atomically replace `path` with `bytes`, owner-only.
 pub fn atomic_write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     atomic_write_with(path, AtomicOptions::private(), |f| f.write_all(bytes))
