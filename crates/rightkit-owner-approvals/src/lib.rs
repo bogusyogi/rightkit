@@ -4,6 +4,8 @@
 //!   format an owner's device signs, key bindings, and verification of a signature against an
 //!   enrolled key. Nothing is accepted on a caller's word.
 //! * [`pending`]: reading the engine's waiting lists for a host's approval cards.
+//! * [`owner_queue`], [`browser_queue`], [`phone_queue`], [`pairing_queue`], [`inbox_queue`]: the
+//!   workers behind those cards, over the [`worker::Shell`] a host implements.
 //! * `windows_hello`: confirming and signing with the Windows Hello owner-check key.
 //! * [`audit`]: the Activity file and the security audit file, written one append per line.
 //! * [`protected_guard`]: what each platform adds to a protected credential item (the keychain
@@ -17,15 +19,21 @@
 pub mod admin_sig;
 pub mod approval_sig;
 pub mod audit;
+pub mod browser_queue;
+pub mod inbox_queue;
 #[cfg(unix)]
 pub mod key_file_write;
+pub mod owner_queue;
+pub mod pairing_queue;
 pub mod pending;
 pub mod pending_queue;
 pub mod phone_challenge;
+pub mod phone_queue;
 pub mod protected_guard;
 pub mod unlock;
 #[cfg(windows)]
 pub mod windows_hello;
+pub mod worker;
 
 use std::sync::OnceLock;
 

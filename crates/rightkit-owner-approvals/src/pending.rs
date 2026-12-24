@@ -31,7 +31,26 @@ pub struct Payment {
     pub cap_cents: Option<u64>,
 }
 
+/// Cents as a dollar amount.
+pub fn dollars(cents: u64) -> String {
+    format!("${}.{:02}", cents / 100, cents % 100)
+}
+
 impl Payment {
+    /// The card the agent names, worded by the host from the label and last digits it gave.
+    pub fn card_text(
+        &self,
+        both: impl FnOnce(&str, &str) -> String,
+        digits: impl FnOnce(&str) -> String,
+    ) -> Option<String> {
+        match (&self.card_label, &self.card_last4) {
+            (Some(label), Some(last4)) => Some(both(label, last4)),
+            (None, Some(last4)) => Some(digits(last4)),
+            (Some(label), None) => Some(label.clone()),
+            (None, None) => None,
+        }
+    }
+
     pub fn of(row: &Value) -> Self {
         let row = row.get("detail").filter(|d| d.is_object()).unwrap_or(row);
         let text = |key: &str| {
