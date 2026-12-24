@@ -11,9 +11,13 @@ public struct RightKitHardwareNotch: Equatable, Sendable {
         self.height = height
     }
 
-    /// The taller of the safe area and the strips beside the hole.
-    public static func height(safeAreaTop: CGFloat, beside strips: [CGFloat]) -> CGFloat {
-        max(safeAreaTop, strips.max() ?? 0)
+    /// From the width of the display, the two areas beside the hole and the safe area's top: the hole
+    /// is as wide as the areas leave and as tall as the tallest of the three. Nil when they leave none.
+    public init?(displayWidth: CGFloat, left: CGSize, right: CGSize, safeAreaTop: CGFloat) {
+        let width = displayWidth - left.width - right.width
+        let height = max(safeAreaTop, max(left.height, right.height))
+        guard width > 0, height > 0 else { return nil }
+        self.init(width: width, height: height)
     }
 }
 
