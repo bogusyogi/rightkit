@@ -8,6 +8,8 @@
 //  - `squarify` is the squarified treemap (Bruls, Huizing and van Wijk) that
 //    Petal's `src/treemap.rs` lays tiles out with, rewritten for SVG.
 
+import { baseName, isWindowsPath } from "./paths.js";
+
 export type KindId =
   | "apps"
   | "downloads"
@@ -26,15 +28,18 @@ const DEV_NAMES = new Set([
 ]);
 
 export function kindOf(path: string, isDir: boolean): KindId {
-  const name = path.split("/").pop() ?? "";
-  const rel = path.replace(/^\/Users\/[^/]+/, "~");
+  const name = baseName(path);
+  const slashed = isWindowsPath(path) ? path.replace(/\\/g, "/") : path;
+  const rel = slashed.replace(/^(?:[A-Za-z]:)?\/Users\/[^/]+/, "~");
   if (rel.includes("/Library/Caches") || rel.includes("/Library/Logs") || name === ".cache" || name === "Caches") return "caches";
+  if (/^[A-Za-z]:\/Program Files( \(x86\))?(\/|$)/.test(rel)) return "apps";
+  if (/^[A-Za-z]:\/Windows(\/|$)/.test(rel)) return "system";
   if (rel.startsWith("/Applications") || /\.app$/.test(name)) return "apps";
   if (DEV_NAMES.has(name) || rel.includes("/Library/Developer") || rel.includes("/node_modules/")) return "developer";
   if (rel.startsWith("~/Downloads") || rel.startsWith("~/.Trash")) return "downloads";
-  if (MEDIA_EXT.test(name) || /^~\/(Movies|Music|Pictures)(\/|$)/.test(rel)) return "media";
+  if (MEDIA_EXT.test(name) || /^~\/(Movies|Music|Pictures|Videos)(\/|$)/.test(rel)) return "media";
   if (/^~\/(Documents|Desktop)(\/|$)/.test(rel)) return "documents";
-  if (rel.startsWith("~/Library")) return "appdata";
+  if (rel.startsWith("~/Library") || /^~\/AppData(\/|$)/.test(rel)) return "appdata";
   if (/^\/(System|private|usr|bin|sbin|var|opt|cores|Library)(\/|$)/.test(rel)) return "system";
   return isDir ? "mixed" : "documents";
 }
