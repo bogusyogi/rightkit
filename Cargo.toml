@@ -10,7 +10,7 @@ exclude = ["crates/rightkit-mesh-ffi"]
 # Windows builds deliberately share a feature superset within the 0.62 SDK cohort.
 # Keep platform/optional activation on each member. The WebView2 ABI aliases stay separate.
 [workspace.dependencies]
-windows = { version = "=0.62.2", default-features = false, features = [
+windows = { version = "0.62.2", default-features = false, features = [
   "std",
   "Data_Xml_Dom",
   "Foundation",
