@@ -250,7 +250,7 @@ pub fn render(
         TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
     let part = dir.join(temp_name);
-    let cmd_name = command_file_name(&stem);
+    let cmd_name = command_file_name(stem);
     let cmd_path = dir.join(&cmd_name);
 
     let cmds = crop_commands(plan, fps);
