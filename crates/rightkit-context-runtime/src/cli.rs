@@ -2655,7 +2655,17 @@ fn parse_exported_memory(path: &Path) -> Result<(String, String, String), String
     Ok((id, scope, content))
 }
 
-fn import_markdown_tree(store: &MemoryStore, dir: &Path) -> Result<usize, String> {
+/// What an import did with each file.
+#[derive(Default)]
+struct Imported {
+    stored: usize,
+    /// Says what a memory of another id already says.
+    joined: usize,
+    /// Differs in a detail from a memory it is close to: kept in quarantine for a person.
+    in_quarantine: usize,
+}
+
+fn import_markdown_tree(store: &MemoryStore, dir: &Path) -> Result<Imported, String> {
     let root = dir
         .canonicalize()
         .map_err(|error| format!("resolve import {}: {error}", dir.display()))?;
@@ -2696,20 +2706,29 @@ fn import_markdown_tree(store: &MemoryStore, dir: &Path) -> Result<usize, String
         }
     }
     files.sort();
-    let mut imported = 0;
+    let mut imported = Imported::default();
     for path in files {
         let (id, scope, content) = parse_exported_memory(&path)?;
         let name = id
             .rsplit('/')
             .next()
             .ok_or_else(|| "import id invalid".to_string())?;
-        store.try_put(
+        let put = store.try_put(
             name,
             &content,
             &scope,
             rightkit_memory_core::MemoryTier::Semantic,
-        )?;
-        imported += 1;
+        );
+        match put {
+            Ok(at) if at == format!("{}/{name}", crate::scope::normalize_scope(&scope)) => {
+                imported.stored += 1;
+            }
+            Ok(_) => imported.joined += 1,
+            Err(error) if error.starts_with(crate::store::ADMISSION_CONFLICT) => {
+                imported.in_quarantine += 1;
+            }
+            Err(error) => return Err(error),
+        }
     }
     Ok(imported)
 }
@@ -4621,7 +4640,11 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                     return Err(error);
                 }
             };
-            println!("{{\"put\":{id:?}}}");
+            if id == memory_id {
+                println!("{}", serde_json::json!({ "put": id }));
+            } else {
+                println!("{}", crate::store::joined_answer(&id));
+            }
         }
         Cmd::ProfileGrant { specialist, areas } => {
             let answer = grant_profile_areas(&open(&db)?, &specialist, areas)?;
@@ -4857,7 +4880,10 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
         Cmd::Import { dir } => {
             let store = open(&db)?;
             let n = import_markdown_tree(&store, &dir)?;
-            println!("{}", serde_json::json!({"imported":n,"dir":dir}));
+            println!(
+                "{}",
+                serde_json::json!({"imported":n.stored,"joined":n.joined,"inQuarantine":n.in_quarantine,"dir":dir})
+            );
         }
         Cmd::ExportNeutral { scope, output } => {
             use rightkit_memory_store::neutral::{export_neutral, NeutralSource, NEUTRAL_FORMAT};

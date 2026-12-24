@@ -1035,10 +1035,14 @@ pub fn agent_memory_push_with_input(
         input.row_scope.clone().unwrap_or_default(),
     );
     let merged = stored_hash != body_hash;
+    let own_id = format!("{}/{memory_name}", crate::scope::normalize_scope(scope));
+    let joined = !replayed && memory_id != own_id;
     let status = if replayed {
         "replayed"
     } else if merged {
         "deduplicated"
+    } else if joined {
+        "already-stored"
     } else {
         "stored"
     };
@@ -1046,7 +1050,7 @@ pub fn agent_memory_push_with_input(
         json!({"schemaVersion":1,"memoryId":memory_id,"contentHash":body_hash,
         "storedContentHash":stored_hash,"rawBodyBytes":body_bytes.len(),"authority":"A2",
         "status":status,"recordPresent":true,"overlayRevision":overlay_revision,
-        "dedup":{"merged":merged},
+        "dedup":{"merged":merged,"joinedTo":joined.then_some(&memory_id)},
         "provenance":{"repositoryId":repository,"scopeId":scope,"callerId":caller_id,
             "requestId":request_id,"source":"cortex_agent_memory_source_v1",
             "callerFieldsStripped":stripped},
