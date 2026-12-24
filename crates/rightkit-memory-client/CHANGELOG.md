@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- Fixed: a turn got no memory context when the message started with `-` (a bullet list) or was too long for a Windows command line (a pasted log). Prompts and search queries are passed so a leading `-` is read as text, and one over 12,000 characters is sent as its first and last 6,000. Not compiled.
 
 - A save whose exact text another memory already holds (`already-stored`) is reported as already submitted, with that memory's id. Not compiled.
 - New `enrolment` module: which repository and clone names each git root is enrolled under, which roots are never enrolled, and the locked mapping file. The host passes the state directory, the lock label and the project-registry path. Not compiled here.

@@ -1151,6 +1151,22 @@ impl MembraneCli {
     }
 }
 
+/// Windows refuses a command line over 32,767 UTF-16 units; a character takes at
+/// most two once quoted.
+const ARGUMENT_CHARS: usize = 12_000;
+
+/// `text` as one argument: its start and its end when it is too long for that.
+fn bounded(text: &str) -> String {
+    let count = text.chars().count();
+    if count <= ARGUMENT_CHARS {
+        return text.to_owned();
+    }
+    let half = ARGUMENT_CHARS / 2;
+    let head: String = text.chars().take(half).collect();
+    let tail: String = text.chars().skip(count - half).collect();
+    format!("{head}\n{tail}")
+}
+
 fn pull_args(
     cwd: &Path,
     prompt: &str,
@@ -1164,8 +1180,8 @@ fn pull_args(
         s("--json"),
         s("--cwd"),
         cwd.to_string_lossy().into_owned(),
-        s("--prompt"),
-        s(prompt),
+        // Joined, so a prompt that starts with `-` is not read as a flag.
+        format!("--prompt={}", bounded(prompt)),
     ];
     if let Some(b) = budget {
         args.push(s("--budget"));
@@ -1219,7 +1235,7 @@ fn parse_placed(out: &str, placement: &MemoryPlacement<'_>) -> Result<PlacedMemo
 }
 
 fn search_args(query: &str, tiers: &[String], limit: usize, repo: Option<&Path>) -> Vec<String> {
-    let mut args = vec![s("memory"), s("search"), s(query)];
+    let mut args = vec![s("memory"), s("search")];
     for t in tiers {
         args.push(s("--tier"));
         args.push(t.clone());
@@ -1227,7 +1243,7 @@ fn search_args(query: &str, tiers: &[String], limit: usize, repo: Option<&Path>)
     args.push(s("--limit"));
     args.push(limit.to_string());
     push_repo(&mut args, repo);
-    args.push(s("--json"));
+    args.extend([s("--json"), s("--"), bounded(query)]);
     args
 }
 
@@ -1476,7 +1492,7 @@ impl MembraneBackend for MembraneCli {
             s("search"),
             s("--limit"),
             limit.to_string(),
-            s(q),
+            bounded(q),
         ];
         push_repo(&mut args, repo);
         let doc = self.run_json(&args, &["membrane.blueprint.search"])?;
@@ -1530,7 +1546,6 @@ impl MembraneBackend for MembraneCli {
         let mut args = vec![
             s("adapt"),
             s("recall"),
-            s(query),
             s("-k"),
             k.to_string(),
             s("--scope"),
@@ -1540,7 +1555,7 @@ impl MembraneBackend for MembraneCli {
             args.push(s("--dimension"));
             args.push(d.clone());
         }
-        args.push(s("--json"));
+        args.extend([s("--json"), s("--"), bounded(query)]);
         adapt_result(&self.run(&args)?, "membrane.adapt.recall")
     }
 
@@ -2314,8 +2329,20 @@ mod locator_tests {
     fn a_repository_search_is_scoped_by_membrane() {
         assert_eq!(
             joined(search_args("q", &[], 3, Some(Path::new("/work/repo")))),
-            "memory search q --limit 3 --repo /work/repo --json"
+            "memory search --limit 3 --repo /work/repo --json -- q"
         );
+    }
+
+    #[test]
+    fn a_prompt_or_query_is_one_bounded_argument_even_when_it_starts_with_a_dash() {
+        let pull = pull_args(Path::new("/r"), "- fix login", None, None, None);
+        assert!(pull.contains(&"--prompt=- fix login".to_owned()));
+        let search = search_args("- fix login", &[], 3, None);
+        assert_eq!(search[search.len() - 2..], ["--", "- fix login"]);
+        let pasted = format!("start{}end", "\u{1F600}".repeat(40_000));
+        let sent = bounded(&pasted);
+        assert!(sent.encode_utf16().count() < 30_000);
+        assert!(sent.starts_with("start") && sent.ends_with("end"));
     }
 
     #[test]
