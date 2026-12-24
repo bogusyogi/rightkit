@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 use crate::error::ProjectError;
 use crate::project::Project;
-use crate::source::{register_in_place, verify_record};
+use crate::source::{register_in_place, require_media_rel, verify_record};
 use crate::still::still_to_clip;
 use crate::tools::MediaTools;
 
@@ -188,10 +188,7 @@ fn asset_still_clip(
     cancel: &Arc<AtomicBool>,
 ) -> Result<VideoClip, ProjectError> {
     let frames = frames.max(1);
-    let name = format!(
-        "still-{}-{frames}f.mp4",
-        &asset.blake3[..16.min(asset.blake3.len())]
-    );
+    let name = still_name(asset.blake3, frames)?;
     still_clip(
         project,
         tools,
@@ -201,6 +198,13 @@ fn asset_still_clip(
         clip_id,
         cancel,
     )
+}
+
+/// The derived clip's file name. The hash comes from a journal file, so it is checked before it
+/// becomes part of a path.
+fn still_name(blake3: &str, frames: i64) -> Result<String, ProjectError> {
+    let id = SourceId::new(blake3)?;
+    Ok(format!("still-{}-{frames}f.mp4", &id.as_str()[..16]))
 }
 
 /// An image under `media/` as an N-frame clip written to `media/<name>`. The raw image has no
@@ -216,6 +220,8 @@ pub fn still_clip(
 ) -> Result<VideoClip, ProjectError> {
     let fps = project.meta.fps;
     let rel = format!("media/{name}");
+    require_media_rel(image_rel)?;
+    require_media_rel(&rel)?;
     let out = project.dir.join(&rel);
     if !out.is_file() {
         still_to_clip(
@@ -1089,6 +1095,27 @@ pub fn silence_windows<E: From<ProjectError>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Both values come from the project's journal file.
+    #[test]
+    fn a_still_reads_and_writes_only_under_media() {
+        let hash = "0123456789abcdef".repeat(4);
+        assert_eq!(
+            still_name(&hash, 3).unwrap(),
+            "still-0123456789abcdef-3f.mp4"
+        );
+        assert!(still_name("../../../../outside", 3).is_err());
+        assert!(still_name(&"\u{e9}".repeat(32), 3).is_err());
+        assert!(require_media_rel("media/a.png").is_ok());
+        for rel in [
+            "/etc/a.png",
+            "C:/a.png",
+            "media/../../a.png",
+            "media\\a.png",
+        ] {
+            assert!(require_media_rel(rel).is_err(), "{rel}");
+        }
+    }
 
     #[test]
     fn a_source_a_hair_short_is_clamped_only_at_the_exact_rate() {

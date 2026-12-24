@@ -6,8 +6,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use rightkit_media_gen_client::{
-    Commit, ImportRecord, JobCancel, JobRecord, Journal, MediaKind, Recovery, RequestEntry,
-    RequestState,
+    Commit, ImportRecord, JobCancel, JobRecord, Journal, MediaKind, Orchestrator, ProcessRunner,
+    Recovery, RequestEntry, RequestState,
 };
 use rightkit_video_project::place::{self, PlaceArgs, PlaceMode};
 use rightkit_video_project::source::register_in_place;
@@ -93,6 +93,20 @@ fn place_recovered(
     )?)
 }
 
+/// Intent mode of a request whose placement failed and was reported: the asset is kept and never
+/// placed unasked.
+const SPENT: &str = "spent";
+
+pub(crate) fn spend_placement(orch: &Orchestrator<ProcessRunner>, request_id: &str) {
+    // The placement's own failure is what the caller must see.
+    let _ = orch.journal().update(|d| {
+        if let Some(entry) = d.requests.get_mut(request_id) {
+            entry.place = Some(json!({"mode": SPENT}));
+        }
+        Ok(())
+    });
+}
+
 /// The state a failed commit reports, and why.
 type CommitFailure = (&'static str, Error);
 
@@ -110,8 +124,10 @@ fn commit_import(
     let Some(first) = records.first() else {
         return Ok(json!({"sources": [], "placed": []}));
     };
+    let intent = entry.place.as_ref();
+    let spent = intent.is_some_and(|p| p["mode"] == SPENT);
     let mut project = Project::open(dir, Access::Write).map_err(|e| import_failed(e.into()))?;
-    if let Some(imported) = generated {
+    if let Some(imported) = generated.filter(|_| !spent) {
         let manifest = place_generated(&mut project, tools, host.tracks.video, &imported)
             .map_err(|e| ("place_failed", e))?;
         return Ok(json!({"sources": [], "placed": [], "manifest": manifest}));
@@ -127,12 +143,44 @@ fn commit_import(
             .info;
         sources.push(json!({"asset_id": r.asset_id, "source": source_json(&info)}));
     }
-    let placed = match &entry.place {
+    let placed = match intent.filter(|_| !spent) {
         Some(intent) => place_recovered(host, &mut project, tools, first, entry.kind, intent)
             .map_err(|e| ("place_failed", e))?,
         None => Vec::new(),
     };
     Ok(json!({"sources": sources, "placed": placed}))
+}
+
+/// Commits one recovered result. A placement that fails is reported once and not tried again.
+fn commit_recovered(
+    orch: &Orchestrator<ProcessRunner>,
+    host: &Host<'_>,
+    dir: &Path,
+    tools: &MediaTools,
+    entry: &RequestEntry,
+    records: &[ImportRecord],
+) -> std::result::Result<Value, CommitFailure> {
+    // A finished regeneration nobody applied (stopped, or refused by its checks). Its files are
+    // in the project, so it is acknowledged; regenerating the shot again uses this result without
+    // another purchase.
+    if is_regeneration(entry) {
+        let held = orch
+            .journal()
+            .read()
+            .map_err(|e| ("import_failed", Error::from(e)))?
+            .holds(&entry.request_id);
+        return Ok(if held {
+            json!({"state": "import_failed", "error": {"code": "regeneration_not_applied",
+                "message": "the regenerated shot was not applied; regenerate the shot again"}})
+        } else {
+            json!({})
+        });
+    }
+    commit_import(host, dir, tools, entry, records).inspect_err(|(state, _)| {
+        if *state == "place_failed" {
+            spend_placement(orch, &entry.request_id);
+        }
+    })
 }
 
 /// Whether the generate or assemble that bought `request_id` is still running in this process:
@@ -151,8 +199,8 @@ fn is_running(host: &Host<'_>, dir: &Path, request_id: &str) -> bool {
 /// request id before anything is submitted; submitted requests are polled; finished results are
 /// imported, registered and placed from the intent journaled at submit, and acknowledged only
 /// after that commit. A refused request is asked again only with `retry_failed`. The result of a
-/// command still running here is left to it, and a finished regeneration to
-/// [`crate::regenerate()`].
+/// command still running here is left to it. A finished regeneration that was not applied is
+/// reported once and acknowledged.
 pub fn recover(
     host: &Host<'_>,
     dir: &Path,
@@ -185,10 +233,7 @@ pub fn recover(
         if is_running(host, &dir, &entry.request_id) {
             return Ok(Commit::Deferred(json!("running")));
         }
-        if is_regeneration(entry) {
-            return Ok(Commit::Deferred(json!("ready")));
-        }
-        commit_import(host, &dir, &tools, entry, records).map(Commit::Done)
+        commit_recovered(&orch, host, &dir, &tools, entry, records).map(Commit::Done)
     })?;
     let id = host.engine_id;
     let error_row =
@@ -277,4 +322,101 @@ pub fn cancel_request(host: &Host<'_>, params: &Value) -> Result<Value> {
     }
     Ok(json!({"request_id": rid, "local_cancelled": local,
         "engine_status": engine_cancelled, "note": note}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::{Defaults, Sink};
+    use rightkit_job_queue::InlineCancelRegistry;
+    use rightkit_timeline::Fps;
+    use rightkit_video_project::place::Tracks;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    // A placement retried on a later library open would splice B-roll nobody asked for then.
+    #[test]
+    fn a_failed_placement_is_not_tried_again() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("project");
+        Project::init(&dir, None, Fps::new(30, 1).unwrap()).unwrap();
+        let tools = MediaTools {
+            ffmpeg: PathBuf::from("absent"),
+            ffprobe: PathBuf::from("absent"),
+        };
+        let engine = || -> Result<PathBuf> { Ok(PathBuf::from("absent")) };
+        let media = || -> Result<MediaTools> { Ok(tools.clone()) };
+        let jobs = InlineCancelRegistry::new();
+        let sink: Sink = Arc::new(|_| {});
+        let host = Host {
+            consumer: "host",
+            engine_id: "engine",
+            engine_name: "Engine",
+            engine: &engine,
+            tools: &media,
+            tracks: Tracks {
+                video: "V1",
+                narration: "A1",
+                music: "M1",
+            },
+            title_track: "T1",
+            defaults: Defaults {
+                still_s: 3.0,
+                duck_db: 12.0,
+                gain_db: 24.0,
+                poll_ms: 10,
+                wait_timeout: Duration::from_secs(1),
+                max_shots: 1,
+            },
+            jobs: &jobs,
+            sink,
+        };
+        let orch = host.quiet(&dir, Path::new("absent"));
+        let entry = RequestEntry {
+            request_id: "r".into(),
+            kind: MediaKind::Image,
+            provider: "p".into(),
+            model: "m".into(),
+            prompt: "x".into(),
+            params: json!({}),
+            state: RequestState::Submitted,
+            job_id: Some("job-1".into()),
+            error: None,
+            created_at: 0,
+            // B-roll with no start fails before any media is read.
+            place: Some(json!({"mode": "broll"})),
+        };
+        orch.journal()
+            .update(|d| {
+                d.requests.insert("r".into(), entry.clone());
+                Ok(())
+            })
+            .unwrap();
+        let records = [ImportRecord {
+            request_id: Some("r".into()),
+            job_id: "job-1".into(),
+            asset_id: "a".into(),
+            media_path: dir.join("media/a.png"),
+            media_rel: "media/a.png".into(),
+            sha256: "0".repeat(64),
+            blake3: "0".repeat(64),
+            bytes: 1,
+            kind: Some(MediaKind::Image),
+            mime: "image/png".into(),
+            media: Value::Null,
+            needs_probe: false,
+            provider: "p".into(),
+            model: "m".into(),
+            imported_at: 0,
+            est_usd: None,
+            actual_usd: None,
+            acked: false,
+        }];
+        let (state, _) =
+            commit_recovered(&orch, &host, &dir, &tools, &entry, &records).unwrap_err();
+        assert_eq!(state, "place_failed");
+        let next = orch.request("r").unwrap();
+        let done = commit_recovered(&orch, &host, &dir, &tools, &next, &records).unwrap();
+        assert_eq!(done["placed"], json!([]));
+    }
 }

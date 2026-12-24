@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use crate::error::{Error, Result};
 use crate::generated::{place_generated, records_source};
 use crate::host::{asset, clip_key, is_still, source_json, valid_id, Host};
+use crate::recover::spend_placement;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -256,7 +257,8 @@ pub fn generate(
     }
     if let Some(imported) = records_source(&dir, &records)? {
         let mut project = Project::open(&dir, Access::Write)?;
-        let placed = place_generated(&mut project, &tools, host.tracks.video, &imported)?;
+        let placed = place_generated(&mut project, &tools, host.tracks.video, &imported)
+            .inspect_err(|_| spend_placement(&orch, &rid))?;
         orch.ack_imports(records)?;
         let _ = orch.flush_acks();
         return Ok(json!({
@@ -314,14 +316,7 @@ pub fn generate(
         placed = match outcome {
             Ok(placed) => placed,
             Err(e) => {
-                // The person is told. The intent is spent: a later recovery keeps the asset but
-                // must not place it unasked.
-                let _ = orch.journal().update(|d| {
-                    if let Some(entry) = d.requests.get_mut(&rid) {
-                        entry.place = None;
-                    }
-                    Ok(())
-                });
+                spend_placement(&orch, &rid);
                 return Err(e.into());
             }
         };
