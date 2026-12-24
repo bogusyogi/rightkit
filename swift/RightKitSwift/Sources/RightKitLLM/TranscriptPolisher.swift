@@ -7,6 +7,11 @@ public enum TranscriptPolishMode: String, CaseIterable, Identifiable, Sendable {
     case polish
 
     public var id: String { rawValue }
+
+    /// The mode an advanced-cleanup switch selects.
+    public init(advancedCleanup: Bool) {
+        self = advancedCleanup ? .polish : .clean
+    }
 }
 
 /// On-device transcript cleanup: spoken punctuation, filler removal and casing.
