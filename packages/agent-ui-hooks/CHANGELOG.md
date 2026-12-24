@@ -1,7 +1,20 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- A steered message left the queue while it waited for a mode pick, and was lost if the pick never answered and the app closed; it now stays queued until the pick is written, and is steered only if the run is still working. Not compiled.
+- A prompt to Claude Code could run in the old mode when another was picked while it was starting; `useDriverConductor` now waits for the pick again just before the prompt, and does not send it if the pick failed. Not compiled.
+- A queued message steered during a run could later go out in the old mode after a failed pick; it is now held with the rest of the queue. Not compiled.
+- A team goal was stored although a failed mode pick kept it from starting; it now waits for the pick before storing it. Not compiled.
+- A queued or just-typed message could run in the mode before the one on screen; it now waits for the pick, and is not sent if the pick fails. Not compiled.
+- A failed mode pick could put one chat's mode on another, and picking the shown mode did nothing; only the chat that picked is restored, and every pick is written. Not compiled.
+- After a failed save, Save stayed disabled until another edit; `useEditorBuffer` returns `saveFailed` so it can be tried again. Not compiled.
 
+- One edit turned every CRLF of a memory file into LF; a file that is all CRLF now stays so. Not compiled.
+- A save the server refused (403, 404, 413, 415) said nothing; `useEditorBuffer` now keeps the reason in `status` and `reason` until the next edit. Not compiled.
+- A file that stopped being text under an open draft was set "ready"; it is now flagged. Not compiled.
+- Sending a message rewrote the session's permission mode, turning Plan into Ask; only the mode picker writes it now. Not compiled.
+- A refused browser open, navigate, reload, back or forward showed nothing; the error is now reported. Not compiled.
+- `useAttachmentStaging` takes `imagesOnly`, and `onStatus` says which files were refused. Not compiled.
 - A session that can no longer be saved ends the turn and says why; it stayed working for ever. Not compiled.
 - An interim answer (after a steer, a Stop hook or a goal step) no longer ends the turn: working stops on `sessionTurnFinished`, so a queued message is not sent into a running turn. The transcript poll after a send is removed. Not compiled.
 - `useAppInteractionActions` runs slash commands through the shared `runCommand`; behaviour is unchanged.

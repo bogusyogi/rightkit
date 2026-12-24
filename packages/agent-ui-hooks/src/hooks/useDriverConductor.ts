@@ -16,11 +16,13 @@ import {
   isCanonicalAgentRuntimeMissing,
   issueDriverLease,
   openAgentRuntime,
+  permissionModeSettled,
   promptAgentRuntime,
   promptDriver,
   resumeAgentRuntime,
   resumeDriver,
   startDriver,
+  watchPermissionModeWrites,
 } from "@rightkit/agent-ui-core/lib/daemon";
 
 const DRIVER_STATUS_POLL_MS = 4000;
@@ -256,9 +258,12 @@ export function useDriverConductor({
         throw failure;
       }
       setError(null);
+      // Starting can take long enough for the user to pick another mode meanwhile.
+      const unchanged = watchPermissionModeWrites(sessionId);
       try {
         const lease = await ensureLeaseAndStarted();
         if (lease === null) {
+          await permissionModeSettled(sessionId, unchanged);
           await promptAgentRuntime(
             config,
             sessionId,
@@ -271,6 +276,7 @@ export function useDriverConductor({
           return;
         }
         const vendorSessionId = await waitForVendorSession(lease.bindingId);
+        await permissionModeSettled(sessionId, unchanged);
         await promptDriver(
           config,
           sessionId,
