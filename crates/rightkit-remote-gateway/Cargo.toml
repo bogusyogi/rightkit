@@ -17,12 +17,25 @@ path = "src/lib.rs"
 default = []
 # The ChatGPT gateway as a stdio MCP server (`mcp_server`).
 mcp-server = ["dep:rightkit-mcp", "dep:rightkit-agent-tools"]
+# `agent_effects`: the effect-ledger rules of the agent catalogue's tools.
+agent-effects = ["dep:rightkit-agent-task-contract", "dep:rightkit-agent-task-journal"]
+# `agent_run`: the tool-using agent runner over that catalogue.
+agent-run = [
+    "agent-effects",
+    "dep:rightkit-agent-tools",
+    "dep:rightkit-job-queue",
+    "dep:rightkit-sys",
+    "rightkit-agent-task-journal/tool-broker",
+    "rightkit-agent-task-journal/cli-run",
+]
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1" }
 sysinfo = { version = "0.40" }
 portable-pty = "=0.9.0"
+rightkit-agent-task-contract = { version = "0.1.6", path = "../rightkit-agent-task-contract", optional = true }
+rightkit-agent-task-journal = { version = "0.2.0", path = "../rightkit-agent-task-journal", default-features = false, optional = true }
 rightkit-app-host = { version = "0.1.0", path = "../rightkit-app-host" }
 rightkit-owner-approvals = { version = "0.1.4", path = "../rightkit-owner-approvals" }
 rightkit-approvals = { version = "0.2.0", default-features = false, path = "../rightkit-approvals" }
@@ -46,6 +59,8 @@ rightkit-google-apis = { version = "0.3.0", path = "../rightkit-google-apis" }
 rightkit-google-identity = { version = "0.4.0", path = "../rightkit-google-identity" }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
+rightkit-job-queue = { version = "0.6.3", path = "../rightkit-job-queue", default-features = false, features = ["store"], optional = true }
+rightkit-sys = { version = "0.1.0", path = "../rightkit-sys", optional = true }
 rightkit-mcp = { version = "0.11.0", default-features = false, path = "../rightkit-mcp", optional = true }
 rightkit-agent-tools = { version = "0.4.10", default-features = false, path = "../rightkit-agent-tools", optional = true }
 

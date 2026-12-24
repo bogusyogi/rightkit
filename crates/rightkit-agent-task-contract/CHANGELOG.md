@@ -3,6 +3,7 @@
 ## 0.1.6
 
 - `task_cli::{CliError, Failure}` are now `rightkit-app-cli`'s `args::CliFailure` and `engine::Failure`, with the same fields and variants. Written, not compiled.
+- Additive, from a host: `engine_source::sealed_body`. Written, not compiled.
 - `task journal` reads the journal summary through the engine method `task.journal`. Moved from a host. Not compiled.
 - `task list [--after N] [--limit N]` calls the engine's `task.list` and prints its answer; it no longer reports the command as unsupported. Written, not compiled.
 

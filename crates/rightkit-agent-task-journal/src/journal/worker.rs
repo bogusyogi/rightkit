@@ -542,6 +542,7 @@ impl Journal {
                         params: &claim.params,
                         envelope: claim.envelope.as_ref(),
                         succeeded,
+                        journal: self,
                     };
                     self.host.task_finished(&finished);
                     self.record_finished_pick(&finished);
