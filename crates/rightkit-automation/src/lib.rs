@@ -78,7 +78,9 @@ pub mod win;
 
 pub use admission::{Admission, Admit, AllowAll, EffectKind, EffectRequest, Settled};
 pub use capture_safety::{probe_capture_safety, CaptureSafety, CaptureSafetyReport};
-pub use delivery::{DeliveryOptions, DeliveryOutcome, DeliveryRecord, FocusPin, Why};
+pub use delivery::{
+    DeliveryOptions, DeliveryOutcome, DeliveryRecord, FocusPin, HeldClipboard, Why,
+};
 pub use engine::{ActOptions, ActOutcome, Automation, Guard};
 pub use events::{DeniedBy, Journal, LifecycleEvent, MemoryJournal, Metrics};
 pub use focus::{FocusReport, FocusWatch};
