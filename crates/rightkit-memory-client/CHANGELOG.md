@@ -2,6 +2,10 @@
 
 ## 0.3.0
 
+- `transcript_sources` (the ledger's source manifest, from the app) and `membrane::LocatorRoots::installed_with`. `membrane::verify_artifact`: the owner and artifact checks of `verify_payload`, without running the payload. Written, not compiled.
+- Feature `host`: `host_client` (resident status and build, CLI views) and `auto_enrol` (the enrolment queue), from the app. Written, not compiled.
+- `enrolment::{ClientCommand, ClientTexts, registry_file}`: the enrol and unenrol command flow and the project registry path, from the app. Written, not compiled.
+
 - A save whose exact text another memory already holds (`already-stored`) is reported as already submitted, with that memory's id. Not compiled.
 - New `enrolment` module: which repository and clone names each git root is enrolled under, which roots are never enrolled, and the locked mapping file. The host passes the state directory, the lock label and the project-registry path. Not compiled here.
 - `MembraneMemoryBackend::put`/`try_put` keep the memory's name, scope and tier (`memory push --name --scope --tier --json --stdin`, coderight#218), accept the id Membrane assigns, and refuse a tier other than semantic before storing; `memory_save` reports the stored scope and tier, a repeat, or an older memory kept instead (new `MemoryBackend::save`). A `membrane` without those flags refuses the save. Memory text is no longer passed as a push argument. New `MembraneBackend::memory_push_placed`.

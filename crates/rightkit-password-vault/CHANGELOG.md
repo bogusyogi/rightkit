@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.4
+- Fixed, not compiled: a new HOTP seed or new recovery codes saved over old ones start unused. They kept the old counter and the old used marks, so codes were refused or never handed out. A code that was spent stays spent when the list is reordered, extended or put back, and a key keeps its counter in any spelling.
 
 - Additive. `client::VaultClient::list_query` lists and searches in one call.
 - Tests: a save through the command set that fails with `vault_io` leaves the file and the open vault readable.

@@ -40,6 +40,11 @@ private final class FakeCaptureHost: DictationCaptureHost, RecordingSessionHost 
 
     var appActive = true
     var decodeFails = false
+    var systemEndsProcessing = false
+    var retrySaveFails = false
+    var savesBeforeExpiry = false
+    var seals: [Bool] = []
+    var endings: [DictationCaptureEnding] = []
     var calls: [String] = []
     var snapshot = DictationSnapshot()
     var savedAudio: [Float] = []
@@ -97,7 +102,7 @@ private final class FakeCaptureHost: DictationCaptureHost, RecordingSessionHost 
     }
     func announceRecordingStarted() async { calls.append("announce") }
     func showProcessing() async {}
-    func endSurface(_ ending: DictationCaptureEnding, sessionID: String) async {}
+    func endSurface(_ ending: DictationCaptureEnding, sessionID: String) async { endings.append(ending) }
 
     func beginStopAssertion() -> () -> Void { {} }
     func drainCapture(_ capture: FakeCapture, sessionID: String, source: String) -> (samples: [Float], summary: [String: Any]) {
@@ -109,13 +114,14 @@ private final class FakeCaptureHost: DictationCaptureHost, RecordingSessionHost 
     func finishScheduledDecode(samples: [Float], generation: UInt64) async throws -> (text: String, value: String) { ("", "") }
     func cancelScheduledDecode(generation: UInt64) async {}
     func resetDecoderLanguage(generation: UInt64) async {}
-    func finishLongForm(samples: [Float]) async {}
+    func finishLongForm(samples: [Float], seal: Bool) async { seals.append(seal) }
     func cancelLongForm() {}
     func finishRealtimeTranscript(sessionID: String, finalText: String) {}
     func cancelRealtimeTranscript(sessionID: String) {}
     func stopSpokenCommandDetection() {}
     func saveRetryAudio(samples: [Float], sessionID: String) async -> URL? {
         savedAudio = samples
+        if retrySaveFails { return nil }
         FileManager.default.createFile(atPath: audioFile.path, contents: Data([1]))
         return audioFile
     }
@@ -129,7 +135,16 @@ private final class FakeCaptureHost: DictationCaptureHost, RecordingSessionHost 
     }
     func performContinued(
         _ work: @escaping @MainActor @Sendable () async -> DictationStopOutcome<String>
-    ) async -> DictationContinuedResult<DictationStopOutcome<String>> { .unavailable }
+    ) async -> DictationContinuedResult<DictationStopOutcome<String>> {
+        if savesBeforeExpiry {
+            // What the finalizer does on a save: store the transcript, then drop the audio.
+            latestTranscript = "hello"
+            latestTranscriptID = UUID()
+            try? FileManager.default.removeItem(at: audioFile)
+            return .aborted
+        }
+        return systemEndsProcessing ? .aborted : .unavailable
+    }
     func didFinish(_ outcome: DictationTerminalOutcome<String>) { finished.append(outcome) }
     func submitStopToOwner(source: String) throws { calls.append("submitStop") }
 
@@ -231,6 +246,41 @@ final class DictationCapturePipelineTests: XCTestCase {
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: host.audioFile.path))
         XCTAssertEqual(host.snapshot.phase, .failed)
+    }
+
+    func testSystemEndingTranscriptionKeepsTheAudioForARetry() async throws {
+        let host = try await recordingHost()
+        host.systemEndsProcessing = true
+        do {
+            _ = try await DictationCapturePipeline.stop(host, source: "button")
+            XCTFail("an interrupted transcription must throw")
+        } catch is Refused {}
+        XCTAssertTrue(FileManager.default.fileExists(atPath: host.audioFile.path))
+        XCTAssertEqual(host.snapshot.phase, .failed)
+        XCTAssertEqual(host.endings, [.interrupted])
+        guard case .failed(let failure) = host.finished.last else { return XCTFail("no retryable failure") }
+        XCTAssertEqual(failure.audioURL, host.audioFile)
+    }
+
+    func testExpiryAfterTheSaveEndsAsSaved() async throws {
+        let host = try await recordingHost()
+        host.savesBeforeExpiry = true
+        let text = try await DictationCapturePipeline.stop(host, source: "button")
+        XCTAssertEqual(text, "hello")
+        XCTAssertEqual(host.snapshot.phase, .ready)
+        XCTAssertEqual(host.snapshot.resultID, host.latestTranscriptID)
+        XCTAssertEqual(host.endings, [.spokenCommandCopy(preview: "hello", copied: true)])
+    }
+
+    func testJournalStaysOpenWhenItIsTheOnlyCopy() async throws {
+        let host = try await recordingHost()
+        host.retrySaveFails = true
+        host.systemEndsProcessing = true
+        do {
+            _ = try await DictationCapturePipeline.stop(host, source: "button")
+            XCTFail("an interrupted transcription must throw")
+        } catch is Refused {}
+        XCTAssertEqual(host.seals, [false])
     }
 
     func testCancelDiscardsAndRefusesASecondCancel() async throws {

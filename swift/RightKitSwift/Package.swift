@@ -191,7 +191,7 @@ let package = Package(
         .target(name: "RightKitDB", linkerSettings: [.linkedLibrary("sqlite3")]),
         .testTarget(name: "RightKitDBTests", dependencies: ["RightKitDB"]),
         // Content ingestion: extractors, job queue, library and model store (iOS; the portable parts also build on macOS).
-        .target(name: "RightKitIngest", dependencies: ["RightKitFS", "RightKitSpeech"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .target(name: "RightKitIngest", dependencies: ["RightKitFS", "RightKitPresentation", "RightKitSpeech"], swiftSettings: [.swiftLanguageMode(.v5)]),
         // Data root (Orthic Labs/<App>), escape-safe dataDir, atomic write, verified copy, append. Foundation/CryptoKit only.
         .target(name: "RightKitFS"),
         .testTarget(name: "RightKitFSTests", dependencies: ["RightKitFS"]),
@@ -222,7 +222,7 @@ let package = Package(
         .testTarget(name: "RightKitHTTPTests", dependencies: ["RightKitHTTP"]),
         .target(name: "RightKitLLM", dependencies: ["RightKitHTTP", "RightKitCredentials"]),
         .testTarget(name: "RightKitLLMTests", dependencies: ["RightKitLLM", "RightKitCredentials", "RightKitHTTP"]),
-        .target(name: "RightKitUpdate", dependencies: ["RightKitHTTP"]),
+        .target(name: "RightKitUpdate", dependencies: ["RightKitHTTP", "RightKitPresentation"]),
         .testTarget(name: "RightKitUpdateTests", dependencies: ["RightKitUpdate", "RightKitHTTP"]),
         .target(name: "RightKitOAuth", dependencies: ["RightKitHTTP", "RightKitCredentials"]),
         .testTarget(name: "RightKitOAuthTests", dependencies: ["RightKitOAuth", "RightKitHTTP", "RightKitCredentials"]),
@@ -249,8 +249,10 @@ let package = Package(
         // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
         .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials", "RightKitLauncher"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitClipboardStoreTests", dependencies: ["RightKitClipboardStore"]),
-        // AI subscription usage readings: credential files and response parsing. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
-        .target(name: "RightKitAIUsage", swiftSettings: [.swiftLanguageMode(.v5)]),
+        // Zstandard's single-file decoder (BSD-3-Clause; provenance in its README), for Claude Desktop's cache.
+        .target(name: "CRightKitZstd", exclude: ["LICENSE", "README.md"]),
+        // AI subscription usage readings: the sources, their credentials, response parsing and the account book. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
+        .target(name: "RightKitAIUsage", dependencies: ["CRightKitZstd", "RightKitAgentSessions", "RightKitAppleCredentials", "RightKitCredentials", "RightKitHTTP", "RightKitSystem"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitAIUsageTests", dependencies: ["RightKitAIUsage"]),
         .target(name: "RightKitHubQA", dependencies: ["RightKitHub"]),
         .testTarget(name: "RightKitEngineClientTests", dependencies: ["RightKitEngineClient"]),
@@ -306,7 +308,7 @@ let package = Package(
         .target(name: "RightKitInboxClient", dependencies: ["RightKitEngineClient"]),
         .target(name: "RightKitActivityClient", dependencies: ["RightKitEngineClient", "RightKitSystem"]),
         .target(name: "RightKitAppsClient", dependencies: ["RightKitEngineClient"]),
-        .target(name: "RightKitSettingsModel", dependencies: ["RightKitHub", "RightKitEngineClient", "RightKitLLM"]),
+        .target(name: "RightKitSettingsModel", dependencies: ["RightKitHub", "RightKitEngineClient", "RightKitLLM", "RightKitSystem"]),
         .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals"]),
         .target(name: "RightKitAssistantClient", dependencies: ["RightKitMeshClient"]),
         .target(name: "RightKitAgentLoop", dependencies: ["RightKitAssistantClient", "RightKitLLM", "RightKitMeshClient", "RightKitPresentation"]),

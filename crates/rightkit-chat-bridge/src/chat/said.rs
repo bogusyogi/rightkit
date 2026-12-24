@@ -333,6 +333,25 @@ fn said_from(line: &Value, text: &str, injected: fn(&str) -> bool) -> Option<Sai
     })
 }
 
+/// What stands before the answer in the text of an `Answer`.
+fn answer_lead(question: &str) -> String {
+    format!("Answer to pop-up question \"{question}\": ")
+}
+
+/// The question's length in a stamp, in characters: a stamp is cut at `MAX_STAMP_TURN_BYTES`, and
+/// the answer comes after the question.
+const STAMP_QUESTION_CHARS: usize = 120;
+
+/// An answer as it is stamped into a message: the question once, shortened, then the answer.
+fn stamped_answer(question: &str, text: &str) -> String {
+    let answer = text.strip_prefix(&answer_lead(question)).unwrap_or(text);
+    let mut short: String = question.chars().take(STAMP_QUESTION_CHARS).collect();
+    if short.len() < question.len() {
+        short.push('…');
+    }
+    format!("[answer to \"{short}\"] {answer}")
+}
+
 /// One answer to a pop-up question, at the timestamp of the line that carries it. `answer`
 /// is the answer text (several chosen labels joined by ", "). A dismissal is kind `dismissed`
 /// and says so, rather than presenting the placeholder text as an answer.
@@ -341,7 +360,7 @@ fn answer_said(line: &Value, question: &str, answer: &str) -> Said {
     let body = if dismissed {
         format!("Pop-up question dismissed without an answer: \"{question}\"")
     } else {
-        format!("Answer to pop-up question \"{question}\": {answer}")
+        format!("{}{answer}", answer_lead(question))
     };
     let ts = line["timestamp"].as_str().map(str::to_string);
     let ts_ms = ts.as_deref().and_then(iso_epoch).map(|s| s * 1000);
@@ -938,7 +957,7 @@ pub fn stamp_for(
             ts: m.ts.unwrap_or_default(),
             kind: m.kind.as_str().to_string(),
             text: match (m.kind, m.question) {
-                (Kind::Answer, Some(question)) => format!("[answer to \"{question}\"] {}", m.text),
+                (Kind::Answer, Some(question)) => stamped_answer(&question, &m.text),
                 _ => m.text,
             },
         })
@@ -1017,5 +1036,23 @@ pub fn said(store: &Store, me: &Identity, target: &str, limit: usize) -> Result<
         let link = links::find(store, &peer.device)
             .ok_or_else(|| SaidError::Refused(format!("no link named {}", peer.device)))?;
         read_remote(&link, Some(peer.kind.as_str()), &peer.session, limit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_answer_to_a_long_question_stays_in_the_stamp() {
+        let question = "é".repeat(600);
+        let said = answer_said(&Value::Null, &question, "the second one");
+        let stamp = stamped_answer(&said.question.unwrap(), &said.text);
+        assert!(stamp.len() < super::super::envelope::MAX_STAMP_TURN_BYTES);
+        assert!(stamp.ends_with("] the second one"), "{stamp}");
+        assert_eq!(
+            stamped_answer("Which?", "Answer to pop-up question \"Which?\": A"),
+            "[answer to \"Which?\"] A"
+        );
     }
 }

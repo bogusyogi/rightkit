@@ -1,9 +1,13 @@
 # Changelog
 ## 0.3.0
 - Additive, from a host, written, not compiled: feature `reply-watch`, `reply_source::StoreReplies`.
+- `claude_watch` (Windows), moved from a host, not compiled: which Claude folder change remembers, mirrors or handles an account switch. Adds `rightkit-file-watch`.
+- Fixed, not compiled: the user's answer to a long pop-up question is no longer cut out of the words stamped into a message. The question stood there twice and in full; it is now there once, shortened.
 - Additive: `chat::saved_device_id`; written, not compiled.
 - `chat::asking`: the chat a command line runs in (`session_chat`, `with_from_chat`, `verified_label`), from the app; written, not compiled.
 
+- Additive, moved from a host: `chat::host`, the hub's start and stop, session-folder watch, tick, control-request reader, `Host::set_switch` for the on/off switches and status object. Written, not compiled.
+- Chat over a device link: relayable methods, the queue answer for a sleeping computer, the ssh twin probe, late receipt settling and the delivery span (written, not compiled).
 - Fix: a chat store file that cannot be read is no longer replaced by an empty one (state files, inbox and receipt cursors, inbox and receipt lists, refused messages). The call fails instead. Not compiled here.
 - Fix: `links.json` is never replaced when it cannot be read or does not parse, and adding or removing a link holds its lock for the whole edit. `chat link` and `chat unlink` report the error.
 - Fix: a queued reply that cannot be read stays queued. A file that is no envelope is renamed to `.unreadable` and no longer deleted.

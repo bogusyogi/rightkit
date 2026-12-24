@@ -3,6 +3,8 @@
 ## 0.4.4
 
 - Uses `@rightkit/document-core` 0.4.0.
+- Fixed: the app's Print takes an MDX file's page only when you asked for it, without its script and without loading anything from the network. The preview frame can still call the browser's own print.
+- Text in an SVG `<foreignObject>` is left out of a printed MDX file.
 - Fixed: editing a table, a list of steps, a comparison or a set of questions in its form no longer drops links, bold text, checkboxes, column alignment or heading levels. The form changes only the values you edit; a block that holds more than the form can show opens as source. The table grid keeps `\|` inside a cell, and opens the source of a table with rows it cannot write back.
 - Fixed: a table, form or source block opened again with an unfinished edit shows that edit. It used to show the old text.
 

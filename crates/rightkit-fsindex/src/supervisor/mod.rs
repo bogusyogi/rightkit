@@ -9,8 +9,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(target_os = "macos")]
 mod run;
+#[cfg(not(target_os = "macos"))]
+mod system;
 #[cfg(target_os = "macos")]
 pub use run::{search, sizes, start, status};
+#[cfg(not(target_os = "macos"))]
+pub use system::{
+    system_launcher_search, system_search, system_sizes, system_status, SYSTEM_SOURCE,
+};
 
 pub(crate) static INDEX_HEAP: AtomicU64 = AtomicU64::new(0);
 pub(crate) static INDEX_BACKOFF_FOLDERS: AtomicU64 = AtomicU64::new(0);
@@ -155,8 +161,9 @@ pub fn names_within(found: Option<Vec<Found>>, limit: usize, folders: &[String])
     NameSearch { ready: true, rows }
 }
 
-/// Windows Search content hits below each of `folders` in turn, at most `limit` in all. A folder
-/// that fails is reported to `failed` and the rest are still searched.
+/// Content hits below each of `folders` in turn, at most `limit` in all, clamped to 1..=500. A
+/// folder that fails is reported to `failed` and the rest are still searched. Only Windows Search
+/// offers it; elsewhere the answer is "not ready".
 #[cfg(windows)]
 pub fn contents_within(
     query: &str,
@@ -164,6 +171,7 @@ pub fn contents_within(
     folders: &[String],
     failed: &mut dyn FnMut(&crate::Error),
 ) -> NameSearch {
+    let limit = limit.clamp(1, 500);
     let mut ready = false;
     let mut rows: Vec<NameHit> = Vec::new();
     for folder in folders {
@@ -186,6 +194,46 @@ pub fn contents_within(
         }
     }
     NameSearch { ready, rows }
+}
+
+#[cfg(not(windows))]
+pub fn contents_within(
+    _query: &str,
+    _limit: usize,
+    _folders: &[String],
+    _failed: &mut dyn FnMut(&crate::Error),
+) -> NameSearch {
+    NameSearch {
+        ready: false,
+        rows: Vec::new(),
+    }
+}
+
+/// A list setting: the strings of a JSON array, trimmed, empty ones dropped. `None` when the
+/// setting is absent or not an array.
+pub fn string_list(value: Option<serde_json::Value>) -> Option<Vec<String>> {
+    let value = value?;
+    let items = value.as_array()?;
+    Some(
+        items
+            .iter()
+            .filter_map(|v| v.as_str())
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .collect(),
+    )
+}
+
+/// Name search below `folders`. `limit` is clamped to 1..=500; `search` is asked for enough hits
+/// that `limit` are left after the folder filter.
+pub fn search_names_with(
+    limit: usize,
+    folders: &[String],
+    search: impl FnOnce(usize) -> Option<Vec<Found>>,
+) -> NameSearch {
+    let limit = limit.clamp(1, 500);
+    let found = search(name_fetch(limit, folders));
+    names_within(found, limit, folders)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
