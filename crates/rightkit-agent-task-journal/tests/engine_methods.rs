@@ -79,6 +79,13 @@ mod methods {
     use super::*;
     use rightkit_agent_task_journal::breaker::RunBreaker;
     use rightkit_agent_task_journal::task_methods::{self, MethodHost};
+    use rightkit_engine_host::gate::Gate;
+
+    const OWNING: Gate<'static> = Gate {
+        app: "Demo",
+        owner_surfaces: "the panel",
+        read_only: false,
+    };
 
     struct Methods(RunBreaker);
 
@@ -108,7 +115,7 @@ mod methods {
         let journal = journal(&folder("methods"));
         let host = Methods(suite::run_breaker());
         let code = |method: &str, dry_run: bool| {
-            task_methods::call(&journal, &host, method, &json!({}), dry_run)
+            task_methods::call(&OWNING, Some(&journal), &host, method, &json!({}), dry_run)
                 .err()
                 .map(|error| error.code)
         };
@@ -122,5 +129,22 @@ mod methods {
             code("task.nothing", false).as_deref(),
             Some("unknown_method")
         );
+    }
+
+    #[test]
+    fn a_read_only_engine_and_an_engine_without_a_journal_serve_no_method() {
+        let host = Methods(suite::run_breaker());
+        let second = Gate {
+            read_only: true,
+            ..OWNING
+        };
+        for method in task_methods::METHODS {
+            for (engine, wanted) in [(second, "read_only"), (OWNING, "journal_unavailable")] {
+                let code = task_methods::call(&engine, None, &host, method, &json!({}), true)
+                    .err()
+                    .map(|error| error.code);
+                assert_eq!(code.as_deref(), Some(wanted), "{method}");
+            }
+        }
     }
 }

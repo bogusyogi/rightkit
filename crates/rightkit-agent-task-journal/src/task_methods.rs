@@ -1,9 +1,11 @@
 //! The `task.*`, `agent.*` and `thread.*` methods an engine serves over its journal. The threads,
-//! the paged task list and the running agents are the host's ([`MethodHost`]).
+//! the paged task list and the running agents are the host's ([`MethodHost`]). A read-only engine
+//! is refused here. Which programs may call which method is the rule of the door in front
+//! (`rightkit_engine_host::access::may_call`): no program label reaches a method table.
 
 use std::path::PathBuf;
 
-use rightkit_engine_host::gate;
+use rightkit_engine_host::gate::{self, Gate};
 use rightkit_engine_host::params::{opt, req};
 use rightkit_job_queue::{JobError, JobResult};
 use serde_json::Value;
@@ -65,19 +67,23 @@ pub trait MethodHost {
     fn thread_post(&self, params: &Value) -> JobResult<Value>;
 }
 
-/// Answers one of [`METHODS`].
+/// Answers one of [`METHODS`] on the engine `engine` describes, over its journal if it started
+/// one.
 ///
 /// # Errors
 ///
-/// `dry_run_unsupported` for a preview of a change, `invalid_params`, `unknown_method`, or the
-/// journal's or the host's refusal.
+/// In this order: `read_only`, `journal_unavailable`, `dry_run_unsupported` for a preview of a
+/// change; then `invalid_params`, `unknown_method`, or the journal's or the host's refusal.
 pub fn call(
-    journal: &Journal,
+    engine: &Gate<'_>,
+    journal: Option<&Journal>,
     host: &dyn MethodHost,
     method: &str,
     params: &Value,
     dry_run: bool,
 ) -> JobResult<Value> {
+    engine.owned(method)?;
+    let journal = journal.ok_or_else(gate::no_task_journal)?;
     if WRITES.contains(&method) {
         gate::no_preview(method, dry_run)?;
     }

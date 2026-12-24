@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
-- Additive (feature `engine-door`), from a host, written, not compiled: `owner_door` (`OwnerDoor::owner`, `approval`, the method names and `APPROVAL_QUERY_METHODS`), the engine's answers to the `remote.*` and `screen.*` methods and to other programs' approval questions.
+- Additive (feature `engine-door`), from a host, written, not compiled: `owner_door` (`OwnerDoor::owner`, `OwnerDoor::METHODS`, `approval`, the method names and `APPROVAL_QUERY_METHODS`), the engine's answers to the `remote.*` and `screen.*` methods and to other programs' approval questions. Both take the host's `gate::Gate`: a read-only engine answers none of them, and `owner` refuses every method to a program that is not one of the two owner surfaces.
 - Additive, moved from a host, not compiled: `chat_phone::NoChat`, the refusing stand-in for a build without chat.
 
 - Additive: `agent_run::{stamp_submitter_for, require_identified_submitter, ASSISTANT_MODE_TOOLS, ASSISTANT_RUN_LIMITS, profile_card_kind}`, a host engine's submitter checks, mode tool lists and run limits. Written, not compiled.
