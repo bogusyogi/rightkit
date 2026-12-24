@@ -112,6 +112,7 @@ export function sccacheRefusal(found) {
   return `shared cache mode requires sccache >= 0.15.0${found ? ` (found ${found})` : ""}. Install with: cargo install sccache --locked; then verify: sccache --version`;
 }
 
+const UPDATER_KEYCHAIN = PROTECTED_SECRETS["updater-signing-key"].keychain;
 const signsUpdater = (ctx) => (ctx.platform === "win" || ctx.platform === "mac") && asList(ctx.target?.updater?.artifacts).length > 0 && ctx.target.updater?.kind !== "appinstaller";
 
 const SIGNING_ENV_NAMES = [
@@ -384,8 +385,15 @@ export const HOST_ROWS = Object.freeze([
     run(ctx) {
       const { platform, target, env } = ctx;
       if (platform !== "mac") return { na: "not a macOS target" };
-      if (atCompileStage(ctx) || atBuildStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
+      // Asked at build-app too: a release that cannot be signed or notarized is refused before the long build.
+      if (atCompileStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
       const found = [];
+      const pinned = target?.signingIdentity;
+      if (pinned !== undefined && (typeof pinned !== "string" || !pinned.startsWith("Developer ID Application: "))) found.push("targets.mac.signingIdentity must be the full certificate name, \"Developer ID Application: <name> (<team>)\"");
+      const configured = env.APPLE_DEVELOPER_ID?.trim();
+      if (pinned && configured && configured !== pinned) found.push(`APPLE_DEVELOPER_ID names "${configured}" but targets.mac.signingIdentity pins "${pinned}"; unset APPLE_DEVELOPER_ID or set it to the pinned name`);
+      const notPinned = (keychain) => `signing certificate "${pinned}" (targets.mac.signingIdentity) is not a valid identity in ${keychain}; import it with its private key on this Mac`;
+      const noUpdaterKey = `the updater signing key is not in the login keychain (service ${UPDATER_KEYCHAIN}, account ${os.userInfo().username}); store it once with: ${protectedSecretStoreCommand("updater-signing-key", "darwin", { env })}`;
       const onMac = ctx.hostPlatform === "darwin";
       let session = { guiRunner: false, reason: "direct" };
       if (onMac) {
@@ -394,38 +402,51 @@ export const HOST_ROWS = Object.freeze([
       }
       let inconclusive = null;
       let profile = null;
+      let auth = null;
       if (target?.notarize) {
         try {
-          const args = notarytoolAuthArgs({ profile: target.notarize.profile, env });
-          if (args?.[0] === "--keychain-profile") profile = args[1];
+          auth = notarytoolAuthArgs({ profile: target.notarize.profile, env });
+          if (auth[0] === "--keychain-profile") profile = auth[1];
         } catch (error) { if (!(error instanceof ManagedHostEnvSecretError)) found.push(error.message); }
       }
+      const updaterKey = signsUpdater(ctx);
       if (onMac && session.guiRunner) {
         const stale = (ctx.staleSigningAgentFiles ?? staleSigningAgentFiles)();
         if (stale.length) found.push(`the Aqua signing agent runs older copies of ${stale.join(", ")} than this @rightkit/release; reinstall it once from the Mac desktop: right-release signing-agent install`);
         try {
-          const probe = (ctx.probeSigningAgent ?? ((req) => requestSigningAgentSync(req)))({ schema: 1, type: "probe", ...(profile ? { profile } : {}) });
+          const probe = (ctx.probeSigningAgent ?? ((req) => requestSigningAgentSync(req)))({ schema: 1, type: "probe", ...(profile ? { profile } : {}), ...(pinned ? { identity: pinned } : {}), ...(updaterKey ? { updaterKey: true } : {}) });
           if (probe?.hasDeveloperId === false) found.push("Developer ID Application signing identity is missing from the Aqua login keychain");
           if (probe?.keychainOk === false) found.push("Aqua login keychain is locked or unreadable from the signing agent");
-          if (profile && probe?.notaryOk === false) found.push(`notarytool keychain profile ${profile} is not stored or unreadable in the Aqua Keychain; store it once with: xcrun notarytool store-credentials ${profile}`);
+          if (profile && probe?.notaryOk === false) found.push(`Apple did not confirm notarytool keychain profile ${profile} from the Aqua Keychain; check it on the Mac desktop with: xcrun notarytool history --keychain-profile ${profile} (store it with: xcrun notarytool store-credentials ${profile})`);
+          if (pinned && probe?.identityOk !== true) found.push(notPinned("the Aqua login keychain"));
+          if (updaterKey && probe?.updaterKeyOk !== true) found.push(noUpdaterKey);
         } catch (error) {
           found.push(`macOS signing/notary readiness in SSH/non-Aqua session requires the Aqua signing agent (${error.message})`);
         }
-      } else {
-        if (onMac) { try { resolveMacosDeveloperIdIdentity({ env, run: ctx.spawn }); } catch (error) { found.push(error.message); } }
-        if (onMac && profile) {
-          const stored = ctx.spawn("security", ["find-generic-password", "-s", `com.apple.gke.notary.tool.saved-creds.${profile}`], { encoding: "utf8", windowsHide: true });
-          if (stored.status !== 0) {
-            const asked = ctx.spawn("xcrun", ["notarytool", "history", "--keychain-profile", profile, "--output-format", "json"], { encoding: "utf8", windowsHide: true });
-            const output = `${asked.stdout ?? ""}\n${asked.stderr ?? ""}`;
-            if (asked.status === 0) {  }
-            else if (/no keychain password item found/i.test(output)) found.push(`notarytool keychain profile ${profile} is not stored in the Keychain; store it once with: xcrun notarytool store-credentials ${profile}`);
-            else inconclusive = `notarytool could not be asked about keychain profile ${profile} (${tail(output, 2) || "no answer"}); check it with: xcrun notarytool history --keychain-profile ${profile}`;
-          }
+      } else if (onMac) {
+        const listed = pinned ? ctx.spawn("security", ["find-identity", "-v", "-p", "codesigning"], { encoding: "utf8", windowsHide: true }) : null;
+        if (listed && (listed.status !== 0 || !String(listed.stdout ?? "").includes(`"${pinned}"`))) found.push(notPinned("the Keychain"));
+        else { try { resolveMacosDeveloperIdIdentity({ env, run: ctx.spawn }); } catch (error) { found.push(error.message); } }
+        // Existence only: without -w the key is never read. A key in the environment is what the signer would use instead.
+        if (updaterKey && !env.TAURI_SIGNING_PRIVATE_KEY) {
+          const stored = ctx.spawn("security", ["find-generic-password", "-a", os.userInfo().username, "-s", UPDATER_KEYCHAIN], { encoding: "utf8", windowsHide: true });
+          if (stored.status !== 0) found.push(noUpdaterKey);
+        }
+      }
+      // Apple is asked even when the Keychain holds the profile: a revoked or expired password is stored all the same.
+      // In an SSH session the agent asks for a Keychain profile; an API key needs no Keychain and is asked from here.
+      if (onMac && auth && !(session.guiRunner && profile)) {
+        const asked = ctx.spawn("xcrun", ["notarytool", "history", ...auth, "--output-format", "json"], { encoding: "utf8", windowsHide: true, maxBuffer: CAPTURE_MAX_BUFFER });
+        const stopped = stoppedByThisTool(asked);
+        if (stopped) inconclusive = `notarytool history ${stopped}`;
+        else if (asked.error || asked.status !== 0) {
+          const output = `${asked.stdout ?? ""}\n${asked.stderr ?? ""}`;
+          if (profile && /no keychain password item found/i.test(output)) found.push(`notarytool keychain profile ${profile} is not stored in the Keychain; store it once with: xcrun notarytool store-credentials ${profile}`);
+          else found.push(`Apple did not confirm the notary ${profile ? `keychain profile ${profile}` : "API key"} (${tail(output, 2) || asked.error?.message || "no answer"}); notarization would fail. Check it with: xcrun notarytool history${profile ? ` --keychain-profile ${profile}` : " --key <path> --key-id <id> --issuer <id>"}`);
         }
       }
       if (found.length > 0) return found;
-      if (!onMac) return { notRun: "the Developer ID identity and notary profile are probed on the Mac that signs" };
+      if (!onMac) return { notRun: "the Developer ID identity, notary credential and updater key are probed on the Mac that signs" };
       return inconclusive ? { notRun: inconclusive } : undefined;
     },
   },
