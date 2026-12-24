@@ -15,6 +15,16 @@ export function normalizeSyncOrigin(raw: string | undefined): string | undefined
   return trimmed.toLowerCase();
 }
 
+/**
+ * The sync origin a build is given: empty when none is set (no network), and a throw with the app's `invalid` sentence when
+ * one is set but refused, so a mistyped origin fails the build instead of shipping without sync.
+ */
+export function requireSyncOrigin(raw: string | undefined, invalid: string): string {
+  const origin = normalizeSyncOrigin(raw);
+  if (origin === undefined && (raw ?? "").trim() !== "") throw new Error(invalid);
+  return origin ?? "";
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Read a response body up to `max` bytes. Longer is refused without being parsed. */

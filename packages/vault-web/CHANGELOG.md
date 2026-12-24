@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+- Security, not compiled: needs `rightkit-vault-wasm` 0.3.0 (ABI 5), which never reveals the secrets the vault uses itself. Kept secrets of an edited item are now carried over inside the core; the worker reads none.
+- Fixed, not compiled: a code is made from `totp_seed` or `totp`.
+- **Breaking:** `ItemSummary.hasCode` says an item can make a code.
+- Additive: `createRevocation` takes the enroll client, `createVaultSession` takes `enroll`, `createSyncPass` takes the session's `call`, and `requireSyncOrigin(raw, sentence)` refuses a set but invalid sync origin at build time.
+
 ## 0.3.0
 - Fixed (data loss): a sync in one tab deleted an item saved in another tab since this one was unlocked, before it was sent. One tab at a time now works on the stored vault, so a save waits for a running sync. A sync in a tab that missed another tab's write is refused as `stale` before it sends anything, and that page locks and says why. A tab no longer writes into a vault another tab wiped or replaced, and two tabs that enroll at once no longer mix two vaults. Not compiled.
 - Breaking: `CiphertextStore.syncStep` replaces `commitSync`. An app's own `StoreBackend` needs `exclusive`; the IndexedDB one uses a Web Lock and refuses as `unavailable` in a browser without them. `isLockedError` is also true for `stale`.

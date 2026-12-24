@@ -366,3 +366,44 @@ fn open_refuses_a_queued_revision_without_its_bytes() -> TestRes {
         ),
     }
 }
+
+#[test]
+fn seeds_are_never_revealed_make_a_code_under_either_name_and_survive_an_edit() -> TestRes {
+    const SEED: &str = "JBSWY3DPEHPK3PXP";
+    let mut s = start()?;
+    let collection = text(s.store.collections.first().ok_or("no collection")?, "id")?;
+    for name in ["totp_seed", "totp"] {
+        let mut secrets = BTreeMap::from([(name, SEED), ("password", "made up")]);
+        secrets.insert("hotp_seed", SEED);
+        let draft = json!({
+            "collection": collection, "kind": "login", "title": name,
+            "origins": [], "fields": {}, "secrets": secrets,
+        });
+        let made = s.core.save(Zeroizing::new(draft.to_string()), 1001.0)?;
+        let out: Value = serde_json::from_str(&made)?;
+        let item = out.get("item").ok_or("no item")?;
+        let id = text(item, "id")?;
+        ensure(
+            item.get("hasCode") == Some(&json!(true)),
+            "the item has a code",
+        )?;
+        for hidden in [name, "hotp_seed", "passkey_record", "attachment.a1"] {
+            let code = s.core.reveal(&id, hidden).err().map(|e| e.code());
+            ensure(code == Some(Code::Invalid), "a hidden secret was answered")?;
+        }
+        s.core.totp(&id, 1002.0)?;
+
+        let edit = json!({
+            "id": id, "collection": collection, "kind": "login", "title": "edited",
+            "origins": [], "fields": {}, "secrets": {},
+            "keepSecrets": [name, "hotp_seed", "password"],
+        });
+        s.core.save(Zeroizing::new(edit.to_string()), 1003.0)?;
+        ensure(
+            s.core.reveal(&id, "password")?.as_str() == "made up",
+            "the kept password",
+        )?;
+        s.core.totp(&id, 1004.0)?;
+    }
+    Ok(())
+}

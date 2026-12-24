@@ -50,6 +50,8 @@ export interface ItemSummary {
   readonly origins: readonly string[];
   readonly fields: Readonly<Record<string, string>>;
   readonly secretFields: readonly string[];
+  /** The item can make a one-time code (`totp`). */
+  readonly hasCode: boolean;
   readonly revision: string;
   readonly updatedAt: number;
 }

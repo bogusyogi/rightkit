@@ -4,6 +4,7 @@
 
 import { startAutoLock, type AutoLock } from "./auto-lock.js";
 import { VaultCallError, isLockedError, type VaultClient } from "./client.js";
+import type { EnrollClient } from "./enroll/client.js";
 import { createStore, type Observable } from "./observable.js";
 import type { CommandMap, CommandName } from "./protocol.js";
 
@@ -30,6 +31,11 @@ export interface VaultSessionOptions {
   readonly onLock?: () => unknown;
   /** The recovery that can be left unfinished across a restart. `end` closes its worker, once finished or on a lock. */
   readonly recovery?: { pending(): Promise<{ readonly pending: boolean }>; end(): void };
+  /**
+   * The enroll client, when the app has one. Every lock stops its worker, which ends any passkey or pairing session, and
+   * it is the `recovery` unless one is given.
+   */
+  readonly enroll?: Pick<EnrollClient, "call" | "stop">;
   /** Whether this browser can hold a vault. Defaults to workers, IndexedDB and WebCrypto being present. */
   readonly supported?: () => boolean;
   readonly autoLock?: typeof startAutoLock;
@@ -59,7 +65,8 @@ const browserSupportsVault = (): boolean =>
   typeof Worker !== "undefined" && typeof indexedDB !== "undefined" && !!globalThis.crypto?.subtle;
 
 export function createVaultSession(options: VaultSessionOptions): VaultSession {
-  const { client } = options;
+  const { client, enroll } = options;
+  const recovery = options.recovery ?? (enroll && { pending: () => enroll.call("recovery_pending", {}), end: () => enroll.stop() });
   const store = createStore<SessionState>({ phase: "loading", account: undefined, notice: "", resume: undefined });
   let auto: AutoLock | undefined;
   // An `unlock` call sent and not yet answered by `opened`, `hold`, a refusal or a lock: the worker may already hold keys.
@@ -86,7 +93,12 @@ export function createVaultSession(options: VaultSessionOptions): VaultSession {
       // Nothing may keep the worker alive.
     }
     client.lock();
-    if (recovering) options.recovery?.end();
+    if (recovering) recovery?.end();
+    try {
+      enroll?.stop();
+    } catch {
+      // The same: the lock goes on.
+    }
     try {
       void options.onLock?.();
     } catch {
@@ -145,7 +157,7 @@ export function createVaultSession(options: VaultSessionOptions): VaultSession {
       // A recovery begun before a restart is finished first: its new code is shown until saved.
       let held = false;
       try {
-        held = options.recovery ? (await options.recovery.pending()).pending : false;
+        held = recovery ? (await recovery.pending()).pending : false;
       } catch (error) {
         if (locks === before) lockLocal();
         throw error;
@@ -157,7 +169,7 @@ export function createVaultSession(options: VaultSessionOptions): VaultSession {
     resumed() {
       const { resume } = store.getState();
       if (!resume) return;
-      options.recovery?.end();
+      recovery?.end();
       opened(resume.account);
     },
     start() {
