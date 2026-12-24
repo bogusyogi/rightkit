@@ -921,11 +921,13 @@ pub fn recovery_action(repair: bool, new_pin: Option<&str>) -> String {
     ))
 }
 
-/// The hub's PIN recovery: nothing is asked unless `attached`; `sign` is given the action the
+/// The hub's PIN recovery: nothing is asked without an attached engine (`resident`; `detached` is
+/// that refusal); `sign` is given the action the
 /// signature commits to ([`recovery_action`] for this new PIN, nothing repaired) and the PIN, and
 /// answers the parameters of `remote.security.recover`, which `send` carries.
 pub async fn hub_pin_recovery<T, Signed, Sent>(
-    attached: std::result::Result<(), String>,
+    resident: bool,
+    detached: &str,
     pin: String,
     sign: impl FnOnce(String, String) -> Signed,
     send: impl FnOnce(Value) -> Sent,
@@ -934,7 +936,9 @@ where
     Signed: Future<Output = std::result::Result<Value, String>>,
     Sent: Future<Output = std::result::Result<T, String>>,
 {
-    attached?;
+    if !resident {
+        return Err(detached.to_string());
+    }
     let action = recovery_action(false, Some(&pin));
     let params = sign(action, pin).await?;
     send(params).await
@@ -954,13 +958,11 @@ mod hub_recovery_tests {
         }
     }
 
-    fn recover(
-        attached: std::result::Result<(), String>,
-        signs: bool,
-    ) -> (Vec<String>, std::result::Result<Value, String>) {
+    fn recover(resident: bool, signs: bool) -> (Vec<String>, std::result::Result<Value, String>) {
         let order = RefCell::new(Vec::new());
         let done = ready(hub_pin_recovery(
-            attached,
+            resident,
+            "no engine",
             "1234".to_string(),
             |action, pin| {
                 order.borrow_mut().push(format!("sign {action} {pin}"));
@@ -984,18 +986,18 @@ mod hub_recovery_tests {
     fn recovery_is_gated_then_signed_then_sent() {
         let signed = format!("sign {} 1234", recovery_action(false, Some("1234")));
         assert_eq!(
-            recover(Ok(()), true),
+            recover(true, true),
             (
                 vec![signed.clone(), "send".to_string()],
                 Ok(Value::from("signed"))
             )
         );
         assert_eq!(
-            recover(Ok(()), false),
+            recover(true, false),
             (vec![signed], Err("declined".to_string()))
         );
         assert_eq!(
-            recover(Err("no engine".to_string()), true),
+            recover(false, true),
             (Vec::new(), Err("no engine".to_string()))
         );
     }
