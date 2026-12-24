@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (274)
+## Rust crates (275)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -283,7 +283,8 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-vault-sync` | crates.io | 0.1.7 | 0.1.7 | 0.1.7 | ok | vault-sync | Signed device roster and client sync for the RightPass vault: an append-only Ed25519 roster with short-code pairing, a ciphertext-only operation log with conflict heads, tombstones, signed checkpoints and rollback detection, an offline queue with idempotent operation ids, and collection keys wrapped to each active device. |
 | `rightkit-vault-wasm` | crates.io | 0.2.0 | 0.2.0 | 0.2.0 | ok | vault-wasm-binding | WebAssembly binding of the RightPass vault core for the web vault (W3-06, W3-07): the exact surface of web/src/crypto/pkg.d.ts (VaultCore, generate_password, abi_version, kdf_capacity_kib) and web/src/enroll/pkg-enroll.d.ts (pairing as the new device, recovery proof, roster verification, passkey PRF unlock) over rightkit-password-vault and rightkit-vault-sync with no filesystem. Keys live in wasm linear memory and are zeroed on lock and on drop; a secret crosses the boundary only as the return value of an explicit reveal or generate call; the browser stores ciphertext only. The same API builds natively as a plain Rust library. |
 | `rightkit-vault-workload` | crates.io | 0.1.1 | 0.1.0 | 0.1.1 | staged, not yet published | vault-workload | Vault access for unattended machines: a signed, expiring workload credential, secrets sealed to one machine's key, signed revocation lists, OIDC sign-in for jobs, the owner's enrolment commands and the broker that serves agents on that machine. |
-| `rightkit-video-project` | crates.io | 0.1.4 | 0.1.4 | 0.1.4 | ok | video-project | Video project layer for Right Suite apps: project files, sources and their integrity, revisions on the timeline, render jobs, and portable project bundles. |
+| `rightkit-video-delivery` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | A content brief to a delivery envelope: one render per platform group, QA on each, captions, thumbnail, envelope and export manifest, over a host trait. |
+| `rightkit-video-project` | crates.io | 0.1.5 | 0.1.4 | 0.1.5 | staged, not yet published | video-project | Video project layer for Right Suite apps: project files, sources and their integrity, revisions on the timeline, render jobs, and portable project bundles. |
 | `rightkit-voice-commands` | crates.io | 0.1.3 | 0.1.3 | 0.1.3 | ok | voice-commands | Voice command recognition: typed command actions, spoken-command catalog and matching, app-launch and shortcut queries, external link allowlist check. |
 | `rightkit-wait` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | wait | Named timer waits: poll a check until a deadline, or settle for a fixed interval, on a thread or on tokio. |
 | `rightkit-web-extract` | crates.io | 0.1.3 | 0.1.2 | 0.1.3 | staged, not yet published | article-extraction | Article extraction without transport: readable-text parsing, title and redirect resolution, blocked-page detection, BM25 fit filtering, and extraction-ladder decisions. |

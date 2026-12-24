@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5 (unpublished)
+
+- `batch`: `rel`, `keep_image` and `verify_render` are public, for `rightkit-video-delivery`; covers and output checks use them.
+
 ## 0.1.4 (unpublished)
 
 - `batch` under `engine-commands` owns delivery state, resume, finishing pins, QA evidence matching, and covers. Hosts keep their existing schema string and supply settings, render, QA, and thumbnail integrations. Manifests written before finishing pins still load.

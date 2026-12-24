@@ -14598,8 +14598,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-video-delivery"
+version = "0.1.0"
+dependencies = [
+ "rightkit-contracts",
+ "rightkit-fs",
+ "rightkit-review",
+ "rightkit-timeline",
+ "rightkit-video-project",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-video-project"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "rightkit-app-settings",
