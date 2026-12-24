@@ -526,6 +526,16 @@ fn big_store(dir: &Path) -> (Store, u32) {
 }
 
 #[test]
+fn a_path_on_a_drive_resolves_in_the_drives_own_root() {
+    let mut s = Store::create(None, Vec::new(), 1).unwrap();
+    s.add_root(b"/", dir_d(1)).unwrap();
+    let drive = s.add_root(b"/Volumes/X", dir_d(2)).unwrap();
+    let file = s.add_child(drive, b"f", fd(2, 7, 0, 10, 10)).unwrap();
+    assert_eq!(s.lookup(b"/Volumes/X/f"), Some(file));
+    assert_eq!(s.root_containing(b"/Volumes/X/f"), Some(drive));
+}
+
+#[test]
 fn a_clean_commit_still_refreshes_a_stale_header_stamp() {
     let dir = tempfile::tempdir().unwrap();
     let (mut s, _) = big_store(dir.path());

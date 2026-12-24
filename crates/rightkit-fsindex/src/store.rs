@@ -1640,32 +1640,27 @@ impl Store {
         } else {
             path
         };
-        for &r in &self.roots {
-            let rp = self.name_of(r);
-            if path == rp {
-                return Some(r);
-            }
-            let rest = if rp == b"/" {
-                path.strip_prefix(b"/")
-            } else {
-                path.strip_prefix(rp).and_then(|x| x.strip_prefix(b"/"))
-            };
-            if let Some(rest) = rest {
-                let mut cur = r;
-                for comp in rest.split(|&b| b == b'/').filter(|c| !c.is_empty()) {
-                    cur = self.find_child(cur, comp)?;
-                }
-                return Some(cur);
-            }
+        let r = self.root_containing(path)?;
+        let rest = &path[self.name_of(r).len()..];
+        let mut cur = r;
+        for comp in rest.split(|&b| b == b'/').filter(|c| !c.is_empty()) {
+            cur = self.find_child(cur, comp)?;
         }
-        None
+        Some(cur)
     }
 
     pub fn root_containing(&self, path: &[u8]) -> Option<u32> {
-        self.roots.iter().copied().find(|&r| {
-            let rp = self.name_of(r);
-            rp == b"/" || path == rp || (path.starts_with(rp) && path.get(rp.len()) == Some(&b'/'))
-        })
+        // The longest one: a drive indexed as a root of its own is also below `/`.
+        self.roots
+            .iter()
+            .copied()
+            .filter(|&r| {
+                let rp = self.name_of(r);
+                rp == b"/"
+                    || path == rp
+                    || (path.starts_with(rp) && path.get(rp.len()) == Some(&b'/'))
+            })
+            .max_by_key(|&r| self.name_of(r).len())
     }
 
     pub fn live_slots(&self) -> impl Iterator<Item = u32> + '_ {
