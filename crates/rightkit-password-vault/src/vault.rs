@@ -53,6 +53,10 @@ use crate::secret::{hex_encode, random_id, Key, SecretString};
 mod history;
 mod meta;
 mod rotation;
+#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "selected-read")))]
+mod selected_read;
+#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "selected-read")))]
+pub use selected_read::VaultItemReader;
 
 use history::{encode_body, remember, renew_marks_of_changed_secrets, PastVersion};
 pub use history::{ItemPatch, TrashedItem, VersionInfo, MAX_VERSIONS, TRASH_RETENTION_SECS};
@@ -769,27 +773,33 @@ fn validate(file: &VaultFile) -> Result<()> {
     }
     let mut item_ids = BTreeSet::new();
     for item in &file.items {
-        if !item_ids.insert(item.id.as_str())
-            || item.revisions.is_empty()
-            || item.revisions.len() > 4 * MAX_REVISIONS_PER_ITEM
-        {
+        if !item_ids.insert(item.id.as_str()) {
             return Err(bad);
         }
-        let mut revision_ids = BTreeSet::new();
-        for r in &item.revisions {
-            let content = (r.key.is_some(), r.body.is_some());
-            let sound = content.0 == content.1
-                && !(r.tombstone && content.0)
-                && r.parents.len() <= MAX_PARENTS
-                && r.epoch != 0
-                && revision_ids.insert(r.id.as_str());
-            if !sound {
-                return Err(bad);
-            }
-        }
-        if heads_of(item).is_empty() {
+        validate_item(item)?;
+    }
+    Ok(())
+}
+
+fn validate_item(item: &StoredItem) -> Result<()> {
+    let bad = Error::Format("malformed");
+    if item.revisions.is_empty() || item.revisions.len() > 4 * MAX_REVISIONS_PER_ITEM {
+        return Err(bad);
+    }
+    let mut revision_ids = BTreeSet::new();
+    for r in &item.revisions {
+        let content = (r.key.is_some(), r.body.is_some());
+        let sound = content.0 == content.1
+            && !(r.tombstone && content.0)
+            && r.parents.len() <= MAX_PARENTS
+            && r.epoch != 0
+            && revision_ids.insert(r.id.as_str());
+        if !sound {
             return Err(bad);
         }
+    }
+    if heads_of(item).is_empty() {
+        return Err(bad);
     }
     Ok(())
 }

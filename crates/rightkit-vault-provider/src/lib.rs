@@ -41,6 +41,9 @@ pub use session::Session;
 pub use status::Status;
 
 #[cfg(test)]
+mod provider_scale_tests;
+
+#[cfg(test)]
 pub(crate) mod test_support {
     use crate::layout::Layout;
 

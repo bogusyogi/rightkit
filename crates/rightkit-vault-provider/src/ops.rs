@@ -266,10 +266,7 @@ pub fn reveal_login(
     let target = Target::parse(target_json)?;
     let scope = logins::scope(&target)?;
     let session = Session::open(vault_path, layout, root_key)?;
-    let item = store::visible_items(&session.vault)?
-        .into_iter()
-        .find(|item| item.id == item_id)
-        .ok_or(Failure::new("not_found", "no such login"))?;
+    let item = store::visible_item(&session.vault, item_id, "no such login")?;
     if !logins::item_matches(&scope, &item, layout) {
         return Err(Failure::caller_refused(
             "the login is not bound to this target",

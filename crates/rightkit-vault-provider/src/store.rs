@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use base64ct::{Base64UrlUnpadded, Encoding};
 use rightkit_passkeys as pk;
 use rightkit_password_vault::{
-    ItemDraft, ItemKind, ItemSummary, SecretString, Vault, AGENT_COLLECTION,
+    Error as VaultError, ItemDraft, ItemKind, ItemSummary, SecretString, Vault, AGENT_COLLECTION,
 };
 use zeroize::Zeroizing;
 
@@ -42,6 +42,31 @@ pub fn visible_items(vault: &Vault) -> Result<Vec<ItemSummary>, Failure> {
         .into_iter()
         .filter(|item| hidden.as_deref() != Some(item.collection.as_str()))
         .collect())
+}
+
+/// Looks up one readable item without opening any unrelated item body.
+pub(crate) fn visible_item(
+    vault: &Vault,
+    id: &str,
+    missing_detail: &'static str,
+) -> Result<ItemSummary, Failure> {
+    if !vault.is_unlocked() {
+        return Err(Failure::new("locked", "the vault is locked"));
+    }
+    let missing = || Failure::new("not_found", missing_detail);
+    let map_lookup_error = |error| match error {
+        VaultError::Unknown(_) => missing(),
+        other => Failure::from(other),
+    };
+    let hidden = agent_collection(vault)?;
+    if let Some(hidden) = hidden {
+        let collection = vault.collection_of(id).map_err(map_lookup_error)?;
+        if collection == hidden {
+            return Err(missing());
+        }
+    }
+    // Unlike collection_of (metadata only), get refuses a trashed or tombstoned item.
+    vault.get(id).map_err(map_lookup_error)
 }
 
 /// Every readable passkey of an unlocked vault, outside the reserved agent collection.

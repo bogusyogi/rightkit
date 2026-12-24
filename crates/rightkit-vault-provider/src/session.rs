@@ -311,10 +311,7 @@ impl Session {
         // A service that is not a plain https origin cannot be matched exactly, so it matches nothing.
         let page = Origin::parse(service_url)
             .map_err(|_| Failure::new("origin_mismatch", "the service is not an https origin"))?;
-        let item = store::visible_items(&self.vault)?
-            .into_iter()
-            .find(|item| item.id == record_id)
-            .ok_or(Failure::new("not_found", "no such login"))?;
+        let item = store::visible_item(&self.vault, record_id, "no such login")?;
         if item.kind != ItemKind::Login {
             return Err(Failure::new("not_found", "no such login"));
         }
@@ -411,10 +408,7 @@ impl Session {
 
     /// The visible item with this id, or `not_found`. Items of the reserved agent collection are never found.
     fn visible_item(&self, record_id: &str) -> Result<ItemSummary, Failure> {
-        store::visible_items(&self.vault)?
-            .into_iter()
-            .find(|item| item.id == record_id)
-            .ok_or(Failure::new("not_found", "no such record"))
+        store::visible_item(&self.vault, record_id, "no such record")
     }
 
     /// The cards and addresses a chooser may offer: `{cards: [{record_id, title, cardholder, last_four}],

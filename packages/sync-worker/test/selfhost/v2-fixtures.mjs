@@ -1,6 +1,6 @@
 // Fixtures for the /v2 tests: the signed encodings of rightkit-vault-sync, written out here so the tests do not reuse
 // the Worker's own helpers. Keys and bodies are synthetic and generated per run.
-import { toHex } from './harness.mjs';
+const toHex = (data) => Buffer.from(data).toString('hex');
 
 export const ZERO = new Uint8Array(32);
 export const ZERO_HEX = '0'.repeat(64);

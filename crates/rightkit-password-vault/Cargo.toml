@@ -13,6 +13,8 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 
 [features]
 default = []
+# Opt-in native trial reader. No caller uses it and the existing vault stays authoritative.
+selected-read = []
 # `engine::VaultCommands`: the vault as a `rightkit-job-queue` command set (`vault.*` methods) for an app's engine
 # process. The host supplies where the device Secret Key is kept through `engine::SecretKeyStore`.
 engine = ["dep:rightkit-job-queue"]

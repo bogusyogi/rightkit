@@ -37,3 +37,24 @@ Every other operation takes the root key as an argument for one call and keeps n
 - The replies of `generate`, `reveal_login`, `card_fill` and `Session::password_fill_json` are JSON bytes in a `Zeroizing` buffer of exactly their length, written without a growing intermediate. The buffer zeroes itself; `envelope_secret` wraps one for a host and keeps the same buffer. A host that copies a reply into a Java `String`, a Swift `String` or a log line has left the zeroing guarantee behind, and must not.
 - `card_fill` releases the number and the security code only when the caller has verified the person; the crate cannot see that verification, so the host enforces it.
 - Not reviewed by an outside specialist. Use synthetic data until it is.
+
+## Synthetic provider fill witness
+
+On the official RightKit checkout, run `gate build . --workspace rightkit-vault-provider`.
+The crate's `synthetic_cold_and_warm_provider_fill_at_scale` test makes its own 1,000- and
+10,000-login vaults and checks exact successful fills through both provider entry points.
+When successful test output is captured by the runner, the witness is the test result;
+for measured comparison use the approved benchmark runner with test output enabled.
+With stdout/stderr visible it prints encrypted file bytes, five-sample median and max
+for Apple snapshot read/open/fill, fill in an already-open Apple session, and Android
+path-based open/fill. Fresh-session samples are not cold filesystem-cache or OS-process starts.
+No timings are asserted on a shared host. Tests use no credentials from a device and must not be
+pointed at a real vault. No passkey, native UI, authentication prompt, or device memory claims
+follow from a passing core test.
+
+For release qualification, exercise the provider via the native credential UI on physical iOS and
+Android, in disposable signed test apps on a separate account/profile, after termination and again
+warm, with the same synthetic scales and the selected record near the end. Record OS/build/device,
+first-fill time, peak provider memory and any memory-pressure termination/refusal; repeat for a
+wrong origin and confirm it receives no credential. Separate user-verification time from provider
+time. No universal memory cutoff is implied by the crate test.
