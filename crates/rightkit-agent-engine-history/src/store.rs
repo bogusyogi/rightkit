@@ -1698,9 +1698,9 @@ mod tests {
         let outside = tmp.path().join("photos");
         std::fs::create_dir_all(outside.join("2023")).unwrap();
         let kept = tmp.path().join("kept");
-        std::fs::create_dir_all(kept.join("s1/00000000000000000009")).unwrap();
+        std::fs::create_dir_all(kept.join("s1/00000000000000003000")).unwrap();
         std::os::unix::fs::symlink(&outside, kept.join("linked")).unwrap();
-        prune_kept(&kept, Path::new(""), 1_000, 0, 0);
+        prune_kept(&kept, Path::new(""), 10_000, 0, 0);
         assert!(outside.join("2023").exists());
     }
 }
