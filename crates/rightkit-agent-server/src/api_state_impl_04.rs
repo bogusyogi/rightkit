@@ -687,12 +687,6 @@ impl DaemonState {
         // its worktree the session is refused: it keeps that path as its folder, so nothing of it
         // reaches the workspace, and it gets no engine.
         let mut isolation_refusal: Option<String> = None;
-        let forced_worktree_path: Option<String> = if requires_isolation {
-        // Forced worktree path when isolation required — seam before git worktree add.
-        // Best-effort directory preparation; actual git worktree add is performed by
-        // the worktree tool / daemon seam after LiveSession exists. The log above
-        // proves the decision was evaluated; the path derivation proves it is wired
-        // before the creation seam.
         let forced_worktree_path: Option<String> = if requires_isolation || resumes_in_worktree {
             let base = workspace_root.trim();
             // Isolated path under the workspace when it is a valid dir, else temp.
@@ -3159,7 +3153,8 @@ mod isolation_refusal_tests {
             let workspace = folder.path().to_string_lossy().into_owned();
             let record = crate::api_stores::WorkspaceTrustRecord {
                 trust: "trusted".to_string(),
-                approved_by: None,
+                // The other in-memory records are dropped at the next read of the trust file.
+                approved_by: Some("--trust-workspace".to_string()),
                 updated_at: rightkit_agent_engine_protocol::now_iso(),
             };
             let key = crate::api::workspace_trust_key(&workspace);

@@ -24,16 +24,13 @@ async fn set_permission_mode_handler(
     };
     // Rule 62: `Bypass` is refused while the workspace is untrusted; the error names the state.
     if let Some(message) = permission_mode_refusal(&state, &live, mode) {
-        let untrusted = state.session_workspace_trust(&live.workspace_root)
-            == rightkit_agent_policy::WorkspaceTrust::Untrusted;
-        let code = if untrusted {
+        let trust = state.session_workspace_trust(&live.workspace_root);
+        let code = if rightkit_agent_policy::TrustPolicy::bypass_refusal(mode, trust).is_some() {
             "bypass_refused_untrusted"
+        } else if state.linked_isolation_refusal(&live, mode, trust).is_some() {
+            "bypass_refused_linked_worktree"
         } else {
             "bypass_refused_not_isolated"
-        let trust = state.session_workspace_trust(&live.workspace_root);
-        let code = match rightkit_agent_policy::TrustPolicy::bypass_refusal(mode, trust) {
-            Some(_) => "bypass_refused_untrusted",
-            None => "bypass_refused_linked_worktree",
         };
         return (
             StatusCode::FORBIDDEN,
@@ -46,10 +43,9 @@ async fn set_permission_mode_handler(
 }
 
 /// Rule 62: why `mode` may not be applied to `live` now, or `None`. Trust is read live, so a
-/// workspace whose trust was lowered since the session began is refused too. It is also refused to
-/// a running session that lacks the worktree a session starting in it would be given.
 /// workspace whose trust was lowered since the session began is refused too. So is `Bypass` where
-/// a link keeps the session out of its own worktree.
+/// a link keeps the session out of its own worktree, or where it lacks the worktree a session
+/// starting in its folder would be given. The link is told first: a new session would not help.
 pub(crate) fn permission_mode_refusal(
     state: &DaemonState,
     live: &std::sync::Arc<LiveSession>,
@@ -57,8 +53,8 @@ pub(crate) fn permission_mode_refusal(
 ) -> Option<String> {
     let trust = state.session_workspace_trust(&live.workspace_root);
     rightkit_agent_policy::TrustPolicy::bypass_refusal(mode, trust)
-        .or_else(|| live.bypass_switch_refusal(mode, trust))
         .or_else(|| state.linked_isolation_refusal(live, mode, trust))
+        .or_else(|| live.bypass_switch_refusal(mode, trust))
 }
 
 /// The accepted spellings of the `permission-mode` route: the wire names (strict parser) plus the
