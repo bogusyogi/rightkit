@@ -176,9 +176,13 @@ impl LearningHarness {
         let extractor = PostSessionLearningExtractor::new();
         let engine = EvaluationEngine::default();
         let mut store = lock_recover(&self.proposals, "self.proposals");
+        // The extractor numbers from `prop-0` each time it is called.
+        let run = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
         for (i, mut p) in extractor.extract(summary).into_iter().enumerate() {
-            // Re-id so proposals from different sessions never collide.
-            p.id = format!("{}-{}-{i}", summary.session_id, p.id);
+            // Re-id so proposals from different sessions or runs never collide.
+            p.id = format!("{}-{run}-{}-{i}", summary.session_id, p.id);
             // B3: no held-out set plumbed yet — base-only scoring avoids self-evidence leakage
             engine.evaluate(&mut p, None);
             // Proposals stay evaluated until a person approves them; the
@@ -372,4 +376,32 @@ fn self_review_draft_to_proposal(draft: SelfReviewProposalDraft) -> Proposal {
 
 fn stable_review_proposal_id(session_id: &str, summary: &str) -> String {
     rightkit_agent_engine_core::self_review::stable_self_review_proposal_id(session_id, summary)
+}
+
+#[cfg(test)]
+mod run_id_tests {
+    use super::*;
+
+    #[test]
+    fn a_second_run_of_one_session_gets_its_own_proposal_ids() {
+        let harness = LearningHarness::new();
+        let summary = SessionSummary {
+            session_id: "s".into(),
+            succeeded: true,
+            tool_calls: 1,
+            errors: Vec::new(),
+            notable_decisions: vec!["keep the lock".into()],
+        };
+        harness.record_run(&summary, &[]);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        harness.record_run(&summary, &[]);
+        let ids: Vec<String> = harness
+            .proposals_json()
+            .iter()
+            .map(|p| p["id"].as_str().unwrap().to_string())
+            .collect();
+        let distinct: std::collections::BTreeSet<_> = ids.iter().collect();
+        assert_eq!(ids.len(), distinct.len(), "{ids:?}");
+        assert!(ids.len() >= 2);
+    }
 }

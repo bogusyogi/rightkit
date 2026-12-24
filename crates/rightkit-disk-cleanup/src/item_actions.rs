@@ -377,9 +377,9 @@ fn rename_no_replace(from: &Path, to: &Path) -> Result<(), String> {
     }
 }
 
-/// Copy the item to `target` (which must not exist), then move the original to the Trash. A failed
-/// copy is taken back out to the Trash and the original is left as it was. If the original cannot
-/// be trashed, both copies stay and the message says where the copy is.
+/// Copy the item to `target` (which must not exist), then move the original to the Trash. A partly
+/// copied folder is taken back out to the Trash and the original is left as it was. If the original
+/// cannot be trashed, both copies stay and the message says where the copy is.
 fn copy_then_trash(
     path: &Path,
     dev: u64,
@@ -389,13 +389,68 @@ fn copy_then_trash(
 ) -> Result<MoveResult, String> {
     // RightKit's tree copy: nothing is overwritten, links are recreated as links, special files
     // are refused rather than read.
-    if let Err(error) =
-        rightkit_fs::copy_tree(path, target, rightkit_fs::CopyOptions::new(true, true))
-    {
-        if std::fs::symlink_metadata(target).is_ok() {
+    copy_then_trash_using(path, dev, ino, target, trash, &|from, to| {
+        rightkit_fs::copy_tree(from, to, rightkit_fs::CopyOptions::new(true, true))
+    })
+}
+
+/// Whether a failed copy had already made the folder at `target`: only a failure on something
+/// inside it proves that. Anything else at `target` may be somebody else's, and stays.
+fn made_the_target(error: &FsError, path: &Path, target: &Path) -> bool {
+    let failed = match error {
+        FsError::Io { path, .. }
+        | FsError::AlreadyExists(path)
+        | FsError::NotAFile(path)
+        | FsError::Symlink(path) => path,
+        _ => return false,
+    };
+    failed != path && failed != target && (failed.starts_with(path) || failed.starts_with(target))
+}
+
+/// Size and modification time of every file under `root`; a folder is only its name.
+type Contents = std::collections::BTreeMap<PathBuf, Option<(u64, Option<SystemTime>)>>;
+
+fn contents(root: &Path) -> std::io::Result<Contents> {
+    let mut seen = Contents::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let metadata = std::fs::symlink_metadata(&path)?;
+        let stamp = if metadata.is_dir() {
+            for entry in std::fs::read_dir(&path)? {
+                pending.push(entry?.path());
+            }
+            None
+        } else {
+            Some((metadata.len(), metadata.modified().ok()))
+        };
+        seen.insert(path, stamp);
+    }
+    Ok(seen)
+}
+
+fn copy_then_trash_using(
+    path: &Path,
+    dev: u64,
+    ino: u64,
+    target: &Path,
+    trash: TrashFn<'_>,
+    copy: &dyn Fn(&Path, &Path) -> Result<(), FsError>,
+) -> Result<MoveResult, String> {
+    let failed =
+        |error: &dyn std::fmt::Display| format!("Copy failed; the original is unchanged: {error}");
+    let before = contents(path).map_err(|error| failed(&error))?;
+    if let Err(error) = copy(path, target) {
+        if made_the_target(&error, path, target) {
             let _ = trash(target);
         }
-        return Err(format!("Copy failed; the original is unchanged: {error}"));
+        return Err(failed(&error));
+    }
+    // A file still being written (a download, a log) would leave its later bytes in the Trash.
+    if contents(path).ok().as_ref() != Some(&before) {
+        return Err(format!(
+            "That item changed while it was copied. The copy is at {}; the original was left in place.",
+            target.display()
+        ));
     }
     if let Err(reason) = same_item(path, dev, ino) {
         return Err(format!(
@@ -501,5 +556,72 @@ fn pick_folder(prompt: &str) -> Result<Option<String>, String> {
                 error.trim()
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    fn fixture(name: &str) -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "rightkit-item-{name}-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("source")).unwrap();
+        std::fs::write(root.join("source/log"), b"first").unwrap();
+        std::fs::canonicalize(root).unwrap()
+    }
+
+    #[test]
+    fn something_that_appears_at_the_target_is_not_trashed() {
+        let root = fixture("target");
+        let (source, target) = (root.join("source"), root.join("target"));
+        std::fs::create_dir(&target).unwrap();
+        let (dev, ino) = ids(&source, &stat(&source).unwrap()).unwrap();
+        let trashed = RefCell::new(Vec::new());
+        let result = copy_then_trash(&source, dev, ino, &target, &|path| {
+            trashed.borrow_mut().push(path.to_path_buf());
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert!(trashed.borrow().is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_file_written_during_the_copy_keeps_the_original_in_place() {
+        let root = fixture("written");
+        let (source, target) = (root.join("source"), root.join("target"));
+        let (dev, ino) = ids(&source, &stat(&source).unwrap()).unwrap();
+        let trashed = RefCell::new(Vec::new());
+        let result = copy_then_trash_using(
+            &source,
+            dev,
+            ino,
+            &target,
+            &|path| {
+                trashed.borrow_mut().push(path.to_path_buf());
+                Ok(())
+            },
+            &|from, to| {
+                rightkit_fs::copy_tree(from, to, rightkit_fs::CopyOptions::new(true, true))?;
+                std::fs::write(from.join("log"), b"first and later").unwrap();
+                Ok(())
+            },
+        );
+        assert!(
+            result
+                .err()
+                .unwrap()
+                .contains("changed while it was copied")
+        );
+        assert!(trashed.borrow().is_empty());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

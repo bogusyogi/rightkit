@@ -752,6 +752,13 @@ fn git_treeish_changes(
     } else {
         head.trim()
     };
+    // Git would read such a name as an option: `--output=<file>` replaces that file.
+    if [base, head]
+        .iter()
+        .any(|name| name.starts_with('-') || name.chars().any(char::is_control))
+    {
+        return Err(fail("treeish_refused", "not a tree-ish"));
+    }
     let output = run_git(
         &PathBuf::from(root_of(repo_root)),
         &[
@@ -957,4 +964,19 @@ pub fn changes_since_reference(
         "receipt": {"total": total, "limit": cap, "truncated": total > cap},
         "omissions": omissions,
     }))
+}
+
+#[cfg(test)]
+mod treeish_option_tests {
+    use super::*;
+
+    #[test]
+    fn a_treeish_shaped_like_an_option_never_reaches_git() {
+        for (base, head) in [("--output=x", "HEAD"), ("HEAD", "--output=x")] {
+            let error = git_treeish_changes(Path::new("."), base, head)
+                .err()
+                .expect("refused");
+            assert_eq!(error.code, "treeish_refused");
+        }
+    }
 }

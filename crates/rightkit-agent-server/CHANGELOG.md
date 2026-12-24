@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A second orchestration run in one session reused the first run's lesson ids, so an approval was lost and the new lesson could not be approved; each run now has its own ids. Not compiled.
 - **Data loss:** closing the app or losing the connection while a prompt was being sent left its turn open, and a later rewind could undo your own edits. The turn now ends with the request. Not compiled.
 - A late turn end, an old driver process or a second agent could end the running turn, which then lost restore points. Each end now closes its own turn. Not compiled.
 - A file rewind or redo names the folder that keeps what it replaced (`keptDir` in the reply, a line in the terminal). Not compiled.
