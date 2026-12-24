@@ -92,6 +92,7 @@ use super::settings::Settings;
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(unused_imports))]
 use super::settings::hard_floor;
 use super::{Origin, Refusal, Requester, Result};
+use rightkit_owner_approvals::PhoneError;
 use serde_json::{Value, json};
 
 const TEXT_MAX: usize = 4096;
@@ -344,6 +345,26 @@ pub fn user_in_control() -> Result<()> {
     // A foreground lease ends, and this answers `user_in_control` once, when the person used the
     // keyboard or the pointer since the agent's last action (`foreground.rs`).
     imp::lease_user_check()
+}
+
+/// A paired phone's `spot.*` request.
+pub fn spot_call(method: &str, params: &Value) -> std::result::Result<Value, PhoneError> {
+    use rightkit_device_link_core::phone_service::str_param;
+    let refused = |r: Refusal| PhoneError::new(r.code, r.message);
+    match method {
+        "spot.current" => Ok(spot_current()),
+        "spot.frame" => spot_frame(&Settings::load(), str_param(params, "id")?).map_err(refused),
+        "spot.input" => spot_input(
+            &Settings::load(),
+            str_param(params, "id")?,
+            params.get("events").unwrap_or(&Value::Null),
+        )
+        .map_err(refused),
+        "spot.end" => {
+            spot_end(str_param(params, "id")?, str_param(params, "outcome")?).map_err(refused)
+        }
+        _ => Err(PhoneError::new("unknown_method", "unknown spot method")),
+    }
 }
 
 /// The takeover on screen now, for owner app: `{active: false}` or `{active: true, id, label,

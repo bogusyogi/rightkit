@@ -1121,16 +1121,13 @@ impl Worker {
         if windows_recovery_failed(&outcome) {
             // Wake never starts a recording that was idle before suspend/an
             // endpoint event; a recording already in flight that the recovery
-            // could not repair fails explicitly instead of silently going dark.
-            if let Some((session, _)) = self.retire_session(Decoding::Cancel) {
-                let _ = self.event_tx.send(WorkerEvent::CaptureFailed {
-                    session_id: session.id,
-                    message: outcome
-                        .fallback_reason
-                        .clone()
-                        .unwrap_or_else(|| "capture recovery failed".to_string()),
-                });
-            }
+            // could not repair ends with the words it has, never silently.
+            self.end_failed_recording(
+                outcome
+                    .fallback_reason
+                    .clone()
+                    .unwrap_or_else(|| "capture recovery failed".to_string()),
+            );
             if self.wake.listening {
                 self.wake.fail_recovery(&self.asr_executor);
             }

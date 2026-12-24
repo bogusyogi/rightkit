@@ -104,6 +104,8 @@ export interface SkillVersionRecord {
   version: number;
   contentHash: string;
   parentHash?: string | null;
+  /** The skill text this version replaced. */
+  previousContent?: string | null;
   proposalId?: string | null;
   changeReason: string;
   createdAtUnixSecs: number;

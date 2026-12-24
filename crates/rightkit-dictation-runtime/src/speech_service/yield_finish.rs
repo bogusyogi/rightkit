@@ -58,7 +58,6 @@ fn finish_live_dictation(
                 if let Err(error) = r.begin_stop(&session_id, false, true) {
                     tracing::warn!(event = "takeover_stop_failed", %error);
                 }
-                r.pending_takeover = true;
                 let target = r.captured_stop_target();
                 (session_id, Some(target))
             }

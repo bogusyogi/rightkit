@@ -44,6 +44,7 @@ pub mod inbox_api;
 pub mod model_request;
 
 pub mod act_plan;
+pub mod cli;
 pub mod duty;
 pub mod phone_ask;
 pub mod phone_relay;

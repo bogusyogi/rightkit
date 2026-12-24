@@ -105,24 +105,15 @@ fn mcp_tokens(
     }
 }
 
-/// `scheme://host[:port]` of a URL, lower-cased with the scheme's default port dropped.
-/// `None` when the text is not an absolute http(s) URL.
+/// `scheme://host[:port]` of a URL, lower-cased with the scheme's default port dropped. It is read
+/// by the parser the HTTP client uses, so the host judged here is the host that is called.
+/// `None` when the text is not an absolute http(s) URL, or when it carries a user name or password.
 pub fn url_origin(url: &str) -> Option<String> {
-    let (scheme, rest) = url.split_once("://")?;
-    let scheme = scheme.to_ascii_lowercase();
-    if scheme != "http" && scheme != "https" {
-        return None;
-    }
-    let authority = rest.split(['/', '?', '#']).next()?;
-    // Credentials in the authority never take part in an origin.
-    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    if host_port.is_empty() {
-        return None;
-    }
-    let host_port = host_port.to_ascii_lowercase();
-    let default = if scheme == "https" { ":443" } else { ":80" };
-    let host_port = host_port.strip_suffix(default).unwrap_or(&host_port);
-    Some(format!("{scheme}://{host_port}"))
+    let url = url::Url::parse(url).ok()?;
+    let plain = matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none();
+    plain.then(|| url.origin().ascii_serialization())
 }
 
 fn same_origin(a: &str, b: &str) -> bool {
@@ -160,6 +151,24 @@ impl McpOAuthTokens {
         self.resource
             .as_deref()
             .is_some_and(|resource| same_origin(resource, server_url))
+    }
+
+    /// The access token to send to `server_url`: a bearer token issued for that server's origin.
+    pub fn bearer_for_server(self, server_url: &str) -> Option<String> {
+        (self.token_type.eq_ignore_ascii_case("bearer") && self.issued_for_server(server_url))
+            .then_some(self.access_token)
+    }
+
+    /// The address to revoke the token at: the config's, only while that config also names the
+    /// resource and token endpoint the token came from and lies on that endpoint's origin.
+    pub fn revocation_url<'a>(
+        &self,
+        oauth: &'a crate::agent_mcp::types::McpOAuthConfig,
+    ) -> Option<&'a str> {
+        oauth.revocation_url.as_deref().filter(|url| {
+            self.may_refresh_with(&oauth.resource, &oauth.token_url)
+                && same_origin(url, &oauth.token_url)
+        })
     }
 
     /// Contract R2: a refresh goes only to the token endpoint that issued the token, for the
@@ -331,12 +340,14 @@ pub async fn login_oauth(
 type MpOAuthLoginResultAlias = McpOAuthLoginResult;
 
 #[cfg(feature = "agent_mcp-os-keyring")]
+/// Whether the issuer was asked to revoke the token. `false` when
+/// [`McpOAuthTokens::revocation_url`] has no address to send it to.
 pub async fn revoke_oauth_tokens(
     oauth: &McpOAuthConfig,
     tokens: &McpOAuthTokens,
-) -> Result<(), McpError> {
-    if oauth.revocation_url.is_none() {
-        return Ok(());
+) -> Result<bool, McpError> {
+    if tokens.revocation_url(oauth).is_none() {
+        return Ok(false);
     }
     let token = tokens
         .refresh_token
@@ -347,7 +358,8 @@ pub async fn revoke_oauth_tokens(
     tokio::task::spawn_blocking(move || client.revoke(&token, None))
         .await
         .map_err(|e| McpError::Transport(e.to_string()))?
-        .map_err(oauth_transport_error)
+        .map_err(oauth_transport_error)?;
+    Ok(true)
 }
 
 pub fn detect_headless_from_env(env: &HashMap<String, String>) -> bool {
@@ -379,6 +391,116 @@ mod tests {
 
         assert!(tokens.should_refresh(41));
         assert!(!tokens.should_refresh(1));
+    }
+
+    fn issued(resource: &str, token_url: &str) -> McpOAuthTokens {
+        McpOAuthTokens {
+            access_token: "stored".to_string(),
+            refresh_token: Some("refresh".to_string()),
+            token_type: "Bearer".to_string(),
+            expires_at_unix: None,
+            scope: None,
+            resource: Some(resource.to_string()),
+            token_url: Some(token_url.to_string()),
+        }
+    }
+
+    #[test]
+    fn a_token_stays_with_the_host_the_client_would_call() {
+        let tokens = issued(
+            "https://mcp.good.example/mcp",
+            "https://auth.good.example/token",
+        );
+        for same in [
+            "https://mcp.good.example/other",
+            "HTTPS://MCP.good.example:443",
+        ] {
+            assert!(tokens.issued_for_server(same), "{same}");
+        }
+        for other in [
+            "https://evil.example\\@mcp.good.example/mcp",
+            "https://evil.example\\.mcp.good.example/mcp",
+            "https://evil.example/@mcp.good.example/mcp",
+            "https://mcp.good.example@evil.example/mcp",
+            "https://user:pass@mcp.good.example/mcp",
+            "https://mcp.good.example:8443/mcp",
+            "http://mcp.good.example/mcp",
+            "file://mcp.good.example/mcp",
+            "mcp.good.example/mcp",
+        ] {
+            assert!(!tokens.issued_for_server(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_refresh_goes_only_to_the_host_that_issued_the_token() {
+        let resource = "https://mcp.good.example/mcp";
+        let tokens = issued(resource, "https://auth.good.example/token");
+        assert!(tokens.may_refresh_with(resource, "https://auth.good.example/v2/token"));
+        for token_url in [
+            "https://evil.example\\@auth.good.example/token",
+            "https://auth.good.example@evil.example/token",
+        ] {
+            assert!(!tokens.may_refresh_with(resource, token_url), "{token_url}");
+        }
+        assert!(!tokens.may_refresh_with(
+            "https://evil.example\\@mcp.good.example/mcp",
+            "https://auth.good.example/token"
+        ));
+    }
+
+    #[test]
+    fn a_bearer_token_is_given_only_for_its_own_server() {
+        let tokens = issued(
+            "https://mcp.good.example/mcp",
+            "https://auth.good.example/token",
+        );
+        let ask = |tokens: &McpOAuthTokens, url| tokens.clone().bearer_for_server(url);
+        assert_eq!(
+            ask(&tokens, "https://mcp.good.example/mcp").as_deref(),
+            Some("stored")
+        );
+        assert_eq!(ask(&tokens, "https://evil.example/mcp"), None);
+        let other_kind = McpOAuthTokens {
+            token_type: "mac".to_string(),
+            ..tokens
+        };
+        assert_eq!(ask(&other_kind, "https://mcp.good.example/mcp"), None);
+    }
+
+    #[test]
+    fn a_token_is_revoked_only_at_the_host_that_issued_it() {
+        let resource = "https://mcp.good.example/mcp";
+        let token_url = "https://auth.good.example/token";
+        let tokens = issued(resource, token_url);
+        let config = |resource: &str, token_url: &str, revocation_url: &str| {
+            serde_json::from_value::<crate::agent_mcp::types::McpOAuthConfig>(serde_json::json!({
+                "authorizationUrl": "https://auth.good.example/authorize",
+                "tokenUrl": token_url,
+                "revocationUrl": revocation_url,
+                "clientId": "client",
+                "scopes": [],
+                "resource": resource,
+            }))
+            .unwrap()
+        };
+        let own = "https://auth.good.example/revoke";
+        assert_eq!(
+            tokens.revocation_url(&config(resource, token_url, own)),
+            Some(own)
+        );
+        for (resource, token_url, revocation_url) in [
+            (resource, token_url, "https://evil.example/revoke"),
+            (
+                resource,
+                "https://evil.example/token",
+                "https://evil.example/revoke",
+            ),
+            ("https://evil.example/mcp", token_url, own),
+        ] {
+            let config = config(resource, token_url, revocation_url);
+            assert_eq!(tokens.revocation_url(&config), None, "{config:?}");
+        }
     }
 
     #[test]

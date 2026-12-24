@@ -335,7 +335,7 @@ async fn login_mcp_server_handler(
                     return Ok(Json(serde_json::json!({
                         "ok": false,
                         "error": format!(
-                            "login refused: the oauth resource for '{name}' must be on the same origin as the server URL"
+                            "login refused: the oauth resource for '{name}' must be on the same origin as the server URL, and neither may contain a user name or password"
                         ),
                     })));
                 }

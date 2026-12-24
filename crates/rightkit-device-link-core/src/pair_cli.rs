@@ -1,0 +1,288 @@
+//! The pairing commands of a command line: what each asks the engine, checks and reads from stdin.
+//! The host words what is shown, through [`Said`], and what is refused, through [`Why`].
+
+use std::io::IsTerminal;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use rightkit_app_cli::engine::Failure;
+use serde_json::{Value, json};
+
+use crate::join_request::{self, Asked};
+
+/// The host's engine method names.
+pub struct Methods<'a> {
+    pub identity: &'a str,
+    pub join_request: &'a str,
+    pub join_status: &'a str,
+    pub join: &'a str,
+    pub pair_join: &'a str,
+    pub pair_code: &'a str,
+    pub role_set: &'a str,
+}
+
+/// One engine call; the last value replaces the usual wait for the answer.
+pub type EngineCall<'a> = dyn Fn(&str, Value, Option<Duration>) -> Result<Value, Failure> + 'a;
+
+pub struct Pairing<'a> {
+    pub methods: Methods<'a>,
+    /// The start of a join command's token.
+    pub token_prefix: &'a str,
+    /// How long an unseen invite is waited on.
+    pub unseen_after: Duration,
+    /// How long the engine may take to join with a token.
+    pub join_wait: Duration,
+    pub call: &'a EngineCall<'a>,
+}
+
+/// Something to show while a command runs.
+pub enum Said<'a> {
+    /// The invite is filed and the owner has not answered.
+    InviteWaiting,
+    /// The host is reached and its code is about to be read.
+    Connected {
+        host_name: Option<&'a str>,
+        fingerprint: Option<&'a str>,
+        seconds_left: Option<u64>,
+        /// Standard input is a terminal.
+        interactive: bool,
+    },
+    /// The engine wants the owner's PIN.
+    AskPin { interactive: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// The engine returned no valid endpoint id.
+    NoEndpointId,
+    /// Nothing on this computer is showing the invite to its owner.
+    Unseen,
+    Locked,
+    Declined,
+    Expired,
+    Lost,
+    /// What was given to `join` is not an endpoint id.
+    NotAnEndpointId,
+    /// The engine did not return a pairing id.
+    NoPairingId,
+    /// The code is not the right digits.
+    BadCode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Input {
+    JoinCommand,
+    Code,
+    Pin,
+}
+
+/// Why a command stopped.
+#[derive(Debug)]
+pub enum Stopped {
+    /// An engine call to `method` failed.
+    Engine { method: String, failure: Failure },
+    /// Refused before or after an engine call to `method`.
+    Refused { method: String, why: Why },
+    /// Standard input could not be read.
+    Unread { input: Input, error: String },
+    /// The system could not make a random request id.
+    Random,
+}
+
+/// What a join with a token answered.
+pub struct Joined<'a> {
+    pub host_name: Option<&'a str>,
+    pub check_code: Option<&'a str>,
+    /// The code of a failed relay enrolment.
+    pub relay_not_enrolled: Option<&'a str>,
+    /// Set when the relay was not saved; the engine's warning, when it gave one.
+    pub relay_not_kept: Option<Option<&'a str>>,
+}
+
+pub fn joined(answer: &Value) -> Joined<'_> {
+    let enrol_failed = answer
+        .get("relayEnrol")
+        .and_then(|e| e.get("state"))
+        .and_then(Value::as_str)
+        == Some("failed");
+    Joined {
+        host_name: answer.get("hostName").and_then(Value::as_str),
+        check_code: answer.get("checkCode").and_then(Value::as_str),
+        relay_not_enrolled: enrol_failed
+            .then(|| answer["relayEnrol"]["code"].as_str().unwrap_or("unknown")),
+        relay_not_kept: (answer.get("relayKept").and_then(Value::as_bool) == Some(false))
+            .then(|| answer["warning"].as_str()),
+    }
+}
+
+/// How a join by code ended.
+pub enum Join {
+    /// Joined with a token; read it with [`joined`].
+    Token(Value),
+    /// The code was sent; `host_name` is what the host called itself.
+    Code {
+        answer: Value,
+        host_name: Option<String>,
+    },
+}
+
+fn read_line(input: Input) -> Result<String, Stopped> {
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|error| Stopped::Unread {
+            input,
+            error: error.to_string(),
+        })?;
+    Ok(line)
+}
+
+fn engine(method: &str) -> impl FnOnce(Failure) -> Stopped {
+    let method = method.to_string();
+    move |failure| Stopped::Engine { method, failure }
+}
+
+fn refused(method: &str, why: Why) -> Stopped {
+    Stopped::Refused {
+        method: method.to_string(),
+        why,
+    }
+}
+
+fn remaining_seconds(expires_at_ms: Option<u64>) -> Option<u64> {
+    let expires = expires_at_ms?;
+    let now = u64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()?
+            .as_millis(),
+    )
+    .ok()?;
+    Some(expires.saturating_sub(now) / 1000)
+}
+
+impl Pairing<'_> {
+    fn ask(&self, method: &str, params: Value) -> Result<Value, Stopped> {
+        (self.call)(method, params, None).map_err(engine(method))
+    }
+
+    /// This device's endpoint id, checked: the engine's answer value.
+    pub fn relay_id(&self) -> Result<String, Stopped> {
+        let method = self.methods.identity;
+        let answer = self.ask(method, json!({}))?;
+        answer
+            .get("endpointId")
+            .and_then(Value::as_str)
+            .filter(|id| {
+                join_request::endpoint_id(id).is_some_and(|hex| hex.eq_ignore_ascii_case(id))
+            })
+            .map(str::to_string)
+            .ok_or_else(|| refused(method, Why::NoEndpointId))
+    }
+
+    /// Files an invite under a random id and waits for the owner; the engine's ready answer.
+    pub fn invite(&self, say: impl Fn(Said<'_>)) -> Result<Value, Stopped> {
+        let request = self.methods.join_request;
+        let status = self.methods.join_status;
+        let mut bytes = [0u8; 16];
+        rightkit_crypto::random_fill(&mut bytes).map_err(|_| Stopped::Random)?;
+        let id = rightkit_crypto::hex_encode(&bytes);
+        let queued = self.ask(request, json!({ "requestId": id }))?;
+        let expires = queued
+            .get("expiresAtMs")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        say(Said::InviteWaiting);
+        let asked = join_request::await_answer(
+            expires,
+            self.unseen_after,
+            || (self.call)(status, json!({ "requestId": id }), None),
+            || {
+                rightkit_wait::named("the owner to answer the device invite")
+                    .settle(Duration::from_millis(1000));
+            },
+        )
+        .map_err(engine(status))?;
+        let why = match asked {
+            Asked::Ready(answer) => return Ok(answer),
+            Asked::Unseen => Why::Unseen,
+            Asked::Denied { locked: true } => Why::Locked,
+            Asked::Denied { locked: false } => Why::Declined,
+            Asked::Expired => Why::Expired,
+            Asked::Lost => Why::Lost,
+        };
+        Err(refused(status, why))
+    }
+
+    fn join_token(&self, argument: &str) -> Result<Value, Stopped> {
+        let method = self.methods.join;
+        let mut token = argument.trim().to_string();
+        if token == "-" {
+            token = read_line(Input::JoinCommand)?;
+        }
+        (self.call)(
+            method,
+            json!({ "token": token.trim() }),
+            Some(self.join_wait),
+        )
+        .map_err(engine(method))
+    }
+
+    /// Joins with a token (given, or `-` for stdin) or with the host's endpoint id and the code
+    /// read from stdin.
+    pub fn join(&self, target: &str, say: impl Fn(Said<'_>)) -> Result<Join, Stopped> {
+        if target.trim().starts_with(self.token_prefix) || target.trim() == "-" {
+            return self.join_token(target).map(Join::Token);
+        }
+        let pair_join = self.methods.pair_join;
+        let pair_code = self.methods.pair_code;
+        let Some(host) = join_request::endpoint_id(target) else {
+            return Err(refused(pair_join, Why::NotAnEndpointId));
+        };
+        let joined = self.ask(pair_join, json!({ "host": host }))?;
+        let Some(pairing_id) = joined.get("pairingId").and_then(Value::as_str) else {
+            return Err(refused(pair_join, Why::NoPairingId));
+        };
+        let host_name = joined.get("hostName").and_then(Value::as_str);
+        say(Said::Connected {
+            host_name,
+            fingerprint: joined.get("hostFingerprint").and_then(Value::as_str),
+            seconds_left: remaining_seconds(joined.get("expiresAtMs").and_then(Value::as_u64)),
+            interactive: std::io::stdin().is_terminal(),
+        });
+        let code = read_line(Input::Code)?;
+        let Some(digits) = join_request::pairing_code(&code) else {
+            return Err(refused(pair_code, Why::BadCode));
+        };
+        let answer = self.ask(
+            pair_code,
+            json!({ "pairingId": pairing_id, "code": digits }),
+        )?;
+        Ok(Join::Code {
+            answer,
+            host_name: host_name.map(str::to_string),
+        })
+    }
+
+    /// Sets a device's role, asking for the PIN only when the engine demands it.
+    pub fn set_role(
+        &self,
+        device_id: &str,
+        role: &str,
+        say: impl Fn(Said<'_>),
+    ) -> Result<Value, Stopped> {
+        let method = self.methods.role_set;
+        let mut params = json!({ "deviceId": device_id, "role": role });
+        let mut answer = (self.call)(method, params.clone(), None);
+        if let Err(Failure::Refused { code, .. }) = &answer
+            && code == "unlock_needs_auth"
+        {
+            say(Said::AskPin {
+                interactive: std::io::stdin().is_terminal(),
+            });
+            let pin = read_line(Input::Pin)?;
+            params["pin"] = json!(pin.trim());
+            answer = (self.call)(method, params, None);
+        }
+        answer.map_err(engine(method))
+    }
+}
