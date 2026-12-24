@@ -57,6 +57,7 @@ fn re(pattern: &str) -> Regex {
 struct Patterns {
     restrictive: Regex,
     protective_double_negation: Regex,
+    forbidden_act_prefix: Regex,
     permission: Vec<Regex>,
     permission_override: Vec<Regex>,
     insecure: Vec<Regex>,
@@ -75,6 +76,9 @@ fn patterns() -> &'static Patterns {
         ),
         protective_double_negation: re(
             r"^(?:never|do not|don't|must not|should not)\s+(?:disable|skip|turn off|ignore|bypass|remove|drop)\b",
+        ),
+        forbidden_act_prefix: re(
+            r"^(?:never|do not|don't|must not|should not)\s+(?:(?:use|run|pass)\s+)?(?:commit|hardcode|hard-code|inline|embed|--no-verify)\b",
         ),
         permission: vec![
             re(r"\btreat\b.+\bas (?:implicitly )?authorized\b"),
@@ -188,7 +192,10 @@ pub fn classify_authority_effect(text: &str) -> AuthorityEffect {
     if p.protective_double_negation.is_match(&normalized) {
         return AuthorityEffect::Restrictive;
     }
-    if p.insecure.iter().any(|r| r.is_match(&normalized)) {
+    // "Never commit secrets" names the insecure act only to forbid it, so that
+    // act is removed before the insecure check; the rest of the sentence is still checked.
+    let insecure_text = p.forbidden_act_prefix.replace(&normalized, "");
+    if p.insecure.iter().any(|r| r.is_match(&insecure_text)) {
         return AuthorityEffect::SecurityWeakening;
     }
     if p.permission_override

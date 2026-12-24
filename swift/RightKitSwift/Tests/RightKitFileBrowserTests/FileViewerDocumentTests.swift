@@ -54,6 +54,19 @@ final class FileViewerDocumentTests: XCTestCase {
         XCTAssertEqual(document.etag, "e-empty")
     }
 
+    func testTextTypedWhileASaveRunsStaysUnsavedAndKeepsEditing() {
+        var document = Document()
+        document.content = "b"
+        let request = document.beginSave(andExit: true)
+        XCTAssertEqual(request?.content, "b")
+        document.content = "bc"
+        document.saved(etag: "e2", content: request?.content ?? "")
+        XCTAssertEqual(document.originalContent, "b")
+        XCTAssertTrue(document.isDirty)
+        XCTAssertTrue(document.isEditing)
+        XCTAssertEqual(document.etag, "e2")
+    }
+
     func testSimpleDiffMarksRemovedAndInsertedLines() {
         XCTAssertEqual(makeSimpleDiff(oldText: "a\nb", newText: "a\nc"), "  a\n- b\n+ c")
     }

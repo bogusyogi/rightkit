@@ -31,20 +31,20 @@ public enum SourceLines {
             .map { String(String.UnicodeScalarView($0)) }
     }
 
-    /// The character offset where a 1-based line starts; the end of the text for a line past it.
+    /// The UTF-16 offset where a 1-based line starts, the unit text views use for a location; the end of the text for a line past it.
     public static func offset(ofLine line: Int, in content: String) -> Int {
         guard line > 1 else { return 0 }
         var offset = content.startIndex
         var currentLine = 1
         while offset < content.endIndex {
             if currentLine >= line {
-                return content.distance(from: content.startIndex, to: offset)
+                return content.utf16.distance(from: content.startIndex, to: offset)
             }
             if content[offset] == "\n" || content[offset] == "\r\n" {
                 currentLine += 1
             }
             content.formIndex(after: &offset)
         }
-        return content.count
+        return content.utf16.count
     }
 }

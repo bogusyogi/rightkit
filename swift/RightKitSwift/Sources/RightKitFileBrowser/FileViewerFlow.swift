@@ -11,6 +11,8 @@ public enum FileViewerEvent: Sendable {
     case saveTapped
     case saveAndExitTapped
     case written(Result<FileWriteResponse, FilePreviewError>)
+    /// The answer to a write, with the text that was sent. Use this instead of `written`.
+    case writtenContent(sent: String, Result<FileWriteResponse, FilePreviewError>)
     case cancelEditingTapped
     case setEditing(Bool)
     case toggleDiff(Bool)
@@ -57,7 +59,7 @@ public enum FileViewerStep: Sendable {
             let result = await filePreviewResult {
                 try await fileSystem.writeFile(rootPath: rootPath, request: request)
             }
-            return .written(result)
+            return .writtenContent(sent: request.content, result)
         case let .recordLoaded(rootPath, payload):
             return .revisionsListed(
                 await fileSystem.recordLoaded(rootPath: rootPath, payload: payload, revisionCache: revisionCache))
@@ -105,6 +107,11 @@ extension FileViewerDocument {
             saved(etag: response.data.etag)
             return [.recordSaved(path: filePath, etag: etag, content: content)]
         case let .written(.failure(error)):
+            saveFailed(error)
+        case let .writtenContent(sent, .success(response)):
+            saved(etag: response.data.etag, content: sent)
+            return [.recordSaved(path: filePath, etag: etag, content: sent)]
+        case let .writtenContent(_, .failure(error)):
             saveFailed(error)
         case .cancelEditingTapped:
             cancelEditing()
