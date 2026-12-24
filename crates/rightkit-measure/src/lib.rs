@@ -289,17 +289,9 @@ impl Operation {
     }
 }
 
+/// The commit of the running build, from its build stamp.
 pub fn build() -> Option<String> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    let bytes = [
-        dir.join("build-stamp.json"),
-        dir.join("../Resources/build-stamp.json"),
-    ]
-    .into_iter()
-    .find_map(|path| std::fs::read(path).ok())?;
-    let stamp: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    stamp["commit"].as_str().map(str::to_string)
+    rightkit_app_cli::stamp::commit()
 }
 
 /// Records one run of `command` in the measure folder of `state`, with this process's CPU time

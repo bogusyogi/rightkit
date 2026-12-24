@@ -11572,6 +11572,7 @@ dependencies = [
  "ignore",
  "rightkit-adapt",
  "rightkit-agent-transcript",
+ "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-context-core",
  "rightkit-context-federation",
@@ -13010,6 +13011,7 @@ dependencies = [
 name = "rightkit-measure"
 version = "0.1.0"
 dependencies = [
+ "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-daemon",
  "rightkit-logs",
