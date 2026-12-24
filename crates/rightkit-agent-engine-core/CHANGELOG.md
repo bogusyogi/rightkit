@@ -1,14 +1,10 @@
 # Changelog
 ## 0.3.0
 
-- **Security:** a call such as `src/../secrets/key` got an approval card from an ABAC Ask on `src/` although `secrets/` was denied. The ABAC rules now also judge the path from the workspace, so it is refused. Not compiled.
-- **Security:** a link to a file that did not exist yet hid where it leads from file rules (`ffmpeg_extract` output). Deny and Allow rules now see the file it would create in the workspace. Not compiled.
-- **Security:** an Allow on a folder also covered a file a link there leads to, such as `src/link/key` when `src/link` points at `secrets`. The rules must now allow that file too; otherwise the call is not allowed by them. Not compiled.
-- **Security:** on Mac and Linux a relative Deny rule was missed for `//workspace/secrets/key` and for `x\y/../secrets/key`, which open `secrets/key`. `//` and drive letters are now special on Windows only, and `\` in a name is also read as part of it. Not compiled.
+- **Security:** a file rule could be missed when the agent wrote the file another way: an absolute path for a relative rule or the reverse, `..`, `//`, `\`, a link, or a name Windows trims such as `private./key.txt`; an approval rule matching one way could hide a Deny matching another. Each rule is now judged on the file the disk opens, the first matching rule wins once, and the path as written can only make the answer stricter. Not compiled.
+- An Allow for a folder now covers its files however the call writes them (relative, absolute, `./`), and no longer a file a link there leads to, such as `src/link/key` when `src/link` points at `secrets`: the rules must allow that file too. Not compiled.
+- **Security:** a relative rule no longer counts the folders above the workspace when the call wrote a relative path. Not compiled.
 - The build could take a `rightkit-agent-policy` too old for this version; it now requires 0.2.6. Not compiled.
-- **Security:** a Deny rule on a file was missed when the agent gave the absolute path for a relative rule, the reverse, or went through a link inside the workspace. Rules that refuse now see each of these spellings. Not compiled.
-- **Security:** a relative Deny or Ask rule no longer counts the folders above the workspace: an absolute spelling worked out from the call is judged only by rules for an absolute path. Not compiled.
-- **Security:** on Windows a Deny rule was missed for a name the system trims, such as `private./key.txt`. The path is now resolved as the disk opens it. Not compiled.
 - The approval card for a change on GitHub, such as `merge_pr`, said "A file change". It now says the call reaches an outside service and cannot be taken back. Not compiled.
 - **Security:** the session mask reads a tool call's arguments as JSON, so a value under a name such as `password` (a number too) and a key used as a member name are masked, reversibly, and a restored value with quotes or line breaks leaves the arguments valid JSON. New `SecretRedactor::restore_json`. Not compiled.
 - **Security:** a key placeholder in an `image_generate` prompt is no longer turned back into the key, as for the other tools that send their arguments to a third party. Not compiled.

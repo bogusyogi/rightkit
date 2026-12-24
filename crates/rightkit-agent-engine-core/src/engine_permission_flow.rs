@@ -146,53 +146,6 @@ impl SessionEngine {
                 base = Some(verdict);
             }
         }
-        // `src/../secrets/key` may only be asked about by one rule while a later one denies
-        // `secrets/key`, the file it opens. So each spelling from the workspace is judged as a path
-        // of its own too, by the ABAC rules alone. A written path that a rule allows is settled.
-        if let Some(pdp) = &self.abac_pdp {
-            let roots = [
-                Some(self.workspace_root.clone()),
-                std::fs::canonicalize(&self.workspace_root).ok(),
-            ];
-            for (path, request) in &every {
-                let Some(path) = path else { continue };
-                let first = pdp.matched_rule(request);
-                if first.is_some_and(|rule| rule.effect == PermissionDecision::Allow) {
-                    continue;
-                }
-                let asked = first.filter(|rule| rule.effect == PermissionDecision::Ask);
-                let spelled = |path: &str| {
-                    build_policy_request(
-                        call,
-                        self.permission_mode,
-                        self.workspace_trust,
-                        (request.command.as_deref(), Some(path)),
-                        None,
-                    )
-                };
-                for spelling in arguments.every.relative_spellings_of(path) {
-                    // An ask that also names this file from the top of the disk is no accident of
-                    // how the call wrote it, so a later rule for every path must not outrank it.
-                    let asked_from_the_top = asked.is_some_and(|asked| {
-                        roots.iter().flatten().any(|root| {
-                            let full = root.join(spelling).display().to_string();
-                            pdp.matched_rule(&spelled(&full))
-                                .is_some_and(|rule| std::ptr::eq(rule, asked))
-                        })
-                    });
-                    if asked_from_the_top {
-                        continue;
-                    }
-                    let verdict = evaluate(&spelled(spelling), None);
-                    if verdict.policy_source.starts_with("abac:")
-                        && verdict.decision != PermissionDecision::Allow
-                        && base.as_ref().is_none_or(|base| outranks(&verdict, base))
-                    {
-                        base = Some(verdict);
-                    }
-                }
-            }
-        }
         // `read` holds at least one request, so there is always a verdict.
         let base = base.unwrap_or_else(|| {
             PermissionVerdict::new(
@@ -405,8 +358,8 @@ fn policy_requests(
         .into_iter()
         .map(|(command, path)| {
             let mut request = build_policy_request(call, mode, trust, (command, path), declares);
-            for spelling in path.into_iter().flat_map(|path| values.spellings_of(path)) {
-                request = request.with_path_spelling(spelling);
+            if let Some(names) = path.and_then(|path| values.names_of(path)) {
+                request = request.with_path_names(names);
             }
             (path.map(str::to_string), request)
         })

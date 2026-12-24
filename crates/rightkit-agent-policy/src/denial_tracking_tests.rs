@@ -728,9 +728,13 @@ mod tests {
             RuleSource::Project,
         ));
         let target = ToolRuleTarget::new("read_file").with_path("/ws/secrets/key");
+        let names = PathNames {
+            opened: vec!["secrets/key".into(), "/ws/secrets/key".into()],
+            named: Vec::new(),
+        };
         let effect = |store: &RuleStore| {
             store
-                .effective_match_for_absolute_spelling(&target)
+                .effective_match_for_file(&target, &names)
                 .map(|rule| rule.effect)
         };
         assert_eq!(effect(&store), Some(PermissionDecision::Ask));

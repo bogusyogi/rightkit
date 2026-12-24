@@ -1,3 +1,4 @@
+use crate::path_names::{any_spelling, PathNames};
 use crate::types::PermissionDecision;
 use serde::{Deserialize, Serialize};
 
@@ -130,11 +131,6 @@ impl Rule {
         }
     }
 
-    fn names_an_absolute_path(&self) -> bool {
-        split_qualified_pattern(self.pattern.trim())
-            .is_some_and(|(_, arg)| crate::deny_globs::starts_at_the_top(arg))
-    }
-
     /// Compound-aware shell matching (a rule for one command must never
     /// authorize a chained one).
     ///
@@ -173,6 +169,27 @@ impl Rule {
     }
 
     pub fn matches_target(&self, target: &ToolRuleTarget) -> bool {
+        let names = names_of(target);
+        self.holds(target, &names) || self.holds_only_as_written(target, &names)
+    }
+
+    /// The argument and the path, for a rule with an argument that is about the target's file.
+    fn file_argument<'a>(&'a self, target: &'a ToolRuleTarget) -> Option<(&'a str, &'a str)> {
+        let (tool_pattern, arg_pattern) = split_qualified_pattern(self.pattern.trim())?;
+        if !tool_pattern_matches(tool_pattern, &target.tool)
+            || shell_alias_matches(tool_pattern, &target.tool)
+        {
+            return None;
+        }
+        let value = tool_arg_for_pattern(tool_pattern, target)?;
+        (target.path.as_deref() == Some(value)).then_some((arg_pattern, value))
+    }
+
+    /// Whether the rule matches, a rule for a file judged on the file the disk opens.
+    fn holds(&self, target: &ToolRuleTarget, names: &PathNames) -> bool {
+        if let Some((arg_pattern, _)) = self.file_argument(target) {
+            return self.matches_file(arg_pattern, &names.opened);
+        }
         let pattern = self.pattern.trim();
         if let Some((tool_pattern, arg_pattern)) = split_qualified_pattern(pattern) {
             if !tool_pattern_matches(tool_pattern, &target.tool) {
@@ -184,45 +201,84 @@ impl Rule {
             if shell_alias_matches(tool_pattern, &target.tool) {
                 return self.shell_arg_matches(arg_pattern, value);
             }
-            if target.path.as_deref() == Some(value)
-                && !shell_alias_matches(tool_pattern, &target.tool)
-            {
-                // Canonical file target: `.`/`..`/`//`/`\` variants must not
-                // dodge a deny or sneak past an allow. A deny fires on the raw
-                // OR canonical form, an ask on the canonical form, an allow only
-                // when it also covers the file the disk opens.
-                let canon = crate::deny_globs::collapse_dots(value);
-                let pat = arg_pattern.replace('\\', "/");
-                if self.effect == PermissionDecision::Allow {
-                    let named = if cfg!(windows) {
-                        pat.as_str()
-                    } else {
-                        arg_pattern
-                    };
-                    return wildcard_match(&pat, &canon)
-                        && self.arg_matches(named, &crate::deny_globs::opened_spelling(value));
-                }
-                if self.effect != PermissionDecision::Deny {
-                    return wildcard_match(&pat, &canon);
-                }
-                // A deny ignores letter case: the disk may, and then it is the same file.
-                let pat = pat.to_lowercase();
-                let pat = pat.strip_prefix("./").unwrap_or(&pat);
-                // `**/x` also names `x` at the top.
-                let top = pat.strip_prefix("**/");
-                return [value.to_string(), value.replace('\\', "/"), canon]
-                    .into_iter()
-                    .chain(crate::deny_globs::collapse_dots_as_named(value))
-                    .map(|spelling| spelling.to_lowercase())
-                    .any(|spelling| {
-                        wildcard_match(pat, &spelling)
-                            || top.is_some_and(|top| wildcard_match(top, &spelling))
-                    });
-            }
             return self.arg_matches(arg_pattern, value);
         }
         tool_pattern_matches(pattern, &target.tool)
     }
+
+    /// A deny or an ask that says nothing of the file that opens, and does of what the call wrote:
+    /// the text itself, or another name of it.
+    fn holds_only_as_written(&self, target: &ToolRuleTarget, names: &PathNames) -> bool {
+        let Some((arg_pattern, value)) = self.file_argument(target) else {
+            return false;
+        };
+        if self.effect == PermissionDecision::Allow || self.matches_file(arg_pattern, &names.opened)
+        {
+            return false;
+        }
+        // The text itself is compared whole, as it stands.
+        let written = [value.to_string(), value.replace('\\', "/")];
+        let pattern = self.folded_pattern(arg_pattern);
+        written
+            .iter()
+            .any(|text| self.wildcard_names(&pattern, &self.folded(text)))
+            || self.matches_file(arg_pattern, &names.named)
+    }
+
+    /// Whether the rule's argument names one of the spellings of a file. An allow is taken as it
+    /// is written; an ask and a deny read `\` as `/`, and a deny ignores letter case (the disk
+    /// may, and then it is the same file).
+    fn matches_file(&self, arg_pattern: &str, names: &[String]) -> bool {
+        let pattern = self.folded_pattern(arg_pattern);
+        let names: Vec<String> = names.iter().map(|name| self.folded(name)).collect();
+        any_spelling(&names, &pattern, false, |name| {
+            if self.effect == PermissionDecision::Allow {
+                self.arg_matches(&pattern, name)
+            } else {
+                self.wildcard_names(&pattern, name)
+            }
+        })
+    }
+
+    fn folded(&self, name: &str) -> String {
+        if self.effect == PermissionDecision::Deny {
+            name.to_lowercase()
+        } else {
+            name.to_string()
+        }
+    }
+
+    fn folded_pattern(&self, arg_pattern: &str) -> String {
+        match self.effect {
+            PermissionDecision::Allow if !cfg!(windows) => arg_pattern.to_string(),
+            PermissionDecision::Allow | PermissionDecision::Ask => arg_pattern.replace('\\', "/"),
+            PermissionDecision::Deny => {
+                let pattern = self.folded(&arg_pattern.replace('\\', "/"));
+                match pattern.strip_prefix("./") {
+                    Some(rest) => rest.to_string(),
+                    None => pattern,
+                }
+            }
+        }
+    }
+
+    /// The wildcard match of a deny or an ask; for a deny `**/x` also names `x` at the top.
+    fn wildcard_names(&self, pattern: &str, name: &str) -> bool {
+        wildcard_match(pattern, name)
+            || (self.effect == PermissionDecision::Deny
+                && pattern
+                    .strip_prefix("**/")
+                    .is_some_and(|top| wildcard_match(top, name)))
+    }
+}
+
+/// What the text of the target's path says of the file it opens.
+fn names_of(target: &ToolRuleTarget) -> PathNames {
+    target
+        .path
+        .as_deref()
+        .map(PathNames::lexical)
+        .unwrap_or_default()
 }
 
 /// The stages of a confidently parsed multi-stage shell command, else `None`.
@@ -624,29 +680,22 @@ impl RuleStore {
     }
 
     pub fn effective_match_for(&self, target: &ToolRuleTarget) -> Option<Rule> {
-        self.effective_match_among(target, |_| true)
+        self.effective_match_for_file(target, &names_of(target))
     }
 
-    /// [`Self::effective_match_for`] for a target whose path is an absolute spelling worked out
-    /// from what the call wrote. Only a Deny or Ask written for an absolute path looks at it: the
-    /// folders above the workspace are no part of what `**/private/**` names. Every Allow still
-    /// takes its place in the order of sources.
-    pub fn effective_match_for_absolute_spelling(&self, target: &ToolRuleTarget) -> Option<Rule> {
-        self.effective_match_among(target, Rule::names_an_absolute_path)
-    }
-
-    fn effective_match_among(
+    /// [`Self::effective_match_for`] for a caller that asked the disk what the target's path
+    /// opens. Rules are judged on that file; what the call wrote can only tighten.
+    pub fn effective_match_for_file(
         &self,
         target: &ToolRuleTarget,
-        looks: fn(&Rule) -> bool,
+        names: &PathNames,
     ) -> Option<Rule> {
         // Deny wins over every allow/ask regardless of source: a session
         // "allow" must never override a project/user/builtin deny.
-        if let Some(rule) = self
-            .rules
-            .iter()
-            .find(|r| r.effect == PermissionDecision::Deny && looks(r) && r.matches_target(target))
-        {
+        if let Some(rule) = self.rules.iter().find(|r| {
+            r.effect == PermissionDecision::Deny
+                && (r.holds(target, names) || r.holds_only_as_written(target, names))
+        }) {
             return Some(rule.clone());
         }
 
@@ -666,25 +715,27 @@ impl RuleStore {
             RuleSource::Builtin,
         ];
 
-        for source in &precedence_order {
-            for rule in &self.rules {
-                let skipped = rule.effect != PermissionDecision::Allow && !looks(rule);
-                if rule.source != *source || skipped {
-                    continue;
+        let found = precedence_order
+            .iter()
+            .flat_map(|source| self.rules.iter().filter(move |r| r.source == *source))
+            .find(|rule| match &compound_stages {
+                Some(stages) if rule.effect == PermissionDecision::Allow && !rule.literal => {
+                    compound_allowed && stages.iter().any(|st| rule.allows_shell_stage(st))
                 }
-                let hit = match &compound_stages {
-                    Some(stages) if rule.effect == PermissionDecision::Allow && !rule.literal => {
-                        compound_allowed && stages.iter().any(|st| rule.allows_shell_stage(st))
-                    }
-                    _ => rule.matches_target(target),
-                };
-                if hit {
-                    return Some(rule.clone());
-                }
+                _ => rule.holds(target, names),
+            });
+
+        // An ask for what the call wrote turns an allow, or no rule, into an ask.
+        if found.is_none_or(|rule| rule.effect == PermissionDecision::Allow) {
+            let ask = self.rules.iter().find(|r| {
+                r.effect == PermissionDecision::Ask && r.holds_only_as_written(target, names)
+            });
+            if ask.is_some() {
+                return ask.cloned();
             }
         }
 
-        None
+        found.cloned()
     }
 
     /// Remove a rule by insertion index.

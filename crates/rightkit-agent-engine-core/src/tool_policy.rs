@@ -5,7 +5,7 @@
 //! targets.
 
 use rightkit_agent_engine_protocol::ToolCall;
-use rightkit_agent_policy::{PermissionVerdict, ToolRuleTarget};
+use rightkit_agent_policy::{keep_closing_slash, PathNames, PermissionVerdict, ToolRuleTarget};
 
 pub(crate) fn extract_path_arg(arguments_json: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(arguments_json).ok()?;
@@ -248,9 +248,9 @@ pub(crate) struct RuleArguments {
 pub(crate) struct RuleValues {
     commands: Vec<String>,
     paths: Vec<String>,
-    /// `(path, other spelling)`: rules that refuse or ask see these. They are never a path of
-    /// their own, so the protected-file globs do not judge the folders above the workspace.
-    respelled: Vec<(String, String)>,
+    /// `(path, the ways to write it)`, once the workspace is known. Only rules look at these, so
+    /// the protected-file globs do not judge the folders above the workspace.
+    names: Vec<(String, PathNames)>,
 }
 
 /// Arguments that name a command or a path in most tools. They are searched for a deny in a call
@@ -327,7 +327,6 @@ impl RuleValues {
 
     /// One rule target for each command and each path, or the bare tool when there is neither. A
     /// target never carries both: a rule matches one of them and would not look at the other.
-    /// The absolute spellings are apart, in [`Self::absolute_targets`].
     fn targets(&self, tool: &str) -> Vec<ToolRuleTarget> {
         let target = || ToolRuleTarget::new(tool);
         let mut targets: Vec<ToolRuleTarget> = self
@@ -335,12 +334,6 @@ impl RuleValues {
             .iter()
             .map(|command| target().with_command(command))
             .chain(self.paths.iter().map(|path| target().with_path(path)))
-            .chain(
-                self.respelled
-                    .iter()
-                    .filter(|(_, spelling)| !is_absolute(spelling))
-                    .map(|(_, spelling)| target().with_path(spelling)),
-            )
             .collect();
         if targets.is_empty() {
             targets.push(target());
@@ -348,30 +341,24 @@ impl RuleValues {
         targets
     }
 
-    /// Targets for the absolute spellings, which only a rule for an absolute path may judge.
-    fn absolute_targets(&self, tool: &str) -> Vec<ToolRuleTarget> {
-        self.respelled
+    /// The ways to write `path`, if the disk was asked.
+    pub(crate) fn names_of(&self, path: &str) -> Option<&PathNames> {
+        self.names
             .iter()
-            .filter(|(_, spelling)| is_absolute(spelling))
-            .map(|(_, spelling)| ToolRuleTarget::new(tool).with_path(spelling))
-            .collect()
+            .find(|(original, _)| original == path)
+            .map(|(_, names)| names)
     }
 
-    /// The other spellings of `path`.
-    pub(crate) fn spellings_of<'a>(&'a self, path: &'a str) -> impl Iterator<Item = &'a str> {
-        self.respelled
-            .iter()
-            .filter(move |(original, _)| original == path)
-            .map(|(_, spelling)| spelling.as_str())
-    }
-
-    /// The other spellings of `path` that start at the workspace.
-    pub(crate) fn relative_spellings_of<'a>(
-        &'a self,
-        path: &'a str,
-    ) -> impl Iterator<Item = &'a str> {
-        self.spellings_of(path)
-            .filter(|spelling| !is_absolute(spelling))
+    /// The permission rule that decides one of [`Self::targets`].
+    fn rule_for(
+        &self,
+        rules: &rightkit_agent_policy::RuleStore,
+        target: &ToolRuleTarget,
+    ) -> Option<rightkit_agent_policy::Rule> {
+        match target.path.as_deref().and_then(|path| self.names_of(path)) {
+            Some(names) => rules.effective_match_for_file(target, names),
+            None => rules.effective_match_for(target),
+        }
     }
 }
 
@@ -463,11 +450,25 @@ fn collapsed(path: &str) -> String {
     format!("{lead}{}", parts.join("/"))
 }
 
-/// `full` below `root`. Letter case is ignored, which can only add a spelling for a deny.
-fn below<'a>(full: &'a str, root: &str) -> Option<&'a str> {
-    let head = full.get(..root.len())?;
-    let rest = full[root.len()..].strip_prefix('/')?;
-    head.eq_ignore_ascii_case(root).then_some(rest)
+/// These disks ignore letter case, so another case alone is no other name.
+fn same_name(a: &str, b: &str) -> bool {
+    if cfg!(any(windows, target_os = "macos")) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
+/// `full` below one of the ways the workspace is written, `.` for the workspace itself.
+fn inside<'a>(full: &'a str, roots: &[String]) -> Option<&'a str> {
+    roots.iter().find_map(|root| {
+        if same_name(full, root) {
+            return Some(".");
+        }
+        let head = full.get(..root.len())?;
+        let rest = full[root.len()..].strip_prefix('/')?;
+        same_name(head, root).then_some(rest)
+    })
 }
 
 /// `text` from the top of the disk, without `.` and `..`.
@@ -483,76 +484,69 @@ fn full_path(configured: &str, text: &str) -> String {
     }
 }
 
-/// Where the disk takes `relative` (below `root`), as a path below `real`.
-fn led_to(root: &std::path::Path, real: &str, relative: &str) -> Option<String> {
+/// Where the disk takes `relative` (below `root`).
+fn led_to(root: &std::path::Path, relative: &str) -> Option<String> {
     let led_to = rightkit_fs::contain_lenient(root, relative)
         .ok()
         .or_else(|| as_opened(&root.join(relative)))?;
-    let led_to = collapsed(&disk_text(&led_to.to_string_lossy()));
-    below(&led_to, real).map(String::from)
+    Some(collapsed(&disk_text(&led_to.to_string_lossy())))
 }
 
-/// The file a link makes the disk open for `path`, written from the same top as `path`. `None`
-/// where no link leads elsewhere inside the workspace.
-fn linked_to(root: &std::path::Path, path: &str) -> Option<String> {
-    let configured = collapsed(&disk_text(&root.to_string_lossy()));
-    let real = std::fs::canonicalize(root).ok()?;
-    let real = collapsed(&disk_text(&real.to_string_lossy()));
-    let text = disk_text(path);
-    let full = full_path(&configured, &text);
-    let (top, relative) = [&configured, &real]
-        .into_iter()
-        .find_map(|top| Some((top, below(&full, top)?)))?;
-    let led_to = led_to(root, &real, relative)?;
-    // These disks ignore letter case, so another case alone is no other file.
-    let case_only =
-        cfg!(any(windows, target_os = "macos")) && led_to.eq_ignore_ascii_case(relative);
-    if led_to == relative || case_only {
-        return None;
-    }
-    Some(if is_absolute(&text) {
-        format!("{top}/{led_to}")
-    } else {
-        led_to
-    })
-}
-
-/// The other ways to write `path`: absolute, relative to the workspace, and, where a link inside
-/// the workspace leads elsewhere in it, the place it leads to. Nothing outside the workspace is
+/// The ways to write `path`: the file the disk opens for it, links followed, and what the call
+/// wrote, each below the workspace and from the top of the disk. Nothing outside the workspace is
 /// looked up.
-fn respellings(root: &std::path::Path, path: &str) -> Vec<String> {
+fn path_names(root: &std::path::Path, path: &str) -> PathNames {
     let configured = collapsed(&disk_text(&root.to_string_lossy()));
-    let real = std::fs::canonicalize(root)
-        .ok()
-        .map(|real| collapsed(&disk_text(&real.to_string_lossy())));
+    let mut roots = vec![configured.clone()];
+    if let Ok(real) = std::fs::canonicalize(root) {
+        roots.push(collapsed(&disk_text(&real.to_string_lossy())));
+    }
+    roots.dedup();
+    // `text` is what was written for the file at `full`, when no link leads there.
+    let spellings = |full: &str, text: Option<&str>| -> Vec<String> {
+        let names: Vec<String> = match inside(full, &roots) {
+            Some(".") => roots.iter().cloned().chain([".".into()]).collect(),
+            Some(relative) => roots
+                .iter()
+                .map(|root| format!("{root}/{relative}"))
+                .chain([relative.to_string()])
+                .collect(),
+            // Outside, a relative path also keeps its way from the workspace: `../shared/x`.
+            None => std::iter::once(full.to_string())
+                .chain(
+                    text.filter(|text| !is_absolute(text))
+                        .into_iter()
+                        .flat_map(|text| PathNames::lexical(text).opened),
+                )
+                .collect(),
+        };
+        names
+            .into_iter()
+            .map(|name| keep_closing_slash(path, name))
+            .collect()
+    };
     let mut texts = vec![slashed(path)];
     // Off Windows `\` is part of a name, so `x\y/..` leaves no `x` behind: take it as written too.
     if !cfg!(windows) && path.contains('\\') {
         texts.push(path.to_string());
     }
-    let roots: Vec<&str> = std::iter::once(configured.as_str())
-        .chain(real.as_deref())
+    let named = texts
+        .iter()
+        .flat_map(|text| spellings(&full_path(&configured, text), Some(text)))
         .collect();
-    let mut out = Vec::new();
-    for text in texts {
-        let full = full_path(&configured, &text);
-        out.push(full.clone());
-        if let Some(relative) = roots.iter().find_map(|root| below(&full, root)) {
-            let mut relatives = vec![relative.to_string()];
-            relatives.extend(
-                real.as_deref()
-                    .and_then(|real| led_to(root, real, relative)),
-            );
-            for relative in relatives {
-                out.extend(roots.iter().map(|root| format!("{root}/{relative}")));
-                out.push(relative);
-            }
-        }
-    }
-    out.sort();
-    out.dedup();
-    out.retain(|spelling| spelling != path);
-    out
+    // The disk reads the text as it is.
+    let text = disk_text(path);
+    let full = full_path(&configured, &text);
+    let link_target = inside(&full, &roots).and_then(|relative| {
+        let target = led_to(root, relative)?;
+        let unmoved = inside(&target, &roots).is_some_and(|there| same_name(there, relative));
+        (!unmoved).then_some(target)
+    });
+    let opened = match &link_target {
+        Some(target) => spellings(target, None),
+        None => spellings(&full, Some(&text)),
+    };
+    PathNames { opened, named }
 }
 
 /// Whether an argument that usually names a command or a path names something else than the
@@ -586,7 +580,7 @@ impl RuleArguments {
         let read = RuleValues {
             commands: stated.commands,
             paths: stated.paths,
-            respelled: Vec::new(),
+            names: Vec::new(),
         };
         let mut every = read.clone();
         for path in &read.paths {
@@ -601,24 +595,39 @@ impl RuleArguments {
         }
     }
 
-    /// Let a deny written for the absolute or the workspace-relative path find the call. An allow
-    /// never matches these spellings; where a link leads elsewhere it must cover that file too.
+    /// Ask the disk what each path opens, so rules are judged on that file however the call
+    /// wrote it.
     pub(crate) fn respell(&mut self, workspace_root: &std::path::Path) {
-        for path in &self.every.paths {
-            let spellings = respellings(workspace_root, path.trim());
-            self.every.respelled.extend(
-                spellings
-                    .into_iter()
-                    .map(|spelling| (path.clone(), spelling)),
-            );
-        }
+        // The protected files are held to the file a link leads to inside the workspace too.
         let linked: Vec<String> = self
             .read
             .paths
             .iter()
-            .filter_map(|path| linked_to(workspace_root, path.trim()))
+            .filter_map(|path| {
+                let path = path.trim();
+                let names = path_names(workspace_root, path);
+                let below = names
+                    .opened
+                    .iter()
+                    .find(|name| !is_absolute(name) && !names.named.contains(name))?;
+                if !is_absolute(&slashed(path)) {
+                    return Some(below.clone());
+                }
+                let full = names
+                    .opened
+                    .iter()
+                    .find(|name| is_absolute(name) && name.ends_with(below.as_str()));
+                full.cloned()
+            })
             .collect();
         self.read.paths.extend(linked);
+        for values in [&mut self.read, &mut self.every] {
+            values.names = values
+                .paths
+                .iter()
+                .map(|path| (path.clone(), path_names(workspace_root, path)))
+                .collect();
+        }
     }
 
     /// The `(command, path)` pairs a skill trigger is evaluated for, each on its own. A trigger can
@@ -710,18 +719,12 @@ fn rule_match(
     // A deny, and an ask written for one argument, fire on any value in the call.
     let mut asked = None;
     for name in &names {
-        let mut written = arguments.every.targets(name);
-        written.push(ToolRuleTarget::new(name));
-        let absolute = arguments.every.absolute_targets(name);
-        let found = written
+        let mut targets = arguments.every.targets(name);
+        targets.push(ToolRuleTarget::new(name));
+        for rule in targets
             .iter()
-            .filter_map(|target| rules.effective_match_for(target))
-            .chain(
-                absolute
-                    .iter()
-                    .filter_map(|target| rules.effective_match_for_absolute_spelling(target)),
-            );
-        for rule in found {
+            .filter_map(|target| arguments.every.rule_for(rules, target))
+        {
             if rule.effect == Deny {
                 return Some(rule);
             }
@@ -737,7 +740,7 @@ fn rule_match(
     names.iter().find_map(|name| {
         let mut allowed = None;
         for target in arguments.read.targets(name) {
-            match rules.effective_match_for(&target)? {
+            match arguments.read.rule_for(rules, &target)? {
                 rule if rule.effect == Allow => {
                     allowed.get_or_insert(rule);
                 }
@@ -948,13 +951,14 @@ mod command_argument_tests {
                 "{pattern} {path}"
             );
         }
+        // An allow covers the file, so either way of writing it.
         for (pattern, path) in [
             ("read_file(secrets/*)", absolute.as_str()),
             (pattern.as_str(), "secrets/key"),
         ] {
             assert_eq!(
                 decide(rule(pattern, PermissionDecision::Allow), path),
-                None,
+                Some(PermissionDecision::Allow),
                 "{pattern} {path}"
             );
         }

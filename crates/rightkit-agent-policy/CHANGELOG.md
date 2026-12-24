@@ -1,16 +1,13 @@
 # Changelog
 
 ## 0.2.6
-- **Security:** an ABAC Deny `contains` written with the workspace folder (`/ws/secrets/`) missed `secrets/key` written relative. It is now refused. Not compiled.
-- **Security:** an Allow on a file covered a path that opens another file: `read_file(x/*)` allowed `x\y/../secrets/key` on Mac and Linux, and an ABAC Allow `startswith "src/"` allowed `src/../secrets/key`. An Allow must now also match the file the disk opens; otherwise the call is not allowed by that rule. Not compiled.
-- **Security:** on Mac and Linux a Deny glob, file rule or ABAC path Deny was missed for a path such as `x\y/../secrets/key`, where `\` is part of a folder name. It is now also read that way. Not compiled.
-- An ABAC Deny `contains "/private/"` refused every file when a folder above the workspace had that name. `contains` now looks at the path as written and at the path from the workspace with `/` in front, not at a worked-out absolute path. Not compiled.
-- A User allow of a whole tool did not outrank a Project ask for an absolute path when the agent wrote the path relative, so the user was asked. It now does, as for a path written in full. Not compiled.
-- **Security:** a Deny rule on a file was missed when the agent wrote the path in another letter case, and `**/.env*` missed `.env.local` in the top folder. A file Deny rule, and an ABAC Deny on `path` or `file`, now ignore case and `.`, `..`, `//`, `\`; new `PolicyRequest::with_path_spelling`. Allow rules match as before. Not compiled.
+- **Security:** a Deny rule on a file was missed when the call wrote the file another way (`..`, `//`, `\`, another letter case, absolute for a relative rule or the reverse), and an approval rule that matched one way could hide it. File rules and ABAC `path`/`file` conditions are now judged on the spellings of the file that opens, first match once; what the call wrote can only make the answer stricter. New `PathNames`, `PolicyRequest::with_path_names` and `RuleStore::effective_match_for_file`. Not compiled.
+- **Security:** an Allow such as `src/*` covered `src/../secrets/key`. It now covers only the file that opens, however that file is written. Not compiled.
+- A relative rule or `contains` value such as `**/private/**` no longer counts folders above the workspace for a path written relative. Not compiled.
+- **Security:** the text of a `file_edit(secrets/*)` or `**/.env*` Deny covers the top folder, and `**/.env*` covers `.env.local` there. Not compiled.
+- **Security:** on Mac and Linux a Deny glob missed `x\y/../secrets/key`, where `\` is part of a folder name. It is now also read that way. Not compiled.
 - **Security:** `.env.local`, `.env.*.local`, `.env.development`, `.env.staging`, `.env.production` and `.env.test` could be read and written without a question. They are now denied like `.env`. Not compiled.
 - Ordinary Node, Python, Ruby and Perl programs were refused in every mode when their code looked like a shell command (`shutdown();`) or was over 1 MiB. `exec_reason` now skips a file only when it is run as another language, or its `#!` line names one; an empty or unknown `#!` line, one behind a byte-order mark, and a shell `#!` handed to `perl` are still read. Not compiled.
-- **Security:** a relative Deny or Ask rule such as `**/private/**` could refuse every file when a folder above the workspace had that name. An absolute spelling worked out from the call is now compared only with an absolute pattern or ABAC value; new `RuleStore::effective_match_for_absolute_spelling`. Not compiled.
-- **Security:** an ABAC Deny whose value is written with `\` (`C:\app\secrets\`) missed calls with a relative path. It now matches them. Not compiled.
 - Additive, moved from a host, not compiled: `assert_runtime_deny_in_effect`. (bogusyogi/coderight#567)
 - Security: new `names_other_computer(path)` tells a path like `\\server\share` (any mix of slashes, long and device forms) by its text. `exec_reason` on Windows refuses a script or program on another computer instead of opening it from outside the sandbox (bogusyogi/coderight#567).
 - Compatible number kept on purpose: AutoSafe asks before it reads a credential path. This is a security fix that existing hosts should get without a change of requirement.

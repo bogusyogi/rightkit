@@ -1,7 +1,8 @@
 use crate::decision_log::DecisionLog;
-use crate::deny_globs::starts_at_the_top;
+use crate::path_names::{any_spelling, PathNames};
 use crate::types::PermissionDecision;
 use crate::workspace_trust_gate::WorkspaceTrustGate;
+use std::borrow::Cow;
 
 /// A key-value attribute attached to a policy request or subject.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +26,8 @@ pub struct PolicyRequest {
     pub tool: String,
     pub command: Option<String>,
     pub attributes: Vec<Attribute>,
+    /// Set by [`Self::with_path_names`]. Not an attribute: no argument of a call may write it.
+    names: Option<PathNames>,
 }
 
 impl PolicyRequest {
@@ -33,6 +36,7 @@ impl PolicyRequest {
             tool: tool.into(),
             command: None,
             attributes: Vec::new(),
+            names: None,
         }
     }
 
@@ -51,35 +55,39 @@ impl PolicyRequest {
         self
     }
 
-    /// Another way to write the request's `path` (absolute, or relative to the workspace). Only a
-    /// Deny rule's `path` and `file` conditions look at it, and at an absolute one only a condition
-    /// with an absolute value; a `contains` value must also start with the workspace, the part before
-    /// a relative spelling of the same request.
-    pub fn with_path_spelling(self, spelling: impl Into<String>) -> Self {
-        self.with_attribute(PATH_SPELLING, spelling)
+    /// The ways to write the file the request's `path` opens, from a caller that asked the disk.
+    /// Without them the rules judge what the text of the path alone says
+    /// ([`PathNames::lexical`]).
+    pub fn with_path_names(mut self, names: &PathNames) -> Self {
+        self.names = Some(names.clone());
+        self
+    }
+
+    /// The path as the call wrote it, and the ways to write the file it opens.
+    fn path_names(&self) -> Option<(&str, Cow<'_, PathNames>)> {
+        let value = |key: &str| {
+            self.attributes
+                .iter()
+                .find(|attribute| attribute.key == key)
+        };
+        let written = value("path").or_else(|| value("file"))?.value.as_str();
+        let names = match &self.names {
+            Some(names) => Cow::Borrowed(names),
+            None => Cow::Owned(PathNames::lexical(written)),
+        };
+        Some((written, names))
+    }
+
+    /// Whether a condition on `key` is about the path: `path`, `file`, or a copy of the path
+    /// under another name, such as `destination`.
+    fn names_the_path(&self, key: &str, written: &str) -> bool {
+        self.attributes.iter().any(|attribute| {
+            attribute.key == key && (matches!(key, "path" | "file") || attribute.value == written)
+        })
     }
 }
 
-const PATH_SPELLING: &str = "path.spelling";
-
-fn is_path_attribute(key: &str) -> bool {
-    matches!(key, "path" | "file")
-}
-
-/// A written path as the disk opens it. A folder keeps its closing slash, and nothing left is `.`.
-fn opened_path(path: &str) -> String {
-    let mut opened = crate::deny_globs::opened_spelling(path);
-    if opened.is_empty() {
-        opened.push('.');
-    }
-    let folder = path.ends_with('/') || (cfg!(windows) && path.ends_with('\\'));
-    if folder && !opened.ends_with('/') {
-        opened.push('/');
-    }
-    opened
-}
-
-/// A rule's path value as an opened path is written: `./src/` names `src/`.
+/// A rule's path value as names are written: `./src/` names `src/`, and Windows reads `\` as `/`.
 fn opened_value(value: &str) -> String {
     let value = if cfg!(windows) {
         value.replace('\\', "/")
@@ -151,6 +159,46 @@ impl Condition {
             }
         }
     }
+
+    /// The condition on the spellings of one file. A deny also ignores letter case (the disk may,
+    /// and then it is the same file) and reads `\` in its value as `/`.
+    fn matches_file(&self, names: &[String], deny: bool) -> bool {
+        let fold = |text: &str| {
+            if deny {
+                text.to_lowercase()
+            } else {
+                text.to_string()
+            }
+        };
+        let value_of = |text: &str| {
+            let value = fold(&opened_value(text));
+            if deny {
+                value.replace('\\', "/")
+            } else {
+                value
+            }
+        };
+        let names: Vec<String> = names.iter().map(|name| fold(name)).collect();
+        // "Not this file" holds only when no spelling of it is the value.
+        if self.op == CondOp::NotEq {
+            let value = value_of(&self.value);
+            return names.iter().all(|name| *name != value);
+        }
+        let values: Vec<String> = match self.op {
+            CondOp::In | CondOp::StartsWithAny => self
+                .value
+                .split(',')
+                .map(|item| value_of(item.trim()))
+                .collect(),
+            _ => vec![value_of(&self.value)],
+        };
+        values.iter().any(|value| {
+            let one = Condition::new(self.attribute.clone(), self.op, value.clone());
+            any_spelling(&names, value, self.op == CondOp::Contains, |name| {
+                one.matches(&[Attribute::new(self.attribute.clone(), name)])
+            })
+        })
+    }
 }
 
 /// A policy rule matching a tool with conditions and a decision effect.
@@ -191,134 +239,68 @@ impl PolicyRule {
     }
 
     fn matches(&self, req: &PolicyRequest) -> bool {
-        if !tool_matches(&self.tool_match, &req.tool) {
-            return false;
-        }
-
-        if self.conditions.is_empty() {
-            return true;
-        }
-
-        let written = self.conditions.iter().all(|c| c.matches(&req.attributes));
-        match self.effect {
-            PermissionDecision::Allow => written && self.holds_as_opened(req),
-            PermissionDecision::Deny => written || self.matches_respelled_path(req),
-            PermissionDecision::Ask => written,
+        match req.path_names() {
+            Some((written, names)) => {
+                self.holds(req, written, &names.opened)
+                    || self.holds_only_as_written(req, written, &names)
+            }
+            None => self.holds_as_text(req),
         }
     }
 
-    /// An allow on a path must also hold for the file the disk opens: `src/../x` starts with
-    /// `src/` and opens `x`. Only narrows what the written path already matched.
-    fn holds_as_opened(&self, req: &PolicyRequest) -> bool {
-        let paths: Vec<&str> = req
+    fn holds_as_text(&self, req: &PolicyRequest) -> bool {
+        tool_matches(&self.tool_match, &req.tool)
+            && self.conditions.iter().all(|c| c.matches(&req.attributes))
+    }
+
+    /// The text of the call against the text of the rule. Windows reads `\\` as `/` in both.
+    fn holds_as_typed(&self, req: &PolicyRequest, written: &str) -> bool {
+        if !cfg!(windows) {
+            return self.holds_as_text(req);
+        }
+        let slashed = |text: &str| text.replace('\\', "/");
+        let attributes: Vec<Attribute> = req
             .attributes
             .iter()
-            .filter(|attribute| is_path_attribute(&attribute.key))
-            .map(|attribute| attribute.value.as_str())
+            .map(|a| Attribute::new(a.key.clone(), slashed(&a.value)))
             .collect();
-        // Also a copy of the path under another name, such as `destination`.
-        let names_a_path = |attribute: &Attribute| {
-            is_path_attribute(&attribute.key) || paths.contains(&attribute.value.as_str())
-        };
-        let opened: Vec<Attribute> = req
-            .attributes
-            .iter()
-            .map(|attribute| {
-                let mut copy = attribute.clone();
-                if names_a_path(attribute) {
-                    copy.value = opened_path(&attribute.value);
+        tool_matches(&self.tool_match, &req.tool)
+            && self.conditions.iter().all(|condition| {
+                if !req.names_the_path(&condition.attribute, written) {
+                    return condition.matches(&req.attributes);
                 }
-                copy
+                let value = slashed(&condition.value);
+                Condition::new(condition.attribute.clone(), condition.op, value)
+                    .matches(&attributes)
             })
-            .collect();
-        self.conditions.iter().all(|condition| {
-            let mut condition = condition.clone();
-            if req
-                .attributes
-                .iter()
-                .any(|attribute| attribute.key == condition.attribute && names_a_path(attribute))
-            {
-                condition.value = match condition.op {
-                    CondOp::In | CondOp::StartsWithAny => condition
-                        .value
-                        .split(',')
-                        .map(|item| opened_value(item.trim()))
-                        .collect::<Vec<_>>()
-                        .join(","),
-                    _ => opened_value(&condition.value),
-                };
-            }
-            condition.matches(&opened)
-        })
     }
 
-    /// A deny on a path holds however the path is written: `.`/`..`/`//`/`\`, any letter case, and
-    /// the request's other spellings. Only widens what [`Self::matches`] already found.
-    fn matches_respelled_path(&self, req: &PolicyRequest) -> bool {
-        self.conditions.iter().all(|condition| {
-            if !is_path_attribute(&condition.attribute) {
-                return condition.matches(&req.attributes);
-            }
-            let has_path = req
-                .attributes
-                .iter()
-                .any(|attribute| attribute.key == condition.attribute);
-            let value = condition.value.to_lowercase().replace('\\', "/");
-            // The folders above the workspace are no part of what a relative value names, nor of
-            // what `contains` names: `/private/` is a folder anywhere in the workspace.
-            let contains = condition.op == CondOp::Contains;
-            let from_the_top = match condition.op {
-                CondOp::In | CondOp::StartsWithAny => {
-                    value.split(',').any(|item| starts_at_the_top(item.trim()))
+    /// Whether the rule holds with its path conditions judged on `names`, spellings of one file.
+    fn holds(&self, req: &PolicyRequest, written: &str, names: &[String]) -> bool {
+        tool_matches(&self.tool_match, &req.tool)
+            && self.conditions.iter().all(|condition| {
+                if req.names_the_path(&condition.attribute, written) {
+                    condition.matches_file(names, self.effect == PermissionDecision::Deny)
+                } else {
+                    condition.matches(&req.attributes)
                 }
-                _ => starts_at_the_top(&value),
-            };
-            // A `contains` value that starts with the workspace names a place in it, written in full.
-            // The workspace is what stands before a relative spelling in the absolute one.
-            let names_the_workspace = |full: &str| {
-                let full = full.to_lowercase().replace('\\', "/");
-                contains
-                    && req.attributes.iter().any(|relative| {
-                        (is_path_attribute(&relative.key) || relative.key == PATH_SPELLING)
-                            && !starts_at_the_top(&relative.value)
-                            && full
-                                .strip_suffix(&relative.value.to_lowercase().replace('\\', "/"))
-                                .and_then(|head| head.strip_suffix('/'))
-                                .filter(|workspace| !workspace.is_empty())
-                                .and_then(|workspace| value.strip_prefix(workspace))
-                                .is_some_and(|below| below.is_empty() || below.starts_with('/'))
-                    })
-            };
-            let spellings: Vec<Attribute> = req
-                .attributes
-                .iter()
-                .filter(|attribute| {
-                    has_path
-                        && (attribute.key == condition.attribute
-                            || (attribute.key == PATH_SPELLING
-                                && ((from_the_top && !contains)
-                                    || !starts_at_the_top(&attribute.value)
-                                    || names_the_workspace(&attribute.value))))
-                })
-                .flat_map(|attribute| {
-                    [
-                        Some(attribute.value.clone()),
-                        Some(crate::deny_globs::collapse_dots(&attribute.value)),
-                        crate::deny_globs::collapse_dots_as_named(&attribute.value),
-                    ]
-                    .into_iter()
-                    .flatten()
-                })
-                .map(|value| {
-                    let mut value = value.to_lowercase();
-                    if contains && !starts_at_the_top(&value) {
-                        value.insert(0, '/');
-                    }
-                    Attribute::new(condition.attribute.clone(), value)
-                })
-                .collect();
-            Condition::new(condition.attribute.clone(), condition.op, value).matches(&spellings)
-        })
+            })
+    }
+
+    /// A deny or an ask that says nothing of the file that opens, and does of what the call wrote:
+    /// the text itself, or another name of it. A rule without a path condition cannot, and a
+    /// "not equal" names no file.
+    fn holds_only_as_written(&self, req: &PolicyRequest, written: &str, names: &PathNames) -> bool {
+        let mut on_the_path = self
+            .conditions
+            .iter()
+            .filter(|condition| req.names_the_path(&condition.attribute, written))
+            .peekable();
+        self.effect != PermissionDecision::Allow
+            && on_the_path.peek().is_some()
+            && on_the_path.all(|condition| condition.op != CondOp::NotEq)
+            && !self.holds(req, written, &names.opened)
+            && (self.holds_as_typed(req, written) || self.holds(req, written, &names.named))
     }
 }
 
@@ -383,21 +365,37 @@ impl PolicyDecisionPoint {
     /// Returns the effect of the first matching rule, or `PermissionDecision::Ask`
     /// if no rules match.
     pub fn evaluate(&self, req: &PolicyRequest) -> PermissionDecision {
-        for rule in &self.rules {
-            if rule.matches(req) {
-                return rule.effect;
-            }
-        }
-        PermissionDecision::Ask
+        self.matched_rule(req)
+            .map_or(PermissionDecision::Ask, |rule| rule.effect)
     }
 
-    /// Return the first matching rule for a request, if any.
+    /// Return the rule that decides a request, if any.
     ///
-    /// First-match-wins: the first rule whose tool and conditions match is
-    /// returned. Used to surface `policy_source: "abac:<rule-id>"` in the
-    /// permission verdict without losing the rule identity.
+    /// First-match-wins: the first rule whose tool and conditions match, each path condition
+    /// judged on the file the disk opens. What the call wrote can then only tighten: a path Deny
+    /// that matches it denies, and a path Ask turns an Allow (or no rule) into Ask. Used to
+    /// surface `policy_source: "abac:<rule-id>"` in the permission verdict without losing the
+    /// rule identity.
     pub fn matched_rule(&self, req: &PolicyRequest) -> Option<&PolicyRule> {
-        self.rules.iter().find(|r| r.matches(req))
+        let Some((written, names)) = req.path_names() else {
+            return self.rules.iter().find(|rule| rule.matches(req));
+        };
+        let found = self
+            .rules
+            .iter()
+            .find(|rule| rule.holds(req, written, &names.opened));
+        let tighter = |effect| {
+            self.rules.iter().find(|rule| {
+                rule.effect == effect && rule.holds_only_as_written(req, written, &names)
+            })
+        };
+        match found.map(|rule| rule.effect) {
+            Some(PermissionDecision::Deny) => found,
+            Some(PermissionDecision::Ask) => tighter(PermissionDecision::Deny).or(found),
+            _ => tighter(PermissionDecision::Deny)
+                .or_else(|| tighter(PermissionDecision::Ask))
+                .or(found),
+        }
     }
 
     /// Evaluate and return the decision together with the matched rule id.
@@ -816,15 +814,27 @@ mod gated_tests {
     use crate::decision_log::DecisionLog;
     use crate::workspace_trust_gate::{TrustGateState, WorkspaceTrustGate};
 
+    fn opening(path: &str, opened: &[&str]) -> PolicyRequest {
+        let names = PathNames {
+            opened: opened.iter().map(|name| name.to_string()).collect(),
+            named: Vec::new(),
+        };
+        PolicyRequest::new("read_file")
+            .with_attribute("path", path)
+            .with_path_names(&names)
+    }
+
     #[test]
-    fn a_path_deny_holds_for_every_spelling_and_an_allow_for_none_new() {
-        let rule = |effect, op, value: &str| {
-            PolicyRule::new("r", effect, "read_file")
-                .with_condition(Condition::new("path", op, value))
+    fn a_path_deny_holds_for_every_way_the_text_is_written() {
+        let rule = |effect| {
+            PolicyRule::new("r", effect, "read_file").with_condition(Condition::new(
+                "path",
+                CondOp::StartsWith,
+                "secrets/",
+            ))
         };
         let read = |path: &str| PolicyRequest::new("read_file").with_attribute("path", path);
-        let deny = rule(PermissionDecision::Deny, CondOp::StartsWith, "secrets/");
-        let allow = rule(PermissionDecision::Allow, CondOp::StartsWith, "secrets/");
+        let deny = rule(PermissionDecision::Deny);
         for path in [
             "./secrets/x",
             "Secrets/x",
@@ -832,14 +842,12 @@ mod gated_tests {
             "secrets\\x",
         ] {
             assert!(deny.matches(&read(path)), "{path}");
-            assert!(!allow.matches(&read(path)), "{path}");
         }
-        let absolute = read("/ws/secrets/x").with_path_spelling("secrets/x");
-        assert!(deny.matches(&absolute));
-        assert!(!allow.matches(&absolute));
+        assert!(!rule(PermissionDecision::Allow).matches(&read("Secrets/x")));
         assert!(!deny.matches(&read("public/x")));
-        // A spelling alone is not a path.
-        assert!(!deny.matches(&PolicyRequest::new("read_file").with_path_spelling("secrets/x")));
+        // Spellings without a path are no path.
+        let names = PathNames::lexical("secrets/x");
+        assert!(!deny.matches(&PolicyRequest::new("read_file").with_path_names(&names)));
     }
 
     #[test]
@@ -848,32 +856,22 @@ mod gated_tests {
             PolicyRule::new("r", PermissionDecision::Deny, "read_file")
                 .with_condition(Condition::new("path", op, value))
         };
-        let read = |path: &str, spelling: &str| {
-            PolicyRequest::new("read_file")
-                .with_attribute("path", path)
-                .with_path_spelling(spelling)
-        };
-        let main = read("src/main.rs", "/private/tmp/app/src/main.rs");
+        let main = opening(
+            "src/main.rs",
+            &["src/main.rs", "/private/tmp/app/src/main.rs"],
+        );
         assert!(!deny(CondOp::Contains, "private/").matches(&main));
+        assert!(!deny(CondOp::Contains, "/private/").matches(&main));
         assert!(deny(CondOp::StartsWith, "/private/tmp/app/src/").matches(&main));
-        let key = read("secrets/key", "C:/app/secrets/key");
+        assert!(deny(CondOp::Contains, "/private/tmp/app/").matches(&main));
+        let key = opening("secrets/key", &["secrets/key", "C:/app/secrets/key"]);
         assert!(deny(CondOp::StartsWith, "C:\\app\\secrets\\").matches(&key));
-    }
-
-    #[test]
-    fn a_contains_deny_does_not_count_the_folders_above_the_workspace() {
-        let deny = |value: &str| {
-            PolicyRule::new("r", PermissionDecision::Deny, "read_file")
-                .with_condition(Condition::new("path", CondOp::Contains, value))
-        };
-        let read = |path: &str| PolicyRequest::new("read_file").with_attribute("path", path);
-        let main = read("src/main.rs").with_path_spelling("/private/tmp/app/src/main.rs");
-        assert!(!deny("/private/").matches(&main));
-        // A folder at the top of the workspace, written relative.
-        assert!(deny("/private/").matches(&read("private/key")));
-        // A value written in full still finds a path written in full.
-        let full = read("/private/tmp/app/src/main.rs").with_path_spelling("src/main.rs");
-        assert!(deny("/private/tmp/app/").matches(&full));
+        for value in ["/ws/secrets/", "/ws/"] {
+            let secret = opening("secrets/key", &["secrets/key", "/ws/secrets/key"]);
+            assert!(deny(CondOp::Contains, value).matches(&secret), "{value}");
+        }
+        let secret = opening("secrets/key", &["secrets/key", "/ws/secrets/key"]);
+        assert!(!deny(CondOp::Contains, "/ws-2/").matches(&secret));
     }
 
     #[test]
@@ -896,24 +894,6 @@ mod gated_tests {
         }
         assert!(allow("path", CondOp::StartsWith, "./src/").matches(&read("./src/a.rs")));
         assert!(allow("path", CondOp::Eq, ".").matches(&read(".")));
-    }
-
-    #[test]
-    fn a_contains_deny_written_with_the_workspace_finds_the_relative_call() {
-        let deny = |value: &str| {
-            PolicyRule::new("r", PermissionDecision::Deny, "read_file")
-                .with_condition(Condition::new("path", CondOp::Contains, value))
-        };
-        let read = |path: &str| PolicyRequest::new("read_file").with_attribute("path", path);
-        let plain = read("secrets/key").with_path_spelling("/ws/secrets/key");
-        let crooked = read("src/../secrets/key")
-            .with_path_spelling("secrets/key")
-            .with_path_spelling("/ws/secrets/key");
-        for request in [&plain, &crooked] {
-            assert!(deny("/ws/secrets/").matches(request));
-            assert!(!deny("/other/secrets/").matches(request));
-            assert!(!deny("/ws-2/").matches(request));
-        }
     }
 
     #[cfg(not(windows))]

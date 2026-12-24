@@ -677,35 +677,250 @@ fn a_command_in_a_task_or_a_schedule_needs_the_approval_a_shell_call_needs() {
     }
 }
 
+/// Every case of the reviews of the path rules, through the engine. `{ws}` is the workspace.
+/// A rule is `(effect, operator or "rule", value or permission pattern)`. A path without `{ws}`
+/// is called as written and again from the top of the disk.
 #[test]
-fn an_ask_on_the_written_path_does_not_hide_a_deny_on_the_file_it_opens() {
-    use rightkit_agent_policy::{CondOp, Condition, PolicyDecisionPoint, PolicyRule};
-    let mut engine = engine("ask-hides-deny", Vec::new());
-    let root = engine.workspace_root.clone();
-    let rule = |id: &str, effect: PermissionDecision, value: &str| {
-        PolicyRule::new(id, effect, "read_file").with_condition(Condition::new(
-            "path",
-            CondOp::StartsWith,
-            value,
-        ))
+fn path_rules_are_judged_on_the_file_the_disk_opens() {
+    use rightkit_agent_policy::{
+        CondOp, Condition, PolicyDecisionPoint, PolicyRule, Rule, RuleSource, RuleStore,
     };
-    let docs = format!("{}/docs/", root.display());
-    let mut pdp = PolicyDecisionPoint::new();
-    pdp.add_rule(rule("ask-src", PermissionDecision::Ask, "src/"));
-    pdp.add_rule(rule("ask-docs", PermissionDecision::Ask, &docs));
-    pdp.add_rule(rule("deny-kept", PermissionDecision::Deny, "kept/"));
-    let rest = PolicyRule::new("deny-rest", PermissionDecision::Deny, "read_file");
-    pdp.add_rule(rest);
-    engine.set_abac_pdp(Arc::new(pdp));
-    let decide = |path: &str| {
-        let call = ToolCall {
-            name: "read_file".into(),
-            ..call("r1", &serde_json::json!({ "path": path }).to_string())
-        };
-        engine.permission_verdict_for(&call).decision
+    use PermissionDecision::{Allow as A, Ask as Q, Deny as D};
+
+    // ABAC rules, in order: `starts`, `has` (contains), `all` (no condition). Permission rules:
+    // `user` and `project`.
+    type Rules = &'static [(PermissionDecision, &'static str, &'static str)];
+    struct Case(Rules, &'static str, PermissionDecision, PermissionDecision);
+
+    let mut engine = engine("path-rules", Vec::new());
+    let base = engine.workspace_root.clone();
+    // Folders above the workspace that rules name, which must stay out of relative rules.
+    let root = base.join("src").join("private").join("ws");
+    for folder in ["kept", "src/public", "out"] {
+        std::fs::create_dir_all(root.join(folder)).expect("workspace");
+    }
+    std::fs::create_dir_all(base.join("outside")).expect("outside");
+    for file in ["kept/key", "src/a", "src/public/x"] {
+        std::fs::write(root.join(file), "x").expect("file");
+    }
+    engine.workspace_root = root.clone();
+    engine.permission_mode = PermissionMode::Ask;
+    engine.workspace_trust = WorkspaceTrust::Trusted;
+
+    let cases = vec![
+        // An ask cannot hide a deny of the file that opens.
+        Case(
+            &[(Q, "starts", "src/"), (D, "starts", "kept/")],
+            "src/../kept/key",
+            D,
+            D,
+        ),
+        Case(
+            &[(Q, "starts", "src/"), (D, "starts", "{ws}/kept/")],
+            "src/../kept/key",
+            D,
+            D,
+        ),
+        Case(
+            &[(Q, "has", "/src/"), (D, "starts", "kept/")],
+            "kept/key",
+            D,
+            D,
+        ),
+        Case(
+            &[(Q, "starts", "infra/"), (D, "all", "")],
+            "src/../infra/x",
+            Q,
+            Q,
+        ),
+        // A value in full finds the relative call.
+        Case(&[(D, "has", "{ws}/kept/")], "kept/key", D, D),
+        Case(&[(D, "user", "write_file({ws}/kept/*)")], "kept/key", D, D),
+        Case(&[(D, "user", "write_file(Kept/*)")], "KEPT/key", D, D),
+        // A catch-all deny does not refuse what an earlier rule names.
+        Case(&[(Q, "starts", "src/"), (D, "all", "")], "src/", Q, Q),
+        Case(&[(Q, "starts", "src/"), (D, "all", "")], "./src/", Q, Q),
+        Case(&[(Q, "starts", "./src/"), (D, "all", "")], "./src/a", Q, Q),
+        Case(&[(Q, "starts", "{ws}/src/"), (D, "all", "")], "src/a", Q, Q),
+        Case(&[(A, "starts", "{ws}/src/"), (D, "all", "")], "src/a", A, A),
+        Case(&[(A, "starts", "src/"), (D, "all", "")], "./src/a", A, A),
+        // An exception before a wider deny holds however the file is written.
+        Case(
+            &[(A, "starts", "src/public/"), (D, "starts", "src/")],
+            "src/public/x",
+            A,
+            A,
+        ),
+        Case(
+            &[(A, "starts", "src/public/"), (D, "starts", "src/")],
+            "src/./public/x",
+            A,
+            A,
+        ),
+        Case(
+            &[(A, "starts", "{ws}/src/"), (D, "starts", "src/")],
+            "src/a",
+            A,
+            A,
+        ),
+        // What the call wrote can only tighten.
+        Case(
+            &[(A, "starts", "src/"), (D, "starts", "kept/")],
+            "src/../kept/key",
+            D,
+            D,
+        ),
+        Case(
+            &[(A, "starts", "src/"), (D, "all", "")],
+            "src/../kept/key",
+            D,
+            D,
+        ),
+        Case(
+            &[(Q, "starts", "src/"), (D, "has", "..")],
+            "src/../src/a",
+            D,
+            D,
+        ),
+        Case(
+            &[(A, "starts", "src/"), (Q, "has", "..")],
+            "src/../src/a",
+            Q,
+            Q,
+        ),
+        Case(&[(A, "user", "write_file(src/*)")], "src/../kept/key", Q, Q),
+        Case(&[(A, "user", "write_file(src/*)")], "src/a", A, A),
+        Case(&[(A, "user", "write_file({ws}/src/*)")], "src/a", A, A),
+        Case(
+            &[
+                (Q, "project", "write_file({ws}/kept/*)"),
+                (A, "user", "write_file"),
+            ],
+            "kept/key",
+            A,
+            A,
+        ),
+        // Folders above the workspace are no part of a relative rule, unless the call wrote them.
+        Case(&[(D, "has", "/private/")], "src/a", Q, D),
+        Case(&[(D, "user", "write_file(**/private/**)")], "src/a", Q, D),
+    ];
+    #[cfg(unix)]
+    let cases = {
+        use std::os::unix::fs::symlink;
+        let mut cases = cases;
+        symlink("kept", root.join("public")).expect("link to a folder");
+        symlink("../kept", root.join("src/link")).expect("link out of src");
+        symlink("../kept/new", root.join("out/l")).expect("dangling link");
+        symlink(base.join("outside"), root.join("src/away")).expect("link outside");
+        cases.extend([
+            // `//`, `\` and a drive letter are read as the disk reads them.
+            Case(
+                &[(D, "user", "write_file({ws}/kept/*)")],
+                "x:/../kept/key",
+                D,
+                D,
+            ),
+            Case(&[(D, "user", "write_file(kept/*)")], "/{ws}/kept/key", D, D),
+            Case(
+                &[(D, "user", "write_file(kept/*)")],
+                "x\\y/../kept/key",
+                D,
+                D,
+            ),
+            Case(&[(D, "starts", "kept/")], "x\\y/../kept/key", D, D),
+            Case(&[(A, "user", "write_file(x/*)")], "x\\y/../kept/key", Q, Q),
+            // A deny holds for the file a link opens and for the name of the link.
+            Case(&[(D, "starts", "kept/")], "public/key", D, D),
+            Case(&[(D, "starts", "public/")], "public/key", D, D),
+            Case(&[(D, "starts", "public/")], "./public/key", D, D),
+            Case(&[(D, "user", "write_file(public/*)")], "public/key", D, D),
+            Case(
+                &[(Q, "starts", "src/"), (D, "starts", "kept/")],
+                "src/link/key",
+                D,
+                D,
+            ),
+            Case(&[(D, "user", "write_file(kept/*)")], "out/l", D, D),
+            // An allow covers only what the disk opens.
+            Case(
+                &[(A, "starts", "src/"), (D, "starts", "kept/")],
+                "src/link/key",
+                D,
+                D,
+            ),
+            Case(
+                &[(A, "starts", "src/"), (D, "all", "")],
+                "src/link/key",
+                D,
+                D,
+            ),
+            Case(&[(A, "user", "write_file(src/*)")], "src/link/key", Q, Q),
+            Case(&[(A, "user", "write_file(src/*)")], "src/link/new", Q, Q),
+            Case(&[(A, "user", "write_file(src/*)")], "src/away/x", Q, Q),
+            Case(&[(A, "user", "write_file(out/*)")], "out/l", Q, Q),
+            Case(&[(A, "user", "write_file(*)")], "src/link/key", A, A),
+            Case(&[(A, "user", "write_file")], "src/link/key", A, A),
+        ]);
+        cases
     };
-    assert_eq!(decide("src/../kept/key"), PermissionDecision::Deny);
-    assert_eq!(decide("src/a"), PermissionDecision::Ask);
-    // An ask written from the top of the disk keeps its place before the rule for the rest.
-    assert_eq!(decide(&format!("{docs}a")), PermissionDecision::Ask);
+
+    let ws = root.display().to_string();
+    for (number, Case(rules, path, relative, absolute)) in cases.iter().enumerate() {
+        let mut pdp = PolicyDecisionPoint::new();
+        let mut store = RuleStore::new();
+        for (index, (effect, kind, value)) in rules.iter().enumerate() {
+            let value = value.replace("{ws}", &ws);
+            let op = match *kind {
+                "starts" => Some(CondOp::StartsWith),
+                "has" => Some(CondOp::Contains),
+                "all" => None,
+                source => {
+                    let source = if source == "project" {
+                        RuleSource::Project
+                    } else {
+                        RuleSource::User
+                    };
+                    store.add(Rule::new(value, *effect, source));
+                    continue;
+                }
+            };
+            let mut rule = PolicyRule::new(format!("r{index}"), *effect, "*");
+            if let Some(op) = op {
+                rule = rule.with_condition(Condition::new("path", op, value));
+            }
+            pdp.add_rule(rule);
+        }
+        engine.set_abac_pdp(Arc::new(pdp));
+        engine.permission_rules = Some(Arc::new(Mutex::new(store)));
+
+        let written = path.replace("{ws}", &ws);
+        let mut calls = vec![(written, *relative)];
+        if !path.contains("{ws}") {
+            calls.push((format!("{ws}/{path}"), *absolute));
+        }
+        // A tool with a statement, and one nothing is stated about.
+        for (path, expected) in &calls {
+            for tool in ["write_file", "mcp__fs__write"] {
+                // Permission rules here are written for `write_file`; an allow by ABAC or by a
+                // rule needs a statement about the tool.
+                let by_rules = rules
+                    .iter()
+                    .any(|(_, kind, _)| matches!(*kind, "user" | "project"));
+                if tool != "write_file" && (by_rules || *expected != D) {
+                    continue;
+                }
+                let arguments = serde_json::json!({ "path": path, "content": "x" });
+                let call = ToolCall {
+                    name: tool.into(),
+                    ..call("w1", &arguments.to_string())
+                };
+                assert_eq!(
+                    engine.permission_verdict_for(&call).decision,
+                    *expected,
+                    "case {number} {rules:?}: {tool} {path}"
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(&base).expect("clean up");
 }
