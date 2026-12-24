@@ -173,7 +173,9 @@ export function useNeedsYou(client: NeedsClient) {
     client
       .agentState()
       .then((answer) => {
-        if (ticket === latest.current) setStopped(answer.stopped === true);
+        if (ticket !== latest.current) return;
+        setStopped(answer.stopped === true);
+        if (answer.stopped !== true) setResumeError(null);
       })
       .catch(() => {
         if (ticket === latest.current) setStopped(null);

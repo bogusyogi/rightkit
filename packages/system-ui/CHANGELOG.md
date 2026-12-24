@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- The error of a failed resume goes once the agent runs again. Not compiled.
 - Undo on the Storage screen names what could not be put back, instead of closing as if everything had. Not compiled.
 - Windows paths are split on both separators: Storage breadcrumbs are one per folder and end at the drive, and rows get the right kind colour. Not compiled.
 - A failed action stays on screen: the read that follows no longer erases its error on the devices page, the inbox, the needs-you list, the browser sign-ins and the live page, and a failed Done no longer closes the view. Not compiled.
