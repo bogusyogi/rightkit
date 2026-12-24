@@ -3247,6 +3247,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-user-notifications",
  "rightkit-crypto",
+ "rightkit-wait",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

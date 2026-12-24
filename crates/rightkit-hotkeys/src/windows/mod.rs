@@ -36,6 +36,7 @@ use crate::registration::{modifier_bits, HotkeyApi, Registrations, UnregisterFai
 
 pub use crate::hold::HotkeyState;
 
+pub mod hook_host;
 pub mod hub;
 pub mod input_hooks;
 pub mod mouse_hook;

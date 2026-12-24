@@ -270,6 +270,36 @@ impl CardContent {
     }
 }
 
+/// Appends the meters of an account's windows: meters of one group share a titled box, and
+/// `details` go before the first grouped window, or after the last window when none is grouped.
+pub fn push_windows(
+    rows: &mut Vec<Row>,
+    windows: impl IntoIterator<Item = (Option<String>, Row)>,
+    details: Vec<Row>,
+) {
+    let mut details = Some(details);
+    for (group, meter) in windows {
+        if group.is_some() {
+            rows.extend(details.take().into_iter().flatten());
+        }
+        let shares_box = matches!(
+            rows.last(),
+            Some(Row::Group { title, .. }) if Some(title) == group.as_ref()
+        );
+        if let (true, Some(Row::Group { rows: inner, .. })) = (shares_box, rows.last_mut()) {
+            inner.push(meter);
+        } else if let Some(title) = group {
+            rows.push(Row::Group {
+                title,
+                rows: vec![meter],
+            });
+        } else {
+            rows.push(meter);
+        }
+    }
+    rows.extend(details.into_iter().flatten());
+}
+
 /// A card and what each of its buttons does, `A` being the host's action. A button with no
 /// action reads dimmed.
 #[derive(Clone, Debug, PartialEq)]
@@ -297,6 +327,26 @@ impl<A: Clone> Panel<A> {
             content,
             actions,
             head,
+        }
+    }
+
+    /// Gives every slot of the nth [`Row::Session`] the action of the nth process, where that
+    /// session has one.
+    pub fn session_actions(
+        &mut self,
+        processes: Vec<Option<(u32, u64)>>,
+        action: impl Fn(u32, u64) -> A,
+    ) {
+        let rows = self
+            .content
+            .rows
+            .iter()
+            .zip(&mut self.actions)
+            .filter(|(row, _)| matches!(row, Row::Session { .. }));
+        for ((_, slots), process) in rows.zip(processes) {
+            if let Some((pid, started_ms)) = process {
+                slots.fill(Some(action(pid, started_ms)));
+            }
         }
     }
 
