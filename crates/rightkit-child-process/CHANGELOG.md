@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.5.20
+- Fixed: `signal_session`, `suspend_session` and `resume_session` stopped at the first process group that refused the signal (`sudo` in front), so the groups after it kept running. They now signal every group and return that error only when none was reached. Not compiled.
+- Fixed (macOS): on an exFAT or FAT drive, `open` refused photos, transcripts and other documents as programs. It now ignores the execute bit there for a file with an extension; listed extensions and files without one are still refused. Not compiled.
+- Fixed: with fish as the login shell, `env_values` returned nothing, so keys set only in the shell were missing. It now writes a script fish can read. Not compiled.
 - `UsageSampler`: this process's usage once per interval, with the CPU percent since the sample before. Moved from a host.
 
 - Additive, moved from a host: `ReadLedger`, bytes read per named reader against the process total. Not compiled or run.

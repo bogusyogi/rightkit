@@ -182,6 +182,41 @@ export async function applyUpdate({ root = ROOT, version, fetchImpl = fetch, log
   return { previous, version, digests: [...digests.values()], bumped };
 }
 
+/** Every file a daily update may write (applyUpdate, chrome-pins.mjs --apply, the lockfile install). */
+export const UPDATE_WRITES = Object.freeze([
+  "ci/chrome-for-testing.json",
+  "ci/consumer-recipes.json",
+  "ci/consumers/npm/qa/README.md",
+  "ci/consumers/npm/qa/consumer.mjs",
+  "ci/consumers/npm/qa/package.json",
+  "crates/rightkit-browser/CHANGELOG.md",
+  "crates/rightkit-browser/Cargo.toml",
+  "crates/rightkit-browser/src/install.rs",
+  "packages/qa-chrome/CHANGELOG.md",
+  "packages/qa-chrome/package.json",
+  "packages/qa-chrome/src/index.test.ts",
+  "packages/qa-chrome/src/install.test.ts",
+  "packages/qa-chrome/src/install.ts",
+  "packages/qa/CHANGELOG.md",
+  "packages/qa/package.json",
+  "pnpm-lock.yaml",
+  "scripts/ci/publish.test.mjs",
+]);
+
+/** Stages the update's own changes, or nothing when the checkout holds any other change, untracked files included. */
+export function stageUpdate(root = ROOT) {
+  const git = (...args) => {
+    const r = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+    if (r.status !== 0) throw new Error(`git ${args[0]}: ${r.error?.message ?? r.stderr.trim()}`);
+    return r.stdout;
+  };
+  const changed = git("status", "--porcelain", "-z", "--untracked-files=all", "--no-renames").split("\0").filter(Boolean).map((entry) => entry.slice(3));
+  const own = changed.filter((file) => UPDATE_WRITES.includes(file));
+  const others = changed.filter((file) => !UPDATE_WRITES.includes(file));
+  if (!others.length && own.length) git("add", "--", ...own);
+  return { own, others };
+}
+
 async function main(argv) {
   const ci = JSON.parse(fs.readFileSync(path.join(ROOT, "ci", "chrome-for-testing.json"), "utf8"));
   const stable = await stableVersion();

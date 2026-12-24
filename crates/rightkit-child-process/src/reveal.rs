@@ -187,7 +187,8 @@ pub fn plan(
 }
 
 /// Whether the system would run `canonical` rather than show it: a runnable extension, an
-/// execute permission bit on a Unix file, or an application bundle directory.
+/// execute permission bit on a Unix file, or an application bundle directory. The bit is ignored
+/// for a file with an extension on a macOS exFAT or FAT volume, where every file carries it.
 fn is_runnable(canonical: &Path) -> bool {
     if canonical.is_dir() {
         // A folder is runnable only when it is a real application or workflow bundle. A folder
@@ -202,11 +203,55 @@ fn is_runnable(canonical: &Path) -> bool {
     #[cfg(unix)]
     let mode_runs = std::fs::metadata(canonical).is_ok_and(|meta| {
         use std::os::unix::fs::PermissionsExt;
-        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+        let has_extension = canonical.extension().is_some_and(|ext| !ext.is_empty());
+        meta.is_file()
+            && execute_bit_runs(
+                meta.permissions().mode(),
+                has_extension,
+                on_fat_volume(canonical),
+            )
     });
     #[cfg(not(unix))]
     let mode_runs = false;
     extension_runs || mode_runs
+}
+
+#[cfg(unix)]
+fn execute_bit_runs(mode: u32, has_extension: bool, fat_volume: bool) -> bool {
+    mode & 0o111 != 0 && !(fat_volume && has_extension)
+}
+
+/// Whether a `statfs` type name is a file system that stores no permissions.
+#[cfg(any(target_os = "macos", all(unix, test)))]
+fn is_fat_type(name: &[u8]) -> bool {
+    matches!(name, b"exfat" | b"msdos")
+}
+
+/// `false` when the volume cannot be read, so the execute bit still counts.
+#[cfg(target_os = "macos")]
+fn on_fat_volume(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `statfs` is plain data, so all zeroes is a valid value.
+    let mut volume: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: the path is NUL-terminated and `volume` is writable for the whole call.
+    if unsafe { libc::statfs(path.as_ptr(), &mut volume) } != 0 {
+        return false;
+    }
+    let name: Vec<u8> = volume
+        .f_fstypename
+        .iter()
+        .map(|&c| c as u8)
+        .take_while(|&c| c != 0)
+        .collect();
+    is_fat_type(&name)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn on_fat_volume(_path: &Path) -> bool {
+    false
 }
 
 /// A macOS application or workflow bundle: a directory with the bundle extension and a
@@ -550,6 +595,18 @@ mod tests {
             assert_eq!(error.kind(), io::ErrorKind::Unsupported);
         }
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_execute_bit_of_a_fat_volume_counts_only_without_an_extension() {
+        assert!(is_fat_type(b"exfat"));
+        assert!(is_fat_type(b"msdos"));
+        assert!(!is_fat_type(b"apfs"));
+        assert!(!execute_bit_runs(0o755, true, true));
+        assert!(execute_bit_runs(0o755, false, true));
+        assert!(execute_bit_runs(0o755, true, false));
+        assert!(!execute_bit_runs(0o644, false, false));
     }
 
     #[cfg(unix)]

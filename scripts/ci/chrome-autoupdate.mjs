@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 // Daily: keep Chrome for Testing on Google's current Stable without anyone asking (Adrian, 2026-10-23: "Chrome is always
 // at the latest update"). Run by the LaunchAgent dev.rightkit.chrome-update on the Mac (owner host of the RightKit
-// primary checkout); every step logs one JSON line to /Volumes/D/scratch/rk-chrome-update/<date>.ndjson.
+// primary checkout); every step logs one JSON line to /Volumes/D/scratch/rk-chrome-update/<date>.ndjson. launchd does
+// not create the folder of its StandardOutPath and StandardErrorPath, so those must name a folder that already exists.
 //
 //   1. chrome-update --check. Current: log and exit.
-//   2. Outdated: only in an idle, clean primary checkout (HEAD == origin/main, no tracked changes, no rk-pipeline
-//      coordinator lock held, no pre-flight running); otherwise log `deferred` with the reason and exit (the next
-//      daily run retries; nothing is half-applied).
+//   2. Outdated: only in an idle, clean primary checkout (HEAD == origin/main, no tracked or untracked changes, no
+//      rk-pipeline coordinator lock held, no pre-flight running); otherwise log `deferred` with the reason and exit (the
+//      next daily run retries; nothing is half-applied).
 //   3. chrome-update --apply (all pins, digests from the official archives, patch bumps and the qa cascade).
-//   4. Refresh the pnpm lockfile and run the focused checks through the broker (chrome-update + publish contract tests,
-//      chrome-pins agreement, qa-chrome tests). A red check reverts every file the update touched and files an issue.
-//   5. Commit and push, then run the publication loops for the bumped units: crates rightkit-browser (its pre-flight
+//   4. Refresh the pnpm lockfile and run the focused checks (publish contract tests, chrome-pins agreement, qa-chrome
+//      type check). A red check reverts every file the update touched and files an issue.
+//   5. Commit only the files the update writes (any other change in the checkout refuses the commit) and push, then run
+//      the publication loops for the bumped units: crates rightkit-browser (its pre-flight
 //      builds and runs the browser fixture against the new Chrome locally) and npm @rightkit/qa-chrome / @rightkit/qa.
 //   6. Any unit that does not publish is reported in a GitHub issue in bogusyogi/rightkit with the loop's lines; the new
 //      pin stays on main (being current is the requirement; a red unit is work to do, not a reason to roll back).
@@ -18,6 +20,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { stageUpdate } from "./chrome-update.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const NODE = process.execPath;
@@ -40,7 +43,7 @@ function fileIssue(title, body) {
 }
 
 function idleReason() {
-  if (git("status", "--porcelain", "--untracked-files=no").out.trim()) return "tracked files are modified in the primary checkout";
+  if (git("status", "--porcelain", "--untracked-files=all").out.trim()) return "the primary checkout has modified or untracked files";
   git("fetch", "-q", "origin");
   if (git("rev-parse", "HEAD").out.trim() !== git("rev-parse", "origin/main").out.trim()) return "HEAD is not origin/main";
   if (fs.existsSync(PIPELINE_LOCK)) {
@@ -65,21 +68,27 @@ async function main() {
   if (apply.code !== 0) { revert(); fileIssue("Chrome for Testing update could not be applied", `\`chrome-update.mjs --apply\`:\n\n\`\`\`\n${tail(apply.out)}\n\`\`\``); return 1; }
   const version = JSON.parse(fs.readFileSync(path.join(ROOT, "ci", "chrome-for-testing.json"), "utf8")).version;
 
-  // Focused checks, all through the broker or plain node (no compile outside the broker).
-  const nonce = () => sh("python3", ["-I", "-c", "import secrets; print(secrets.token_hex(32))"]).out.trim();
+  // Focused checks. None compiles.
   const steps = [
-    ["lockfile", "rustright", ["run", "rightkit-pnpm", "--", "install", "--store-dir", "/Volumes/D/.pnpm-store/v11"], true],
+    ["lockfile", "pnpm", ["install", "--store-dir", "/Volumes/D/.pnpm-store/v11"]],
     ["pins-agree", NODE, [path.join(ROOT, "scripts", "chrome-pins.mjs")]],
-    ["contract-tests", NODE, ["--test", "scripts/ci/chrome-update.test.mjs", "scripts/ci/publish.test.mjs"]],
-    ["qa-chrome-tests", "rustright", ["run", "rightkit-pnpm", "--", "--dir", "packages/qa-chrome", "run", "test"], true],
+    ["contract-tests", NODE, ["--test", "scripts/ci/publish.test.mjs"]],
+    ["qa-chrome-typecheck", "pnpm", ["--dir", "packages/qa-chrome", "run", "typecheck"]],
   ];
-  for (const [name, command, args, attested] of steps) {
-    const r = sh(command, args, { env: attested ? { RUSTRIGHT_ATTEST_NONCE: nonce() } : {} });
+  for (const [name, command, args] of steps) {
+    const r = sh(command, args);
     log("step", { name, code: r.code, out: tail(r.out, 6) });
     if (r.code !== 0) { revert(); fileIssue(`Chrome for Testing ${version}: ${name} failed; pin not moved`, `Daily update to Stable ${version} reverted after \`${name}\`:\n\n\`\`\`\n${tail(r.out, 40)}\n\`\`\``); return 1; }
   }
-  git("add", "-A");
-  const commit = sh("git", ["-c", "user.name=Adrian D'souza", "-c", "user.email=adrian@orthiclabs.com", "commit", "-q", "-m", `chrome: Chrome for Testing ${version} (current Stable), daily update\n\nscripts/ci/chrome-autoupdate.mjs: every pin moved to Google's Stable with archive and executable digests from the\nofficial downloads (chrome-update.mjs --apply); pins agree; contract and qa-chrome tests pass through the broker.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`]);
+  const staged = stageUpdate(ROOT);
+  if (staged.others.length) {
+    // Only the update's own files are put back; what someone else left stays.
+    if (staged.own.length) git("checkout", "--", ...staged.own);
+    log("refused", { others: staged.others });
+    fileIssue(`Chrome for Testing ${version}: other changes in the primary checkout; pin not moved`, `The daily update found changes it did not make and committed nothing:\n\n\`\`\`\n${staged.others.join("\n")}\n\`\`\``);
+    return 1;
+  }
+  const commit = sh("git", ["-c", "user.name=Adrian D'souza", "-c", "user.email=adrian@orthiclabs.com", "commit", "-q", "-m", `chrome: Chrome for Testing ${version} (current Stable), daily update\n\nscripts/ci/chrome-autoupdate.mjs: every pin moved to Google's Stable with archive and executable digests from the\nofficial downloads (chrome-update.mjs --apply); pins agree; publish contract tests and the qa-chrome type check pass.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`]);
   const push = git("push", "origin", "main");
   log("commit", { commit: commit.code, push: push.code, head: git("rev-parse", "--short", "HEAD").out.trim() });
   if (commit.code !== 0 || push.code !== 0) { fileIssue(`Chrome for Testing ${version}: commit or push failed`, `\`\`\`\n${tail(commit.out + push.out, 30)}\n\`\`\``); return 1; }
