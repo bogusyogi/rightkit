@@ -1277,9 +1277,10 @@ async fn wait_for_process_tree_quiescence(pid: Option<u32>) -> bool {
 async fn terminate_process_tree(child: &mut tokio::process::Child, pid: Option<u32>) {
     let options = rightkit_child_process::TerminationOptions::default()
         .with_grace(Duration::from_millis(500));
-    // `terminate_tree` does nothing for a leader that has exited, so what it left behind is
-    // stopped through its group. A group id is not reused while a member lives, and there is no
-    // await between the check here and the signal. Windows never gets here: it is refused in
+    // `terminate_tree` no longer knows the group of a leader that was already waited for, and the
+    // `try_wait` here waits for an exited one, so what it left behind is stopped through its
+    // group. A group id is not reused while a member lives, and there is no await between the
+    // check here and the signal. Windows never gets here: it is refused in
     // `configure_process_tree`.
     #[cfg(unix)]
     if let (Ok(Some(_)), Some(pgid)) = (child.try_wait(), pid.and_then(std::num::NonZeroU32::new)) {

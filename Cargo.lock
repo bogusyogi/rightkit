@@ -10297,7 +10297,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-demo"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-agent-tools",
@@ -14747,7 +14747,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",

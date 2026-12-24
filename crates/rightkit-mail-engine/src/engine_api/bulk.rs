@@ -9,6 +9,7 @@
 //! UI-free: the Gmail call goes through `modify_labels_if_configured` (`mutations.rs`), which
 //! uses `ctx.remote()`, so tests substitute a fake and never reach the credential store.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::creds::read_creds_from_conn;
-use super::mutations::modify_labels_if_configured;
+use super::mutations::{modify_labels_if_configured, queued_threads};
 use super::settings::{block_on, workspace_creds};
 use super::{finish, guard_on_writer, new_id, parse, EngineCtx, EngineError, Handler};
 use crate::db;
@@ -206,8 +207,11 @@ fn label_changes(
 /// One account's share of a selection.
 #[derive(Default)]
 struct AccountBatch {
+    /// The messages to change in Gmail now: none of a thread in `behind`.
     ids: Vec<String>,
     refs: Vec<ThreadRef>,
+    /// Threads with an older change still queued; this one is queued behind it.
+    behind: HashSet<String>,
 }
 
 type Gathered = (Option<(String, String)>, HashMap<String, AccountBatch>);
@@ -238,8 +242,16 @@ fn batch_by_account(
     let mut batches: HashMap<String, AccountBatch> = HashMap::new();
     for r in refs {
         let ids = db::thread_message_ids(conn, &r.account_id, &r.thread_id)?;
-        let batch = batches.entry(r.account_id.clone()).or_default();
-        batch.ids.extend(ids);
+        let batch = match batches.entry(r.account_id.clone()) {
+            Entry::Occupied(found) => found.into_mut(),
+            Entry::Vacant(free) => free.insert(AccountBatch {
+                behind: queued_threads(conn, &r.account_id, &HashSet::new())?,
+                ..Default::default()
+            }),
+        };
+        if !batch.behind.contains(&r.thread_id) {
+            batch.ids.extend(ids);
+        }
         batch.refs.push(r.clone());
     }
     Ok(batches)
@@ -301,7 +313,7 @@ fn bulk(ctx: &EngineCtx, p: &BulkParams) -> Result<Vec<LabelChange>, String> {
         ctx.write(|conn| {
             for r in account_refs {
                 let mut queued = None;
-                if !remote_ok {
+                if !remote_ok || batch.behind.contains(&r.thread_id) {
                     let op_id = new_id();
                     match db::pending_ops_enqueue(
                         conn,
@@ -372,7 +384,9 @@ fn relabel_threads(ctx: &EngineCtx, p: &RelabelParams) -> Result<Vec<LabelChange
         ctx.write(|conn| {
             for r in account_refs {
                 let mut queued = None;
-                if !remote_ok {
+                let behind =
+                    batch.behind.contains(&r.thread_id) && !(add.is_empty() && remove.is_empty());
+                if !remote_ok || behind {
                     let op_id = new_id();
                     match db::pending_ops_enqueue(
                         conn,
@@ -461,21 +475,40 @@ fn undo(ctx: &EngineCtx, changes: &[LabelChange]) -> Result<(), String> {
         })
         .collect();
     guard_each_account(ctx, &refs, MutationClass::ReversibleMutation, "undo")?;
-    let creds = ctx.read("undo_labels", |c| Ok(read_creds_from_conn(c)))?;
+    // The retries of the changes being undone are dropped below, so nothing waits behind them.
+    let undone: HashSet<&str> = changes
+        .iter()
+        .filter_map(|c| c.pending_op.as_deref())
+        .collect();
+    let (creds, behind) = ctx.read("undo_labels", |c| {
+        let mut behind = HashMap::new();
+        for r in &refs {
+            if let Entry::Vacant(free) = behind.entry(r.account_id.as_str()) {
+                free.insert(queued_threads(c, &r.account_id, &undone)?);
+            }
+        }
+        Ok((read_creds_from_conn(c), behind))
+    })?;
     // Retries to queue, one per thread and label difference, each naming its messages.
     let mut failed: BTreeMap<_, Vec<&str>> = BTreeMap::new();
     for ((account, add, remove), messages) in undo_groups(changes) {
-        let ids: Vec<String> = messages.iter().map(|(_, id)| (*id).to_string()).collect();
+        let (mut queue, send): (Vec<_>, Vec<_>) = messages.into_iter().partition(|(thread, _)| {
+            behind
+                .get(account)
+                .is_some_and(|threads| threads.contains(*thread))
+        });
+        let ids: Vec<String> = send.iter().map(|(_, id)| (*id).to_string()).collect();
         if let Err(e) =
             modify_labels_if_configured(ctx, creds.clone(), account, &ids, &add, &remove)
         {
             eprintln!("[undo_labels] Gmail label change failed: {e}");
-            for (thread, id) in &messages {
-                failed
-                    .entry((account, *thread, add.clone(), remove.clone()))
-                    .or_default()
-                    .push(*id);
-            }
+            queue.extend(send);
+        }
+        for (thread, id) in queue {
+            failed
+                .entry((account, thread, add.clone(), remove.clone()))
+                .or_default()
+                .push(id);
         }
     }
     ctx.write(|conn| {

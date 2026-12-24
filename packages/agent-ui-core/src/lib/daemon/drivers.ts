@@ -161,8 +161,6 @@ export function describeDriverStatusError(error: unknown): {
 
 export type DriverRecoveryReason = "lost_process" | "unsupported_schema" | "lease_expired";
 
-const SUPPORTED_DRIVER_PROTOCOL_VERSIONS = new Set(["app-server-jsonrpc", "stream-json"]);
-
 export function describeDriverRecovery(
   binding: DriverBindingStatus | null,
   statusErrorCode: number | null,
@@ -176,11 +174,9 @@ export function describeDriverRecovery(
   if (binding.lifecycle === "recovery_required") {
     return "lost_process";
   }
-  if (
-    binding.lifecycle === "failed" &&
-    !SUPPORTED_DRIVER_PROTOCOL_VERSIONS.has(binding.version.protocolVersion)
-  ) {
-    return "unsupported_schema";
+  // Only the daemon knows why: a protocol name says nothing about whether it is supported.
+  if (binding.lifecycle === "failed" && binding.failureReason) {
+    return binding.failureReason;
   }
   return null;
 }

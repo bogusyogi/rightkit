@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Comment } from '@eigenpal/docx-editor-core/types/content';
 import type { PagedEditorRef } from '../PagedEditor';
 import type { Document } from '@eigenpal/docx-editor-core/types/document';
-import { PENDING_COMMENT_ID } from '../commentFactories';
+import { PENDING_COMMENT_ID, revisionParentOf } from '../commentFactories';
 import { readCommentPlaces, readCoveredComments, type CommentPlaces } from '../commentPlaces';
 
 interface FloatingCommentBtn {
@@ -152,7 +152,8 @@ export function useCommentManagement({
     const listed = new Set(current.map((c) => c.id));
     const gone = new Set<number>();
     for (const c of current) {
-      if (c.parentId != null || liveIds.has(c.id) || !markedIdsRef.current.has(c.id)) continue;
+      if (c.parentId != null || revisionParentOf(c) != null) continue;
+      if (liveIds.has(c.id) || !markedIdsRef.current.has(c.id)) continue;
       // Redo puts a newer comment over it again.
       if (!commentPlacesRef.current.has(c.id)) gone.add(c.id);
     }

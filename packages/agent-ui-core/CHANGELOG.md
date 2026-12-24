@@ -7,6 +7,11 @@
 - Added `keptDraft` (text added after an unsent composer draft) and `cacheShareTier`, moved from the desktop app. Not compiled.
 - New `runSessionCommand`: `runCommand` with compaction and goals sent to the one session. Not compiled.
 - `providerDraftSaveState` says when the onboarding key step can save. Not compiled.
+- Fixed: with 12 or more matching commands no skill was listed. Matching skills keep up to a third of the list.
+- Fixed: the composer counted its padding as text and never shrank, so a one-line message grew as it was typed and stayed tall after deleting.
+- Fixed: a command or skill whose long description starts with or holds the typed words was not listed.
+- Fixed: a goal action finishing after a switch of session no longer shows the other session's goal there, or blanks the goal shown.
+- Fixed: `describeDriverRecovery` called every failed driver read through the agent runtime an unsupported version. It now goes by the daemon's `failureReason`, which `DriverBindingStatus` now declares.
 - The answer did not appear while it was being written, and a stored event could be lost after a live one. Live events are now shown without moving the resume position. Not compiled.
 - Approving a plan right after picking a mode such as Ask could switch the chat to accept-edits; `resolvePlan` now waits for the pick before approving, and if the pick fails sends nothing and leaves the plan pending. Not compiled.
 - A steer, a slash command (`executeCommand`) or a sent browser annotation could run in the mode before the one just picked; `steerMessage`, `executeCommand` and `sendAnnotation` now wait for the pick and send nothing if it failed. Not compiled.

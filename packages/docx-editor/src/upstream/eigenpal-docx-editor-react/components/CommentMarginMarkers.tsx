@@ -9,6 +9,7 @@
 import type { Comment } from '@eigenpal/docx-editor-core/types/content';
 import { MaterialSymbol } from './ui/Icons';
 import { useTranslation } from '../i18n';
+import { revisionParentOf } from './DocxEditor/commentFactories';
 
 export interface CommentMarginMarkersProps {
   comments: Comment[];
@@ -30,7 +31,7 @@ export function CommentMarginMarkers({
   onMarkerClick,
 }: CommentMarginMarkersProps) {
   const { t } = useTranslation();
-  const rootComments = comments.filter((c) => c.parentId == null);
+  const rootComments = comments.filter((c) => c.parentId == null && revisionParentOf(c) == null);
 
   const markers = rootComments
     .map((comment) => {

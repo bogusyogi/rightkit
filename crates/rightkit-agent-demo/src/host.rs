@@ -1019,6 +1019,7 @@ impl DemoHost {
             ResultKind::Changed => "changed",
             ResultKind::Blocked => "blocked",
             ResultKind::Failed => "failed",
+            ResultKind::Unconfirmed => "unconfirmed",
         };
         let dto = ReceiptDto {
             receipt_id: id.clone(),
