@@ -189,6 +189,7 @@ pub(crate) async fn post_message(
             if let Some(tx) = &existing.interrupt_tx {
                 let _ = tx.send(true);
             }
+            existing.kill_background_shells();
             drop(existing);
             lock_recover(&state.sessions, "sessions").remove(&id);
             state
