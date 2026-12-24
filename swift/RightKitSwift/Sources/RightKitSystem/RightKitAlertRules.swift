@@ -55,6 +55,12 @@ public struct RightKitAlertPlan: Equatable, Sendable {
     public let announced: Bool
     public let seconds: TimeInterval
 
+    /// Shows the alert, and plays its sound only when it has one and the surface took it.
+    @MainActor
+    public func present(show: () -> Bool, play: () -> Void) {
+        if show(), sound { play() }
+    }
+
     /// Nil when the person turned this kind of alert off.
     public static func plan(_ kind: RightKitAlertKind, _ choices: RightKitAlertChoices) -> RightKitAlertPlan? {
         let long: TimeInterval = 6

@@ -300,5 +300,14 @@ public struct RightKitAlertDelivery: Sendable {
         guard announced else { return }
         if prefersBanner || !show() { banner() }
     }
+
+    /// An example the person asked for, so it is given whether or not alerts are on. One choice, never both:
+    /// the banner, or the sound and the surface.
+    @MainActor
+    public func preview(sound: () -> Void = {}, show: () -> Void, banner: () -> Void) {
+        guard !prefersBanner else { return banner() }
+        sound()
+        show()
+    }
 }
 #endif

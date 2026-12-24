@@ -12,6 +12,11 @@ public final class RightKitOneShotSoundPlayer {
         self.log = log
     }
 
+    /// Whether a line given to `log` reports a file that could not be played.
+    public static func isFailure(_ outcome: String) -> Bool {
+        outcome.hasPrefix("outcome=error")
+    }
+
     @discardableResult
     public func play(fileAt url: URL) -> Bool {
         do {

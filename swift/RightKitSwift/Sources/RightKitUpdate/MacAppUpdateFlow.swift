@@ -231,6 +231,14 @@ public final class MacAppUpdateFlow: ObservableObject {
         }
     }
 
+    /// Whether to mark that an update waits: one is pending and no prompt is up to say so.
+    public var unpromptedPending: AnyPublisher<Bool, Never> {
+        $pending.combineLatest($prompt)
+            .map { pending, prompt in pending != nil && prompt == nil }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+
     public var currentVersion: String { host.currentVersion }
 
     /// The state as a JSON object for a settings window in another process.
