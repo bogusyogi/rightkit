@@ -42,6 +42,8 @@
 //                         workspace meet without a conflict); the steps of one of the two would never run
 //   tmpdir-realpath  G26  a test that passes its temp directory to realpath and also compares the unresolved directory: macOS answers
 //                         /private/var/... for /var/... (outdated-command.test.mjs before #1187)
+//   mandatory-floors P9   an entry of packages/release/ownership-mandatory-set.json whose registryMax differs from its min: the header
+//                         says the two are one recorded version, raised together (F15, rightkit#2111)
 //
 // Ratchet: ci/app-check-baseline.json (this checkout's) lists, per repository key (lowercased --repo basename; "rightkit" for
 // this one), the identities `${rule}|${file}|${subject}` (no line numbers) of findings that exist today. A listed finding prints
@@ -881,6 +883,27 @@ function breakingVersion({ root }) {
   return breakingVersionProblems({ units, published: { ...feed.registry?.cargo, ...feed.registry?.npm } });
 }
 
+const MANDATORY_SET = "packages/release/ownership-mandatory-set.json";
+
+/** The mandatory set's header says registryMax records the version its `min` floor was taken from, and that both are raised
+ * together. A file with no such entry is refused too, so a renamed key cannot pass unread. */
+function mandatoryFloors({ root, files }) {
+  if (!files.includes(MANDATORY_SET)) return [];
+  const out = [];
+  let seen = 0;
+  const walk = (value) => {
+    if (value === null || typeof value !== "object") return;
+    if (Object.hasOwn(value, "registryMax")) {
+      seen++;
+      if (value.min !== value.registryMax) out.push({ file: MANDATORY_SET, subject: value.name, problem: `${MANDATORY_SET}: ${value.name} has min ${value.min} and registryMax ${value.registryMax}`, fix: "set both to the same version: the floor and the version it was taken from are raised together" });
+    }
+    Object.values(value).forEach(walk);
+  };
+  walk(readJson(root, MANDATORY_SET));
+  if (!seen) out.push({ file: MANDATORY_SET, subject: "registryMax", problem: `${MANDATORY_SET} is not valid JSON or has no registryMax entry, so its floors cannot be checked`, fix: "restore the file, or change this rule with the shape" });
+  return out;
+}
+
 const appRule = (id) => APP_RULES.find((rule) => rule.id === id) ?? (() => { throw new Error(`packages/release/app-check.mjs has no rule ${id}`); })();
 const APP_RULES_FIRST = ["eol-policy", "file-url", "retired-alias"];
 
@@ -992,6 +1015,7 @@ export const RULES = Object.freeze([
   { id: "publish-route-contract", gap: "G37", run: (o) => publishRouteContract(o) },
   { id: "consumer-copies", gap: "G38", run: (o) => consumerCopies(o) },
   { id: "breaking-version", gap: "G39", run: breakingVersion },
+  { id: "mandatory-floors", gap: "P9", run: mandatoryFloors },
   appRule("retired-alias"),
   // G13-G22, the app defects, in app-check's order.
   ...APP_RULES.filter((rule) => !APP_RULES_FIRST.includes(rule.id)),

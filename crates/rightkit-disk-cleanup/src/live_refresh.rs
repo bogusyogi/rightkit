@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
@@ -51,19 +51,22 @@ pub fn current_event_id() -> u64 {
 /// One live watch at a time: starting or stopping ends the one before.
 pub struct LiveRefresh {
     generation: AtomicU64,
-    failed: AtomicBool,
+    /// The generation that has a change watch running, or 0.
+    running: AtomicU64,
 }
 
 impl LiveRefresh {
     pub const fn new() -> Self {
         LiveRefresh {
             generation: AtomicU64::new(0),
-            failed: AtomicBool::new(false),
+            running: AtomicU64::new(0),
         }
     }
 
+    /// Whether the watch that was last started is following its folder now.
     pub fn live(&self) -> bool {
-        !self.failed.load(Ordering::SeqCst)
+        let running = self.running.load(Ordering::SeqCst);
+        running != 0 && self.current(running)
     }
 
     /// `log_failure` reports a watch thread that could not be started.
@@ -80,10 +83,16 @@ impl LiveRefresh {
             .name(thread_name.into())
             .spawn(move || {
                 host.thread_started();
-                self.follow(&mut host, &root, since, generation)
+                self.follow(&mut host, &root, since, generation);
+                // Only its own mark: a newer watch may already have set one.
+                let _ = self.running.compare_exchange(
+                    generation,
+                    0,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                );
             });
         if let Err(error) = spawned {
-            self.failed.store(true, Ordering::SeqCst);
             log_failure(&format!("live refresh did not start: {error}"));
         }
     }
@@ -108,7 +117,6 @@ impl LiveRefresh {
                 })
                 .unwrap_or(true)
             {
-                self.failed.store(true, Ordering::SeqCst);
                 host.log(
                     "live refresh unavailable: the scanned folder is a link or cannot be read",
                 );
@@ -119,14 +127,14 @@ impl LiveRefresh {
         {
             Ok(watcher) => watcher,
             Err(error) => {
-                self.failed.store(true, Ordering::SeqCst);
                 host.log(&format!(
                     "live refresh unavailable: the change watch did not start ({error})"
                 ));
                 return;
             }
         };
-        self.failed.store(false, Ordering::SeqCst);
+        // `fetch_max`: a slow older start must not take the place of a newer one.
+        self.running.fetch_max(generation, Ordering::SeqCst);
         let mut last_rewalk: Option<Instant> = None;
         let mut poll = POLL;
         while self.current(generation) {
@@ -290,4 +298,45 @@ fn take(watcher: &TypedWatcher) -> Pending {
         }
     }
     pending
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_live_before_a_watch_runs() {
+        assert!(!LiveRefresh::new().live());
+    }
+
+    struct Quiet(PathBuf);
+
+    impl Host for Quiet {
+        fn own_state(&self) -> PathBuf {
+            self.0.clone()
+        }
+        fn log(&self, _line: &str) {}
+        fn stale(&mut self) {}
+        fn apply(&mut self, _changes: Vec<PathBuf>, _lost: bool) {}
+        fn save_if_due(&mut self) {}
+    }
+
+    #[test]
+    fn a_stopped_watch_is_not_live() {
+        static WATCH: LiveRefresh = LiveRefresh::new();
+        let root = std::env::temp_dir().join(format!("rightkit-live-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("followed")).unwrap();
+        let host = Quiet(root.join("state"));
+        WATCH.start("live-test", host, root.join("followed"), 0, |line| {
+            panic!("{line}")
+        });
+        let started = Instant::now();
+        while !WATCH.live() && started.elapsed() < Duration::from_secs(10) {
+            rightkit_wait::named("live test start").settle(Duration::from_millis(20));
+        }
+        assert!(WATCH.live());
+        WATCH.stop();
+        assert!(!WATCH.live());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

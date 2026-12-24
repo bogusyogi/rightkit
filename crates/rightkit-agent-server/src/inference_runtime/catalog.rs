@@ -165,7 +165,47 @@ pub fn stable_catalog_models(value: &serde_json::Value) -> Result<Vec<CatalogMod
     Ok(models)
 }
 
-pub fn catalog_entry_hash(model: &CatalogModel) -> String {
-    let value = serde_json::to_vec(model).unwrap_or_default();
+/// The identity of a model, for the resume fingerprint. The rest of a catalogue row (creation
+/// time, permissions, owner, limits) may differ from one listing to the next. A model the user
+/// declared is its id alone, because nothing else is known when the listing fails; one known only
+/// from the listing also carries the model it is served from.
+pub fn catalog_entry_hash(model: &CatalogModel, declared: bool) -> String {
+    let (root, parent) = if declared {
+        (None, None)
+    } else {
+        (model.root.as_deref(), model.parent.as_deref())
+    };
+    let value = serde_json::to_vec(&(&model.id, root, parent)).unwrap_or_default();
     rightkit_fs::digest::sha256_bytes(AsRef::<[u8]>::as_ref(&value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn listed(root: &str, created: i64) -> CatalogModel {
+        let value = serde_json::json!({"data": [{
+            "id": "m", "root": root, "created": created, "owned_by": "server",
+            "permission": [{"id": format!("perm-{created}")}]
+        }]});
+        stable_catalog_models(&value).unwrap().remove(0)
+    }
+
+    #[test]
+    fn a_model_keeps_its_hash_across_listings_and_a_failed_listing() {
+        let manual = ["m".to_string()];
+        let fallback = apply_direct_model_policy(None, &manual).unwrap().remove(0);
+        assert_eq!(
+            catalog_entry_hash(&listed("weights-a", 1), true),
+            catalog_entry_hash(&fallback, true)
+        );
+        assert_eq!(
+            catalog_entry_hash(&listed("weights-a", 1), false),
+            catalog_entry_hash(&listed("weights-a", 2), false)
+        );
+        assert_ne!(
+            catalog_entry_hash(&listed("weights-a", 1), false),
+            catalog_entry_hash(&listed("weights-b", 1), false)
+        );
+    }
 }

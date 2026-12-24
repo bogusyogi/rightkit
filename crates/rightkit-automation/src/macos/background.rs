@@ -549,18 +549,26 @@ pub fn ax_find(pid: i32, needle: &str, exact: bool) -> Option<Node> {
         if !hit {
             return false;
         }
-        let kept = Node {
+        // Retain only a node that is stored.
+        let keep = || Node {
             el: unsafe { CFRetain(n.el as CFTypeRef) } as usize,
             ..n.clone()
         };
         if n.role == "AXStaticText" {
-            fallback.get_or_insert(kept);
+            if fallback.is_none() {
+                fallback = Some(keep());
+            }
             false
         } else {
-            found = Some(kept);
+            found = Some(keep());
             true
         }
     });
+    if found.is_some() {
+        if let Some(unused) = fallback.take() {
+            unsafe { CFRelease(unused.el as CFTypeRef) };
+        }
+    }
     found.or(fallback)
 }
 
@@ -654,16 +662,28 @@ pub(crate) fn ax_make_key(pid: i32, attrs: &[&str]) -> Vec<(String, i32)> {
                 ));
                 CFRelease(k);
             }
+            CFRelease(w);
         }
+        CFRelease(root);
         out
     }
 }
 unsafe fn first_window(root: CFTypeRef) -> CFTypeRef {
     let a = attr(root, "AXWindows");
-    if a.is_null() || CFArrayGetCount(a) == 0 {
+    if a.is_null() {
         return std::ptr::null();
     }
-    CFRetain(CFArrayGetValueAtIndex(a, 0))
+    if CFGetTypeID(a) != CFArrayGetTypeID() {
+        CFRelease(a);
+        return std::ptr::null();
+    }
+    let w = if CFArrayGetCount(a) == 0 {
+        std::ptr::null()
+    } else {
+        CFRetain(CFArrayGetValueAtIndex(a, 0))
+    };
+    CFRelease(a);
+    w
 }
 
 // ---------- private SkyLight: make a window key without activating the app ----------

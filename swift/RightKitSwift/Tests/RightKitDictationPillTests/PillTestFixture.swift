@@ -139,9 +139,9 @@ enum PillTestFixture {
 
     /// Keep the returned runtime alive for as long as a controller built on it: the reference is unowned.
     @MainActor
-    static func runtime() -> RightKitPillRuntime {
+    static func runtime(timings: RightKitPillTimings = timings()) -> RightKitPillRuntime {
         RightKitPillRuntime(
-            configuration: configuration(),
+            configuration: configuration(timings: timings),
             views: views(),
             callbacks: RightKitPillCallbackQueue(host: host()),
             sounds: nil

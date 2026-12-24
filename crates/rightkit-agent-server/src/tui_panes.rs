@@ -4,6 +4,7 @@
 //! forge fetch. `tui_host.rs` holds one [`PaneState`] and forwards usage, tool
 //! and key events to it.
 
+use crate::git_workspace;
 use crate::tui_projects::{key_matches, TuiSettings, TUI_ACTIONS};
 use rightkit_github::forge_client::{execute_get_blocking, GitHubForgeClient};
 use rightkit_terminal_ui::ci_band::{parse_check_runs, CiBand};
@@ -431,68 +432,16 @@ pub fn hunk_lines(review: &DiffReview) -> Vec<Line<'static>> {
     out
 }
 
-/// Runs `git -C <cwd> <args>` through the shared RightKit runner (hidden console, null stdin or the
-/// given input) with no deadline and no output cap, as the previous direct `Command` calls had.
-/// `cwd` is passed as a `Path`, so a non-UTF-8 workspace path works. Returns the exit success flag,
-/// full stdout, and stderr lines joined with a newline.
-fn run_git(
-    cwd: &Path,
-    args: &[&str],
-    input: Option<&[u8]>,
-) -> Result<(bool, Vec<u8>, String), String> {
-    let mut owned = rightkit_child_process::OwnedCommand::new("git");
-    owned.command_mut().arg("-C").arg(cwd).args(args);
-    let mut options = rightkit_child_process::StreamOptions::new()
-        .stdout_tail_cap(0)
-        .stderr_tail_cap(0);
-    if let Some(bytes) = input {
-        options = options.input(bytes);
-    }
-    let mut stdout = Vec::new();
-    let mut stderr: Vec<String> = Vec::new();
-    let out = rightkit_child_process::run_streaming(
-        owned,
-        &options,
-        &|| false,
-        &mut |chunk: &[u8]| stdout.extend_from_slice(chunk),
-        &mut |line: &str| stderr.push(line.to_string()),
-    )
-    .map_err(|e| e.to_string())?;
-    Ok((
-        out.status.success(),
-        stdout,
-        stderr.join(
-            "
-",
-        ),
-    ))
-}
-
-fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
-    let (ok, stdout, stderr) = run_git(cwd, args, None)?;
-    if !ok {
-        return Err(stderr.trim().to_string());
-    }
-    Ok(String::from_utf8_lossy(&stdout).into_owned())
-}
-
 /// Uncommitted changes of the workspace (tracked files).
 fn git_diff(cwd: &Path) -> Result<String, String> {
-    git(cwd, &["diff", "HEAD", "--no-color", "--no-ext-diff"])
+    let diff = git_workspace::read(cwd, &["diff", "HEAD", "--no-color"])?;
+    Ok(String::from_utf8_lossy(&diff).into_owned())
 }
 
 /// Apply a unified patch to the working tree via `git apply` on stdin.
 fn apply_patch(cwd: &Path, patch: &str) -> Result<(), String> {
-    let (ok, _stdout, stderr) = run_git(
-        cwd,
-        &["apply", "--recount", "--whitespace=nowarn", "-"],
-        Some(patch.as_bytes()),
-    )?;
-    if ok {
-        Ok(())
-    } else {
-        Err(stderr.trim().to_string())
-    }
+    let args = ["apply", "--recount", "--whitespace=nowarn", "-"];
+    git_workspace::write(cwd, &args, Some(patch.as_bytes()))
 }
 
 /// `(owner, repo)` from a GitHub remote URL (https or ssh form).
@@ -526,19 +475,19 @@ fn fetch_branch_ci(cwd: &Path) -> CiFetch {
         Ok(_) => return CiFetch::Unauthenticated,
         Err(_) => return CiFetch::Unauthenticated,
     };
-    let remote = match git(cwd, &["remote", "get-url", "origin"]) {
+    let remote = match git_workspace::read_text(cwd, &["remote", "get-url", "origin"]) {
         Ok(r) => r,
         Err(e) => return CiFetch::Failed(e),
     };
     let Some((owner, repo)) = parse_github_remote(&remote) else {
         return CiFetch::Failed("origin is not a GitHub remote".into());
     };
-    let branch = match git(cwd, &["rev-parse", "--abbrev-ref", "HEAD"]) {
-        Ok(b) => b.trim().to_string(),
+    let branch = match git_workspace::read_text(cwd, &["rev-parse", "--abbrev-ref", "HEAD"]) {
+        Ok(b) => b,
         Err(e) => return CiFetch::Failed(e),
     };
-    let sha = match git(cwd, &["rev-parse", "HEAD"]) {
-        Ok(s) => s.trim().to_string(),
+    let sha = match git_workspace::read_text(cwd, &["rev-parse", "HEAD"]) {
+        Ok(s) => s,
         Err(e) => return CiFetch::Failed(e),
     };
     let client = GitHubForgeClient::new(token);

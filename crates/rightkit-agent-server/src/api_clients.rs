@@ -504,6 +504,7 @@ fn terminate_sessions(state: &DaemonState, ids: &[String]) {
                 if let Some(tx) = &session.interrupt_tx {
                     let _ = tx.send(true);
                 }
+                session.kill_background_shells();
             }
         }
     }

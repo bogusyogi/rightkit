@@ -6,12 +6,12 @@
 - More journey pieces moved out of an app, additive. Names, selectors and words come from the caller:
   - `app_driver::dom`: reads, presses, waits, page-text checks, ticking a drawn control, screenshots, pointer, palette command, control-layout and tooltip asserts, native window frames. `AppDriver::press` and `count` use it.
   - `app_driver::public_command`: one command on an app's public control door.
-  - `desktop_win`: `press_chord`, `focus_desktop`, `PasteTarget` and `play_wav_on_speakers`.
   - `desktop_capture::Rect`: `from_bounds`, `overlaps`, `inside`, `within_width`.
-  - `app_driver`: `suite`, `connect_door`, `refused`, `run_token`. `owner_launch::PassHold`, `snapshot::image_is_running`, `desktop_win::hold_key`, `desktop_mac::play_audio`.
+  - `app_driver`: `suite`, `connect_door`, `refused`, `run_token`. `owner_launch::PassHold`, `snapshot::image_is_running`, `desktop_mac::play_audio`.
   - `app_driver::dom`: palette activation, chosen and usable controls, attribute and text waits, sideways overflow, window pair sampling, report and capture files. `desktop_capture` window lookups.
   - `live_app`: `occurrences`, `word_after`, `package_version`, `readable_copy`.
   - `journeys::adapter::run_single`, `signing::selected_app_binary`, `owner_launch::pass_path`, `live_app::owner_recording`.
+- Removed before any release: `press_chord`, `hold_key`, `focus_desktop`, `foreground_image`, `play_wav_on_speakers`, `DesktopHold` and `PasteTarget` of `desktop_win`, with their two PowerShell scripts. No app used them; the Go package `qa/go/desktopinput` has `PressChord`, `HoldKey`, `ShowDesktop`, `PlayWAV` and `OpenPasteTarget`.
 - Removed before any release: the `step_plugin` module and the `step_plugin_fixture` example, with the dependency `rightkit-env`. Write a step plugin with the Go package `qa/go/stepplugin` (`Serve`, `Product`, `Plugin`). The runner side (the `plugin` module) stays.
 - Journey pieces moved out of an app, additive (bogusyogi/rightkit#2521). The app passes every selector, word, path and environment key:
   - `app_driver`: `AppDriver` over an owner-door app (reads, press, type, waits, health, checked stop, first-run legal gate; page text stays out of errors unless asked for), `Step`, `must`, `check` and a `wait_until` that returns the error.

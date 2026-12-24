@@ -403,6 +403,50 @@ impl DaemonState {
         })
     }
 
+    /// The base URL and key for a provider with no configured route. `saved` is the key stored
+    /// for `provider_id`. The engine's key goes only to the engine's own base URL.
+    pub(crate) fn unrouted_provider_endpoint(
+        provider_id: &str,
+        engine: &EngineConfig,
+        saved: Option<String>,
+    ) -> (String, String) {
+        // An id outside the catalog has no address of its own, so it runs on the engine's
+        // address, where a key saved under that id does not belong.
+        let Some(provider) = rightkit_llm::agent_providers::find_provider(provider_id) else {
+            return (engine.base_url.clone(), engine.api_key.clone());
+        };
+        let normalized = |url: &str| {
+            url::Url::parse(url.trim())
+                .ok()
+                .map(|url| url.as_str().trim_end_matches('/').to_string())
+        };
+        let engine_url = normalized(&engine.base_url);
+        let is_engines = |url: &str| engine_url.is_some() && normalized(url) == engine_url;
+        // OpenCode Go and Zen are one account on one host, so one key serves both.
+        let engines_own = is_engines(provider.base_url)
+            || (matches!(provider.id, "opencode" | "opencode-go")
+                && ["opencode", "opencode-go"].iter().any(|id| {
+                    rightkit_llm::agent_providers::find_provider(id)
+                        .is_some_and(|sibling| is_engines(sibling.base_url))
+                }));
+        let api_key = saved.unwrap_or_else(|| {
+            if engines_own {
+                engine.api_key.clone()
+            } else {
+                String::new()
+            }
+        });
+        (provider.base_url.to_string(), api_key)
+    }
+
+    /// Unit tests never read the machine's key store: it may prompt, and may hold a real key.
+    fn saved_provider_key(provider_id: &str) -> Option<String> {
+        if cfg!(test) {
+            return None;
+        }
+        rightkit_llm::agent_providers::load_api_key(provider_id)
+    }
+
     pub(crate) fn provider_route_for_model(
         &self,
         workspace_config: &rightkit_agent_config::HostConfig,
@@ -429,11 +473,11 @@ impl DaemonState {
             ) {
                 return route;
             }
-            let base_url = rightkit_llm::agent_providers::find_provider(&descriptor.provider_id)
-                .map(|provider| provider.base_url.to_string())
-                .unwrap_or_else(|| fallback.base_url.clone());
-            let api_key = rightkit_llm::agent_providers::load_api_key(&descriptor.provider_id)
-                .unwrap_or_else(|| fallback.api_key.clone());
+            let (base_url, api_key) = Self::unrouted_provider_endpoint(
+                &descriptor.provider_id,
+                fallback,
+                Self::saved_provider_key(&descriptor.provider_id),
+            );
             return crate::provider_client::ProviderRoute {
                 api_key,
                 model_id: rightkit_llm::agent_providers::provider_model_id(
@@ -465,13 +509,15 @@ impl DaemonState {
         }
 
         if crate::model_policy::provider_id_for_model_slug(trimmed) == "minimax" {
-            let provider = rightkit_llm::agent_providers::find_provider("minimax")
-                .expect("minimax provider is part of the built-in catalog");
+            let (base_url, api_key) = Self::unrouted_provider_endpoint(
+                "minimax",
+                fallback,
+                Self::saved_provider_key("minimax"),
+            );
             return crate::provider_client::ProviderRoute {
-                api_key: rightkit_llm::agent_providers::load_api_key("minimax")
-                    .unwrap_or_else(|| fallback.api_key.clone()),
+                api_key,
                 model_id: rightkit_llm::agent_providers::provider_model_id("minimax", trimmed),
-                base_url: provider.base_url.to_string(),
+                base_url,
                 effort,
                 thinking_budget_tokens,
                 disable_thinking,

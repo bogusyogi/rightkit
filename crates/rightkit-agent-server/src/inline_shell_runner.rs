@@ -68,6 +68,10 @@ pub(crate) fn verdict(
 
 /// Run one command that the policy (or the user, on a card) has already allowed.
 pub(crate) fn execute_shell(workspace: &std::path::Path, command: &str) -> ShellOutcome {
+    // Holds in every mode and after an approval, as in the shell tool.
+    if let Some(reason) = rightkit_agent_policy::catastrophic_reason(command) {
+        return ShellOutcome::Denied(format!("catastrophic command: {reason}"));
+    }
     let (program, args): (&str, Vec<&str>) = if cfg!(windows) {
         (
             "powershell",
@@ -154,4 +158,16 @@ pub(crate) fn expand_custom_command(
         workspace: workspace.to_path_buf(),
     };
     rightkit_agent_skills::inline_shell::expand(body, &mut runner)
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_catastrophic_command_is_refused_before_it_starts() {
+        // `exit 0` comes first, so nothing is removed even without the guard.
+        let outcome = execute_shell(std::path::Path::new("."), "exit 0; rm -rf /");
+        assert!(matches!(outcome, ShellOutcome::Denied(_)));
+    }
 }

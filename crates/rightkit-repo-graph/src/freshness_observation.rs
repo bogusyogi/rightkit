@@ -16,7 +16,6 @@
 
 use crate::git_command::{plain_path, run_git};
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -41,15 +40,7 @@ fn run_git_bounded_timeout(
     timeout: Duration,
 ) -> Option<Vec<u8>> {
     let root = plain_path(root);
-    let output = run_git(
-        None,
-        [OsStr::new("-C"), root.as_os_str()]
-            .into_iter()
-            .chain(args.iter().map(OsStr::new)),
-        Some(timeout),
-        max_buffer,
-    )
-    .ok()?;
+    let output = run_git(&root, args, Some(timeout), max_buffer).ok()?;
     (!output.truncated).then_some(output.bytes)
 }
 

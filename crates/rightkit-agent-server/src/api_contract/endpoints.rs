@@ -129,10 +129,26 @@ pub(crate) fn daemon_api_endpoints() -> &'static [ApiEndpoint] {
             list.extend_from_slice(&group_15::ENDPOINT_GROUP_15_CLOUD);
         }
         list.retain(|endpoint| !removed_by_options(endpoint));
-        // A host that retired the workflow gate never mounts the workflow router (rightkit#2385).
-        if rightkit_agent_config::retired_config_keys().contains(&"features.workflows-enabled") {
-            list.retain(|endpoint| !workflow_router_path(endpoint.path));
-        }
+        list
+    })
+}
+
+/// Whether `api_router::build_router` mounts the workflow router: the gate is on and its state
+/// was built.
+pub(crate) fn mounts_workflows(state: &DaemonState) -> bool {
+    state.workflows_feature.is_enabled() && state.workflow_api_state.is_some()
+}
+
+/// [`daemon_api_endpoints`], without the workflow router's routes on a daemon that did not mount
+/// it (rightkit#2385).
+fn mounted_api_endpoints(workflows: bool) -> &'static [ApiEndpoint] {
+    static WITHOUT_WORKFLOWS: std::sync::OnceLock<Vec<ApiEndpoint>> = std::sync::OnceLock::new();
+    if workflows {
+        return daemon_api_endpoints();
+    }
+    WITHOUT_WORKFLOWS.get_or_init(|| {
+        let mut list = daemon_api_endpoints().to_vec();
+        list.retain(|endpoint| !workflow_router_path(endpoint.path));
         list
     })
 }
@@ -235,5 +251,21 @@ mod workflow_path_tests {
             .filter(|endpoint| super::workflow_router_path(endpoint.path))
             .count();
         assert_eq!(dropped, 46);
+    }
+
+    #[tokio::test]
+    async fn a_daemon_with_the_workflow_gate_off_advertises_no_workflow_route() {
+        use axum::{extract::State, response::Json};
+        let state = crate::scratch_state::scratch_daemon();
+        assert!(!super::mounts_workflows(&state));
+        let Json(contract) = super::get_api_contract_handler(State(state.clone())).await;
+        assert!(!contract
+            .endpoints
+            .iter()
+            .any(|endpoint| super::workflow_router_path(endpoint.path)));
+        let Json(document) = super::get_openapi_handler(State(state)).await;
+        let paths = document["paths"].as_object().expect("paths");
+        assert!(!paths.contains_key(&super::openapi_path("/workflows")));
+        assert!(!paths.contains_key(&super::openapi_path("/runs")));
     }
 }

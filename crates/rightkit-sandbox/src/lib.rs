@@ -41,6 +41,7 @@ mod denial;
 mod denial_report;
 mod deny_read;
 mod error;
+mod git_write;
 mod pins;
 mod policy;
 pub mod process_tree;
@@ -79,6 +80,7 @@ pub use deny_read::{
     USERPROFILE_SECRET_FOLDERS,
 };
 pub use error::SandboxError;
+pub use git_write::run_git_write;
 pub use pins::{default_user_dirs, is_interpreter_dir, read_root_is_too_broad, PinHandle};
 pub use policy::{
     ConfinementMode, DenyReadEntry, EnvPolicy, LandlockMode, LoopbackPolicy, NetworkPolicy,

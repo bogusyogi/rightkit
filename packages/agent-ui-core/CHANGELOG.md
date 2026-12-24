@@ -7,6 +7,16 @@
 - Fixed: a command or skill whose long description starts with or holds the typed words was not listed.
 - Fixed: a goal action finishing after a switch of session no longer shows the other session's goal there, or blanks the goal shown.
 - Fixed: `describeDriverRecovery` called every failed driver read through the agent runtime an unsupported version. It now goes by the daemon's `failureReason`, which `DriverBindingStatus` now declares.
+- The answer did not appear while it was being written, and a stored event could be lost after a live one. Live events are now shown without moving the resume position. Not compiled.
+- Approving a plan right after picking a mode such as Ask could switch the chat to accept-edits; `resolvePlan` now waits for the pick before approving, and if the pick fails sends nothing and leaves the plan pending. Not compiled.
+- A steer, a slash command (`executeCommand`) or a sent browser annotation could run in the mode before the one just picked; `steerMessage`, `executeCommand` and `sendAnnotation` now wait for the pick and send nothing if it failed. Not compiled.
+- A goal was stored although a failed mode pick kept it from starting; `createGoal` now waits for the pick before storing it. Not compiled.
+- A message could go out before the mode just picked reached the daemon; `sendMessage`, `orchestrate` and `runCommand` now wait for it and send nothing if it failed. Not compiled.
+- Approving a plan or running a slash command changed the mode unseen; `resolvePlan` and `runCommand` now ask views to read it again (`subscribePermissionModeReads`). Not compiled.
+- One edit to a file with mixed line ends turned every CRLF into LF; lines the edit left alone now keep their own end. Not compiled.
+- One edit turned every CRLF of a file into LF; `keepLineEndings` keeps an all-CRLF file so. Not compiled.
+- Editing a saved connection lost its private-network trust, headers and models; profiles now carry them. Not compiled.
+- A session showed "Ask first" whatever its mode; `permissionLabel(null)` is empty and `SessionRow` has `permissionMode`. Not compiled.
 - **Breaking:** `saveSkill` and `updateMarketplaceSkill` take `expectedFingerprint`; `SkillReadResponse` and `SkillSaveResponse` have `fingerprint`.
 
 - `SkillVersionRecord` has `previousContent`, the text a quarantine replaced.
