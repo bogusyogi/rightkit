@@ -6,7 +6,9 @@ use std::fs;
 use std::path::Path;
 
 use rightkit_repo_graph::bootstrap::scan_source_files;
-use rightkit_repo_graph::watch::{snapshot, EntryKind, EventKind, NativeWatcher, SnapshotConfig};
+use rightkit_repo_graph::watch::{snapshot, EntryKind, SnapshotConfig};
+#[cfg(unix)]
+use rightkit_repo_graph::watch::{EventKind, NativeWatcher};
 
 fn write(root: &Path, path: &str, text: &str) {
     let target = root.join(path);
