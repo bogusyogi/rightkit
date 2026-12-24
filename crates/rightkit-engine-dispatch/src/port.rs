@@ -146,7 +146,8 @@ pub trait AttemptTxn: AttemptRead {
     ) -> Result<bool, Fail>;
     /// Writes the engine identity of a `running` attempt. Returns whether a row changed.
     fn record_engine(&mut self, attempt_id: i64, record: &EngineRecord) -> Result<bool, Fail>;
-    /// Writes what the leftover sweep did, once: a row whose sweep action is already set is left alone.
+    /// Writes what the leftover sweep did, once, and only while the attempt is `running`: a finished row or one
+    /// whose sweep action is already set is left alone.
     fn record_sweep(
         &mut self,
         attempt_id: i64,

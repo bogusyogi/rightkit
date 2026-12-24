@@ -431,8 +431,10 @@ fn dispatch_run(ctx: &Dispatch<'_>, input: Value) -> Result<Value, Fail> {
         verdict.outcome,
         &detail,
     )?;
-    let attempt = load_attempt(&*tx, attempt_id)?;
+    // Saved first: a failed read-back must not roll back the finish of an accepted delivery.
     tx.commit()?;
+    let read = ctx.store.read()?;
+    let attempt = load_attempt(&*read, attempt_id)?;
     let spawned = !matches!(run.ended, Ended::SpawnFailed(_) | Ended::NotStarted(_));
     let state = load_brief(ctx.host, &req.scope, &req.request_id)?.state;
 
