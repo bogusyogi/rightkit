@@ -2,8 +2,9 @@
 
 ## 0.4.0
 - **Security:** a command could replace a session's isolation worktree with a link to another repository's worktree, and the next resume worked there with the workspace's trust. Such a link is now refused and the session runs in the workspace folder. Not compiled.
-- **Security:** a sub-agent that shares its parent's worktree stored it as its own folder, so a resume followed a link a command had put there, out of the workspace. A session whose stored worktree folder is missing or reached through a link is now not resumed. Not compiled.
-- **Security:** a `--yolo` session whose state or `worktrees` folder was a link ran in the real tree without isolation. It now runs there in Ask mode, and nothing is made through the link. Not compiled.
+- **Security:** a sub-agent stored its parent's worktree, or a worktree at a path the caller named, as its own folder, so a resume followed a link a command had put there, out of the workspace. It is now not resumed when that folder, under its top session's workspace or in an engine worktree, is missing or reached through a link. Not compiled.
+- **Security:** a `--yolo` session whose state or `worktrees` folder was a link ran in the real tree without isolation. It is now made in Ask mode, switching it to Bypass is refused, so a `--yolo` run stops with that reason, and nothing is made through the link. Not compiled.
+- A run naming a stored session that could not be resumed showed only "HTTP 409". The message now says the id is taken and to look in the log. Not compiled.
 - One failed read of the trust file, such as while another process replaced it, made a new session untrusted. It is now read up to three times; a missing or damaged file still grants nothing. Not compiled.
 - **Security:** trust that was revoked, or whose record was deleted, stayed in a running daemon until restart, and environments and `GET /workspace/trust` did not read the trust file again. New sessions and `GET /workspace/trust` now follow the file, as does an environment with no running session in its folder; a running session keeps the trust it started with, and so does an environment in its folder. A missing or damaged file grants nothing. Not compiled.
 - An agent on `opencode` got no key when the engine's key was for `opencode-go`, or the reverse. The two share their host and now share that key again. Not compiled.

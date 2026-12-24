@@ -3313,9 +3313,44 @@ fn leads_elsewhere(base: &std::path::Path, below: &std::path::Path) -> bool {
     false
 }
 
-/// False when a stored session root runs through an engine checkout (`<state dir>/worktrees/<name>`
-/// or a pooled one) and it, or anything below it, is no longer reached without a link.
-fn is_unlinked_stored_root(root: &std::path::Path) -> bool {
+impl DaemonState {
+    /// Why `mode` may not be applied to `live`: it calls for the session's own worktree, and a link
+    /// on the way there stops that being made.
+    pub(crate) fn linked_isolation_refusal(
+        &self,
+        live: &LiveSession,
+        mode: rightkit_agent_policy::PermissionMode,
+        trust: rightkit_agent_policy::WorkspaceTrust,
+    ) -> Option<String> {
+        let root = std::path::Path::new(live.workspace_root.trim());
+        let below = std::path::Path::new(rightkit_agent_config::state_dir_name())
+            .join("worktrees")
+            .join(&live.id);
+        (rightkit_agent_policy::TrustPolicy::requires_isolation(mode, trust)
+            // Session create does not look below an empty or filesystem root either.
+            && root.parent().is_some()
+            && leads_elsewhere(root, &below))
+        .then(|| "Bypass is refused: the folder for this session's isolated worktree is a link or cannot be checked".to_string())
+    }
+}
+
+/// False when a stored session root is no longer reached without a link: from `top`, its top
+/// session's root, when it lies under that, and from the folder holding an engine checkout
+/// (`<state dir>/worktrees/<name>` or a pooled one) when it runs through one.
+fn is_unlinked_stored_root(top: &std::path::Path, root: &std::path::Path) -> bool {
+    // A caller may have spelled the root from the canonical form of `top`.
+    let real_top = top.canonicalize().unwrap_or_else(|_| top.to_path_buf());
+    let linked_below_top = root
+        .strip_prefix(top)
+        .or_else(|_| root.strip_prefix(&real_top))
+        .is_ok_and(|rest| {
+            top.parent().is_some()
+                && !rest.as_os_str().is_empty()
+                && !is_unlinked_worktree_folder(top, rest)
+        });
+    if linked_below_top {
+        return false;
+    }
     let state = rightkit_agent_config::state_dir_name();
     let parts: Vec<_> = root.components().collect();
     let first_checkout = parts.windows(3).position(|level| {

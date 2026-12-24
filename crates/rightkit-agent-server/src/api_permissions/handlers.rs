@@ -35,16 +35,16 @@ async fn set_permission_mode_handler(
 }
 
 /// Rule 62: why `mode` may not be applied to `live` now, or `None`. Trust is read live, so a
-/// workspace whose trust was lowered since the session began is refused too.
+/// workspace whose trust was lowered since the session began is refused too. So is `Bypass` where
+/// a link keeps the session out of its own worktree.
 pub(crate) fn permission_mode_refusal(
     state: &DaemonState,
     live: &std::sync::Arc<LiveSession>,
     mode: rightkit_agent_policy::PermissionMode,
 ) -> Option<String> {
-    rightkit_agent_policy::TrustPolicy::bypass_refusal(
-        mode,
-        state.session_workspace_trust(&live.workspace_root),
-    )
+    let trust = state.session_workspace_trust(&live.workspace_root);
+    rightkit_agent_policy::TrustPolicy::bypass_refusal(mode, trust)
+        .or_else(|| state.linked_isolation_refusal(live, mode, trust))
 }
 
 /// The accepted spellings of the `permission-mode` route: the wire names (strict parser) plus the

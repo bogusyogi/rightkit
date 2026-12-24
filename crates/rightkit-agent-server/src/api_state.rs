@@ -244,20 +244,43 @@ mod resume_state_tests {
         std::fs::create_dir_all(worktrees.join("kept-parent")).expect("parent worktree");
         std::fs::create_dir(&outside).expect("outside folder");
         std::os::unix::fs::symlink(&outside, worktrees.join("swapped-parent")).expect("link");
+        // Worktrees at paths a caller named, outside any engine folder.
+        let workspace = scratch.join("workspace");
+        std::fs::create_dir(workspace.join("kept-wt")).expect("named worktree");
+        std::os::unix::fs::symlink(&outside, workspace.join("swapped-wt")).expect("link");
         let storage = SharedStorage::new(
             rightkit_agent_engine_storage::Storage::open_in_memory().expect("in-memory storage"),
         );
-        for (id, parent) in [
-            ("child-of-kept", "kept-parent"),
-            ("child-of-swapped", "swapped-parent"),
+        for (id, parent, root) in [
+            (
+                "child-of-kept",
+                "kept-parent",
+                worktrees.join("kept-parent"),
+            ),
+            (
+                "child-of-swapped",
+                "swapped-parent",
+                worktrees.join("swapped-parent"),
+            ),
+            ("top-of-named", "", workspace.clone()),
+            (
+                "child-in-kept-wt",
+                "top-of-named",
+                workspace.join("kept-wt"),
+            ),
+            (
+                "child-in-swapped-wt",
+                "top-of-named",
+                workspace.join("swapped-wt"),
+            ),
         ] {
             let row = rightkit_agent_engine_storage::SessionRow {
                 id: id.to_string(),
                 title: id.to_string(),
-                workspace_root: worktrees.join(parent).to_string_lossy().into_owned(),
+                workspace_root: root.to_string_lossy().into_owned(),
                 created_at: now_iso(),
                 updated_at: now_iso(),
-                parent_session_id: Some(parent.to_string()),
+                parent_session_id: (!parent.is_empty()).then(|| parent.to_string()),
                 role: None,
                 status: "idle".to_string(),
                 config_json: "{}".to_string(),
@@ -269,6 +292,8 @@ mod resume_state_tests {
         let state = crate::scratch_state::scratch_daemon().with_storage(storage);
         assert!(state.resume_session("child-of-kept").await.is_some());
         assert!(state.resume_session("child-of-swapped").await.is_none());
+        assert!(state.resume_session("child-in-kept-wt").await.is_some());
+        assert!(state.resume_session("child-in-swapped-wt").await.is_none());
     }
 
     #[cfg(unix)]
@@ -282,10 +307,23 @@ mod resume_state_tests {
         std::fs::create_dir_all(&state_dir).expect("state folder");
         std::fs::create_dir(&outside).expect("outside folder");
         std::os::unix::fs::symlink(&outside, state_dir.join("worktrees")).expect("link");
-        let live = crate::scratch_state::scratch_daemon().create_session_with_options(
+        let state = crate::scratch_state::scratch_daemon();
+        let root_text = root.to_str().expect("utf-8 path");
+        // Trusted for this run: an untrusted workspace refuses Bypass whatever the folders are.
+        lock_recover(&state.workspace_trust_store, "test.trust")
+            .projects
+            .insert(
+                crate::api::workspace_trust_key(root_text),
+                crate::api_stores::WorkspaceTrustRecord {
+                    trust: "trusted".to_string(),
+                    approved_by: Some("--trust-workspace".to_string()),
+                    updated_at: String::new(),
+                },
+            );
+        let live = state.create_session_with_options(
             "bypass-through-link",
             None,
-            root.to_str().expect("utf-8 path"),
+            root_text,
             "bypass",
             None,
             SessionRuntimeOptions {
@@ -296,6 +334,15 @@ mod resume_state_tests {
         let mode = *live.permission_mode_tx.as_ref().expect("mode").borrow();
         assert_eq!(mode, rightkit_agent_policy::PermissionMode::Ask);
         assert_eq!(std::path::Path::new(&live.workspace_root), root);
+        // `ensure_session` then applies the run's `--yolo` to the session just made.
+        let again = crate::api_permissions::apply_live_permission_mode(
+            &state,
+            &live,
+            rightkit_agent_policy::PermissionMode::Bypass,
+        );
+        assert!(again.is_err_and(|message| message.contains("is a link")));
+        let mode = *live.permission_mode_tx.as_ref().expect("mode").borrow();
+        assert_eq!(mode, rightkit_agent_policy::PermissionMode::Ask);
         // Nothing was made on the far side of the link.
         assert!(std::fs::read_dir(&outside)
             .expect("outside")
