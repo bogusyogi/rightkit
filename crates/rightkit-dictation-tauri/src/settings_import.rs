@@ -23,6 +23,35 @@ use serde_json::{Map, Value};
 use crate::settings_effects::DictationSurfaces;
 use crate::vocabulary_commands::{add_vocabulary, import_vocabulary, remove_vocabulary};
 
+/// The settings a dictation app takes over from a sibling, in the order shown ([`ImportSpec::keys`]).
+pub const STANDARD_IMPORT_KEYS: &[&str] = &[
+    "dictation_language",
+    "asr_backend",
+    "delivery_method",
+    "push_to_talk",
+    "push_to_talk_key",
+    "middle_mouse_recording",
+    "history_retention",
+    "hotkey_toggle",
+    "hotkey_cancel",
+    "hotkey_open_hub",
+    "input_device",
+    "sound_effects_on",
+    "sound_effects_volume",
+    "media_ducking_on",
+    "audio_conditioning",
+    "asr_compute_profile",
+    "transcript_cleanup",
+    "screenshot_destination",
+    "streaming_insertion",
+];
+
+/// The settings taken over entry by entry ([`ImportSpec::maps`]).
+pub const STANDARD_IMPORT_MAPS: &[&str] = &["snippets", "replacements"];
+
+/// The prefix of a shortcut's key ([`ImportSpec::shortcut_prefix`]).
+pub const STANDARD_SHORTCUT_PREFIX: &str = "hotkey_";
+
 /// The application's words.
 #[derive(Clone, Copy)]
 pub struct ImportText {
@@ -983,6 +1012,28 @@ mod tests {
         let undone = import.rollback(&commit).unwrap();
         assert_eq!(undone.kept, ["history_retention"]);
         assert_eq!(held(), Some(HistoryRetention::Forever));
+    }
+
+    #[test]
+    fn the_standard_lists_offer_the_shared_settings_and_nothing_else() {
+        let (import, _store, root) =
+            import_in!("standard", STANDARD_IMPORT_KEYS, STANDARD_IMPORT_MAPS);
+        let theirs = json!({
+            "schema_version": CURRENT_SCHEMA_VERSION,
+            "dictation_language": "fr",
+            "app_theme": "ember",
+            "snippets": { "theirs": "imported" },
+        });
+        std::fs::write(root.join("source/settings.json"), theirs.to_string()).unwrap();
+        let offered: Vec<String> = import
+            .preview()
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(offered, ["dictation_language", "snippets:theirs"]);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

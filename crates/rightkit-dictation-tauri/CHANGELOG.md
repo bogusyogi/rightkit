@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.0
+- Additive, moved from a host, not compiled: `settings_policy::{STANDARD_BACKEND_POLICY, AUTO_LANGUAGE}` and `settings_import::{STANDARD_IMPORT_KEYS, STANDARD_IMPORT_MAPS, STANDARD_SHORTCUT_PREFIX}`.
 - Tests: `UserHotkeys::register` and `apply_patch` of a gated set in a test or hidden session are refused before the settings are read; `tauri`'s `test` feature is a dev-dependency. Not compiled.
 - Additive, moved from a host, not compiled: `host_session::HostSession` (what a test or hidden session leaves alone: activation recovery, engine boot, focus observer and input hooks), `user_hotkeys::{ShortcutGate, UserHotkeys::{gated, readable_conflict, save_patch, register_and_boot}}`, `quit::release_before_exit`, `window_return::repaste_from_window` and `setup_calibration::CalibrationHost::start_after_meter`.
 - Additive, moved from a host, not compiled: `legal_receipt::save` (feature `host-services`) and `lifecycle::background_sync_busy_reason` (macOS).
