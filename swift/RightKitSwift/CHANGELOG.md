@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- **Breaking**, fixed, not compiled: RightKitToolHosts `WasmTrap(description:)` decides itself whether a trap is fuel exhaustion; `init(description:isOutOfFuel:)` is gone. `WasmComputeHost` now refuses a module whose section size or memory or table count it cannot read, or that does not fit 32 bits; it used to skip its declaration check and leave the module to the engine.
 - Fixed, not compiled: `TextFileEditorModel.save` no longer replaces a file that an agent, a pull or the Files app changed while it was open. The file stays, the text is saved as "name (edited copy)" beside it, `savedCopyURL` holds that place and `saveError` says so.
 - Fixed, not compiled: `TieredProStoreController` takes `clearAccess` and calls it when the store has answered and no purchase is active. Without it a refunded device kept the offline Pro hint for good. A host that passes `saveAccess` passes `clearAccess` too. (audit 030-1)
 - Fixed, not compiled: `RightKitCalculator` reads `**` as `^`: `2*3**2` is 18, it gave 36. A sign binds looser than a power: `-2^2` is -4, it gave 4. (audit 030-2)

@@ -246,6 +246,7 @@ let package = Package(
         .testTarget(name: "RightKitAgentClientTests", dependencies: ["RightKitAgentClient", "RightKitCloudSync", "RightKitLiveActivity", "RightKitStore"], path: "swift/RightKitSwift/Tests/RightKitAgentClientTests"),
         .target(name: "RightKitManagedConfig", path: "swift/RightKitSwift/Sources/RightKitManagedConfig"),
         .target(name: "RightKitToolHosts", path: "swift/RightKitSwift/Sources/RightKitToolHosts"),
+        .testTarget(name: "RightKitToolHostsTests", dependencies: ["RightKitToolHosts"], path: "swift/RightKitSwift/Tests/RightKitToolHostsTests"),
         .target(name: "RightKitCloudProviders", dependencies: ["RightKitCredentials", "RightKitOAuth"], path: "swift/RightKitSwift/Sources/RightKitCloudProviders"),
         .target(name: "RightKitGitHub", dependencies: ["RightKitCredentials", "RightKitOAuth"], path: "swift/RightKitSwift/Sources/RightKitGitHub"),
         .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitAppleCredentials", "RightKitCloudProviders", "RightKitCredentials", "RightKitFS", "RightKitGitHub", "RightKitIntents", "RightKitLLM", "RightKitStore", "RightKitTranscriptContent"], path: "swift/RightKitSwift/Sources/RightKitAgentMobile"),
