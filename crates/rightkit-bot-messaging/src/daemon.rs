@@ -50,6 +50,9 @@ pub trait DaemonClient: Send + Sync {
         after_seq: i64,
     ) -> Result<Vec<ProtocolEvent>, DaemonError>;
 
+    /// The session's newest page of events, oldest first: where a new reader starts from.
+    async fn newest_events(&self, session_id: &str) -> Result<Vec<ProtocolEvent>, DaemonError>;
+
     /// Record a chat-to-session binding for SQL dual-write.
     /// The `target_key` is an opaque/redacted identifier (e.g. redacted chat id).
     async fn record_binding(
@@ -184,6 +187,10 @@ impl DaemonClient for StubDaemon {
             .cloned()
             .collect();
         Ok(filtered)
+    }
+
+    async fn newest_events(&self, session_id: &str) -> Result<Vec<ProtocolEvent>, DaemonError> {
+        self.events_after(session_id, 0).await
     }
 
     async fn record_binding(

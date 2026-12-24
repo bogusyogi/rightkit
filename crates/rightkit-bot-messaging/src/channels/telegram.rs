@@ -406,6 +406,16 @@ impl<D: DaemonClient> TelegramBot<D> {
         Ok((next_seq, replies))
     }
 
+    /// The sequence number of the session's last event, 0 when it has none.
+    pub async fn latest_seq(&self, session_id: &str) -> Result<i64, DaemonError> {
+        match self.daemon.newest_events(session_id).await {
+            Ok(events) => Ok(events.iter().map(event_seq).max().unwrap_or(0)),
+            // A session nothing was ever written to has no events to skip.
+            Err(DaemonError::SessionNotFound(_)) => Ok(0),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Handle an approval button tap. Callback data format: `approve:<tool_call_id>` or
     /// `deny:<tool_call_id>`.
     async fn handle_callback(

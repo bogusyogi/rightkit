@@ -335,3 +335,25 @@ async fn long_poll_loop_recovers_after_transient_telegram_failure() {
     assert_eq!(runtime.consecutive_failures, 0);
     assert_eq!(runtime.next_retry_ms, None);
 }
+
+#[tokio::test]
+async fn a_chat_starts_following_at_the_end_of_the_history() {
+    let event = ProtocolEvent::RunFailed {
+        session_id: "s1".into(),
+        seq: 7,
+        created_at: "t".into(),
+        error: "old".into(),
+        kind: String::new(),
+        hint: String::new(),
+    };
+    let config = TelegramConfig {
+        bot_token: "t".into(),
+        allowed_users: vec![1],
+        default_session: "s1".into(),
+    };
+    let bot = TelegramBot::new(crate::StubDaemon::new().with_events(vec![event]), &config);
+    let (mut sessions, mut cursors) = (HashMap::new(), HashMap::new());
+    follow_chat(&bot, 10, &mut sessions, &mut cursors).await;
+    let (_, replies) = bot.event_replies_after(10, cursors[&10]).await.unwrap();
+    assert!(replies.is_empty());
+}

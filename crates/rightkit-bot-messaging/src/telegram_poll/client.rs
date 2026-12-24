@@ -62,6 +62,32 @@ impl HttpDaemonClient {
             _ => Ok(()),
         }
     }
+
+    async fn history(
+        &self,
+        session_id: &str,
+        query: &str,
+    ) -> Result<Vec<ProtocolEvent>, DaemonError> {
+        let url = format!(
+            "{}/sessions/{}/events/history?{}",
+            self.base_url, session_id, query
+        );
+
+        let resp = self.call(&url, None).await?;
+
+        match resp.status {
+            404 => Err(DaemonError::SessionNotFound(session_id.to_string())),
+            401 => Err(DaemonError::Unauthorized),
+            s if !rightkit_agent_daemon::http_client::is_success(s) => {
+                Err(DaemonError::Http(format!("HTTP {s}")))
+            }
+            _ => {
+                let events: Vec<ProtocolEvent> =
+                    resp.json().map_err(|e| DaemonError::Http(e.to_string()))?;
+                Ok(events)
+            }
+        }
+    }
 }
 
 fn approval_resolution_body(tool_call_id: &str, approved: bool) -> Value {
@@ -180,25 +206,14 @@ impl DaemonClient for HttpDaemonClient {
         session_id: &str,
         after_seq: i64,
     ) -> Result<Vec<ProtocolEvent>, DaemonError> {
-        let url = format!(
-            "{}/sessions/{}/events/history?after={}",
-            self.base_url, session_id, after_seq
-        );
+        self.history(session_id, &format!("after={after_seq}"))
+            .await
+    }
 
-        let resp = self.call(&url, None).await?;
-
-        match resp.status {
-            404 => Err(DaemonError::SessionNotFound(session_id.to_string())),
-            401 => Err(DaemonError::Unauthorized),
-            s if !rightkit_agent_daemon::http_client::is_success(s) => {
-                Err(DaemonError::Http(format!("HTTP {s}")))
-            }
-            _ => {
-                let events: Vec<ProtocolEvent> =
-                    resp.json().map_err(|e| DaemonError::Http(e.to_string()))?;
-                Ok(events)
-            }
-        }
+    async fn newest_events(&self, session_id: &str) -> Result<Vec<ProtocolEvent>, DaemonError> {
+        // A page read backwards from past the last event is the newest one.
+        self.history(session_id, &format!("before={}", i64::MAX))
+            .await
     }
 
     async fn record_binding(
