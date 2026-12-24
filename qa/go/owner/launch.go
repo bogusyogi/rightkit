@@ -524,7 +524,7 @@ type child struct {
 	// quitGrace is OwnerLaunch.QuitGrace.
 	quitGrace time.Duration
 	// release closes the Windows job of a DieWithRunner app; nil otherwise.
-	release   func()
+	release func()
 }
 
 func startChild(cmd *exec.Cmd) (*child, error) {

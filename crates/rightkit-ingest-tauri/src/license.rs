@@ -99,9 +99,14 @@ fn licensing() -> Option<&'static Licensing> {
         .as_ref()
 }
 
-/// Owner-only: an existing directory is tightened too, and a link in its place is refused.
+/// Owner-only, also when it already exists. A folder that cannot be made so (a link, an ACL, a
+/// refused mode change) is still used: tightening it must never lock a paying customer out.
 fn ensure_license_dir(dir: &std::path::Path) -> Result<(), String> {
-    rightkit_fs::private::ensure_private_dir(dir)
+    let Err(error) = rightkit_fs::private::ensure_private_dir(dir) else {
+        return Ok(());
+    };
+    tracing::warn!(target: "rightkit_ingest_tauri", error = %error, "license_dir_not_private");
+    std::fs::create_dir_all(dir)
         .map_err(|error| format!("could not create the licence directory: {error}"))
 }
 
