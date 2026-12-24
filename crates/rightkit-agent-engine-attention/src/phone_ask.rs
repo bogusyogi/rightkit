@@ -171,3 +171,168 @@ pub fn next_retry<E>(
     }
     Err(RetryError::TooMany)
 }
+
+// ---- the question as a task ---------------------------------------------------------------------------------
+
+#[cfg(feature = "host")]
+pub use service::*;
+
+#[cfg(feature = "host")]
+mod service {
+    use std::sync::Arc;
+
+    use rightkit_agent_task_contract::engine_source::local_platform;
+    use rightkit_agent_task_contract::relay_task::{direct_body, DirectAsk};
+    use rightkit_agent_task_journal::Journal;
+    use rightkit_device_link_core::{principal_for, PairedDevice};
+    use rightkit_job_queue::{JobError, JobResult};
+    use serde_json::{json, Value};
+
+    use super::*;
+
+    /// The chat and conversation prefix of a phone's own thread.
+    pub(crate) const PHONE_THREAD: &str = "phone-thread";
+
+    /// The host's task kind and policy for a phone's question, and this computer's device id.
+    pub struct AskTask<'a> {
+        pub kind: &'a str,
+        pub policy_ref: &'a str,
+        pub local_device: Option<String>,
+    }
+
+    pub(crate) fn need_journal(journal: Option<&Arc<Journal>>) -> JobResult<&Arc<Journal>> {
+        journal
+            .ok_or_else(|| JobError::new("journal_unavailable", "the task journal is not running"))
+    }
+
+    /// A phone's view of its finished or running task.
+    pub(crate) fn result_reply(task_id: &str, done: &Value) -> Value {
+        json!({
+            "taskId": task_id,
+            "status": done["status"],
+            "finished": done["finished"],
+            "text": done["result"]["text"],
+            "error": done["error"],
+        })
+    }
+
+    /// A phone's view of the task it cancelled.
+    pub(crate) fn cancel_reply(task_id: &str, view: &Value) -> Value {
+        json!({
+            "taskId": task_id,
+            "status": view["status"],
+            "finished": view["finished"],
+        })
+    }
+
+    /// `ask.start`. `keep` is told the task id, the asking device and the question once it is submitted.
+    pub fn ask_start(
+        record: &PairedDevice,
+        journal: Option<&Arc<Journal>>,
+        params: &Value,
+        task: &AskTask<'_>,
+        keep: impl FnOnce(&str, &str, &str),
+    ) -> JobResult<Value> {
+        let journal = need_journal(journal)?;
+        let question = question_param(params).map_err(JobError::bad_input)?;
+        let client_id = client_param(params).map_err(JobError::bad_input)?;
+        let local = task.local_device.clone().ok_or_else(|| {
+            JobError::new(
+                "not_ready",
+                "this computer's device id is not known yet; try again in a moment",
+            )
+        })?;
+        let device_id = record.device.device_id.clone();
+        let origin_device = device_id.clone();
+        let key = ask_key(&device_id, client_id);
+        if was_cancelled_early(&key) {
+            return Err(JobError::new(
+                "cancelled",
+                "this question was cancelled before it started",
+            ));
+        }
+        let body = direct_body(DirectAsk {
+            kind: task.kind,
+            conversation_id: format!("{PHONE_THREAD}:{device_id}"),
+            utterance_id: key.clone(),
+            idempotency_key: key,
+            origin: principal_for(record),
+            chat: PHONE_THREAD,
+            from_device: device_id,
+            message_id: client_id.to_string(),
+            quote: question.to_string(),
+            target_device_id: local,
+            target_platform: local_platform(),
+            policy_ref: task.policy_ref,
+        })
+        .map_err(|e| JobError::bad_input(format!("question envelope: {e}")))?;
+        let receipt = journal.submit(&body)?;
+        if let Some(task_id) = receipt["task_id"].as_str() {
+            keep(task_id, &origin_device, question);
+        }
+        Ok(json!({
+            "taskId": receipt["task_id"],
+            "deduplicated": receipt["deduplicated"],
+        }))
+    }
+
+    fn own_question<'a>(
+        record: &PairedDevice,
+        journal: Option<&'a Arc<Journal>>,
+        params: &Value,
+        kind: &str,
+    ) -> JobResult<(&'a Arc<Journal>, String)> {
+        let journal = need_journal(journal)?;
+        let not_found = || JobError::new("not_found", "no such question");
+        let id = task_id_param(params).map_err(JobError::bad_input)?;
+        let view = journal.status(id).map_err(|_| not_found())?;
+        let mine = is_own_question(
+            view["kind"].as_str() == Some(kind),
+            view["idempotency_key"].as_str(),
+            &record.device.device_id,
+        );
+        if !mine {
+            return Err(not_found());
+        }
+        Ok((journal, id.to_string()))
+    }
+
+    /// `ask.result`.
+    pub fn ask_result(
+        record: &PairedDevice,
+        journal: Option<&Arc<Journal>>,
+        params: &Value,
+        kind: &str,
+    ) -> JobResult<Value> {
+        let (journal, id) = own_question(record, journal, params, kind)?;
+        let done = journal
+            .result(&id)
+            .map_err(|_| JobError::new("not_found", "no such question"))?;
+        Ok(result_reply(&id, &done))
+    }
+
+    /// `ask.cancel`, by `taskId` or by the `clientMsgId` of a start that may not have arrived yet.
+    pub fn ask_cancel(
+        record: &PairedDevice,
+        journal: Option<&Arc<Journal>>,
+        params: &Value,
+        kind: &str,
+    ) -> JobResult<Value> {
+        let by_client = params.get("clientMsgId").is_some();
+        let (journal, id) = if by_client {
+            let journal = need_journal(journal)?;
+            let client_id = client_param(params).map_err(JobError::bad_input)?;
+            let key = ask_key(&record.device.device_id, client_id);
+            match journal.task_for_key(&key)? {
+                Some(id) => (journal, id),
+                None => {
+                    remember_cancelled_early(&key);
+                    return Ok(cancelled_before_start(client_id));
+                }
+            }
+        } else {
+            own_question(record, journal, params, kind)?
+        };
+        Ok(cancel_reply(&id, &journal.cancel(&id)?))
+    }
+}
