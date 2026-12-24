@@ -2,6 +2,7 @@
 
 ## 0.3.17
 
+- **Fixed: Chrome's helper processes no longer survive a stop on Unix.** Looking for the exit reaped the leader, after which its process group was never signalled. The look no longer reaps, and the group is killed while the unreaped leader still holds its id.
 - **Fixed: a consented real-profile session no longer types into a password field reached by focus or a ref.** The refusal matched only the target string, so `type_text`, `press` and a `fill` by `Target::Ref` passed. The focused element is now checked before every key that could write. A cross-origin frame and a custom element or plain container that could hide a closed shadow root are refused too.
 - **Fixed: an allowed image or script no longer opens its host to a script's `POST`.** A page check recorded `(host, port)` for any resource type and scheme, and the proxy then skipped the callback for it. A pair is now recorded only for an `https`, `wss` or `ws` request whose CONNECT would also pass as `Connect`, and plain-HTTP proxy requests are always decided. Behaviour change: a callback or destination filter that refuses `Connect` to a host now also stops that host's `https` page assets at the proxy.
 - **Fixed: a browser archive with two members of one name is refused, as documented.** Only the last of them was seen, so it was accepted.
