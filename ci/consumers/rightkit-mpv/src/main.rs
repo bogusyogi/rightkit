@@ -1,8 +1,6 @@
 use std::path::PathBuf;
 
-use rightkit_mpv::{
-    find_mpv, Control, Mpv, MpvConfig, MpvError, PlayerState, Source, Status,
-};
+use rightkit_mpv::{find_mpv, Control, Mpv, MpvConfig, MpvError, PlayerState, Source, Status};
 
 fn check(name: &str, ok: bool) {
     if !ok {
@@ -44,8 +42,11 @@ fn main() {
     std::fs::write(&stand_in, b"not mpv").expect("write stand-in");
     check(
         "a relative candidate is skipped",
-        find_mpv(&[PathBuf::from("relative/mpv"), stand_in.clone()], None, None)
-            == Some(stand_in.clone()),
+        find_mpv(
+            &[PathBuf::from("relative/mpv"), stand_in.clone()],
+            None,
+            None,
+        ) == Some(stand_in.clone()),
     );
     check(
         "a relative binary is not launched",
@@ -57,7 +58,10 @@ fn main() {
     check(
         "a flag that loads code is refused",
         matches!(
-            Mpv::start(config(stand_in.clone(), &["--script=x.lua"]), |_: PlayerState| {}),
+            Mpv::start(
+                config(stand_in.clone(), &["--script=x.lua"]),
+                |_: PlayerState| {}
+            ),
             Err(MpvError::Refused(_))
         ),
     );
