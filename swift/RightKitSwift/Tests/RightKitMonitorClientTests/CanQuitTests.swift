@@ -13,9 +13,9 @@ final class CanQuitTests: XCTestCase {
     }
 
     func testQuitNeedsAnActionableProcessThatIsNotSystem() throws {
-        XCTAssertTrue(MonRules.canQuit(try process()))
-        XCTAssertFalse(MonRules.canQuit(try process(canAct: false)))
-        XCTAssertFalse(MonRules.canQuit(try process(refusal: "no")))
-        XCTAssertFalse(MonRules.canQuit(try process(), extraProtectedNames: ["editor"]))
+        XCTAssertTrue(MonProcessRules.canQuit(try process()))
+        XCTAssertFalse(MonProcessRules.canQuit(try process(canAct: false)))
+        XCTAssertFalse(MonProcessRules.canQuit(try process(refusal: "no")))
+        XCTAssertFalse(MonProcessRules.canQuit(try process(), extraProtectedNames: ["editor"]))
     }
 }
