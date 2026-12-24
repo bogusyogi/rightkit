@@ -360,6 +360,16 @@ fn parse_whisper_cli_language(json: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Whether a decode set to `configured_lang` that resolved to `resolved` heard English. A locked
+/// language is what was decoded; `auto` is English only if whisper.cpp said so.
+pub(crate) fn heard_english(configured_lang: &str, resolved: Option<i32>) -> bool {
+    if configured_lang == "auto" {
+        resolved.and_then(whisper_language_code) == Some("en")
+    } else {
+        configured_lang == "en"
+    }
+}
+
 fn whisper_language_code(lang_id: i32) -> Option<&'static str> {
     WHISPER_LANGUAGES.get(lang_id as usize).copied()
 }
@@ -452,6 +462,17 @@ mod tests {
         assert_eq!(id, 6);
         assert_eq!(whisper_language_code(id), Some("fr"));
         assert_eq!(whisper_language_code(99), Some("yue"));
+    }
+
+    #[test]
+    fn english_is_heard_only_when_locked_or_detected() {
+        let english = whisper_language_id("en".to_string());
+        let german = whisper_language_id("de".to_string());
+        assert!(heard_english("en", None));
+        assert!(heard_english("auto", english));
+        assert!(!heard_english("auto", german));
+        assert!(!heard_english("auto", None));
+        assert!(!heard_english("pt", english));
     }
 
     #[test]

@@ -8,7 +8,9 @@
 //! [`MAX_SLICES`] slices is a `Limit`, and a chart wider than the caller's width is `TooWide`.
 
 use super::output::{Cell, finish};
+use super::parse::check_label;
 use super::{MAX_LABEL, RenderError};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const MAX_SLICES: usize = 12;
 const BAR_WIDTH: usize = 24;
@@ -20,8 +22,39 @@ struct Slice {
     shown: String,
 }
 
+/// Titles are plain text: no control, bidi-control or zero-width characters.
 fn safe_text(text: &str) -> bool {
-    !text.is_empty() && text.chars().all(|c| !c.is_control())
+    !text.is_empty()
+        && text.chars().all(|c| {
+            !c.is_control()
+                && !matches!(
+                    c,
+                    '\u{061C}'
+                        | '\u{200E}'
+                        | '\u{200F}'
+                        | '\u{202A}'..='\u{202E}'
+                        | '\u{2066}'..='\u{2069}'
+                )
+                && UnicodeWidthChar::width(c).is_some_and(|width| width > 0)
+        })
+}
+
+/// One cell per column: a wide character is followed by a placeholder that `finish` drops.
+fn text_cells(text: &str) -> Vec<Cell> {
+    let mut cells = Vec::new();
+    for symbol in text.chars() {
+        cells.push(Cell {
+            symbol,
+            role: super::Role::Text,
+        });
+        for _ in 1..UnicodeWidthChar::width(symbol).unwrap_or(1) {
+            cells.push(Cell {
+                symbol: '\0',
+                role: super::Role::Text,
+            });
+        }
+    }
+    cells
 }
 
 /// `"Dogs" : 75` -> (`Dogs`, `75`).
@@ -33,12 +66,8 @@ fn parse_row(line: &str) -> Result<Slice, RenderError> {
         .strip_prefix(':')
         .ok_or(RenderError::Unsupported)?
         .trim();
-    if !safe_text(label) {
-        return Err(RenderError::Unsupported);
-    }
-    if label.chars().count() > MAX_LABEL {
-        return Err(RenderError::Limit);
-    }
+    // Same label rules as the other families: display width, no markup, no zero-width text.
+    check_label(label)?;
     // Digits with an optional single point: no sign, exponent, NaN or infinity.
     let digits_ok = !value_text.is_empty()
         && value_text.chars().all(|c| c.is_ascii_digit() || c == '.')
@@ -98,7 +127,7 @@ pub(super) fn render(
         }
         slices.push(parse_row(line)?);
     }
-    if !title.is_empty() && (!safe_text(&title) || title.chars().count() > 4 * MAX_LABEL) {
+    if !title.is_empty() && (!safe_text(&title) || title.width() > 4 * MAX_LABEL) {
         return Err(RenderError::Unsupported);
     }
     if slices.is_empty() {
@@ -109,11 +138,7 @@ pub(super) fn render(
         return Err(RenderError::Unsupported);
     }
 
-    let label_width = slices
-        .iter()
-        .map(|s| s.label.chars().count())
-        .max()
-        .unwrap_or(0);
+    let label_width = slices.iter().map(|s| s.label.width()).max().unwrap_or(0);
     let share_text = |slice: &Slice| format!("{:.1}%", slice.value * 100.0 / total);
     let tail_width = |slice: &Slice| {
         let share = share_text(slice).chars().count();
@@ -127,7 +152,7 @@ pub(super) fn render(
     // label, space, bar, space, share (and the value in brackets).
     let fixed = label_width + 1 + 1 + widest_tail;
     let bar_width = BAR_WIDTH.min(max_width.saturating_sub(fixed));
-    if bar_width < MIN_BAR_WIDTH {
+    if bar_width < MIN_BAR_WIDTH || title.width() > max_width {
         return Err(RenderError::TooWide);
     }
 
@@ -137,14 +162,14 @@ pub(super) fn render(
         role: super::Role::Text,
     };
     if !title.is_empty() {
-        rows.push(title.chars().map(text_cell).collect());
+        rows.push(text_cells(&title));
     }
     for slice in &slices {
         let mut row: Vec<Cell> = Vec::new();
-        row.extend(slice.label.chars().map(text_cell));
+        row.extend(text_cells(&slice.label));
         row.extend(std::iter::repeat_n(
             text_cell(' '),
-            label_width - slice.label.chars().count() + 1,
+            label_width - slice.label.width() + 1,
         ));
         let filled = ((slice.value / total) * bar_width as f64).round() as usize;
         let filled = filled.min(bar_width);
