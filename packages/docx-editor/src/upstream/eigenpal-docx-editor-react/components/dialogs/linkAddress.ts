@@ -1,4 +1,4 @@
-const EMAIL = /^[^\s@/:?#]+@[^\s@/:?#]+\.[^\s@/:?#]+$/;
+const EMAIL = /^[^\s@/:?#]+@[^\s@/:?#]+\.[^\s@/:?#]+(?:\?\S*)?$/;
 /** Addresses that are complete as typed: web, FTP, mail, phone, and a bookmark in this document. */
 const COMPLETE = /^(?:(?:https?|ftp):\/\/|mailto:|tel:|#)/i;
 

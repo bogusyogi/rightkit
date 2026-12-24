@@ -1197,6 +1197,10 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     setHfEditIsFirstPage,
   });
   commitHeaderFooterRef.current = commitHeaderFooter;
+  // The header editor has a document of its own, which read mode does not guard.
+  useEffect(() => {
+    if (readOnly) closeHeaderFooter();
+  }, [readOnly, closeHeaderFooter]);
 
   // Container styles - using overflow: auto so sticky toolbar works
   const containerStyle: CSSProperties = {

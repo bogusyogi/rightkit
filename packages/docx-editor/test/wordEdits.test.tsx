@@ -68,6 +68,14 @@ describe("find and replace", () => {
     expect(find.getState()).toEqual({ count: 3, activeIndex: 2 });
   });
 
+  it("says that nothing is left when Replace all finds no match any more", async () => {
+    const { word, find, does } = await open(run("foo"));
+    does(() => find.find("foo", plain));
+    act(() => word.view().dispatch(word.view().state.tr.insertText("bar", 1, 4)));
+    does(() => find.replaceAll("x"));
+    expect(find.getState()).toEqual({ count: 0, activeIndex: -1 });
+  });
+
   it("keeps the match's own formatting at the edge of a run", async () => {
     const { word, find, does } = await open(run("Hello ") + bold("World") + run("ly good"));
     does(() => find.find("World", plain));
@@ -96,6 +104,7 @@ describe("link addresses", () => {
   it.each([
     ["example.com", "https://example.com"],
     ["me@example.com", "mailto:me@example.com"],
+    ["me@example.com?subject=Hello", "mailto:me@example.com?subject=Hello"],
     ["HTTP://example.com", "HTTP://example.com"],
     ["MailTo:me@example.com", "MailTo:me@example.com"],
     ["#Chapter", "#Chapter"],
@@ -148,6 +157,19 @@ describe("the link dialog", () => {
     expect(xml).toContain('w:anchor="New"');
     expect(xml).not.toContain('w:anchor="Old"');
   });
+
+  it("adds a link beside the one the cursor only touches", async () => {
+    const word = await openWord(await wordFile({ body: para("0B000001", run("See ") + linkTo("Old", "here") + run(" now")) }));
+    select(word, 5);
+    await word.openLink();
+    const address = await screen.findByLabelText(/url|address/i);
+    fireEvent.change(address, { target: { value: "#New" } });
+    fireEvent.keyDown(address, { key: "Enter" });
+    await pause(50);
+    const xml = await readPart(await word.save(), "word/document.xml");
+    expect(xml).toContain('w:anchor="New"');
+    expect(xml).toContain('w:anchor="Old"');
+  });
 });
 
 describe("Enter on Cancel", () => {
@@ -186,6 +208,7 @@ describe("read mode", () => {
     await word.openHeader();
     await word.typeInHeader("Kept ");
     await word.read(true);
+    expect(document.querySelector(".hf-inline-editor")).toBeNull();
     expect(await readHeaders(await word.save())).toContain("Kept ");
   });
 });

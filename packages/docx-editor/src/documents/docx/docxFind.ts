@@ -240,8 +240,8 @@ export function createDocxFindController(
           tr = replaceRange(tr, r, replacementText(view.state.doc, r, replacement));
         }
         view.dispatch(tr);
-        rescan(true);
       }
+      rescan(true);
       return result();
     },
     clear() {

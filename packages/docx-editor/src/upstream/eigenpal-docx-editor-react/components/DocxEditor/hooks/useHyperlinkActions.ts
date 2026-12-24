@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
 import {
   findHyperlinkRangeAt,
+  getHyperlinkAttrs,
   setHyperlink,
   removeHyperlink,
   insertHyperlink,
@@ -37,8 +38,9 @@ export function useHyperlinkActions({
       const url = data.url || '';
       const tooltip = data.tooltip;
       const { empty } = view.state.selection;
-      // With only the cursor in a link, that link is the one being edited.
-      const hit = empty ? findHyperlinkRangeAt(view.state) : null;
+      // With only the cursor in a link, that link is the one being edited. One the cursor only
+      // touches is not: the dialog was opened empty, for a new link.
+      const hit = empty && getHyperlinkAttrs(view.state) ? findHyperlinkRangeAt(view.state) : null;
 
       if (hit) {
         const mark = view.state.schema.marks.hyperlink.create({ href: url, tooltip });
