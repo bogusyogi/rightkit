@@ -108,6 +108,11 @@ impl SessionEngine {
         // Ending the turn here, once, on every path back through this
         // funnel, is equivalent to catching each exit individually but
         // cannot miss one.
+        // Once a turn ends unstopped its shells are earlier work, which a later stop leaves
+        // alone. After a stop the baseline stays for the watchers that have yet to run.
+        if !self.interrupt_rx.as_ref().is_some_and(|rx| *rx.borrow()) {
+            self.protect_running_background_shells();
+        }
         self.end_active_run();
         self.prune_resolved_approval_markers();
         // Tools rule 58 `Interrupt`: fires once when a turn is interrupted
@@ -124,6 +129,7 @@ impl SessionEngine {
 
     async fn submit_user_message_turn(&mut self, text: &str) -> Result<String, EngineError> {
         self.begin_run_changes().map_err(EngineError::RunChanges)?;
+        self.protect_running_background_shells();
         self.assurance_context_injected = false;
         self.sentinel_run_id = None;
         if self.sentinel_client.is_none() {
@@ -1323,21 +1329,7 @@ impl SessionEngine {
             if let Some(prices) = &request_prices {
                 self.usage.use_prices(prices.as_ref());
             }
-            self.usage.record_with_retention(
-                response.prompt_tokens,
-                response.completion_tokens,
-                response.cache_read_tokens,
-                response.cache_creation_tokens,
-                request_cache_retention,
-            );
-            // A charge the provider itself reported is the cost of this request: it replaces the
-            // estimate just added.
-            if let Some(billed) = stream_persistence.provider_cost_usd {
-                self.usage.bill_last_record(billed);
-            }
-            self.usage
-                .record_reasoning(stream_persistence.reasoning_tokens);
-            self.observe_compaction_accounting();
+            self.record_reply_usage(&response, &stream_persistence, request_cache_retention);
             // ENG-85: surface explicit cache-breakpoint hit/cost accounting
             // at the point the turn loop has just learned this turn's cache
             // token split, so anything observing this session's tracing
@@ -1355,30 +1347,7 @@ impl SessionEngine {
                     "prompt cache accounting for this turn"
                 );
             }
-            let (ptok, ctok, cost, ctx_tok) = (
-                // Cumulative session totals (uncached input / output), like the
-                // cache and cost counters carried by the same event.
-                self.usage.prompt_tokens.min(i32::MAX as u64) as i32,
-                self.usage.completion_tokens.min(i32::MAX as u64) as i32,
-                self.usage.cost_usd,
-                self.usage.context_tokens as i32,
-            );
-            let cost_known = self.usage.cost_is_known();
-            let cost_billed = self.usage.cost_is_billed();
-            self.emit(|seq| ProtocolEvent::UsageUpdated {
-                session_id: sid.clone(),
-                seq,
-                created_at: now_iso(),
-                prompt_tokens: ptok,
-                completion_tokens: ctok,
-                cost_usd: cost,
-                context_tokens: ctx_tok,
-                context_percent: self.usage.context_percent(0),
-                cache_read_tokens: self.usage.cache_read_tokens as i32,
-                cache_creation_tokens: self.usage.cache_creation_tokens as i32,
-                cost_known,
-                cost_billed,
-            });
+            self.emit_usage_totals(&sid);
             self.emit_turn_usage(
                 &sid,
                 response.prompt_tokens,
@@ -1691,6 +1660,93 @@ impl SessionEngine {
             .await
     }
 
+    /// Add a finished reply's tokens and cost to the session totals. Called once per reply.
+    fn record_reply_usage(
+        &mut self,
+        response: &crate::llm::LlmResponse,
+        persistence: &StreamPersistence,
+        retention: crate::llm::CacheRetention,
+    ) {
+        self.usage.record_with_retention(
+            response.prompt_tokens,
+            response.completion_tokens,
+            response.cache_read_tokens,
+            response.cache_creation_tokens,
+            retention,
+        );
+        // A charge the provider itself reported is the cost of this request: it replaces the
+        // estimate just added.
+        if let Some(billed) = persistence.provider_cost_usd {
+            self.usage.bill_last_record(billed);
+        }
+        self.usage.record_reasoning(persistence.reasoning_tokens);
+        self.observe_compaction_accounting();
+    }
+
+    fn emit_usage_totals(&self, sid: &str) {
+        // Cumulative session totals (uncached input / output), like the cache and cost
+        // counters carried by the same event.
+        let prompt_tokens = self.usage.prompt_tokens.min(i32::MAX as u64) as i32;
+        let completion_tokens = self.usage.completion_tokens.min(i32::MAX as u64) as i32;
+        let cost_usd = self.usage.cost_usd;
+        let context_tokens = self.usage.context_tokens as i32;
+        let cost_known = self.usage.cost_is_known();
+        let cost_billed = self.usage.cost_is_billed();
+        self.emit(|seq| ProtocolEvent::UsageUpdated {
+            session_id: sid.to_string(),
+            seq,
+            created_at: now_iso(),
+            prompt_tokens,
+            completion_tokens,
+            cost_usd,
+            context_tokens,
+            context_percent: self.usage.context_percent(0),
+            cache_read_tokens: self.usage.cache_read_tokens as i32,
+            cache_creation_tokens: self.usage.cache_creation_tokens as i32,
+            cost_known,
+            cost_billed,
+        });
+    }
+
+    /// A stop while the reply's calls run returns before the main loop counts the reply.
+    fn account_stopped_reply(
+        &mut self,
+        sid: &str,
+        response: &crate::llm::LlmResponse,
+        persistence: &StreamPersistence,
+        metadata: &LlmRequestMetadata,
+    ) {
+        self.record_reply_usage(
+            response,
+            persistence,
+            metadata.cache_retention.unwrap_or_default(),
+        );
+        self.emit_usage_totals(sid);
+    }
+
+    /// A stop drops the dispatch future, so an open approval card never reaches its own cleanup:
+    /// close each one as cancelled.
+    fn cancel_open_approvals(&mut self, sid: &str) {
+        let open: Vec<String> = self
+            .pending_approval_contexts
+            .lock()
+            .unwrap()
+            .drain()
+            .map(|(call_id, _)| call_id)
+            .collect();
+        for call_id in open {
+            self.pending_approvals.lock().unwrap().remove(&call_id);
+            self.emit(|seq| ProtocolEvent::ToolApprovalResolved {
+                session_id: sid.to_string(),
+                seq,
+                created_at: now_iso(),
+                tool_call_id: call_id,
+                approved: false,
+                reason: Some("cancelled".to_string()),
+            });
+        }
+    }
+
     /// The error results for a malformed reply under `answer_malformed_tool_calls`.
     /// `consecutive` bounds how many replies in a row are answered; past it the completeness gate withholds the calls as without the option.
     fn answerable_malformed_calls(
@@ -1804,6 +1860,8 @@ impl SessionEngine {
         // assistant message is finalized. An incomplete generation clears the
         // deferred queue before any approval or execution can begin.
         let mut deferred_calls: Vec<ToolCall> = Vec::new();
+        // Worker-spawning calls over the limit, with the error each is answered with.
+        let mut over_limit = std::collections::HashMap::<String, String>::new();
 
         loop {
             let item = if in_flight.is_empty() {
@@ -2001,14 +2059,15 @@ impl SessionEngine {
                     if self.max_worker_tool_calls > 0 && is_worker_spawning_tool_call(&call) {
                         worker_calls += 1;
                         if worker_calls > self.max_worker_tool_calls {
-                            response.tool_calls.retain(|item| item.id != call.id);
                             let warning = format!(
                                 "[Subagent limit: rejected worker-spawning tool call {} after limit {}.]",
                                 call.name, self.max_worker_tool_calls
                             );
-                            self.record_tool_error(sid, &call, warning.clone(), &mut turn_results);
                             response.text.push_str("\n\n");
                             response.text.push_str(&warning);
+                            // Stays in the envelope: providers refuse a result without its call.
+                            over_limit.insert(call.id.clone(), warning);
+                            deferred_calls.push(call);
                             continue;
                         }
                     }
@@ -2211,6 +2270,14 @@ impl SessionEngine {
             deferred_calls.clear();
             streamed_tool_calls = false;
         }
+        let mut refused = Vec::new();
+        deferred_calls.retain(|call| match over_limit.remove(&call.id) {
+            Some(warning) => {
+                refused.push((call.clone(), warning));
+                false
+            }
+            None => true,
+        });
         // The loop detector must decide before the calls run, not after: a
         // hard stop here drops the repeated calls so none of them executes.
         if !deferred_calls.is_empty() {
@@ -2256,6 +2323,12 @@ impl SessionEngine {
         for (call, summary) in rejected.into_iter().flatten() {
             self.record_tool_error(sid, &call, summary, &mut turn_results);
         }
+        for (call, warning) in refused {
+            // A forced stop above may have withdrawn the call; then it gets no result either.
+            if response.tool_calls.iter().any(|kept| kept.id == call.id) {
+                self.record_tool_error(sid, &call, warning, &mut turn_results);
+            }
+        }
 
         // CR-08/EFF-009: only now — after the stream has reached a terminal
         // event, completeness has been established, and the assistant
@@ -2270,6 +2343,7 @@ impl SessionEngine {
         while index < deferred_calls.len() {
             if self.conduit.persistence_failure().is_some() {
                 // Results could not be stored; do not start more owned work.
+                self.account_stopped_reply(sid, &response, &stream_persistence, metadata);
                 return Err(EngineError::Interrupted);
             }
             // A steer or cancel that arrives while earlier calls ran is read before the next
@@ -2303,6 +2377,7 @@ impl SessionEngine {
                     tokio::select! {
                         _ = overlapped => {}
                         () = wait_for_interrupt_signal(interrupt_rx) => {
+                            self.cancel_open_approvals(sid);
                             // Batch calls without a result were running: they get a
                             // truthful result of their own. Later calls never started.
                             // Materialised first: the filter borrows `turn_results`, and the
@@ -2330,6 +2405,12 @@ impl SessionEngine {
                                 "the turn was interrupted before dispatch completed",
                                 &mut turn_results,
                             );
+                            self.account_stopped_reply(
+                                sid,
+                                &response,
+                                &stream_persistence,
+                                metadata,
+                            );
                             return Err(EngineError::Interrupted);
                         }
                     }
@@ -2347,6 +2428,7 @@ impl SessionEngine {
                     () = wait_for_interrupt_signal(interrupt_rx) => {
                         // The call that was running had its future dropped: it needs a
                         // result of its own, or the provider sees a tool call with no answer.
+                        self.cancel_open_approvals(sid);
                         if !turn_results.contains_key(&call.id) {
                             self.record_tool_error(
                                 sid,
@@ -2365,6 +2447,7 @@ impl SessionEngine {
                             "the turn was interrupted before dispatch completed",
                             &mut turn_results,
                         );
+                        self.account_stopped_reply(sid, &response, &stream_persistence, metadata);
                         return Err(EngineError::Interrupted);
                     }
                 }

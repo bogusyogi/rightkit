@@ -676,3 +676,215 @@ fn a_command_in_a_task_or_a_schedule_needs_the_approval_a_shell_call_needs() {
         }
     }
 }
+
+#[test]
+fn a_rewind_forgets_reads_and_the_old_context_size() {
+    let mut engine = engine("rewind-context", Vec::new());
+    engine.transcript.push_user("keep");
+    engine.transcript.push_user("read it");
+    assert!(engine.read_cache.record("a.txt", "body"));
+    engine.usage.record(150_000, 10, 0, 0);
+    engine.observe_compaction_accounting();
+    assert!(engine.pressure_meter_tokens() > 100_000);
+    assert_eq!(engine.trim_before_last_user().as_deref(), Some("read it"));
+    assert!(engine.read_cache.record("a.txt", "body"));
+    assert!(engine.pressure_meter_tokens() < 1_000);
+}
+
+#[test]
+fn usage_after_a_compaction_carries_session_totals() {
+    let mut engine = engine("compaction-usage", Vec::new());
+    engine.usage.record(1_000, 200, 0, 0);
+    let mut events = engine.conduit.subscribe();
+    engine.emit_compaction_usage(crate::compactor::CompactionUsage {
+        prompt_tokens: 7,
+        completion_tokens: 3,
+        ..Default::default()
+    });
+    let totals = loop {
+        match events.try_recv().expect("a usage event") {
+            ProtocolEvent::UsageUpdated {
+                prompt_tokens,
+                completion_tokens,
+                ..
+            } => break (prompt_tokens, completion_tokens),
+            _ => continue,
+        }
+    };
+    assert_eq!(totals, (1_000, 200));
+}
+
+#[tokio::test]
+async fn a_stop_at_an_approval_card_cancels_it_and_still_counts_the_reply() {
+    let mut engine = engine(
+        "stop-approval",
+        vec![Reply::Events(
+            vec![
+                LlmStreamEvent::ToolCall(call("one", r#"{"path":"one.txt","content":"1"}"#)),
+                LlmStreamEvent::Usage {
+                    prompt_tokens: 11,
+                    completion_tokens: 5,
+                    cache_read_tokens: 0,
+                    cache_creation_tokens: 0,
+                },
+                LlmStreamEvent::Finished(Some("tool_calls".into())),
+            ],
+            None,
+        )],
+    );
+    engine.permission_mode = PermissionMode::Ask;
+    let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
+    engine.set_interrupt_receiver(interrupt_rx);
+    let mut human = engine.conduit.subscribe_human();
+    let stop = tokio::spawn(async move {
+        loop {
+            match human.recv().await {
+                crate::conduit::ConduitReceive::Event(ProtocolEvent::ToolApprovalRequested {
+                    ..
+                }) => {
+                    interrupt_tx.send(true).expect("engine listens");
+                }
+                crate::conduit::ConduitReceive::Event(ProtocolEvent::ToolApprovalResolved {
+                    approved,
+                    reason,
+                    ..
+                }) => return (approved, reason),
+                crate::conduit::ConduitReceive::Closed => panic!("no resolution"),
+                _ => {}
+            }
+        }
+    });
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        engine.submit_user_message("go"),
+    )
+    .await
+    .expect("the stop ends the turn");
+    assert!(matches!(outcome, Err(EngineError::Interrupted)));
+    let resolved = tokio::time::timeout(std::time::Duration::from_secs(5), stop)
+        .await
+        .expect("the card is resolved")
+        .expect("watcher");
+    assert_eq!(resolved, (false, Some("cancelled".to_string())));
+    assert!(engine.pending_approvals.lock().unwrap().is_empty());
+    assert!(engine.pending_approval_contexts.lock().unwrap().is_empty());
+    assert_eq!(
+        (engine.usage.prompt_tokens, engine.usage.completion_tokens),
+        (11, 5)
+    );
+}
+
+#[tokio::test]
+async fn a_subagent_call_over_the_limit_keeps_its_call_and_one_result() {
+    let spawn = |id: &str| {
+        LlmStreamEvent::ToolCall(ToolCall {
+            id: id.into(),
+            name: "spawn_subagent".into(),
+            arguments_json: format!(r#"{{"task":"{id}"}}"#),
+        })
+    };
+    let mut engine = engine(
+        "subagent-limit",
+        vec![
+            Reply::Events(
+                vec![
+                    spawn("one"),
+                    spawn("two"),
+                    LlmStreamEvent::Finished(Some("tool_calls".into())),
+                ],
+                None,
+            ),
+            streamed_text("done"),
+        ],
+    );
+    engine.max_worker_tool_calls = 1;
+    engine.submit_user_message("go").await.expect("turn");
+    let messages = engine.transcript().messages();
+    for id in ["one", "two"] {
+        assert_eq!(results(&engine, id).len(), 1, "{messages:?}");
+        assert!(
+            messages.iter().any(|message| matches!(
+                message,
+                TranscriptMessage::Assistant { tool_calls, .. }
+                    if tool_calls.iter().any(|call| call.id == id)
+            )),
+            "{id} has no call: {messages:?}"
+        );
+    }
+}
+
+/// Starts a shell as a tool of the running turn would, then stops the turn.
+#[cfg(feature = "host")]
+struct ShellThenStop {
+    root: std::path::PathBuf,
+    store: rightkit_agent_coding_tools::background_shell::BgStore,
+    interrupt: tokio::sync::watch::Sender<bool>,
+    started: Arc<Mutex<String>>,
+}
+
+#[cfg(feature = "host")]
+fn long_shell(
+    root: &std::path::Path,
+    store: &rightkit_agent_coding_tools::background_shell::BgStore,
+) -> String {
+    let command = if cfg!(windows) {
+        "ping -n 60 127.0.0.1"
+    } else {
+        "sleep 60"
+    };
+    rightkit_agent_coding_tools::background_shell::spawn_background(
+        command.to_string(),
+        root,
+        store,
+        None,
+    )
+    .expect("shell")
+}
+
+#[cfg(feature = "host")]
+#[async_trait::async_trait]
+impl LlmClient for ShellThenStop {
+    async fn complete(&self, _messages: &[TranscriptMessage]) -> Result<LlmResponse, String> {
+        Err("script: streaming only".into())
+    }
+
+    async fn stream_with_metadata(
+        &self,
+        _messages: &[TranscriptMessage],
+        _metadata: &LlmRequestMetadata,
+    ) -> Result<LlmResponseStream, String> {
+        *self.started.lock().unwrap() = long_shell(&self.root, &self.store);
+        self.interrupt.send(true).expect("engine listens");
+        Ok(Box::pin(futures::stream::pending()))
+    }
+}
+
+#[cfg(feature = "host")]
+#[tokio::test]
+async fn stopping_a_turn_without_tool_calls_spares_earlier_shells() {
+    use rightkit_agent_coding_tools::background_shell::BgStatus;
+    let mut engine = engine("stop-shells", Vec::new());
+    let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
+    engine.set_interrupt_receiver(interrupt_rx);
+    let store = engine.background_shells.clone();
+    let earlier = long_shell(&engine.workspace_root, &store);
+    let started = Arc::new(Mutex::new(String::new()));
+    engine.llm = Arc::new(ShellThenStop {
+        root: engine.workspace_root.clone(),
+        store: store.clone(),
+        interrupt: interrupt_tx,
+        started: started.clone(),
+    });
+    assert!(engine.submit_user_message("go").await.is_err());
+    let status = |id: &str| store.lock().unwrap().get(id).expect("shell").status();
+    let started = started.lock().unwrap().clone();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while status(&started) == BgStatus::Running {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the stopped turn's shell ends");
+    assert!(status(&earlier) == BgStatus::Running);
+    store.lock().unwrap().get(&earlier).expect("shell").kill();
+}

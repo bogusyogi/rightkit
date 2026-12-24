@@ -966,7 +966,7 @@ impl SessionEngine {
     /// Reads the last logged post-call envelope; falls back to the
     /// UsageAccount estimate only before the first completed call of the
     /// session.
-    fn pressure_meter_tokens(&self) -> u64 {
+    pub(super) fn pressure_meter_tokens(&self) -> u64 {
         let guard = envelope_ledger()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2046,14 +2046,15 @@ impl SessionEngine {
         });
     }
 
-    fn emit_compaction_usage(&mut self, usage: crate::compactor::CompactionUsage) {
+    pub(super) fn emit_compaction_usage(&mut self, _usage: crate::compactor::CompactionUsage) {
         let sid = self.session_id.clone();
         self.emit(|seq| ProtocolEvent::UsageUpdated {
             session_id: sid,
             seq,
             created_at: now_iso(),
-            prompt_tokens: usage.prompt_tokens as i32,
-            completion_tokens: usage.completion_tokens as i32,
+            // Session totals, as in every `UsageUpdated`; the summary call is already in them.
+            prompt_tokens: self.usage.prompt_tokens.min(i32::MAX as u64) as i32,
+            completion_tokens: self.usage.completion_tokens.min(i32::MAX as u64) as i32,
             cost_usd: self.usage.cost_usd,
             context_tokens: self.usage.context_tokens as i32,
             context_percent: self.usage.context_percent(0),
@@ -2145,7 +2146,9 @@ impl SessionEngine {
     /// Remove the last user message and everything after it from the transcript.
     /// Returns the text of the removed message, or None if there was nothing to rewind.
     pub fn trim_before_last_user(&mut self) -> Option<String> {
-        self.transcript.trim_before_last_user()
+        let removed = self.transcript.trim_before_last_user()?;
+        self.forget_rewound_context();
+        Some(removed)
     }
 
     /// Rewind to an earlier user prompt: drop it and everything after it from
@@ -2155,8 +2158,11 @@ impl SessionEngine {
         matches: impl Fn(&str) -> bool,
         nth_from_end: usize,
     ) -> Option<String> {
-        self.transcript
-            .trim_before_user_matching(matches, nth_from_end)
+        let removed = self
+            .transcript
+            .trim_before_user_matching(matches, nth_from_end)?;
+        self.forget_rewound_context();
+        Some(removed)
     }
 
     /// Rewind that keeps what it removed: the chosen prompt and everything
@@ -2166,13 +2172,28 @@ impl SessionEngine {
         matches: impl Fn(&str) -> bool,
         nth_from_end: usize,
     ) -> Option<Vec<TranscriptMessage>> {
-        self.transcript
-            .take_tail_from_user_matching(matches, nth_from_end)
+        let removed = self
+            .transcript
+            .take_tail_from_user_matching(matches, nth_from_end)?;
+        self.forget_rewound_context();
+        Some(removed)
     }
 
     /// Put back messages a rewind removed (redo).
     pub fn restore_messages(&mut self, messages: Vec<TranscriptMessage>) {
         self.transcript.extend_messages(messages);
+        self.forget_rewound_context();
+    }
+
+    /// After a rewind or redo, what was read and how full the context is no longer describe
+    /// what the model sees.
+    fn forget_rewound_context(&mut self) {
+        self.read_cache.clear();
+        let tokens = u64::from(crate::compactor::estimate_transcript_tokens(
+            self.transcript.messages(),
+        ));
+        self.usage.context_tokens = tokens;
+        self.reset_pressure_from_rebuilt_context(tokens);
     }
 
     pub(super) fn emit(&self, make: impl FnOnce(i64) -> ProtocolEvent) {
