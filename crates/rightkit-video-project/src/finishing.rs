@@ -4,6 +4,8 @@
 //! One precedence for colour, audio, LUT and caption style: project setting > project recipe >
 //! app-wide setting.
 
+use std::path::{Path, PathBuf};
+
 use serde_json::{Map, Value};
 
 use crate::render::EncoderChoice;
@@ -64,6 +66,18 @@ pub fn resolve_finishing(
             settings.insert((*key).to_string(), value);
         }
     }
+}
+
+/// Where the chain `colour.chain` builds for `project` is saved: the cache folder under the
+/// application's own `app_cache`, and the id that keys this project in it. The saved chain is
+/// FFmpeg filter text and a project (an imported bundle) can carry any file in its own folder, so
+/// it is never written to or read from there.
+pub fn saved_chain_location(app_cache: &Path, project: &Path) -> (PathBuf, String) {
+    let project = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
+    (
+        app_cache.join("colour-chains"),
+        rightkit_fs::digest::blake3_bytes(project.as_os_str().as_encoded_bytes()),
+    )
 }
 
 /// The caption look in force for a resolved settings object: `caption_style`, else the recipe's
@@ -128,6 +142,25 @@ mod tests {
 
     fn object(v: Value) -> Map<String, Value> {
         v.as_object().cloned().expect("an object")
+    }
+
+    #[test]
+    fn the_saved_colour_chain_is_outside_the_project_and_per_project() {
+        let tmp = tempfile::tempdir().expect("a temp dir");
+        let app_cache = tmp.path().join("app").join("cache");
+        let (one, two) = (tmp.path().join("one"), tmp.path().join("two"));
+        std::fs::create_dir_all(&one).expect("project one");
+        std::fs::create_dir_all(&two).expect("project two");
+
+        let (root, id) = saved_chain_location(&app_cache, &one);
+        assert!(root.starts_with(&app_cache));
+        assert!(!root.starts_with(&one));
+        let respelled = one.join("..").join("one");
+        assert_eq!(
+            saved_chain_location(&app_cache, &respelled),
+            (root, id.clone())
+        );
+        assert_ne!(saved_chain_location(&app_cache, &two).1, id);
     }
 
     #[test]

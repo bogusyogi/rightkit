@@ -14,6 +14,7 @@
 //! * `colour.chain {dir}`: `{sources: {<id>: {filter, signature}}}`, the per-source chain a render
 //!   applies before composition, for the editor preview to decode through. `signature` is a
 //!   BLAKE3 of the chain and of any generated `.cube` it names, so a changed grade changes it.
+//!   The chain is saved for [`saved_chain`] in the application's data folder, never in the project.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -28,7 +29,7 @@ use crate::engine::{
     bad, find_source, io_err, media_tools, open_settings, settings_object, settings_path,
     thumb_cache_root,
 };
-use crate::finishing::{parse_stored_grade, Finishing, OneSource};
+use crate::finishing::{parse_stored_grade, saved_chain_location, Finishing, OneSource};
 use crate::source::verify_record;
 use crate::{Access, Project, ProjectError};
 
@@ -435,17 +436,24 @@ fn m_colour_chain(
     let mut bytes =
         serde_json::to_vec(&saved).map_err(|e| bad(format!("serialising the chain: {e}")))?;
     bytes.push(b'\n');
-    let root = dir.join(".cache").join("colour-chains");
+    let (root, slot) = chain_store(&p, env)?;
     let cache = DiskCache::open(&root, CacheConfig::new(cache_max_bytes))
         .map_err(io_err(format!("opening {}", root.display())))?;
     match cache
-        .put(&CacheKey::new(&["colour-chain"]), &bytes)
+        .put(&slot, &bytes)
         .map_err(io_err(format!("writing {}", root.display())))?
     {
         PutOutcome::Stored => {}
         PutOutcome::TooLarge => return Err(bad("colour chain is larger than the cache allows")),
     }
     Ok(json!({"sources": saved["sources"]}))
+}
+
+/// The cache of saved chains and this project's key in it: see [`saved_chain_location`].
+fn chain_store(p: &Project, env: &Env) -> Result<(PathBuf, CacheKey), ProjectError> {
+    let app_cache = env.app_root.path("cache").map_err(|e| bad(e.to_string()))?;
+    let (root, project) = saved_chain_location(&app_cache, &p.dir);
+    Ok((root, CacheKey::new(&["colour-chain", project.as_str()])))
 }
 
 /// What the saved chain depends on: the finishing settings in force and the placed sources.
@@ -470,8 +478,9 @@ pub fn saved_chain(
     finishing: &Finishing,
     source: &str,
 ) -> Option<(String, String)> {
-    let cache = DiskCache::open_read_only(p.dir.join(".cache").join("colour-chains")).ok()?;
-    let bytes = cache.get(&CacheKey::new(&["colour-chain"]))?;
+    let (root, slot) = chain_store(p, env).ok()?;
+    let cache = DiskCache::open_read_only(root).ok()?;
+    let bytes = cache.get(&slot)?;
     let saved: Value = serde_json::from_slice(&bytes).ok()?;
     if saved["key"].as_str()? != chain_key(p, env, finishing).ok()? {
         return None;
