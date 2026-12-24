@@ -804,7 +804,7 @@ function publishedManifestFrozen({ repo = REPO, commit = "HEAD", range = pushRan
  * folder with a changed file `cargo package` ships, at a version the feed records as published (registry.cargo), is refused. */
 function publishedContentsFrozen({ repo = REPO, commit = "HEAD", range = pushRange({ repo, commit }) }) {
   if (!range) return [];
-  const { list, head, base, readAll } = range;
+  const { list, run, head, base, readAll } = range;
   const changes = new Map();
   for (const f of list(["diff", "--no-renames", "--name-only", base, head, "--", "crates/"])) {
     const m = /^(crates\/[^/]+)\/(.+)$/.exec(f); if (!m) continue;
@@ -828,21 +828,46 @@ function publishedContentsFrozen({ repo = REPO, commit = "HEAD", range = pushRan
       Object.assign(byName.get(name), { [`${side}Dir`]: dir, [side]: text });
     }
   }
-  const pairs = [];
-  for (const pair of byName.values()) {
-    if (pair.before === undefined || pair.after === undefined) continue;
-    const files = pair.beforeDir === pair.afterDir ? changes.get(pair.afterDir)
-      : list(["diff", "--no-renames", "--name-only", `${base}:${pair.beforeDir}`, `${head}:${pair.afterDir}`]);
-    pairs.push({ ...pair, files });
-  }
-  // Test-only changes need no version: the rule compares each changed Rust file and Cargo.toml with its test code taken out, and reads
-  // the files that can declare a changed file as a test module. Every crate's files are listed and read in one batch of git processes
-  // (a few per crate cost minutes on Windows).
-  // A changed Rust file under tests/ is test code unless src or build.rs pulls it in: read those only when such a file changed.
+  const matched = [...byName.values()].filter((pair) => pair.before !== undefined && pair.after !== undefined);
+  // The two committed trees answer every moved-crate diff. Keep modes as well as object IDs (mode-only changes
+  // are part of git diff), and keep NUL-delimited names so spaces or non-ASCII do not become lost paths.
+  const trees = new Map();
+  const treeAt = (rev) => {
+    if (trees.has(rev)) return trees.get(rev);
+    const r = run(["ls-tree", "-rz", "--full-tree", rev, "--", "crates/"]);
+    if (r.status !== 0) throw new Error(`git ls-tree failed for ${rev}`);
+    const byDir = new Map();
+    for (const line of r.stdout.split("\0").filter(Boolean)) {
+      const tab = line.indexOf("\t");
+      const m = /^(crates\/[^/]+)\/([\s\S]+)$/.exec(line.slice(tab + 1));
+      if (!m) continue;
+      if (!byDir.has(m[1])) byDir.set(m[1], new Map());
+      byDir.get(m[1]).set(m[2], line.slice(0, tab));
+    }
+    trees.set(rev, byDir);
+    return byDir;
+  };
+  const pairs = matched.map((pair) => {
+    if (pair.beforeDir === pair.afterDir) return { ...pair, files: changes.get(pair.afterDir) };
+    const was = treeAt(base).get(pair.beforeDir); const now = treeAt(head).get(pair.afterDir);
+    if (!was || !now) throw new Error(`missing committed tree for moved crate ${pair.beforeDir} -> ${pair.afterDir}`);
+    const files = [...new Set([...was.keys(), ...now.keys()])].filter((rel) => was.get(rel) !== now.get(rel));
+    return { ...pair, files };
+  });
+  // Test-only changes need no version: judge changed Rust files and Cargo.toml without test code, and read their possible
+  // module declarations. A Rust file under tests/ needs a scan of src and build.rs: reuse the committed trees when already read.
   const sourced = pairs.some((pair) => pair.files.some(isOwnTestFile));
-  const listed = new Map((sourced ? [base, head] : []).map((rev) => [rev, list(["ls-tree", "-r", "--full-tree", "--name-only", rev, "--", "crates/"])]));
-  // A crate's build.rs and src files at `rev`, as <dir>/<name>.
-  const sourcesAt = (rev, dir) => listed.get(rev).filter((path) => path.startsWith(`${dir}/`)).filter((path) => { const f = path.slice(dir.length + 1); return f === "build.rs" || (f.startsWith("src/") && f.endsWith(".rs")); });
+  if (sourced) {
+    for (const rev of [base, head]) {
+      for (const [dir, files] of treeAt(rev)) {
+        if (/[\n\r\u2028\u2029]/.test(dir) || [...files.keys()].some((rel) => /[\n\r\u2028\u2029]/.test(rel))) {
+          throw new Error("git ls-tree: a path under crates/ has a line break in its name");
+        }
+      }
+    }
+  }
+  const sourcesAt = (rev, dir) => [...(treeAt(rev).get(dir)?.keys() ?? [])]
+    .filter((f) => f === "build.rs" || (f.startsWith("src/") && f.endsWith(".rs"))).map((f) => `${dir}/${f}`);
   const plans = pairs.map((pair) => {
     const wanted = new Set();
     for (const rel of pair.files) {
