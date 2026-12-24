@@ -166,6 +166,8 @@ impl AccountKeeper {
             .set_str(&probe, "probe")
             .map_err(|e| failed(e.to_string()))?;
         let _ = store.delete(&probe);
+        // The kept item must be readable too, or every sign-in would fail after the password went.
+        store.get_text(&self.slot).map_err(failed)?;
         let account = send()?;
         // Held over both writes, so no sign-out runs between them.
         let mut current = self.current.lock().unwrap_or_else(|p| p.into_inner());
