@@ -41,3 +41,36 @@ export function countTasks(tasks: ReadonlyArray<{ state: unknown }>) {
   for (const task of tasks) counts[taskStateKind(task.state)] += 1;
   return counts;
 }
+
+/** The store file the tasks were read from, when any of them names one. */
+export function taskStorePathOf(tasks: ReadonlyArray<Pick<TaskRow, "taskStorePath">>) {
+  return tasks.find((task) => task.taskStorePath)?.taskStorePath;
+}
+
+/** Who has a task and where it came from, in that order; either may be absent. */
+export function taskMetaFacts(
+  task: Pick<TaskRow, "assignedRole" | "category" | "source" | "kind">,
+  wording: { persisted: string; live: string; task: string },
+): string[] {
+  const source =
+    task.source === "workspace-record"
+      ? task.kind || wording.persisted
+      : task.source === "session-taskgraph"
+        ? wording.live
+        : task.source || wording.task;
+  return [task.assignedRole || task.category, source].filter((fact): fact is string => Boolean(fact));
+}
+
+/** What is known about the process behind a task, in the order a task card lists it. */
+export function taskShellFacts(
+  task: Pick<TaskRow, "shellId" | "processStatus" | "processAttachment" | "canStop" | "canPollOutput">,
+  wording: { stoppable: string; storedOutput: string },
+): string[] {
+  return [
+    task.shellId,
+    task.processStatus,
+    task.processAttachment,
+    task.canStop ? wording.stoppable : null,
+    task.canPollOutput === false ? wording.storedOutput : null,
+  ].filter((fact): fact is string => Boolean(fact));
+}

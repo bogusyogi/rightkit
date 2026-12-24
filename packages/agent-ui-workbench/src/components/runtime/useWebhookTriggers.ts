@@ -47,3 +47,25 @@ export function useWebhookTriggers({ connected, daemonUrl, pendingId, draft }: U
 
   return { pendingDelete, setPendingDelete, deleting, copiedId, saving, canSave, copyEndpoint };
 }
+
+export function toTriggerProvider(value: string): "github" | "generic" {
+  return value === "generic" ? "generic" : "github";
+}
+
+/** The session a delivery started, else the sender's delivery id. */
+export function deliveryReference(row: { sessionId?: string | null; deliveryId?: string | null }): string | null {
+  return row.sessionId || row.deliveryId || null;
+}
+
+export function isDeliveryAccepted(outcome: string): boolean {
+  return outcome === "accepted";
+}
+
+/** Which action on a trigger is in flight. */
+export function triggerRowState(pendingId: string | null, id: string) {
+  return {
+    toggling: pendingId === `enabled:${id}`,
+    editing: pendingId === `edit:${id}`,
+    deleting: pendingId === `delete:${id}`,
+  };
+}

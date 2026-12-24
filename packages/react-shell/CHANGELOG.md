@@ -2,6 +2,7 @@
 
 ## 0.9.4
 - Written, not compiled. `Popover` and `ContextMenu` take `isolateClicks`: clicks in the panel stop at the panel, so they do not reach the React handlers of the element that opened it. Default false; additive.
+- `./headless`: `ignoreHeldEnter`, the key handler of a button that asks to be clicked again to confirm. Moved from a host app; additive. Written, not compiled.
 - Fix: a forked conversation never takes the id of a removed one, and a row whose parent was removed is still listed. Written, not compiled.
 
 - `./headless`: `useHubSection`, `useHubMode`, `useStateCues` and `useConversationList` with `arrangeList` and `needsYouCount`; `./react`: `useCanvasAnimation`. Moved from an app; additive. Written, not compiled.

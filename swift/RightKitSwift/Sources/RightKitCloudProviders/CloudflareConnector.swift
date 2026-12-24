@@ -36,6 +36,12 @@ public final class CloudflareAccountStore {
         await loadResources(gate: gate)
     }
 
+    /// Makes `id` the active account and lists its resources.
+    public func switchAccount(id: String, gate: AppLockGate) {
+        selectAccount(id: id)
+        Task { await loadResources(gate: gate) }
+    }
+
     public func reloadIfConnected(gate: AppLockGate) async {
         guard isConnected else { return }
         await loadResources(gate: gate)
@@ -250,6 +256,26 @@ public final class CloudflareAccountStore {
               let first = decoded.errors?.first
         else { return nil }
         return first.message
+    }
+}
+
+/// One screen's sign-in: whether it is running and why the last one failed.
+@MainActor
+@Observable
+public final class CloudflareSignInModel {
+    public private(set) var isSigningIn = false
+    public private(set) var error: String?
+
+    public init() {}
+
+    public func signIn(_ store: CloudflareAccountStore, gate: AppLockGate) async {
+        isSigningIn = true
+        defer { isSigningIn = false }
+        do {
+            try await store.signIn(gate: gate) { error = nil }
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 }
 

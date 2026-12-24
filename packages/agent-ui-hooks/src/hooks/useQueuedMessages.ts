@@ -425,3 +425,14 @@ export function useQueuedMessages({
     forgetSession,
   };
 }
+
+/** Deletes a session and, only once it is gone, forgets the messages queued for it. */
+export async function deleteSessionAndQueue(
+  id: string,
+  remove: (id: string) => Promise<boolean>,
+  forget: (id: string) => void,
+): Promise<boolean> {
+  const deleted = await remove(id);
+  if (deleted) forget(id);
+  return deleted;
+}

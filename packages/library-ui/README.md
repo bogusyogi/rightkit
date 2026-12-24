@@ -12,9 +12,9 @@ The logic of a library list and reader over a host-supplied `LibrarySource` (the
 
 | Import | Contents |
 |---|---|
-| `@rightkit/library-ui` | The library contract (`LibrarySource`, `LibraryRow`, `LibraryDetail`, `LibraryQuery`), host configuration (`configureLibraryHost`), the list hooks and rules (`useLibraryActions`, `useLibraryQuery`, `useLibrarySelection`, `useGroupSelection`, `useOriginIcon`, date, name and export helpers) and the reader rules (find, SRT and transcript lines, view text, available views, word count, carousel slide text). |
+| `@rightkit/library-ui` | The library contract (`LibrarySource`, `LibraryRow`, `LibraryDetail`, `LibraryQuery`), host configuration (`configureLibraryHost`), the list hooks and rules (`useLibraryActions`, `useLibraryQuery`, `useLibrarySelection`, `useGroupSelection`, `useOriginIcon`, date, name and export helpers) and the reader rules (find, SRT and transcript lines, view text, available views, word count, carousel slide text). `findLines` gives the lines of a transcript with unique keys and the query's matches numbered across them, capped. |
 | `@rightkit/library-ui/tauri` | `tauriLibrarySource()`: the `LibrarySource` over ScrapeRight's artifact library (`get_history_page`, `get_transcript`, `get_transcript_variant`, `delete_transcript`, the `job://update` event), and `LIBRARY_SORT_VARIANTS`. Imports Tauri. A dictation host supplies its own `LibrarySource` over its transcript store. |
-| `@rightkit/library-ui/queue` | The logic of a download and transcription queue: controllers, hooks and rules (submit, drop and paste, sign-in, retry, history paging, the transcript reader's state). No screens, styles or copy: the host draws its own and supplies the words. Not IPC-free: this entry imports `@tauri-apps/api`, `@tauri-apps/plugin-dialog` and `@rightkit/tauri-shell`. |
+| `@rightkit/library-ui/queue` | The logic of a download and transcription queue: controllers, hooks and rules (submit, drop and paste, sign-in, retry, history paging, the transcript reader's state), and the values of the history filter and sort menus and of the cookie-import browsers (`HISTORY_*`, `SIGN_IN_BROWSERS`). No screens, styles or copy: the host draws its own and supplies the words. Not IPC-free: this entry imports `@tauri-apps/api`, `@tauri-apps/plugin-dialog` and `@rightkit/tauri-shell`. |
 
 ## The contract
 

@@ -15,6 +15,13 @@ public final class LocalAuditLogModel {
         self.runtime = runtime
     }
 
+    /// True once a read succeeded and found nothing.
+    public var isEmptyAfterLoad: Bool { didLoad && events.isEmpty && loadError == nil }
+
+    public func loadIfNeeded(storageDir: String, sessionId: String) async {
+        if !didLoad { await load(storageDir: storageDir, sessionId: sessionId) }
+    }
+
     public func load(storageDir: String, sessionId: String) async {
         do {
             var decoded = try await runtime.readAuditLog(

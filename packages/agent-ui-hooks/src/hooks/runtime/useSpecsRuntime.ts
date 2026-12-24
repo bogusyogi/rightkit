@@ -43,7 +43,7 @@ const DEFAULT_SPEC_TASK_DRAFT = {
   foundationPhase: "",
 };
 
-const DEFAULT_SPEC_CONSTITUTION_DRAFT = {
+export const DEFAULT_SPEC_CONSTITUTION_DRAFT = {
   sourcePath: "",
   sourceSha256: "",
   rule: "",

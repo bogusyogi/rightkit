@@ -132,3 +132,14 @@ export function useDevicesPanel(client: DevicesPanelClient) {
     decide,
   };
 }
+
+export const DEVICE_NAME_MAX_LENGTH = 64;
+
+export function canSaveDeviceName(name: string, busy: boolean): boolean {
+  return !busy && Boolean(name.trim());
+}
+
+/** Local time of a device event, or null when it has not happened. */
+export function formatDeviceTime(ms: number | null): string | null {
+  return ms === null ? null : new Date(ms).toLocaleString();
+}

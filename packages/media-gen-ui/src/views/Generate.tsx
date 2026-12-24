@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StudioPanels } from './panels/StudioPanels.js';
-import { assetUrl, errorCode, errorMessage, estimateGeneration, fetchModelPriceFacts, installLocalImageProfile, isTauri, type GenerateRequest, type MediaKind, type ModelEntry, type ModelPriceFacts, saveReferencePng } from '../lib/api.js';
+import { assetUrl, errorCode, errorMessage, estimateGeneration, fetchJobStatus, fetchModelPriceFacts, installLocalImageProfile, isTauri, isTerminalJob, type GenerateRequest, type MediaKind, type ModelEntry, type ModelPriceFacts, saveReferencePng } from '../lib/api.js';
 import { ASSUMED_ROUNDING_SENTENCE, UNCONFIRMED_PRICE_LABEL, UNCONFIRMED_PRICE_SENTENCE, UPSCALE_SCALES, addReference, avatarCaps, buildMediaParams, buildParams, durationChoices, durationSpec, imageCaps, isAssumedRounding, isKeyless, isUnconfirmedPrice, isValidDuration, lipsyncCaps, musicCaps, preferredProvider, priceFactNotes, reconcileDuration, referenceCaps, sfxCaps, upscaleCaps, videoCaps, voiceIdSpec, withReferenceParams, type ReferenceCaps } from '../lib/gen-params.js';
-import { noModelMessage, pickOtherProviderModel, priceCaption } from '../lib/model-select.js';
+import { noModelMessage, priceCaption } from '../lib/model-select.js';
+import { cloudRequest, displayName, isMediaKind, jobInputsFor, localImageSize, earlierRuns, promptProblem, rememberRun, runStep, submitErrorText, voiceFallback } from '../lib/generate-form.js';
+import { JOB_NOT_RETRYABLE, STORED_REQUEST_UNREADABLE, resendJob, retryJob, retryLocalJob, sendOnce, submitWithUploadConsent } from '../lib/job-actions.js';
 import { handoffFormValues, onHandoff, takeHandoff, type Handoff, type HandoffView } from '../lib/handoff.js';
 import { jobIsActive, useApp, type SessionJob } from '../lib/app-state.js';
 import type { SettingsSectionId, ViewId } from '../lib/nav.js';
@@ -37,7 +39,6 @@ interface Option {
 
 const UNIT: Record<MediaKind, string> = { image: 'image', video: 'clip', voice: 'request', avatar: 'video', music: 'track', sfx: 'sound', upscale: 'file', lipsync: 'video' };
 const LOCAL_ASPECTS = ['1:1', '16:9', '9:16', '4:3'];
-const LOCAL_SIZE: Record<string, [number, number]> = { '1:1': [1024, 1024], '16:9': [1344, 768], '9:16': [768, 1344], '4:3': [1152, 864] };
 
 const COPY: Record<MediaKind, { title: string; eyebrow: string; picker: string; placeholder: string; cta: string }> = {
   image: { title: 'Image', eyebrow: 'Create', picker: 'Provider', placeholder: 'Describe the image. Enter to generate, Shift+Enter for a new line.', cta: 'Generate' },
@@ -92,12 +93,16 @@ const EMPTY_HINT: Record<MediaKind, string> = {
 };
 
 /** Strip catalog parentheticals ("(image, ~$0.006/MP)") for display; full label stays on tooltips. */
-const displayName = (n: string) => n.replace(/\s*\([^()]*\)\s*$/, '').trim() || n;
 
 /** The voice fallback offers another route than the ElevenLabs voice that refused the job (voice_unavailable). */
-const VOICE_FALLBACK_AWAY_FROM = 'elevenlabs';
 
 const URL_RE = /^https?:\/\/\S+$/i;
+
+/** The view's own wording for a job whose stored request the engine cannot read. */
+const UNREADABLE_COPY = 'The stored request for this job is not readable; regenerate it from the Create view.';
+const NOT_RETRYABLE_COPY = 'The engine does not record this job, or the one already sent for it, as failed or cancelled, so nothing was sent again. Check it in Jobs.';
+const RUN_PENDING_COPY = 'A job was already sent for this input, so nothing was sent. Check it in Jobs, or change the input.';
+const LOCAL_MODEL_GONE_COPY = 'This local model is no longer listed, so the job was not run again.';
 
 export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNavigate: (view: ViewId, section?: SettingsSectionId) => void }) {
   const app = useApp();
@@ -236,7 +241,7 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
   const estimateRequest = useMemo<GenerateRequest | null>(() => {
     if (!current || current.source !== 'cloud' || !current.entry) return null;
     const text = prompt.trim();
-    const mediaKind = kind === 'music' || kind === 'sfx' || kind === 'upscale' || kind === 'lipsync';
+    const mediaKind = isMediaKind(kind);
     const built = mediaKind
       ? buildMediaParams(current.entry, { prompt: text, secs, imageUrl, videoUrl, audioUrl, scale, syncMode, loop })
       : buildParams(current.entry as ModelEntry, { aspect: effAspect, resolution: effResolution, duration: effDuration, seed, imageUrl, endImageUrl, voiceId, avatarId, audioUrl, prompt: text });
@@ -350,11 +355,14 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
   const installing = current?.profile?.install_state === 'installing';
 
   async function run(overridePrompt?: string) {
+    // Enter and Retry reach here as well as the button: a blocked or busy composer submits nothing.
+    if (busy || studioBlocked) return;
     const text = (overridePrompt ?? prompt).trim();
     if (!current) return;
     setError(null);
     setHandoffNote(null);
-    if (needsInstall && current.profile) {
+    const step = runStep({ source: current.source, needsInstall, hasProfile: Boolean(current.profile), localChatMode, keyReady });
+    if (step === 'install' && current.profile) {
       try {
         await installLocalImageProfile(current.profile.id);
         await app.refreshLocalProfiles();
@@ -363,27 +371,26 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
       }
       return;
     }
-    if (localChatMode) {
+    if (step === 'chat') {
       localChat.current?.submit();
       return;
     }
-    if (!keyReady) {
+    if (step === 'settings') {
       onNavigate('settings');
       return;
     }
-    const mediaKind = kind === 'music' || kind === 'sfx' || kind === 'upscale' || kind === 'lipsync';
-    // The engine requires a non-empty prompt on every request; upscale,
-    // lipsync and video-to-sfx are driven by their input URLs, not the text.
-    if (!text && !mediaKind && !(kind === 'avatar' && audioUrl.trim())) {
-      setError({ code: null, message: kind === 'voice' ? 'Type the script to speak first.' : 'Describe what to generate first.' });
+    const problem = promptProblem({ kind, prompt: text, audioUrl });
+    if (problem) {
+      setError({ code: null, message: problem });
       return;
     }
     setBusy(true);
     try {
-      if (current.source === 'local' && current.profile) {
-        const [w, h] = LOCAL_SIZE[effAspect] ?? [current.profile.defaults.width, current.profile.defaults.height];
+      if (step === 'submit-local' && current.profile) {
+        const [w, h] = localImageSize(effAspect, current.profile.defaults);
         await app.submitLocal(current.profile, text, w, h);
       } else {
+        const mediaKind = isMediaKind(kind);
         const built = mediaKind && current.entry
           ? buildMediaParams(current.entry, { prompt: text, secs, imageUrl, videoUrl, audioUrl, scale, syncMode, loop })
           : buildParams(current.entry as ModelEntry, { aspect: effAspect, resolution: effResolution, duration: effDuration, seed, imageUrl, endImageUrl, voiceId, avatarId, audioUrl, prompt: text });
@@ -392,57 +399,97 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
           return;
         }
         const params = { ...withMaskParam(withStartParam(withReferenceParams(built.params, references, refCaps), startInput, references, Boolean(refCaps)), maskInput, maskPath), ...Object.assign({}, ...Object.values(studioParams)) };
-        const request: GenerateRequest = { kind, provider: current.provider, model: current.model, prompt: text || kind, params };
-        let job: SessionJob;
-        try {
-          job = await app.submitCloud(request, displayName(current.name), effAspect || undefined);
-        } catch (e) {
-          // A local reference image goes to the person's own fal storage so NanoBanana can read it;
-          // the engine refuses until this run is approved. The approval covers this one submit.
-          if (!needsFalUploadConfirmation(e)) throw e;
-          const startRef = startInput ? (params as Record<string, unknown>)[startInput.param] : undefined;
-          const maskRef = maskInput ? (params as Record<string, unknown>)[maskInput.param] : undefined;
-          const refs = Array.isArray(params.image_urls) ? (params.image_urls as unknown[]) : [startRef, maskRef];
-          const names = refs.filter((r): r is string => typeof r === 'string' && !/^https?:\/\//i.test(r)).map((r) => baseName(r, 'image'));
-          // The engine's details.paths and details.count name what would be uploaded; the request's own names are the fallback.
-          if (!(await falUpload.confirm(falUploadNames(e, names), falUploadCount(e) ?? undefined))) return;
-          job = await app.submitCloud(request, displayName(current.name), effAspect || undefined, e);
-        }
-        if (kind === 'upscale' || kind === 'lipsync') {
-          const ins = kind === 'upscale' ? [imageUrl.trim()] : [videoUrl.trim(), audioUrl.trim()];
-          setJobInputs((all) => ({ ...all, [job.key]: ins.filter(Boolean) }));
-        }
+        const request = cloudRequest({ kind, provider: current.provider, model: current.model, prompt: text, params });
+        // A local reference image goes to the person's own fal storage so NanoBanana can read it;
+        // the engine refuses until this run is approved. The approval covers this one submit.
+        const send = (sent: GenerateRequest) => submitWithUploadConsent(
+          (refusal) => app.submitCloud(sent, displayName(current.name), effAspect || undefined, refusal),
+          {
+            isConsentRefusal: needsFalUploadConfirmation,
+            agree: (e) => {
+              const startRef = startInput ? (params as Record<string, unknown>)[startInput.param] : undefined;
+              const maskRef = maskInput ? (params as Record<string, unknown>)[maskInput.param] : undefined;
+              const refs = Array.isArray(params.image_urls) ? (params.image_urls as unknown[]) : [startRef, maskRef];
+              const names = refs.filter((r): r is string => typeof r === 'string' && !/^https?:\/\//i.test(r)).map((r) => baseName(r, 'image'));
+              // The engine's details.paths and details.count name what would be uploaded; the request's own names are the fallback.
+              return falUpload.confirm(falUploadNames(e, names), falUploadCount(e) ?? undefined);
+            }
+          }
+        );
+        // A Run that repeats kept inputs joins their line: refused while its newest job is pending.
+        const earlier = earlierRuns(request, { prompt: text, audioUrl });
+        const job = earlier.length
+          ? await resendJob(earlier, fetchJobStatus, (requestId) => send({ ...request, request_id: requestId }), isTerminalJob)
+          : await sendOnce(request, () => crypto.randomUUID(), send);
+        if (!job) return;
+        rememberRun(request, text, job.jobId);
+        const ins = jobInputsFor(kind, { imageUrl, videoUrl, audioUrl });
+        if (ins) setJobInputs((all) => ({ ...all, [job.key]: ins }));
       }
       setPrompt('');
     } catch (e) {
-      setError({ code: errorCode(e), message: errorMessage(e).replace(/^[a-z][a-z0-9_]*:\s*/, '') });
+      const message = errorMessage(e);
+      setError({ code: errorCode(e), message: message === JOB_NOT_RETRYABLE ? RUN_PENDING_COPY : submitErrorText(message) });
     } finally {
       setBusy(false);
     }
   }
 
-  async function useFallback(text: string) {
+  async function useFallback(text: string, failed?: SessionJob) {
+    if (busy) return;
     setError(null);
     // The fallback offers the first other voice route the engine lists, in its list order.
-    const voice = pickOtherProviderModel(app.models, { kind: 'voice', excludeProvider: VOICE_FALLBACK_AWAY_FROM });
-    if (!voice) {
-      setError({ code: null, message: noModelMessage('voice') });
+    const fb = voiceFallback(app.models, text);
+    if (!fb.ok) {
+      setError({ code: null, message: fb.message });
       return;
     }
     setBusy(true);
     try {
-      await app.submitCloud({ kind: 'voice', provider: voice.provider, model: voice.model, prompt: text, params: {} }, displayName(voice.label));
+      const send = (request: GenerateRequest) => app.submitCloud(request, fb.label);
+      // From a failed row: one fallback or retry of it at a time. The composer's has no job behind it.
+      if (failed) await resendJob(failed.jobId, fetchJobStatus, (requestId) => send({ ...fb.request, request_id: requestId }));
+      else await sendOnce(fb.request, () => crypto.randomUUID(), send);
     } catch (e) {
-      setError({ code: errorCode(e), message: errorMessage(e).replace(/^[a-z][a-z0-9_]*:\s*/, '') });
+      const message = errorMessage(e);
+      setError({ code: errorCode(e), message: message === JOB_NOT_RETRYABLE ? NOT_RETRYABLE_COPY : submitErrorText(message) });
     } finally {
       setBusy(false);
     }
   }
-  const fallbackFor = kind === 'voice' ? (job: SessionJob) => void useFallback(job.prompt) : undefined;
+  const fallbackFor = kind === 'voice' ? (job: SessionJob) => void useFallback(job.prompt, job) : undefined;
 
   const reuse = (job: SessionJob) => setPrompt(job.prompt);
+  // Resubmits the failed job's stored model and params, not the model selected now. It sends nothing
+  // from the composer, so a blocked studio panel does not stop it.
   const retry = (job: SessionJob) => {
-    void run(job.prompt);
+    if (busy) return;
+    setError(null);
+    setBusy(true);
+    if (job.source === 'local') {
+      retryLocalJob(job, app.localProfiles, app.submitLocal)
+        .then((sent) => {
+          if (!sent) setError({ code: null, message: LOCAL_MODEL_GONE_COPY });
+        })
+        .catch((e) => setError({ code: errorCode(e), message: submitErrorText(errorMessage(e)) }))
+        .finally(() => setBusy(false));
+      return;
+    }
+    retryJob(
+      { jobId: job.jobId, label: job.label, aspect: job.aspect },
+      {
+        fetchStatus: fetchJobStatus,
+        submit: (request, label, aspect, refusal) => app.submitCloud(request, label, aspect, refusal),
+        isConsentRefusal: needsFalUploadConfirmation,
+        agree: (e) => falUpload.confirm(falUploadNames(e), falUploadCount(e) ?? undefined)
+      }
+    )
+      .catch((e) => {
+        const text = errorMessage(e);
+        const message = text === STORED_REQUEST_UNREADABLE ? UNREADABLE_COPY : text === JOB_NOT_RETRYABLE ? NOT_RETRYABLE_COPY : submitErrorText(text);
+        setError({ code: errorCode(e), message });
+      })
+      .finally(() => setBusy(false));
   };
 
   const cta = needsInstall
