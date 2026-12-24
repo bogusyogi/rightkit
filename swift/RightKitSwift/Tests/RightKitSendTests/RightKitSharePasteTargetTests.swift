@@ -13,7 +13,7 @@ final class RightKitSharePasteTargetTests: XCTestCase {
 
     private func open(_ devices: [String], running: Bool = true,
                          age: TimeInterval = 0,
-                         pasteboard: NSPasteboard = .general) async throws -> RightKitShareSession<PasteHost> {
+                         pasteboard: NSPasteboard = NSPasteboard(name: .init("share-paste-tests"))) async throws -> RightKitShareSession<PasteHost> {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }

@@ -77,10 +77,10 @@ public enum RightKitPasteboardRestore {
     @MainActor
     public static func restore(_ saved: [Entry], ifChangeCount written: Int, on pasteboard: NSPasteboard = .general,
                                restored: @escaping @MainActor @Sendable () -> Void) {
-        let name = pasteboard.name
+        let name = pasteboard.name.rawValue
         DispatchQueue.main.asyncAfter(deadline: .now() + delaySeconds) {
             MainActor.assumeIsolated {
-                let board = NSPasteboard(name: name)
+                let board = NSPasteboard(name: NSPasteboard.Name(name))
                 guard board.changeCount == written else { return }
                 board.clearContents()
                 var items: [NSPasteboardItem] = []
