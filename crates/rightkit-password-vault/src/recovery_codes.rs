@@ -217,7 +217,8 @@ pub fn take_next(
     Ok(SecretString::new(code))
 }
 
-/// Replaces the item's codes with the codes in `text` and clears the used list. Returns the new status.
+/// Replaces the item's codes with the codes in `text`. A code the item already had as used, now or
+/// in an earlier version, stays used. Returns the new status.
 pub fn replace(
     vault: &mut Vault,
     id: &str,
@@ -226,7 +227,6 @@ pub fn replace(
     now: u64,
 ) -> Result<Status> {
     let codes = parse(text)?;
-    let total = codes.len();
     let stored = SecretString::new(
         codes
             .iter()
@@ -234,19 +234,16 @@ pub fn replace(
             .collect::<Vec<_>>()
             .join("\n"),
     );
-    let mut fields = vault.get(id)?.fields;
-    fields.retain(|name, _| name.as_str() != USED_FIELD);
     vault.edit(
         id,
         expected_revision,
         ItemPatch {
-            fields: Some(fields),
             set_secrets: BTreeMap::from([(SECRET_FIELD.to_string(), stored)]),
             ..ItemPatch::default()
         },
         now,
     )?;
-    Ok(Status { total, left: total })
+    status(vault, id)
 }
 
 #[cfg(test)]
@@ -346,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn codes_are_spent_once_in_order_and_replace_resets_them() -> Result<()> {
+    fn codes_are_spent_once_in_order_and_stay_spent_when_pasted_again() -> Result<()> {
         let (mut vault, id, revision) = item()?;
         let filled = replace(&mut vault, &id, revision, "1. AAAA\n2. BBBB\n", 2)?;
         assert_eq!(filled, Status { total: 2, left: 2 });
@@ -371,6 +368,15 @@ mod tests {
         let refilled = replace(&mut vault, &id, revision, "CCCC", 6)?;
         assert_eq!(refilled, Status { total: 1, left: 1 });
         assert_eq!(vault.get(&id)?.fields.get(USED_FIELD), None);
+
+        let revision = vault.get(&id)?.revision;
+        let pasted = replace(&mut vault, &id, revision, "CCCC\nBBBB\nDDDD", 7)?;
+        assert_eq!(pasted, Status { total: 3, left: 2 });
+        let revision = vault.get(&id)?.revision;
+        assert_eq!(take_next(&mut vault, &id, revision, 8)?.expose(), "CCCC");
+        let revision = vault.get(&id)?.revision;
+        let extended = replace(&mut vault, &id, revision, "CCCC\nBBBB\nDDDD\nEEEE", 9)?;
+        assert_eq!(extended, Status { total: 4, left: 2 });
         Ok(())
     }
 
