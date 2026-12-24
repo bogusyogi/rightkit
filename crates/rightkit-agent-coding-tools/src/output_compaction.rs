@@ -909,21 +909,8 @@ fn mask_auth_headers(line: &str) -> String {
 
 /// `key`/`token`/`secret`/`password`/`api_key`-style assignments with an
 /// opaque-looking value (`name = value`, `name: value`, `name=value`). Every such
-/// assignment on the line is masked.
+/// assignment on the line is masked, in one forward pass per name.
 fn mask_kv_secrets(line: &str) -> String {
-    let mut current = line.to_string();
-    loop {
-        // A masked value is `SECRET_MASK`, which the next pass masks to the same text, so this ends.
-        let next = mask_first_kv_secret(&current);
-        if next == current {
-            return current;
-        }
-        current = next;
-    }
-}
-
-/// Masks the first assignment on the line that has a secret-looking value.
-fn mask_first_kv_secret(line: &str) -> String {
     const SENSITIVE_NAMES: &[&str] = &[
         "key",
         "api_key",
@@ -935,10 +922,12 @@ fn mask_first_kv_secret(line: &str) -> String {
         "access_key",
         "private_key",
     ];
-    let lower = line.to_ascii_lowercase();
+    const QUOTES: [char; 2] = ['"', '\''];
+    let mut line = line.to_string();
     for name in SENSITIVE_NAMES {
+        // Only ever moves forward, and the mask holds no name, so this ends.
         let mut search_from = 0;
-        while let Some(rel) = lower[search_from..].find(name) {
+        while let Some(rel) = line.to_ascii_lowercase()[search_from..].find(name) {
             let name_start = search_from + rel;
             let name_end = name_start + name.len();
             search_from = name_end;
@@ -963,43 +952,50 @@ fn mask_first_kv_secret(line: &str) -> String {
                 continue;
             }
             // A quoted key (`"api_key": "..."`) closes its quote before the separator.
-            let after = line[name_end..]
-                .trim_start_matches(|c| c == '"' || c == '\'')
-                .trim_start();
+            let after = line[name_end..].trim_start_matches(QUOTES).trim_start();
             let Some(after_sep) = after.strip_prefix([':', '=']) else {
                 continue;
             };
             let value_region = after_sep.trim_start();
-            // Already masked: the next pass must not mask it again.
-            if value_region.starts_with(SECRET_MASK) {
+            if value_region
+                .trim_start_matches(QUOTES)
+                .starts_with(SECRET_MASK)
+            {
                 continue;
             }
-            let value_start_in_line = line.len() - value_region.len();
-            let mut value_end = value_start_in_line;
-            let value_bytes = line.as_bytes();
-            while value_end < value_bytes.len() && !value_bytes[value_end].is_ascii_whitespace() {
-                value_end += 1;
-            }
-            let value = &line[value_start_in_line..value_end];
+            let raw = value_region
+                .split(|c: char| c.is_ascii_whitespace())
+                .next()
+                .unwrap_or_default();
             // The closing quote, comma and brackets of a JSON pair are not part of the value.
-            let value = value.trim_matches(|c| matches!(c, '"' | '\'' | ',' | '}' | ']'));
+            let punctuation = |c: char| matches!(c, '"' | '\'' | ',' | '}' | ']');
+            let value = raw.trim_matches(punctuation);
             if value.len() >= 8 {
-                let value_pos = line.find(value).unwrap_or(value_start_in_line);
-                return format!(
-                    "{}{}{}",
-                    &line[..value_pos],
-                    SECRET_MASK,
-                    &line[value_pos + value.len()..]
-                );
+                let start = line.len() - value_region.len()
+                    + (raw.len() - raw.trim_start_matches(punctuation).len());
+                let end = start + value.len();
+                line.replace_range(start..end, SECRET_MASK);
             }
         }
     }
-    line.to_string()
+    line
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_masked_value_is_not_masked_again() {
+        assert_eq!(
+            mask_secrets(r#"{"password": "hunter2value"}"#),
+            r#"{"password": "[REDACTED]"}"#
+        );
+        assert_eq!(
+            mask_secrets("token=[REDACTED] password=REDACTED"),
+            "token=[REDACTED] password=[REDACTED]"
+        );
+    }
 
     #[test]
     fn url_userinfo_is_masked() {
