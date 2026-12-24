@@ -145,6 +145,20 @@ export function sensorCounts(system: SystemReadings | null): { fanCount: number;
 export const lacksCpuTemperature = (system: SystemReadings | null): boolean =>
   !(system?.temperatures ?? []).some((r) => /cpu|core|package/i.test(r.name));
 
+/** What a battery reading has to show; null for a part it did not report. Health is a whole percentage. */
+export function batteryParts(b: NonNullable<SystemReadings["battery"]>) {
+  return {
+    percent: b.percent,
+    charging: b.charging,
+    cycles: b.cycles ?? null,
+    healthPercent: b.health == null ? null : Math.round(b.health * 100),
+    watts: b.watts ?? null,
+    celsius: b.celsius ?? null,
+    /** The time to full while `toFull`, else to empty. */
+    remaining: b.minutes == null ? null : { hours: Math.floor(b.minutes / 60), minutes: b.minutes % 60, toFull: b.toFull === true },
+  };
+}
+
 /** What the order of the list means for the column it is sorted by. */
 export function sortOrder(sort: SortKey, dir: SortDir): "aToZ" | "zToA" | "newest" | "oldest" | "highest" | "lowest" {
   if (sort === "name") return dir === "asc" ? "aToZ" : "zToA";

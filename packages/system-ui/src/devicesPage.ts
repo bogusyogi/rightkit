@@ -42,6 +42,13 @@ export interface JoinCreated {
   expiresAtMs: number;
 }
 
+/** What a host answers after joining another computer. */
+export interface JoinedHost {
+  state: string;
+  deviceId: string;
+  hostName: string;
+}
+
 export interface OwnerProof {
   challenge: string;
   sig: unknown;
@@ -49,6 +56,9 @@ export interface OwnerProof {
 
 export interface PeerRunGrant {
   deviceId: string;
+  callerDeviceId?: string;
+  targetDeviceId?: string;
+  capability?: string;
   name: string;
   allowedRepos: string[];
   sinceSecs: number;
@@ -57,6 +67,7 @@ export interface PeerRunGrant {
 export interface OwnerKey {
   keyId: string;
   device: string;
+  dev?: boolean;
   bound?: boolean;
 }
 

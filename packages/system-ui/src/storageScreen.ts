@@ -47,6 +47,16 @@ export function treemapTiles(rows: readonly Row[], width: number, height: number
   return items.map((row, i) => ({ row, tile: tiles[i] }));
 }
 
+/**
+ * The name to draw on a tile: cut to the characters that fit, or null when the tile is not larger than
+ * `minWidth` by `minHeight` or holds three characters or fewer. `charWidth` and `padding` describe the host's font.
+ */
+export function tileLabel(name: string, tile: { w: number; h: number }, fit: { charWidth: number; padding: number; minWidth: number; minHeight: number }): string | null {
+  const chars = Math.floor((tile.w - fit.padding) / fit.charWidth);
+  if (!(tile.w > fit.minWidth && tile.h > fit.minHeight && chars > 3)) return null;
+  return name.length > chars ? `${name.slice(0, chars - 1)}…` : name;
+}
+
 /** Allocated minus logical size when it is at least a megabyte, and the row's percentage of its folder. */
 export function sizeFacts(row: Row, info: Inspect | null, parentBytes: number | null) {
   const difference = info?.logical_bytes == null ? 0 : row.bytes - info.logical_bytes;

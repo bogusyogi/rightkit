@@ -119,7 +119,11 @@ export function stateText(report: unknown, words: ValueWords): string {
 export const residentSensors = (root: EngineRoot): EngineSensorKey[] | null =>
   root.sensors?.resident === true ? root.sensors.keys ?? [] : null;
 
-export const sensorsKey = (root: EngineRoot): string =>
+/** How many conditions of a root are open; null when they could not be read, which is not the same as none. */
+export const openConditions = (root: EngineRoot): number | null =>
+  typeof root.conditions?.open === "number" ? root.conditions.open : null;
+
+export const sensorsKey =(root: EngineRoot): string =>
   residentSensors(root)?.map((k) => `${k.language}:${k.state}:${k.tier}`).join(",") ?? "no-resident";
 
 /** How long the process has run, in whole hours, minutes and seconds; null when it is not reported. */

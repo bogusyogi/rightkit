@@ -61,8 +61,12 @@ export function evenPoints(values: readonly number[], width: number, height: num
   return values.map((v, i) => [i * step, top > 0 ? height - 1 - (v / top) * (height - 2) : height - 1]);
 }
 
-/** A small line placed by time and scaled between its lowest and highest value; readings of one moment sit in the middle. */
+/**
+ * A small line placed by time and scaled between its lowest and highest value; readings of one moment sit in the middle.
+ * Null without a reading.
+ */
 export function timedPoints(readings: readonly { at: number; value: number }[], width: number, height: number) {
+  if (readings.length === 0) return null;
   const values = readings.map((r) => r.value);
   const low = Math.min(...values);
   const high = Math.max(...values);

@@ -2,8 +2,11 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { messageOrigin, messageProgress } from "../src/askState.js";
-import { evenPoints, seriesSummary, sparkRuns } from "../src/chartGeometry.js";
-import { middleEllipsis, sizeBound } from "../src/cleanupScreen.js";
+import { evenPoints, seriesSummary, sparkRuns, timedPoints } from "../src/chartGeometry.js";
+import { freeSpaceChange, middleEllipsis, moveOutcome, restoreState, runProblems, shortPath, sizeBound, snapshotReading } from "../src/cleanupScreen.js";
+import { useActiveInbox } from "../src/inbox.js";
+import { batteryParts } from "../src/monitorModel.js";
+import { tileLabel } from "../src/storageScreen.js";
 import { canAdmitDevices, joinTokenOf } from "../src/devicesPage.js";
 import { useUnhealthyIndex } from "../src/healthReadings.js";
 import { elapsed } from "../src/inbox.js";
@@ -91,6 +94,52 @@ it("reports the disk index only while it is unhealthy", async () => {
   expect(result.current).toEqual(bad);
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
   expect(result.current).toBeNull();
+});
+
+it("claims a move or a restore only as far as it went", () => {
+  const skipped = [{ path: "/Users/someone/a", reason: "in use" }];
+  expect(moveOutcome({ skipped, warnings: ["w"] } as never)).toEqual({ kind: "partly", skipped: ["~/a: in use"], warnings: ["w"] });
+  expect(moveOutcome({ skipped: [], warnings: ["w"] } as never).kind).toBe("warned");
+  expect(moveOutcome({ skipped: [] } as never).kind).toBe("done");
+  const item = (over: object) => ({ path: "p", restored: false, trash_path: "t", ...over });
+  const past = (items: object[]) => restoreState({ items } as never);
+  expect(past([item({ restored: true }), item({ interrupted: "crash" }), item({ trash_path: null })])).toEqual({ left: 2, restored: 1, canRestore: false });
+  expect(past([item({})]).canRestore).toBe(true);
+  expect(runProblems({})).toBeNull();
+  expect(runProblems({ recovered: true })).toEqual({ interrupted: true, unknown: 0, skipped: 0 });
+  expect([[1, 3], [3, 1], [2, 2]].map(([before_available, after_available]) => freeSpaceChange({ before_available, after_available }).direction)).toEqual(["more", "less", "none"]);
+});
+
+it("shortens only a leading home folder", () => {
+  expect(["/Users/someone/x", "/Volumes/Users/someone", "/Users/"].map(shortPath)).toEqual(["~/x", "/Volumes/Users/someone", "/Users/"]);
+});
+
+it("makes no size claim a snapshot reading does not support", () => {
+  const info = (over: object) => snapshotReading({ count: 3, since_at: 1, since_count: 3, reclaimable_known: true, reclaimable_bytes: 5, ...over } as never);
+  expect(info({})).toEqual({ change: null, claim: "gain" });
+  expect(info({ since_count: 1, reclaimable_bytes: 0 })).toEqual({ change: 2, claim: "nothing" });
+  expect(info({ since_at: null, reclaimable_known: false })).toEqual({ change: null, claim: "apparent" });
+});
+
+it("leaves out what a battery or a tile cannot show", () => {
+  expect(batteryParts({ percent: 50, charging: false, health: 0.876, minutes: 125 })).toMatchObject({ cycles: null, healthPercent: 88, watts: null, remaining: { hours: 2, minutes: 5, toFull: false } });
+  const fit = { charWidth: 6.4, padding: 8, minWidth: 46, minHeight: 16 };
+  expect(tileLabel("abcdefghij", { w: 47, h: 17 }, fit)).toBe("abcde…");
+  expect(tileLabel("ab", { w: 46, h: 17 }, fit)).toBeNull();
+  expect(tileLabel("ab", { w: 100, h: 16 }, fit)).toBeNull();
+  expect(timedPoints([], 10, 10)).toBeNull();
+});
+
+it("reads the active inbox once and reports a failed read", async () => {
+  const list = vi.fn().mockResolvedValue({ items: [], count: 0, truncated: true });
+  const read = renderHook(() => useActiveInbox({ list }));
+  await act(async () => {});
+  read.rerender();
+  expect(read.result.current).toEqual({ items: [], truncated: true, failed: false });
+  expect(list).toHaveBeenCalledTimes(1);
+  const broken = renderHook(() => useActiveInbox({ list: () => Promise.reject("down") }));
+  await act(async () => {});
+  expect(broken.result.current).toEqual({ items: null, truncated: false, failed: true });
 });
 
 it("words small figures", () => {

@@ -11,6 +11,7 @@ import {
   type CleanupFinding as Finding,
   type CleanupReport as Report,
   type CleanupRestoreResult,
+  type CleanupVolumeFree,
 } from "./api.js";
 import { readKept, writeKept } from "./kept.js";
 
@@ -59,6 +60,20 @@ export const movedItemState = (i: CleanupActivityItem): MovedItemState =>
 export function restoreState(a: Activity) {
   const left = a.items.filter((i) => !i.restored);
   return { left: left.length, restored: a.items.length - left.length, canRestore: left.some((i) => movedItemState(i) === "inTrash") };
+}
+
+/** What a past move has to warn about: it was interrupted, items were left unconfirmed or items were skipped. */
+export function runProblems(a: Pick<Activity, "unknown" | "skipped" | "recovered">): { interrupted: boolean; unknown: number; skipped: number } | null {
+  const unknown = a.unknown ?? 0;
+  const skipped = a.skipped ?? 0;
+  const interrupted = a.recovered === true;
+  return interrupted || unknown > 0 || skipped > 0 ? { interrupted, unknown, skipped } : null;
+}
+
+/** Which way a drive's free space moved, and by how much. */
+export function freeSpaceChange(v: Pick<CleanupVolumeFree, "before_available" | "after_available">): { direction: "more" | "less" | "none"; bytes: number } {
+  const change = v.after_available - v.before_available;
+  return { direction: change > 0 ? "more" : change < 0 ? "less" : "none", bytes: Math.abs(change) };
 }
 
 export function selectionOf(xs: readonly Finding[], selected: ReadonlySet<string>) {

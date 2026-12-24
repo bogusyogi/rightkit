@@ -143,6 +143,31 @@ export const snoozeSeconds = {
   week: (): number => 7 * 86_400,
 };
 
+/** The active items, read once: no poll and no status. `items` stays null until the list arrives. */
+export function useActiveInbox(client: Pick<InboxClient, "list">) {
+  const [items, setItems] = useState<InboxItem[] | null>(null);
+  const [truncated, setTruncated] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const host = useRef(client);
+  useEffect(() => {
+    let current = true;
+    host.current
+      .list("active")
+      .then((answer) => {
+        if (!current) return;
+        setItems(answer.items);
+        setTruncated(answer.truncated);
+      })
+      .catch(() => {
+        if (current) setFailed(true);
+      });
+    return () => {
+      current = false;
+    };
+  }, []);
+  return { items, truncated, failed };
+}
+
 /** The inbox list for the chosen filter, the assistant's status, and the actions on an item. */
 export function useInbox(client: InboxClient) {
   const [filter, setFilter] = useState<InboxFilter>("active");

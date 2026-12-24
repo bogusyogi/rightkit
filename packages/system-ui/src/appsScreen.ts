@@ -468,6 +468,7 @@ export function useAppDetail({
     result,
     error,
     setError,
+    visible,
     groups: leftoverGroups(visible, picked),
     pickedVisible,
     pickedBytes,
