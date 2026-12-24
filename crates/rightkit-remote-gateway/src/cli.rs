@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use rightkit_app_cli::args::{BadArgument, Options, parse_options, take_flag};
+use rightkit_app_cli::args::{BadArgument, CliFailure, Options, parse_options, take_flag};
 use rightkit_chat_bridge::chat::asking::session_chat;
 use serde_json::Value;
 
@@ -31,6 +31,20 @@ pub struct Cli<'a> {
     pub execute: &'a dyn Fn(&Call, &Value) -> crate::Result<Value>,
     /// What a shut gate says when the settings cannot be read at all.
     pub settings_unreadable: &'a str,
+}
+
+/// What a command line prints and exits with for a refused command: 3 when only a running engine
+/// can lift the refusal, else 2.
+pub fn cli_failure(failure: Failure) -> CliFailure {
+    let (message, code) = failure;
+    CliFailure {
+        exit: if code.as_deref() == Some(ENGINE_UNAVAILABLE) {
+            3
+        } else {
+            2
+        },
+        body: Some(rightkit_app_cli::out::error_body(&message, code.as_deref())),
+    }
 }
 
 fn fail(message: impl Into<String>, code: &'static str) -> Failure {
@@ -290,4 +304,16 @@ fn engine_down_remedy(cli: &Cli<'_>, refusal: Refusal) -> Failure {
         );
     }
     (refusal.message, Some(Cow::Borrowed(refusal.code)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_engine_that_is_not_running_exits_unknown() {
+        assert_eq!(cli_failure(fail("off", ENGINE_UNAVAILABLE)).exit, 3);
+        assert_eq!(cli_failure(fail("no", "remote_off")).exit, 2);
+        assert_eq!(cli_failure(("no".to_string(), None)).exit, 2);
+    }
 }

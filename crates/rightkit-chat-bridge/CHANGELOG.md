@@ -1,5 +1,6 @@
 # Changelog
 ## 0.3.0
+- Additive, moved from an app, not compiled: `chat::cli::run` records an Antigravity chat itself (`antigravity::register_host`) before any command, warning under `CliHost::program` (the brand command by default).
 - Additive, moved from a host, not compiled: `chat::cross_user::engine_call_or`, the cross-user call with its fall back to the local engine.
 - Additive, moved from an app (bogusyogi/prana#774): `chat::Store::own_relay_age_ms`. Not compiled.
 - `chat::antigravity::register_host`, from a host, written, not compiled: a chat of the Antigravity app, known by the app's language server above the caller, can send; its messages are marked unverified, like a Codex chat's. Its roster row stays the conversation index's row.

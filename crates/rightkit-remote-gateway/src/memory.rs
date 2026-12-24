@@ -162,6 +162,16 @@ pub fn profile_areas(specialist: &str) -> Result<Vec<String>> {
         .ok_or_else(|| Refusal::new("memory_failed", "Membrane returned no profile access"))
 }
 
+/// [`profile_areas`] of a specialist that may run, and whether its grant could be read; a grant
+/// that cannot be read is no areas.
+pub fn runnable_profile_areas(specialist: &str) -> Result<(Vec<String>, bool)> {
+    domains::runnable(specialist)?;
+    Ok(match profile_areas(specialist) {
+        Ok(areas) => (areas, true),
+        Err(_) => (Vec::new(), false),
+    })
+}
+
 fn scoped_push(specialist: &str, args: &Value) -> Result<Value> {
     let text = args["text"]
         .as_str()
