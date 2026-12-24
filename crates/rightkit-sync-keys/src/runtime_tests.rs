@@ -394,3 +394,50 @@ fn a_computer_that_was_off_reads_the_notice_under_the_key_it_still_holds() {
     assert!(!has_data(target) && !target.keys.enrolled());
     clean(&[owner, target]);
 }
+
+#[test]
+fn a_computer_approved_again_does_not_obey_the_revoke_it_wiped_for() {
+    let ((owner, _), (target, runtime)) = (computer("again-owner"), computer("again-target"));
+    share_key(owner, target);
+    let notice = wipe_notice(owner, target);
+    let tell = |notice: &Value| runtime.on_peer("again-owner", "sync.wipe", notice).unwrap();
+    assert_eq!(tell(&notice)["outcome"], "wiped");
+
+    share_key(owner, target);
+    std::fs::create_dir_all(target.dir.join("data")).unwrap();
+    std::fs::write(target.dir.join("data").join("rows"), b"new").unwrap();
+    assert_eq!(tell(&notice)["outcome"], "ignored");
+    assert!(has_data(target) && target.keys.enrolled());
+
+    // A later revoke is another one.
+    let manager = owner.keys.manager().unwrap();
+    let later = crate::issue_revoke_notice(&manager, owner.device, target.device, 2).unwrap();
+    assert_eq!(tell(&json!({ "notice": b64(&later) }))["outcome"], "wiped");
+    assert!(!has_data(target) && !target.keys.enrolled());
+    clean(&[owner, target]);
+}
+
+#[test]
+fn a_revoke_without_the_older_keys_says_so_and_tries_every_notice() {
+    let ((owner, _), (late, _)) = (computer("late-owner"), computer("late"));
+    owner.keys.create().unwrap();
+    owner.keys.manager().unwrap().rotate().unwrap();
+    share_key(owner, late);
+    let revoke = |from: &Computer, works: bool| {
+        let mut tried = Vec::new();
+        let manager = from.keys.manager().unwrap();
+        let publish = |version, _: &[u8]| {
+            tried.push(version);
+            works
+        };
+        let report = crate::revoke_device(&manager, from.device, "late-other", 1, publish, |_| {
+            Delivery::Unreached
+        })
+        .unwrap();
+        (report.published, report.older_keys_missing, tried)
+    };
+    assert_eq!(revoke(late, true), (false, true, vec![2]));
+    assert_eq!(revoke(owner, false), (false, false, vec![2, 1]));
+    assert_eq!(revoke(owner, true), (true, false, vec![3, 2, 1]));
+    clean(&[owner, late]);
+}

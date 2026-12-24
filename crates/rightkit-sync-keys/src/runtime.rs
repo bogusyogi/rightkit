@@ -565,8 +565,10 @@ impl SyncRuntime {
             }
             Revocation::NotRevoked | Revocation::Unreached => {}
         }
-        // A family can fail in every round (it waits for the owner's consent or for a new key) while the account is reached.
-        let reached = self.round(run, now_ms) || revocation == Revocation::NotRevoked;
+        // A family can wait for the owner's consent in every round while the account is reached. A computer that was not approved for
+        // the new key reaches the account too, and is cut off all the same.
+        let reached = self.round(run, now_ms)
+            || (revocation == Revocation::NotRevoked && !self.status.lock().consent.is_empty());
         if reached {
             self.deadman().record_heard(now_ms);
         } else if switches.deadman && self.deadman().count_failed_round(now_ms) {
@@ -639,7 +641,10 @@ impl SyncRuntime {
         }
         self.deadman()
             .resume(&self.host.copies(), || self.keys().manager());
-        let unfinished = matches!(self.wipe_marked(), Ok(true));
+        // An unreadable mark proves nothing: a wipe under way stays under way, and none is claimed.
+        let Ok(unfinished) = self.wipe_marked() else {
+            return false;
+        };
         self.wiping().store(unfinished, Ordering::SeqCst);
         if marked && !unfinished {
             self.wipe_done();
@@ -857,7 +862,7 @@ impl SyncRuntime {
         .map_err(|e| fail("sync_revoke_failed", e.to_string()))?;
         self.forget_running();
         Ok(
-            json!({ "notified": report.notified, "published": report.published, "rotated": true, "next": "approve each other computer again for the new key" }),
+            json!({ "notified": report.notified, "published": report.published, "olderKeysMissing": report.older_keys_missing, "rotated": true, "next": "approve each other computer again for the new key" }),
         )
     }
 

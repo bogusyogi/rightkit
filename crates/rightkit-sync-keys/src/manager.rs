@@ -59,10 +59,43 @@ impl KeyManager {
         format!("sync-keys/{}/wipe-pending", self.account_id)
     }
 
-    /// Durable "a revoke wipe was started" mark (survives `forget_all`, which leaves it alone).
-    pub(crate) fn mark_wipe_pending(&self, issued_at: i64) -> Result<()> {
+    fn obeyed_name(&self) -> String {
+        format!("sync-keys/{}/revokes-obeyed", self.account_id)
+    }
+
+    /// Durable "a revoke wipe was started" mark (survives `forget_all`, which leaves it alone). `revoke` names the revoke.
+    pub(crate) fn mark_wipe_pending(&self, revoke: &str) -> Result<()> {
+        self.store.set_str(&self.wipe_marker_name(), revoke)?;
+        Ok(())
+    }
+
+    /// The revoke whose wipe is under way.
+    pub(crate) fn pending_revoke(&self) -> Result<Option<String>> {
+        self.read_text(&self.wipe_marker_name())
+    }
+
+    fn read_text(&self, name: &str) -> Result<Option<String>> {
+        let Some(secret) = self.store.get(name)? else {
+            return Ok(None);
+        };
+        let text = secret.expose_str().map_err(|_| Error::Corrupt)?;
+        Ok(Some(text.to_string()))
+    }
+
+    /// Whether this device already wiped for `revoke`. Survives `forget_all`: its record stays in the account, and a device approved
+    /// again must not obey it a second time.
+    pub(crate) fn has_obeyed(&self, revoke: &str) -> Result<bool> {
+        let obeyed = self.read_text(&self.obeyed_name())?.unwrap_or_default();
+        Ok(obeyed.lines().any(|line| line == revoke))
+    }
+
+    pub(crate) fn record_obeyed(&self, revoke: &str) -> Result<()> {
+        if self.has_obeyed(revoke)? {
+            return Ok(());
+        }
+        let obeyed = self.read_text(&self.obeyed_name())?.unwrap_or_default();
         self.store
-            .set_str(&self.wipe_marker_name(), &issued_at.to_string())?;
+            .set_str(&self.obeyed_name(), &format!("{obeyed}{revoke}\n"))?;
         Ok(())
     }
 
@@ -143,11 +176,15 @@ impl KeyManager {
         self.read_version(version)
     }
 
-    /// Every key this device holds, newest version first.
+    /// Every key this device can read, newest version first. An unreadable older one is left out.
     pub(crate) fn held(&self) -> Result<Vec<DataKey>> {
         let mut keys = vec![self.require_current()?];
         for version in (1..keys[0].version()).rev() {
-            keys.extend(self.read_version(version)?);
+            match self.read_version(version) {
+                Ok(key) => keys.extend(key),
+                Err(Error::Corrupt) => {}
+                Err(error) => return Err(error),
+            }
         }
         Ok(keys)
     }

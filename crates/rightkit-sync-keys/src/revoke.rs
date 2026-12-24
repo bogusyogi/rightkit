@@ -40,8 +40,10 @@
 //!   notice under the old one. A device not yet re-approved still holds the old key as current and
 //!   could be wiped by a forgery that also names its device id. That costs the owner a re-approval,
 //!   not any data, and is why the notice should travel over the authenticated device link.
-//! * The notice names a device id. Give each enrolment of a device a fresh id, or a notice kept
-//!   from an earlier enrolment could name the new one while an old key is still held.
+//! * The notice names a device id, which may stay the same when the device is approved again. A device
+//!   remembers the revokes it wiped for and ignores their notices afterwards.
+//! * A device approved after a rotation never got the older versions, so it cannot make a notice for a
+//!   device that still holds one of them. [`RevokeReport::older_keys_missing`] says so.
 
 use crate::error::{Error, Result};
 use crate::key::{check_component, DataKey, KEY_LEN};
@@ -117,7 +119,7 @@ fn check_devices(issuer_device_id: &str, target_device_id: &str) -> Result<()> {
 }
 
 /// Make the notice that tells `target_device_id` to wipe. Uses the current key, so call it
-/// before `rotate`. `issued_at` is a Unix time in seconds, for the record only. The notice is
+/// before `rotate`. `issued_at` is a Unix time in seconds; with the issuer it names the revoke. The notice is
 /// opaque bytes for any channel.
 pub fn issue_revoke_notice(
     manager: &KeyManager,
@@ -181,8 +183,11 @@ pub enum Delivery {
 /// What [`revoke_device`] did besides rotating the key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RevokeReport {
-    /// Every notice was published for a device that is off (the host's `publish` said so).
+    /// A notice under every key version the device may hold was published, for a device that is off.
     pub published: bool,
+    /// This device cannot read every older key version, so a device that still holds one of them learns nothing. Revoke it again from
+    /// a computer that was approved earlier.
+    pub older_keys_missing: bool,
     /// The device answered that it erased everything.
     pub notified: bool,
 }
@@ -212,9 +217,13 @@ pub fn revoke_device(
         )?;
         notices.push((key.version(), notice));
     }
-    let published = notices
-        .iter()
-        .all(|(version, notice)| publish(*version, notice));
+    let older_keys_missing = notices
+        .first()
+        .is_some_and(|(newest, _)| notices.len() < *newest as usize);
+    let mut published = !older_keys_missing;
+    for (version, notice) in &notices {
+        published &= publish(*version, notice);
+    }
     let notified = notices
         .iter()
         .map(|(_, notice)| notify(notice))
@@ -223,6 +232,7 @@ pub fn revoke_device(
     manager.rotate()?;
     Ok(RevokeReport {
         published,
+        older_keys_missing,
         notified,
     })
 }
@@ -389,17 +399,34 @@ impl RevokeWipe {
             return Err(Error::Protocol("unknown revoke notice format"));
         }
         if self.manager.wipe_pending()? {
-            // A wipe is already under way; finish it first. The notice adds nothing.
+            // A wipe is already under way; finish it first. It answers this notice too.
+            if let Ok(Ok(revoke)) = self.accepts(notice) {
+                self.manager.record_obeyed(&revoke)?;
+            }
             let _quiet = quiet();
             self.finish()?;
             return Ok(NoticeOutcome::Wiped);
         }
+        let revoke = match self.accepts(notice)? {
+            Ok(revoke) if self.manager.has_obeyed(&revoke)? => return Ok(NoticeOutcome::Ignored),
+            Ok(revoke) => revoke,
+            Err(outcome) => return Ok(outcome),
+        };
+        // Durable intent first, so a crash from here on is finished by `resume`.
+        self.manager.mark_wipe_pending(&revoke)?;
+        let _quiet = quiet();
+        self.finish()?;
+        Ok(NoticeOutcome::Wiped)
+    }
+
+    /// The name of the revoke `notice` carries for this device, or why it does not apply. `notice` has a good length.
+    fn accepts(&self, notice: &[u8]) -> Result<std::result::Result<String, NoticeOutcome>> {
         let version = u32::from_be_bytes([notice[1], notice[2], notice[3], notice[4]]);
         let Some(current) = self.manager.current()? else {
-            return Ok(NoticeOutcome::Ignored);
+            return Ok(Err(NoticeOutcome::Ignored));
         };
         if current.version() != version {
-            return Ok(NoticeOutcome::Ignored);
+            return Ok(Err(NoticeOutcome::Ignored));
         }
         let mut nonce = [0u8; NONCE_LEN];
         nonce.copy_from_slice(&notice[5..HEADER_LEN]);
@@ -416,18 +443,14 @@ impl RevokeWipe {
             )
             .map(Zeroizing::new)
             .map_err(|_| Error::Authentication)?;
-        let (target, issued_at) = parse_body(&body)?;
+        let (issuer, target, issued_at) = parse_body(&body)?;
         if target != self.device_id {
-            return Ok(NoticeOutcome::NotForThisDevice);
+            return Ok(Err(NoticeOutcome::NotForThisDevice));
         }
-        // Durable intent first, so a crash from here on is finished by `resume`.
-        self.manager.mark_wipe_pending(issued_at)?;
-        let _quiet = quiet();
-        self.finish()?;
-        Ok(NoticeOutcome::Wiped)
+        Ok(Ok(format!("{issued_at} {issuer}")))
     }
 
-    /// Erase every copy, then destroy the keys, then clear the mark. Data goes before keys so a
+    /// Erase every copy, note the revoke as obeyed, then destroy the keys, then clear the mark. Data goes before keys so a
     /// failure leaves the keys in place for the retry; every step is safe to repeat.
     fn finish(&self) -> Result<()> {
         for copy in &self.copies {
@@ -435,13 +458,17 @@ impl RevokeWipe {
                 copy: copy.name().to_string(),
             })?;
         }
+        if let Some(revoke) = self.manager.pending_revoke()? {
+            self.manager.record_obeyed(&revoke)?;
+        }
         self.manager.forget_all()?;
         self.manager.clear_wipe_pending()?;
         Ok(())
     }
 }
 
-fn parse_body(body: &[u8]) -> Result<(String, i64)> {
+/// The issuer, the target and the time of a notice.
+fn parse_body(body: &[u8]) -> Result<(String, String, i64)> {
     fn take<'a>(buf: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
         if buf.len() < n {
             return Err(Error::Protocol("revoke notice is truncated"));
@@ -456,16 +483,18 @@ fn parse_body(body: &[u8]) -> Result<(String, i64)> {
         take(buf, n)
     }
     let mut rest = body;
-    let _issuer = lp(&mut rest)?;
+    let issuer = lp(&mut rest)?;
     let target = lp(&mut rest)?;
     let at = take(&mut rest, 8)?;
     if !rest.is_empty() {
         return Err(Error::Protocol("revoke notice has trailing bytes"));
     }
-    let target = std::str::from_utf8(target)
-        .map_err(|_| Error::Protocol("revoke notice names a bad device id"))?
-        .to_string();
+    let id = |raw: &[u8]| match std::str::from_utf8(raw) {
+        Ok(id) => Ok(id.to_string()),
+        Err(_) => Err(Error::Protocol("revoke notice names a bad device id")),
+    };
+    let (issuer, target) = (id(issuer)?, id(target)?);
     let mut raw = [0u8; 8];
     raw.copy_from_slice(at);
-    Ok((target, i64::from_be_bytes(raw)))
+    Ok((issuer, target, i64::from_be_bytes(raw)))
 }
