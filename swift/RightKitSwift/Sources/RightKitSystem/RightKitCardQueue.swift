@@ -155,6 +155,15 @@ public final class RightKitHold {
 
     public func observe(_ body: @escaping @MainActor (Bool) -> Void) { observers.append(body) }
 
+    /// Counts `reason` once while something `start` began runs, until it calls `end`. A start that throws
+    /// holds nothing.
+    public func counting(
+        _ reason: String, start: (_ end: @escaping @MainActor @Sendable () -> Void) throws -> Void
+    ) rethrows {
+        try start { self[reason] -= 1 }
+        self[reason] += 1
+    }
+
     private var isWanted: Bool { counts.values.contains { $0 > 0 } }
 
     private func settle() {

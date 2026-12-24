@@ -7,9 +7,15 @@ import RightKitSystem
 
 /// The conveniences of a host as it publishes them to other processes.
 public enum RightKitConveniencesReport {
+    /// The conveniences are at work while the event taps or auto-quit run.
+    public static func isActive(tapsRunning: Bool, autoQuitRunning: Bool) -> Bool {
+        tapsRunning || autoQuitRunning
+    }
+
     @MainActor
     public static func snapshot(
-        autoQuitApps: [String], isWanted: Bool, isActive: Bool, fn: RightKitFnCommandTap.Status,
+        autoQuitApps: [String], isWanted: Bool, tapsRunning: Bool, autoQuitRunning: Bool,
+        fn: RightKitFnCommandTap.Status,
         windowManagement: Any, settingsHotkey: Any
     ) -> [String: Any] {
         let own = [Bundle.main.bundleIdentifier, "com.apple.finder"].compactMap { $0 }
@@ -24,7 +30,7 @@ public enum RightKitConveniencesReport {
             "wanted": isWanted,
             "fnStatus": key.state,
             "fnDetail": key.detail,
-            "active": isActive,
+            "active": isActive(tapsRunning: tapsRunning, autoQuitRunning: autoQuitRunning),
             "runningApps": running,
             "autoQuitApps": listed,
             "cutPasteResults": [] as [[String: Any]],
