@@ -5,6 +5,10 @@
 //! occupied when it exists and is non-empty, so a user's stray `Interview/`
 //! folder is never written into.
 
+mod list;
+
+pub use list::m_projects_list;
+
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;

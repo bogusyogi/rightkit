@@ -18,7 +18,7 @@ default = []
 # Engine command support (`engine` and `cmd`): the project-method layer engine command modules share and the
 # project housekeeping handlers, moved from rightkit-engine-host's `project-cmd`. Adds rightkit-engine-host (for
 # `env::Env`), rightkit-transcript, rightkit-app-settings and rightkit-cache.
-engine-commands = ["dep:rightkit-engine-host", "dep:rightkit-transcript", "dep:rightkit-app-settings", "dep:rightkit-cache", "dep:rightkit-color"]
+engine-commands = ["dep:rightkit-engine-host", "dep:rightkit-transcript", "dep:rightkit-app-settings", "dep:rightkit-cache", "dep:rightkit-color", "dep:rightkit-db"]
 # Channel recipe validation (`channel_recipe`): checks a recipe body against the presets a render accepts (cut
 # presets, formats, caption styles, colour and audio ids). Moved from rightkit-pipeline. Adds rightkit-color.
 channel-recipe = ["dep:rightkit-color"]
@@ -46,6 +46,7 @@ rightkit-color = { version = "0.1.3", path = "../rightkit-color", optional = tru
 rightkit-media-gen-client = { version = "0.1.1", path = "../rightkit-media-gen-client", optional = true }
 tempfile = { version = "3", optional = true }
 rightkit-doctor = { version = "0.2.0", path = "../rightkit-doctor", optional = true }
+rightkit-db = { version = "0.5.12", features = ["bundled"], path = "../rightkit-db", optional = true }
 
 # rightkit-typeset's citationberg 0.7.0 pins quick-xml 0.38.4 (RUSTSEC-2026-0194, RUSTSEC-2026-0195); a [patch] does not reach
 # dependents, so every workspace that links rightkit-typeset carries the same vendored fix (vendor/citationberg/VENDORED.md).
