@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Fix: a delta with many changes (600 mails marked read) ran past the pass deadline, stored nothing and started again each time. A pass now takes 150 messages and moves the cursor to there; the next pass goes on. `gmail::HistoryRecord` gains `id` (breaking for code that builds one). Not compiled.
 - Additive: `google::classify_mint_error` is public, so a host names a refused token as this client does. Not compiled.
 - Breaking, fix: `calendar::update_event` takes an `EventPatch`, what the user changed, and sends nothing else. An edit used to write an empty description and location over the ones on Google, to reset the guests' answers and to ask for a new Meet link. A whole series moves as far as the open occurrence was moved (`SeriesMove`), instead of starting there. Written, not compiled.
 - Added `google::Google::for_loopback(address)` (additive): a client whose Gmail calls go to a stand-in on this computer, so a test can prove what a caller sends. Only `http://127.0.0.1:<port>` or `http://[::1]:<port>` is taken; it takes no token and sends a made-up one, follows no redirect, uses no proxy and refuses every service but Gmail. No setting or environment variable reaches it. Written, not compiled.
