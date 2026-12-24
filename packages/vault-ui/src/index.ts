@@ -60,3 +60,4 @@ export * from "./approvalCardController.js";
 export * from "./workloadListController.js";
 export * from "./recoveryCodesController.js";
 export * from "./exportController.js";
+export * from "./confirm.js";
