@@ -3246,8 +3246,6 @@ impl MemoryStore {
     ) -> Result<(), String> {
         refuse_secret_material(&entry.content, &entry.keywords)?;
         lifecycle.validate()?;
-        let authority = lifecycle.authority.as_deref().unwrap_or("A2");
-        let influence_class = lifecycle.influence_class.as_deref().unwrap_or("reference");
         if !self.writes_enabled {
             let err = self.embedder_issue.clone().unwrap_or_else(|| {
                 "memory writes disabled because the configured embedder is unavailable".into()
@@ -3281,7 +3279,7 @@ impl MemoryStore {
         conn.execute(
             "INSERT INTO memories
                  (id, tier, content, keywords, score, created_at, updated_at, access_count, embedding_q, scope_id, content_hash, embed_model, source_ids, artifact_family, producer, record_type, authority, influence_class, effective_from_ms, effective_until_ms, expires_at_ms, review_after_ms, priority_class, confidence, confidence_basis, sensitivity, derivation)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, COALESCE(?23, 'normal'), ?24, ?25, ?27, ?28)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, COALESCE(?17, 'A2'), COALESCE(?18, 'reference'), ?19, ?20, ?21, ?22, COALESCE(?23, 'normal'), ?24, ?25, ?27, ?28)
              ON CONFLICT(id) DO UPDATE SET
                  tier=excluded.tier, content=excluded.content, keywords=excluded.keywords,
                  score=excluded.score, updated_at=excluded.updated_at,
@@ -3289,7 +3287,8 @@ impl MemoryStore {
                  content_hash=excluded.content_hash, embed_model=excluded.embed_model,
                  source_ids=excluded.source_ids, artifact_family=excluded.artifact_family,
                  producer=excluded.producer, record_type=excluded.record_type,
-                 authority=excluded.authority, influence_class=excluded.influence_class,
+                 authority=COALESCE(?17, memories.authority),
+                 influence_class=COALESCE(?18, memories.influence_class),
                  effective_from_ms=COALESCE(excluded.effective_from_ms, memories.effective_from_ms),
                  effective_until_ms=COALESCE(excluded.effective_until_ms, memories.effective_until_ms),
                  expires_at_ms=COALESCE(excluded.expires_at_ms, memories.expires_at_ms),
@@ -3318,8 +3317,8 @@ impl MemoryStore {
                 metadata.artifact_family,
                 metadata.producer,
                 metadata.record_type,
-                authority,
-                influence_class,
+                lifecycle.authority.as_deref(),
+                lifecycle.influence_class.as_deref(),
                 lifecycle.effective_from_ms,
                 lifecycle.effective_until_ms,
                 lifecycle.expires_at_ms,
@@ -3673,6 +3672,18 @@ impl MemoryStore {
             .cloned()
             .collect::<Vec<_>>();
         let expected_corpus = dream_registry_digest(&entries)?;
+        // Adapt records are sealed: consolidating one would rewrite its text.
+        let sealed: HashSet<String> = {
+            let conn = self.db.lock();
+            let mut statement = conn
+                .prepare("SELECT id FROM memories WHERE artifact_family='adapt'")
+                .map_err(|e| self.persist_error(format!("dream adapt lookup failed: {e}")))?;
+            let ids: HashSet<String> = statement
+                .query_map([], |row| row.get(0))
+                .and_then(Iterator::collect)
+                .map_err(|e| self.persist_error(format!("dream adapt lookup failed: {e}")))?;
+            ids
+        };
         *self
             .dream_status
             .lock()
@@ -3723,6 +3734,10 @@ impl MemoryStore {
             }
             None => entries.clone(),
         };
+        let planned: Vec<MemoryEntry> = planned
+            .into_iter()
+            .filter(|entry| !sealed.contains(&entry.id))
+            .collect();
         let mut plan = consolidate_dream_memories(&planned, today);
         let prepared_embeddings = plan
             .consolidated
@@ -3876,11 +3891,22 @@ impl MemoryStore {
         }
         for (consolidated, embedding) in plan.consolidated.iter().zip(prepared_embeddings) {
             let content = consolidated.content.trim();
-            let (access, created_at) = tx
+            let (access, created_at, mut metadata) = tx
                 .query_row(
-                    "SELECT access_count, created_at FROM memories WHERE id = ?1",
+                    "SELECT access_count, created_at, artifact_family, producer, record_type
+                       FROM memories WHERE id = ?1",
                     rusqlite::params![consolidated.id],
-                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+                    |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, String>(1)?,
+                            MemoryRecordMetadata {
+                                artifact_family: r.get(2)?,
+                                producer: r.get(3)?,
+                                record_type: r.get(4)?,
+                            },
+                        ))
+                    },
                 )
                 .map_err(|e| {
                     self.persist_error(format!(
@@ -3900,11 +3926,10 @@ impl MemoryStore {
                 scope_id: consolidated.scope_id.clone(),
             };
             let updated_at = crate::time::now_iso();
-            let metadata = MemoryRecordMetadata {
-                artifact_family: "memory".to_string(),
-                producer: "dream_memory".to_string(),
-                record_type: "consolidated_memory".to_string(),
-            };
+            // A pushed row keeps its producer: only a push may replace it.
+            if !crate::memory_provenance::is_reserved_producer(&metadata.producer) {
+                metadata.producer = "dream_memory".to_string();
+            }
             self.persist_entry_with_record_on(
                 &tx,
                 &entry,

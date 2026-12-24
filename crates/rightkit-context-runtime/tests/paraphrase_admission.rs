@@ -563,3 +563,46 @@ fn a_restore_from_quarantine_gives_back_what_the_record_was() {
     assert!(store.restore_quarantined(&id).unwrap());
     assert_eq!(record_of(&store, &id), before);
 }
+
+fn standing_of(store: &MemoryStore, id: &str) -> (String, String) {
+    store
+        .db()
+        .lock()
+        .query_row(
+            "SELECT authority, content FROM memories WHERE id=?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_rewrite_keeps_the_authority_and_kind_of_the_record() {
+    let (_dir, store) = hash_store();
+    let plain = put(&store, "plain", "The release ships today.", SCOPE, &[]);
+    let sealed = put(&store, "sealed", "Reviewers met yesterday.", SCOPE, &[]);
+    store
+        .db()
+        .lock()
+        .execute_batch(
+            "UPDATE memories SET authority='A1';
+             UPDATE memories SET record_type='note' WHERE content LIKE 'The release%';
+             UPDATE memories SET artifact_family='adapt', record_type='taste_preference'
+              WHERE content LIKE 'Reviewers%';",
+        )
+        .unwrap();
+
+    store.dream_now("2026-12-24").unwrap();
+
+    assert_eq!(standing_of(&store, &sealed).1, "Reviewers met yesterday.");
+    let (authority, content) = standing_of(&store, &plain);
+    assert_eq!(authority, "A1");
+    assert!(!content.contains("today"), "{content}");
+    assert_eq!(record_of(&store, &plain).2, "note");
+
+    put(&store, "plain", PARAPHRASE, SCOPE, &[]);
+    assert_eq!(
+        standing_of(&store, &plain),
+        ("A1".into(), PARAPHRASE.into())
+    );
+}
