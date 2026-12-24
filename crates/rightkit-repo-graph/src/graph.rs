@@ -23,8 +23,11 @@ pub mod language_tables;
 pub mod path_order;
 pub mod precision_tiers;
 pub mod ranking_types;
+pub(crate) mod repo_ignore;
 pub(crate) mod rust_crates;
 pub mod symbol_authority_order;
+
+pub use repo_ignore::RepoIgnore;
 
 /// What the derivation reads of the repository's file set: whether a path is a file, a file's
 /// text, the files beneath a directory and the files of one base name. A full build answers from
@@ -253,6 +256,7 @@ const IGNORED_DIRS: &[&str] = &[
     ".build",
     ".cache",
     ".git",
+    ".gradle",
     ".next",
     ".nuxt",
     ".output",
@@ -262,6 +266,7 @@ const IGNORED_DIRS: &[&str] = &[
     ".svelte-kit",
     ".tox",
     ".turbo",
+    ".venv",
     ".vercel",
     ".vscode",
     ".worktrees",
@@ -346,64 +351,6 @@ pub fn is_canonical_ignored_file(relative: &str, name: &str) -> bool {
             relative,
             "docs/product/README.md" | "docs/architecture/membrane.md"
         )
-}
-
-/// The single, reader-independent repository source-universe policy.
-///
-/// Whether a path is source cannot depend on *which* subsystem or mode is
-/// reading the repo: the resident watcher, a Hub-less one-shot explicit
-/// operation, and bootstrap reuse-detection must all prune identically, or
-/// they disagree and force needless rebuilds / walk gitignored trees. This
-/// type combines the canonical hardcoded exclusions with the repository's own
-/// root `.gitignore` so every Blueprint reader funnels through one decision,
-/// regardless of whether the Hub/daemon is running.
-pub struct RepoIgnore {
-    gitignore: ignore::gitignore::Gitignore,
-    exclude: crate::analysis_scope::RepositoryExclude,
-}
-
-impl RepoIgnore {
-    pub fn for_root(root: &Path) -> Self {
-        let mut builder = ignore::gitignore::GitignoreBuilder::new(root);
-        let _ = builder.add(root.join(".gitignore"));
-        let gitignore = builder
-            .build()
-            .unwrap_or_else(|_| ignore::gitignore::Gitignore::empty());
-        Self {
-            gitignore,
-            exclude: crate::analysis_scope::RepositoryExclude::load(root),
-        }
-    }
-
-    /// True when the repository's `.blueprintignore` excludes this directory.
-    pub fn dir_excluded(&self, relative: &str) -> bool {
-        self.exclude.dir_excluded(relative)
-    }
-
-    /// True when the repository's `.blueprintignore` excludes this file or a directory above it.
-    pub fn file_excluded(&self, relative: &str) -> bool {
-        self.exclude.file_excluded(relative)
-    }
-
-    /// True when a directory (by repo-relative path + leaf name) is not source.
-    pub fn dir_ignored(&self, relative: &str, name: &str) -> bool {
-        is_canonical_ignored_dir(name)
-            || self.exclude.dir_excluded(relative)
-            || self
-                .gitignore
-                .matched(Path::new(relative), true)
-                .is_ignore()
-    }
-
-    /// True when a file (by repo-relative path + leaf name) is not source.
-    pub fn file_ignored(&self, relative: &str, name: &str) -> bool {
-        is_canonical_ignored_file(relative, name)
-            || self.exclude.file_excluded(relative)
-            || self
-                .gitignore
-                .matched(Path::new(relative), false)
-                .is_ignore()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Ord, PartialOrd)]
