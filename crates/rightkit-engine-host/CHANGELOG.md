@@ -5,6 +5,8 @@
 - Additive, moved from a host, not compiled: `host::{Service, start_by_ownership}`, which services a process starts by whether it owns the single-instance claim.
 - Additive, moved from a host, not compiled: `sync_methods::through_profile_deletion`.
 - Additive, from a host, written, not compiled: `access::ChatStart::ready` (the chat start refusal as text), `gate::Gate::family` (a resident-only method, and by `gate::Served` which engines serve the rest of one method family: a change only the owning engine, unpreviewed), `gate::no_device_link`, `gate::no_task_journal`, and `owner_run` (`OwnerRunLink`, `serve`): an owner run naming a device goes over the link, one naming none runs here (bogusyogi/prana#774).
+- Additive, from a host, not compiled: `gate::TimeoutClass` and `gate::video_timeout_class`, how long a supervising caller waits for each shared video method, so a shell keeps only its allow-list. `models.install` and `colour.scopes`, long in `VIDEO_LONG_METHODS`, are classed long (a host that listed neither cut them off at its default).
+- Additive, moved from CutRight, not compiled: `is_dry_run`, and in `gate` the shared video engine's `VIDEO_LONG_METHODS`, `video_cancel_keys` and `method_capabilities`.
 - Additive, written, not compiled: `access` (`Apps`, `Methods`, `Family`, `may_call`, `owner_ui_required`, `ChatStart`), who may call what on a resident engine and the chat start gate (bogusyogi/prana#774).
 - Additive, written, not compiled: `sync_methods` (the `sync.*` method sets and `profile_call_deletes`).
 - Additive, from a host: `env::Env::for_app_or_exit`, the running engine's environment for an app id and data folder. Adds `rightkit-fs` (`app-dirs`). Written, not compiled.

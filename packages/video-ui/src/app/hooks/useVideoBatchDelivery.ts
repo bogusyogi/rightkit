@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { assetUrl } from "../../lib/asset.js";
+import { BATCH_PRESETS } from "../../lib/presets.js";
 import { errorCode, errorMessage, onEngineEvent } from "../../lib/engine.js";
 import {
   batchCover, batchCreate, batchList, batchRun, batchStatus, recipeCancel, SETTINGS_CHANGED, variantsList,
@@ -42,8 +43,6 @@ function publish(dir: string, changes: Partial<ProjectState>) {
   for (const listener of subscriptions.get(dir) ?? []) listener();
 }
 
-const presetOrder: readonly BatchPreset[] = ["youtube", "reels", "tiktok", "square"];
-
 function toggle<T>(old: Set<T>, value: T, enabled: boolean) {
   const next = new Set(old);
   if (enabled) next.add(value);
@@ -67,7 +66,42 @@ type Selection = {
 type Detail = { doc: BatchDocument | null; reading: boolean; drift?: string[]; compareError?: string; readError?: string };
 const emptyDetail: Detail = { doc: null, reading: false };
 
-export function useVideoBatchDelivery({ dir, onChanged }: { dir: string; onChanged?: (dir: string) => void | Promise<void> }) {
+/**
+ * What the run control offers, and why it is held back: `drift` (finishing settings changed, so only a
+ * re-render applies) or `delivered` (every output is qualified and the settings could be compared).
+ */
+export function batchRunState({ loaded, drifted, compareError, readError, qualified, fullyDelivered }: {
+  loaded: boolean;
+  drifted: boolean;
+  compareError?: string;
+  readError?: string;
+  qualified: number;
+  fullyDelivered: boolean;
+}): { action: "run" | "resume" | "delivered"; blocked: "drift" | "delivered" | null } {
+  return {
+    action: !loaded || drifted ? "run" : fullyDelivered ? "delivered" : qualified ? "resume" : "run",
+    blocked: drifted ? "drift" : fullyDelivered && !compareError && !readError ? "delivered" : null,
+  };
+}
+
+export type BatchProblem = { kind: "cover"; key: string } | { kind: "cancelled" } | { kind: "error"; message: string };
+
+/** The one failure to show: a bad cover time, then an action or list error, a read error, the run's end. */
+export function batchProblem({ coverError, error, readError, cancelled, runError }: {
+  coverError?: string;
+  error?: string;
+  readError?: string;
+  cancelled: boolean;
+  runError?: string;
+}): BatchProblem | null {
+  if (coverError) return { kind: "cover", key: coverError };
+  const earlier = error ?? readError;
+  if (earlier === undefined && cancelled) return { kind: "cancelled" };
+  const message = earlier ?? runError;
+  return message ? { kind: "error", message } : null;
+}
+
+export function useVideoBatchDelivery({ dir, onChanged, captureSelection }: { dir: string; onChanged?: (dir: string) => void | Promise<void>; captureSelection?: () => () => boolean }) {
   const [variants, setVariants] = useState<string[]>([]);
   const [presets, setPresets] = useState<Set<BatchPreset>>(() => new Set(["youtube"]));
   const [timelines, setTimelines] = useState<Set<string>>(() => new Set([""]));
@@ -212,7 +246,7 @@ export function useVideoBatchDelivery({ dir, onChanged }: { dir: string; onChang
 
   const timelineOptions = ["", ...variants];
   const planned = timelineOptions.filter((variant) => timelines.has(variant)).flatMap((variant) =>
-    presetOrder.filter((preset) => presets.has(preset)).map((preset) => ({ variant: variant || undefined, preset })),
+    BATCH_PRESETS.filter((preset) => presets.has(preset)).map((preset) => ({ variant: variant || undefined, preset })),
   );
   const canCreate = planned.length > 0 && !writing && !running;
 
@@ -236,9 +270,12 @@ export function useVideoBatchDelivery({ dir, onChanged }: { dir: string; onChang
     }
   };
 
-  const create = async () => {
+  /** `onCreated` runs only when the person is still on the selection they created from. */
+  const create = async (onCreated?: (id: string) => void) => {
     if (!canCreate) return;
+    const stillSelected = captureSelection?.();
     const created = await write("create", () => batchCreate(dir, planned), (document, token) => select(token, document.id, document));
+    if (created?.id && (stillSelected?.() ?? true)) onCreated?.(created.id);
     return created?.id;
   };
 
@@ -363,7 +400,13 @@ export function useVideoBatchDelivery({ dir, onChanged }: { dir: string; onChang
     });
   };
 
+  const runState = batchRunState({ loaded: !!doc, drifted: !!drift, compareError, readError, qualified, fullyDelivered });
+  const problem = batchProblem({
+    coverError, error: actionError ?? listError, readError, cancelled: selectedRun?.cancelled ?? false, runError: selectedRun?.error,
+  });
+
   return {
+    runAction: runState.action, runBlocked: runState.blocked, problem,
     coverUrl: (cover: BatchCover) => coverUrl(dir, cover),
     presets, setPreset: (preset: BatchPreset, checked: boolean) => setPresets((old) => toggle(old, preset, checked)),
     timelines, setTimeline: (value: string, checked: boolean) => setTimelines((old) => toggle(old, value, checked)),

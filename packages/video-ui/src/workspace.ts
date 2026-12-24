@@ -27,11 +27,12 @@ export {
   type VideoAssetFilter,
 } from "./app/hooks/useVideoAssets.js";
 export type { GeneratedAsset, HostJob, PlaceMode } from "./app/lib/genright.js";
-export { formatUsd, type CatalogKind, type ModelRow } from "./app/lib/models.js";
+export { formatUsd, unlistedChoices, type CatalogKind, type ModelRow } from "./app/lib/models.js";
+export { hostDetail, type HostInfo } from "./app/lib/genright.js";
 
 export { useVideoExports, useVideoExportThumbnail, useVideoExportPackage, type VideoExportPreset, type VideoExportJob } from "./app/hooks/useVideoExports.js";
 export { useVideoBundleExport } from "./app/hooks/useVideoBundleExport.js";
-export { useVideoBatchDelivery } from "./app/hooks/useVideoBatchDelivery.js";
+export { useVideoBatchDelivery, type BatchProblem } from "./app/hooks/useVideoBatchDelivery.js";
 export { useVideoPrompt, videoPromptOptions, videoPromptTitleHasSubtitle, type VideoPromptShot, type VideoPromptDuration } from "./app/hooks/useVideoPrompt.js";
 export { useVideoSources, type VideoSourceIntent, type VideoSourceRow, type VideoMicState } from "./app/hooks/useVideoSources.js";
 export { useVideoTimelineEditor, type VideoTimelineTab, type VideoTimelineMode, type VideoTimelinePreviewHost } from "./editor/useVideoTimelineEditor.js";
@@ -39,8 +40,8 @@ export { loadRecent, rememberProject, forgetProject } from "./app/hooks/recentPr
 /** Headless clip editor behavior behind a host-drawn timeline, inspector and side panels. */
 export { useColourGrade } from "./editor/useColourGrade.js";
 export { useTimelineGestures, type TimelineDrag, type TimelineGestureWords } from "./editor/useTimelineGestures.js";
-export { useClipThumbnails, useWaveformPeaks, clipThumbTimesMs, WAVEFORM_BARS } from "./editor/useClipMedia.js";
+export { useClipThumbnails, useWaveformPeaks, clipThumbTimesMs, clipWaveformBars, hasSourceDuration, WAVEFORM_BARS } from "./editor/useClipMedia.js";
 export { useTranscriptEditor } from "./editor/useTranscriptEditor.js";
-export { useInspectorCommit, useTakeDraft, useDuckDraft, useTitleDraft } from "./editor/useInspectorDrafts.js";
+export { useInspectorCommit, useTakeDraft, useDuckDraft, useTitleDraft, useNumberField, useGainSlider } from "./editor/useInspectorDrafts.js";
 export { useChangeReview } from "./editor/useChangeReview.js";
 export { useCaptionCorrections, useCaptionDraft } from "./editor/useCaptionCorrections.js";

@@ -11663,7 +11663,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-contrast"
-version = "0.1.0"
+version = "0.1.1"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "rightkit-control"
@@ -14171,6 +14174,7 @@ dependencies = [
  "rightkit-llm",
  "rightkit-ocr",
  "rightkit-review",
+ "rightkit-roots",
  "rightkit-search",
  "rightkit-timeline",
  "rightkit-transcript",
@@ -14862,6 +14866,7 @@ dependencies = [
  "rightkit-engine-host",
  "rightkit-job-queue",
  "rightkit-media-gen-client",
+ "rightkit-review",
  "rightkit-timeline",
  "rightkit-video-project",
  "serde",
@@ -14887,6 +14892,7 @@ dependencies = [
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-media-gen-client",
+ "rightkit-roots",
  "rightkit-timeline",
  "rightkit-transcribe",
  "rightkit-transcript",

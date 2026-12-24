@@ -1808,6 +1808,8 @@ export const UNCHECKED_COMMANDS = new Map([
   ["engine-locate", "prints the verified path of an installed engine; reads no app source"],
   ["init", "renames the desktop template in place; there is no committed app to check yet"],
   ["pe", "inspects one PE file named on the command line"],
+  ["corresponding-source", "archives the local source snapshots a named rows file lists and validates each row itself"],
+  ["schema-check", "validates the JSON files named on the command line against a schema"],
   ["icons", "packs PNG frames named on the command line"],
   ["signing-agent", "manages the host signing service; no app"],
   ["mirror-root-artifact", "copies artifacts a build already produced"],

@@ -313,6 +313,9 @@ Commands:
                                                       Developer ID sign already-qualified files in an artifact directory per file with fixed identifiers; never builds, notarizes or publishes (macOS)
   sign-candidate --platform win|mac --artifact <dir> --candidate-receipt <receipt.json> --out <binding.json> [--manifest <sign.json>] [--publisher <subject>] [--dry-run]
                                                       Sign the exact unsigned candidate bytes (sha256 checked against the candidate receipt) instead of rebuilding; writes a candidate-sha -> signed-sha binding receipt
+  corresponding-source --manifest <rows.json> [--out <dir>] [--repo-root <dir>] [--component <name>]
+                                                      Deterministic corresponding-source archive and manifest per shipped binary row; local snapshots only
+  schema-check <schema.json> <instance.json>...       Validate JSON files against a JSON Schema (draft-07 subset)
   engine-locate --engine cutright|genright [--sha256 <hex>] [--json]
                                                       Print the verified path of the installed CutRight/GenRight engine (fixed route, signature and identity checked, no override)
   identity-scan --target <path> [--identifier <id>] [--team <OU>] [--cdhash <hex>] [--arch <arch>]...

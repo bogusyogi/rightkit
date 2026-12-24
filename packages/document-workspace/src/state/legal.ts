@@ -57,6 +57,8 @@ const GATE_DOCUMENT_SHORT_TITLES: Partial<Record<string, string>> = {
 export interface LegalGateDocumentLink {
   title: string;
   url: string;
+  /** The document's file in the host's legal folder. */
+  path: string;
 }
 
 function manifestLinks(
@@ -68,7 +70,7 @@ function manifestLinks(
     .flatMap((document) =>
       document.publicUrl === undefined
         ? []
-        : [{ title: shortTitles[document.role] ?? document.title, url: document.publicUrl }],
+        : [{ title: shortTitles[document.role] ?? document.title, url: document.publicUrl, path: document.path }],
     );
 }
 
@@ -77,14 +79,53 @@ export let LEGAL_GATE_DOCUMENTS: LegalGateDocumentLink[] = [];
 /** Permanent legal links in Settings → About: every manifest document, with About's short names. */
 export let LEGAL_ABOUT_LINKS: LegalGateDocumentLink[] = [];
 
-/** The host hands over its legal/legal-manifest.json and src/generated/legal-contract.json once at startup. */
-export function configureLegal({ manifest, contract }: { manifest: unknown; contract: LegalContract }): void {
+let legalTexts: Record<string, string> = {};
+const fileName = (path: string) => path.split("/").pop() ?? path;
+
+/** The bundled copy of a shipped legal document (offline, exactly what was hashed); "" when the host bundled none. */
+export function legalDocumentText(file: string): string {
+  return legalTexts[fileName(file)] ?? "";
+}
+
+/** The gate's documents with their bundled text, so each link opens inline, offline, as the exact text agreed to. */
+export function legalGateTexts(): { title: string; url: string; content: string; contentFormat: "markdown" }[] {
+  return LEGAL_GATE_DOCUMENTS.map(({ title, url, path }) => ({ title, url, content: legalDocumentText(path), contentFormat: "markdown" }));
+}
+
+/**
+ * The gate's decline action. Declining quits the app, and the gate stays in front until the process is gone,
+ * so no unaccepted UI is reachable: when `quit` fails, `onQuitFailed` records it and `exit` ends the process.
+ */
+export function quitOrExit({ quit, onQuitFailed, exit }: {
+  quit: () => Promise<unknown>;
+  onQuitFailed: () => void | Promise<unknown>;
+  exit: () => Promise<unknown>;
+}): () => Promise<void> {
+  return async () => {
+    try {
+      await quit();
+    } catch {
+      // Recording the failure must not stop the exit.
+      try {
+        await onQuitFailed();
+      } catch { /* the exit below still runs */ }
+      await exit();
+    }
+  };
+}
+
+/**
+ * The host hands over its legal/legal-manifest.json and src/generated/legal-contract.json once at startup, and,
+ * to show the documents inside the gate, their bundled texts keyed by file path or name.
+ */
+export function configureLegal({ manifest, contract, texts = {} }: { manifest: unknown; contract: LegalContract; texts?: Record<string, string> }): void {
   const m = manifest as LegalManifest | null;
   if (!m || !Array.isArray(m.documents)) throw new TypeError("configureLegal: a legal manifest with documents is required");
   if (typeof contract?.acceptanceVersion !== "string" || typeof contract?.materialSha256 !== "string") {
     throw new TypeError("configureLegal: the contract needs acceptanceVersion and materialSha256 strings");
   }
   legalManifest = m;
+  legalTexts = Object.fromEntries(Object.entries(texts).map(([path, text]) => [fileName(path), text]));
   REQUIRED_LEGAL_ACCEPTANCE_VERSION = contract.acceptanceVersion;
   LEGAL_MATERIAL_SHA256 = contract.materialSha256;
   LEGAL_RECEIPT_DOCUMENTS = acceptanceDeclaration(m).documents;

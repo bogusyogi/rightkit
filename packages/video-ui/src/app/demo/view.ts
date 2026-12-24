@@ -1,6 +1,6 @@
 /** What a demo-mode host shows for a session state, and its one-at-a-time button actions. */
-import { useState } from "react";
-import { demoErrorMessage, type DemoBundle, type DemoState } from "./bindings.js";
+import { useEffect, useState } from "react";
+import { demoCatalog, demoErrorMessage, type DemoBundle, type DemoCatalogItem, type DemoState } from "./bindings.js";
 
 const isLive = (state: DemoState) => state.phase === "armed" || state.phase === "recording" || state.phase === "stopping";
 
@@ -22,6 +22,21 @@ export function demoView(state: DemoState, hasConsent: boolean) {
 
 /** A recording is good only when it is complete and its check passed. */
 export const demoBundleOk = (bundle: DemoBundle) => bundle.state === "complete" && bundle.verified;
+
+/** The apps demo mode can record, the first one selected. A catalog that cannot be read is empty. */
+export function useDemoCatalog() {
+  const [catalog, setCatalog] = useState<DemoCatalogItem[]>([]);
+  const [app, setApp] = useState("");
+  useEffect(() => {
+    demoCatalog()
+      .then((items) => {
+        setCatalog(items);
+        setApp((current) => current || items[0]?.id || "");
+      })
+      .catch(() => setCatalog([]));
+  }, []);
+  return { catalog, app, setApp };
+}
 
 export function useDemoAction(fallbackMessage: string) {
   const [error, setError] = useState<string | null>(null);

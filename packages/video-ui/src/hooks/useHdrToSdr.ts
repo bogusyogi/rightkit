@@ -16,3 +16,6 @@ export function useHdrToSdr(): boolean | undefined {
 
 /** Presets that need HDR to SDR conversion. */
 export const HDR_COLOR_PRESETS = ["hdr-natural", "hdr-soft"] as const;
+export const isHdrPreset = (preset: string): boolean => (HDR_COLOR_PRESETS as readonly string[]).includes(preset);
+/** An HDR preset on a computer known not to convert it. `hdr` is `useHdrToSdr()`: unknown marks nothing. */
+export const hdrPresetUnavailable = (preset: string, hdr: boolean | undefined): boolean => hdr === false && isHdrPreset(preset);

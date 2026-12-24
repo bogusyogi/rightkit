@@ -9,6 +9,20 @@ import {
 
 const POLL_MS = 1000;
 
+/**
+ * Which engine error a host shows (the status call's, then the engine's last, then the doctor's) and how
+ * serious it is: a ready engine is `ok` whatever it last reported; otherwise an error is `bad` and none is `warn`.
+ */
+export function engineHealth(
+  status: { state?: string; last_error?: string | null } | null,
+  statusError: string | null,
+  doctorError: string | null,
+): { error: string | null; tone: "ok" | "bad" | "warn"; state: "ready" | "attention" | "starting" } {
+  const error = statusError ?? status?.last_error ?? doctorError;
+  const ready = status?.state === "ready";
+  return { error, tone: ready ? "ok" : error ? "bad" : "warn", state: ready ? "ready" : error ? "attention" : "starting" };
+}
+
 /** Latest doctor report, read by views that need one readiness check without polling. */
 let latestDoctor: DoctorReport | null = null;
 const doctorListeners = new Set<() => void>();
