@@ -22,6 +22,7 @@ import {
   type DoctorReport,
   type GenerateRequest,
   type JobAsset,
+  type JobStatus,
   type MediaKind,
   type ModelEntry,
   type SpendStatus
@@ -29,6 +30,8 @@ import {
 import type { LocalImageProfile } from './types.js';
 
 export interface SessionJob {
+  /** Set on a submit's answer when the engine already had this job (see `Submitted`). */
+  deduplicated?: boolean;
   key: string;
   source: 'cloud' | 'local';
   jobId: string;
@@ -86,6 +89,43 @@ const LOCAL_TERMINAL = ['succeeded', 'failed', 'cancelled', 'interrupted'];
 /** Nothing left to poll: finished, or (cloud) held as `outcome_unknown` until the user resolves it. */
 const isSettled = (job: SessionJob) =>
   job.source === 'local' ? LOCAL_TERMINAL.includes(job.status) : isTerminalJob(job.status) || isHeldJob(job.status);
+
+/**
+ * What a failed status check does to a cloud job: it records the error and leaves the job active.
+ * The provider job may still run and be charged, so one failed check must not settle it (the poller
+ * keeps asking). The next successful check clears the error (see `pollOne`).
+ */
+export const cloudPollFailurePatch = (error: unknown): Partial<SessionJob> => ({
+  error: errorMessage(error),
+  errorCode: errorCode(error),
+  errorMessage: errorMessage(error)
+});
+
+/**
+ * What a cloud cancel does to the job, from the engine's record of it. A paid job the provider had
+ * already accepted can come back held (`outcome_unknown`): not cancelled, its reservation kept. Any
+ * other state changes nothing here; the poller reads it and loads a finished job's result.
+ */
+export const cancelPatch = (record: JobStatus): Partial<SessionJob> => {
+  const status = String(record.status ?? '');
+  if (isHeldJob(status)) {
+    return {
+      status,
+      stage: record.progress?.stage ?? null,
+      stageMessage: record.progress?.message ?? null,
+      error: record.error ?? null,
+      errorCode: record.error_code ?? null,
+      errorMessage: record.error_message ?? null
+    };
+  }
+  return status.toLowerCase().startsWith('cancel') ? { status: 'cancelled' } : {};
+};
+
+/**
+ * The job list after a submit. A job the engine already had is not added from this request, which may
+ * differ from the one it was sent with: history lists it from the engine's record.
+ */
+export const withSubmitted = (list: SessionJob[], job: SessionJob): SessionJob[] => (job.deduplicated ? list : [job, ...list]);
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
   const [doctor, setDoctor] = useState<DoctorReport | null>(null);
@@ -227,7 +267,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           return;
         }
         if (!isTerminalJob(status.status)) {
-          patch(job.key, { status: status.status, stage: status.progress?.stage ?? null, stageMessage: status.progress?.message ?? null });
+          patch(job.key, {
+            status: status.status,
+            stage: status.progress?.stage ?? null,
+            stageMessage: status.progress?.message ?? null,
+            error: null,
+            errorCode: null,
+            errorMessage: null
+          });
           return;
         }
         if (isSuccessJob(status.status)) {
@@ -244,6 +291,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         }
         void refreshSpend();
       } catch (error) {
+        // A cloud job is paid for at the provider: a failed check (status or result) keeps it active and
+        // polling. Only a local job, which costs nothing, is failed by a check that errors.
+        if (job.source === 'cloud') {
+          patch(job.key, cloudPollFailurePatch(error));
+          return;
+        }
         patch(job.key, { status: 'failed', error: errorMessage(error), errorCode: errorCode(error), errorMessage: errorMessage(error) });
       }
     },
@@ -284,13 +337,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         errorMessage: null,
         assets: [],
         aspect,
-        createdAt: Date.now()
+        createdAt: Date.now(),
+        deduplicated: Boolean(response.deduplicated)
       };
-      setJobs((list) => [job, ...list]);
+      setJobs((list) => withSubmitted(list, job));
+      if (job.deduplicated) void refreshHistory();
       void refreshSpend();
       return job;
     },
-    [refreshSpend]
+    [refreshSpend, refreshHistory]
   );
 
   const submitLocal = useCallback(async (profile: LocalImageProfile, prompt: string, width: number, height: number) => {
@@ -330,9 +385,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const cancel = useCallback(
     async (job: SessionJob) => {
       try {
-        if (job.source === 'local') await cancelLocalImage(job.jobId);
-        else await cancelJob(job.jobId);
-        patch(job.key, { status: 'cancelled' });
+        if (job.source === 'local') {
+          await cancelLocalImage(job.jobId);
+          patch(job.key, { status: 'cancelled' });
+        } else {
+          patch(job.key, cancelPatch(await cancelJob(job.jobId)));
+        }
         void refreshSpend();
       } catch (error) {
         patch(job.key, { error: errorMessage(error), errorMessage: errorMessage(error), errorCode: errorCode(error) });

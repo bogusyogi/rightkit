@@ -5,6 +5,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export type TemplatePickerTab = "built-in" | "my-templates";
 
+/** What a search result is filed under: the user's group, else the built-in category. */
+export function templateGroupLabel(template: Pick<PromptTemplate, "group" | "category">): string | undefined {
+  return template.group || TEMPLATE_CATEGORIES[template.category]?.label;
+}
+
+/** The collapse key of a user group, apart from the category keys. */
+export function templateGroupCollapseKey(group: string): string {
+  return `group:${group}`;
+}
+
 export interface UseTemplatePickerOptions {
   builtInTemplates: PromptTemplate[];
   userTemplates: PromptTemplate[];
@@ -136,7 +146,22 @@ export function useTemplatePicker({
     setEditingName("");
   }, [editingGroup, editingName, onRenameGroup]);
 
+  const toggleMoveMenu = useCallback((templateId: string) => {
+    setMoveMenuId((current) => (current === templateId ? null : templateId));
+  }, []);
+  const startRename = useCallback((group: string) => {
+    setEditingGroup(group);
+    setEditingName(group);
+  }, []);
+  // Pinned templates give way to search results.
+  const showPinned = pinned.length > 0 && !search;
+  const noSavedTemplates = userTemplates.length === 0 && templateGroups.length === 0;
+
   return {
+    toggleMoveMenu,
+    startRename,
+    showPinned,
+    noSavedTemplates,
     collapsed,
     toggleCollapsed,
     search,

@@ -2,6 +2,7 @@
 
 ## 0.3.6
 
+- Test: `tests/build_qualification_e2e.rs` qualifies a build named by `RIGHTKIT_QUALIFY_FFMPEG`/`_FFPROBE`/`_FONT` (drawtext, xfade, H.264, AAC, loudnorm, timeline filters, HDR to SDR, seek exactness); moved from CutRight. On Windows the NVENC step now runs only when the build lists `h264_nvenc`; the approved build has none, so requiring it could never pass. Not compiled.
 - **Security:** `media_fetch` let yt-dlp read `yt-dlp.conf` from the workspace, so a cloned repository could add options such as `--exec`. yt-dlp now starts with `--ignore-config`. Not compiled.
 - Fix: `reencode_args` gives a video even sides also when the source has an odd one (641x480 with `MaxDimension(1280)`, or `Keep`). The software and Media Foundation H.264 encoders refused it. Stills keep their size. Not compiled. (audit 040-1)
 - **Security:** `ocr`, `web_extract`, `media_fetch` and `ffmpeg_extract` always refuse a path, URL, format or language that starts with `-`, not only with the hardened argument rules. A `url` such as `--config-locations=…` started a program under a rule that allowed only the output folder. Options belong in `extra_args`. `ocr_onnx` no longer hands `binary` and `extra_args` to `ocr` when that stands in for it. Not compiled.

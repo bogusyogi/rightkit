@@ -120,3 +120,66 @@ public struct ToolActivity: Equatable, Codable, Sendable, Identifiable {
         return flat.isEmpty ? nil : flat
     }
 }
+
+/// What a tool call is, for titling and iconing sub-agent and MCP work.
+public enum ToolActivityKind: Equatable, Sendable {
+    case subagent, mcpListTools, mcpCall, mcpListResources, mcpReadResource, other
+}
+
+/// The host's words for each kind of sub-agent and MCP call.
+public struct ToolActivityTitles: Sendable {
+    public var subagent: @Sendable (_ role: String?) -> String
+    public var mcpListTools: String
+    public var mcpCall: String
+    public var mcpListResources: String
+    public var mcpReadResource: String
+
+    public init(
+        subagent: @escaping @Sendable (_ role: String?) -> String,
+        mcpListTools: String,
+        mcpCall: String,
+        mcpListResources: String,
+        mcpReadResource: String
+    ) {
+        self.subagent = subagent
+        self.mcpListTools = mcpListTools
+        self.mcpCall = mcpCall
+        self.mcpListResources = mcpListResources
+        self.mcpReadResource = mcpReadResource
+    }
+}
+
+extension ToolActivity {
+    public var kind: ToolActivityKind {
+        switch name {
+        case "spawn_subagent": return .subagent
+        case "list_mcp_tools": return .mcpListTools
+        case "mcp_call": return .mcpCall
+        case "list_mcp_resources": return .mcpListResources
+        case "read_mcp_resource": return .mcpReadResource
+        default: return .other
+        }
+    }
+
+    /// The host's title for this call, or the tool's own name for any other tool.
+    public func title(_ titles: ToolActivityTitles) -> String {
+        switch kind {
+        case .subagent: return titles.subagent(subagentProgress?.role)
+        case .mcpListTools: return titles.mcpListTools
+        case .mcpCall: return titles.mcpCall
+        case .mcpListResources: return titles.mcpListResources
+        case .mcpReadResource: return titles.mcpReadResource
+        case .other: return name
+        }
+    }
+}
+
+extension SubagentProgress {
+    /// "spent / budget", spend alone, or the host's wording of a budget with nothing spent yet.
+    public func spendSummary(budgetOnly: (_ budget: String) -> String) -> String? {
+        if let spent = spentDisplay {
+            return spent + (budgetDisplay.map { " / \($0)" } ?? "")
+        }
+        return budgetDisplay.map(budgetOnly)
+    }
+}

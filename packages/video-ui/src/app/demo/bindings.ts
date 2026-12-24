@@ -146,28 +146,8 @@ export const onDemoReceipt = (f: (r: DemoReceipt) => void): Promise<UnlistenFn> 
   listen<DemoReceipt>(EVENT_RECEIPT, (e) => f(e.payload));
 
 /** Tauri rejects with the command's `{code, message}`, or a string for a missing command. */
-export function demoErrorMessage(e: unknown): string {
+export function demoErrorMessage(e: unknown, fallback: string): string {
   if (typeof e === "string") return e;
   if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
-  return "Something went wrong.";
-}
-
-/** One-line wording for a phase, shared by the badge and the settings page. */
-export function phaseLabel(p: Phase): string {
-  switch (p) {
-    case "awaiting_consent":
-      return "Waiting for your answer";
-    case "armed":
-      return "Ready, not recording yet";
-    case "recording":
-      return "Recording";
-    case "stopping":
-      return "Saving the recording";
-    case "sealed":
-      return "Recording saved";
-    case "killed":
-      return "Stopped by the kill control";
-    default:
-      return "Off";
-  }
+  return fallback;
 }

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0
+- Removed (**breaking**): the dependencies `@rightkit/media-ui` and `tailwindcss`, which only the screens used.
+- Changed (**breaking**): the screens belong to the host. Every view, panel and component (`views/*.tsx`, `views/panels/*.tsx`, `views/local/*.tsx`, `components/*`), all stylesheets (`./styles.css` is no longer exported) and the icons left the package and its exports. Logic, hooks and data stay. Written, not compiled.
+- Added `lib/fal-consent.ts` (the upload refusal helpers, without the prompt that was in `components/FalUploadConfirm`) and subpath exports for the approval, character-lock, video-quality, rentals and template-swap logic. Written, not compiled.
+- Fixed: one failed status check no longer marks a paid cloud job failed and stops polling (it stays active and polls on; a later check clears the error); a seed above 2^53 - 1 is refused instead of rounded; a glossary value keeps a later `:` or `=`; new `parseSpendCapUsd` keeps an empty cap field distinct from a typed 0 and refuses junk; the index exports `gen-params`, `engine-error`, the engine types, `spend-caps`, `generate-form` and `job-actions`, and drops the unused image and video workflow builders (**breaking**). Written, not compiled.
+
+- Added `lib/job-actions.ts` and `lib/generate-form.ts`: retry resubmits the failed job's stored model and params, a retry of local images asks for upload consent (no dead end), resume and liveness rules move out of the views, and the image and video gates drop an approval once any setting it covered changes (`views/panels/approval-settings.ts`). Written, not compiled.
+- Fixed: a cancel the provider did not confirm shows the job as held (`outcome_unknown`), not cancelled; retry reads the engine's status and sends only a failed or cancelled job (`job_not_retryable` otherwise), once at a time; a preflight run again after an approval uses the typed prompt, not the rendered one. Written, not compiled.
+- Fixed: a retry or voice fallback of a failed job is refused until the job last sent for it fails or is cancelled; a Run that needs no typed prompt is refused while the same input is pending; a blocked studio panel no longer makes Retry do nothing; Retry of a local image job runs it locally. Written, not compiled.
+- Fixed: a retry, a fallback and a Run repeating kept inputs share one line, so none sends while another's job is pending; a resubmission's `request_id` is made from the line's newest job, so a lost answer or a restart finds that job instead of paying again, and an unanswered Run is sent under the same id again; typing the same music or sound prompt again is a new Run. `RetryDeps.newRequestId` is gone. Written, not compiled.
+- Fixed: a live or finished job handed back for a resubmission is refused when its kind, provider, model or prompt differ from what was asked, and a job the engine already had is listed from its own record, not from the new request. Written, not compiled.
+
 ## 0.3.0
 
 - Fixed: a mask that was changed after "Use mask" still sent the earlier one. Any later stroke, clear or Invert now takes the saved mask back.

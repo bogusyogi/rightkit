@@ -255,7 +255,10 @@ export function buildParams(m: ModelCaps, form: FormValues): ParamResult {
     if (seed) {
       if (!caps.seed) return { ok: false, error: 'This model does not take a seed.' };
       if (!/^-?\d+$/.test(seed)) return { ok: false, error: 'Seed must be a whole number.' };
-      params[caps.params.seed] = Number.parseInt(seed, 10);
+      // A JS number holds whole numbers exactly only up to 2^53 - 1; a larger seed would be sent rounded.
+      const value = Number.parseInt(seed, 10);
+      if (!Number.isSafeInteger(value)) return { ok: false, error: `Seed must be a whole number from ${Number.MIN_SAFE_INTEGER} to ${Number.MAX_SAFE_INTEGER}.` };
+      params[caps.params.seed] = value;
     }
     return { ok: true, params };
   }

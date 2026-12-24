@@ -145,3 +145,50 @@ export function canReviewSkillDraft(
   return pendingId !== "install:provenance" && Boolean(draft.sourceUrl.trim()) && Boolean(draft.content.trim());
 }
 
+
+/** Who may start a skill: only the user, or the model, with its trigger when it has one. */
+export function skillInvocation(skill: { disableModelInvocation?: boolean; trigger?: string | null }) {
+  return { userOnly: Boolean(skill.disableModelInvocation), trigger: skill.trigger || null };
+}
+
+/** Activating by hand overrides the lifecycle gate; the other moves do not. */
+export function skillTransitionArgs<Action extends string>(
+  action: Action,
+): [action: Action, operatorOverride?: boolean] {
+  return action === "activate" ? [action, true] : [action];
+}
+
+export function skillReadPending(pendingId: string | null, slug: string): boolean {
+  return pendingId === `read:${slug}`;
+}
+
+export function skillInstallPending(pendingId: string | null) {
+  return { reviewing: pendingId === "install:provenance", installing: pendingId === "install" };
+}
+
+export function provenanceSourceUrl(review: { normalizedSourceUrl?: string | null; sourceUrl: string }): string {
+  return review.normalizedSourceUrl || review.sourceUrl;
+}
+
+export function skillTrainingStatusTone(status: string): "good" | "danger" | "neutral" {
+  if (status === "accepted" || status === "running") return "good";
+  return status === "rejected" || status === "cancelled" ? "danger" : "neutral";
+}
+
+export function canExecuteTrainingEpoch(draft: { proposedBody: string }, pending: boolean): boolean {
+  return !pending && Boolean(draft.proposedBody.trim());
+}
+
+const GUIDANCE_SHOWN = 3;
+const HISTORY_SHOWN = 6;
+
+/** The newest meta-skill guidance and history of a training run. */
+export function trainingRunRecent<Entry>(run: {
+  metaSkill: { guidance: readonly string[] };
+  history: readonly Entry[];
+}) {
+  return {
+    guidance: run.metaSkill.guidance.slice(-GUIDANCE_SHOWN),
+    history: run.history.slice(-HISTORY_SHOWN),
+  };
+}

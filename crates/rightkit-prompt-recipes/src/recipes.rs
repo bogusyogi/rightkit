@@ -2675,12 +2675,27 @@ fn character_batch(ctx: &Context, input: &Value) -> RecipeResult<Value> {
         "aesthetic_lora_id",
         "fallback_to_references",
         "upload",
-    ] {
+    ]
+    .into_iter()
+    .chain(rightkit_media_gen::host::approval::TOKEN_FIELDS)
+    {
         if let Some(v) = get(input, k).filter(|v| !v.is_null()) {
             lock_input[k] = v.clone();
         }
     }
-    let lock = crate::characters::handle(ctx, "studio.characters.lock", &lock_input);
+    // An upload that needs the user's approval, or a run they approved that failed, is not a batch
+    // of refused items: the whole call fails, and the refusal names the lock to approve.
+    let approved = lock_input.get("approval_token").is_some();
+    let lock = match crate::characters::handle(ctx, "studio.characters.lock", &lock_input) {
+        Err(mut e) if e.code == rightkit_media_gen::fal_storage::CONFIRMATION_REQUIRED => {
+            if let Some(details) = &mut e.details {
+                details["request"] = rightkit_media_gen::host::approval::without_token(&lock_input);
+            }
+            return Err(e);
+        }
+        Err(e) if approved => return Err(e),
+        lock => lock,
+    };
     let lock_summary = match &lock {
         Ok(l) => json!({
             "mode": l["mode"], "model": l["model"], "references": l["references"],

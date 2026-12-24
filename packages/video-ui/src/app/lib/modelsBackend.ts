@@ -2,13 +2,12 @@ import type { ModelEntry, ModelsBackend } from "@rightkit/settings-ui";
 import { errorMessage } from "../../lib/engine.js";
 import { type ModelRow, modelsInstall, modelsStatus } from "../../lib/media.js";
 
-const LABELS = {
-  speech: { label: "Speech model", description: "Transcribes talking-head footage for cuts and captions." },
-  face: { label: "Face model", description: "Tracks faces for vertical and square framing." },
-} as const;
-type Kind = keyof typeof LABELS;
+type Kind = "speech" | "face";
+const KINDS: readonly Kind[] = ["speech", "face"];
+/** What the host calls each model pack, and what it says when asked to remove one. */
+export type ModelsBackendWords = Record<Kind, { label: string; description: string }> & { removeRefused: string };
 
-function entry(id: Kind, row: ModelRow | undefined, installing: boolean): ModelEntry {
+function entry(id: Kind, names: { label: string; description: string }, row: ModelRow | undefined, installing: boolean): ModelEntry {
   const state: ModelEntry["state"] = installing || row?.in_progress
     ? "downloading"
     : row?.ready || row?.state === "ready"
@@ -18,7 +17,7 @@ function entry(id: Kind, row: ModelRow | undefined, installing: boolean): ModelE
         : "missing";
   return {
     id,
-    ...LABELS[id],
+    ...names,
     sizeBytes: row?.size_hint_bytes,
     state,
     // Signed packs live in the shared Orthic store and other apps use them.
@@ -28,7 +27,7 @@ function entry(id: Kind, row: ModelRow | undefined, installing: boolean): ModelE
 }
 
 /** RightKit models port over the engine's signed-pack store (`models.status` / `models.install`). */
-export function createModelsBackend(): ModelsBackend {
+export function createModelsBackend(words: ModelsBackendWords): ModelsBackend {
   const installing = new Set<Kind>();
   const listeners = new Set<(e: ModelEntry) => void>();
   // The engine rejects with a {code, message} object; the kits show `Error.message`.
@@ -37,7 +36,7 @@ export function createModelsBackend(): ModelsBackend {
   };
   const list = async () => {
     const s = await modelsStatus().catch(asError);
-    return (Object.keys(LABELS) as Kind[]).map((k) => entry(k, s[k], installing.has(k)));
+    return KINDS.map((k) => entry(k, words[k], s[k], installing.has(k)));
   };
   const push = async () => {
     const all = await list().catch(() => []);
@@ -60,7 +59,7 @@ export function createModelsBackend(): ModelsBackend {
     async cancel() {},
     // settings-ui never offers Remove for shared entries; the port still requires the method.
     async remove() {
-      throw new Error("Removing a signed model pack is not supported; it is shared with other Orthic Labs apps.");
+      throw new Error(words.removeRefused);
     },
     async subscribe(handler) {
       listeners.add(handler);

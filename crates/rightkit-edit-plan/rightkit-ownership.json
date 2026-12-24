@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-edit-plan",
+  "capabilities": [
+    {
+      "capability": "edit-plan",
+      "summary": "Edit plans for video projects: a hash-chained decision ledger, an edit plan applied as one revision group with crash recovery, and the plan commands over them.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

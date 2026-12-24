@@ -74,3 +74,8 @@ export function sendBackText(verdict: RunVerdict, lead: string): string {
   const issues = verdict.issues.map((issue) => `- ${issueLine(issue)}`);
   return [lead, verdict.detail, ...issues].filter(Boolean).join("\n");
 }
+
+/** What a finished verdict offers: a refusal goes back to the coder, a pass can be delivered. */
+export function verdictActions(kind: RunVerdict["kind"]) {
+  return { offersActions: kind !== "fixing", sendBack: kind === "refused", deliver: kind === "passed" };
+}

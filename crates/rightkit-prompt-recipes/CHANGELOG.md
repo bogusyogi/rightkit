@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Fixed: character training records are written before the submit, a finished LoRA is kept until it can be installed, unreadable `metadata.json` is left alone and needs consent, duplicate and spend-cap refusals no longer spend the approval, and character brands are the host's. A submit fal accepted is committed in the ledger at once and can only be abandoned; a run that stopped before the submit is released; photos are uploaded only if they match the approved hash; a training whose status fal refuses for good, or whose result it does not serve, can be abandoned; an unreadable training record stops new runs; a slow status poll no longer overwrites a closed record; a failed ledger commit is reported. Written, not compiled.
 - Fixed: a video negative whose third byte falls inside a multi-byte character panicked (`n[..3]`); the check now uses `str::get`. Written, not compiled.
 - Fixed: the video constraint list recognised only an upper-case `NO ` prefix, so "no tattoos" became "NO no tattoos"; the check is now case-insensitive, as the no-X renderer is. Written, not compiled.
 - Fixed: Seedance timestamps past 59 s read "00:75"; they now read minutes and seconds ("01:15"), and a negative time reads 00:00. Written, not compiled.
@@ -11,6 +12,7 @@
 - Fixed: a refused `templates.save` (wrong `kind`, `slots` or `default_model`) had already replaced the base file of the stored template. The file is now copied last. Not compiled.
 - **Breaking**: requires `rightkit-media-gen` 0.3.0, whose types are in this crate's API.
 - **Breaking**, security: locking a character with `upload: true` needs the user's one-time approval of its images (`character_upload`; `register_approval_kinds` registers the kind). `confirm_fal_upload` grants nothing.
+- Fixed: `character_batch` with `upload: true` was always refused. It now hands `approval_token` and `approval_nonce` to its lock; an upload that needs approval fails the whole call with the lock input as `details.request`, and so does an approved run whose lock fails. Not compiled.
 - The swap preflight names the approval kind (`approval_kind`) in place of `confirm_field`.
 - Security: character images, image references, template base files, swap slots and `content_root` refuse a network or device path from its text, before the disk is asked (`rightkit_media_gen::caller_path`, 0.2.5). On Windows, looking at such a path contacts that server.
 - Added `register_approval_kinds()` (feature `commands`): registers the `recipes`, `recipe_templates` and `video_templates` approval kinds, so `studio.approvals.challenge` resolves a stored draft's inputs (#1516).

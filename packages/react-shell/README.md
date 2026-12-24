@@ -241,6 +241,14 @@ function Mode({ value, setValue }: { value: "a" | "b" | "c"; setValue: (v: "a" |
 - `useSegmentedControl({ value, options, onChange, label?, disabled?, mode? })`. `mode: "radio"` (the default) gives `role="radiogroup"` and a roving tab stop on the selected option; Arrow keys, Home and End select and move focus, wrapping and skipping disabled options. Spread the `ref` from `getOptionProps` so focus can move; without it keys still select but focus stays put. `mode: "toggle"` gives a group of buttons with `aria-pressed`, each enabled button a tab stop; put it in a `<fieldset>` with a legend.
 - Per-option `disabled` works in both modes. The styled `Toggle` and `SegmentedControl` stay as they are for hosts that take the shell's look.
 
+### A held Enter on a confirm button
+
+A held Enter clicks a button again and again, so a "click again to confirm" button would answer its own question. `ignoreHeldEnter` (`./headless`) refuses the repeats:
+
+```tsx
+<button onClick={confirmThenDelete} onKeyDown={ignoreHeldEnter}>Delete</button>
+```
+
 ### Sizing and class hooks on Toggle and SegmentedControl
 
 Both accept `className`, added after the built-in class. Their sizes are custom properties, each defaulting to today's value:

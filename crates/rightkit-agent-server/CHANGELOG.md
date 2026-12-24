@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The web client core has the rules a host page kept: `keepRenewed`, `canWrite`, `canStop`, `settleFirst`, `listSessions`, `defaultWorkspace`, `sessionRow`, `keepSessionAddress`, `usageParts`, `runSlash`, `browseRoot`, `forkBefore`, `rewindTo`, `undoTurn`, `redoTurn` and `pickMode`. Not compiled.
 
 - In the web client a stored event could be skipped after a reconnect, because live text moved the resume position. Live events no longer move it. Not compiled.
 - `attach` (and `logs` when it lagged) stopped printing events without a word after the daemon asked for a resync. It now reads the missed events from the daemon's log and keeps tailing. Not compiled.

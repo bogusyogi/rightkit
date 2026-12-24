@@ -30,6 +30,31 @@ function saveOutcomeMessage(outcome: WorkspaceFileSaveOutcome, labels: MemoryEdi
   }
 }
 
+type MemoryFiles = ReturnType<typeof useMemoryFiles>;
+
+export type MemoryEditorView =
+  | { kind: "closed" }
+  | { kind: "loading" }
+  | { kind: "unavailable"; reason: string | null }
+  | { kind: "missing" }
+  | { kind: "unreadable"; reason: string | null }
+  | { kind: "editor" };
+
+/** What a memory editor can show: nothing without a connected workspace, a file only once one was read. */
+export function memoryEditorView(
+  connected: boolean,
+  workspaceRoot: string,
+  memory: Pick<MemoryFiles, "status" | "response" | "reason">,
+): MemoryEditorView {
+  if (!connected || !workspaceRoot.trim()) return { kind: "closed" };
+  if (memory.status === "loading" || memory.status === "idle") return { kind: "loading" };
+  const response = memory.response;
+  if (!response) return { kind: "unavailable", reason: memory.reason ?? null };
+  if (response.kind === "missing") return { kind: "missing" };
+  if (response.kind !== "file") return { kind: "unreadable", reason: response.reason ?? null };
+  return { kind: "editor" };
+}
+
 /** Save state, unsaved-draft protection and discard confirmation for a memory file editor. */
 export function useMemoryEditor(
   memory: ReturnType<typeof useMemoryFiles>,
@@ -69,5 +94,7 @@ export function useMemoryEditor(
     }
   };
 
-  return { confirmLeave, setConfirmLeave, saveState, saving, save };
+  const canSave = memory.dirty && !memory.workspaceMismatch && !saving;
+
+  return { confirmLeave, setConfirmLeave, saveState, saving, canSave, save };
 }

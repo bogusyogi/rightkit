@@ -64,6 +64,7 @@ Run it with `RuleSet::evaluate_with` or `run_repair_loop_with`. Kind names start
 
 ## Cargo features
 
+- `engine-commands` (off by default): `render_qa::cmd`, the engine methods `qa.run`, `qa.list` and `package.build`; the application passes `render_qa::cmd::QaHost`. Includes `render-qa`.
 - `phone` (off by default): the phone review and pause surface, `phone::PhoneSurface`, `TokenRegistry` and the `ReviewHost` trait (rightkit#1489). It serves `GET /review/api/jobs`, `POST /review/api/jobs/{id}/approve|reject|resolve|pause` and `POST /review/api/account/pause` on a `rightkit-daemon-remote` host (feature `remote`; the daemon host was `rightkit-daemon`'s `remote` feature until rightkit-daemon 0.7.0). Tokens are per device and bound to one account, stored as HMAC-SHA256 and verified in constant time; stale revisions, wrong job states and autonomous pairings answer `409`; failed authentication is rate limited. See the module docs for the wire contract.
 - The other features (`code`, `minimize`, `render-qa`) are described in the manifest.
 

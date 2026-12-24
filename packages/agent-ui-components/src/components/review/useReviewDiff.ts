@@ -87,5 +87,7 @@ export function useReviewDiff({
     })
     .filter(({ items }) => !searching || items.length > 0);
 
-  return { visible, notes, placed, loose, lazy, openRow, draft, setDraft, toggle, close, submit };
+  const canSubmit = Boolean(draft.trim()) && !disabled;
+
+  return { visible, notes, placed, loose, lazy, openRow, draft, setDraft, canSubmit, toggle, close, submit };
 }

@@ -265,4 +265,55 @@ public struct FlyioFailure: LocalizedError {
     public init(_ message: String) { self.message = message }
     public var errorDescription: String? { message }
 }
+extension FlyioVolume {
+    public func label(unknownSize: String) -> String {
+        "\(name ?? id) — \(sizeGb.map { "\($0) GiB" } ?? unknownSize)"
+    }
+}
+
+extension FlyioMachine {
+    public var displayName: String { name ?? id }
+
+    public func status(unknownState: String, unsetRegion: String) -> String {
+        "\(state ?? unknownState) · \(region ?? unsetRegion)"
+    }
+}
+
+extension LocalFlyioConnector {
+    /// Keeps the picked app, then reloads machine state; picking nothing only reloads.
+    public func chooseApp(_ name: String?, gate: AppLockGate) {
+        if let name { selectApp(name) }
+        Task { await loadMachineState(gate: gate) }
+    }
+}
+
+/// The sign-in form: what may be sent, and what a failure leaves on screen.
+@MainActor
+@Observable
+public final class FlyioConnectModel {
+    public var apiToken = ""
+    public var orgSlug = ""
+    public private(set) var isConnecting = false
+    public private(set) var errorMessage: String?
+
+    public init() {}
+
+    public var canConnect: Bool { !isConnecting && !apiToken.isEmpty && !orgSlug.isEmpty }
+
+    /// This form's error before the account's.
+    public func notice(_ flyio: LocalFlyioConnector) -> String? { errorMessage ?? flyio.lastError }
+
+    public func connect(_ flyio: LocalFlyioConnector, gate: AppLockGate) async {
+        isConnecting = true
+        defer { isConnecting = false }
+        do {
+            try await flyio.connect(apiToken: apiToken, orgSlug: orgSlug, gate: gate) {
+                apiToken = ""
+                errorMessage = nil
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
 #endif

@@ -103,7 +103,7 @@ export function buildEditorModel(show: ProjectShow): EditorModel {
     lanes.push({
       id: track.id,
       kind: "audio",
-      label: track.role === "narration" ? "Narr" : track.role,
+      label: track.role,
       clips: track.clips.map((c) => ({
         id: c.id,
         kind: "audio" as const,

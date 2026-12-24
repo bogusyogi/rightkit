@@ -1857,7 +1857,8 @@ mod parser_effect_tests {
             }
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(), body
+                body.len(),
+                body
             );
             socket.write_all(response.as_bytes()).await.unwrap();
         });
@@ -1982,7 +1983,8 @@ mod parser_effect_tests {
             let _ = captured_tx.send(request);
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(), body
+                body.len(),
+                body
             );
             socket.write_all(response.as_bytes()).await.unwrap();
         });
@@ -3003,8 +3005,8 @@ mod parser_effect_tests {
     async fn openai_chat_non_stream_error_object_fails_the_turn() {
         crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let body = sse(&[CHAT_ONE, CHAT_ERROR, CHAT_THREE, "[DONE]"]);
-        let client =
-            OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", serve_sse(body).await);
+        let (endpoint, served) = serve_sse_counting(body).await;
+        let client = OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", endpoint);
         let result = client
             .complete_with_tools_metadata(vec![], vec![], &Default::default())
             .await;
@@ -3015,6 +3017,11 @@ mod parser_effect_tests {
                     if partial_text == "one " && finish_reason == "error: upstream exploded"
             ),
             "a failure the provider reports inside the stream must fail the turn: {result:?}"
+        );
+        assert_eq!(
+            served.await.unwrap(),
+            1,
+            "a reported failure is not asked for again"
         );
     }
 
