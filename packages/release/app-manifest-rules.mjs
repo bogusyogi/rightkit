@@ -123,10 +123,12 @@ function viteConfig(root, files, app) {
   return { file, code, skel, overridden };
 }
 
-/** The ports the config names, or none when any of them is computed. */
+/** The ports the config may serve on, Vite's default included; none when they cannot be read from it. */
 function vitePorts({ skel, overridden }) {
-  if (overridden("--port") || /\bport\s*:(?!\s*\d+\s*(?:[,}\r\n]|$))/.test(skel) || /[{,]\s*port\s*[,}]/.test(skel)) return [];
-  return [...skel.matchAll(/\bport\s*:\s*(\d+)/g)].map((m) => m[1]);
+  if (overridden("--port|--config|-c|--root") || /\bport\s*:(?!\s*\d+\s*(?:[,}\r\n]|$))/.test(skel) || /[{,]\s*port\s*[,}]/.test(skel)) return [];
+  // A port set only for `hmr` or `preview` leaves the server on the default.
+  const named = [...skel.matchAll(/\bport\s*:\s*(\d+)/g)].map((m) => m[1]);
+  return named.length ? [...new Set([...named, "5173"])] : [];
 }
 
 /** The output folders the config names, or none when any of them is computed or the root moves. */
@@ -138,7 +140,8 @@ function viteOutDirs({ code, skel, overridden }) {
     if (!literal) return [];
     out.push(literal[2]);
   }
-  return out;
+  // An `outDir` set in one branch only leaves the default for the others.
+  return out.length ? [...out, "dist"] : out;
 }
 
 function devWiring({ root, files }) {

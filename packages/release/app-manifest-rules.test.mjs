@@ -50,6 +50,11 @@ test("dev-wiring finds a port or output folder that Tauri does not look at", (t)
   assert.deepEqual(run(t, "dev-wiring", app({ conf: moved })), ["src-tauri:devUrl:5191", "src-tauri:frontendDist:../build"]);
   const computed = { "vite.config.ts": "export default { server: { port: Number(process.env.PORT) || 5190 }, build: { outDir: out } };\n" };
   assert.deepEqual(run(t, "dev-wiring", app({ conf: moved, files: computed })), []);
+  const defaults = { build: { devUrl: "http://localhost:5173", frontendDist: "../dist" } };
+  const elsewhere = { "vite.config.ts": 'export default { server: { hmr: { port: 5190 } }, build: { outDir: mobile ? "m" : undefined } };\n' };
+  assert.deepEqual(run(t, "dev-wiring", app({ conf: defaults, files: elsewhere })), []);
+  const otherConfig = { "package.json": JSON.stringify({ scripts: { dev: "vite --config other.ts", build: "vite build --config other.ts" } }) };
+  assert.deepEqual(run(t, "dev-wiring", app({ conf: moved, files: otherConfig })), []);
   const overridden = { "package.json": JSON.stringify({ scripts: { dev: "vite --port 5191", build: "vite build --outDir build" } }) };
   assert.deepEqual(run(t, "dev-wiring", app({ conf: moved, files: overridden })), []);
 });
