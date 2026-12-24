@@ -255,6 +255,55 @@ fn copy_export(src: &Path, dest: &Path) -> GenResult<u64> {
         .map_err(|e| GenError::new("io", e.to_string()))
 }
 
+/// Copies `src` into a folder the user chose, as `name`, or as `name (1)` and so on when that is
+/// taken: a file that is there is never replaced. One that already holds these bytes is this file
+/// from an earlier run and is used as it is.
+fn copy_new(src: &Path, dir: &Path, name: &str) -> GenResult<PathBuf> {
+    for taken in rightkit_fs::numbered_candidates(name, 1000) {
+        let taken = dir.join(taken);
+        if std::fs::symlink_metadata(&taken).is_err() {
+            break;
+        }
+        if taken.is_file() && same_bytes(src, &taken) {
+            return Ok(taken);
+        }
+    }
+    write_new(dir, name, |dest| copy_export(src, dest)).map(|(dest, _)| dest)
+}
+
+fn same_bytes(a: &Path, b: &Path) -> bool {
+    let len = |p: &Path| std::fs::metadata(p).map(|m| m.len()).ok();
+    len(a).is_some() && len(a) == len(b) && std::fs::read(a).ok() == std::fs::read(b).ok()
+}
+
+/// Claims the first free name for `name` in `dir`, then lets `write` fill it. The claim goes away
+/// when that fails.
+fn write_new<T>(
+    dir: &Path,
+    name: &str,
+    write: impl FnOnce(&Path) -> GenResult<T>,
+) -> GenResult<(PathBuf, T)> {
+    let (dest, claim) = rightkit_fs::create_unique_file(dir, name)
+        .map_err(|e| GenError::new("io", e.to_string()))?;
+    drop(claim);
+    match write(&dest) {
+        Ok(value) => Ok((dest, value)),
+        Err(error) => {
+            let _ = std::fs::remove_file(&dest);
+            Err(error)
+        }
+    }
+}
+
+/// Whether the file holds WAV audio, whatever its name says.
+fn is_wav(path: &Path) -> bool {
+    use std::io::Read as _;
+    let mut head = [0u8; 12];
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut head))
+        .is_ok_and(|()| head.starts_with(b"RIFF") && head.ends_with(b"WAVE"))
+}
+
 fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
@@ -1451,9 +1500,9 @@ fn collect(ctx: &Context, batch_id: &str) -> GenResult<Value> {
                         .and_then(|e| e.to_str())
                         .unwrap_or("mp3");
                     let n = line["n"].as_u64().unwrap_or(0);
-                    let dest = out_dir.join(format!("{prefix}-{n:03}.{ext}"));
                     std::fs::create_dir_all(&out_dir).map_err(io)?;
-                    copy_export(Path::new(src), &dest)?;
+                    let dest =
+                        copy_new(Path::new(src), &out_dir, &format!("{prefix}-{n:03}.{ext}"))?;
                     line["file"] = json!(dest.display().to_string());
                     changed = true;
                 }
@@ -1988,12 +2037,15 @@ fn export(ctx: &Context, input: &Value) -> GenResult<Value> {
         return Err(bad("missing field: path or batch_id"));
     }
 
-    let needs_ffmpeg = normalize || format != "wav";
-    let ffmpeg = if needs_ffmpeg {
+    // A cloud voice is MP3: written as `.wav` it must be converted, not renamed.
+    let convert = |src: &Path| normalize || format != "wav" || !is_wav(src);
+    let ffmpeg = if items.iter().any(|(_, src)| convert(src)) {
         Some(ffmpeg_bin()?)
     } else {
         None
     };
+    // The user's own folder: nothing in it is replaced. The app's export folders are its to rewrite.
+    let chosen = str_of(input, "output_dir").is_some();
     let out_dir = match str_of(input, "output_dir") {
         Some(d) => {
             let p = caller_path(d)?;
@@ -2026,16 +2078,22 @@ fn export(ctx: &Context, input: &Value) -> GenResult<Value> {
     let mut zip_parts: Vec<(String, Vec<u8>)> = Vec::new();
     for (stem, src) in &items {
         let name = format!("{stem}.{format}");
-        let dest = out_dir.join(&name);
-        let bytes = if let Some(ff) = &ffmpeg {
-            transcode(ff, src, &dest, &format, normalize)?
-        } else {
-            if src == &dest {
-                src.metadata().map(|m| m.len()).unwrap_or(0)
-            } else {
-                copy_export(src, &dest)?
-            }
+        let plain = out_dir.join(&name);
+        let write = |dest: &Path| match &ffmpeg {
+            Some(ff) if convert(src) => transcode(ff, src, dest, &format, normalize),
+            _ => copy_export(src, dest),
         };
+        let (dest, bytes) = if src == &plain && !convert(src) {
+            (plain, src.metadata().map(|m| m.len()).unwrap_or(0))
+        } else if chosen || src == &plain {
+            write_new(&out_dir, &name, write)?
+        } else {
+            let bytes = write(&plain)?;
+            (plain, bytes)
+        };
+        let name = dest
+            .file_name()
+            .map_or(name, |n| n.to_string_lossy().into_owned());
         let data = std::fs::read(&dest).map_err(io)?;
         let entry = json!({
             "name": name, "path": dest.display().to_string(), "bytes": bytes,
@@ -2063,14 +2121,24 @@ fn export(ctx: &Context, input: &Value) -> GenResult<Value> {
             "{}-{format}.zip",
             str_of(input, "batch_id").unwrap_or("voice-export")
         );
-        let zp = out_dir.join(&name);
-        atomic_bytes(&zp, &zip_stored(&zip_parts).map_err(io)?)?;
+        let zipped = zip_stored(&zip_parts).map_err(io)?;
+        let zp = if chosen {
+            write_new(&out_dir, &name, |dest| atomic_bytes(dest, &zipped))?.0
+        } else {
+            let zp = out_dir.join(&name);
+            atomic_bytes(&zp, &zipped)?;
+            zp
+        };
         zip_path = json!(zp.display().to_string());
     } else if let Some(m) = &batch_manifest {
         // Folder export keeps a manifest copy next to the audio.
         let mut m = m.clone();
         m["export"] = json!({ "format": format, "normalized": normalize, "dir": out_dir.display().to_string(), "exported_at": store::now() });
-        write_json(&out_dir.join("manifest.json"), &m)?;
+        if chosen {
+            write_new(&out_dir, "manifest.json", |dest| write_json(dest, &m))?;
+        } else {
+            write_json(&out_dir.join("manifest.json"), &m)?;
+        }
     }
     if let Some(m) = &batch_manifest {
         if let Some(id) = m["batch_id"].as_str() {
@@ -2950,6 +3018,64 @@ mod tests {
             3,
             "same request_ids dedupe to the same jobs"
         );
+    }
+
+    #[test]
+    fn a_batch_and_an_export_never_replace_a_file_in_the_users_folder() {
+        allow_pro();
+        let d = Dir::new();
+        let ctx = ctx_with(&d, Some(KEY));
+        let (provs, _seen, _qts_seen) = fake();
+        let out = d.0.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("line-001.mp3"), b"my own recording").unwrap();
+        let input = bin(
+            json!({"text": "first line", "output_dir": out.display().to_string(), "batch_id": "t1"}),
+        );
+        for _ in 0..2 {
+            let st = batch_with(&ctx, &provs, &input, RunMode::Inline).unwrap();
+            let file = PathBuf::from(st["lines"][0]["file"].as_str().unwrap());
+            assert_eq!(file, out.join("line-001 (1).mp3"));
+            assert!(std::fs::read(file).unwrap().ends_with(b"first line"));
+        }
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2);
+
+        // A WAV source needs no ffmpeg.
+        let wav = d.0.join("take.wav");
+        std::fs::write(&wav, b"RIFF\0\0\0\0WAVEdata").unwrap();
+        std::fs::write(out.join("take.wav"), b"my own take").unwrap();
+        let done = export(
+            &ctx,
+            &json!({"path": wav.display().to_string(), "output_dir": out.display().to_string()}),
+        )
+        .unwrap();
+        assert_eq!(done["files"][0]["name"], "take (1).wav");
+        assert_eq!(
+            std::fs::read(out.join("take (1).wav")).unwrap(),
+            std::fs::read(&wav).unwrap()
+        );
+        assert_eq!(std::fs::read(out.join("take.wav")).unwrap(), b"my own take");
+        assert_eq!(
+            std::fs::read(out.join("line-001.mp3")).unwrap(),
+            b"my own recording"
+        );
+    }
+
+    /// An MP3 exported as WAV used to be copied under the new name.
+    #[test]
+    fn a_wav_export_never_holds_another_format() {
+        let d = Dir::new();
+        let ctx = ctx_with(&d, None);
+        let mp3 = d.0.join("line.mp3");
+        std::fs::write(&mp3, b"ID3 not wav audio").unwrap();
+        // Refused without ffmpeg, and by ffmpeg for these bytes; never copied.
+        let out = d.0.join("out");
+        export(
+            &ctx,
+            &json!({"path": mp3.display().to_string(), "output_dir": out.display().to_string()}),
+        )
+        .unwrap_err();
+        assert!(!out.join("line.wav").exists());
     }
 
     #[test]
