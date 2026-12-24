@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Fixed, not compiled: `RightKitTextExpander` deleted the keyword and then dropped the paste when a key was pressed in the next 80 ms. After the delete, only a change of app, field or secure input stops the paste, and `didExpand` is called after it.
 - Fixed, not compiled: `TranscriptLedger` put the latest text on the newest record by date. After a late recording with an older start time (a watch transfer), the newest row showed the other recording's text, and editing that row made it the latest. The latest text now stays with the record it was saved with.
 - Fixed, not compiled: `TextFileEditorModel.save` no longer replaces a file that an agent, a pull or the Files app changed while it was open. The file stays, the text is saved as "name (edited copy)" beside it, `savedCopyURL` holds that place and `saveError` says so.
 - Fixed, not compiled: `TieredProStoreController` takes `clearAccess` and calls it when the store has answered and no purchase is active. Without it a refunded device kept the offline Pro hint for good. A host that passes `saveAccess` passes `clearAccess` too. (audit 030-1)

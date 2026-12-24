@@ -285,10 +285,12 @@ public final class RightKitTextExpander: @unchecked Sendable {
         return String(decoding: typed, as: UTF16.self)
     }
 
+    /// `expected` is nil once the keyword has been deleted: from then on a later key press must
+    /// not drop the paste, so only the target (app, field, secure input, host window) decides.
     @MainActor
-    private func mayReplace(generation expected: Int, pid: pid_t) -> Bool {
+    private func mayReplace(generation expected: Int?, pid: pid_t) -> Bool {
         lock.lock()
-        let stillValid = active && generation == expected && plainLayout
+        let stillValid = expected.map { active && generation == $0 && plainLayout } ?? true
         lock.unlock()
         guard stillValid, !Self.hostWindowIsKey, NSApp.keyWindow == nil,
               !IsSecureEventInputEnabled(), RightKitAXTrust.isTrusted(),
@@ -332,17 +334,17 @@ public final class RightKitTextExpander: @unchecked Sendable {
         post(kVK_Delete, flags: [], count: keyword.count)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.mayReplace(generation: expected, pid: pid) else {
+                guard let self, self.mayReplace(generation: nil, pid: pid) else {
                     self?.restore(saved, ifChangeCount: written)
                     return
                 }
                 self.post(kVK_ANSI_V, flags: .maskCommand, count: 1)
+                self.didExpand?()
                 DispatchQueue.main.asyncAfter(deadline: .now() + Self.restoreDelay) {
                     MainActor.assumeIsolated { self.restore(saved, ifChangeCount: written) }
                 }
             }
         }
-        didExpand?()
     }
 
     private static func snapshot(_ board: NSPasteboard) -> [SavedItem]? {
