@@ -24,6 +24,7 @@ import type {
   SkillItem,
   SkillOptimizationRun,
   SkillProvenanceReviewResponse,
+  SkillReadResponse,
 } from "@rightkit/agent-ui-core/lib/types";
 
 interface UseSkillsRuntimeOptions {
@@ -85,10 +86,14 @@ const EMPTY_TRAINING_RUN_DRAFT: SkillTrainingRunDraft = {
 
 export function useSkillsRuntime({ config, formatError, onStatus }: UseSkillsRuntimeOptions) {
   const skillLoadSeqRef = useRef(0);
+  const skillReadSeqRef = useRef(0);
+  // The version the shown text stands on. A save sends its fingerprint, never that of a later one.
+  const skillReadRef = useRef<{ slug: string; fingerprint: string } | null>(null);
   const [skillDirs, setSkillDirs] = useState<string[]>([]);
   const [skills, setSkills] = useState<SkillItem[]>([]);
   const [selectedSkillSlug, setSelectedSkillSlug] = useState<string | null>(null);
   const [selectedSkillContent, setSelectedSkillContent] = useState("");
+  const [skillConflict, setSkillConflict] = useState<SkillReadResponse | null>(null);
   const [skillGovernance, setSkillGovernance] = useState<SkillGovernanceResponse | null>(null);
   const [skillOptimizationRuns, setSkillOptimizationRuns] = useState<SkillOptimizationRun[]>([]);
   const [skillDraftProvenanceReview, setSkillDraftProvenanceReview] =
@@ -109,11 +114,15 @@ export function useSkillsRuntime({ config, formatError, onStatus }: UseSkillsRun
   const inspectSkill = useCallback(
     async (slug: string, markSelected = true) => {
       if (!config) return;
+      const readSeq = ++skillReadSeqRef.current;
       if (markSelected) setSelectedSkillSlug(slug);
       setSkillActionPending(`read:${slug}`);
       setSkillError(null);
       try {
         const next = await readSkill(config, slug);
+        if (readSeq !== skillReadSeqRef.current) return;
+        skillReadRef.current = { slug, fingerprint: next.fingerprint };
+        setSkillConflict(null);
         setSelectedSkillContent(next.content);
         setSkills((rows) =>
           rows.some((row) => row.slug === next.skill.slug)
@@ -165,6 +174,8 @@ export function useSkillsRuntime({ config, formatError, onStatus }: UseSkillsRun
         if (slug) {
           await inspectSkill(slug, false);
         } else {
+          skillReadRef.current = null;
+          setSkillConflict(null);
           setSelectedSkillContent("");
         }
       } catch (err) {
@@ -246,6 +257,45 @@ export function useSkillsRuntime({ config, formatError, onStatus }: UseSkillsRun
     }
   }, [config, formatError, loadSkills, onStatus, skillDraft]);
 
+  const saveDraft = useCallback(
+    async (slug: string, enabled?: boolean) => {
+      const read = skillReadRef.current;
+      if (!config || read?.slug !== slug) throw new Error("The skill is not loaded yet");
+      try {
+        const saved = await saveSkill(config, slug, {
+          content: selectedSkillContent,
+          enabled,
+          expectedFingerprint: read.fingerprint,
+        });
+        // Another skill, or this one again, may have been opened while the save ran.
+        if (skillReadRef.current === read) {
+          skillReadRef.current = { slug, fingerprint: saved.fingerprint };
+          setSkillConflict(null);
+          // Text typed while the save ran stays.
+          setSelectedSkillContent((now) => (now === selectedSkillContent ? saved.content : now));
+        }
+        setSkills((rows) => rows.map((row) => (row.slug === slug ? saved.skill : row)));
+        return saved;
+      } catch (error) {
+        if ((error as { status?: number }).status === 409) {
+          const newer = await readSkill(config, slug).catch(() => null);
+          if (newer && skillReadRef.current === read) setSkillConflict(newer);
+        }
+        throw error;
+      }
+    },
+    [config, selectedSkillContent],
+  );
+
+  /** Keeps the user's text over the version in `skillConflict`, which the next save replaces. */
+  const keepSkillDraft = useCallback(() => {
+    if (!skillConflict) return;
+    const { skill, fingerprint } = skillConflict;
+    skillReadRef.current = { slug: skill.slug, fingerprint };
+    setSkillConflict(null);
+    setSkillError(null);
+  }, [skillConflict]);
+
   const saveSelectedSkill = useCallback(async () => {
     if (!config || !selectedSkillSlug) return;
     const content = selectedSkillContent.trim();
@@ -256,11 +306,7 @@ export function useSkillsRuntime({ config, formatError, onStatus }: UseSkillsRun
     setSkillActionPending(`save:${selectedSkillSlug}`);
     setSkillError(null);
     try {
-      const saved = await saveSkill(config, selectedSkillSlug, {
-        content: selectedSkillContent,
-      });
-      setSelectedSkillContent(saved.content);
-      setSkills((rows) => rows.map((row) => (row.slug === saved.skill.slug ? saved.skill : row)));
+      const saved = await saveDraft(selectedSkillSlug);
       onStatus(`Skill saved: ${saved.skill.slug}`);
     } catch (err) {
       const message = formatError(err, "Skill save failed");
@@ -269,7 +315,7 @@ export function useSkillsRuntime({ config, formatError, onStatus }: UseSkillsRun
     } finally {
       setSkillActionPending(null);
     }
-  }, [config, formatError, onStatus, selectedSkillContent, selectedSkillSlug]);
+  }, [config, formatError, onStatus, saveDraft, selectedSkillContent, selectedSkillSlug]);
 
   const toggleSelectedSkill = useCallback(async () => {
     if (!config || !selectedSkillSlug) return;
@@ -278,12 +324,7 @@ export function useSkillsRuntime({ config, formatError, onStatus }: UseSkillsRun
     setSkillActionPending(`toggle:${selectedSkillSlug}`);
     setSkillError(null);
     try {
-      const saved = await saveSkill(config, selectedSkillSlug, {
-        content: selectedSkillContent,
-        enabled: !selectedSkill.enabled,
-      });
-      setSelectedSkillContent(saved.content);
-      setSkills((rows) => rows.map((row) => (row.slug === saved.skill.slug ? saved.skill : row)));
+      const saved = await saveDraft(selectedSkillSlug, !selectedSkill.enabled);
       onStatus(
         saved.skill.enabled
           ? `Skill enabled: ${saved.skill.slug}`
@@ -296,7 +337,7 @@ export function useSkillsRuntime({ config, formatError, onStatus }: UseSkillsRun
     } finally {
       setSkillActionPending(null);
     }
-  }, [config, formatError, onStatus, selectedSkillContent, selectedSkillSlug, skills]);
+  }, [config, formatError, onStatus, saveDraft, selectedSkillSlug, skills]);
 
   const deleteSelectedSkill = useCallback(async () => {
     if (!config || !selectedSkillSlug) return;
@@ -435,7 +476,6 @@ export function useSkillsRuntime({ config, formatError, onStatus }: UseSkillsRun
           reason: `operator ${action} from Settings`,
           operatorOverride,
         });
-        setSelectedSkillContent(result.content);
         await loadSkills(result.skill.slug);
         onStatus(`Skill ${action}: ${result.skill.slug}`);
       } catch (err) {
@@ -597,6 +637,8 @@ export function useSkillsRuntime({ config, formatError, onStatus }: UseSkillsRun
     selectedSkillSlug,
     selectedSkillContent,
     setSelectedSkillContent,
+    skillConflict,
+    keepSkillDraft,
     skillGovernance,
     skillOptimizationRuns,
     skillDraftProvenanceReview,
