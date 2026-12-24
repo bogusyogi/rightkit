@@ -21,7 +21,10 @@ use std::time::Duration;
 
 use base64ct::{Base64UrlUnpadded, Encoding};
 use rightkit_passkeys as pk;
-use rightkit_password_vault::{fills_on, template, ItemKind, ItemSummary, Origin, RootKey, Vault};
+use rightkit_password_vault::{
+    fills_on, template, Error as VaultError, ItemKind, ItemSummary, Origin, RootKey, SecretString,
+    Vault, VaultItemReader, AGENT_COLLECTION,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
@@ -191,6 +194,92 @@ fn plain_rp_id(rp_id: &str) -> Result<&str, Failure> {
     }
 }
 
+/// Open only the selected credential. The provider's policy runs against the same
+/// authenticated snapshot before its password is read. No writable session or root
+/// key escapes. Preserve the per-process claim used by the native caller paths.
+pub(crate) fn read_selected_password(
+    path: &Path,
+    layout: &Layout,
+    root_key: &[u8],
+    id: &str,
+    authorize: impl FnOnce(&ItemSummary) -> Result<(), Failure>,
+) -> Result<(ItemSummary, SecretString), Failure> {
+    layout.validate()?;
+    let key = root_key_from(root_key)?;
+    let _claim = claim_process(CLAIM_WAIT)?;
+    let missing = || Failure::new("not_found", "no such login");
+    let classify = |error| match error {
+        VaultError::Unknown(_) => missing(),
+        other => Failure::from(other),
+    };
+    let mut selected = VaultItemReader::open(path, id).map_err(classify)?;
+    selected.unlock_with_root_key(key)?;
+    if selected.selected_collection_name()? == AGENT_COLLECTION {
+        return Err(missing());
+    }
+    let item = selected.summary().map_err(classify)?;
+    authorize(&item)?;
+    let password = selected
+        .login_password(&layout.login_password_field)
+        .map_err(classify)?;
+    Ok((item, password))
+}
+
+fn password_origin(service_url: &str) -> Result<Origin, Failure> {
+    Origin::parse(service_url)
+        .map_err(|_| Failure::new("origin_mismatch", "the service is not an https origin"))
+}
+
+fn authorize_password_fill(
+    item: &ItemSummary,
+    page: &Origin,
+    expected_user: Option<&str>,
+) -> Result<(), Failure> {
+    if item.kind != ItemKind::Login {
+        return Err(Failure::new("not_found", "no such login"));
+    }
+    let saved: Vec<Origin> = item
+        .origins
+        .iter()
+        .filter_map(|o| Origin::parse(o).ok())
+        .collect();
+    if !fills_on(&saved, page) {
+        return Err(Failure::new(
+            "origin_mismatch",
+            "the saved origins do not include this service",
+        ));
+    }
+    let user = item.username.as_deref().unwrap_or_default();
+    if expected_user.is_some_and(|expected| expected != user) {
+        return Err(Failure::new(
+            "user_mismatch",
+            "the login's user name is not the one asked for",
+        ));
+    }
+    Ok(())
+}
+
+/// One verified, already-selected Apple password fill over a read-only provider
+/// projection. The caller is responsible for OS user verification before releasing
+/// the root key, and must zero the returned buffer or let it drop.
+pub fn password_fill_at(
+    path: &Path,
+    layout: &Layout,
+    root_key: &[u8],
+    record_id: &str,
+    service_url: &str,
+    expected_user: Option<&str>,
+) -> Result<Zeroizing<Vec<u8>>, Failure> {
+    let page = password_origin(service_url)?;
+    let (item, password) = read_selected_password(path, layout, root_key, record_id, |item| {
+        authorize_password_fill(item, &page, expected_user)
+    })?;
+    secret_json(&PasswordFill {
+        user: item.username.as_deref().unwrap_or_default(),
+        password: password.expose(),
+    })
+}
+
 impl Session {
     /// Opens the vault file at `path` and unlocks it with `root_key`, holding this process's claim for the life of the
     /// session. Waits while another thread holds the claim; answers `locked` when this thread already holds it. Nothing is
@@ -308,31 +397,10 @@ impl Session {
         service_url: &str,
         expected_user: Option<&str>,
     ) -> Result<Zeroizing<Vec<u8>>, Failure> {
-        // A service that is not a plain https origin cannot be matched exactly, so it matches nothing.
-        let page = Origin::parse(service_url)
-            .map_err(|_| Failure::new("origin_mismatch", "the service is not an https origin"))?;
+        let page = password_origin(service_url)?;
         let item = store::visible_item(&self.vault, record_id, "no such login")?;
-        if item.kind != ItemKind::Login {
-            return Err(Failure::new("not_found", "no such login"));
-        }
-        let saved: Vec<Origin> = item
-            .origins
-            .iter()
-            .filter_map(|o| Origin::parse(o).ok())
-            .collect();
-        if !fills_on(&saved, &page) {
-            return Err(Failure::new(
-                "origin_mismatch",
-                "the saved origins do not include this service",
-            ));
-        }
+        authorize_password_fill(&item, &page, expected_user)?;
         let user = item.username.as_deref().unwrap_or_default();
-        if expected_user.is_some_and(|expected| expected != user) {
-            return Err(Failure::new(
-                "user_mismatch",
-                "the login's user name is not the one asked for",
-            ));
-        }
         let password = self
             .vault
             .reveal(&item.id, &self.layout.login_password_field)

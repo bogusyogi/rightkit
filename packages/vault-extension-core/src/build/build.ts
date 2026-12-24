@@ -54,7 +54,7 @@ export interface BuildExtensionOptions {
 
 interface Manifest {
   background: { service_worker: string; scripts?: string[] };
-  content_scripts: { js: string[] }[];
+  content_scripts?: { js: string[] }[];
   action: { default_popup: string };
 }
 
@@ -85,7 +85,8 @@ export function buildExtension(options: BuildExtensionOptions): void {
   const referenced = [
     manifest.background.service_worker,
     ...(manifest.background.scripts ?? []),
-    ...manifest.content_scripts.flatMap((entry) => entry.js),
+    ...(manifest.content_scripts ?? []).flatMap((entry) => entry.js),
+    options.contentScript,
     manifest.action.default_popup,
     ...options.files,
     `${VENDOR_DIR}/index.js`,
@@ -99,9 +100,16 @@ export function buildExtension(options: BuildExtensionOptions): void {
   const contentPath = join(dist, options.contentScript);
   const compiled = readFileSync(contentPath, "utf8");
   if (compiled.includes("const pageRules")) throw new Error(`${options.contentScript} already holds pageRules`);
-  writeFileSync(contentPath, pageRulesSource(readFileSync(pagePath, "utf8")) + compiled);
+  const bundled = pageRulesSource(readFileSync(pagePath, "utf8")) + compiled;
+  if (manifest.content_scripts === undefined) {
+    // Keep the entire classic bundle lexical scope local for repeat on-demand execution in this document.
+    writeFileSync(contentPath, `(() => {\n${bundled}\n})();\n`);
+    assertClassicScript(readFileSync(contentPath, "utf8"), options.contentScript);
+  } else {
+    writeFileSync(contentPath, bundled);
+  }
 
-  for (const entry of manifest.content_scripts) {
+  for (const entry of manifest.content_scripts ?? []) {
     for (const file of entry.js) assertClassicScript(readFileSync(join(dist, file), "utf8"), file);
   }
 }
@@ -109,6 +117,8 @@ export function buildExtension(options: BuildExtensionOptions): void {
 export interface DistExpectation {
   serviceWorker: string;
   popupPage: string;
+  // When declared, this file is injected only on calling its bundled gesture controller.
+  gestureContentScript?: string;
 }
 
 // The built extension: the manifest names what the app expects, those files are there, and nothing is inline, remote or
@@ -120,6 +130,10 @@ export function checkExtensionDist(dist: string, expected: DistExpectation): voi
   }
   if (!existsSync(join(dist, expected.serviceWorker)) || !existsSync(join(dist, expected.popupPage))) {
     throw new Error("a file the manifest names is missing");
+  }
+  if (expected.gestureContentScript !== undefined) {
+    if (manifest.content_scripts !== undefined) throw new Error("gesture manifest must not auto-inject");
+    assertClassicScript(readFileSync(join(dist, expected.gestureContentScript), "utf8"), expected.gestureContentScript);
   }
   const page = readFileSync(join(dist, expected.popupPage), "utf8");
   if (/<script[^>]*>[^<\r\n]/.test(page)) throw new Error(`inline script in ${expected.popupPage}`);

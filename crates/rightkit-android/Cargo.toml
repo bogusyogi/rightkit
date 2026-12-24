@@ -38,6 +38,8 @@ bindgen = ["uniffi/cli"]
 platform-verifier = ["dep:rustls-platform-verifier"]
 # The JNI answer helpers of a phone password provider (`vault_jni`), over rightkit-vault-provider.
 vault-jni = ["dep:rightkit-vault-provider", "dep:serde_json", "dep:zeroize"]
+# Optional record-backed native fills. The app selects the target-compatible SQLite linker.
+vault-record-store = ["vault-jni", "rightkit-vault-provider/record-store"]
 
 [[bin]]
 name = "uniffi-bindgen"

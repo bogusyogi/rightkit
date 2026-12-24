@@ -919,7 +919,7 @@ fn restore(host: &Arc<SyncHost>, params: &Value) -> JobResult<Value> {
             format!("the attached files were not restored: {e}"),
         )
     })?;
-    write_vault(&host.vault_path, &file)?;
+    host.install_portable_vault(&file)?;
     Ok(json!({
         "restored": true,
         "account": backup.account,
@@ -961,11 +961,6 @@ fn leave_sync(host: &SyncHost) -> JobResult<Option<PathBuf>> {
         "sync is off since the backup was restored",
     ));
     Ok(kept)
-}
-
-fn write_vault(path: &Path, file: &[u8]) -> JobResult<()> {
-    rightkit_fs::atomic::atomic_write_private(path, file)
-        .map_err(|e| refuse("state", format!("the vault file could not be written: {e}")))
 }
 
 #[cfg(test)]

@@ -17,10 +17,12 @@ export interface ExtensionPolicy {
   permissions: readonly string[];
   extensionCsp: string;
   contentMatches: readonly string[];
+  // Gesture mode pins no content_scripts and a single shared document-specific injection.
+  contentMode?: "gesture";
   contentScript: string;
   serviceWorker: string;
   popupPage: string;
-  nativeHost: { name: string; chromium: string; firefox: string };
+  nativeHost: { name: string; chromium: string; firefox?: string };
   // This package's compiled modules. Defaults to the ones beside this file.
   coreDist?: string;
 }
@@ -77,9 +79,16 @@ export function extensionPolicy(policy: ExtensionPolicy): PolicyCheck[] {
       },
     },
     {
-      name: "manifest: one content script, top frame only, isolated world, no about:blank",
+      name: "manifest: gesture only, or one static script in the isolated top frame",
       run: () => {
-        const scripts = manifest().content_scripts as Record<string, unknown>[];
+        const m = manifest();
+        if (policy.contentMode === "gesture") {
+          assert.equal("content_scripts" in m, false);
+          assert.ok((m.permissions as string[]).includes("activeTab"));
+          assert.ok((m.permissions as string[]).includes("scripting"));
+          return;
+        }
+        const scripts = m.content_scripts as Record<string, unknown>[];
         assert.equal(scripts.length, 1);
         const only = scripts[0] as Record<string, unknown>;
         assert.deepEqual(only.matches, policy.contentMatches);
@@ -122,7 +131,24 @@ export function extensionPolicy(policy: ExtensionPolicy): PolicyCheck[] {
     },
     {
       name: "sources: nothing injects into the page's own world",
-      run: () => banned(/executeScript|registerContentScripts|\.scripting\b|world\s*:/, "page world"),
+      run: () => {
+        banned(/registerContentScripts|world\s*:/, "page world");
+        // App scripts and every other shared module must leave the browser injection API alone.
+        for (const [name, text] of shipped()) {
+          if (name === "core background.js" && policy.coreModules.includes("background.js")) {
+            const compact = text.replace(/\s+/g, " ");
+            const exact = 'api.scripting.executeScript({ target: { tabId, documentIds: [documentId] }, files: [script], })';
+            if (compact.includes("executeScript")) {
+              assert.equal(compact.split(exact).length, 2, "one packaged-file call targeting the exact document");
+              assert.equal(/executeScript|\.scripting\b/.test(compact.replace(exact, "").replace("if (!api.scripting)", "")), false);
+            } else if (policy.contentMode === "gesture") {
+              assert.fail("the gesture controller is absent from the shipped core");
+            }
+          } else {
+            assert.equal(/executeScript|\.scripting\b/.test(text), false, `${name}: unexpected injection API`);
+          }
+        }
+      },
     },
     {
       name: "content script: a classic script, with no imports and no exports",
@@ -134,6 +160,14 @@ export function extensionPolicy(policy: ExtensionPolicy): PolicyCheck[] {
       name: "content script: it only starts the core's page agent, with the runtime and the banner",
       run: () => {
         const text = codeOnly(read("src/content.ts"));
+        if (policy.contentMode === "gesture") {
+          assert.deepEqual([...text.matchAll(/pageRules\.(\w+)/g)].map((match) => match[1]), [
+            "extensionApi", "startPageAgent",
+          ]);
+          assert.match(text, /pageRules\.startPageAgent\(\{ runtime: api\.runtime, showBanner: \(\) => \{\}, capture: false \}\);/);
+          assert.equal(/onMessage|sendMessage|addEventListener|querySelector|elementFromPoint|document\.forms|\.value\b/.test(text), false);
+          return;
+        }
         const used = [...text.matchAll(/pageRules\.(\w+)/g)].map((match) => match[1] ?? "");
         assert.deepEqual(used.filter((name) => name !== "pageNotice" && name !== "extensionApi"), ["startPageAgent"]);
         assert.match(text, /pageRules\.startPageAgent\(\{ runtime: api\.runtime, showBanner \}\);/);
@@ -141,24 +175,30 @@ export function extensionPolicy(policy: ExtensionPolicy): PolicyCheck[] {
       },
     },
     {
-      name: "native host manifests: this extension's own ids, one family each, the path left to the installer",
+      name: "native host manifests: each shipped browser family uses only its own extension",
       run: () => {
         const m = manifest();
         const chromium = JSON.parse(read(policy.nativeHost.chromium)) as Record<string, unknown>;
-        const firefox = JSON.parse(read(policy.nativeHost.firefox)) as Record<string, unknown>;
         assert.equal(chromium.name, policy.nativeHost.name);
-        assert.equal(firefox.name, policy.nativeHost.name);
         assert.match(String(chromium.path), /^__ABSOLUTE_PATH_TO_/);
-        assert.match(String(firefox.path), /^__ABSOLUTE_PATH_TO_/);
         // Chromium names an extension by the first 16 bytes of the SHA-256 of its public key, written with the letters a to p.
         assert.ok(Buffer.from(String(m.key ?? ""), "base64").length > 0, "the manifest holds no public key");
         const digest = createHash("sha256").update(Buffer.from(String(m.key), "base64")).digest("hex");
         const id = [...digest.slice(0, 32)].map((c) => String.fromCharCode(97 + Number.parseInt(c, 16))).join("");
         assert.deepEqual(chromium.allowed_origins, [`chrome-extension://${id}/`]);
+        assert.equal("allowed_extensions" in chromium, false);
+        if (policy.nativeHost.firefox === undefined) {
+          assert.equal(policy.contentMode, "gesture");
+          assert.equal("browser_specific_settings" in m, false);
+          assert.equal("scripts" in (m.background as Record<string, unknown>), false);
+          return;
+        }
+        const firefox = JSON.parse(read(policy.nativeHost.firefox)) as Record<string, unknown>;
         const gecko = (m.browser_specific_settings as { gecko: { id: string } }).gecko;
         assert.ok(gecko.id, "the manifest names no Firefox id");
+        assert.equal(firefox.name, policy.nativeHost.name);
+        assert.match(String(firefox.path), /^__ABSOLUTE_PATH_TO_/);
         assert.deepEqual(firefox.allowed_extensions, [gecko.id]);
-        assert.equal("allowed_extensions" in chromium, false);
         assert.equal("allowed_origins" in firefox, false);
       },
     },

@@ -249,12 +249,15 @@ fn vault_commands(
 ) -> Result<VaultCommands, String> {
     rightkit_fs::ensure_private_dir(&data.join(config.files.vault_dir))
         .map_err(|e| e.to_string())?;
-    Ok(VaultCommands::new(
+    let vault = VaultCommands::new(
         vault_file(&config.files, data),
         KdfParams::recommended(),
         Box::new(vault_key(config)?),
     )
-    .with_agent(hook))
+    .with_agent(hook);
+    #[cfg(feature = "record-store")]
+    let vault = vault.with_record_store();
+    Ok(vault)
 }
 
 /// Hosts the vault as the per-user local service on the app's suite. Every caller must carry the app's signing
@@ -276,7 +279,10 @@ fn start_broker(
     )
     .agent_app(names.agent_app)
     // The fourth: the browser native messaging host, `EXTENSION_METHODS` only.
-    .extension_app(names.extension_app);
+    .extension_app(names.extension_app)
+    // The real window uses the private sidecar channel, never a claimed local service label. Plaintext CLI
+    // request/result is deliberately not served by this assembly; agents use the typed connector endpoint.
+    .stdio_owner(crate::sibling::sibling_file(config.browser.program));
     host::start_broker(&config.suite, vault_commands(config, data, hook)?, broker)
 }
 
@@ -319,7 +325,7 @@ fn start_vault(engine: &EngineConfig, config: &VaultConfig, data: &Path) -> Resu
         data.join(files.ssh_dir),
         config.ssh_pipe_prefix,
     )?;
-    let sync = SyncHost::new(DriverConfig {
+    let sync_config = DriverConfig {
         vault_file: vault_file(files, data),
         settings_dir: data.join(files.sync_dir),
         store: store(&config.credentials.sync)?,
@@ -327,7 +333,11 @@ fn start_vault(engine: &EngineConfig, config: &VaultConfig, data: &Path) -> Resu
         format_prefix: config.format_prefix.to_string(),
         notice: engine.notice,
         connect: https(),
-    });
+    };
+    #[cfg(feature = "record-store")]
+    let sync = SyncHost::new_record_store(sync_config);
+    #[cfg(not(feature = "record-store"))]
+    let sync = SyncHost::new(sync_config);
     let workload = WorkloadHost::new(
         data.join(files.workload_dir),
         store(&config.credentials.workload)?,

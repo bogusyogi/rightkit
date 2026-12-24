@@ -10,6 +10,9 @@
 //! * **What each client may call.** The window app gets every `vault.*` method except the agent endpoint's. The CLI
 //!   app gets [`CLI_METHODS`]: status, lock, list, match and generate. It can never unlock, save or delete, and gets a
 //!   secret only through [`OWNER_LINE_METHODS`], once, after the window approved that request.
+//! * **Stdio owner profile.** Hosts with a private window channel use `BrokerConfig::stdio_owner`. No socket
+//!   label can take the window role or request, poll or cancel returned plaintext. The extension must also be the
+//!   installed sibling executable. The host still owns the trust boundary of its window channel.
 //! * **The agent endpoint** ([`BrokerConfig::agent_app`]) gets [`AGENT_METHODS`] and nothing else; it can never decide,
 //!   pair, revoke, list approvals or read receipts of other principals.
 //! * **The browser extension** ([`BrokerConfig::extension_app`]) gets [`EXTENSION_METHODS`] and nothing else: status,
@@ -53,6 +56,9 @@ pub const CLI_METHODS: &[&str] = &[
     "vault.generate",
 ];
 
+/// The direct-window profile exposes no stored fields or private metadata to the command line.
+const STDIO_OWNER_CLI_METHODS: &[&str] = &["vault.status", "vault.lock", "vault.generate"];
+
 /// The default idle lock: five minutes without a call (`02_Architecture.md`, memory hygiene).
 pub const DEFAULT_IDLE_LOCK: Duration = Duration::from_secs(5 * 60);
 
@@ -91,6 +97,9 @@ pub struct BrokerConfig {
     pub signer: PeerPolicy,
     /// Lock after this long without a call.
     pub idle_lock: Duration,
+    /// When present, only the window's direct command channel receives owner methods; this names the installed
+    /// extension sibling, including its platform suffix. Set with [`Self::stdio_owner`].
+    pub stdio_owner_extension: Option<String>,
 }
 
 impl BrokerConfig {
@@ -110,6 +119,7 @@ impl BrokerConfig {
             extension_app: None,
             signer,
             idle_lock: DEFAULT_IDLE_LOCK,
+            stdio_owner_extension: None,
         }
     }
 
@@ -151,53 +161,84 @@ impl BrokerConfig {
             .filter(|a| self.agent_app.as_deref() != Some(*a))
     }
 
+    /// Keep owner actions on the host's direct window command channel. This removes the socket's window role
+    /// and plaintext CLI methods. The extension role additionally requires the installed sibling executable.
+    /// This is not caller authentication for the direct window channel; the application must provide that.
+    pub fn stdio_owner(mut self, extension_executable: String) -> Self {
+        self.stdio_owner_extension = Some(extension_executable);
+        self
+    }
+
+    fn apps_for(&self, method: &str) -> Vec<&str> {
+        if AGENT_METHODS.contains(&method) {
+            return self.agent_label().into_iter().collect();
+        }
+        if EXTENSION_ONLY_METHODS.contains(&method) {
+            return self.extension_label().into_iter().collect();
+        }
+        let stdio_owner = self.stdio_owner_extension.is_some();
+        if OWNER_LINE_METHODS.contains(&method) {
+            return if stdio_owner {
+                Vec::new()
+            } else {
+                vec![self.cli_app.as_str()]
+            };
+        }
+        let mut apps = Vec::new();
+        if !stdio_owner {
+            apps.push(self.window_app.as_str());
+        }
+        let cli_methods = if stdio_owner {
+            STDIO_OWNER_CLI_METHODS
+        } else {
+            CLI_METHODS
+        };
+        if cli_methods.contains(&method) {
+            apps.push(self.cli_app.as_str());
+        }
+        if EXTENSION_METHODS.contains(&method) {
+            apps.extend(self.extension_label());
+        }
+        apps.retain(|app| !app.is_empty() && *app != "*");
+        apps
+    }
+
     fn method_table(&self) -> MethodTable {
         METHODS.iter().fold(MethodTable::new(), |table, method| {
-            let apps = if AGENT_METHODS.contains(method) {
-                match self.agent_label() {
-                    Some(app) => vec![app.to_string()],
-                    None => return table,
-                }
-            } else if OWNER_LINE_METHODS.contains(method) {
-                vec![self.cli_app.clone()]
-            } else if EXTENSION_ONLY_METHODS.contains(method) {
-                match self.extension_label() {
-                    Some(app) => vec![app.to_string()],
-                    None => return table,
-                }
+            let apps: Vec<String> = self
+                .apps_for(method)
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+            if apps.is_empty() {
+                table
             } else {
-                let mut apps = if CLI_METHODS.contains(method) {
-                    vec![self.window_app.clone(), self.cli_app.clone()]
-                } else {
-                    vec![self.window_app.clone()]
-                };
-                if EXTENSION_METHODS.contains(method) {
-                    apps.extend(self.extension_label().map(str::to_string));
-                }
-                apps
-            };
-            table.method(*method, MethodPolicy::local(apps))
+                table.method(*method, MethodPolicy::local(apps))
+            }
         })
     }
 
     fn allowlist(&self) -> Allowlist {
-        let list = Allowlist::new()
-            .allow(
-                &self.window_app,
-                METHODS.iter().copied().filter(|m| !of_one_label(m)),
-            )
-            .allow(
-                &self.cli_app,
-                CLI_METHODS.iter().chain(OWNER_LINE_METHODS).copied(),
-            );
-        let list = match self.agent_label() {
-            Some(app) => list.allow(app, AGENT_METHODS.iter().copied()),
-            None => list,
-        };
-        match self.extension_label() {
-            Some(app) => list.allow(app, EXTENSION_METHODS.iter().copied()),
-            None => list,
+        let mut list = Allowlist::new();
+        for app in [
+            Some(self.window_app.as_str()),
+            Some(self.cli_app.as_str()),
+            self.agent_label(),
+            self.extension_label(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let methods: Vec<&str> = METHODS
+                .iter()
+                .copied()
+                .filter(|method| self.apps_for(method).contains(&app))
+                .collect();
+            if !methods.is_empty() {
+                list = list.allow(app, methods);
+            }
         }
+        list
     }
 }
 
@@ -231,6 +272,7 @@ struct VaultHandler {
     window_app: String,
     agent_label: Option<String>,
     extension_label: Option<String>,
+    stdio_owner_extension: Option<String>,
 }
 
 fn service_error(e: JobError) -> ServiceError {
@@ -238,6 +280,17 @@ fn service_error(e: JobError) -> ServiceError {
         ServiceError::retryable(e.code, e.message)
     } else {
         ServiceError::new(e.code, e.message)
+    }
+}
+
+/// An explicit projection, so adding a field to the owner's status cannot disclose it through the CLI.
+fn cli_state(value: Value) -> Result<Value, ServiceError> {
+    match (value["exists"].as_bool(), value["unlocked"].as_bool()) {
+        (Some(exists), Some(unlocked)) => Ok(json!({ "exists": exists, "unlocked": unlocked })),
+        _ => Err(ServiceError::new(
+            "invalid_status",
+            "vault state is unavailable",
+        )),
     }
 }
 
@@ -288,11 +341,21 @@ impl Handler for VaultHandler {
         }
         // The channel comes from the connection's `hello` label, which the daemon fixed at connect time and
         // checked against the allowlist; it is never a parameter.
-        let channel = if cx.app() == self.window_app {
+        let channel = if cx.app() == self.window_app && self.stdio_owner_extension.is_none() {
             Channel::Window
         } else if self.agent_label.as_deref() == Some(cx.app()) {
             Channel::Agent
         } else if self.extension_label.as_deref() == Some(cx.app()) {
+            if let Some(program) = &self.stdio_owner_extension {
+                let admitted = HostExpectation::sibling_executable(program)
+                    .is_ok_and(|expected| cx.verify_peer_executable(&expected).is_ok());
+                if !admitted {
+                    return Err(ServiceError::new(
+                        ERROR_FORBIDDEN,
+                        "the caller is not the installed extension host",
+                    ));
+                }
+            }
             Channel::Extension
         } else {
             Channel::Other
@@ -303,10 +366,18 @@ impl Handler for VaultHandler {
             conn: cx.conn_id(),
             peer: &peer,
         };
-        let result = self
+        let mut result = self
             .commands
             .dispatch_as(&caller, method, params)
             .map_err(service_error);
+        if self.stdio_owner_extension.is_some()
+            && channel == Channel::Other
+            && matches!(method, "vault.status" | "vault.lock")
+        {
+            result = result
+                .map_err(|e| ServiceError::new(e.code, "vault state is unavailable"))
+                .and_then(cli_state);
+        }
         if delays_idle_lock(channel, method) {
             touch(&self.idle, method);
         }
@@ -398,6 +469,7 @@ impl Broker {
             window_app: cfg.window_app.clone(),
             agent_label: cfg.agent_label().map(str::to_string),
             extension_label: cfg.extension_label().map(str::to_string),
+            stdio_owner_extension: cfg.stdio_owner_extension.clone(),
         });
         let service = Service::builder()
             .methods(cfg.method_table())
@@ -475,6 +547,128 @@ impl Drop for Broker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stdio_owner_cannot_be_selected_by_socket_label() {
+        let cfg = BrokerConfig::new("vault", "1", "window", "cli", PeerPolicy::default())
+            .agent_app("agent")
+            .extension_app("extension")
+            .stdio_owner("vault-extension".to_owned());
+
+        let policy = cfg.allowlist();
+        assert!(!policy.app_known("window"));
+        for method in METHODS {
+            assert!(!policy.permits("window", method), "{method}");
+            assert_eq!(
+                policy.permits("agent", method),
+                AGENT_METHODS.contains(method),
+                "{method}"
+            );
+        }
+        for method in OWNER_LINE_METHODS.iter().copied().chain([
+            "vault.owner.pending",
+            "vault.owner.decide",
+            "vault.unlock",
+        ]) {
+            for app in ["window", "cli", "agent", "extension"] {
+                assert!(!policy.permits(app, method), "{app}: {method}");
+            }
+        }
+        for method in ["vault.list", "vault.matches"] {
+            assert!(!policy.permits("cli", method));
+            assert!(!policy.permits("agent", method));
+        }
+        assert_eq!(cfg.apps_for("vault.status"), vec!["cli", "extension"]);
+        assert_eq!(cfg.apps_for("vault.reveal"), vec!["extension"]);
+        assert_eq!(cfg.apps_for("vault.agent.call"), vec!["agent"]);
+    }
+
+    #[test]
+    fn cli_status_and_lock_projection_exclude_all_owner_details() -> Result<(), ServiceError> {
+        let public = cli_state(json!({
+            "exists": true,
+            "unlocked": false,
+            "account": "owner-fixture",
+            "has_secret_key": true,
+            "device_unlock": { "enrolled": true },
+            "future_private_field": "new metadata"
+        }))?;
+        assert_eq!(public, json!({ "exists": true, "unlocked": false }));
+        assert!(cli_state(json!({ "exists": true })).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn direct_window_commands_still_read_a_synthetic_owner_value() -> crate::engine::JobResult<()> {
+        use crate::engine::{CommandSet, SecretKeyStore, Sink};
+        use crate::KdfParams;
+        use zeroize::Zeroizing;
+
+        #[derive(Default)]
+        struct TestKey(Mutex<Option<Zeroizing<Vec<u8>>>>);
+        impl SecretKeyStore for TestKey {
+            fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+                self.0
+                    .lock()
+                    .map(|key| key.clone())
+                    .map_err(|e| e.to_string())
+            }
+            fn save(&self, key: &[u8]) -> Result<(), String> {
+                self.0
+                    .lock()
+                    .map(|mut slot| *slot = Some(Zeroizing::new(key.to_vec())))
+                    .map_err(|e| e.to_string())
+            }
+        }
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("rk-owner-lane-{}-{nonce}", std::process::id()));
+        let commands = WindowCommands {
+            commands: Arc::new(VaultCommands::new(
+                path.clone(),
+                KdfParams::minimum(),
+                Box::<TestKey>::default(),
+            )),
+            idle: Arc::new(Mutex::new(Idle {
+                last_call: Instant::now(),
+                armed: false,
+            })),
+        };
+        let sink: Sink = Arc::new(|_| {});
+        let call = |method, params: Value| commands.call(method, &params, false, &sink);
+        let result = (|| {
+            call(
+                "vault.create",
+                json!({ "password": "owner fixture only lorem ipsum" }),
+            )?;
+            let cols = call("vault.collections", json!({}))?;
+            let item = call(
+                "vault.save",
+                json!({
+                    "collection": cols["collections"][0]["id"],
+                    "kind": "login",
+                    "title": "Owner fixture",
+                    "origins": ["https://owner.example"],
+                    "secrets": { "password": "synthetic-window-value" }
+                }),
+            )?;
+            assert_eq!(
+                call(
+                    "vault.reveal",
+                    json!({ "id": item["id"], "field": "password" })
+                )?["value"],
+                "synthetic-window-value"
+            );
+            Ok(())
+        })();
+        commands.shutdown();
+        let _removed = std::fs::remove_file(path).is_ok();
+        result
+    }
 
     #[test]
     fn only_the_window_delays_the_idle_lock() {

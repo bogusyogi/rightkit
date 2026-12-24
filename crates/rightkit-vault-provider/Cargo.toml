@@ -11,8 +11,12 @@ keywords = ["password-manager", "vault", "passkey", "autofill"]
 categories = ["authentication"]
 include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
+[features]
+# The store owner validates this backend before app clients activate it. The selected JSON reader is always used.
+record-store = ["rightkit-password-vault/record-store"]
+
 [dependencies]
-rightkit-password-vault = { version = "0.3.5", path = "../rightkit-password-vault", features = ["root-key"] }
+rightkit-password-vault = { version = "0.3.5", path = "../rightkit-password-vault", features = ["root-key", "selected-read"] }
 rightkit-passkeys = { version = "0.2.1", path = "../rightkit-passkeys" }
 base64ct = { version = "1.8", features = ["alloc"] }
 psl = "2"

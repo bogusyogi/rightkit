@@ -20,3 +20,9 @@ For Swift, RightKitSwift's `RightKitVaultProviderFFI` product is the caller of t
 
 - The vault opens with a root key the host already unwrapped. Releasing that key, and verifying the person, is the host's job.
 - Not reviewed by an outside specialist. Use synthetic data until it is.
+
+ABI 4 adds `rkvp_password_fill_at` over the host layout. A trusted native caller supplies the root
+key released by verification for that request; the function opens only a selected read projection
+and returns exactly one authorized password or an empty refusal. It does not return a vault handle.
+Opt into `record-store` for a record-backed input, using the target's supported SQLite linkage.
+These headers and the RightKitSwift adapter must move together.

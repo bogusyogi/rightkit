@@ -701,8 +701,7 @@ impl Join {
         if let Some(dir) = host.vault_path.parent() {
             rightkit_fs::ensure_private_dir(dir).map_err(|e| refuse("state", e.to_string()))?;
         }
-        rightkit_fs::atomic::atomic_write_private(&host.vault_path, &file)
-            .map_err(|e| refuse("state", format!("the vault file could not be written: {e}")))?;
+        host.install_portable_vault(&file)?;
         vault.lock();
 
         let unlocked = host.vault_handle().is_some_and(|handle| {

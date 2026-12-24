@@ -37,7 +37,7 @@ pub mod webauthn;
 
 pub use error::Failure;
 pub use layout::Layout;
-pub use session::Session;
+pub use session::{password_fill_at, Session};
 pub use status::Status;
 
 #[cfg(test)]

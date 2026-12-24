@@ -213,6 +213,53 @@ fn a_login_is_filled_through_the_boundary_for_its_exact_origin_only() -> TestRes
     unsafe { rkvp_buffer_free(&mut out) };
     // SAFETY: `handle` is live and closed once.
     unsafe { rkvp_vault_close(handle) };
+
+    let expected = CString::new("alice@example.com")?;
+    let wrong_user = CString::new("other@example.com")?;
+    let missing = CString::new("item_missing")?;
+    for (id, site, user, expected_status) in [
+        (&record, &other, &expected, Status::OriginMismatch),
+        (&record, &origin, &wrong_user, Status::UserMismatch),
+        (&missing, &origin, &expected, Status::NoRecord),
+    ] {
+        // SAFETY: every text input is NUL-terminated, root holds the supplied 32 readable bytes, out is writable.
+        let status = unsafe {
+            rkvp_password_fill_at(
+                path.as_ptr(),
+                root.as_ptr(),
+                root.len(),
+                id.as_ptr(),
+                site.as_ptr(),
+                user.as_ptr(),
+                &mut out,
+            )
+        };
+        assert_eq!(status, expected_status.code());
+        assert!(out.data.is_null() && out.len == 0);
+    }
+    // SAFETY: every text input is NUL-terminated; root and out meet the ABI contracts.
+    let status = unsafe {
+        rkvp_password_fill_at(
+            path.as_ptr(),
+            root.as_ptr(),
+            root.len(),
+            record.as_ptr(),
+            origin.as_ptr(),
+            expected.as_ptr(),
+            &mut out,
+        )
+    };
+    assert_eq!(status, Status::Ok.code());
+    assert!(!out.data.is_null() && out.len > 0);
+    // SAFETY: the library filled out with len readable bytes and holds ownership until free.
+    let reply = serde_json::from_slice::<serde_json::Value>(unsafe {
+        std::slice::from_raw_parts(out.data, out.len)
+    });
+    // SAFETY: out was allocated by this library and has not been freed.
+    unsafe { rkvp_buffer_free(&mut out) };
+    let reply = reply?;
+    assert!(reply.get("password").and_then(serde_json::Value::as_str) == Some(secret.as_str()));
+    assert!(out.data.is_null() && out.len == 0);
     std::fs::remove_dir_all(&folder)?;
     Ok(())
 }

@@ -381,6 +381,8 @@ struct Settings {
 /// The engine-wide sync state. Cheap and inert while the vault is locked.
 pub struct SyncHost {
     snapshot_path: PathBuf,
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    new_record_store: bool,
     /// The vault file: a join writes it, and refuses to when it exists.
     vault_path: PathBuf,
     settings_path: PathBuf,
@@ -409,6 +411,16 @@ pub struct SyncHost {
 
 impl SyncHost {
     pub fn new(config: DriverConfig) -> Arc<SyncHost> {
+        Self::new_with_local_layout(config, false)
+    }
+
+    /// Use the record transaction for freshly joined or restored native vaults; does not alter the wire protocol.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    pub fn new_record_store(config: DriverConfig) -> Arc<SyncHost> {
+        Self::new_with_local_layout(config, true)
+    }
+
+    fn new_with_local_layout(config: DriverConfig, _new_record_store: bool) -> Arc<SyncHost> {
         let settings_path = config.settings_dir.join(SETTINGS_FILE);
         let (server_host, config_error) = read_settings(&settings_path);
         let status = match (&server_host, &config_error) {
@@ -418,6 +430,8 @@ impl SyncHost {
         };
         Arc::new(SyncHost {
             snapshot_path: config.vault_file.with_extension("rkpv.sync"),
+            #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+            new_record_store: _new_record_store,
             vault_path: config.vault_file,
             settings_path,
             settings: Mutex::new(Settings {
@@ -439,6 +453,26 @@ impl SyncHost {
             boot_failed: AtomicBool::new(false),
             backing_up: AtomicBool::new(false),
         })
+    }
+
+    /// Install a validated portable sealed snapshot at an empty local vault path.
+    fn install_portable_vault(&self, bytes: &[u8]) -> JobResult<()> {
+        let io = |err: String| {
+            refuse(
+                "state",
+                format!("the vault file could not be written: {err}"),
+            )
+        };
+        #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+        if self.new_record_store {
+            return rightkit_password_vault::Vault::open_from_bytes(bytes)
+                .and_then(|vault| vault.stage_record_store(&self.vault_path))
+                .map_err(|e| io(e.to_string()));
+        }
+        let mut stage = rightkit_fs::AtomicWriter::create_new_private(&self.vault_path)
+            .map_err(|e| io(e.to_string()))?;
+        stage.write_all(bytes).map_err(|e| io(e.to_string()))?;
+        stage.commit().map_err(|e| io(e.to_string()))
     }
 
     fn state_format(&self) -> String {

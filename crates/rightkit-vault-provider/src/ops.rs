@@ -34,7 +34,7 @@ use crate::error::Failure;
 use crate::layout::Layout;
 use crate::logins::{self, Target};
 use crate::reply::secret_json;
-use crate::session::Session;
+use crate::session::{read_selected_password, Session};
 use crate::store;
 use crate::webauthn::{self, Purpose};
 
@@ -265,16 +265,15 @@ pub fn reveal_login(
     layout.validate()?;
     let target = Target::parse(target_json)?;
     let scope = logins::scope(&target)?;
-    let session = Session::open(vault_path, layout, root_key)?;
-    let item = store::visible_item(&session.vault, item_id, "no such login")?;
-    if !logins::item_matches(&scope, &item, layout) {
-        return Err(Failure::caller_refused(
-            "the login is not bound to this target",
-        ));
-    }
-    let password = session
-        .vault
-        .reveal(&item.id, &layout.login_password_field)?;
+    let (item, password) = read_selected_password(vault_path, layout, root_key, item_id, |item| {
+        if logins::item_matches(&scope, item, layout) {
+            Ok(())
+        } else {
+            Err(Failure::caller_refused(
+                "the login is not bound to this target",
+            ))
+        }
+    })?;
     let username = item.username.as_deref().unwrap_or_default();
     secret_json(&LoginReply {
         username,

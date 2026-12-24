@@ -15,6 +15,10 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 default = []
 # Opt-in native trial reader. No caller uses it and the existing vault stays authoritative.
 selected-read = []
+# Native SQLite container for existing sealed records. Hosts choose their SQLite linker backend.
+record-store = ["selected-read", "dep:rightkit-db", "rightkit-fs/digest"]
+# Explicit backend for package Gate and native hosts that use RightKit SQLCipher.
+record-store-libtomcrypt = ["record-store", "rightkit-db/sqlcipher-libtomcrypt"]
 # `engine::VaultCommands`: the vault as a `rightkit-job-queue` command set (`vault.*` methods) for an app's engine
 # process. The host supplies where the device Secret Key is kept through `engine::SecretKeyStore`.
 engine = ["dep:rightkit-job-queue"]
@@ -56,6 +60,7 @@ serde_json = "1"
 # The vault file API. wasm32 has no filesystem: there the vault is in memory only (`create_in_memory`, `open_from_bytes`).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"] }
+rightkit-db = { version = "0.5.14", path = "../rightkit-db", default-features = false, optional = true }
 
 [package.metadata.rightkit]
 continuous = true

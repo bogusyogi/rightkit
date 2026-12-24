@@ -3,7 +3,7 @@
 //!
 //! The decisions are in `rightkit_vault_provider`; this crate is a pointer-and-buffer layer over it. The names a host gives
 //! its vault file and fields are its own: its static library passes them with [`export_layout_abi!`], which defines the
-//! three calls that need them.
+//! calls that need them.
 //!
 //! ## Rules of the boundary
 //!
@@ -27,12 +27,12 @@ use std::path::Path;
 
 /// The type `export_layout_abi!`'s layout function returns.
 pub use rightkit_vault_provider::Layout;
-use rightkit_vault_provider::{ops, Failure, Session, Status};
+use rightkit_vault_provider::{ops, password_fill_at, Failure, Session, Status};
 use serde_json::Value;
 use zeroize::{Zeroize, Zeroizing};
 
 /// The ABI version. `rkvp_abi_version` returns it, and the host side refuses to run against another value.
-pub const ABI_VERSION: i32 = 3;
+pub const ABI_VERSION: i32 = 4;
 /// Largest byte input or text accepted: a vault path, an id, a URL or a client data hash is far below this.
 const MAX_INPUT_BYTES: usize = 1 << 20;
 
@@ -290,6 +290,55 @@ pub unsafe extern "C" fn rkvp_password_fill(
         };
         let json = session.password_fill_json(record_id, service_url, expected)?;
         // SAFETY: `out` is null or writable for one `RkvpBuffer` by the caller's promise.
+        unsafe { publish(out, json) }
+    })
+}
+
+/// The body of the host's one-shot selected password fill. It opens no full vault handle.
+///
+/// # Safety
+/// `path`, `record_id`, and `service_url` are NUL-terminated UTF-8.
+/// `expected_user` is NULL or also NUL-terminated UTF-8. `root_key` points to
+/// `root_key_len` readable bytes. `out` is NULL or writable for one buffer.
+/// All non-null input and output regions meet those contracts for the full call.
+pub unsafe extern "C" fn selected_password_fill<L: HostLayout>(
+    path: *const c_char,
+    root_key: *const u8,
+    root_key_len: usize,
+    record_id: *const c_char,
+    service_url: *const c_char,
+    expected_user: *const c_char,
+    out: *mut RkvpBuffer,
+) -> i32 {
+    // SAFETY: the documented output points to writable space or is NULL.
+    unsafe { clear(out) };
+    run(|| {
+        if out.is_null() {
+            return Err(Failure::malformed("argument"));
+        }
+        // SAFETY: pointer validation contract is established by the caller.
+        let path = unsafe { text(path) }?;
+        // SAFETY: the caller provided the readable bytes and their length.
+        let root_key = unsafe { bytes(root_key, root_key_len) }?;
+        // SAFETY: the caller provided a NUL-terminated UTF-8 string.
+        let record_id = unsafe { text(record_id) }?;
+        // SAFETY: the caller provided a NUL-terminated UTF-8 string.
+        let service_url = unsafe { text(service_url) }?;
+        let expected_user = if expected_user.is_null() {
+            None
+        } else {
+            // SAFETY: this non-null input is a NUL-terminated UTF-8 string.
+            Some(unsafe { text(expected_user) }?)
+        };
+        let json = password_fill_at(
+            Path::new(path),
+            &L::layout(),
+            root_key,
+            record_id,
+            service_url,
+            expected_user,
+        )?;
+        // SAFETY: out is non-null and the caller provided writable space.
         unsafe { publish(out, json) }
     })
 }
@@ -575,7 +624,7 @@ pub unsafe extern "C" fn rkvp_buffer_free(buffer: *mut RkvpBuffer) {
     *slot = RkvpBuffer::EMPTY;
 }
 
-/// Defines `rkvp_vault_open`, `rkvp_save_login` and `rkvp_passkey_create` in the host's library, over the host's layout.
+/// Defines the path-based host ABI functions over the host's layout.
 /// `$layout` is the path of a `fn() -> Layout`. Invoke it exactly once in the static library a host links.
 #[macro_export]
 macro_rules! export_layout_abi {
@@ -603,6 +652,34 @@ macro_rules! export_layout_abi {
         ) -> i32 {
             // SAFETY: this function's contract is `vault_open`'s, passed through unchanged.
             unsafe { $crate::vault_open::<RkvpHostLayout>(path, root_key, root_key_len, out_vault) }
+        }
+
+        /// `rkvp_password_fill_at` of the header.
+        ///
+        /// # Safety
+        /// The pointers meet the contract of `rightkit_vault_provider_ffi::selected_password_fill`.
+        #[no_mangle]
+        pub unsafe extern "C" fn rkvp_password_fill_at(
+            path: *const ::std::ffi::c_char,
+            root_key: *const u8,
+            root_key_len: usize,
+            record_id: *const ::std::ffi::c_char,
+            service_url: *const ::std::ffi::c_char,
+            expected_user: *const ::std::ffi::c_char,
+            out: *mut $crate::RkvpBuffer,
+        ) -> i32 {
+            // SAFETY: selected_password_fill's exact pointer contracts are passed through.
+            unsafe {
+                $crate::selected_password_fill::<RkvpHostLayout>(
+                    path,
+                    root_key,
+                    root_key_len,
+                    record_id,
+                    service_url,
+                    expected_user,
+                    out,
+                )
+            }
         }
 
         /// `rkvp_save_login` of the header.

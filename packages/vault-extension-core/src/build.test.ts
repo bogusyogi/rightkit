@@ -173,3 +173,21 @@ test("build: a trailing comment hides only its own line from the source bans", (
   for (const hidden of ["let a = 1; //\nfetch(1);\n", "let a = 1; // prose\nfetch(1);\n", "let a = 1; //\u2028fetch(1);\n"]) assert.match(codeOnly(hidden), /fetch\(1\)/);
   assert.doesNotMatch(codeOnly("let a = 1; // fetch(1)\n"), /fetch/);
 });
+
+test("build: gesture manifest checks the packaged script and repeat evaluation does not redeclare pageRules", () => {
+  const root = extension();
+  try {
+    const { content_scripts: _static, ...gesture } = MANIFEST;
+    writeFileSync(join(root, "manifest.json"), JSON.stringify(gesture));
+    buildExtension({ root, ...BUILD });
+    const dist = join(root, "dist");
+    const compiled = readFileSync(join(dist, "content.js"), "utf8");
+    const twice = new Script(`${compiled}\n${compiled}`);
+    twice.runInNewContext();
+    checkExtensionDist(dist, { ...DIST, gestureContentScript: "content.js" });
+    writeFileSync(join(dist, "manifest.json"), JSON.stringify(MANIFEST));
+    assert.throws(() => checkExtensionDist(dist, { ...DIST, gestureContentScript: "content.js" }), /must not auto-inject/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

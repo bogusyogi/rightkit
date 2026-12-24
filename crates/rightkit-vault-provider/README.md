@@ -58,3 +58,23 @@ warm, with the same synthetic scales and the selected record near the end. Recor
 first-fill time, peak provider memory and any memory-pressure termination/refusal; repeat for a
 wrong origin and confirm it receives no credential. Separate user-verification time from provider
 time. No universal memory cutoff is implied by the crate test.
+
+### Selected fills and record store adoption
+
+Apple's one-shot ABI and Android's existing password reveal now use the same scoped selected
+reader after platform verification. Identity/chooser lists, passkey operations and writes are
+separate paths; this is not an indexed chooser or a provider-initiated passkey write change.
+An absent, reserved, deleted or trashed row, an incorrect origin or requested username, and
+a failed unlock do not return a password. On the existing JSON file the reader still scans
+sealed rows but does not keep the unrelated bodies. Build with `record-store` to qualify the
+indexed file path through the same public entry, using the app's supported SQLite linker
+for its target. The in-crate scale witness exercises both stored formats with that feature.
+
+The one-shot Apple path requires ABI 4 in both RightKitSwift's C header and the linked
+`rightkit-vault-provider-ffi` static library. For a record-backed native app, enable that
+crate's `record-store` feature and Android's `rightkit-android/vault-record-store` with
+their matching package pins. Do not point providers at a live engine DB in the Apple App
+Group: export the sealed snapshot through the authorized app writer and publish it atomically.
+The app must stage the compatible provider snapshot and verify the exact bytes and file type
+it is handing to each platform. Local qualification on JSON does not establish indexed native
+provider qualification, nor that a release App Group copy uses the indexed format.

@@ -442,6 +442,8 @@ struct CaptureQueue {
 
 pub struct VaultCommands {
     path: PathBuf,
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    new_record_store: bool,
     kdf: KdfParams,
     keys: Box<dyn SecretKeyStore>,
     vault: Arc<Mutex<Option<Vault>>>,
@@ -471,6 +473,8 @@ impl VaultCommands {
     ) -> VaultCommands {
         VaultCommands {
             path: path.into(),
+            #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+            new_record_store: false,
             kdf,
             #[cfg(feature = "protected-unlock")]
             device_namespace: keys.device_namespace(),
@@ -485,6 +489,26 @@ impl VaultCommands {
             #[cfg(feature = "protected-unlock")]
             lock_epoch: AtomicU64::new(0),
         }
+    }
+
+    /// Choose the transactional container for a new native vault. Existing layouts continue to
+    /// open where they are; this setting never migrates or overwrites a vault.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    pub fn with_record_store(mut self) -> Self {
+        self.new_record_store = true;
+        self
+    }
+
+    fn create_local(
+        &self,
+        password: &str,
+        first: &str,
+    ) -> Result<(Vault, crate::EmergencyKit), Error> {
+        #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+        if self.new_record_store {
+            return Vault::create_record_store(&self.path, password, first, self.kdf);
+        }
+        Vault::create(&self.path, password, first, self.kdf)
     }
 
     /// Install the agent module. Without it every `vault.agent.*` method answers `agent_unavailable`. The hook is
@@ -1008,9 +1032,9 @@ impl VaultCommands {
                 if first.trim() == AGENT_COLLECTION {
                     return Err(reserved_collection());
                 }
-                let (vault, kit) =
-                    Vault::create(&self.path, text(params, "password")?, first, self.kdf)
-                        .map_err(vault_error)?;
+                let (vault, kit) = self
+                    .create_local(text(params, "password")?, first)
+                    .map_err(vault_error)?;
                 if let Err(e) = self.keys.save(kit.secret_key.expose_bytes()) {
                     // A vault whose Secret Key was never kept could not be opened again: take the file back.
                     drop(vault);
@@ -1590,6 +1614,47 @@ mod adversarial_tests {
         fn save(&self, key: &[u8]) -> core::result::Result<(), String> {
             self.0.save(key)
         }
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    // rk-test: contract
+    #[test]
+    fn native_create_command_installs_the_record_container_and_reopens_it(
+    ) -> core::result::Result<(), Box<dyn std::error::Error>> {
+        let path = temp_vault_path("records-vault");
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(path.clone());
+        let keys = Arc::new(MemKeyStore(Mutex::new(None)));
+        let commands = || {
+            VaultCommands::new(
+                path.clone(),
+                KdfParams::minimum(),
+                Box::new(SharedKeyStore(Arc::clone(&keys))),
+            )
+            .with_record_store()
+        };
+        {
+            let live = commands();
+            live.dispatch(
+                "vault.create",
+                &json!({"password":"synthetic record store"}),
+            )?;
+            let bytes = std::fs::read(&path)?;
+            assert!(bytes.starts_with(b"SQLite format 3\0"));
+        }
+        let restored = commands();
+        restored.dispatch(
+            "vault.unlock",
+            &json!({"password":"synthetic record store"}),
+        )?;
+        let collections = restored.dispatch("vault.collections", &json!({}))?;
+        assert_eq!(collections["collections"].as_array().map(Vec::len), Some(1));
+        Ok(())
     }
 
     #[test]

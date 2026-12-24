@@ -57,6 +57,27 @@ public struct VaultCopyFFI: VaultCopyItemLibrary {
         }
     }
 
+    public func selectedPasswordFill(path: String, key: Data, recordID: String, serviceURL: String,
+                                     expectedUser: String?) throws -> Data {
+        try answer { out in
+            key.withUnsafeBytes { raw in
+                let base = raw.bindMemory(to: UInt8.self).baseAddress
+                return path.withCString { path in
+                    recordID.withCString { record in
+                        serviceURL.withCString { service in
+                            if let user = expectedUser {
+                                return user.withCString {
+                                    rkvp_password_fill_at(path, base, raw.count, record, service, $0, &out)
+                                }
+                            }
+                            return rkvp_password_fill_at(path, base, raw.count, record, service, nil, &out)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     public func passkeyAssert(_ vault: OpaquePointer, rpID: String, clientDataHash: Data, credentialID: Data,
                               userVerified: Bool) throws -> Data {
         try answer { out in

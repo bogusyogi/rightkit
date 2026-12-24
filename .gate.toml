@@ -168,10 +168,16 @@ features = "os-auth,protected-key,db-adapter,rightkit-db/sqlcipher-libtomcrypt"
 
 # These three hold most of their code behind features that are off by default; the gate tests the sets their apps ship.
 [workspace.rightkit-password-vault]
-features = "engine,os-keystore,broker,client,protected-unlock,root-key"
+features = "engine,os-keystore,broker,client,protected-unlock,root-key,record-store-libtomcrypt"
 
 [workspace.rightkit-vault-sync]
-features = "driver"
+features = "driver,native-authority,record-store,rightkit-password-vault/record-store-libtomcrypt"
+
+[workspace.rightkit-vault-provider]
+features = "record-store,rightkit-password-vault/record-store-libtomcrypt"
+
+[workspace.rightkit-vault-provider-ffi]
+features = "record-store,rightkit-password-vault/record-store-libtomcrypt"
 
 [workspace.rightkit-vault-workload]
 features = "owner,broker"
@@ -340,7 +346,7 @@ features = "motion"
 features = "extract,forms,host,optimize,raster,redact"
 
 [workspace.rightkit-vault-engine]
-features = "assembly"
+features = "assembly,record-store,rightkit-password-vault/record-store-libtomcrypt"
 
 [workspace.rightkit-app-settings]
 features = "bridge,sql"

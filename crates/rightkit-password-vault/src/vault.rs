@@ -52,6 +52,8 @@ use crate::secret::{hex_encode, random_id, Key, SecretString};
 
 mod history;
 mod meta;
+#[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+mod record_store;
 mod rotation;
 #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "selected-read")))]
 mod selected_read;
@@ -520,6 +522,8 @@ impl Drop for HeldWrite<'_> {
 pub struct Vault {
     /// `None` for a vault that lives in memory only (`create_in_memory`, `open_from_bytes`): `persist` writes nothing.
     path: Option<PathBuf>,
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    record_stamp: Option<record_store::Stamp>,
     file: VaultFile,
     unlocked: Option<Unlocked>,
     /// Set inside `in_one_write`: `persist` waits for its end.
@@ -865,6 +869,8 @@ impl Vault {
         };
         let mut vault = Vault {
             path,
+            #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+            record_stamp: None,
             file,
             unlocked: Some(Unlocked {
                 root,
@@ -882,9 +888,44 @@ impl Vault {
         ))
     }
 
-    /// Read a vault file (format 1 or 2; see the module docs for the migration). The vault is locked until `unlock`.
+    /// Create a native record-store vault with one collection. The completed database is published
+    /// exclusively, and there is no legacy file or sidecar. Portable seals stay readable by the old format.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    pub fn create_record_store(
+        path: &Path,
+        password: &str,
+        first_collection: &str,
+        kdf: KdfParams,
+    ) -> Result<(Vault, EmergencyKit)> {
+        let (mut vault, kit) = Self::create_in_memory(password, first_collection, kdf)?;
+        let stamp = record_store::initialize(path, &vault.file)?;
+        vault.path = Some(path.to_path_buf());
+        vault.record_stamp = Some(stamp);
+        Ok((vault, kit))
+    }
+
+    /// Stage a separate record database from this snapshot. The original is never modified and
+    /// the candidate never replaces an existing path. This does not activate the candidate.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+    pub fn stage_record_store(&self, candidate: &Path) -> Result<()> {
+        self.ensure_record_current()?;
+        record_store::initialize(candidate, &self.file).map(|_| ())
+    }
+
+    /// Open the portable snapshot or, when enabled, the native record database. The vault is locked until `unlock`.
     /// Opening writes nothing.
     pub fn open(path: &Path) -> Result<Vault> {
+        #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+        if record_store::is_record_store(path)? {
+            let (file, stamp) = record_store::read(path, None)?;
+            return Ok(Vault {
+                path: Some(path.to_path_buf()),
+                record_stamp: Some(stamp),
+                file,
+                unlocked: None,
+                write_held: false,
+            });
+        }
         let bytes = match read_bounded(path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Error::NotFound),
@@ -907,14 +948,17 @@ impl Vault {
         file.kdf.validate()?;
         Ok(Vault {
             path: None,
+            #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+            record_stamp: None,
             file,
             unlocked: None,
             write_held: false,
         })
     }
 
-    /// The vault file's bytes: compact JSON of sealed data only, the same content `persist` writes. Works locked.
+    /// Portable sealed JSON, independent of the local storage backend. Works locked.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        self.ensure_record_current()?;
         serde_json::to_vec(&self.file).map_err(|_| Error::Format("vault file"))
     }
 
@@ -936,11 +980,20 @@ impl Vault {
     }
 
     pub fn is_unlocked(&self) -> bool {
-        self.unlocked.is_some()
+        self.ensure_record_current().is_ok() && self.unlocked.is_some()
+    }
+
+    fn ensure_record_current(&self) -> Result<()> {
+        #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+        if let Some(stamp) = &self.record_stamp {
+            stamp.ensure_current()?;
+        }
+        Ok(())
     }
 
     /// Open the key hierarchy. A wrong password, a wrong Secret Key and an altered file all answer `UnlockFailed`.
     pub fn unlock(&mut self, password: &str, secret_key: &SecretKey) -> Result<()> {
+        self.ensure_record_current()?;
         let account = self.file.account.clone();
         let unlock_key = account_unlock_key(
             password,
@@ -960,6 +1013,7 @@ impl Vault {
     /// locked. A vault always has at least one collection (`create` adds it and none can be removed), so that check
     /// always runs.
     pub(crate) fn unlock_with_root(&mut self, root: Key) -> Result<()> {
+        self.ensure_record_current()?;
         let account = self.file.account.clone();
         let mut collections = BTreeMap::new();
         for c in &self.file.collections {
@@ -1344,6 +1398,7 @@ impl Vault {
 
     /// Every readable item's non-secret view, in file order. A deleted or trashed item is not listed.
     pub fn list(&self) -> Result<Vec<ItemSummary>> {
+        self.ensure_record_current()?;
         let mut out = Vec::with_capacity(self.file.items.len());
         for item in &self.file.items {
             if let Some(revision) = primary_live(item) {
@@ -2082,10 +2137,12 @@ impl Vault {
     // ---- internals ----------------------------------------------------------------------------------------
 
     fn keys(&self) -> Result<&Unlocked> {
+        self.ensure_record_current()?;
         self.unlocked.as_ref().ok_or(Error::Locked)
     }
 
     fn keys_mut(&mut self) -> Result<&mut Unlocked> {
+        self.ensure_record_current()?;
         self.unlocked.as_mut().ok_or(Error::Locked)
     }
 
@@ -2218,6 +2275,10 @@ impl Vault {
         let Some(path) = &self.path else {
             return Ok(());
         };
+        #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+        if let Some(stamp) = &self.record_stamp {
+            return record_store::persist(path, &self.file, stamp);
+        }
         let bytes =
             serde_json::to_vec_pretty(&self.file).map_err(|_| Error::Format("vault file"))?;
         if bytes.len() > MAX_VAULT_BYTES {

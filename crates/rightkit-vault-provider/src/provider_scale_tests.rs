@@ -11,7 +11,7 @@ use rightkit_password_vault::{
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
-use crate::{ops, test_support::synthetic, Session, Status};
+use crate::{ops, password_fill_at, test_support::synthetic, Session, Status};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 const NOW: u64 = 1_700_000_000;
@@ -104,6 +104,11 @@ fn provider_fill_refuses_reserved_trashed_deleted_and_missing_items() -> TestRes
         .next()
         .ok_or("no collection")?;
     let reserved = vault.add_collection(AGENT_COLLECTION)?;
+    let duplicate =
+        vault.adopt_collection("col_agent_replica", AGENT_COLLECTION, 1, &[17u8; 32])?;
+    let duplicate_hidden = vault
+        .save(draft(&duplicate.id, 5, ORIGIN.to_string(), &secret), NOW)?
+        .id;
     let live = vault
         .save(draft(&personal.id, 1, ORIGIN.to_string(), &secret), NOW)?
         .id;
@@ -127,12 +132,26 @@ fn provider_fill_refuses_reserved_trashed_deleted_and_missing_items() -> TestRes
     let allowed = target(ORIGIN);
     let apple = session.password_fill_json(&live, ORIGIN, Some(USER))?;
     assert_fill(&apple, "user", &secret)?;
+    let selected = password_fill_at(&path, &layout, root.as_ref(), &live, ORIGIN, Some(USER))?;
+    assert_fill(&selected, "user", &secret)?;
     let android = ops::reveal_login(&path, &layout, root.as_ref(), &live, &allowed)?;
     assert_fill(&android, "username", &secret)?;
-    for id in [&hidden, &trashed, &deleted, &String::from("item_missing")] {
+    for id in [
+        &hidden,
+        &duplicate_hidden,
+        &trashed,
+        &deleted,
+        &String::from("item_missing"),
+    ] {
         assert_eq!(
             session
                 .password_fill_json(id, ORIGIN, Some(USER))
+                .err()
+                .map(|error| error.status),
+            Some(Status::NoRecord)
+        );
+        assert_eq!(
+            password_fill_at(&path, &layout, root.as_ref(), id, ORIGIN, Some(USER))
                 .err()
                 .map(|error| error.status),
             Some(Status::NoRecord)
@@ -151,6 +170,25 @@ fn provider_fill_refuses_reserved_trashed_deleted_and_missing_items() -> TestRes
             .err()
             .map(|error| error.status),
         Some(Status::OriginMismatch)
+    );
+    assert_eq!(
+        password_fill_at(&path, &layout, root.as_ref(), &live, other, Some(USER))
+            .err()
+            .map(|error| error.status),
+        Some(Status::OriginMismatch)
+    );
+    assert_eq!(
+        password_fill_at(
+            &path,
+            &layout,
+            root.as_ref(),
+            &live,
+            ORIGIN,
+            Some("wrong@example.test")
+        )
+        .err()
+        .map(|error| error.status),
+        Some(Status::UserMismatch)
     );
     assert_eq!(
         ops::reveal_login(&path, &layout, root.as_ref(), &live, &target(other))
@@ -192,12 +230,23 @@ fn synthetic_cold_and_warm_provider_fill_at_scale() -> TestResult {
         }
         let root = Zeroizing::new(*vault.export_root_key()?.expose());
         fs::write(&path, vault.to_bytes()?)?;
+        #[cfg(feature = "record-store")]
+        let records = {
+            let records = scratch.0.join("records.sqlite3");
+            vault.stage_record_store(&records)?;
+            records
+        };
         drop(vault);
         let bytes = fs::metadata(&path)?.len();
         let allowed = target(ORIGIN);
         let mut apple_cold = Vec::with_capacity(SAMPLES);
         let mut apple_warm = Vec::with_capacity(SAMPLES);
         let mut android_cold = Vec::with_capacity(SAMPLES);
+        let mut apple_selected = Vec::with_capacity(SAMPLES);
+        #[cfg(feature = "record-store")]
+        let mut apple_records = Vec::with_capacity(SAMPLES);
+        #[cfg(feature = "record-store")]
+        let mut android_records = Vec::with_capacity(SAMPLES);
         for _ in 0..SAMPLES {
             // Fresh session includes snapshot read, parse, unlock and fill; the OS filesystem cache is not flushed.
             let start = Instant::now();
@@ -217,13 +266,58 @@ fn synthetic_cold_and_warm_provider_fill_at_scale() -> TestResult {
             drop(snapshot);
 
             let start = Instant::now();
+            let reply =
+                password_fill_at(&path, &layout, root.as_ref(), &chosen, ORIGIN, Some(USER))?;
+            apple_selected.push(start.elapsed());
+            assert_fill(&reply, "user", &secret)?;
+            drop(reply);
+
+            let start = Instant::now();
             let reply = ops::reveal_login(&path, &layout, root.as_ref(), &chosen, &allowed)?;
             android_cold.push(start.elapsed());
             assert_fill(&reply, "username", &secret)?;
+
+            #[cfg(feature = "record-store")]
+            {
+                let start = Instant::now();
+                let reply = password_fill_at(
+                    &records,
+                    &layout,
+                    root.as_ref(),
+                    &chosen,
+                    ORIGIN,
+                    Some(USER),
+                )?;
+                apple_records.push(start.elapsed());
+                assert_fill(&reply, "user", &secret)?;
+                drop(reply);
+
+                let start = Instant::now();
+                let reply = ops::reveal_login(&records, &layout, root.as_ref(), &chosen, &allowed)?;
+                android_records.push(start.elapsed());
+                assert_fill(&reply, "username", &secret)?;
+            }
         }
         report(items, bytes, "apple-fresh-session", apple_cold);
         report(items, bytes, "apple-open-session", apple_warm);
-        report(items, bytes, "android-fresh-session", android_cold);
+        report(items, bytes, "apple-selected-json", apple_selected);
+        report(items, bytes, "android-selected-json", android_cold);
+        #[cfg(feature = "record-store")]
+        {
+            let file_bytes = fs::metadata(&records)?.len();
+            report(
+                items,
+                file_bytes,
+                "apple-selected-record-store",
+                apple_records,
+            );
+            report(
+                items,
+                file_bytes,
+                "android-selected-record-store",
+                android_records,
+            );
+        }
     }
     Ok(())
 }

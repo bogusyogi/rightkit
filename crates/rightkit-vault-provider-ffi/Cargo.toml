@@ -11,6 +11,9 @@ keywords = ["password-manager", "vault", "passkey", "autofill", "ffi"]
 categories = ["authentication", "external-ffi-bindings"]
 include = ["src/**", "include/**", "tests/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
+[features]
+record-store = ["rightkit-vault-provider/record-store"]
+
 [dependencies]
 rightkit-vault-provider = { version = "0.1.0", path = "../rightkit-vault-provider" }
 serde_json = "1"

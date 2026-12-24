@@ -13,6 +13,8 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 
 [features]
 default = []
+# RightPass host opt-in: create records for new vaults. Portable backup/import remains supported.
+record-store = ["assembly", "rightkit-password-vault/record-store", "rightkit-vault-sync/record-store"]
 # `assembly`: the whole engine process (stdio sidecar and one-shot command line) and the window's method list.
 assembly = [
     "rightkit-password-vault/os-keystore",

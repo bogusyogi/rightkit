@@ -1,9 +1,9 @@
 //! Native read-only projection of one on-disk credential from the existing vault snapshot.
 //!
-//! This is not an index or a new persistent format. It validates and scans every sealed item
-//! one at a time, retaining only the selected item and the ids used for duplicate detection.
-//! Authentication and visibility still go through the same vault engine as an ordinary open.
-//! This trial reader is not built unless its feature or the package tests are enabled.
+//! Portable snapshots are scanned item by item, retaining only the selected sealed item and
+//! the ids for duplicate detection. With record-store, the native database instead supplies
+//! just the selected indexed row and its sealed header. Authentication and visibility still go
+//! through the existing vault. This reader never writes or exposes an arbitrary vault command.
 
 use std::fmt;
 use std::io::{BufReader, Read};
@@ -18,8 +18,8 @@ use super::{
 use crate::{Error, Result};
 
 /// Read-only view of a selected item in the canonical on-disk vault. This cannot save, export,
-/// switch vaults, reveal secrets, or be converted into a writable vault. A trusted caller must
-/// already have authorized access to the vault path and enforce session-lock policy.
+/// switch vaults, expose an arbitrary secret, or be converted into a writable vault. The native
+/// provider's narrow login operation still requires the caller to enforce destination and approval.
 pub struct VaultItemReader {
     vault: Vault,
     id: String,
@@ -31,6 +31,11 @@ impl VaultItemReader {
     /// file, a duplicate anywhere in the snapshot, or a mixed legacy/current record layout is
     /// refused. Supported legacy records follow the ordinary read-only in-memory migration.
     pub fn open(path: &Path, id: &str) -> Result<Self> {
+        #[cfg(feature = "record-store")]
+        if super::record_store::is_record_store(path)? {
+            let (file, _) = super::record_store::read(path, Some(id))?;
+            return Ok(Self::from_file(file, id));
+        }
         let file = std::fs::File::open(path).map_err(|err| {
             if err.kind() == std::io::ErrorKind::NotFound {
                 Error::NotFound
@@ -59,15 +64,21 @@ impl VaultItemReader {
         if file.items.is_empty() {
             return Err(Error::Unknown("item"));
         }
-        Ok(Self {
+        Ok(Self::from_file(file, id))
+    }
+
+    fn from_file(file: super::VaultFile, id: &str) -> Self {
+        Self {
             vault: Vault {
                 path: None,
+                #[cfg(feature = "record-store")]
+                record_stamp: None,
                 file,
                 unlocked: None,
                 write_held: false,
             },
             id: id.to_owned(),
-        })
+        }
     }
 
     pub fn account(&self) -> &str {
@@ -89,6 +100,32 @@ impl VaultItemReader {
 
     pub fn summary(&self) -> Result<ItemSummary> {
         self.vault.get(&self.id)
+    }
+
+    /// Used by trusted, already root-key-authorized native providers to apply their collection policy.
+    #[cfg(feature = "root-key")]
+    pub fn selected_collection_name(&self) -> Result<String> {
+        let collection = self.vault.collection_of(&self.id)?;
+        self.vault
+            .collection_names()?
+            .into_iter()
+            .find(|(id, _)| id == &collection)
+            .map(|(_, name)| name)
+            .ok_or(Error::Unknown("collection"))
+    }
+
+    /// Narrow native login operation; do not expose over CLI or broker. The provider must have
+    /// already matched the exact destination/account and rechecked live authority for this snapshot.
+    /// `field` comes only from the installed provider's trusted configuration, not the browser page.
+    #[cfg(feature = "root-key")]
+    pub fn login_password(&self, field: &str) -> Result<crate::SecretString> {
+        if self.summary()?.kind != crate::ItemKind::Login
+            || self.selected_collection_name()? == super::AGENT_COLLECTION
+            || !crate::revealable::is_revealable(field)
+        {
+            return Err(Error::Unknown("item"));
+        }
+        self.vault.reveal(&self.id, field)
     }
 }
 

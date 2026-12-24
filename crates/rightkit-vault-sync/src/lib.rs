@@ -40,6 +40,8 @@ pub mod identity;
 pub mod keydist;
 #[cfg(feature = "mirror")]
 pub mod mirror;
+#[cfg(feature = "native-authority")]
+pub mod native_authority;
 pub mod ops;
 pub mod pairing;
 pub mod recovery;
