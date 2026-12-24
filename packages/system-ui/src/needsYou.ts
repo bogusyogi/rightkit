@@ -151,6 +151,25 @@ export function scopeWideAllowed(effectClass: string | undefined): boolean {
   return effectClass !== undefined && !SCOPE_REFUSED_CLASSES.includes(effectClass.toLowerCase());
 }
 
+/** The answers offered: a scope wider than this once only where it is allowed. A denial is always offered. */
+export const answerChoices = (wide: boolean): Answer[] => (wide ? ["once", "conversation", "always", "deny"] : ["once", "deny"]);
+
+export type FieldControl =
+  | { control: "checkbox" | "select" | "textarea" }
+  | { control: "input"; type: "number" | "date" | "datetime-local" | "text"; file: boolean };
+
+/** How a requested field is filled in. A file is typed as a reference, in a text box. */
+export function fieldControl(type: FieldType): FieldControl {
+  if (type === "boolean") return { control: "checkbox" };
+  if (type === "choice") return { control: "select" };
+  if (type === "text") return { control: "textarea" };
+  return { control: "input", type: type === "number" || type === "date" ? type : type === "date-time" ? "datetime-local" : "text", file: type === "file" };
+}
+
+/** A checkbox field's value, as `toResponse` reads it. */
+export const checkedValue = (checked: boolean): string => (checked ? "true" : "false");
+export const isChecked = (value: string): boolean => value === checkedValue(true);
+
 /** Requests answered with the four choices. */
 export const isApprovalKind = (kind: RequestKind): boolean => kind === "effect-approval" || kind === "permission-grant";
 
