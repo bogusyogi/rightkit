@@ -27,10 +27,11 @@ pub trait ActHost {
     fn relay_kind(&self) -> &str;
     fn policy_ref(&self) -> &str;
     fn local_device(&self) -> Option<String>;
-    /// Whether `device_id` is another of the owner's paired computers.
-    fn is_peer(&self, device_id: &str) -> bool;
-    /// Marks who submitted the body, as the host's journal expects it.
-    fn stamp(&self, body: &Value) -> JobResult<Value>;
+    /// The owner's paired computers as `(device id, name)`; `None` when the list cannot be read.
+    fn peers(&self) -> Option<Vec<(String, String)>>;
+    /// Marks who submitted the body, as the host's journal expects it: the local process that asked,
+    /// if any, and whether the owner did.
+    fn stamp(&self, body: &Value, caller_pid: Option<u32>, owner_ui: bool) -> JobResult<Value>;
     /// The relay task for another computer.
     fn relay_body(
         &self,
@@ -41,6 +42,11 @@ pub trait ActHost {
         key: &str,
         signed: &Value,
     ) -> JobResult<Value>;
+}
+
+/// What the owner's phone signed was submitted by the owner, from no local process.
+pub(crate) fn as_owner<T>(stamp: impl FnOnce(Option<u32>, bool) -> T) -> T {
+    stamp(None, true)
 }
 
 fn from_phone(e: PhoneError) -> JobError {
@@ -67,7 +73,13 @@ fn relay_target(host: &dyn ActHost, params: &Value) -> JobResult<Option<String>>
     if host.local_device().as_deref() == Some(id.as_str()) {
         return Ok(None);
     }
-    if host.is_peer(&id) {
+    // An unreadable list trusts no computer.
+    if host
+        .peers()
+        .unwrap_or_default()
+        .iter()
+        .any(|(peer, _)| *peer == id)
+    {
         Ok(Some(id))
     } else {
         Err(JobError::new(
@@ -151,7 +163,7 @@ pub fn act_start(
         policy_ref: host.policy_ref(),
     })
     .map_err(|e| JobError::bad_input(format!("request envelope: {e}")))?;
-    let stamped = host.stamp(&body)?;
+    let stamped = as_owner(|pid, owner_ui| host.stamp(&body, pid, owner_ui))?;
     let receipt = journal.submit(&stamped)?;
     host.sink().info("phone.act.started", json!({}));
     Ok(json!({ "taskId": receipt["task_id"], "deduplicated": receipt["deduplicated"] }))
@@ -317,7 +329,7 @@ pub fn inbox_act(
     let key = phone
         .act_check(caller, &request_id, &digest, params)
         .map_err(from_phone)?;
-    let stamped = host.stamp(&planned.body)?;
+    let stamped = as_owner(|pid, owner_ui| host.stamp(&planned.body, pid, owner_ui))?;
     let mut stamped = planned.carry(stamped);
     stamped["params"]["inbox"]["phone"] = json!(caller.device_id);
     let receipt = journal.submit(&stamped)?;
@@ -326,4 +338,64 @@ pub fn inbox_act(
         json!({ "item": planned.item_id, "action": planned.action_id, "key": &key[..key.len().min(8)] }),
     );
     Ok(planned.acted(host.sink(), receipt))
+}
+
+#[cfg(test)]
+mod peer_trust_tests {
+    use super::*;
+
+    struct Peers(Option<Vec<(String, String)>>);
+
+    impl ActHost for Peers {
+        fn sink(&self) -> &dyn HostSink {
+            unreachable!()
+        }
+        fn act_kind(&self) -> &str {
+            "act"
+        }
+        fn relay_kind(&self) -> &str {
+            "relay"
+        }
+        fn policy_ref(&self) -> &str {
+            "policy"
+        }
+        fn local_device(&self) -> Option<String> {
+            Some("here".to_string())
+        }
+        fn peers(&self) -> Option<Vec<(String, String)>> {
+            self.0.clone()
+        }
+        fn stamp(&self, _: &Value, _: Option<u32>, _: bool) -> JobResult<Value> {
+            unreachable!()
+        }
+        fn relay_body(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &Value,
+        ) -> JobResult<Value> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn only_a_listed_computer_is_relayed_to_and_an_unreadable_list_trusts_none() {
+        let paired = Peers(Some(vec![("there".to_string(), "Desk".to_string())]));
+        let to = |host: &Peers, device: &str| relay_target(host, &json!({ "device": device }));
+        assert_eq!(to(&paired, "there").unwrap(), Some("there".to_string()));
+        assert_eq!(to(&paired, "here").unwrap(), None);
+        assert_eq!(to(&paired, "else").unwrap_err().code, "unknown_device");
+        assert_eq!(
+            to(&Peers(None), "there").unwrap_err().code,
+            "unknown_device"
+        );
+    }
+
+    #[test]
+    fn a_phone_signed_body_is_stamped_as_the_owner_from_no_process() {
+        assert_eq!(as_owner(|pid, owner_ui| (pid, owner_ui)), (None, true));
+    }
 }

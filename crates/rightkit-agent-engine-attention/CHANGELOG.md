@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.7
+- Changed before its first release, not compiled: `ActHost::peers` replaces `is_peer` (an unreadable list trusts no computer), and `ActHost::stamp` and `RelayHost::stamp` are told the submitter: a phone-signed act is the owner's, from no process.
 - Additive, moved from a host, not compiled: `act_plan::submit_act`.
 - Additive, moved from a host, not compiled: `inbox_api::{raise_receipted, read, item_call}`, and with feature `host` `inbox_api::{job_error, job_refusal}`.
 - Additive, moved from a host, not compiled: `duty_host::CapabilitySwitches::from_switches`.
