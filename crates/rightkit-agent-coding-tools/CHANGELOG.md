@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- `recursive_fetch` left multi-line scripts and styles in the text, resolved relative links against the site root, followed `mailto:` and `javascript:` as pages and recorded error responses as pages. Each is fixed. Not compiled.
 - `media_fetch` and `web_extract` ran without network in a default session, so they could not reach their URL. These two now launch with network: under the Strict tier their process runs as Workspace-Write, the sandbox's way of giving network; the other media tools are unchanged. Not compiled.
 - Windows: the `lsp` tool picked the shell script npm installs beside `typescript-language-server.cmd` and `pyright-langserver.cmd`, which cannot be started, and reported the server as available. A bare name now means `.exe` or `.cmd`. Not compiled.
 - `read_file` recorded a file as fully read although it had cut a long line (and, with the fixed caps, counted the "line truncated" rows as lines), so `write_file` could drop text never shown. A read with a cut line is partial now; `edit_file` still works on such a file. Not compiled.

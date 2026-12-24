@@ -217,13 +217,13 @@ async fn crawl_pages_bfs(
         }
 
         // Fetch the page
-        if let Ok(html) = fetch_page_content(&url).await {
+        if let Ok((html, page_url)) = fetch_page_content(&url).await {
             let content = extract_readable_text(&html);
             results.lock().await.push((url.clone(), content));
 
             if depth < max_depth {
                 // Extract links from the raw markup: the readable text has no hrefs.
-                let links = extract_links(&html, origin);
+                let links = extract_links(&html, &page_url, origin);
                 for link in links {
                     let visited_lock = visited.lock().await;
                     if !visited_lock.contains(&link) && visited_lock.len() < max_pages {
@@ -236,7 +236,8 @@ async fn crawl_pages_bfs(
     }
 }
 
-async fn fetch_page_content(url: &str) -> Result<String, String> {
+/// The body of a successful response and the URL it came from, after redirects.
+async fn fetch_page_content(url: &str) -> Result<(String, String), String> {
     let client = crate::http_client::crawl_page_client(url, std::time::Duration::from_secs(10))
         .map_err(|e| format!("Failed to fetch: {}", e))?;
     let request = rightkit_http::Request::get(url).header(
@@ -247,15 +248,18 @@ async fn fetch_page_content(url: &str) -> Result<String, String> {
         ),
     );
     match client.send_any(&request).await {
-        Ok(resp) => Ok(resp.text()),
+        Ok(resp) if (200..300).contains(&resp.status) => {
+            Ok((resp.text(), resp.final_url().to_string()))
+        }
+        Ok(resp) => Err(format!("Failed to fetch: HTTP {}", resp.status)),
         Err(e) => Err(format!("Failed to fetch: {}", e)),
     }
 }
 
 fn extract_readable_text(html: &str) -> String {
     // Remove script and style tags
-    let re_script = Regex::new(r"(?i)<script[^>]*>.*?</script>").unwrap();
-    let re_style = Regex::new(r"(?i)<style[^>]*>.*?</style>").unwrap();
+    let re_script = Regex::new(r"(?is)<script[^>]*>.*?</script>").unwrap();
+    let re_style = Regex::new(r"(?is)<style[^>]*>.*?</style>").unwrap();
     let cleaned = re_script.replace_all(html, "");
     let cleaned = re_style.replace_all(&cleaned, "");
 
@@ -270,36 +274,24 @@ fn extract_readable_text(html: &str) -> String {
     text.trim().to_string()
 }
 
-fn extract_links(html: &str, origin: &str) -> Vec<String> {
+/// The `http` and `https` links of the page at `page_url` that stay on `origin`.
+fn extract_links(html: &str, page_url: &str, origin: &str) -> Vec<String> {
     let re_href = Regex::new(r#"href\s*=\s*["']?([^"'\s>]+)"#).unwrap();
     let mut links = Vec::new();
+    let Ok(page) = url::Url::parse(page_url) else {
+        return links;
+    };
 
     for cap in re_href.captures_iter(html) {
         if let Some(href_match) = cap.get(1) {
-            let href = href_match.as_str();
-
-            // Make absolute URL
-            let absolute_url = if href.starts_with("http://") || href.starts_with("https://") {
-                href.to_string()
-            } else if href.starts_with('/') {
-                format!("{}{}", origin, href)
-            } else if href.starts_with('#') || href.starts_with('?') {
+            let Ok(mut link) = page.join(href_match.as_str()) else {
                 continue;
-            } else {
-                format!("{}/{}", origin, href)
             };
-
-            // Check if same origin
-            let same_origin = url::Url::parse(&absolute_url)
-                .map(|u| u.origin().ascii_serialization() == origin)
-                .unwrap_or(false);
-            if same_origin {
-                // Clean up query params and fragments
-                if let Some(pos) = absolute_url.find('#') {
-                    links.push(absolute_url[..pos].to_string());
-                } else {
-                    links.push(absolute_url);
-                }
+            if matches!(link.scheme(), "http" | "https")
+                && link.origin().ascii_serialization() == origin
+            {
+                link.set_fragment(None);
+                links.push(link.into());
             }
         }
     }
@@ -339,9 +331,38 @@ mod restored_tests {
     #[test]
     fn test_extract_links() {
         let html = r#"<a href="/page1">Link 1</a><a href="https://example.com/page2">Link 2</a>"#;
-        let links = extract_links(html, "https://example.com");
+        let links = extract_links(html, "https://example.com/", "https://example.com");
         assert!(links.iter().any(|l| l.contains("/page1")));
         assert!(links.iter().any(|l| l.contains("/page2")));
+    }
+
+    #[test]
+    fn links_resolve_against_the_page_and_scripts_over_lines_are_dropped() {
+        let html =
+            "<a href=\"b.html#top\"></a><a href=\"mailto:x\"></a><a href=\"javascript:go()\"></a>";
+        let origin = "https://example.com";
+        assert_eq!(
+            extract_links(html, "https://example.com/docs/a/index.html", origin),
+            ["https://example.com/docs/a/b.html"]
+        );
+        let text =
+            extract_readable_text("<p>Hi</p><script>\nalert(1);\n</script><style>\np {}\n</style>");
+        assert_eq!(text, "Hi");
+    }
+
+    #[tokio::test]
+    async fn an_error_response_is_not_recorded_as_a_page() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/gone", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 4096]);
+            let _ = stream.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngone",
+            );
+        });
+        assert!(fetch_page_content(&url).await.unwrap_err().contains("404"));
     }
 
     #[tokio::test]
