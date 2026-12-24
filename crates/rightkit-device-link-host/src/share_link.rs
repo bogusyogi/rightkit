@@ -410,7 +410,7 @@ impl HostLink {
             Ok(None) => Err("That device is no longer paired.".to_string()),
             Err(error) => {
                 log::step_failed("device.link.peer_lookup", error);
-                Err("The list of paired devices can't be read right now.".to_string())
+                Err(self.p.say(Say::ListUnreadable))
             }
         }
     }

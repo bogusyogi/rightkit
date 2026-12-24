@@ -226,7 +226,6 @@ impl DeviceLinkHost {
             log: host_log,
         } = init;
         log::install(host_log);
-        phone_outbox::set_root(root.join("phone-outbox"));
         phone_outbox::set_observer(Some(Arc::new(move |id: &str, how: Settled| {
             share.phone_item_settled(id, how);
         })));
@@ -289,6 +288,8 @@ impl DeviceLinkHost {
                 controller: Mutex::new(None),
             });
         }
+        // Emptied only by the host of the circle: another host's waiting items are in this folder.
+        phone_outbox::set_root(p.root.join("phone-outbox"));
         if let Some(journal) = p.journal.clone() {
             let ports = p.clone();
             rightkit_web_session::global().set_recorder(Arc::new(move |kind, payload| {

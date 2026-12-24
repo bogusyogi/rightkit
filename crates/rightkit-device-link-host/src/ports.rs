@@ -92,6 +92,8 @@ pub enum Say<'a> {
     PhoneItemUnsupported,
     /// The owner did not answer the card for a phone's item.
     PhoneAskTimeout,
+    /// The list of paired devices cannot be read now.
+    ListUnreadable,
     /// No paired device has the name or id given.
     UnknownNamedDevice,
     /// The other computer did not answer a run request.

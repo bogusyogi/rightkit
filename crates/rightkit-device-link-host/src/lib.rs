@@ -40,4 +40,4 @@ pub use ports::{
     DeviceApp, DeviceHostInit, HostNames, HostSetting, MailPort, MailRun, OwnerServices,
     PeerFeature, PeerWork, RunVia, Say, SharePort,
 };
-pub use run::DeviceLinkHost;
+pub use run::{DeviceLinkHost, needs_owner_ui};
