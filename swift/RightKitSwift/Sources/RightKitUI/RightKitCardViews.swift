@@ -1,6 +1,7 @@
 import SwiftUI
 #if os(macOS)
 import AppKit
+import UniformTypeIdentifiers
 #endif
 
 /// Red, green, blue and alpha, each 0 to 1, from `#RRGGBB` or `#RRGGBBAA`.
@@ -122,6 +123,48 @@ public enum RightKitDroppedText {
             let rest = String(text.dropFirst(prefix.count))
             DispatchQueue.main.async { use(rest) }
         }
+    }
+}
+
+/// A tab that takes dropped items and, when it can move, is dragged and takes other dragged tabs.
+public struct RightKitTabDragDrop: ViewModifier {
+    private let id: String
+    private let movable: Bool
+    private let itemType: UTType
+    private let tabPrefix: String
+    private let onItem: @Sendable (String) -> Void
+    private let onTab: @Sendable (String) -> Void
+
+    /// An item drag carries its id under `itemType`; a tab drag carries `tabPrefix` and the tab's id.
+    public init(id: String, movable: Bool, itemType: UTType, tabPrefix: String,
+                onItem: @escaping @Sendable (String) -> Void, onTab: @escaping @Sendable (String) -> Void) {
+        self.id = id
+        self.movable = movable
+        self.itemType = itemType
+        self.tabPrefix = tabPrefix
+        self.onItem = onItem
+        self.onTab = onTab
+    }
+
+    @ViewBuilder public func body(content: Content) -> some View {
+        if movable {
+            content
+                .onDrag { NSItemProvider(object: (tabPrefix + id) as NSString) }
+                .onDrop(of: [itemType, .plainText], isTargeted: nil) { providers in drop(providers) }
+        } else {
+            content
+                .onDrop(of: [itemType], isTargeted: nil) { providers in drop(providers) }
+        }
+    }
+
+    private func drop(_ providers: [NSItemProvider]) -> Bool {
+        guard let provider = providers.first else { return false }
+        if provider.hasItemConformingToTypeIdentifier(itemType.identifier) {
+            RightKitDroppedText.data(provider, type: itemType.identifier, then: onItem)
+            return true
+        }
+        RightKitDroppedText.string(provider, prefix: tabPrefix, then: onTab)
+        return true
     }
 }
 
