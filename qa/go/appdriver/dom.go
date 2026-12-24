@@ -54,7 +54,8 @@ func domOne(s Doer, locator owner.Locator) (owner.DomMatch, error) {
 	return reply.Matches[0], nil
 }
 
-func all(s Doer, css string) ([]owner.DomMatch, error) {
+// All is every match of css.
+func All(s Doer, css string) ([]owner.DomMatch, error) {
 	reply, err := dom(s, owner.Css(css), true)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", css, err)
@@ -62,7 +63,8 @@ func all(s Doer, css string) ([]owner.DomMatch, error) {
 	return reply.Matches, nil
 }
 
-func bodyText(s Doer) (string, error) {
+// BodyText is the text of the page, its whitespace collapsed; empty when there is no body.
+func BodyText(s Doer) (string, error) {
 	reply, err := dom(s, owner.Css("body"), false)
 	if err != nil || len(reply.Matches) == 0 {
 		return "", err
@@ -139,7 +141,7 @@ func WaitBodyLacks(t owner.TB, s Doer, read ReadText, needle string, within time
 func TextWithin(s Doer, needles []string, within time.Duration) bool {
 	deadline := time.Now().Add(within)
 	for {
-		if text, err := bodyText(s); err == nil {
+		if text, err := BodyText(s); err == nil {
 			for _, needle := range needles {
 				if liveapp.HasText(text, needle) {
 					return true
@@ -302,7 +304,7 @@ func VisibleCenter(s Doer, locator owner.Locator, index int) (x, y float64, ok b
 
 // FirstUsable is the first match that is visible, enabled and has a box; nil when there is none.
 func FirstUsable(s Doer, css string) (*owner.DomMatch, error) {
-	matches, err := all(s, css)
+	matches, err := All(s, css)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +337,7 @@ func WaitTrimmedText(t owner.TB, s Doer, css, want, what string, within time.Dur
 
 // OutsideWidth is the visible matches of css that leave a width wide window sideways, one line each.
 func OutsideWidth(s Doer, css string, width uint32) ([]string, error) {
-	matches, err := all(s, css)
+	matches, err := All(s, css)
 	if err != nil {
 		return nil, err
 	}
@@ -462,7 +464,7 @@ type Control struct {
 
 // Controls is the visible controls at css; tipAttribute holds each one's tooltip text.
 func Controls(s Doer, css, tipAttribute string) ([]Control, error) {
-	matches, err := all(s, css)
+	matches, err := All(s, css)
 	if err != nil {
 		return nil, err
 	}

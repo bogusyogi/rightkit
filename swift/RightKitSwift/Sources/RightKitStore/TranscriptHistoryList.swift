@@ -17,6 +17,13 @@ public enum TranscriptHistoryList {
         return items.filter { $0.text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
     }
 
+    /// The search, limited to the devices the user has switched on.
+    public static func matching(
+        _ rows: [TranscriptRow], query: String, sources: Set<TranscriptDeviceSource>
+    ) -> [TranscriptRow] {
+        matching(rows, query: query).filter { sources.contains($0.source) }
+    }
+
     public static func writable<Item: TranscriptHistoryItem>(_ items: [Item]) -> [Item] {
         items.filter { !$0.isReadOnly }
     }

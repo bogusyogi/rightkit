@@ -29,6 +29,13 @@ public struct SpeechBenchOptions: Sendable {
     /// `cpu`, `cpugpu` or `all`, following `--compute-units`.
     public var forcedComputeUnits: String? { value(after: "--compute-units") }
 
+    /// The `--asr-model` choice when it names a model, otherwise `fallback`.
+    public func model<Model: RawRepresentable>(
+        otherwise fallback: @autoclosure () -> Model
+    ) -> Model where Model.RawValue == String {
+        forcedModelID.flatMap(Model.init(rawValue:)) ?? fallback()
+    }
+
     private func value(after flag: String) -> String? {
         guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else { return nil }
         return arguments[index + 1]

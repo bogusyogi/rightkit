@@ -13,6 +13,12 @@ public enum DictationStopFailure: Equatable, Sendable {
     case other
 }
 
+/// An app's recording error that says how the session screen treats it.
+public protocol DictationSessionErrorClassifying: Error {
+    var startFailure: DictationStartFailure { get }
+    var stopFailure: DictationStopFailure { get }
+}
+
 /// The host's wording for every status and notice the flow sets.
 public struct DictationSessionCopy: Sendable {
     public var recording: String
@@ -122,6 +128,16 @@ public protocol DictationSessionHost: AnyObject {
     func recoverJournaledAudio() async -> URL?
     func showRetryProcessing() async
     func transcribeRetry(_ url: URL, sessionID: String) async -> DictationStopOutcome<EngineTag>
+}
+
+public extension DictationSessionHost {
+    func startFailure(for error: Error) -> DictationStartFailure {
+        (error as? any DictationSessionErrorClassifying)?.startFailure ?? .other
+    }
+
+    func stopFailure(for error: Error) -> DictationStopFailure {
+        (error as? any DictationSessionErrorClassifying)?.stopFailure ?? .other
+    }
 }
 
 @MainActor
@@ -317,6 +333,15 @@ public enum DictationSessionFlow {
         guard let recovered, !host.isRecording, !host.isTranscribing, host.latestAudioURL == nil else { return }
         host.latestAudioURL = recovered
         host.status = copy.recovered
+    }
+
+    /// At launch the history loads first; then audio left by a dead recording is restored.
+    public static func restoreAtLaunch<H: DictationSessionHost>(_ host: H, copy: DictationSessionCopy) {
+        Task { @MainActor [weak host] in
+            await host?.reloadTranscripts()
+            guard let host else { return }
+            await recoverInterrupted(host, copy: copy)
+        }
     }
 
     public static func retry<H: DictationSessionHost>(_ host: H, copy: DictationSessionCopy) async {

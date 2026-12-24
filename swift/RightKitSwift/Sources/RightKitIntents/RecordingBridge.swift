@@ -115,6 +115,29 @@ public enum RightKitRecordingBridge {
         "\(ProcessInfo.processInfo.processName)#\(ProcessInfo.processInfo.processIdentifier)"
     }
 
+    /// The error an intent throws to bring the app forward, or nil when the host offers none.
+    public static var foregroundContinuation: (() -> (any Error)?)?
+    /// Whether a refused background start would succeed with the app in front.
+    public static var continuesInForegroundAfterStartFailure: ((any Error) -> Bool)?
+    private static var wakeObservation: DarwinNotificationObservation?
+
+    /// The main app's composition root: installs the driver and its foreground policy, and runs
+    /// `onWake` each time another process posts `wakeName`.
+    public static func install(
+        driver: any RightKitRecordingDriver,
+        foregroundContinuation: @escaping () -> (any Error)?,
+        continuesInForeground: @escaping (any Error) -> Bool,
+        wakeName: String,
+        onWake: @escaping @MainActor @Sendable () async -> Void
+    ) {
+        self.driver = driver
+        self.foregroundContinuation = foregroundContinuation
+        continuesInForegroundAfterStartFailure = continuesInForeground
+        wakeObservation = DarwinNotificationObservation(name: wakeName) {
+            Task { @MainActor in await onWake() }
+        }
+    }
+
     public static func dispatch(
         _ action: RightKitRecordingAction,
         source: String = "app-intent",

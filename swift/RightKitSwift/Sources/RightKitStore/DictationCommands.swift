@@ -119,6 +119,29 @@ public enum DictationShortcutKind: Equatable, Sendable {
     }
 }
 
+/// A shortcut as a host saves and passes it. The raw values are stored names.
+public enum DictationShortcutAction: String, Sendable {
+    case toggleDictation
+    case startDictation
+    case stopDictation
+    case stopAndCopyTranscript
+    case cancelDictation
+    case copyLatestTranscript
+    case openApp
+
+    public var dictationKind: DictationShortcutKind {
+        switch self {
+        case .toggleDictation: .toggle
+        case .startDictation: .start
+        case .stopDictation: .stop
+        case .stopAndCopyTranscript: .stopAndCopy
+        case .cancelDictation: .cancel
+        case .copyLatestTranscript: .copyLatest
+        case .openApp: .openApp
+        }
+    }
+}
+
 public enum DictationCommandSubmission: Equatable, Sendable {
     /// Saved as the app's pending action; there is no command to wait on.
     case handedToApp
