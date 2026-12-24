@@ -519,17 +519,22 @@ fn banned_patterns() -> &'static [(&'static str, Regex)] {
 
 /// One secret rule. Where a rule captures a `value`, a value that only names a
 /// token or key (a type or variable after `:`, an environment variable) passes.
+/// Never under a password name, and only when a delimiter ends the value and
+/// nothing is assigned after it.
 pub(crate) struct SecretRule(Regex);
 
 impl SecretRule {
     pub(crate) fn is_match(&self, text: &str) -> bool {
         self.0
             .captures_iter(text)
-            .any(|found| !names_no_secret(&found))
+            .any(|found| !names_no_secret(text, &found))
     }
 }
 
-fn names_no_secret(found: &Captures<'_>) -> bool {
+fn names_no_secret(text: &str, found: &Captures<'_>) -> bool {
+    static VALUE_END: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"^\\*[`"']?(?:\s*$|\s*[,;)\]}|]|\s+[^\s=:]|\.(?:\s|$))"#).unwrap()
+    });
     static ENV_NAME: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^[A-Z]+(?:_[A-Z]+)*_(?:TOKEN|KEY|SECRET|PASSWORD|PASSWD|PASSPHRASE)$").unwrap()
     });
@@ -539,14 +544,23 @@ fn names_no_secret(found: &Captures<'_>) -> bool {
         )
         .unwrap()
     });
-    let Some(value) = found.name("value") else {
+    let (Some(value), Some(separator)) = (found.name("value"), found.name("separator")) else {
         return false;
     };
-    let value = value.as_str();
-    ENV_NAME.is_match(value)
+    // The whole name before the separator, so that `password_secret` counts too.
+    let name = text[..separator.start()]
+        .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '\\'))
+        .rsplit(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if name.contains("pass") || name.contains("pwd") || !VALUE_END.is_match(&text[value.end()..]) {
+        return false;
+    }
+    ENV_NAME.is_match(value.as_str())
         || (found.name("quote").is_none()
-            && &found["separator"] == ":"
-            && TYPE_OR_VARIABLE.is_match(value))
+            && separator.as_str() == ":"
+            && TYPE_OR_VARIABLE.is_match(value.as_str()))
 }
 
 pub(crate) fn secret_patterns() -> &'static [(&'static str, SecretRule)] {
@@ -572,6 +586,13 @@ pub(crate) fn secret_patterns() -> &'static [(&'static str, SecretRule)] {
                 "private key",
                 Regex::new(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----").unwrap(),
             ),
+            // A name that stands alone. Keep this rule as it is: the wider one below
+            // only adds to what it flags.
+            (
+                "literal secret assignment",
+                Regex::new(r#"(?i)\b(password|api[_-]?key|secret|token)\s*[:=]\s*[`"']?[A-Za-z0-9+/=_-]{12,}"#).unwrap(),
+            ),
+            // Joined and quoted names.
             (
                 "literal secret assignment",
                 Regex::new(concat!(

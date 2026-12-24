@@ -1078,18 +1078,32 @@ fn redact(value: &str) -> String {
                     .unwrap(),
                 false,
             ),
-            // A secret under a name. After a quoted name (JSON) a bare value ends at a
-            // comma or brace. After a bare name it keeps commas, which a password may
-            // hold, and ends where a string closes (`",`, `"}`).
+            // A secret under a name that stands alone. Keep this rule as it is: the wider
+            // one below only adds to what it removes.
+            (
+                Regex::new(r"(?i)\b(password|passphrase|api[_-]?key|secret|token)\s*[:=]\s*\S{6,}")
+                    .unwrap(),
+                false,
+            ),
+            // Joined and quoted names. The value takes any child names before it
+            // (`db_secret: password: x`). After a quoted name (JSON) a bare value ends at a
+            // comma or brace. After a bare name it runs through adjoining quoted parts to
+            // whitespace or a closing string (`",`, `"}`); it keeps a password's commas.
             (
                 Regex::new(concat!(
                     r"(?i)(?:password|passwd|passphrase|api[_-]?key|secret|token)",
                     r"(?:[_-]?(?:access[_-]?)?key(?:[_-]?base)?)?",
                     r"(?:[_-](?:prod|production|stage|staging|dev|test|live))?",
+                    // After a quoted name.
                     r#"(?:\\*["']\s*[:=]\s*"#,
+                    r#"(?:(?:[{\[]\s*)*(?:\\*"[\w.-]+\\*"|\\*'[\w.-]+\\*'|[\w.-]+)\s*[:=]\s*)*"#,
                     r#"(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}'|[^\s,}]{6,})"#,
+                    // After a bare name.
                     r"|\s*[:=]\s*",
-                    r#"(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}'|(?:[^\s"]|"[^\s,}\]]){6,}))"#,
+                    r#"(?:(?:[{\[]\s*)*(?:\\*"[\w.-]+\\*"|\\*'[\w.-]+\\*'|[\w.-]+)\s*[:=]\s*)*"#,
+                    r#"(?:(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}')"#,
+                    r#"(?:(?:[^\s",}\]]|"[^\s,}\]])(?:[^\s"]|"[^\s,}\]])*)?"#,
+                    r#"|(?:[^\s"]|"[^\s,}\]]){6,}))"#,
                 ))
                 .unwrap(),
                 false,

@@ -170,13 +170,76 @@ fn a_secret_under_a_joined_or_quoted_name_is_flagged() {
     }
 }
 
+/// The rule this crate had first. No line it flags may pass now.
+#[test]
+fn every_line_the_first_rule_flags_is_still_flagged() {
+    let first = regex::Regex::new(
+        r#"(?i)\b(password|api[_-]?key|secret|token)\s*[:=]\s*[`"']?[A-Za-z0-9+/=_-]{12,}"#,
+    )
+    .unwrap();
+    let mut flagged_first = 0;
+    for line in [
+        "api_key: sk-abcdefghijklmnopqrstuvwx",
+        "api_key: abcdefghijklmnop1234",
+        "password: SuperSecretKey!2024",
+        "password: SuperSecretPassword",
+        "token = myHardcodedKey",
+        r#"token: "MyLiteralToken""#,
+        "token: CancellationToken",
+        "api_key: SecretString",
+        "api_key = OPENAI_API_KEY",
+        "cancel_token: CancellationToken, token: abcdef123456",
+        "db_secret:\n  password: hunter2secret",
+        "access_token: password: hunter2secret",
+    ] {
+        if !first.is_match(line) {
+            continue;
+        }
+        flagged_first += 1;
+        let mut text = template_text();
+        text.push_str(line);
+        text.push('\n');
+        let errors = validate_handoff(&text, false);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("possible secret detected")),
+            "{line}"
+        );
+    }
+    assert!(flagged_first >= 8);
+}
+
+#[test]
+fn a_password_or_an_unfinished_value_is_never_taken_for_a_name() {
+    for line in [
+        "db_token: SuperSecretKey!2024",
+        "DB_PASSWORD: SuperSecretKey",
+        "password_secret: SuperSecretKey",
+        "db_password = ADMIN_SECRET_KEY",
+        r#"my_api_key: SecretString = "abcdef123456""#,
+        "cancel_token: child_api_token: abcdef123456",
+    ] {
+        let mut text = template_text();
+        text.push_str(line);
+        text.push('\n');
+        let errors = validate_handoff(&text, false);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("literal secret assignment")),
+            "{line}"
+        );
+    }
+}
+
 #[test]
 fn a_type_or_variable_name_is_not_a_secret() {
     for line in [
         "cancel_token: CancellationToken,",
-        "api_key: SecretString",
+        "client_api_key: SecretString",
         "cancel_token: cancellation_token",
-        "api_key = OPENAI_API_KEY",
+        "openai_api_key = OPENAI_API_KEY",
         r#""api_key": "OPENAI_API_KEY""#,
     ] {
         let mut text = template_text();

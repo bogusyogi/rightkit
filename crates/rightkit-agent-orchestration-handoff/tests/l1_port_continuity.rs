@@ -197,6 +197,77 @@ fn secrets_under_joined_or_quoted_names_are_redacted() {
     }
 }
 
+/// The rule this crate had first. Nothing it removes may show now.
+#[test]
+fn nothing_the_first_rule_removes_gets_through() {
+    let first =
+        regex::Regex::new(r"(?i)\b(password|passphrase|api[_-]?key|secret|token)\s*[:=]\s*\S{6,}")
+            .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session-1.jsonl");
+    for content in [
+        "db_secret:\n  password: hunter2secret",
+        "access_token: password: hunter2secret",
+        r#"password="$PREFIX"hunter2secret"#,
+        r#"PASSWORD='abcde'"'"'fghijk99'"#,
+        r#"token:\"abcd\\\"efgh1234\""#,
+        "password: SuperSecretKey!2024",
+        r#"password="abc","#,
+        r#"{"cmd":"export TOKEN=abcdef123456","path":"/a"}"#,
+        "DB_PASSWORD=ab,commatail123",
+        "secret: abc:defghij klmnop",
+    ] {
+        let row = serde_json::json!({
+            "type": "user",
+            "sessionId": "session-1",
+            "cwd": "/repo",
+            "message": {"content": content},
+        })
+        .to_string();
+        let (cutoff, digest) = write_rows(&path, &[row.as_str()], &[]);
+        let context = normalize(&input(&path, Platform::Claude, cutoff, &digest)).unwrap();
+        let text = &context.user_requests[0].text;
+        let allowed = first.replace_all(content, "[REDACTED]");
+        for run in text
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|run| run.len() >= 4)
+        {
+            assert!(
+                run == "REDACTED" || allowed.contains(run),
+                "{content}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_child_name_or_a_joined_part_never_hides_the_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session-1.jsonl");
+    for content in [
+        "db_secret:\n  DB_PASSWORD: hunter2secret",
+        "access_token: DB_PASSWORD: hunter2secret",
+        r#"{"db_token": {"password": "hunter2secret"}}"#,
+        r#"{\"db_token\":{\"value\":\"hunter2secret\"}}"#,
+        r#"DB_PASSWORD="$PREFIX"hunter2secret"#,
+        r#"DB_PASSWORD='abcde'"'"'hunter2secret'"#,
+        r#"DB_TOKEN:\"abcd\\\"hunter2secret\""#,
+        r#"{"db_token": "abc:defghijk hunter2secret"}"#,
+    ] {
+        let row = serde_json::json!({
+            "type": "user",
+            "sessionId": "session-1",
+            "cwd": "/repo",
+            "message": {"content": content},
+        })
+        .to_string();
+        let (cutoff, digest) = write_rows(&path, &[row.as_str()], &[]);
+        let context = normalize(&input(&path, Platform::Claude, cutoff, &digest)).unwrap();
+        let text = &context.user_requests[0].text;
+        assert!(!text.contains("hunter2secret"), "{content}: {text}");
+    }
+}
+
 #[test]
 fn redaction_leaves_the_rest_of_compact_json() {
     let dir = tempfile::tempdir().unwrap();
@@ -211,8 +282,8 @@ fn redaction_leaves_the_rest_of_compact_json() {
             r#"{"next_[REDACTED],"cmd":"ls x"}"#,
         ),
         (
-            r#"{"cmd":"export TOKEN=abcdef123456","path":"/a"}"#,
-            r#"{"cmd":"export [REDACTED]","path":"/a"}"#,
+            r#"{"cmd":"export DB_TOKEN=abcdef123456","path":"/a"}"#,
+            r#"{"cmd":"export DB_[REDACTED]","path":"/a"}"#,
         ),
     ] {
         let row = serde_json::json!({
