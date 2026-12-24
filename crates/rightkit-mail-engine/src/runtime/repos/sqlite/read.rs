@@ -39,6 +39,14 @@ impl SqliteMailReadRepo {
         r
     }
 
+    /// Every outbox row, for a drain: [`Self::list_outbox`] is capped for the view.
+    pub async fn list_outbox_all(&self) -> Result<Vec<db::OutboxRow>, String> {
+        let started = std::time::Instant::now();
+        let r = with_reader_async(&self.app, OP_LIST_OUTBOX, db::list_outbox_all).await;
+        record(OP_LIST_OUTBOX, started);
+        r
+    }
+
     pub fn outbox_rfc822(&self, id: &str) -> Result<String, String> {
         // The reader connection enforces `PRAGMA query_only = ON` — SQLite
         // returns SQLITE_READONLY on writes. The outbox table is one of

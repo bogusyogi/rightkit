@@ -82,8 +82,11 @@ export type Elapsed =
   | { unit: "days"; count: number };
 
 export function elapsedSince(seconds: number, nowMs: number = Date.now()): Elapsed {
-  if (!seconds) return { unit: "never" };
-  const gap = Math.max(0, Math.floor(nowMs / 1000) - seconds);
+  return seconds ? elapsed(Math.max(0, Math.floor(nowMs / 1000) - seconds)) : { unit: "never" };
+}
+
+/** A gap in seconds, in the largest unit it fills. */
+export function elapsed(gap: number): Exclude<Elapsed, { unit: "never" }> {
   if (gap < 60) return { unit: "justNow" };
   if (gap < 3600) return { unit: "minutes", count: Math.floor(gap / 60) };
   if (gap < 86_400) return { unit: "hours", count: Math.floor(gap / 3600) };
@@ -140,6 +143,31 @@ export const snoozeSeconds = {
   week: (): number => 7 * 86_400,
 };
 
+/** The active items, read once: no poll and no status. `items` stays null until the list arrives. */
+export function useActiveInbox(client: Pick<InboxClient, "list">) {
+  const [items, setItems] = useState<InboxItem[] | null>(null);
+  const [truncated, setTruncated] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const host = useRef(client);
+  useEffect(() => {
+    let current = true;
+    host.current
+      .list("active")
+      .then((answer) => {
+        if (!current) return;
+        setItems(answer.items);
+        setTruncated(answer.truncated);
+      })
+      .catch(() => {
+        if (current) setFailed(true);
+      });
+    return () => {
+      current = false;
+    };
+  }, []);
+  return { items, truncated, failed };
+}
+
 /** The inbox list for the chosen filter, the assistant's status, and the actions on an item. */
 export function useInbox(client: InboxClient) {
   const [filter, setFilter] = useState<InboxFilter>("active");
@@ -147,6 +175,8 @@ export function useInbox(client: InboxClient) {
   const [truncated, setTruncated] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<InboxError | null>(null);
+  // Kept apart from `error`: the read that follows an action must not erase why it failed.
+  const [actionError, setActionError] = useState<InboxError | null>(null);
   const [status, setStatus] = useState<AssistStatus | null>(null);
   const [statusError, setStatusError] = useState<InboxError | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -187,6 +217,7 @@ export function useInbox(client: InboxClient) {
 
   useEffect(() => {
     setLoaded(false);
+    setActionError(null);
     load();
     const timer = visibleInterval(load, REFRESH_MS);
     return () => clearVisibleInterval(timer);
@@ -196,12 +227,12 @@ export function useInbox(client: InboxClient) {
     setBusy(item.id);
     setSnoozing(null);
     setNotice(null);
+    setActionError(null);
     work()
       .then(() => {
-        setError(null);
         if (done) setNotice(done);
       })
-      .catch((e: unknown) => setError(inboxError(e)))
+      .catch((e: unknown) => setActionError(inboxError(e)))
       .finally(() => {
         setBusy(null);
         load();
@@ -214,7 +245,7 @@ export function useInbox(client: InboxClient) {
     items,
     truncated,
     loaded,
-    error,
+    error: actionError ?? error,
     status,
     statusError,
     busy,

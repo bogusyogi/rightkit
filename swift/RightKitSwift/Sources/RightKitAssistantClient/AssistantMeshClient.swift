@@ -1,5 +1,6 @@
 import Foundation
 import RightKitMeshClient
+import RightKitNotifications
 
 /// The assistant calls to a paired computer.
 public protocol AssistantMeshClient: Sendable {
@@ -48,6 +49,32 @@ public struct PreparedAsk: Sendable, Equatable {
 }
 
 extension MeshChatClient: AssistantMeshClient {}
+
+/// Every call an app makes to a paired computer.
+public protocol PairedComputerClient:
+    ComputerClient, AssistantMeshClient, SendClient, SpotClient, ChatThreadClient, ApprovalMeshClient {
+    func chats(peer: Peer) async throws -> [ChatSummary]
+}
+
+extension MeshChatClient: PairedComputerClient {}
+
+extension PushRegistrar {
+    /// Changes when the token or the computers do.
+    public func handOffKey(for peers: [Peer]) -> String {
+        (token ?? "") + "|" + peers.map(\.id).joined(separator: ",")
+    }
+
+    /// Gives the token to each computer that sends pushes and does not hold it yet.
+    public func handOff(peers: [Peer], client: any AssistantMeshClient, bundleID: String) async {
+        await handOff(
+            peers, id: \.id,
+            acceptsPush: { (try? await client.assistantAbilities(peer: $0))?.push == true },
+            register: {
+                try await client.pushRegister(
+                    peer: $0, token: $1, environment: Self.environment, bundleID: bundleID)
+            })
+    }
+}
 
 extension MeshChatClient {
     public func assistantAbilities(peer: Peer) async throws -> AssistantAbilities {

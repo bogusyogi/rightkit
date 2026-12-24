@@ -102,3 +102,36 @@ fn contacts_cache_local_search() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn contact_search_folds_non_ascii_capitals() {
+    let mut conn = test_conn();
+    upsert_account(&conn, "a@x.com").unwrap();
+    let contact = |name: &str, email: &str| CachedContact {
+        name: name.into(),
+        email: email.into(),
+        photo_url: String::new(),
+    };
+    cache_contacts(
+        &mut conn,
+        "a@x.com",
+        &[
+            contact("\u{c9}lodie", "e@example.com"),
+            contact("\u{418}\u{440}\u{430}", "i@example.com"),
+        ],
+    )
+    .unwrap();
+    for query in ["\u{e9}lo", "\u{c9}LO", "\u{438}\u{440}"] {
+        let hits = search_contacts_local(&conn, "a@x.com", query, 12).unwrap();
+        assert_eq!(hits.len(), 1, "{query}");
+    }
+}
+
+#[test]
+fn adding_an_account_again_keeps_its_custom_name() {
+    let conn = test_conn();
+    upsert_account(&conn, "a@x.com").unwrap();
+    set_account_display(&conn, "a@x.com", "Work", "#000000").unwrap();
+    upsert_account(&conn, "a@x.com").unwrap();
+    assert_eq!(list_accounts(&conn).unwrap()[0].display_name, "Work");
+}

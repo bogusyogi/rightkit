@@ -23,6 +23,24 @@ public enum BackgroundFetchOutcome: Equatable, Sendable {
     #endif
 }
 
+/// Passes on the first of several answers.
+private final class FirstAnswer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<BackgroundFetchOutcome, Never>?
+
+    init(_ continuation: CheckedContinuation<BackgroundFetchOutcome, Never>) {
+        self.continuation = continuation
+    }
+
+    func give(_ outcome: BackgroundFetchOutcome) {
+        let waiting = lock.withLock {
+            defer { continuation = nil }
+            return continuation
+        }
+        waiting?.resume(returning: outcome)
+    }
+}
+
 /// Silent-push entry point. Wire `application(_:didReceiveRemoteNotification:fetchCompletionHandler:)`
 /// to `CloudSyncPush.handle`, then pass on `BackgroundFetchOutcome.fetchResult`.
 public struct CloudSyncPush: Sendable {
@@ -70,15 +88,17 @@ public struct CloudSyncPush: Sendable {
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
     ) async -> BackgroundFetchOutcome {
         let limit = watchdog
-        return await withTaskGroup(of: BackgroundFetchOutcome.self) { group in
-            group.addTask { Self.outcome(for: await coordinator.request(.remotePush)) }
-            group.addTask {
-                do { try await sleep(limit) } catch { return .noData }
-                return .noData
+        // Not a task group: it would wait for the request as well, which goes on when the time is up.
+        return await withCheckedContinuation { continuation in
+            let answer = FirstAnswer(continuation)
+            let timer = Task {
+                try? await sleep(limit)
+                answer.give(.noData)
             }
-            let first = await group.next() ?? .noData
-            group.cancelAll()
-            return first
+            Task {
+                answer.give(Self.outcome(for: await coordinator.request(.remotePush)))
+                timer.cancel()
+            }
         }
     }
 

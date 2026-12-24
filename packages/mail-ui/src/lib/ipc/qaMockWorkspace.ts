@@ -195,6 +195,7 @@ export function qaWorkspaceInvoke(command: string, args?: InvokeArgs): { handled
     case "warm_people_cache":
     case "create_contact":
     case "update_contact":
+    case "merge_contacts":
     case "delete_contact":
       value = undefined;
       break;

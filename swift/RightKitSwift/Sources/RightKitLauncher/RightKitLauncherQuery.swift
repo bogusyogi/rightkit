@@ -67,6 +67,13 @@ public enum RightKitLauncherQuery {
         return .path(URL(fileURLWithPath: path), isDirectory: isDirectory.boolValue)
     }
 
+    /// The items whose name `text` matches, or all of them when it matches one of the words for the lot.
+    public static func named<Item>(_ text: String, in items: [Item], name: (Item) -> String,
+                                   allOn words: [String]) -> (items: [Item], isAll: Bool) {
+        let isAll = words.contains { RightKitAppIndex.score(text, $0) != nil }
+        return (isAll ? items : items.filter { RightKitAppIndex.score(text, name($0)) != nil }, isAll)
+    }
+
     /// The best `limit` items by their best-scoring key; items no key matches are left out.
     public static func ranked<Item>(_ text: String, _ items: [Item], limit: Int,
                                     keys: (Item) -> [String]) -> [Item] {

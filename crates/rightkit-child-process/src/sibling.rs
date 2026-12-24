@@ -17,6 +17,18 @@ pub fn launch(program: &str, label: &str, remedy: &str) -> ExitCode {
     }
 }
 
+/// The first file `name` in one of `folders` below this program's own folder, else in that folder
+/// itself.
+pub fn find_beside(name: &str, folders: &[&str]) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    folders
+        .iter()
+        .map(|folder| dir.join(folder).join(name))
+        .chain(std::iter::once(dir.join(name)))
+        .find(|path| path.is_file())
+}
+
 fn beside(name: &str, remedy: &str) -> Result<PathBuf, String> {
     let exe = std::env::current_exe()
         .map_err(|error| format!("cannot find this program's own folder: {error}"))?;

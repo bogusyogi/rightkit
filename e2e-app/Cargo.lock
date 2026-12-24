@@ -6265,6 +6265,7 @@ dependencies = [
 name = "rightkit-automation"
 version = "0.7.15"
 dependencies = [
+ "rightkit-wait",
  "serde_json",
  "windows 0.62.2",
 ]
@@ -7034,7 +7035,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-time"
-version = "0.1.5"
+version = "0.1.6"
 
 [[package]]
 name = "rightkit-transcript"
@@ -7118,6 +7119,7 @@ name = "rightkit-win-ui"
 version = "0.1.4"
 dependencies = [
  "rightkit-overlay",
+ "rightkit-wait",
  "windows 0.62.2",
 ]
 

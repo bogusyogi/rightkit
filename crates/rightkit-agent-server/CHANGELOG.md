@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Data loss:** closing the app or losing the connection while a prompt was being sent left its turn open, and a later rewind could undo your own edits. The turn now ends with the request. Not compiled.
+- A late turn end, an old driver process or a second agent could end the running turn, which then lost restore points. Each end now closes its own turn. Not compiled.
+- A file rewind or redo names the folder that keeps what it replaced (`keptDir` in the reply, a line in the terminal). Not compiled.
+- **Data loss:** with a command in the background, a rewind after a driver turn (driver, agent-runtime or vendor CLI) could undo your own edits. Each such turn is now recorded from its own start to its end. Not compiled.
+- A rewind names the files changed after the last turn while a background command runs, and leaves them. Not compiled.
+
 ## 0.4.0
 - **Data loss:** a text file that is not UTF-8 (an old Windows file, for example) was given out for editing with every foreign character replaced, and a save wrote that back over the whole file. `GET /workspace/file` now answers it as `binary` with a reason and no content, and `PUT /workspace/file` answers 415 for it. Not compiled. (audit rightkit16-007-1)
 - On Windows the workspace routes find a trust decision stored under the plain path; they looked for `\\?\C:\...` and answered 403. Not compiled.
