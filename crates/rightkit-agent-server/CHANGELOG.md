@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Deleting, killing, archiving, evicting or restarting a session now ends its background shells itself, those of finished turns too; interactive terminals are left alone. The engine's stop no longer ends a finished turn's shells. Not compiled. (audit viewright-005-7)
 - **Data loss:** closing the app or losing the connection while a prompt was being sent left its turn open, and a later rewind could undo your own edits. The turn now ends with the request. Not compiled.
 - A late turn end, an old driver process or a second agent could end the running turn, which then lost restore points. Each end now closes its own turn. Not compiled.
 - A file rewind or redo names the folder that keeps what it replaced (`keptDir` in the reply, a line in the terminal). Not compiled.

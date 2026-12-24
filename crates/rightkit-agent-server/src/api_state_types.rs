@@ -315,6 +315,16 @@ impl LiveSession {
             .any(|count| count.load(std::sync::atomic::Ordering::Acquire) > 0)
     }
 
+    /// Nothing can reach a removed or killed session's shells, and its interrupt spares those of
+    /// finished turns: end them here. Interactive terminals are the operator's and are left alone.
+    pub(crate) fn kill_background_shells(&self) {
+        for shell in lock_recover(&self.background_shells, "live.background_shells").values() {
+            if shell.process_kind() != "terminalSession" {
+                shell.kill();
+            }
+        }
+    }
+
     /// Tell the engine task this session was removed, so its loop ends.
     pub(crate) fn mark_removed(&self) {
         let _ = self.removed_tx.send(true);

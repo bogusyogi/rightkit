@@ -680,7 +680,11 @@ fn a_command_in_a_task_or_a_schedule_needs_the_approval_a_shell_call_needs() {
 #[test]
 fn a_rewind_forgets_reads_and_the_old_context_size() {
     let mut engine = engine("rewind-context", Vec::new());
-    engine.transcript.push_user("keep");
+    let image = format!(
+        r#"[{{"type":"image_url","image_url":{{"url":"data:image/png;base64,{}"}}}}]"#,
+        "A".repeat(200_000)
+    );
+    engine.transcript.push_user(image);
     engine.transcript.push_user("read it");
     assert!(engine.read_cache.record("a.txt", "body"));
     engine.usage.record(150_000, 10, 0, 0);
@@ -688,7 +692,9 @@ fn a_rewind_forgets_reads_and_the_old_context_size() {
     assert!(engine.pressure_meter_tokens() > 100_000);
     assert_eq!(engine.trim_before_last_user().as_deref(), Some("read it"));
     assert!(engine.read_cache.record("a.txt", "body"));
-    assert!(engine.pressure_meter_tokens() < 1_000);
+    // The kept image counts as one image, not as the text of its base64.
+    let kept = engine.pressure_meter_tokens();
+    assert!(kept >= crate::compaction_policy::IMAGE_TOKEN_COST && kept < 1_000);
 }
 
 #[test]
@@ -849,6 +855,8 @@ fn long_shell(
     root: &std::path::Path,
     store: &rightkit_agent_coding_tools::background_shell::BgStore,
 ) -> String {
+    use rightkit_agent_coding_tools::process_resource_authority as authority;
+    let _ = authority::install_process_resource_profile(authority::ResourceProfile::Practical);
     let command = if cfg!(windows) {
         "ping -n 60 127.0.0.1"
     } else {

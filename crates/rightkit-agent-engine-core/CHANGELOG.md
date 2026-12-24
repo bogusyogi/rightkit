@@ -2,10 +2,10 @@
 ## 0.3.0
 
 - Fixed: after a rewind, reading a file again could answer "unchanged since earlier read" although its content was no longer in context; the file is sent again. Not compiled. (audit viewright-005-2)
-- Fixed: after rewinding a nearly full session the next turn could summarize the now short history, because the old context size stayed; the size is estimated again. Not compiled. (audit viewright-005-3)
+- Fixed: after rewinding a nearly full session the next turn could summarize the now short history, because the old context size stayed; the size is estimated again, an inline image as one image and not as its base64 text. Not compiled. (audit viewright-005-3)
 - Fixed: stopping a turn while a tool ran dropped the finished reply's tokens and cost from the totals and the budget; they are counted once, at the prices of that request, with its `turnUsage`. Not compiled. (audit viewright-005-4)
 - Fixed: after a compaction the token counters fell to the summary call's own numbers; `UsageUpdated` carries the session totals. Not compiled. (audit viewright-005-5)
-- Fixed: stopping a turn that had called no tool, or stopping between turns, could kill a background shell from an earlier turn such as a dev server; only the shells the stopped turn started are killed. A stop sent to an idle session, as when a host deletes or kills it, no longer ends shells of a finished turn. Not compiled. (audit viewright-005-7)
+- Fixed: stopping a turn that had called no tool, or stopping between turns, could kill a background shell from an earlier turn such as a dev server; only the shells the stopped turn started are killed. A stop sent to an idle session no longer ends shells of a finished turn: a host that removes a session ends them itself. Not compiled. (audit viewright-005-7)
 - Fixed: a reply with more subagent calls than the limit left a tool result without its call, which providers can refuse; the call stays with its error result. Not compiled. (audit viewright-005-9)
 - Fixed: stopping a turn while an approval card was open left the card waiting; it is resolved as cancelled. Not compiled. (audit viewright-005-10)
 - **Security:** the session mask reads a tool call's arguments as JSON, so a value under a name such as `password` (a number too) and a key used as a member name are masked, reversibly, and a restored value with quotes or line breaks leaves the arguments valid JSON. New `SecretRedactor::restore_json`. Not compiled.

@@ -2189,9 +2189,14 @@ impl SessionEngine {
     /// what the model sees.
     fn forget_rewound_context(&mut self) {
         self.read_cache.clear();
-        let tokens = u64::from(crate::compactor::estimate_transcript_tokens(
-            self.transcript.messages(),
-        ));
+        // An inline image costs its image tokens, not its base64 read as text.
+        let messages = self.transcript.messages();
+        let text = crate::compactor::estimate_transcript_tokens(
+            &crate::image_eviction::without_inline_image_payloads(messages),
+        );
+        let images = crate::image_eviction::inline_image_count(messages)
+            .saturating_mul(crate::compaction_policy::IMAGE_TOKEN_COST);
+        let tokens = u64::from(text).saturating_add(images);
         self.usage.context_tokens = tokens;
         self.reset_pressure_from_rebuilt_context(tokens);
     }
