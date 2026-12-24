@@ -2,7 +2,7 @@
 
 ## 0.1.0 (unpublished)
 
-- `contract::work_paths`: the saved-transcript folder and the job queue files of a data root, moved from ScrapeRight's tester entry point. Not compiled or run.
+- `contract::work_paths`: the saved-transcript folder and the job queue files of a data root, moved from a host tester entry point. Not compiled or run.
 - Fix: the licence folder was made with the system's default permissions. It is now owner-only, also when it already exists. A folder that cannot be made owner-only (a link, an access list) is still used and a warning is logged. Not compiled.
 - Fix: the update check and download accepted plain HTTP and followed redirects. They now use the shell updater's client policy (feature `update`), so a feed or artifact address that is not HTTPS or that redirects fails. There is still no release status, and the check and download have no time limit. Not compiled.
 - Fixed, not compiled: the default output folder (`<data root>/transcripts`) is no longer refused as private. On a new installation every settings save failed and the web view got no access to the slides and media in it. The data root and its other folders stay refused, also through a link.
