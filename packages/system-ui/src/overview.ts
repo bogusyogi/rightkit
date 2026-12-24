@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { AppsClient, CachedApps, CleanupReport, Status, SystemClient, UpdateReport, Volume } from "./api.js";
 import { levelFor, levelRank, maxLevel, pressureLevel, type Level } from "./levels.js";
 import { memPercent, type Sample } from "./metrics.js";
+import { usedFraction as knownUsedFraction } from "./storageScreen.js";
 import { useVisiblePoll } from "./visiblePoll.js";
 
 export interface OverviewClient {
@@ -83,10 +84,8 @@ export function useOverviewReadings({ system, apps: appsClient }: OverviewClient
   return { status, volumes, cleanup, apps, updates, rolling };
 }
 
-export const usedFraction = (volume: Volume): number =>
-  volume.total_bytes != null && volume.available_bytes != null && volume.total_bytes > 0
-    ? 1 - volume.available_bytes / volume.total_bytes
-    : 0;
+/** A drive of unknown size counts as empty here, so that it never ranks as the fullest. */
+export const usedFraction = (volume: Volume): number => knownUsedFraction(volume) ?? 0;
 
 /** Drives whose space is worth reporting: no disk images, no network volumes, both sizes known. */
 export const measuredDrives = (volumes: Volume[]): Volume[] =>

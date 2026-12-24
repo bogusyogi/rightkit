@@ -137,7 +137,7 @@ export function memoryPressureReading(status: Status): { pressure: string | null
 
 /** The fans that report a reading: revolutions where known, else a percentage. */
 export function fanReadings(system: SystemReadings | null): { name: string; unit: "rpm" | "percent"; value: number }[] {
-  return (system?.fans ?? []).flatMap((f) =>
+  return (system?.fans ?? []).flatMap<{ name: string; unit: "rpm" | "percent"; value: number }>((f) =>
     f.rpm != null ? [{ name: f.name, unit: "rpm" as const, value: f.rpm }]
     : f.percent != null ? [{ name: f.name, unit: "percent" as const, value: f.percent }]
     : []);

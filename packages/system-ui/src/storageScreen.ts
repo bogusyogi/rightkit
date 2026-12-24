@@ -71,7 +71,7 @@ export const actionable = (r: Row) => !r.summary;
 
 /** The share of a volume in use, 0 to 1; null when its size is not known. */
 export const usedFraction = (v: Pick<Volume, "total_bytes" | "available_bytes">): number | null =>
-  v.total_bytes !== null && v.available_bytes !== null && v.total_bytes > 0 ? 1 - v.available_bytes / v.total_bytes : null;
+  v.total_bytes != null && v.available_bytes != null && v.total_bytes > 0 ? 1 - v.available_bytes / v.total_bytes : null;
 
 /** A row's or a folder's percentage as it reads: whole, and "<1%" for anything smaller. */
 export const shareText = (percent: number): string => (percent >= 1 ? `${Math.round(percent)}%` : "<1%");
