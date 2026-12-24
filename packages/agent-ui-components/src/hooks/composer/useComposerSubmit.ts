@@ -1,6 +1,7 @@
 import { useMemo, useRef, type KeyboardEvent, type RefObject } from "react";
 import type { ComposerCompletion } from "@rightkit/agent-ui-core/lib/composer/completionRanking";
 import { planDictationInsertion } from "@rightkit/agent-ui-core/lib/voice/dictation";
+import { toast } from "@rightkit/react-shell";
 import { useComposerStore } from "@rightkit/agent-ui-core/state/composerStore";
 import { useReferenceStore } from "@rightkit/agent-ui-core/state/referenceStore";
 import { toDaemonAttachments, useAttachmentStaging } from "@rightkit/agent-ui-hooks/hooks/useAttachmentStaging";
@@ -50,6 +51,11 @@ export function useComposerSubmit({
 
   const attachmentStaging = useAttachmentStaging({
     workspaceRoot,
+    // Only images reach the daemon, so anything else is refused here instead of vanishing on send.
+    imagesOnly: true,
+    onStatus: (message, refused) => {
+      if (refused) toast(message, "error");
+    },
     onInsertInlineRefs: (refs) => {
       const editor = editorHandleRef.current;
       if (!refs.length || !editor) return false;

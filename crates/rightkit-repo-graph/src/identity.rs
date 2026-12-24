@@ -3,7 +3,7 @@
 use crate::git_command::{plain_path, run_git};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{ffi::OsStr, fs, path::Path};
+use std::{fs, path::Path};
 use xxhash_rust::xxh3::xxh3_128;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,7 +132,7 @@ pub fn repository_identity_with_options(
 /// JS authority.  Unavailable git state is `None`, never a falsely clean tree.
 pub fn git_source_observation(root: impl AsRef<Path>) -> Option<GitSourceObservation> {
     let root = root.as_ref();
-    let head_output = run_git(Some(root), ["rev-parse", "HEAD"], None, usize::MAX).ok()?;
+    let head_output = run_git(root, ["rev-parse", "HEAD"], None, usize::MAX).ok()?;
     let head = String::from_utf8_lossy(&head_output.bytes)
         .trim()
         .to_ascii_lowercase();
@@ -140,7 +140,7 @@ pub fn git_source_observation(root: impl AsRef<Path>) -> Option<GitSourceObserva
         return None;
     }
     let output = run_git(
-        Some(root),
+        root,
         [
             "status",
             "--porcelain=v1",
@@ -208,14 +208,8 @@ pub fn compute_manifest_digest_value(
 fn read_origin(root: &Path) -> Option<String> {
     let plain_root = plain_path(root);
     let command_origin = run_git(
-        None,
-        [
-            OsStr::new("-C"),
-            plain_root.as_os_str(),
-            OsStr::new("config"),
-            OsStr::new("--get"),
-            OsStr::new("remote.origin.url"),
-        ],
+        &plain_root,
+        ["config", "--get", "remote.origin.url"],
         None,
         usize::MAX,
     )

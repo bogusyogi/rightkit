@@ -21,6 +21,7 @@ pub(super) fn spawn(
     argv: &[String],
     proof: SandboxProcessProof,
     tier: Option<crate::sandbox::SandboxTier>,
+    removed: &[std::ffi::OsString],
 ) -> Result<Box<dyn ManagedChild>, EffectExecutionError> {
     let sandbox = tier.map(|tier| {
         crate::shell::local_sandbox_config_for_tier(Path::new(&spec.context.workspace_root), tier)
@@ -57,6 +58,9 @@ pub(super) fn spawn(
         .stdin(slave)
         .stdout(stdout)
         .stderr(stderr);
+    for name in removed {
+        command.env_remove(name);
+    }
     // SAFETY: this callback contains no allocation, locks or formatting.
     // Rust has connected fd 0 to the slave before invoking pre_exec.
     unsafe {

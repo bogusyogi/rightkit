@@ -55,6 +55,7 @@ mod platform {
             .or_else(|| registry_string(HKEY_LOCAL_MACHINE, CURRENT_VERSION, "ReleaseId"));
         let build = registry_string(HKEY_LOCAL_MACHINE, CURRENT_VERSION, "CurrentBuildNumber")
             .unwrap_or_else(|| "unknown".into());
+        let product = super::windows_product_name(product, &build);
         PlatformIdentity {
             hw_model: registry_string(
                 HKEY_LOCAL_MACHINE,
@@ -278,6 +279,17 @@ mod platform {
     }
 }
 
+/// The registry's `ProductName` still says "Windows 10" on Windows 11; builds from 22000 are 11.
+#[cfg(any(target_os = "windows", test))]
+fn windows_product_name(product: String, build: &str) -> String {
+    match product.strip_prefix("Windows 10") {
+        Some(edition) if build.parse::<u32>().is_ok_and(|build| build >= 22000) => {
+            format!("Windows 11{edition}")
+        }
+        _ => product,
+    }
+}
+
 /// `MemTotal` of a `/proc/meminfo` text, in whole MiB. `None` when the line is missing, has no
 /// number, or does not say `kB`.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -295,7 +307,20 @@ fn parse_meminfo_total_mb(text: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_meminfo_total_mb;
+    use super::{parse_meminfo_total_mb, windows_product_name};
+
+    #[test]
+    fn a_windows_11_build_is_not_named_windows_10() {
+        let name = |product: &str, build| windows_product_name(product.to_string(), build);
+        assert_eq!(name("Windows 10 Pro", "22631"), "Windows 11 Pro");
+        assert_eq!(name("Windows 10 Home", "22000"), "Windows 11 Home");
+        assert_eq!(name("Windows 10 Pro", "19045"), "Windows 10 Pro");
+        assert_eq!(name("Windows 10 Pro", "unknown"), "Windows 10 Pro");
+        assert_eq!(
+            name("Windows Server 2025 Standard", "26100"),
+            "Windows Server 2025 Standard"
+        );
+    }
 
     #[test]
     fn meminfo_total_is_read_in_mib() {

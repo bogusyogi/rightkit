@@ -70,7 +70,7 @@ use rightkit_terminal_ui::render::approval::{
     approval_decision_cell, ApprovalDecision, ApprovalIntent, ApprovalKind, ApprovalOverlay,
     ApprovalRequest, DecisionActor, DecisionOutcome,
 };
-use rightkit_terminal_ui::render::cell::{Cell, NoticeCell, ReasoningCell};
+use rightkit_terminal_ui::render::cell::{AssistantCell, Cell, NoticeCell, ReasoningCell};
 use rightkit_terminal_ui::render::exec::{CommandOutput, ExecCall, ExecCell};
 use rightkit_terminal_ui::render::RenderClass;
 use rightkit_terminal_ui::terminal::capability::SystemEnv;
@@ -1698,10 +1698,8 @@ struct SessionState {
     exec_cell_index: std::collections::HashMap<String, usize>,
     /// Per-call start times so settled exec cells carry a real duration.
     exec_started: std::collections::HashMap<String, Instant>,
-    /// Per-call count of output-preview chars already appended, so a
-    /// cumulative `output_preview` is fed to `ExecCell::append_output` as
-    /// a delta rather than duplicated in full on every update.
-    exec_output_seen: std::collections::HashMap<String, usize>,
+    /// Calls that have streamed output.
+    exec_output_streamed: std::collections::HashSet<String>,
     /// The open route picker (`/model`, `/effort`), if any.
     model_picker: Option<ModelPicker>,
     /// The open `/providers` visibility manager, if any.
@@ -1816,6 +1814,9 @@ struct SessionState {
     /// follow-up `Turn interrupted` notice for it is dropped so one stop
     /// notice shows, not two.
     swallow_interrupt_notice: bool,
+    /// Answer text already settled because a user row landed mid-answer. The completed message
+    /// still carries it, so it is stripped from there.
+    answer_before_user_row: String,
     /// When the host launched, for the startup clock on a long context start.
     started_at: Instant,
     /// Calls that started together (one batch) as `(call_id, name, args)`
@@ -1920,10 +1921,20 @@ struct PendingElicitation {
     form: Option<rightkit_terminal_ui::render::elicitation_form::ElicitationForm>,
 }
 
+/// The answer still being written: notices and cells do not end it, a user row does.
+fn open_answer(transcript: &Transcript) -> Option<&Message> {
+    transcript
+        .live_messages()
+        .filter(|m| m.speaker != Speaker::System)
+        .last()
+        .filter(|m| m.speaker == Speaker::Assistant && !m.finalized)
+}
+
 impl SessionState {
     /// A new turn starts: drop the previous turn's held failure and status
     /// header state.
     fn begin_turn_status(&mut self) {
+        self.answer_before_user_row.clear();
         // A new turn voids the undo that `/redo` would re-apply.
         self.redo_available = false;
         self.turn_outcome_seen = false;
@@ -2096,7 +2107,7 @@ impl SessionState {
             resumed_from_suspend: false,
             live_cells: Vec::new(),
             exec_started: std::collections::HashMap::new(),
-            exec_output_seen: std::collections::HashMap::new(),
+            exec_output_streamed: std::collections::HashSet::new(),
             model_picker: None,
             providers_picker: None,
             repository_picker: None,
@@ -2153,6 +2164,7 @@ impl SessionState {
             settled_tool_calls: std::collections::HashSet::new(),
             approval_cwd: None,
             swallow_interrupt_notice: false,
+            answer_before_user_row: String::new(),
             started_at: Instant::now(),
             batch: None,
             expandable: None,
@@ -2207,6 +2219,7 @@ impl SessionState {
         self.pending_permissions.clear();
         self.settled_tool_calls.clear();
         self.swallow_interrupt_notice = false;
+        self.answer_before_user_row.clear();
         self.approval_overlay = ApprovalOverlay::new(session);
         self.quarantine_input = false;
         self.approval_input_safe = true;
@@ -2221,7 +2234,7 @@ impl SessionState {
         self.divider_route = None;
         self.exec_cell_index.clear();
         self.exec_started.clear();
-        self.exec_output_seen.clear();
+        self.exec_output_streamed.clear();
         self.model_picker = None;
         self.providers_picker = None;
         self.repository_picker = None;
@@ -2571,16 +2584,33 @@ impl SessionState {
         self.approval_input_safe = false;
     }
 
-    /// Add assistant text to the open answer, opening one first when the last live message is not
-    /// that. Mirrors `Transcript::append_stream`'s own contract: a delta can only extend an open
-    /// assistant message.
-    fn apply_assistant_text(&mut self, transcript: &mut Transcript, text: &str) {
-        let needs_open = transcript
+    /// Settle the open answer before a user row: a user row ends the search for it, so it would
+    /// otherwise stay open and hold back scrollback.
+    fn settle_before_user_row(&mut self, transcript: &mut Transcript) {
+        let open = open_answer(transcript).is_some();
+        transcript.finalize_last();
+        if !open {
+            return;
+        }
+        if let Some(answer) = transcript
             .live_messages()
+            .filter(|m| m.speaker == Speaker::Assistant)
             .last()
-            .map(|m| m.speaker != Speaker::Assistant || m.finalized)
-            .unwrap_or(true);
-        if needs_open {
+        {
+            self.answer_before_user_row.push_str(&answer.content);
+        }
+    }
+
+    /// A viewed sub-agent's text is a cell of its own. As answer deltas it would join the root
+    /// answer still being written.
+    fn show_agent_text(&mut self, transcript: &mut Transcript, text: String) {
+        transcript.push_cell(Box::new(AssistantCell::new(text, true)), &self.theme);
+    }
+
+    /// Add assistant text to the open answer, opening one first when this turn has none. A notice
+    /// that lands mid-answer does not end it, as in `Transcript::append_stream`.
+    fn apply_assistant_text(&mut self, transcript: &mut Transcript, text: &str) {
+        if open_answer(transcript).is_none() {
             transcript.push(Message::assistant_streaming());
         }
         transcript.append_stream(text);
@@ -2820,6 +2850,7 @@ impl SessionState {
                 // Prose that came before a tool call is complete: settle it so
                 // it flushes above the live tool rows, in the order it was said.
                 transcript.finalize_last();
+                self.answer_before_user_row.clear();
                 // A tool phase replaces the reasoning heading as the header.
                 self.reasoning_heading = None;
                 self.pending_tool_label = None;
@@ -2845,6 +2876,7 @@ impl SessionState {
         // the stop notice that follows is the point it settles.
         if matches!(&event, DaemonEvent::System { text } if text.starts_with("Turn interrupted")) {
             transcript.finalize_last();
+            self.answer_before_user_row.clear();
         }
         // The runtime marks no end of reasoning: prose or a tool call is it.
         // Any other visible transcript row (a completed answer replayed from
@@ -2885,6 +2917,7 @@ impl SessionState {
                 // cell from an earlier turn would be re-appended out of order.
                 self.expandable = None;
                 self.expand_cursor = None;
+                self.settle_before_user_row(transcript);
                 transcript.push(Message::user(text.clone()));
             }
             // An Esc rejection already printed its own stop notice; the
@@ -2947,8 +2980,17 @@ impl SessionState {
                 }
                 self.rate_limit = next;
             }
-            DaemonEvent::AssistantSettled => transcript.finalize_last(),
-            DaemonEvent::AssistantCompleted { text } => transcript.complete_assistant(text),
+            DaemonEvent::AssistantSettled => {
+                self.answer_before_user_row.clear();
+                transcript.finalize_last();
+            }
+            DaemonEvent::AssistantCompleted { text } => {
+                let shown = std::mem::take(&mut self.answer_before_user_row);
+                let text = rightkit_terminal_ui::render::sanitize(text);
+                // A retried answer streams a blank line first that the completed text lacks.
+                let rest = text.trim_start().strip_prefix(shown.trim_start());
+                transcript.complete_assistant(rest.unwrap_or(&text));
+            }
             DaemonEvent::ReasoningDelta { token } => match self.live_cells.last_mut() {
                 Some(LiveCell::Reasoning {
                     text,
@@ -2969,14 +3011,14 @@ impl SessionState {
                 args_preview,
             } => {
                 self.exec_started.insert(call_id.clone(), Instant::now());
-                self.exec_output_seen.insert(call_id.clone(), 0);
+                self.exec_output_streamed.remove(call_id);
                 // Calls that start within one batch (same instant, no output
                 // yet) are drawn as one parallel block.
                 let merge = match (&self.batch, self.live_cells.last()) {
                     (Some((at, ids)), Some(LiveCell::Exec(_))) => {
                         at.elapsed() < Duration::from_millis(400)
                             && ids.iter().all(|(id, _, _)| {
-                                self.exec_output_seen.get(id).copied().unwrap_or(0) == 0
+                                !self.exec_output_streamed.contains(id)
                                     && self.exec_cell_index.contains_key(id)
                             })
                     }
@@ -3027,14 +3069,12 @@ impl SessionState {
                 use rightkit_terminal_ui::transcript::timeline::ToolStatus;
                 match status {
                     ToolStatus::Running => {
-                        // The preview is cumulative; feed only the unseen tail.
-                        let seen = self.exec_output_seen.get(call_id).copied().unwrap_or(0);
-                        let chunk = output_preview.get(seen..).unwrap_or("").to_string();
                         if let Some(exec) = self.exec_cell_for(call_id) {
-                            exec.append_output(call_id, &chunk);
+                            exec.append_output(call_id, output_preview);
                         }
-                        self.exec_output_seen
-                            .insert(call_id.clone(), seen + chunk.len());
+                        if !output_preview.is_empty() {
+                            self.exec_output_streamed.insert(call_id.clone());
+                        }
                     }
                     ToolStatus::Succeeded | ToolStatus::Failed => {
                         // A196: the engine appends a `[file collision: ...]`
@@ -3097,7 +3137,7 @@ impl SessionState {
                             cell.complete_call(call_id, output, duration);
                             self.push_live_cell(LiveCell::Exec(cell), vec![call_id.clone()]);
                         }
-                        self.exec_output_seen.remove(call_id);
+                        self.exec_output_streamed.remove(call_id);
                         if self.settle_exec_cell(transcript, call_id) {
                             if self.settled_tool_calls.len() > 512 {
                                 self.settled_tool_calls.clear();
@@ -5061,17 +5101,7 @@ pub async fn drive(host: impl TurnHost) -> i32 {
                 if let Some(id) = viewed_agent.clone() {
                     if let Some(lines) = host.poll_agent_transcript(&id).await {
                         if !lines.is_empty() {
-                            // S:I3 — the viewed agent's new output lands in
-                            // the typed timeline exactly as it lands in the
-                            // transcript: one open assistant entry, streamed
-                            // into and then settled.
-                            session.record(
-                                &mut transcript,
-                                DaemonEvent::AssistantDelta {
-                                    token: lines.join("\n"),
-                                },
-                            );
-                            session.record(&mut transcript, DaemonEvent::AssistantSettled);
+                            session.show_agent_text(&mut transcript, lines.join("\n"));
                             flush_history(&mut transcript, &mut surface, &requester);
                         }
                         requester.schedule_frame();
@@ -8433,9 +8463,7 @@ async fn handle_event(
                             let to = view_key(session, viewed_agent.as_ref());
                             switch_view(composer, &from, &to);
                             session.notice(transcript, format!("Viewing agent {id} (read-only):"));
-                            session
-                                .record(transcript, DaemonEvent::AssistantDelta { token: excerpt });
-                            session.record(transcript, DaemonEvent::AssistantSettled);
+                            session.show_agent_text(transcript, excerpt);
                         }
                         None => {
                             session.notice(
@@ -12197,5 +12225,133 @@ mod approval_card_tests {
             ]
         );
         assert!(approval_facts(&json!({})).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod streamed_answer_tests {
+    use super::{DaemonEvent, SessionState, Speaker, Transcript};
+
+    #[test]
+    fn a_notice_or_a_thought_mid_answer_does_not_split_or_cut_it() {
+        for between in [
+            DaemonEvent::System {
+                text: "Prompt cache miss".to_string(),
+            },
+            DaemonEvent::ReasoningDelta {
+                token: "thinking".to_string(),
+            },
+        ] {
+            let mut session = SessionState::new("s");
+            let mut transcript = Transcript::new();
+            for event in [
+                DaemonEvent::AssistantDelta {
+                    token: "first ".to_string(),
+                },
+                between,
+                DaemonEvent::AssistantDelta {
+                    token: "second".to_string(),
+                },
+                DaemonEvent::AssistantSettled,
+            ] {
+                session.record(&mut transcript, event);
+            }
+            let answers: Vec<(&str, bool)> = transcript
+                .live_messages()
+                .filter(|m| m.speaker == Speaker::Assistant)
+                .map(|m| (m.content.as_str(), m.finalized))
+                .collect();
+            assert_eq!(answers, [("first second", true)]);
+        }
+    }
+
+    fn delta(token: &str) -> DaemonEvent {
+        DaemonEvent::AssistantDelta {
+            token: token.to_string(),
+        }
+    }
+
+    fn user(text: &str) -> DaemonEvent {
+        DaemonEvent::UserMessage {
+            text: text.to_string(),
+        }
+    }
+
+    fn answers_after(events: Vec<DaemonEvent>) -> Vec<(String, bool)> {
+        let mut session = SessionState::new("s");
+        let mut transcript = Transcript::new();
+        for event in events {
+            session.record(&mut transcript, event);
+        }
+        transcript
+            .live_messages()
+            .filter(|m| m.speaker == Speaker::Assistant)
+            .map(|m| (m.content.clone(), m.finalized))
+            .collect()
+    }
+
+    #[test]
+    fn a_pushed_message_mid_answer_settles_the_first_part_and_shows_it_once() {
+        let answers = answers_after(vec![
+            delta("first "),
+            user("also this"),
+            delta("second "),
+            user("and this"),
+            delta("third"),
+            DaemonEvent::AssistantCompleted {
+                text: "first second third".to_string(),
+            },
+        ]);
+        assert_eq!(
+            answers,
+            [
+                ("first ".to_string(), true),
+                ("second ".to_string(), true),
+                ("third".to_string(), true),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_viewed_agents_text_stays_out_of_the_open_answer() {
+        let mut session = SessionState::new("s");
+        let mut transcript = Transcript::new();
+        session.record(&mut transcript, delta("main "));
+        session.notice(&mut transcript, "Viewing agent a (read-only):");
+        session.show_agent_text(&mut transcript, "child output".to_string());
+        session.notice(&mut transcript, "Returned to parent chat.");
+        session.record(&mut transcript, delta("answer"));
+        session.record(&mut transcript, DaemonEvent::AssistantSettled);
+        let answers: Vec<&str> = transcript
+            .live_messages()
+            .filter(|m| m.speaker == Speaker::Assistant)
+            .map(|m| m.content.as_str())
+            .collect();
+        assert_eq!(answers, ["main answer"]);
+        let screen: String = transcript
+            .drain_finalized(80)
+            .iter()
+            .flat_map(|line| line.line().spans.iter())
+            .map(|span| span.content.as_ref())
+            .collect();
+        let main = screen.find("main answer").expect("main answer");
+        let child = screen.find("child output").expect("agent text");
+        assert!(main < child, "{screen}");
+    }
+
+    #[test]
+    fn a_stop_mid_answer_leaves_no_part_open() {
+        let answers = answers_after(vec![
+            delta("first "),
+            user("/stop"),
+            delta("tail"),
+            DaemonEvent::System {
+                text: "Turn interrupted".to_string(),
+            },
+        ]);
+        assert_eq!(
+            answers,
+            [("first ".to_string(), true), ("tail".to_string(), true)]
+        );
     }
 }

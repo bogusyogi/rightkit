@@ -312,6 +312,27 @@ fn inherited_scrubbed_from(
         .collect()
 }
 
+/// Every variable a child of [`LocalProcessLaunchAdapter`] must not see, piped or under a PTY:
+/// [`licence_env_names`] and, with [`crate::shell::set_strip_parent_claude_session_env`] and for a
+/// vendor program, a parent Claude Code session's variables the launch does not set to a value.
+pub(crate) fn launch_removed_env_names(spec: &CommandLaunchSpec) -> Vec<std::ffi::OsString> {
+    let mut names = licence_env_names(spec);
+    if crate::shell::strip_parent_claude_session_env() && is_vendor_launch(spec) {
+        names.extend(
+            CLAUDE_HOST_SESSION_ENV
+                .iter()
+                .filter(|name| {
+                    !spec
+                        .env
+                        .iter()
+                        .any(|(set, value)| set == *name && !value.is_empty())
+                })
+                .map(std::ffi::OsString::from),
+        );
+    }
+    names
+}
+
 /// Every scrubbed variable in the inherited environment or in `spec.env`.
 fn licence_env_names(spec: &CommandLaunchSpec) -> Vec<std::ffi::OsString> {
     std::env::vars_os()
@@ -374,24 +395,12 @@ fn build_command(
         .stderr(Stdio::piped());
     // No licence, device or credential variable reaches a child process (providers R46), whether
     // inherited from the daemon or layered on by the caller.
-    for name in licence_env_names(spec) {
-        command.env_remove(name);
-    }
     // With `set_strip_parent_claude_session_env`, a vendor program must not see a parent Claude
     // Code session's variables at all. The driver runtime can only pin a removal to an empty value
     // (the launch contract has no "unset"), and an empty `CLAUDE_CODE_ENTRYPOINT` is still a
-    // variable the program can read. Unset them here, where the command is built, unless the
-    // launch sets a real value itself.
-    if crate::shell::strip_parent_claude_session_env() && is_vendor_launch(spec) {
-        for name in CLAUDE_HOST_SESSION_ENV {
-            let set_by_launch = spec
-                .env
-                .iter()
-                .any(|(set, value)| set == name && !value.is_empty());
-            if !set_by_launch {
-                command.env_remove(name);
-            }
-        }
+    // variable the program can read. Unset them here, where the command is built.
+    for name in launch_removed_env_names(spec) {
+        command.env_remove(name);
     }
     // Own the whole tree so cancellation/timeout takes descendants with it
     // rather than orphaning them (mirrors the shell tool path). The child leads

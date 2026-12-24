@@ -37,6 +37,10 @@ export interface ConnectionProfile {
   authKind: DirectConnection["authKind"];
   authHeaderName: string | null;
   url: string | null;
+  /** Saved settings an editor must send back: the daemon replaces the whole connection. */
+  publicHeaders?: DirectConnection["publicHeaders"];
+  manualModelIds?: DirectConnection["manualModelIds"];
+  trustPrivateNetwork?: DirectConnection["trustPrivateNetwork"];
 }
 
 export interface ConnectionProfilesState {
@@ -89,6 +93,9 @@ function profileFromDirect(connection: DirectConnection, group?: CatalogGroup): 
     authKind: connection.authKind,
     authHeaderName: connection.authHeaderName,
     url: connection.normalizedBaseUrl,
+    publicHeaders: connection.publicHeaders,
+    manualModelIds: connection.manualModelIds,
+    trustPrivateNetwork: connection.trustPrivateNetwork,
   };
 }
 

@@ -543,21 +543,14 @@ impl Transcript {
         self.overflow.clear();
     }
 
-    /// Append a streamed token to the last message, if it is an
-    /// unfinalized assistant message. No-op otherwise -- a caller streaming
-    /// into a transcript with no open assistant turn has a bug, but it is
-    /// not this method's job to panic over it.
+    /// Append a streamed token to this turn's unfinalized assistant message,
+    /// even when notices or cells landed after it. No-op otherwise -- a caller
+    /// streaming into a transcript with no open assistant turn has a bug, but
+    /// it is not this method's job to panic over it.
     pub fn append_stream(&mut self, token: &str) {
-        let Some(index) = self.entries.len().checked_sub(1) else {
+        let Some(index) = self.pending_assistant_index() else {
             return;
         };
-        let open = matches!(
-            &self.entries[index].body,
-            EntryBody::Message(m) if m.speaker == Speaker::Assistant && !m.finalized
-        );
-        if !open {
-            return;
-        }
 
         let released = self.streaming_markdown.push(token);
         if let Some(released) = released {
@@ -626,10 +619,8 @@ impl Transcript {
         if tail.is_empty() {
             return;
         }
-        if let Some(entry) = self.entries.last_mut()
-            && let EntryBody::Message(m) = &mut entry.body
-            && m.speaker == Speaker::Assistant
-            && !m.finalized
+        if let Some(index) = self.pending_assistant_index()
+            && let EntryBody::Message(m) = &mut self.entries[index].body
         {
             m.content.push_str(&sanitize(&tail));
         }
@@ -1000,6 +991,28 @@ mod transcript_streaming {
             t.flushed,
             t.entries.len(),
             "expanded cell also reaches history"
+        );
+    }
+
+    #[test]
+    fn deltas_after_a_cell_and_a_notice_stay_in_the_open_answer() {
+        let mut t = Transcript::new();
+        let theme = t.message_theme();
+        t.push(Message::assistant_streaming());
+        t.append_stream("one ");
+        t.push_cell(
+            Box::new(crate::render::cell::PlainCell::new(vec![Line::raw(
+                "thought",
+            )])),
+            &theme,
+        );
+        t.append_stream("**two");
+        t.push(Message::system("notice"));
+        t.append_stream(" three**");
+        t.finalize_last();
+        assert_eq!(
+            t.live_messages().next().unwrap().content,
+            "one **two three**"
         );
     }
 

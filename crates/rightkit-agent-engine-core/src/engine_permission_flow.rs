@@ -58,7 +58,8 @@ impl SessionEngine {
         // ABAC + engine evaluation: hard denials remain the backstop, but ABAC
         // is consulted before the `RuleStore` seam (FM-026).
         let declares = |key: &str| self.declares_argument(&call.name, key);
-        let arguments = RuleArguments::of(call);
+        let mut arguments = RuleArguments::of(call);
+        arguments.respell(&self.workspace_root);
         // Build an engine that knows about the attached PDP so `evaluate_with_request`
         // can surface `abac:<rule-id>` when the PDP matches. When no PDP is
         // attached, this degrades to the baseline `evaluate` path.
@@ -138,7 +139,16 @@ impl SessionEngine {
                     );
                 }
             }
+            // No request above carried the `path` of a tool nothing is stated about, so the
+            // test-file protection for it is asked here.
+            let own_test = !arguments.stated
+                && *path == own_path
+                && self
+                    .test_file_verdict(call, path.as_deref(), verdict.clone())
+                    .policy_source
+                    == "test-file:protected";
             let stricter = is_hard_denial(&verdict)
+                || own_test
                 || verdict.policy_source == NOT_STATED
                 || (by_abac && verdict.decision != PermissionDecision::Allow);
             if stricter && base.as_ref().is_none_or(|base| outranks(&verdict, base)) {
@@ -356,10 +366,11 @@ fn policy_requests(
         .pairs()
         .into_iter()
         .map(|(command, path)| {
-            (
-                path.map(str::to_string),
-                build_policy_request(call, mode, trust, (command, path), declares),
-            )
+            let mut request = build_policy_request(call, mode, trust, (command, path), declares);
+            if let Some(names) = path.and_then(|path| values.names_of(path)) {
+                request = request.with_path_names(names);
+            }
+            (path.map(str::to_string), request)
         })
         .collect()
 }

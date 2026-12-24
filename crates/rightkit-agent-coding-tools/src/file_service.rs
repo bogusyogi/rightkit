@@ -1583,6 +1583,13 @@ impl FileService {
             )));
         };
         if !expected.complete && !hashline_validated {
+            // Reading again cannot help here, so the refusal must not ask for it.
+            if let Some(line) = crate::read_file::first_cut_line(path) {
+                return Err(MutationError::InvalidIntent(format!(
+                    "Refusing mutation of '{}': line {line} is longer than 2,000 characters, so read_file can never show this file whole. Edit it with an exact old_string, or use fresh HashLine anchors.",
+                    path.display()
+                )));
+            }
             if !discipline {
                 return Err(MutationError::InvalidIntent(format!(
                     "Refusing mutation of '{}': current read was partial. Re-read full file or use fresh HashLine anchors.",
@@ -3538,6 +3545,24 @@ mod tests {
         assert_ne!(receipt.before.revision, receipt.after.revision);
         assert!(receipt.before.observation_error.is_none());
         assert!(receipt.after.observation_error.is_none());
+    }
+
+    #[test]
+    fn a_file_with_a_cut_line_is_not_refused_with_advice_to_read_it_again() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("long.txt");
+        std::fs::write(&file, format!("a\n{}\n", "x".repeat(3_000))).unwrap();
+        let service = FileService::default();
+        service.record_read(&file, false).unwrap();
+
+        let refusal = service
+            .expected_revision_from_receipt(&file, false, None)
+            .map(drop)
+            .unwrap_err()
+            .to_string();
+
+        assert!(refusal.contains("line 2 is longer"), "{refusal}");
+        assert!(refusal.contains("old_string"), "{refusal}");
     }
 
     #[cfg(unix)]

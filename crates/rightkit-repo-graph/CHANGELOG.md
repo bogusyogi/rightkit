@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.0
+- Fixed: `changes --treeish` passed a value such as `--output=<file>` to git, which replaced that file; a base or head shaped like an option is refused. Not compiled.
 - **Breaking:** `rank5_edges::NodeSpan` has `name`, `BoundEdge` has `target_name` and `ExistingEdge` has `name` and `site_column`.
 - Fixed: `rank5_edges::reconcile` removed correct edges when one line held several references; it removes only an edge that sends a confirmed name to a target nothing on that line confirms, at the confirmed column when the edge has one.
 - Fixed: a resident process searched every later task against the task-seed index of the first indexed read of a generation. The index is now keyed on the nodes it was built from.
@@ -11,6 +12,8 @@
 - **Breaking:** `security::redact_for_egress` and `security::MAX_SECURITY_{INPUT,OUTPUT}_BYTES` are removed; `lib_redaction::redact_for_egress` is the one redaction. The removed function left the token after `Bearer ` in place and panicked on text outside ASCII.
 - Fixed: redaction covers an `Authorization:` line, a whole private key block rather than its first line, a bearer token containing `+`, `/` or `=`, a `gh*_` token carrying a JWT, an `Authorization:` value with an unclosed quote, a URL password that also occurs earlier in the URL or has no user name, short JWT segments, and a 40-character run ending in `=` or bounded by `_`.
 
+- Requires `rightkit-child-process` 0.5.20: an older version has no `run_git_read` and the build failed against it. Not compiled.
+- Security: building or querying the graph could start a program the project's git config names, and a tree-ish starting with `-` could make git overwrite a file. Git reads now start no program, and such a tree-ish is refused. Not compiled.
 - Fixed: paging the architecture `flows` view listed one flow several times where two edges join the same two nodes (a function that calls another twice). Such edges are now one step of a flow. Not compiled. (audit viewright-011-2)
 - Fixed: structural search cut edges beyond four times its limit without saying so, and the answer was labelled complete. Now `truncated` is true and `omissions` names the cut with `scope: "edges"` and the count `omitted`; a node cut carries its count in `omitted` too (`scope: "nodes"`). Not compiled. (audit viewright-011-3)
 - **Breaking, one answer to "is this source":** the build, the refresh and the first scan now leave out what the watcher already did: files a nested `.gitignore` or `.git/info/exclude` ignores, directories with their own `.git` (submodules, worktrees, clones), `.venv` and `.gradle`. Before, the build indexed them and the watcher never saw their edits, so the graph kept old facts about them. Index a submodule as a repository of its own. `!` rules in the root `.gitignore` now win over `info/exclude`, as in git. The rules live in `graph::RepoIgnore`. Not compiled. (audit viewright-038-2)

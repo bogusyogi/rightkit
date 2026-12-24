@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.8
+- Fixed (Windows): crash and diagnostic reports named Windows 11 as "Windows 10". A build from 22000 is now named Windows 11. Not compiled.
 - Additive, moved from a host: `EventFile`, a capped JSONL event file written off the calling thread, and `stderr_sink`, a child's standard error into a rotating file. Not compiled or run.
 
 - Additive, from a host: `activity`, `line_log`, `switch_log`. Written, not compiled.
