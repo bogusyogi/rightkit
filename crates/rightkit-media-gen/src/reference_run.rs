@@ -359,11 +359,13 @@ impl ReferenceRun<'_> {
             };
             match read_note::<Used>(&used_path)? {
                 Some(used) => {
+                    // Checked with or without a job: a refused run leaves the id and its pending note
+                    // bound to one image, and another image must not take that id over.
+                    if used.content != content {
+                        return Err(conflict());
+                    }
                     let note = used.job.checked(&used_path)?;
                     if let Some(job) = job_under(&db, &note.request_id)? {
-                        if used.content != content {
-                            return Err(conflict());
-                        }
                         return self.record(draft, job, &note, &pending_path, Some(id));
                     }
                 }
@@ -750,6 +752,18 @@ mod tests {
             assert_eq!(refused.code, "upload_confirmation_required");
             assert_eq!(refused.details.unwrap()["request"]["request_id"], id);
         }
+        assert_eq!(host.jobs(), 0);
+    }
+
+    #[test]
+    fn a_refused_id_is_not_free_for_another_image() {
+        let host = Host::new("nanobanana");
+        let mut input = host.input();
+        input["request_id"] = json!("id-1");
+        host.run(&UPLOADS, input.clone(), false).unwrap_err();
+        std::fs::write(host.dir.join("in").join("page.png"), b"z").unwrap();
+        let refused = host.run(&PLAIN, input, false).unwrap_err();
+        assert_eq!(refused.code, "request_id_conflict");
         assert_eq!(host.jobs(), 0);
     }
 
