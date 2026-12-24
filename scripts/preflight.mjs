@@ -72,7 +72,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { RULES as APP_RULES, COMPILE_TIER_IDS, main as appCheckMain, readJson, readText, runRules as runAppRules } from "../packages/release/app-check.mjs";
+import { RULES as APP_RULES, COMPILE_TIER_IDS, main as appCheckMain, readJson, readObjects, readText, runRules as runAppRules } from "../packages/release/app-check.mjs";
 import { writePerformanceDiagnostic } from "../packages/release/performance-diagnostic.mjs";
 import { cargoRecipe } from "./ci/consumer-recipes.mjs";
 import { satisfies } from "./generate-index.mjs";
@@ -820,23 +820,33 @@ function publishedContentsFrozen({ repo = REPO, commit = "HEAD" }) {
     pairs.push({ ...pair, files });
   }
   // Test-only changes need no version: the rule compares each changed Rust file and Cargo.toml with its test code taken out, and reads
-  // the files that can declare a changed file as a test module.
-  for (const pair of pairs) {
+  // the files that can declare a changed file as a test module. Every crate's files are listed and read in one batch of git processes
+  // (a few per crate cost minutes on Windows).
+  // A changed Rust file under tests/ is test code unless src or build.rs pulls it in: read those only when such a file changed.
+  const sourced = pairs.some((pair) => pair.files.some(isOwnTestFile));
+  const listed = new Map((sourced ? [base, head] : []).map((rev) => [rev, (one(["ls-tree", "-r", "--full-tree", "--name-only", rev, "--", "crates/"]) ?? "").split("\n")]));
+  // A crate's build.rs and src files at `rev`, as <dir>/<name>. git quotes a path with unusual characters; it matches no folder here.
+  const sourcesAt = (rev, dir) => listed.get(rev).filter((path) => path.startsWith(`${dir}/`)).filter((path) => { const f = path.slice(dir.length + 1); return f === "build.rs" || (f.startsWith("src/") && f.endsWith(".rs")); });
+  const plans = pairs.map((pair) => {
     const wanted = new Set();
     for (const rel of pair.files) {
       if (rel !== "Cargo.toml" && !rel.endsWith(".rs")) continue;
       wanted.add(rel);
       for (const parent of moduleParents(rel)?.parents ?? []) wanted.add(parent);
     }
-    const texts = { before: readAll(base, [...wanted].map((rel) => `${pair.beforeDir}/${rel}`)), after: readAll(head, [...wanted].map((rel) => `${pair.afterDir}/${rel}`)) };
-    pair.read = (side, rel) => (wanted.has(rel) ? texts[side].get(`${pair[`${side}Dir`]}/${rel}`) : undefined);
-    // A changed Rust file under tests/ is test code unless src or build.rs pulls it in: read those only when such a file changed.
-    if (pair.files.some(isOwnTestFile)) {
-      const sourcesAt = (rev, dir) => {
-        const names = (one(["ls-tree", "-r", "--name-only", `${rev}:${dir}`]) ?? "").split("\n").filter((f) => f === "build.rs" || (f.startsWith("src/") && f.endsWith(".rs")));
-        return [...readAll(rev, names.map((f) => `${dir}/${f}`)).values()];
-      };
-      const held = { before: sourcesAt(base, pair.beforeDir), after: sourcesAt(head, pair.afterDir) };
+    const own = pair.files.some(isOwnTestFile);
+    return { pair, wanted, sources: own ? { before: sourcesAt(base, pair.beforeDir).map((path) => `${base}:${path}`), after: sourcesAt(head, pair.afterDir).map((path) => `${head}:${path}`) } : null };
+  });
+  const objects = readObjects(repo, plans.flatMap(({ pair, wanted, sources }) => [
+    ...[...wanted].flatMap((rel) => [`${base}:${pair.beforeDir}/${rel}`, `${head}:${pair.afterDir}/${rel}`]),
+    ...(sources ? [...sources.before, ...sources.after] : []),
+  ]));
+  const textOf = (spec) => objects.get(spec)?.bytes.toString("utf8");
+  for (const { pair, wanted, sources } of plans) {
+    const rev = { before: base, after: head };
+    pair.read = (side, rel) => (wanted.has(rel) ? textOf(`${rev[side]}:${pair[`${side}Dir`]}/${rel}`) : undefined);
+    if (sources) {
+      const held = { before: sources.before.map(textOf).filter((text) => text !== undefined), after: sources.after.map(textOf).filter((text) => text !== undefined) };
       pair.sources = (side) => held[side];
     }
   }
