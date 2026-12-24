@@ -247,6 +247,11 @@ fn side(path: &Path, suffix: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// A rename that waits out a scanner or indexer holding the file for a moment (Windows).
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    rightkit_fs::transient::retry_transient(|| std::fs::rename(from, to))
+}
+
 impl ActivationFence {
     pub fn new(binary: &StagedBinary) -> Self {
         Self {
@@ -278,9 +283,9 @@ impl ActivationFence {
         }
         let _ = std::fs::remove_file(&self.backup);
         self.write_journal(false)?;
-        std::fs::rename(&self.target, &self.backup)?;
-        if let Err(e) = std::fs::rename(&self.staged, &self.target) {
-            let _ = std::fs::rename(&self.backup, &self.target);
+        rename(&self.target, &self.backup)?;
+        if let Err(e) = rename(&self.staged, &self.target) {
+            let _ = rename(&self.backup, &self.target);
             let _ = std::fs::remove_file(&self.journal);
             return Err(e);
         }
@@ -291,8 +296,8 @@ impl ActivationFence {
     pub fn rollback(&self) -> io::Result<()> {
         if self.backup.is_file() {
             // The new binary goes back to its staged name, the previous one to the target.
-            let _ = std::fs::rename(&self.target, &self.staged);
-            std::fs::rename(&self.backup, &self.target)?;
+            let _ = rename(&self.target, &self.staged);
+            rename(&self.backup, &self.target)?;
         }
         match std::fs::remove_file(&self.journal) {
             Ok(()) => Ok(()),
@@ -497,6 +502,32 @@ mod tests {
 
     fn phase_in(dir: &Path) -> ReloadPhase {
         read_marker(dir).unwrap().expect("marker").phase
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn activation_waits_out_a_passing_hold_on_the_staged_binary() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let binary = StagedBinary {
+            staged: dir.path().join("engine.new"),
+            target: dir.path().join("engine.exe"),
+        };
+        std::fs::write(&binary.target, b"old").unwrap();
+        std::fs::write(&binary.staged, b"new").unwrap();
+        // FILE_SHARE_READ alone: nothing may rename the file while this is open.
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&binary.staged)
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        ActivationFence::new(&binary).activate().unwrap();
+        release.join().unwrap();
+        assert_eq!(std::fs::read(&binary.target).unwrap(), b"new");
     }
 
     #[test]
