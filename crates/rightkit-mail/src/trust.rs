@@ -38,9 +38,11 @@ pub fn parse_auth_results(header: &str) -> AuthStatus {
         dkim: "none".into(),
         dmarc: "none".into(),
     };
-    // Rank so we keep the most informative verdict if a method appears twice.
-    fn rank(v: &str) -> u8 {
+    // Rank so we keep the most informative verdict if a method appears twice. One DKIM signature
+    // that passes is enough; SPF and DMARC have one answer, so a fail beside a pass is a fail.
+    fn rank(method_is_dkim: bool, v: &str) -> u8 {
         match v {
+            "fail" if !method_is_dkim => 6,
             "pass" => 5,
             "fail" => 4,
             "softfail" => 3,
@@ -61,32 +63,59 @@ pub fn parse_auth_results(header: &str) -> AuthStatus {
         }
         .to_string()
     };
-    // Split on both ';' and whitespace; look for "method=verdict" tokens.
-    for tok in header.split([';', ' ', '\t', '\r', '\n']) {
-        let tok = tok.trim();
-        let Some((method, rest)) = tok.split_once('=') else {
+    // Only the `method=verdict` that opens each part counts. Everything after it, and every comment,
+    // repeats what the sender wrote.
+    for part in without_comments_and_quotes(header).split(';') {
+        let Some((method, rest)) = part.split_once('=') else {
             continue;
         };
         // The verdict ends at the first non-alphanumeric (e.g. "pass(...)").
         let verdict_raw: String = rest
+            .trim_start()
             .chars()
             .take_while(|c| c.is_ascii_alphanumeric())
             .collect();
         if verdict_raw.is_empty() {
             continue;
         }
-        let slot = match method.trim().to_ascii_lowercase().as_str() {
+        // A method may carry a version: `dkim/1`.
+        let method = method.split('/').next().unwrap_or_default().trim();
+        let method = method.to_ascii_lowercase();
+        let slot = match method.as_str() {
             "spf" => &mut status.spf,
             "dkim" => &mut status.dkim,
             "dmarc" => &mut status.dmarc,
             _ => continue,
         };
         let candidate = normalize(&verdict_raw);
-        if rank(&candidate) >= rank(slot) {
+        let dkim = method == "dkim";
+        if rank(dkim, &candidate) >= rank(dkim, slot) {
             *slot = candidate;
         }
     }
     status
+}
+
+/// `header` without its comments and quoted strings (RFC 8601). What is left open at the end takes
+/// the rest of the header with it.
+fn without_comments_and_quotes(header: &str) -> String {
+    let mut out = String::with_capacity(header.len());
+    let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
+    for c in header.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match c {
+            '\\' if quoted || depth > 0 => escaped = true,
+            '"' => quoted = !quoted,
+            '(' if !quoted => depth += 1,
+            ')' if !quoted && depth > 0 => depth -= 1,
+            _ if quoted || depth > 0 => {}
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 // Brand tokens that phishers commonly spoof in display names.
@@ -295,7 +324,8 @@ fn strip_html_comments(html: &str) -> String {
 /// sandbox + DOMPurify, not as the only defense.
 fn extract_hrefs(html: &str) -> Vec<String> {
     let html = strip_html_comments(html);
-    let lower = html.to_lowercase();
+    // ASCII only: the offsets found here index `html`, so no letter may change length.
+    let lower = html.to_ascii_lowercase();
     let bytes = html.as_bytes();
     let mut hrefs = Vec::new();
     let mut i = 0usize;
@@ -472,6 +502,24 @@ mod tests {
         assert_eq!(report.level, "info");
         assert_eq!(report.findings.len(), 1);
         assert_eq!(report.findings[0].message, "No obvious risk signals.");
+    }
+
+    #[test]
+    fn a_sender_cannot_write_a_verdict_into_the_header() {
+        let comment = "mx.google.com; spf=pass (google.com: domain of dmarc=pass@evil.test designates 192.0.2.1) smtp.mailfrom=dmarc=pass@evil.test; dmarc=fail header.from=paypal.com";
+        assert_eq!(parse_auth_results(comment).dmarc, "fail");
+        let property = "mx.google.com; spf=none smtp.mailfrom=dmarc=pass@evil.test";
+        assert_eq!(parse_auth_results(property).dmarc, "none");
+        let quoted = r#"mx.google.com; spf=none smtp.mailfrom="x;dmarc=pass"@evil.test"#;
+        assert_eq!(parse_auth_results(quoted).dmarc, "none");
+        let both = "mx.google.com; dmarc=fail; dmarc=pass";
+        assert_eq!(parse_auth_results(both).dmarc, "fail");
+    }
+
+    #[test]
+    fn a_letter_that_grows_in_lower_case_does_not_hide_a_link() {
+        let html = "\u{130}<a href=\"http://192.168.1.1/x\">a</a>";
+        assert_eq!(assess("a@b.test", "A", None, html).level, "danger");
     }
 
     #[test]

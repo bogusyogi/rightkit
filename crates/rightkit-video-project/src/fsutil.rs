@@ -35,6 +35,26 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), ProjectError> {
     })
 }
 
+/// A batch state file can arrive in an imported project, and its output key and cover path are
+/// written and deleted: the key has to be one file name, the cover that name in the batch's own
+/// covers folder. The render is only read, but a network path there would hand the person's sign-in
+/// to whoever serves it.
+#[cfg(any(test, feature = "engine-commands"))]
+pub(crate) fn batch_names_stay_inside(
+    id: &str,
+    key: &str,
+    cover: Option<&str>,
+    output: Option<&str>,
+) -> bool {
+    !output.is_some_and(|path| path.starts_with(['/', '\\']) && path[1..].starts_with(['/', '\\']))
+        && !key.contains(['/', '\\', ':', '\0'])
+        && cover.is_none_or(|cover| {
+            ["jpg", "png", "webp"]
+                .iter()
+                .any(|ext| cover == format!("exports/batches/{id}/covers/{key}.{ext}"))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +97,39 @@ mod tests {
             })
             .count();
         assert_eq!(leftovers, 0);
+    }
+
+    #[test]
+    fn a_batch_cannot_name_a_cover_or_key_outside_its_folder() {
+        let own = "exports/batches/b1/covers/main__youtube.jpg";
+        assert!(batch_names_stay_inside(
+            "b1",
+            "main__youtube",
+            Some(own),
+            Some("exports/renders/a.mp4")
+        ));
+        assert!(batch_names_stay_inside("b1", "main__youtube", None, None));
+        for output in [r"\\host\share\a.mp4", "//host/share/a.mp4"] {
+            assert!(!batch_names_stay_inside(
+                "b1",
+                "main__youtube",
+                None,
+                Some(output)
+            ));
+        }
+        for cover in [
+            "project.json",
+            "exports/batches/b1/covers/../../../../project.json",
+            "C:/Users/someone/notes.txt",
+            "exports/batches/b2/covers/main__youtube.jpg",
+        ] {
+            assert!(
+                !batch_names_stay_inside("b1", "main__youtube", Some(cover)),
+                "{cover}"
+            );
+        }
+        let climbing = "../../x__youtube";
+        let cover = format!("exports/batches/b1/covers/{climbing}.jpg");
+        assert!(!batch_names_stay_inside("b1", climbing, Some(&cover), None));
     }
 }

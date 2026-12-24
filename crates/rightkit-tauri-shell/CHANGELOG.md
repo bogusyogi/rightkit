@@ -1,6 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Settings bridge moved to `rightkit-app-settings` (feature `bridge`); `host::settings` re-exports the same names and keeps `SettingsHostService`, the `rightkit_settings_*` commands and `EVENT_SETTINGS_CHANGED`, with unchanged behaviour. Written, not compiled.
+- Additive, not compiled: `ShellBuilder::webview_policy_main_only` keeps the hardening script, the native hardening and the navigation policy to the main webview, for an app that embeds third-party pages in its own child views and popups.
+
 ## 0.8.23
+- Fix: a second launch or deep link arriving while the app was still starting crashed the handler and the link was lost. It now waits and is handled once the app's windows exist. Not compiled.
 
 - Additive, moved from an app, written, not compiled: `carry_on::CarryOn`, `first_run::FirstRun`, `windows_notices` (feature `companion`), `host::license_stored_setup`, `LegalReceiptService::from_declaration`, `b64::field`, `companion_tie::{application_of, open_application}`, `single_instance_host::{LaunchRoute, OnceArgument}`, and in `resident_attach` `blocking`, `Reply`, `LocalChild`, `exit_when_hidden` and `ResidentAttach::{begin_unless_claimed, hand_over, remote, route}`. Written, not compiled.
 - Additive, moved from a host, not compiled: `DaemonHost::handle_run_event` with `DaemonRunHost` (save the window, hold the exit back, stop the daemon, then exit), `MainReveal::open_first`, `reveal_restored` and `setup_closing` with `FirstWindow`, `instance_claim::{claim_for_app, release, OpenedLinks}`, `SetupFlag::finish`, `CommandTable::gate` and `unsupported_pro_bridge_commands!`. `MainReveal::request` takes any closure. (bogusyogi/coderight#567)
