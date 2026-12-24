@@ -13544,6 +13544,7 @@ dependencies = [
 name = "rightkit-overlay-win"
 version = "0.1.9"
 dependencies = [
+ "rightkit-a11y-win",
  "rightkit-automation",
  "rightkit-overlay",
  "rightkit-wait",
