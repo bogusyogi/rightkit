@@ -6,7 +6,7 @@ import type { ProjectShow } from "../lib/project.js";
 import { EditSession, errorText } from "./adapter.js";
 import type { CapabilityReport } from "./capabilities.js";
 import { buildEditorModel } from "./model.js";
-import { clipRanges } from "./transcript.js";
+import { clipRanges, cueIndexAt } from "./transcript.js";
 
 export type VideoTimelineTab = "transcript" | "changes" | "inspect" | "captions";
 export type VideoTimelineMode = "review" | "edit";
@@ -146,7 +146,7 @@ export function useVideoTimelineEditor({ show, previewHost, onRefresh, busy }: {
   const onPosition = useCallback((ms: number) => {
     if (liveRevision.current === revisionOwner) setPlayheadS(ms / 1000);
   }, [revisionOwner]);
-  const currentCue = cues.find((cue) => playheadS * 1000 >= cue.start_ms && playheadS * 1000 < cue.end_ms);
+  const currentCue = cues[cueIndexAt(cues, playheadS)];
   const dragTimeline = (event: ReactPointerEvent) => {
     stopResize.current?.();
     const pointer = event.pointerId; const startY = event.clientY; const startHeight = timelineHeight;

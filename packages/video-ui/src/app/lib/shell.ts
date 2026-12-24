@@ -1,11 +1,17 @@
 import { createThemeStore, type AppShellBridge } from "@rightkit/react-shell";
 import { videoAppHost } from "../../host.js";
 
-/** Persisted light/dark/system choice (same key the pre-RightKit app used, so
- *  existing users keep their theme). */
-// alwaysPaintDataTheme: false keeps the pre-0.5.0 behaviour (system leaves data-theme unset and
-// the OS decides in CSS), which brand.css and shell.css were written against.
-export const themeStore = createThemeStore({ storageKey: "cutright.theme", alwaysPaintDataTheme: false });
+/** Persisted light/dark/system choice, under the host's storage key. Undefined until `installThemeStore`. */
+export let themeStore: ReturnType<typeof createThemeStore>;
+
+/**
+ * Creates `themeStore` under the host's `storageKey`. Call it once, before the first render and before
+ * anything reads `themeStore`. `data-theme` is left unset for "system" so the OS decides in CSS.
+ */
+export function installThemeStore(storageKey: string) {
+  themeStore = createThemeStore({ storageKey, alwaysPaintDataTheme: false });
+  return themeStore;
+}
 
 /** Native side of @rightkit/react-shell: caption buttons on Windows; macOS draws
  *  its traffic lights through the overlay title bar. The caption actions reach the

@@ -19,6 +19,7 @@ export type {
 // Agent demo mode.
 export * from "./demo/bindings.js";
 export * from "./demo/useDemo.js";
+export * from "./demo/view.js";
 
 // The app's services, over the host.
 export * from "./hooks/useProgress.js";

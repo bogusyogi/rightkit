@@ -5,6 +5,8 @@ import type { PersistedOnboardingState, SettingsBackend, SettingsRevision } from
 export interface SetupRequirements {
   requiredVersion?: string;
   requiredDocumentsHash?: string;
+  /** Steps that must also be settled (completed or skipped; setting the whole setup aside settles them). */
+  requiredSteps?: readonly string[];
 }
 
 /**
@@ -14,9 +16,10 @@ export interface SetupRequirements {
 export function isSetupComplete(
   state: PersistedOnboardingState | undefined,
   licensing: boolean,
-  { requiredVersion, requiredDocumentsHash }: SetupRequirements = {},
+  { requiredVersion, requiredDocumentsHash, requiredSteps = [] }: SetupRequirements = {},
 ): boolean {
   if (!state || !isLegalAccepted(state, requiredVersion, undefined, requiredDocumentsHash)) return false;
+  if (!requiredSteps.every((step) => isStepSettled(state, step))) return false;
   return !licensing || isStepSettled({ ...state, skipped: false }, "license");
 }
 
@@ -30,16 +33,35 @@ export interface StartupGateSources {
   /** Whether licensing is configured in this build. */
   licensingEnabled: () => Promise<boolean>;
   requirements?: SetupRequirements;
+  /** How many times the read is tried before it counts as failed. Default 1. */
+  attempts?: number;
+  /** Wait between tries, in milliseconds. */
+  retryDelayMs?: number;
+  /** What a startup shows when every try failed: the `error` phase (default) or setup. */
+  failedReadShows?: "error" | "setup";
 }
 
-/** Decides what a startup shows. It never rejects: a failed read is the `error` phase. */
-export async function readStartupGate({ settings, licensingEnabled, requirements }: StartupGateSources): Promise<StartupGatePhase> {
-  try {
-    const licensing = await licensingEnabled();
-    const state = (await settings.load()).values[onboardingStateKey()] as PersistedOnboardingState | undefined;
-    return { kind: isSetupComplete(state, licensing, requirements) ? "app" : "setup", licensing };
-  } catch (error) {
-    return { kind: "error", error };
+/** Decides what a startup shows. It never rejects: a failed read is the `error` phase, or setup when asked. */
+export async function readStartupGate({
+  settings,
+  licensingEnabled,
+  requirements,
+  attempts = 1,
+  retryDelayMs = 0,
+  failedReadShows = "error",
+}: StartupGateSources): Promise<StartupGatePhase> {
+  let licensing = false;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      licensing = await licensingEnabled();
+      const state = (await settings.load()).values[onboardingStateKey()] as PersistedOnboardingState | undefined;
+      return { kind: isSetupComplete(state, licensing, requirements) ? "app" : "setup", licensing };
+    } catch (error) {
+      if (attempt >= attempts) {
+        return failedReadShows === "setup" ? { kind: "setup", licensing } : { kind: "error", error };
+      }
+      await new Promise((next) => setTimeout(next, retryDelayMs));
+    }
   }
 }
 
