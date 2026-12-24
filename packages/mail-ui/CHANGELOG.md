@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.0
+- Forward takes the message's files along, inline pictures included; files over the limit of one message are named, and if a file cannot be read the forward is not opened and the error is shown. Forwards used to leave with the text alone. Not compiled.
 - The `@rightkit/workspace-ui` peer is `>=0.5.0`.
 - **Breaking**, fix: `updateEvent` sends an `EventPatch`, only what the user changed in a calendar event.
 - Fix: Delete on a received conversation that holds an unsent reply deleted the reply for good and left the conversation. The conversation goes to Trash now, with Undo; only a thread of drafts alone is discarded. One trashed message no longer stops Delete on the rest.

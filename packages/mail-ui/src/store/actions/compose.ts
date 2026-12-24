@@ -1,13 +1,16 @@
 // Compose store actions: signature resolution, alias/contact-group warm-up, and
 // opening the compose drawer for a new message, reply, reply-all, or forward.
 import { htmlToText, isHtmlSignature, plainToHtml, signatureHtml } from "../../lib/html.js";
-import { dropLocal, entryAddress, hasContent, recipientEntries, releaseEditor, saveGmail, saveLocal, snapshot, toSendReq, track } from "../../lib/composeSession.js";
+import { ATTACHMENTS_MAX_MB, dropLocal, entryAddress, hasContent, recipientEntries, releaseEditor, saveGmail, saveLocal, snapshot, toSendReq, track } from "../../lib/composeSession.js";
 import { mailLabels } from "../../lib/host.js";
 import {
   getSignature,
   listAliases,
+  listAttachments,
+  previewAttachment,
   warmPeopleCache,
   listContactGroups,
+  type OutAttachment,
   type SendAsInfo,
   type ThreadMessage,
 } from "../../lib/ipc.js";
@@ -104,6 +107,25 @@ function replyAllRecipients(to: string, cc: string, isOwn: (address: string) => 
   const ccList = others(cc);
   if (toList.length) return { to: toList.join(", "), cc: ccList.join(", ") };
   return { to: ccList.length ? ccList.join(", ") : to, cc: "" };
+}
+
+/** The files of a message being forwarded, inline pictures included (the forward's body is text).
+ *  Files that would pass the limit of one message are named in `left`. Rejects when one cannot be read. */
+async function forwardedFiles(accountId: string, m: ThreadMessage) {
+  const files: OutAttachment[] = [];
+  const left: string[] = [];
+  if (!m.has_attachments && !(m.is_html && m.body.includes("cid:"))) return { files, left };
+  let total = 0;
+  for (const a of await listAttachments(accountId, m.message_id)) {
+    if (total + a.size > ATTACHMENTS_MAX_MB * 1024 * 1024) {
+      left.push(a.filename);
+      continue;
+    }
+    total += a.size;
+    const file = await previewAttachment(accountId, m.message_id, a.attachment_id, a.filename, a.mime_type);
+    files.push({ filename: file.filename, mimeType: file.mime_type, dataB64: file.data_b64 });
+  }
+  return { files, left };
 }
 
 // Two composers opened within one millisecond (queued mailto links) must not share a nonce: the
@@ -332,6 +354,12 @@ export function composeActions(get: StoreGet): ComposeActions {
       const hdr =
         `${mailLabels().forwardMarker}\n` +
         `${mailLabels().forwardFields(m.from_name, m.from_addr, date, thread.subject, m.to_addrs)}\n\n`;
+      // A forward without one of its files would look complete: it is not opened.
+      const forwarded = await forwardedFiles(accountId, m).catch((e) => {
+        get().setErr(String(e));
+        return null;
+      });
+      if (!forwarded) return;
       const sigv = await resolveComposeSignature(get(), accountId, accountId, loadAccountSignature);
       const currentThread = get().openThread;
       if (!currentThread || currentThread.thread_id !== thread.thread_id || currentThread.account_id !== accountId) {
@@ -340,7 +368,11 @@ export function composeActions(get: StoreGet): ComposeActions {
       get().openDraft(baseCompose(accountId, {
         subject: subj,
         ...seeded("\n\n", sigv, `${sigv ? "\n\n" : ""}${hdr}${text}`),
+        attachments: forwarded.files,
       }));
+      if (forwarded.left.length) {
+        get().setErr(mailLabels().composeAttachmentsTooLarge(forwarded.left.join(", "), ATTACHMENTS_MAX_MB));
+      }
     },
   };
 }
