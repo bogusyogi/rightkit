@@ -1,4 +1,4 @@
-import { useMemo, useRef, type KeyboardEvent, type RefObject } from "react";
+import { useMemo, useRef, type ClipboardEvent, type KeyboardEvent, type RefObject } from "react";
 import type { ComposerCompletion } from "@rightkit/agent-ui-core/lib/composer/completionRanking";
 import { planDictationInsertion } from "@rightkit/agent-ui-core/lib/voice/dictation";
 import { toast } from "@rightkit/react-shell";
@@ -6,7 +6,7 @@ import { useComposerStore } from "@rightkit/agent-ui-core/state/composerStore";
 import { useReferenceStore } from "@rightkit/agent-ui-core/state/referenceStore";
 import { toDaemonAttachments, useAttachmentStaging } from "@rightkit/agent-ui-hooks/hooks/useAttachmentStaging";
 import type { ComposerEditorHandle } from "@rightkit/agent-ui-hooks/hooks/useComposerEditorProjection";
-import { addAttachmentFiles, stagedImageReference } from "../../lib/composer/attachmentFiles.js";
+import { addAttachmentFiles, pasteIntoComposer, stagedImageReference } from "../../lib/composer/attachmentFiles.js";
 
 export type ComposerSendAction = "stop" | "queue" | "goal" | "send";
 
@@ -191,6 +191,11 @@ export function useComposerSubmit({
     }
   }
 
+  const onPaste = (
+    event: ClipboardEvent<HTMLTextAreaElement>,
+    otherwise: (event: ClipboardEvent<HTMLTextAreaElement>) => void,
+  ) => pasteIntoComposer(disabled, event, attachmentStaging.handlePaste, otherwise);
+
   function openFilePicker() {
     fileInputRef.current?.click();
   }
@@ -227,6 +232,7 @@ export function useComposerSubmit({
     sendIsDisabled,
     submit,
     onKeyDown,
+    onPaste,
     insertDictation,
   };
 }

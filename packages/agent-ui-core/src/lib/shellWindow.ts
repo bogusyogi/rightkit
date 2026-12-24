@@ -35,3 +35,10 @@ export const quietWindowControls = {
   toggleMaximize: () => shellWindowActionQuietly("toggle-maximize"),
   close: closeShellWindowQuietly,
 };
+
+/** Caption-button handlers for a window that may only be closed, such as a first-run window. */
+export const closeOnlyWindowControls = {
+  minimize: async () => {},
+  toggleMaximize: async () => {},
+  close: closeShellWindowQuietly,
+};

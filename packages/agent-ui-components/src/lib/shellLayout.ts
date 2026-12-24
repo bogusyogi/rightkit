@@ -138,3 +138,16 @@ export function activateTitleBarTool<Panel extends string>(
   if (id === "terminal") actions.toggleTerminal();
   else actions.togglePanel(id as Panel);
 }
+
+/** Moves to a workspace, then starts a session there with the host's chosen driver. */
+export function startSessionInWorkspace<Driver>(
+  path: string,
+  host: {
+    setWorkspace: (path: string) => void;
+    newSession: (driverKind: Driver) => void;
+    driverKind: Driver;
+  },
+): void {
+  host.setWorkspace(path);
+  host.newSession(host.driverKind);
+}

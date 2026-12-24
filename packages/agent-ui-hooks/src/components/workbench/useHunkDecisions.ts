@@ -3,6 +3,11 @@ import type { DiffHunk, DiffHunkDecision, DiffRow } from "./diffModel.js";
 
 export type HunkDecisionState = DiffHunkDecision | "pending" | "error";
 
+/** A hunk takes no further decision while one is being applied. */
+export function hunkDecisionBlocked(state: HunkDecisionState | undefined): boolean {
+  return state === "pending";
+}
+
 /** The rows of a hunk without its hunk and file header lines. */
 export function hunkBodyRows(rows: readonly DiffRow[]): DiffRow[] {
   return rows.filter((row) => row.kind !== "hunk" && row.kind !== "file");

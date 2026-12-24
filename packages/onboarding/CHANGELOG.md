@@ -5,6 +5,8 @@
 - Moved from an app, additive, not compiled: `readStartupGate` takes `attempts`, `retryDelayMs` and `failedReadShows`, and `isSetupComplete` takes `requiredSteps`. Defaults behave as before.
 - Written, not compiled. `OnboardingStep.finishRefusal`: the framework refuses to finish with that message until the step has reported ready. Additive.
 - Written, not compiled. `useOnboardingPermissions` and `useSetupRecording` take `step` (`SetupDeviceStep`: `"hardware"` or `"controls"`) in place of the `onMicStep` and `onShortcutsStep` booleans, so a host no longer maps step ids. Additive.
+- `rosterStatusLine`, moved from a host app. Additive. Not compiled.
+- `licenseStep` takes `error`, a host licence failure shown under the step. Additive. Not compiled.
 - Written, not compiled. `useLegalReceiptGate` takes `recheckWhen`.
 - `LegalReceiptBoundary`: the first-run legal gate as a component (nothing while the receipt is read, `required` while it is not current, the children once it is). Additive. Written, not compiled.
 - Moved from an app, not compiled: `openSetupUnlessAccepted`, `rerunSetup`, `useReopenableSetup`, `startupStillNeeded`; `./speech` `micMeterFree`.

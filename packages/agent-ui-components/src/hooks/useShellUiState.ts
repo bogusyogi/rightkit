@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { SettingsTab } from "../components/settings/types.js";
 import type { Pane } from "@rightkit/agent-ui-workbench/components/workbench/WorkbenchContentProps";
 
@@ -68,4 +68,17 @@ function toSettingsTab(value: string | null): SettingsTab | null {
     value === "workspace"
     ? value
     : null;
+}
+
+/** The settings dialog: asking for a tab opens the dialog on it, asking for none leaves the last one. */
+export function useSettingsModal(setSettingsTab: (tab: SettingsTab) => void) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const openSettings = useCallback(
+    (tab?: SettingsTab) => {
+      if (tab) setSettingsTab(tab);
+      setSettingsOpen(true);
+    },
+    [setSettingsTab],
+  );
+  return { settingsOpen, setSettingsOpen, openSettings };
 }

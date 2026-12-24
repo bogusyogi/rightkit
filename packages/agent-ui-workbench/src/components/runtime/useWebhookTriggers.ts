@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { usePendingConfirm } from "@rightkit/agent-ui-core/hooks/usePendingConfirm";
+import { scheduleIdFixed } from "./scheduleDraft.js";
 import type { WebhookTrigger } from "@rightkit/agent-ui-core/lib/types";
 import type { WebhookTriggerDraft } from "@rightkit/agent-ui-hooks/hooks/useRuntimeAggregates";
 
@@ -18,14 +19,25 @@ export function recentDeliveries<Row>(audit: Row[]): Row[] {
 }
 export interface UseWebhookTriggersOptions {
   connected: boolean;
+  loading: boolean;
   daemonUrl: string;
   pendingId: string | null;
   draft: WebhookTriggerDraft;
   onDelete: (id: string) => void;
 }
 
+/** A refresh needs a connection and no load in flight. */
+export function canRefreshTriggers(connected: boolean, loading: boolean): boolean {
+  return connected && !loading;
+}
+
+/** A trigger's id cannot change while it is edited or saved. */
+export function triggerIdLocked(draft: { editingId?: string | null }, saving: boolean): boolean {
+  return scheduleIdFixed(draft) || saving;
+}
+
 /** Pending-delete and copied state, the save rule and the endpoint copy of a webhook trigger panel. */
-export function useWebhookTriggers({ connected, daemonUrl, pendingId, draft, onDelete }: UseWebhookTriggersOptions) {
+export function useWebhookTriggers({ connected, loading, daemonUrl, pendingId, draft, onDelete }: UseWebhookTriggersOptions) {
   const { pending: pendingDelete, ask: requestDelete, cancel: cancelDelete, confirm: confirmDelete } =
     usePendingConfirm<string>(onDelete);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -48,7 +60,19 @@ export function useWebhookTriggers({ connected, daemonUrl, pendingId, draft, onD
     }
   };
 
-  return { pendingDelete, requestDelete, cancelDelete, confirmDelete, deleting, copiedId, saving, canSave, copyEndpoint };
+  return {
+    canRefresh: canRefreshTriggers(connected, loading),
+    idLocked: triggerIdLocked(draft, saving),
+    pendingDelete,
+    requestDelete,
+    cancelDelete,
+    confirmDelete,
+    deleting,
+    copiedId,
+    saving,
+    canSave,
+    copyEndpoint,
+  };
 }
 
 export function toTriggerProvider(value: string): "github" | "generic" {

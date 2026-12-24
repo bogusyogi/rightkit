@@ -19,6 +19,11 @@ export function goalRunAction(status: string | undefined): "pause" | "resume" | 
   return status === "paused" ? "resume" : null;
 }
 
+/** Sub-agent activity is shown only while the session is working. */
+export function shownAgents<Agent>(agents: Agent[], isWorking: boolean): Agent[] {
+  return isWorking ? agents : [];
+}
+
 /** Agent and goal activity: running set, token total, live elapsed clock and goal editing. */
 export function useActivityStack({
   agents,

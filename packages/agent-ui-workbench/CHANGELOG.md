@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- **Breaking (unpublished):** `turnResultSections` takes `entries` and returns `changes` and a named reviewer; added `turnTestsReading`. Not compiled.
+- Added `turnResultSections`, `submitStructuredAnswers`, `driverStripButtons`, `scheduleIdFixed`, `canRefreshTriggers` and `triggerIdLocked`, moved from the desktop app. **Breaking:** `useStructuredAnswers().answers` is replaced by `submit(onSubmit)`; `useDriverLifecycleStrip().showRetry` is replaced by `buttons`; `useWebhookTriggers` now requires `loading`. It also returns `canRefresh` and `idLocked`. Not compiled.
+- Moved from the desktop app, not compiled: `toolResultKind`, `toolResultText`, `messageCopyText`, `sameGroupViewProps`, `useStepDisclosure`, `toolCallDisplay`, `editedFilesReviewHandler` and `textReferenceParts`.
+- Added `useCompetingTaskSelection`, moved from the desktop app. Not compiled.
 - `components/workbench/useCompetingResults` exports `hostCompetingResultsClient`, moved from the desktop app. Not compiled.
 - Breaking: `components/workbench/useCopyState` moved to `@rightkit/agent-ui-core/hooks/useCopyState`; `useWebhookTriggers` takes `onDelete` and returns `requestDelete`, `cancelDelete`, `confirmDelete`; `useReviewRoom` uses the shared shell's room commands unless a transport is passed (`hostReviewRoomTransport`). Not compiled.
 - Added `driverSurfaces`, `sessionBadgeValue`, `awaySummaryState`, `extractCommandExit` and `useSessionToolApproval`, moved from the desktop app; `useBlindCompare` returns `isWinner`, `useReferenceChip` returns `isTag` and `tagOpens`. Not compiled.

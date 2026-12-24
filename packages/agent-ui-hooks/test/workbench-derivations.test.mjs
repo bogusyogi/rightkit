@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { preferClaudeUsage } from "@rightkit/agent-ui-hooks/hooks/useClaudeSessionUsage";
 import { engineState } from "@rightkit/agent-ui-hooks/hooks/useDaemonConnection";
+import { hunkDecisionBlocked } from "@rightkit/agent-ui-hooks/components/workbench/useHunkDecisions";
 import {
   isSessionEmpty,
   latestTurnTests,
@@ -42,4 +43,8 @@ test("a session with an approval, a goal or streaming text is not empty", () => 
   for (const part of [{ messages: [{}] }, { streamingText: "x" }, { pendingApproval: {} }, { activeGoal: {} }]) {
     assert.equal(isSessionEmpty({ ...empty, ...part }), false);
   }
+});
+
+test("a hunk takes no further decision while one is being applied", () => {
+  assert.deepEqual(["pending", "approve", "error", undefined].map(hunkDecisionBlocked), [true, false, false, false]);
 });

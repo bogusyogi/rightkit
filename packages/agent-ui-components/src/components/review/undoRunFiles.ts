@@ -73,3 +73,15 @@ export function undoRunNotice(
     ? { message: wording.reverted(outcome.reverted), tone: "success" }
     : { message: wording.partly(outcome.reverted, outcome.failed), tone: "error" };
 }
+
+/** Undo those files and tell the user what happened, through the host's notifier. */
+export async function reportUndoRunFiles(
+  config: Parameters<typeof undoRunFiles>[0],
+  workspaceRoot: Parameters<typeof undoRunFiles>[1],
+  files: Parameters<typeof undoRunFiles>[2],
+  wording: UndoRunNoticeWording,
+  notify: (message: string, tone: "error" | "info" | "success") => void,
+): Promise<void> {
+  const notice = undoRunNotice(await undoRunFiles(config, workspaceRoot, files), wording);
+  notify(notice.message, notice.tone);
+}

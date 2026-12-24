@@ -1,6 +1,11 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Recovery view offers, conductor row state, menu picks, composer prompt choice, external conductor notice, compaction offer and disabled paste move from the desktop app. `modelMenuActions` returns `openModelSettings`. Not compiled.
+- Rules moved from the desktop app: browser control gating, template row and export rules, review and attention action gating, delivery trust fallback, agent reply state, recovery form exits, sub-agent visibility and the conductor menu. **Breaking:** `useHarnessStatus` takes `providerId` and `providerIds` instead of `target`. Not compiled.
+- Added `runMenuAction` to `useSessionDialogs`, `useOpenDiagnostics`, `useWorkspaceFileReveal`, `startSessionInWorkspace`, `isConductorModelSelected`, `dismissModelMenu` and `reportUndoRunFiles`. Moved from the desktop app. Not compiled.
+- Moved from the desktop app, not compiled: `components/useTranscriptRows`, `components/codeLines`, `useFixedRows` and `windowsFixedRows`; `useEnvironmentsPanel` returns `canAct`, `canUse` and `toggleRunLogs`; `useBotsPane` returns its draft edits; the files tree hooks decide the context action, picker closing and which view to show, and export `filesRowElementId`.
+- New `hooks/app/useAppSessionEvents` (which stores each session event reaches), `hooks/app/useSessionViewState` (edits are asked for by default), `useSettingsModal` in `hooks/useShellUiState` and `useConnectionRecovery` in `hooks/useRecoveryScreen`. Moved from the desktop app. Not compiled.
 - `useDockSurfaces` returns `activeToolPanel`, `agentsPanelOpen`, `railShown` and `toggleMaximized`; `lib/shellLayout` adds `dockPresentation`, `headerToolsShown` and `maximizeToggled`; `EMPTY_PLUGIN_INSTALL_DRAFT` is exported; `useReviewPane` clears a pending undo on undo and on picking a file; `useBrowserPane` returns `cancelProfileShare` in place of the two confirm setters. Not compiled.
 - Added `groupMatchCount`, `searchHitRow`, `sessionRowTags` and `modelOptionState`; `useAttentionPanel` returns `snoozeControl`. Moved from the desktop app. Not compiled.
 - `SettingsNavItem` takes the host's icon type, `SettingsNavGroup` its group ids and `navItemForTab` its item list; `SkillsView` comes from `@rightkit/agent-ui-settings`. Not compiled.

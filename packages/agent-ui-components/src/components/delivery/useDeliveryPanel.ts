@@ -2,6 +2,11 @@ import { useEffect, useState } from "react";
 import { useDeliveryStore } from "@rightkit/agent-ui-core/state/deliveryStore";
 import type { DaemonConfig, DeliveryHostKind } from "@rightkit/agent-ui-core/lib/types";
 
+/** A workspace whose trust the engine does not report is not trusted. */
+export function deliveryTrustLabel(snapshot: { authority: { trustLabel?: string | null } } | null | undefined): string {
+  return snapshot?.authority.trustLabel ?? "untrusted";
+}
+
 /** Delivery pane behaviour: snapshot loading, form fields, capability gates and every git and pull-request action. */
 export function useDeliveryPanel(
   config: DaemonConfig | null,
@@ -98,6 +103,7 @@ export function useDeliveryPanel(
   };
 
   return {
+    trustLabel: deliveryTrustLabel(snapshot),
     snapshot,
     snapshotPending: store.snapshotPending,
     history: store.history,

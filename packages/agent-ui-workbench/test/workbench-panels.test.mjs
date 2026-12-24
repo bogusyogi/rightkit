@@ -2,7 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildStageDiffHunkPayload, looksLikeDiff, parseDiffHunks, parseDiffRows } from "@rightkit/agent-ui-hooks/components/workbench/diffModel";
 import { deletePlanStep, movePlanStep, parseEditablePlan, updatePlanStep } from "../dist/components/workbench/planEditing.js";
-import { buildStructuredQuestionAnswers } from "../dist/components/workbench/structuredAnswers.js";
+import { buildStructuredQuestionAnswers, submitStructuredAnswers } from "../dist/components/workbench/structuredAnswers.js";
+import { turnResultSections, turnTestsReading } from "../dist/components/workbench/useResultSummary.js";
+import { driverStripButtons } from "../dist/components/workbench/useDriverLifecycleStrip.js";
+import { scheduleIdFixed } from "../dist/components/runtime/scheduleDraft.js";
+import { canRefreshTriggers, triggerIdLocked } from "../dist/components/runtime/useWebhookTriggers.js";
 import { preferenceManifest, validateApplyResponse } from "../dist/components/runtime/contextAdmission.js";
 import { inboxKindLabel, summarizeWorkflowVersion } from "../dist/components/runtime/WorkflowControlPanels.js";
 import { parseMarkdown } from "../dist/components/runtime/markdownArtifact.js";
@@ -169,4 +173,43 @@ test("only a run with an artifact opens one, and a bound spec is not bound again
   assert.equal(canOpenRunArtifact({ resultArtifactId: "a1" }), true);
   assert.equal(canBindSessionSpec({ selectedIsBound: true }), false);
   assert.equal(canBindSessionSpec({ selectedIsBound: false }), true);
+});
+
+test("a goal check replaces the reviewer, and an unknown reviewer is not shown", () => {
+  const reviewer = { role: "reviewer", model: null };
+  const entries = [{ additions: 2, deletions: 1 }];
+  assert.deepEqual(turnResultSections({ goalVerification: "failed", reviewer, entries }), {
+    goalCheck: "failed", reviewedBy: undefined, changes: { files: 1, additions: 2, deletions: 1 }, hasChanges: true,
+  });
+  assert.deepEqual(turnResultSections({ goalVerification: null, reviewer, entries: undefined }).reviewedBy, { role: "reviewer", name: "reviewer" });
+  assert.equal(turnResultSections({ goalVerification: null, reviewer: null, entries: [] }).reviewedBy, null);
+  assert.equal(turnResultSections({ goalVerification: undefined, reviewer: undefined, entries: [] }).hasChanges, false);
+});
+
+test("a failed run reads the runner's words over the count", () => {
+  assert.deepEqual(turnTestsReading({ failed: 2, passed: 1, outcome: "failed", words: "2 broke" }), { failed: true, words: "2 broke", count: 2 });
+  assert.deepEqual(turnTestsReading({ failed: 0, passed: 3, outcome: "passed", words: "ok" }), { failed: false, words: null, count: 3 });
+});
+
+test("incomplete answers are never submitted", () => {
+  const questions = [{ question: "?", multiSelect: false, options: [] }];
+  const sent = [];
+  for (const state of [{ selected: [], otherText: "" }, { selected: ["Other"], otherText: "  " }, { selected: ["Other"], otherText: "mine" }]) {
+    submitStructuredAnswers(questions, [state], "Other", (answers) => sent.push(answers));
+  }
+  assert.deepEqual(sent, [{ 0: "mine" }]);
+});
+
+test("a recovery action replaces Retry and Manage", () => {
+  assert.deepEqual(driverStripButtons("lease_expired", true), { recovery: true, retry: false, manage: false });
+  assert.deepEqual(driverStripButtons(null, true), { recovery: false, retry: true, manage: true });
+  assert.deepEqual(driverStripButtons(null, false), { recovery: false, retry: false, manage: true });
+});
+
+test("an id is fixed while editing, and triggers refresh only when connected and idle", () => {
+  assert.equal(scheduleIdFixed({ editingId: "a" }), true);
+  assert.equal(scheduleIdFixed({ editingId: null }), false);
+  assert.equal(triggerIdLocked({ editingId: null }, true), true);
+  assert.equal(triggerIdLocked({ editingId: null }, false), false);
+  assert.deepEqual([[true, false], [true, true], [false, false]].map(([connected, loading]) => canRefreshTriggers(connected, loading)), [true, false, false]);
 });

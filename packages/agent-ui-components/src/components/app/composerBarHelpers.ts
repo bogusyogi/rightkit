@@ -196,3 +196,8 @@ export function pickPopoverItem(
   else if (item.kind === "mention") handlers.onPickMention(item.mention);
   else handlers.onPickSkill(item.skill);
 }
+
+/** Compaction is offered only when it is possible and the host can carry it out. */
+export function offersCompaction(onCompact: (() => void) | undefined, canCompact: boolean): boolean {
+  return canCompact && Boolean(onCompact);
+}
