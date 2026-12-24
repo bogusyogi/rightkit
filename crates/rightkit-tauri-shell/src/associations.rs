@@ -538,19 +538,31 @@ mod platform {
         )
     }
 
+    // Both run on reused worker threads, which have no autorelease pool of their own.
     pub fn status(
         bundle_id: &str,
         groups: &[AssociationGroup],
     ) -> Result<AssociationStatus, ShellError> {
-        Ok(AssociationStatus {
-            groups: groups
-                .iter()
-                .map(|g| group_status(g, bundle_id, group_targets(g), &mac::preferred_handler))
-                .collect(),
+        objc2::rc::autoreleasepool(|_| {
+            Ok(AssociationStatus {
+                groups: groups
+                    .iter()
+                    .map(|g| group_status(g, bundle_id, group_targets(g), &mac::preferred_handler))
+                    .collect(),
+            })
         })
     }
 
     pub fn set_defaults<R: Runtime>(
+        app: &AppHandle<R>,
+        spec: &AssociationSpec,
+        groups: &[AssociationGroup],
+        timeout: Duration,
+    ) -> Result<SetResult, ShellError> {
+        objc2::rc::autoreleasepool(|_| set_defaults_pooled(app, spec, groups, timeout))
+    }
+
+    fn set_defaults_pooled<R: Runtime>(
         app: &AppHandle<R>,
         spec: &AssociationSpec,
         groups: &[AssociationGroup],

@@ -213,13 +213,25 @@ pub(crate) fn to_top_left(b: CGRect) -> OcrRect {
 /// order. Split out from [`recognize`] so the health check can use it without
 /// recursing back into the health check.
 fn recognize_lines(img: &RgbImage) -> Result<Vec<OcrLine>, String> {
+    if is_tall(img.width(), img.height()) {
+        return recognize_banded(img);
+    }
     // Vision's accurate recognizer can spend tens of seconds and then return
     // CRImageReaderError for full 300-dpi pages. A normalized rect is invariant
     // under this downscale, so keep accurate recognition while bounding its
     // input to a document-sized raster. This is macOS-only; Windows owns its
     // own platform dimension guard in win_native.rs.
-    let prepared = prepare_for_vision(img);
-    let cg = cg_image_from_rgb(&prepared)?;
+    recognize_raster(&prepare_for_vision(img))
+}
+
+/// One Vision request over exactly these pixels.
+fn recognize_raster(prepared: &RgbImage) -> Result<Vec<OcrLine>, String> {
+    // Callers run this on long-lived worker threads, which have no autorelease pool of their own.
+    objc2::rc::autoreleasepool(|_| recognize_raster_pooled(prepared))
+}
+
+fn recognize_raster_pooled(prepared: &RgbImage) -> Result<Vec<OcrLine>, String> {
+    let cg = cg_image_from_rgb(prepared)?;
 
     unsafe {
         // Empty options dictionary; the image is already device-RGB with no EXIF
@@ -286,6 +298,133 @@ fn recognize_lines(img: &RgbImage) -> Result<Vec<OcrLine>, String> {
         }
         Ok(lines)
     }
+}
+
+/// Height of one band of a tall page, and how much neighbouring bands share (more than a line).
+const BAND_HEIGHT: u32 = MAX_VISION_DIMENSION;
+const BAND_OVERLAP: u32 = 200;
+/// A line this close to a cut is taken to be cut in two by it, in pixels.
+const CUT_MARGIN: f32 = 4.0;
+
+/// A page shrunk whole to [`MAX_VISION_DIMENSION`] loses its text when it is much taller than
+/// wide (a full-page screenshot). A4 (1.41) stays whole.
+fn is_tall(width: u32, height: u32) -> bool {
+    height > MAX_VISION_DIMENSION && u64::from(height) * 2 > u64::from(width) * 3
+}
+
+/// Overlapping `(top, bottom)` rows covering `height`.
+fn band_spans(height: u32) -> Vec<(u32, u32)> {
+    let mut spans = Vec::new();
+    let mut top = 0;
+    loop {
+        let bottom = (top + BAND_HEIGHT).min(height);
+        spans.push((top, bottom));
+        if bottom >= height {
+            return spans;
+        }
+        top += BAND_HEIGHT - BAND_OVERLAP;
+    }
+}
+
+/// A line found in one band, placed on the whole page.
+struct BandLine {
+    band: usize,
+    /// It touches a cut, so it may be only part of a line.
+    cut: bool,
+    line: OcrLine,
+}
+
+fn place_on_page(
+    mut line: OcrLine,
+    band: usize,
+    (top, bottom): (u32, u32),
+    page_height: u32,
+) -> BandLine {
+    let band_height = (bottom - top) as f32;
+    let upper = line.rect.y * band_height;
+    let lower = (line.rect.y + line.rect.height) * band_height;
+    let cut = (top > 0 && upper <= CUT_MARGIN)
+        || (bottom < page_height && lower >= band_height - CUT_MARGIN);
+    line.rect.y = (top as f32 + upper) / page_height as f32;
+    line.rect.height = (lower - upper) / page_height as f32;
+    BandLine { band, cut, line }
+}
+
+/// Share of the smaller box that the two boxes have in common.
+fn covered(a: OcrRect, b: OcrRect) -> f32 {
+    let width = ((a.x + a.width).min(b.x + b.width) - a.x.max(b.x)).max(0.0);
+    let height = ((a.y + a.height).min(b.y + b.height) - a.y.max(b.y)).max(0.0);
+    let smaller = (a.width * a.height).min(b.width * b.height);
+    if smaller > 0.0 {
+        width * height / smaller
+    } else {
+        0.0
+    }
+}
+
+/// Keep one copy of each line two bands both saw: the whole one before a cut one, then the larger.
+/// A cut piece stays when nothing covers it.
+fn merge_bands(mut found: Vec<BandLine>) -> Vec<OcrLine> {
+    let area = |l: &BandLine| l.line.rect.width * l.line.rect.height;
+    found.sort_by(|a, b| a.cut.cmp(&b.cut).then(area(b).total_cmp(&area(a))));
+    let mut kept: Vec<BandLine> = Vec::new();
+    for next in found {
+        let seen = kept
+            .iter()
+            .any(|k| k.band != next.band && covered(k.line.rect, next.line.rect) >= 0.6);
+        if !seen {
+            kept.push(next);
+        }
+    }
+    reading_order(kept.into_iter().map(|k| k.line).collect())
+}
+
+/// Top to bottom by row, left to right within one. A line is in a row when it shares more than half
+/// the smaller height with the row's first line: boxes of one printed line rarely start level.
+fn reading_order(mut lines: Vec<OcrLine>) -> Vec<OcrLine> {
+    let middle = |l: &OcrLine| l.rect.y + l.rect.height / 2.0;
+    lines.sort_by(|a, b| middle(a).total_cmp(&middle(b)));
+    let mut rows: Vec<Vec<OcrLine>> = Vec::new();
+    for line in lines {
+        match rows.last_mut() {
+            Some(row) if same_row(row[0].rect, line.rect) => row.push(line),
+            _ => rows.push(vec![line]),
+        }
+    }
+    for row in &mut rows {
+        row.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
+    }
+    rows.concat()
+}
+
+fn same_row(a: OcrRect, b: OcrRect) -> bool {
+    let shared = (a.y + a.height).min(b.y + b.height) - a.y.max(b.y);
+    shared * 2.0 > a.height.min(b.height)
+}
+
+/// Read a tall page in horizontal bands. It is never cut vertically: that would split every line.
+fn recognize_banded(img: &RgbImage) -> Result<Vec<OcrLine>, String> {
+    let page = if img.width() > MAX_VISION_DIMENSION {
+        let scale = f64::from(MAX_VISION_DIMENSION) / f64::from(img.width());
+        let height = (f64::from(img.height()) * scale).round().max(1.0) as u32;
+        Cow::Owned(imageops::resize(
+            img,
+            MAX_VISION_DIMENSION,
+            height,
+            imageops::FilterType::Lanczos3,
+        ))
+    } else {
+        Cow::Borrowed(img)
+    };
+    let mut found = Vec::new();
+    for (band, (top, bottom)) in band_spans(page.height()).into_iter().enumerate() {
+        let pixels =
+            imageops::crop_imm(page.as_ref(), 0, top, page.width(), bottom - top).to_image();
+        for line in recognize_raster(&pixels)? {
+            found.push(place_on_page(line, band, (top, bottom), page.height()));
+        }
+    }
+    Ok(merge_bands(found))
 }
 
 /// Keep Vision accurate without handing its image reader an oversized page.
@@ -371,4 +510,82 @@ fn cg_image_from_rgb(img: &RgbImage) -> Result<CFRetained<CGImage>, String> {
 /// Embedded known-text PNG used for the Vision health canary.
 pub fn canary_png() -> &'static [u8] {
     include_bytes!("assets/vision_canary.png")
+}
+
+#[cfg(test)]
+mod band_tests {
+    use super::*;
+
+    fn line(text: &str, y: f32, height: f32) -> OcrLine {
+        OcrLine {
+            text: text.into(),
+            rect: OcrRect {
+                x: 0.1,
+                y,
+                width: 0.5,
+                height,
+            },
+            confidence: None,
+        }
+    }
+
+    #[test]
+    fn only_pages_much_taller_than_wide_are_banded() {
+        assert!(is_tall(1440, 9000));
+        assert!(!is_tall(2480, 3508), "A4 stays whole");
+        assert!(!is_tall(9000, 1440));
+        assert!(!is_tall(600, 1800));
+        assert_eq!(band_spans(3500), [(0, 1800), (1600, 3400), (3200, 3500)]);
+    }
+
+    #[test]
+    fn a_line_in_the_overlap_is_kept_once_and_whole() {
+        // Page 3400 high. The first band ends at 1800 and cuts a line at rows 1780..1820.
+        let cut = place_on_page(
+            line("half", 1780.0 / 1800.0, 20.0 / 1800.0),
+            0,
+            (0, 1800),
+            3400,
+        );
+        let whole = place_on_page(
+            line("whole", 180.0 / 1800.0, 40.0 / 1800.0),
+            1,
+            (1600, 3400),
+            3400,
+        );
+        let alone = place_on_page(line("top", 0.0, 0.01), 0, (0, 1800), 3400);
+        assert!(cut.cut && !whole.cut && !alone.cut);
+        let lines = merge_bands(vec![cut, whole, alone]);
+        let text: Vec<_> = lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(text, ["top", "whole"]);
+        assert!((lines[1].rect.y - 1780.0 / 3400.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_row_reads_left_to_right_when_its_right_side_starts_higher() {
+        let at = |text: &str, x: f32, y: f32| {
+            let mut found = BandLine {
+                band: 0,
+                cut: false,
+                line: line(text, y, 0.02),
+            };
+            found.line.rect.x = x;
+            found.line.rect.width = 0.2;
+            found
+        };
+        let lines = merge_bands(vec![
+            at("4.50", 0.7, 0.0997),
+            at("Tea", 0.1, 0.1),
+            at("3.00", 0.7, 0.1497),
+            at("Milk", 0.1, 0.15),
+        ]);
+        let text: Vec<_> = lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(text, ["Tea", "4.50", "Milk", "3.00"]);
+    }
+
+    #[test]
+    fn a_cut_piece_nothing_covers_is_kept() {
+        let cut = place_on_page(line("piece", 0.99, 0.01), 0, (0, 1800), 3400);
+        assert_eq!(merge_bands(vec![cut]).len(), 1);
+    }
 }

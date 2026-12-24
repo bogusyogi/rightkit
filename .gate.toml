@@ -96,6 +96,12 @@ reads = [
   "packages/release/secret-scan.mjs", "scripts/preflight.mjs",
 ]
 
+# What the daily Chrome update may write, restore and commit.
+[[check]]
+id = "chrome-update-stage"
+kind = "node"
+cmd = "node --test scripts/ci/chrome-update-stage.test.mjs"
+reads = ["scripts/ci/chrome-update-stage.test.mjs", "scripts/ci/chrome-update.mjs"]
 [[check]]
 id = "ci-gate-start"
 kind = "node"
@@ -1140,7 +1146,9 @@ package = [
 features = "assemble,browser-source,encode,engine-commands,project,server"
 
 [workspace.rightkit-http]
-features = "async,gzip,untrusted"
+features = "async,gzip,http2,untrusted"
+[workspace.rightkit-notifications]
+features = "apns-http"
 
 [workspace.rightkit-oauth]
 features = "gateway-async,google,server"

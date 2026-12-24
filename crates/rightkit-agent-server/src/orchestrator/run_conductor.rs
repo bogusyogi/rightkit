@@ -539,19 +539,15 @@ impl DaemonState {
         );
         let memory_context =
             rightkit_memory_client::backend::CallContext::after(std::time::Duration::from_secs(5));
+        // The run belongs to its workspace: an unscoped write is global and reaches every other.
         let memory_error = match self
             .memory_backend
-            .remember(
+            .save(
                 &memory_context,
+                "",
                 &memory_content,
-                vec![
-                    "conductor".to_string(),
-                    if goal_complete {
-                        "completed".to_string()
-                    } else {
-                        "incomplete".to_string()
-                    },
-                ],
+                &rightkit_memory_client::backend::path_to_scope(&session.workspace_root),
+                rightkit_memory_client::backend::MemoryTier::Episodic,
             )
             .await
         {

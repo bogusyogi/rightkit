@@ -26,9 +26,13 @@
 //! Ownership and cleanup: the reservation is exclusive, so a file this run holds is provably its
 //! own, and two runs never share a path. The record stays until the file is removed, so it is
 //! there for the whole engine read. If the process dies mid-run, [`sweep_dead_runs`] removes the
-//! file when a later start finds the recorded process confirmed dead; it keeps the files of this
-//! process and of any live or unprovable process, so a start never removes a file a finishing run
-//! is still reading. Nothing here sweeps by extension.
+//! file when a later start, before or after a reboot, finds the recorded process confirmed dead;
+//! it keeps the files of this process and of any live or unprovable process, so a start never
+//! removes a file a finishing run is still reading. Nothing here sweeps by extension.
+//!
+//! `pcm_dir` **must be a folder only this computer writes**, such as the app's per-user app-data
+//! folder, never one shared with another computer, a container or a sandbox: the sweep would
+//! remove the recording such a writer is still using.
 //!
 //! Privacy: `pcm_dir` is made owner-only with `rightkit_fs::ensure_private_dir` (Unix mode 0700,
 //! Windows protected owner-only ACL; a symlinked leaf is refused, and on macOS a parent ACL that
@@ -108,7 +112,8 @@ pub enum ResidentFailure {
 
 /// The host side of [`finish`].
 pub struct SessionHooks<'a, T> {
-    /// Directory the owned PCM files are created in. Created if missing.
+    /// Directory the owned PCM files are created in. Created if missing. Must be a folder only
+    /// this computer writes (see the module docs).
     pub pcm_dir: &'a Path,
     /// Ownership label recorded with each run and matched by [`sweep_dead_runs`]. Non-empty, one
     /// line, no control characters; otherwise the write is refused (`PcmWriteFailed`).
@@ -187,8 +192,10 @@ fn discard(pcm: OwnedTemp) -> Cleanup {
 /// cannot be established are kept, as is anything without a record. Returns how many files were
 /// removed; an unreadable directory removes none. Call it from the recorder start hook instead of
 /// a sweep by extension.
+///
+/// `dir` must be a folder only this computer writes: files left before a reboot are removed too.
 pub fn sweep_dead_runs(dir: &Path, owner: &str) -> usize {
-    rightkit_fs::sweep_owned_temps(dir, owner)
+    rightkit_fs::sweep_owned_temps_in_local_only_dir(dir, owner)
         .map(|report| report.removed)
         .unwrap_or(0)
 }
@@ -281,5 +288,46 @@ pub fn finish<T: CalibrationReport>(
             error,
             cleanup,
         },
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{sweep_dead_runs, OwnedTemp};
+
+    #[test]
+    fn a_recording_left_before_a_reboot_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let reserved =
+            OwnedTemp::create(&dir.path().join("session.pcm"), "test:calibration").unwrap();
+        let left = reserved.path().to_path_buf();
+        std::mem::forget(reserved);
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let dead = child.id();
+        child.wait().unwrap();
+        let mut record = left.clone().into_os_string();
+        record.push(".rkowner");
+        let text = std::fs::read_to_string(&record).unwrap();
+        // Removal needs both; a Linux container without a machine id records none.
+        let removable = text.contains("\nhost=") && text.contains("\nmachine=");
+        let edited: String = text
+            .lines()
+            .map(|line| {
+                if line.starts_with("pid=") {
+                    format!("pid={dead}\n")
+                } else if line.starts_with("boot=") {
+                    format!("boot={}\n", "0".repeat(64))
+                } else {
+                    format!("{line}\n")
+                }
+            })
+            .collect();
+        std::fs::write(&record, edited).unwrap();
+
+        assert_eq!(
+            sweep_dead_runs(dir.path(), "test:calibration"),
+            usize::from(removable)
+        );
+        assert_eq!(left.exists(), !removable);
     }
 }

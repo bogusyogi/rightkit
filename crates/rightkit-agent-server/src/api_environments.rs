@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tokio::io::AsyncReadExt;
 
-use crate::api::{lock_recover, parse_workspace_trust_label, DaemonState};
+use crate::api::DaemonState;
 use crate::api_permissions::enforce_trusted_source_authority;
 
 pub fn environments_routes() -> Router<DaemonState> {
@@ -1267,14 +1267,7 @@ fn state_workspace_trust(state: &DaemonState, workspace_root: &str) -> Environme
             rightkit_agent_policy::WorkspaceTrust::Untrusted => EnvironmentTrustLevel::Untrusted,
         };
     }
-    // Rule 60: the nearest recorded ancestor decides.
-    let trust = {
-        let store = lock_recover(&state.workspace_trust_store, "state.workspace_trust_store");
-        rightkit_agent_config::nearest_trust_record(workspace_root, |key| store.projects.get(key))
-            .and_then(|record| parse_workspace_trust_label(&record.trust))
-    }
-    .unwrap_or(rightkit_agent_policy::WorkspaceTrust::Untrusted);
-    match trust {
+    match state.workspace_trust_for(workspace_root) {
         rightkit_agent_policy::WorkspaceTrust::Trusted => EnvironmentTrustLevel::Trusted,
         rightkit_agent_policy::WorkspaceTrust::Sandboxed => EnvironmentTrustLevel::Sandboxed,
         rightkit_agent_policy::WorkspaceTrust::Locked => EnvironmentTrustLevel::Locked,
@@ -1504,4 +1497,37 @@ fn now_iso() -> String {
         .map(|d| d.as_secs())
         .unwrap_or_default();
     format!("unix:{secs}")
+}
+
+#[cfg(test)]
+mod trust_tests {
+    use super::*;
+
+    #[test]
+    fn an_environment_reads_the_trust_file_again() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let root = scratch.path().canonicalize().expect("canonical");
+        let root = root.to_str().expect("utf-8 path");
+        let mut state = crate::scratch_state::scratch_daemon();
+        state.workspace_trust_store_path = scratch.path().join("workspace-trust.json");
+        crate::api_stores::upsert_workspace_trust_record(
+            &state.workspace_trust_store_path,
+            crate::api::workspace_trust_key(root),
+            crate::api_stores::WorkspaceTrustRecord {
+                trust: "trusted".to_string(),
+                approved_by: Some("user".to_string()),
+                updated_at: String::new(),
+            },
+        )
+        .expect("write store");
+        assert_eq!(
+            state_workspace_trust(&state, root),
+            EnvironmentTrustLevel::Trusted
+        );
+        std::fs::remove_file(&state.workspace_trust_store_path).expect("remove");
+        assert_eq!(
+            state_workspace_trust(&state, root),
+            EnvironmentTrustLevel::Untrusted
+        );
+    }
 }

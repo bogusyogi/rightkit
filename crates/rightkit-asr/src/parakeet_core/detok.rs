@@ -16,8 +16,8 @@ pub struct DetokPolicy {
     /// Skip angle-bracket special pieces (`<...>`) except `<unk>`, matching the
     /// vendored Rust decoder's current behavior.
     pub skip_special_tokens: bool,
-    /// N0: drop the hesitation words `uh` and `um` from the PIECE stream, before
-    /// any text exists. See `strip_mandatory_fillers`.
+    /// N0: drop the hesitation word `uh` from the PIECE stream, before any text
+    /// exists. See `strip_mandatory_fillers`.
     pub strip_fillers: bool,
 }
 
@@ -129,6 +129,10 @@ where
 /// `uh` and `um` while creating duplicate logic. Removing them at the piece
 /// level covers both layers with one word list.
 ///
+/// `um` is a word in German ("um fünf") and Portuguese ("um homem"), so it is a
+/// hesitation only when the speech is known to be English. A piece stream carries
+/// no language, so here only `uh` goes.
+///
 /// Scoped to `uh` and `um` ON PURPOSE. Those are the only hesitations the
 /// canonical corpus actually contains (uh 733, um 60); `hmm`, `mmm` and `ah`
 /// occur zero times, and each is a real word in some contexts ("hmm" as
@@ -143,28 +147,40 @@ where
 /// intact, so spacing needs no repair.
 pub const MANDATORY_FILLERS: [&str; 2] = ["uh", "um"];
 
+/// The one of [`MANDATORY_FILLERS`] that other languages use as a word.
+const ENGLISH_ONLY_FILLER: &str = "um";
+
 /// True when a whole word, ignoring case and surrounding punctuation, is one of
-/// [`MANDATORY_FILLERS`]. Shared so the piece-level and text-level entry points
+/// [`MANDATORY_FILLERS`] in speech that is or is not known to be `english`. Shared so the piece-level and text-level entry points
 /// can never drift into two different word lists — which is exactly what went
 /// wrong when L0 kept its own, wider list.
-fn is_mandatory_filler(word: &str) -> bool {
+fn is_mandatory_filler(word: &str, english: bool) -> bool {
     let normalised = word
         .replace('\u{2581}', "")
         .trim_matches(|c: char| !c.is_alphanumeric())
         .to_lowercase();
     MANDATORY_FILLERS.contains(&normalised.as_str())
+        && (english || normalised != ENGLISH_ONLY_FILLER)
 }
 
 /// Text entry point for N0, for backends that produce no token stream.
 ///
 /// Whisper returns a bare string, so there are no pieces to filter; it still
-/// must not hand `uh`/`um` to L1. Same word list, same whole-word rule, applied
+/// must not hand hesitations to L1. Same word list, same whole-word rule, applied
 /// at the backend's output rather than in a text layer — so N0 remains one
 /// policy with one list, not a per-layer regex.
+///
+/// For speech of unknown language: keeps `um`.
 pub fn strip_mandatory_fillers_text(text: &str) -> String {
+    strip_mandatory_fillers_text_for(text, false)
+}
+
+/// [`strip_mandatory_fillers_text`] for a backend that knows the language:
+/// `english` is true only for a locked or detected English, and then `um` goes too.
+pub fn strip_mandatory_fillers_text_for(text: &str, english: bool) -> String {
     let kept: Vec<&str> = text
         .split_whitespace()
-        .filter(|word| !is_mandatory_filler(word))
+        .filter(|word| !is_mandatory_filler(word, english))
         .collect();
     kept.join(" ")
 }
@@ -181,7 +197,7 @@ pub(crate) fn kept_after_filler_strip(pieces: &[&str]) -> Vec<usize> {
             return;
         }
         let word: String = group.iter().map(|&i| pieces[i]).collect();
-        if !is_mandatory_filler(&word) {
+        if !is_mandatory_filler(&word, false) {
             out.extend(group.iter().copied());
         }
         group.clear();

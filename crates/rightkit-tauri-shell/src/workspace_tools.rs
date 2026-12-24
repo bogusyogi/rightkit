@@ -109,18 +109,17 @@ const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 const GIT_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
+/// A read that can start no program the workspace's config names.
 fn run_git_raw(
     workspace_root: &str,
     args: &[&str],
     timeout: std::time::Duration,
 ) -> std::io::Result<rightkit_child_process::RunOutput> {
-    let argv = ["-C", workspace_root]
-        .into_iter()
-        .chain(args.iter().copied());
-    let options = rightkit_child_process::RunOptions::new(timeout)
+    let options = rightkit_child_process::CaptureOptions::new()
         .stdout_cap(usize::MAX)
-        .stderr_cap(usize::MAX);
-    rightkit_child_process::run("git", argv, &options)
+        .stderr_cap(usize::MAX)
+        .timeout(timeout);
+    rightkit_child_process::run_git_read(Path::new(workspace_root), args, &options)
 }
 
 fn run_git(workspace_root: &str, args: &[&str]) -> String {
@@ -156,18 +155,48 @@ fn run_git_checked(
 fn git_info(workspace_root: &str) -> GitInfo {
     let branches = run_git(
         workspace_root,
-        &["branch", "--list", "--format=%(refname:short)"],
+        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
     )
     .lines()
     .filter(|l| !l.is_empty())
     .map(String::from)
     .collect::<Vec<_>>();
 
-    let current = run_git(workspace_root, &["branch", "--show-current"])
-        .trim()
-        .to_string();
+    // Prints nothing when HEAD is detached.
+    let current = run_git(
+        workspace_root,
+        &["symbolic-ref", "--quiet", "--short", "HEAD"],
+    )
+    .trim()
+    .to_string();
 
     GitInfo { current, branches }
+}
+
+/// Switching runs the filters the config names, so it runs in the sandbox.
+fn switch_to(workspace_root: &str, target: &str) -> Result<(), String> {
+    let output = rightkit_sandbox::run_git_write(
+        Path::new(workspace_root),
+        &["switch", "--", target],
+        None,
+        GIT_WRITE_TIMEOUT,
+    )
+    .map_err(|e| format!("git failed to run: {e}"))?;
+    if output.timed_out {
+        return Err(format!(
+            "git timed out after {}s",
+            GIT_WRITE_TIMEOUT.as_secs()
+        ));
+    }
+    if output.status.is_some_and(|status| status.success()) {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    Err(if stderr.is_empty() {
+        "git switch failed".to_string()
+    } else {
+        stderr
+    })
 }
 
 fn git_worktree_dirty(workspace_root: &str) -> Result<bool, String> {
@@ -207,11 +236,7 @@ pub fn switch_git_branch(
         });
     }
 
-    run_git_checked(
-        &workspace_root,
-        &["switch", "--", target],
-        GIT_WRITE_TIMEOUT,
-    )?;
+    switch_to(&workspace_root, target)?;
     let after = git_info(&workspace_root);
     Ok(GitSwitchResult {
         switched: true,
@@ -523,5 +548,43 @@ mod network_folder_tests {
             let path = format!(r"\\server\share\work\{climb}\other");
             assert!(opened_by_user(&broker, &path).is_err(), "{path}");
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod git_tests {
+    use super::{git_info, git_worktree_dirty};
+
+    #[test]
+    fn listing_branches_starts_no_program_the_repository_names() {
+        let repo = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let marker = outside.path().join("ran");
+        let git = |args: &[&str]| {
+            let done = rightkit_child_process::command_std("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .current_dir(repo.path())
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "git {args:?}");
+        };
+        git(&["init", "--quiet"]);
+        git(&["symbolic-ref", "HEAD", "refs/heads/main"]);
+        std::fs::write(repo.path().join("a.txt"), "a\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "--quiet", "-m", "a"]);
+        let planted = format!("touch '{}'; false", marker.display());
+        git(&["config", "core.fsmonitor", &planted]);
+
+        let root = repo.path().to_str().unwrap();
+        assert!(!git_worktree_dirty(root).unwrap());
+        let info = git_info(root);
+        assert_eq!(info.current, "main");
+        assert_eq!(info.branches, ["main"]);
+        assert!(!marker.exists(), "the planted program ran");
     }
 }

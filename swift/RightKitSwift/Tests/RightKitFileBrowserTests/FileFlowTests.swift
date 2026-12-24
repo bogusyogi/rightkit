@@ -112,4 +112,27 @@ final class FileFlowTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "three")
         XCTAssertTrue(document.revisions.contains { $0.content == "three" })
     }
+
+    func testTextTypedWhileASaveRunsIsNotRecordedAsSaved() {
+        var document = OpenDocument(filePath: "a.txt")
+        document.etag = "e1"
+        document.isEditing = true
+        _ = document.handle(.contentChanged("two"), rootPath: root, keptCache: { $0 })
+        let steps = document.handle(.saveAndExitTapped, rootPath: root, keptCache: { $0 })
+        guard case let .write(_, request)? = steps.first else { return XCTFail("\(steps)") }
+
+        _ = document.handle(.contentChanged("two and more"), rootPath: root, keptCache: { $0 })
+        let payload = FileWritePayload(path: "a.txt", size: 3, modifiedAt: "t", etag: "e2")
+        let after = document.handle(
+            .writtenContent(sent: request.content, .success(FileWriteResponse(data: payload))),
+            rootPath: root, keptCache: { $0 })
+
+        XCTAssertEqual(document.originalContent, "two")
+        XCTAssertTrue(document.isDirty)
+        XCTAssertTrue(document.isEditing)
+        guard case let .recordSaved(path, etag, content)? = after.first else { return XCTFail("\(after)") }
+        XCTAssertEqual(path, "a.txt")
+        XCTAssertEqual(etag, "e2")
+        XCTAssertEqual(content, "two")
+    }
 }

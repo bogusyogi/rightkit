@@ -652,7 +652,7 @@ pub(crate) fn page_content_stream_ids(
 
 /// Deepest `/Parent` chain followed when looking up an inherited page attribute. Real page trees
 /// are a handful of levels; a chain longer than this is hostile or corrupt.
-const MAX_INHERIT_DEPTH: usize = 64;
+pub(crate) const MAX_INHERIT_DEPTH: usize = 64;
 
 /// Looks `key` up on `dict`, then up its `/Parent` chain. Bounded two ways: a visited set stops a
 /// cycle (a page whose `/Parent` is itself, two nodes pointing at each other) and
