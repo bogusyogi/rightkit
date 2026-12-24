@@ -100,12 +100,15 @@ pub(crate) fn note_tester() {
     TESTER_DRIVES.store(true, Ordering::SeqCst);
 }
 
-/// The host's [`set_owner_reveal`] answer. Without one, a session a tester drives, or one an
-/// extension presents as hidden, holds back both reveals; the person's own holds back neither.
+/// The host's [`set_owner_reveal`] answer. Without one, a session a tester drives, one an
+/// extension presents as hidden, or a `RIGHTKIT_QA_HIDDEN=1` launch holds back both reveals; the
+/// person's own holds back neither.
 fn owner_reveal() -> (bool, bool) {
     OWNER_REVEAL.get().map_or_else(
         || {
-            let closed = TESTER_DRIVES.load(Ordering::SeqCst) || crate::startup_extension::hidden();
+            let closed = TESTER_DRIVES.load(Ordering::SeqCst)
+                || crate::startup_extension::hidden()
+                || env_equals(std::env::var_os("RIGHTKIT_QA_HIDDEN").as_deref(), "1");
             (closed, closed)
         },
         |answer| answer(),
@@ -147,6 +150,7 @@ mod session_tests {
             activate: true,
             discover: true,
             start_identity: true,
+            yield_when_hidden: true,
         };
         // No owner session in the environment is the person's own launch.
         assert_eq!(SessionKind::from_owner(None), SessionKind::default());
@@ -155,6 +159,7 @@ mod session_tests {
             rights(Some(false)),
             LaunchRights {
                 claim_instance: false,
+                yield_when_hidden: false,
                 ..person
             }
         );
@@ -165,6 +170,7 @@ mod session_tests {
                 activate: false,
                 discover: false,
                 start_identity: false,
+                yield_when_hidden: false,
             }
         );
     }
@@ -405,10 +411,13 @@ pub struct LaunchRights {
     pub discover: bool,
     /// Start the person's identity.
     pub start_identity: bool,
+    /// A window process that stands in for the engine leaves once nothing of it is on screen, so
+    /// that the resident application takes over.
+    pub yield_when_hidden: bool,
 }
 
-/// Only the person's launch takes the single instance. A hidden one also leaves the screen, the
-/// network discovery and the identity alone.
+/// Only the person's launch takes the single instance and yields when hidden. A hidden one also
+/// leaves the screen, the network discovery and the identity alone.
 pub fn launch_rights(session: SessionKind) -> LaunchRights {
     let on_screen = session != SessionKind::Hidden;
     LaunchRights {
@@ -416,6 +425,7 @@ pub fn launch_rights(session: SessionKind) -> LaunchRights {
         activate: on_screen,
         discover: on_screen,
         start_identity: on_screen,
+        yield_when_hidden: session == SessionKind::Person,
     }
 }
 

@@ -74,6 +74,9 @@ fn steps(
 /// opens the window for the person: on macOS the app stays out of the Dock, elsewhere the window is
 /// put behind the others before it is revealed.
 pub fn launch(app: &AppHandle<Wry>, facts: LaunchFacts<'_>, host: &LaunchHost) {
+    if facts.owner_session || facts.test_session {
+        crate::lifecycle::note_tester();
+    }
     for step in steps(
         cfg!(target_os = "macos"),
         facts.owner_session,

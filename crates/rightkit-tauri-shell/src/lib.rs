@@ -1082,6 +1082,9 @@ impl Shell {
         self,
         on_second_instance: impl Fn(&AppHandle<Wry>, &[String], &str) + Send + Sync + 'static,
     ) -> TauriPlugin<Wry> {
+        if self.cfg.owner_session {
+            lifecycle::note_tester();
+        }
         let app_id = self.cfg.app_id;
         PluginBuilder::<Wry>::new("rightkit-single-instance")
             .setup(move |app, _api| {
