@@ -17,13 +17,24 @@ public final class LocalTeamFleetModel {
 
     /// The pasted team manifest and the brief peers read, kept in user defaults under the host's keys.
     public var manifestJson: String {
-        didSet { defaults.set(manifestJson, forKey: manifestKey) }
+        get { storedManifest }
+        set {
+            storedManifest = newValue
+            defaults.set(newValue, forKey: manifestKey)
+        }
     }
     public var sharedBrief: String {
-        didSet { defaults.set(sharedBrief, forKey: sharedBriefKey) }
+        get { storedBrief }
+        set {
+            storedBrief = newValue
+            defaults.set(newValue, forKey: sharedBriefKey)
+        }
     }
 
     public static let depthRange = 1...32
+
+    private var storedManifest: String
+    private var storedBrief: String
 
     @ObservationIgnored private let engine: LocalAgentEngine
     @ObservationIgnored private let storageDirectory: URL
@@ -39,8 +50,8 @@ public final class LocalTeamFleetModel {
         self.defaults = defaults
         self.manifestKey = manifestKey
         self.sharedBriefKey = sharedBriefKey
-        manifestJson = defaults.string(forKey: manifestKey) ?? ""
-        sharedBrief = defaults.string(forKey: sharedBriefKey) ?? ""
+        storedManifest = defaults.string(forKey: manifestKey) ?? ""
+        storedBrief = defaults.string(forKey: sharedBriefKey) ?? ""
         let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         storageDirectory = root.appendingPathComponent(storageDirectoryName, isDirectory: true)
     }

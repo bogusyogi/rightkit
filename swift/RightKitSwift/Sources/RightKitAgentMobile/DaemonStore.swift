@@ -106,7 +106,7 @@ public final class DaemonStore {
     }
 
     /// The paired runtimes of one kind, in pairing order.
-    public func daemons(of kind: DaemonConfig.TargetKind) -> [DaemonConfig] {
+    public func configs(of kind: DaemonConfig.TargetKind) -> [DaemonConfig] {
         daemons.filter { $0.targetKind == kind }
     }
 
