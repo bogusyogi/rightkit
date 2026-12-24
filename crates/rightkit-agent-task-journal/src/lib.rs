@@ -91,4 +91,4 @@ pub use schema::{
     COLLECTION_TASK, COLLECTION_THREAD, JOURNAL_SCHEMA_VERSION, MAX_RECORD_BODY_BYTES,
     MAX_RECORD_ID_BYTES, SYNC_COLLECTIONS,
 };
-pub use work_store::{WaitRecord, WorkJournal, WorkStore};
+pub use work_store::{SwitchedWork, WaitRecord, WorkJournal, WorkStore};

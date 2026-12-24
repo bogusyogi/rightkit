@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use rightkit_agent_transcript::peer_mirror;
 use rightkit_chat_bridge::chat::{deliver_claude, deliver_codex};
+use serde_json::{Map, Value};
 
 use crate::transcript_sources::{
     ManifestChange, Pairing, SyncInput, TranscriptFolders, TranscriptSources,
@@ -27,6 +28,18 @@ pub struct LocalSync<'a> {
     pub peer_mirrors: PathBuf,
 }
 
+/// What the host says at one [`TranscriptSources::sync_protected`].
+pub struct ProtectedSync<'a> {
+    /// The protected settings, or `None` when they cannot be read.
+    pub protected: Option<&'a Map<String, Value>>,
+    /// The key in them that switches the transcript lane on.
+    pub switch: &'a str,
+    /// As in [`LocalSync`].
+    pub chatgpt_export: PathBuf,
+    /// As in [`LocalSync`].
+    pub peer_mirrors: PathBuf,
+}
+
 /// How a mirror label stands: ended when its pairing was revoked and no paired computer goes by it.
 fn pairing_of(label: &str, (peers, ended): &Registry) -> Pairing {
     let is_for = |id: &str| peer_mirror::label_is_for(label, id);
@@ -38,6 +51,37 @@ fn pairing_of(label: &str, (peers, ended): &Registry) -> Pairing {
 }
 
 impl TranscriptSources {
+    /// [`TranscriptSources::sync_local`] under the host's protected settings, failing closed. With
+    /// no settings to read nothing is asked and nothing changes; with them, the lane is on only
+    /// where `switch` holds `true`.
+    pub fn sync_protected(
+        &self,
+        state: &Path,
+        input: ProtectedSync<'_>,
+        registry: impl FnOnce() -> Option<Registry>,
+        pending: impl FnOnce() -> Option<Vec<String>>,
+        gone: impl FnOnce(io::Result<()>),
+    ) -> ManifestChange {
+        let Some(protected) = input.protected else {
+            return ManifestChange::None;
+        };
+        let registry = registry();
+        self.sync_local(
+            state,
+            LocalSync {
+                on: protected
+                    .get(input.switch)
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                registry: registry.as_ref(),
+                chatgpt_export: input.chatgpt_export,
+                peer_mirrors: input.peer_mirrors,
+            },
+            pending,
+            gone,
+        )
+    }
+
     /// [`TranscriptSources::sync`] at the present time, with the Codex and Claude folders of the
     /// account on this computer. `pending` and `gone` are as there.
     pub fn sync_local(
@@ -73,5 +117,27 @@ impl TranscriptSources {
             pending,
             gone,
         )
+    }
+}
+
+#[cfg(test)]
+mod protected_tests {
+    use super::*;
+
+    #[test]
+    fn unreadable_settings_change_nothing() {
+        let change = TranscriptSources::new().sync_protected(
+            Path::new("no-such-state"),
+            ProtectedSync {
+                protected: None,
+                switch: "lane",
+                chatgpt_export: PathBuf::new(),
+                peer_mirrors: PathBuf::new(),
+            },
+            || unreachable!("the registry is not read"),
+            || unreachable!("the engine is not asked"),
+            |_| unreachable!("nothing is made"),
+        );
+        assert_eq!(change, ManifestChange::None);
     }
 }
