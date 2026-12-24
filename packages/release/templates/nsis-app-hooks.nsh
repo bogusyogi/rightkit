@@ -133,6 +133,17 @@ Var RkStaged
   Pop $0
 !macroend
 
+; Removes a whole folder this installer made or replaced. Its links are unmade first: RMDir /r may follow them into
+; folders that are not ours. When they cannot be unmade the folder stays. Uses $0.
+!macro RK_REMOVE_TREE DIR
+  ${If} ${FileExists} "${DIR}\*.*"
+    !insertmacro RK_INSTALL_STEP unlink "${DIR}"
+    ${If} $0 S== "0"
+      RMDir /r "${DIR}"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 ; ── Running programs ──────────────────────────────────────────────────────────
 
 ; Asks the window of class WINDOW to close, only when the program that owns it runs from $INSTDIR.
@@ -254,7 +265,7 @@ Var RkStaged
 !macro RK_STAGE_BEGIN
   ; The output path moves off the install folder: a process's current directory would block its rename.
   SetOutPath "$TEMP"
-  RMDir /r "$INSTDIR.new"
+  !insertmacro RK_REMOVE_TREE "$INSTDIR.new"
   SetOutPath "$INSTDIR.new"
   StrCpy $RkStaged "1"
   ClearErrors
@@ -304,7 +315,7 @@ rk_replace:
   IfFileExists "$INSTDIR.nsis-previous\*.*" 0 rk_rotation_done
   IfFileExists "$INSTDIR.nsis-previous\${EXE}" 0 ${failed}
   IfFileExists "$INSTDIR.nsis-previous\${SECOND_MARKER}" 0 ${failed}
-  RMDir /r "$INSTDIR.nsis-previous"
+  !insertmacro RK_REMOVE_TREE "$INSTDIR.nsis-previous"
 rk_rotation_done:
   !insertmacro RK_CARRY_KEPT ${failed}
   ClearErrors
@@ -325,7 +336,7 @@ rk_swapped:
 
 !macro RK_DISCARD_STAGED
   SetOutPath "$TEMP"
-  RMDir /r "$INSTDIR.new"
+  !insertmacro RK_REMOVE_TREE "$INSTDIR.new"
   StrCpy $RkStaged ""
   Call RkRestartStopped
 !macroend
@@ -445,7 +456,7 @@ rk_setting_off:
   RMDir "$INSTDIR"
   IfFileExists "$INSTDIR.nsis-previous\${EXE}" 0 rk_previous_kept
   IfFileExists "$INSTDIR.nsis-previous\${SECOND_MARKER}" 0 rk_previous_kept
-  RMDir /r "$INSTDIR.nsis-previous"
+  !insertmacro RK_REMOVE_TREE "$INSTDIR.nsis-previous"
 rk_previous_kept:
 !macroend
 

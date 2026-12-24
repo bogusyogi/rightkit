@@ -86,6 +86,19 @@ switch ($Action) {
     Copy-Kept ''
     exit 0
   }
+  # Removes every folder link at or under the folder, never what a link points at, so that a recursive delete
+  # that follows links cannot reach outside it.
+  'unlink' {
+    function Remove-Links([string]$folder) {
+      foreach ($item in @(Get-ChildItem -LiteralPath $folder -Directory -Force)) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($item.FullName, $false) }
+        else { Remove-Links $item.FullName }
+      }
+    }
+    if ((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($root, $false) }
+    else { Remove-Links $root }
+    exit 0
+  }
   # The install folder stops inheriting: SYSTEM and Administrators keep full control, the user may read, run and delete.
   'harden' {
     $me = '*' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value

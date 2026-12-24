@@ -720,14 +720,14 @@ Function .onInstFailed
   ; Only what this run staged: a refused second installer must not delete the first one's files.
   ${If} $RkStaged == "1"
     SetOutPath "$TEMP"
-    RMDir /r "$INSTDIR.new"
+    !insertmacro RK_REMOVE_TREE "$INSTDIR.new"
   ${EndIf}
   SetErrorLevel 2
 FunctionEnd
 Function RkOnUserAbort
   ${If} $RkStaged == "1"
     SetOutPath "$TEMP"
-    RMDir /r "$INSTDIR.new"
+    !insertmacro RK_REMOVE_TREE "$INSTDIR.new"
     Call RkRestartStopped
   ${EndIf}
 FunctionEnd

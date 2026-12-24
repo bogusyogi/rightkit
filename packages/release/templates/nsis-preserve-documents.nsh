@@ -116,7 +116,7 @@ Var RkLockTries
   rk_setup_cancel_${RkSetupGateId}:
     !ifndef __UNINSTALL__
       SetOutPath "$TEMP"
-      RMDir /r "$INSTDIR.new"
+      !insertmacro RK_REMOVE_TREE "$INSTDIR.new"
     !endif
     ; This macro is emitted into both installer and uninstaller sections, so the recovery relaunch
     ; must stay inline here (NSIS forbids calling an installer function from an uninstall section).
