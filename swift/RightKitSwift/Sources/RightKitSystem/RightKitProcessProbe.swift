@@ -11,13 +11,13 @@ public enum RightKitProcessProbe {
             FileHandle.standardError.write(Data("usage: \(program) --pid N\n".utf8))
             return 2
         }
-        let report = report(pid: pid, Result { try RightKitProcessSample.read(pid: pid) })
-        guard let text = line(report.body, kind: kind) else {
+        let answer = report(pid: pid, Result { try RightKitProcessSample.read(pid: pid) })
+        guard let text = line(answer.body, kind: kind) else {
             FileHandle.standardError.write(Data("\(program): cannot encode output\n".utf8))
             return 1
         }
         print(text)
-        return report.exitCode
+        return answer.exitCode
     }
 
     static func pid(in arguments: [String]) -> pid_t? {

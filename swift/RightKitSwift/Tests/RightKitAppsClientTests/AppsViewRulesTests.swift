@@ -38,7 +38,7 @@ final class AppsViewRulesTests: XCTestCase {
     func testAJobComesBeforeTheCheckedUpdate() {
         let job = AppsUpdateJob(state: .failed, message: "no")
         guard case .job(job) = AppsUpdateControl(update: update("available"), job: job) else { return XCTFail("job first") }
-        guard case .available("2") = AppsUpdateControl(update: update("available", latest: "2"), job: nil) else {
+        guard case .available("2"?) =AppsUpdateControl(update: update("available", latest: "2"), job: nil) else {
             return XCTFail("available")
         }
         guard case .appStore = AppsUpdateControl(update: update("app_store"), job: nil) else { return XCTFail("store") }
