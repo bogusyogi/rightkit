@@ -143,6 +143,14 @@
       "types": "./dist/hooks/app/useAppAdminActions.d.ts",
       "import": "./dist/hooks/app/useAppAdminActions.js"
     },
+    "./hooks/app/useAppSessionEvents": {
+      "types": "./dist/hooks/app/useAppSessionEvents.d.ts",
+      "import": "./dist/hooks/app/useAppSessionEvents.js"
+    },
+    "./hooks/app/useSessionViewState": {
+      "types": "./dist/hooks/app/useSessionViewState.d.ts",
+      "import": "./dist/hooks/app/useSessionViewState.js"
+    },
     "./hooks/app/useAppEffects": {
       "types": "./dist/hooks/app/useAppEffects.d.ts",
       "import": "./dist/hooks/app/useAppEffects.js"

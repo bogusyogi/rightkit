@@ -22,6 +22,53 @@ export interface UseRecoveryScreenOptions<Config> {
   restart: () => Promise<Config>;
 }
 
+/**
+ * What a shell shows about its engine connection: whether the engine is ready, and, while a failed connection has
+ * nothing healthy to show, what its recovery screen is given. The remote form closes once it is used.
+ */
+export function useConnectionRecovery<Config extends { url: string }>({
+  config,
+  health,
+  projection,
+  retryConnection,
+  connectToLaunched,
+  launchDaemon,
+  connectTo,
+}: {
+  config: Config | null;
+  health: unknown | null;
+  projection: { recoveryVariant?: RecoveryVariant | null; detail?: string } | null | undefined;
+  retryConnection: () => void;
+  connectToLaunched: (next: Config) => void;
+  launchDaemon: () => unknown;
+  connectTo: (config: { url: string; token: string }) => unknown;
+}) {
+  const [showRemoteForm, setShowRemoteForm] = useState(false);
+  const recovery =
+    projection && health === null
+      ? {
+          variant: projection.recoveryVariant ?? ("local-unavailable" as const),
+          hostUrl: config?.url,
+          onRetry: retryConnection,
+          onRestarted: connectToLaunched,
+          detail: projection.detail,
+          showRemoteForm,
+          onEnterLocalSetup: () => void launchDaemon(),
+          onChooseRemote: () => setShowRemoteForm(true),
+          onCloseRemoteForm: () => setShowRemoteForm(false),
+          onSwitchToLocalFromRemote: () => {
+            setShowRemoteForm(false);
+            void launchDaemon();
+          },
+          onSubmitRemote: (url: string) => {
+            setShowRemoteForm(false);
+            connectTo({ url, token: "" });
+          },
+        }
+      : null;
+  return { engineReady: Boolean(config && health), recovery };
+}
+
 /** Retry, local restart and remote-form behaviour of a connection recovery screen. */
 export function useRecoveryScreen<Config>({
   variant,

@@ -4,6 +4,23 @@ export interface SessionDialogActions {
   renameSession: (id: string, title: string) => void;
   archiveSession: (id: string, title: string) => void;
   deleteSelectedSession: (id: string) => void;
+  forkSelectedSession?: () => void;
+}
+
+export type SessionMenuAction =
+  | "digest"
+  | "export-markdown"
+  | "export-json"
+  | "rename"
+  | "fork"
+  | "archive"
+  | "delete";
+
+/** The session's own actions that its menu reaches without a confirmation. */
+export interface SessionMenuHost {
+  onRefreshAwaySummary: () => void;
+  onExportSessionMarkdown: () => void;
+  onExportSessionJson: () => void;
 }
 
 /** The rename and archive/delete confirmations for the selected session. The host draws them. */
@@ -17,14 +34,39 @@ export function useSessionDialogs(
     id: string;
     title: string;
   } | null>(null);
+  const requestRename = () => {
+    if (selected) setRenameTarget({ id: selected.id, title: selected.title });
+  };
+  const requestConfirm = (action: "archive" | "delete") => {
+    if (selected) setSessionConfirm({ action, id: selected.id, title: selected.title });
+  };
   return {
     renameTarget,
     sessionConfirm,
-    requestRename: () => {
-      if (selected) setRenameTarget({ id: selected.id, title: selected.title });
-    },
-    requestConfirm: (action: "archive" | "delete") => {
-      if (selected) setSessionConfirm({ action, id: selected.id, title: selected.title });
+    requestRename,
+    requestConfirm,
+    runMenuAction: (action: SessionMenuAction, host: SessionMenuHost) => {
+      switch (action) {
+        case "digest":
+          host.onRefreshAwaySummary();
+          break;
+        case "export-markdown":
+          host.onExportSessionMarkdown();
+          break;
+        case "export-json":
+          host.onExportSessionJson();
+          break;
+        case "rename":
+          requestRename();
+          break;
+        case "fork":
+          actions.forkSelectedSession?.();
+          break;
+        case "archive":
+        case "delete":
+          requestConfirm(action);
+          break;
+      }
     },
     cancelRename: () => setRenameTarget(null),
     submitRename: (title: string) => {

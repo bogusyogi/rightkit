@@ -36,3 +36,13 @@ export function useCompetingResults(client: CompetingResultsClient, taskId: stri
   }, [client, taskId]);
   return { results, error } as const;
 }
+
+/** Which task's competing solutions are being compared. Offered only when the host enables it and there are tasks. */
+export function useCompetingTaskSelection(enabled: boolean, taskCount: number) {
+  const [taskId, setTaskId] = useState<string | null>(null);
+  return {
+    offered: enabled && taskCount > 0,
+    taskId,
+    selectTask: (value: string) => setTaskId(value || null),
+  };
+}

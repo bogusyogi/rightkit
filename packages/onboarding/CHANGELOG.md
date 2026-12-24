@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.17 (unpublished)
+- `licenseStep` takes `error`, a host licence failure shown under the step. Additive. Not compiled.
 - Written, not compiled. `useLegalReceiptGate` takes `recheckWhen`.
 - `LegalReceiptBoundary`: the first-run legal gate as a component (nothing while the receipt is read, `required` while it is not current, the children once it is). Additive. Written, not compiled.
 - Moved from an app, not compiled: `openSetupUnlessAccepted`, `rerunSetup`, `useReopenableSetup`, `startupStillNeeded`; `./speech` `micMeterFree`.

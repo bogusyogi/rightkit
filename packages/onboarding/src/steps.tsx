@@ -242,14 +242,21 @@ function LicenseBody({ backend, copy }: { backend: LicenseBackend; copy: Require
   </div>;
 }
 
-export interface LicenseStepOptions { label?: string; title?: string; description?: string; copy?: LicenseStepCopy }
+export interface LicenseStepOptions {
+  label?: string;
+  title?: string;
+  description?: string;
+  copy?: LicenseStepCopy;
+  /** A failure from the host's own licence state, shown under the step. */
+  error?: string | null;
+}
 
 export function licenseStep(backend: LicenseBackend, options: LicenseStepOptions = {}): OnboardingStep {
   const copy: Required<LicenseStepCopy> = {
     keyLabel: "Licence key", activateLabel: "Activate", trialLabel: "Start trial", plansLabel: "View plans",
     noLicenceDetail: "You can continue without a licence.", ...options.copy,
   };
-  return { id: "license", label: options.label ?? "Licence", title: options.title ?? "Choose how you’ll use this app", description: options.description ?? "Activate a licence, start a trial, or continue with the free plan.", skippable: true, render: () => <LicenseBody backend={backend} copy={copy} /> };
+  return { id: "license", label: options.label ?? "Licence", title: options.title ?? "Choose how you’ll use this app", description: options.description ?? "Activate a licence, start a trial, or continue with the free plan.", skippable: true, render: () => <><LicenseBody backend={backend} copy={copy} />{options.error ? <p className="rk-onboarding__error" role="alert">{options.error}</p> : null}</> };
 }
 
 function SignInBody({ backend }: { backend: SignInBackend }) {

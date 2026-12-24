@@ -45,6 +45,10 @@
       "types": "./dist/extensions/ExtensionSlot.d.ts",
       "import": "./dist/extensions/ExtensionSlot.js"
     },
+    "./hooks/palette/usePaletteController": {
+      "types": "./dist/hooks/palette/usePaletteController.d.ts",
+      "import": "./dist/hooks/palette/usePaletteController.js"
+    },
     "./hooks/palette/usePaletteRecents": {
       "types": "./dist/hooks/palette/usePaletteRecents.d.ts",
       "import": "./dist/hooks/palette/usePaletteRecents.js"
@@ -680,6 +684,14 @@
     "./hooks/usePendingConfirm": {
       "types": "./dist/hooks/usePendingConfirm.d.ts",
       "import": "./dist/hooks/usePendingConfirm.js"
+    },
+    "./hooks/useCrashRecovery": {
+      "types": "./dist/hooks/useCrashRecovery.d.ts",
+      "import": "./dist/hooks/useCrashRecovery.js"
+    },
+    "./hooks/usePluginPanels": {
+      "types": "./dist/hooks/usePluginPanels.d.ts",
+      "import": "./dist/hooks/usePluginPanels.js"
     },
     "./hooks/useCopyState": {
       "types": "./dist/hooks/useCopyState.d.ts",

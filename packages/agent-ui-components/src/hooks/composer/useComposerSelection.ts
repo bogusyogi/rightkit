@@ -119,6 +119,27 @@ export function accountModelGroups(
   });
 }
 
+/** Providers whose vendor accounts the model menu offers models for. */
+export const ACCOUNT_MODEL_PROVIDERS: readonly ("claude" | "codex")[] = ["claude"];
+
+/** The account groups the model menu offers; none when the host has no accounts. */
+export function accountPickerGroups(
+  accounts: readonly Account[] | null | undefined,
+  conductorOptions: ConductorOption[],
+  activeConductor: DriverKind,
+) {
+  return accountModelGroups(ACCOUNT_MODEL_PROVIDERS, accounts ?? [], conductorOptions, activeConductor);
+}
+
+/** Whether a conductor's model is the one in use. */
+export function isConductorModelSelected(
+  conductor: { kind: DriverKind; selectedModelId?: string | null },
+  activeConductor: DriverKind,
+  modelId: string,
+): boolean {
+  return conductor.kind === activeConductor && conductor.selectedModelId === modelId;
+}
+
 /** The model menu's picks. Each one applies the change and closes the menu. */
 export function modelMenuActions({
   activeConductor,

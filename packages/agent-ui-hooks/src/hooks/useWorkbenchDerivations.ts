@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { deriveRoleRuns } from "@rightkit/agent-ui-core/lib/runRoles";
 import type { TranscriptGroup } from "@rightkit/agent-ui-core/lib/transcriptGroups";
 import { annotateTurns, type ResultInfo, type TurnAnnotations } from "@rightkit/agent-ui-core/lib/turnSummary";
@@ -63,4 +63,21 @@ export function useClearOnKeyChange(key: unknown, setFlag: (value: boolean) => v
     void key;
     setFlag(false);
   }, [key, setFlag]);
+}
+
+/**
+ * Whether the away summary is on screen: it shows while there is one, or one can be asked for, until dismissed.
+ * A dismissal lasts until the session changes or the summary is asked for again.
+ */
+export function useAwaySummaryDismissal(sessionId: unknown, hasSummary: boolean) {
+  const [dismissed, setDismissed] = useState(false);
+  useClearOnKeyChange(sessionId, setDismissed);
+  return {
+    shown: !dismissed && hasSummary,
+    dismiss: () => setDismissed(true),
+    refresh: (request: () => void) => {
+      setDismissed(false);
+      request();
+    },
+  };
 }

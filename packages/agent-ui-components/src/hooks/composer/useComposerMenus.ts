@@ -65,6 +65,11 @@ export function useComposerMenus({
     if (restoreFocus) modelPickerTriggerRef.current?.focus();
     setShowModelMenu(false);
   };
+  /** A press outside the model menu closes it, unless its model flyout is open over it. */
+  const dismissModelMenu = () => {
+    if (!expandedFlyout) closeModelMenu(false);
+  };
+
   /** Without a usable model the menu would have nothing to choose, so `onNoModel` runs instead. */
   const toggleModelMenu = (modelUnavailable: boolean, onNoModel: () => void) => {
     if (showModelMenu) closeModelMenu(false);
@@ -178,6 +183,7 @@ export function useComposerMenus({
     usageDetailsRef,
     openModelMenu,
     closeModelMenu,
+    dismissModelMenu,
     toggleModelMenu,
     pressConductor,
     toggleEffortMenu,
