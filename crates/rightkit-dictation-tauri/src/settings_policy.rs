@@ -5,6 +5,9 @@
 //! retired and legacy aliases, the supported list, the entitlement-gated prefix, and a sink for the
 //! one diagnostic line.
 
+use rightkit_app_settings::StoreHandle;
+use rightkit_dictation_core::settings::SettingsBlob;
+
 /// Host event sink: `(event, detail)`.
 pub type EventSink = fn(&str, &str);
 
@@ -55,6 +58,20 @@ impl BackendPolicy<'_> {
             );
             default_backend.to_string()
         }
+    }
+
+    /// Store the default in place of the retired selection, once the host has verified the
+    /// replacement model on disk. Any other selection is left alone.
+    pub fn retire_stored(&self, store: &StoreHandle<SettingsBlob>) -> Result<(), String> {
+        store
+            .transact_at(None, |blob| {
+                blob.replace_retired_asr_backend(
+                    self.retired_until_replacement,
+                    self.default_backend,
+                );
+                Ok(())
+            })
+            .map(|_| ())
     }
 
     /// The backend the engine may be told to run for this entitlement. Without it the default is

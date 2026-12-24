@@ -9,6 +9,10 @@ public enum RightKitPillClipboardMode: Int32, Sendable { case single = 0, recent
 
 /// Feedback on the idle pill's copy-last button.
 public enum RightKitPillCopyLastState: Equatable, Sendable { case ready, copied, empty, failed }
+/// What the copy button stands for now: an open clip card turns it into that card's close button.
+public enum RightKitPillCopyLastButton: Equatable, Sendable { case close, ready, copied, empty, failed }
+/// What a status or error capsule reports.
+public enum RightKitPillStatusKind: Equatable, Sendable { case error, cancelled, done }
 
 /// One clipboard card row. The keys are the wire format the host encodes for the card.
 public struct RightKitPillClipboardItem: Identifiable, Decodable, Equatable, Sendable {
@@ -193,6 +197,25 @@ public final class RightKitPillModel: ObservableObject {
     /// The status on screen is the cancellation one.
     public var isCancelledStatus: Bool {
         Self.isCancelled(mode: mode, label: statusLabel, cancelledLabel: configuration.labels.cancelled)
+    }
+
+    /// ``RightKitPillStatusKind`` of the capsule: the error mode first, then the cancellation status,
+    /// else done. Nil outside the status and error modes.
+    public var statusKind: RightKitPillStatusKind? {
+        if mode == .error { return .error }
+        guard mode == .status else { return nil }
+        return isCancelledStatus ? .cancelled : .done
+    }
+
+    /// The copy button's presentation: close while a clip card is open, else ``copyLastState``.
+    public var copyLastButton: RightKitPillCopyLastButton {
+        if clipboardVisible { return .close }
+        switch copyLastState {
+        case .ready: return .ready
+        case .copied: return .copied
+        case .empty: return .empty
+        case .failed: return .failed
+        }
     }
 
     public func openHubFromIdle(tab: Int32) {

@@ -65,6 +65,14 @@ impl NoticeLabels {
     }
 }
 
+/// The tip kind a platform shows for `kind`: its stand-in when the platform has no card for it.
+pub fn stand_in(kind: &'static str, stand_ins: &[(&str, &'static str)]) -> &'static str {
+    stand_ins
+        .iter()
+        .find(|(from, _)| *from == kind)
+        .map_or(kind, |(_, to)| *to)
+}
+
 /// The host's inputs to the hint flows.
 #[derive(Clone, Copy)]
 pub struct HintHost {

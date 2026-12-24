@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use rightkit_dictation_core::settings::screenshot_destination_patch;
+use rightkit_dictation_pill::controls::Control;
 use rightkit_dictation_pill::host_glue::{
     copy_last_outcome, dispatch_route, open_route_on_main, outcome_of, CopyLastEvents, RouteDone,
     RouteLog,
@@ -40,6 +41,33 @@ pub enum PillPress {
     Cancel,
     Stop { send_enter: bool },
     ScreenshotDestination(&'static str),
+}
+
+impl PillPress {
+    /// The press `control` asks for; `None` for a control the pill handles itself. `window` and
+    /// `history` are the application's route names.
+    pub fn for_control(
+        control: Control,
+        window: &'static str,
+        history: &'static str,
+    ) -> Option<PillPress> {
+        Some(match control {
+            Control::Window | Control::CardWindow => PillPress::OpenRoute(window),
+            Control::CardHistory => PillPress::OpenRoute(history),
+            Control::Start => PillPress::Start,
+            Control::CopyLast { .. } => PillPress::CopyLast,
+            Control::Cancel => PillPress::Cancel,
+            Control::Stop => PillPress::Stop { send_enter: false },
+            Control::Send => PillPress::Stop { send_enter: true },
+            Control::ScreenshotClipboard => PillPress::ScreenshotDestination("clipboard"),
+            Control::ScreenshotDisk => PillPress::ScreenshotDestination("disk"),
+            Control::Close
+            | Control::CopyShown
+            | Control::ToggleAlternate
+            | Control::CopyRow(_)
+            | Control::Inert => return None,
+        })
+    }
 }
 
 /// The application's log event names for [`PillActions::press`].
