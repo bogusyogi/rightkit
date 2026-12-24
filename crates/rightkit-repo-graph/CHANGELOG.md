@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.5.0
+- **Breaking:** `rank5_edges::NodeSpan` has `name`, `BoundEdge` has `target_name` and `ExistingEdge` has `name`.
+- Fixed: `rank5_edges::reconcile` removed correct edges when one line held several references; it removes only an edge that sends a confirmed name to a target nothing on that line confirms.
 - Fixed: a resident process searched every later task against the task-seed index of the first indexed read of a generation. The index is now keyed on the nodes it was built from.
 - Fixed: `recall` cut its candidates in node-id order, so a seed could be missing from its own answer; candidates are in traversal order, seeds first.
 - Fixed: `expand` in both directions listed an edge once per level that met it and spent its ceilings on the copies.

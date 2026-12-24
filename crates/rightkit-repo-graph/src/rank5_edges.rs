@@ -257,6 +257,8 @@ pub fn edges_from_language_server(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeSpan {
     pub id: String,
+    /// The name the node is referred to by.
+    pub name: String,
     pub path: String,
     pub start_line: u32,
     pub end_line: u32,
@@ -268,6 +270,8 @@ pub struct BoundEdge {
     /// The innermost node containing the site, when the graph has one.
     pub source: Option<String>,
     pub target: String,
+    /// The target node's name.
+    pub target_name: String,
     pub site: Site,
     pub origin: Origin,
     pub site_input_hash: String,
@@ -319,6 +323,7 @@ pub fn bind_edges(edges: &[Rank5Edge], nodes: &[NodeSpan]) -> Bound {
         bound.edges.push(BoundEdge {
             source: source.map(|span| span.id.clone()),
             target: target.id.clone(),
+            target_name: target.name.clone(),
             site: edge.site.clone(),
             origin: edge.origin,
             site_input_hash: edge.site_input_hash.clone(),
@@ -334,6 +339,8 @@ pub struct ExistingEdge {
     pub id: String,
     pub source: String,
     pub target: Option<String>,
+    /// The name the edge refers to at its site.
+    pub name: String,
     pub site_path: String,
     pub site_line: u32,
     pub rank: u8,
@@ -346,7 +353,7 @@ pub struct Reconciliation {
     pub promote: Vec<String>,
     /// Edges the heuristics missed.
     pub add: Vec<BoundEdge>,
-    /// Existing edges, below rank 5, that name a different target at a confirmed site.
+    /// Existing edges, below rank 5, that send a confirmed name at that site elsewhere.
     pub remove: Vec<String>,
 }
 
@@ -359,6 +366,18 @@ pub fn reconcile(bound: &[BoundEdge], existing: &[ExistingEdge]) -> Reconciliati
             .or_default()
             .push(edge);
     }
+    // One line holds several references, so every confirmation is collected
+    // before any edge is judged.
+    let confirmed_targets: BTreeSet<(&str, u32, &str)> = bound
+        .iter()
+        .map(|edge| {
+            (
+                edge.site.path.as_str(),
+                edge.site.line,
+                edge.target.as_str(),
+            )
+        })
+        .collect();
     let mut result = Reconciliation::default();
     let mut promoted = BTreeSet::new();
     let mut removed = BTreeSet::new();
@@ -381,7 +400,14 @@ pub fn reconcile(bound: &[BoundEdge], existing: &[ExistingEdge]) -> Reconciliati
                 if held.rank < RANK && promoted.insert(held.id.clone()) {
                     result.promote.push(held.id.clone());
                 }
-            } else if held.rank < RANK && edge.source.is_some() && removed.insert(held.id.clone()) {
+            } else if held.rank < RANK
+                && edge.source.is_some()
+                && held.name == edge.target_name
+                && !held.target.as_deref().is_some_and(|target| {
+                    confirmed_targets.contains(&(edge.site.path.as_str(), edge.site.line, target))
+                })
+                && removed.insert(held.id.clone())
+            {
                 result.remove.push(held.id.clone());
             }
         }
@@ -470,12 +496,14 @@ mod tests {
         let nodes = vec![
             NodeSpan {
                 id: "f".into(),
+                name: "f".into(),
                 path: "a.py".into(),
                 start_line: 1,
                 end_line: 3,
             },
             NodeSpan {
                 id: "g".into(),
+                name: "g".into(),
                 path: "b.py".into(),
                 start_line: 4,
                 end_line: 9,
@@ -490,6 +518,7 @@ mod tests {
             id: "e1".into(),
             source: "g".into(),
             target: Some("f".into()),
+            name: "f".into(),
             site_path: "b.py".into(),
             site_line: 5,
             rank: 2,
@@ -503,5 +532,36 @@ mod tests {
         let outcome = reconcile(&bound.edges, &wrong);
         assert_eq!(outcome.remove, vec!["e1"]);
         assert_eq!(outcome.add.len(), 1);
+    }
+
+    #[test]
+    fn two_calls_on_one_line_keep_both_edges() {
+        let bound = ["foo", "bar"].map(|name| BoundEdge {
+            source: Some("caller".into()),
+            target: name.into(),
+            target_name: name.into(),
+            site: Site {
+                path: "a.py".into(),
+                line: 1,
+                column: 0,
+            },
+            origin: Origin::Scip,
+            site_input_hash: "h".into(),
+            target_input_hash: "h".into(),
+        });
+        let held = ["foo", "bar"].map(|name| ExistingEdge {
+            id: name.into(),
+            source: "caller".into(),
+            target: Some(name.into()),
+            name: name.into(),
+            site_path: "a.py".into(),
+            site_line: 1,
+            rank: 2,
+        });
+        let outcome = reconcile(&bound, &held);
+        assert_eq!(outcome.promote, vec!["foo", "bar"]);
+        assert!(outcome.remove.is_empty());
+        // One confirmation alone says nothing about the other name.
+        assert!(reconcile(&bound[..1], &held).remove.is_empty());
     }
 }
