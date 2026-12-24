@@ -50,8 +50,8 @@ private func ghFeed(_ transport: FeedTransport) -> GitHubReleaseFeed {
 }
 
 @Test func aFeedStatusIsTyped() {
-    #expect(mapFeedError(.status(500, Data())) == .httpStatus(500))
-    #expect(mapFeedError(.status(429, Data())) == .rateLimited)
+    #expect(mapFeedError(.status(code: 500, message: "")) == .httpStatus(500))
+    #expect(mapFeedError(.status(code: 429, message: "")) == .rateLimited)
 }
 
 @Test func githubFeedPicksExactAssetWithDigestAndSendsEtag() async throws {
