@@ -89,9 +89,11 @@ fn beyond_limit(
 
     let mut removed = Vec::new();
     let mut gone = HashSet::new();
-    let mut holding = usage(records, &gone, &kept, contents);
     for position in candidates {
-        if holding.count <= max_count && holding.bytes <= max_bytes {
+        // The bytes are read from git, so only once the count is in order.
+        if records.len() - gone.len() - kept.len() <= max_count
+            && usage(records, &gone, &kept, contents).bytes <= max_bytes
+        {
             break;
         }
         if kept.contains(&position) {
@@ -109,10 +111,13 @@ fn beyond_limit(
             gone.insert(position);
             removed.push(position);
         }
-        holding = usage(records, &gone, &kept, contents);
+    }
+    if removed.is_empty() {
+        return Vec::new();
     }
 
     // Some went for nothing: what they held stays with another one, or a later one was enough.
+    let mut holding = usage(records, &gone, &kept, contents);
     for &position in removed.iter().rev() {
         if would_be_latest_of_its_session(records, &gone, position) {
             continue;
