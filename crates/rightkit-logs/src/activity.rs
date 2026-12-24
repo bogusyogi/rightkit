@@ -706,6 +706,30 @@ pub struct Moves {
     pub warnings: Vec<String>,
 }
 
+impl Moves {
+    /// The moves of a store's runs, newest first, up to `cap`: every run gets its `row`, and one
+    /// for which `moved` answers `(unix seconds, bytes)` also counts as having moved something.
+    /// `warnings` are what the store could not read.
+    pub fn from_runs<T>(
+        cap: usize,
+        runs: &[T],
+        moved: impl Fn(&T) -> Option<(u64, u64)>,
+        row: impl Fn(&T) -> Row,
+        warnings: Vec<String>,
+    ) -> Self {
+        let taken = &runs[..runs.len().min(cap)];
+        Self {
+            moved: taken
+                .iter()
+                .filter_map(&moved)
+                .map(|(at, bytes)| (i64::try_from(at).unwrap_or(i64::MAX), bytes))
+                .collect(),
+            rows: taken.iter().map(row).collect(),
+            warnings,
+        }
+    }
+}
+
 /// One place a history is read from. `label` names it in [`Timeline::unreadable`].
 pub enum Source<'a> {
     /// Read by the host's own store, given the per-source cap.
@@ -787,4 +811,30 @@ pub fn assemble(
         }
     }
     all.finish(transfer_kind)
+}
+
+#[cfg(test)]
+mod from_runs_tests {
+    use super::*;
+
+    #[test]
+    fn the_cap_applies_before_the_empty_runs_are_dropped() {
+        let runs = [(10u64, 0u64), (20, 5), (30, 7)];
+        let found = Moves::from_runs(
+            2,
+            &runs,
+            |(at, bytes)| (*bytes > 0).then_some((*at, *bytes)),
+            |(at, _)| Row {
+                id: at.to_string(),
+                at: 0,
+                kind: "run",
+                summary: String::new(),
+                open: None,
+            },
+            vec!["one".into()],
+        );
+        assert_eq!(found.moved, vec![(20, 5)]);
+        assert_eq!(found.rows.len(), 2);
+        assert_eq!(found.warnings, vec!["one".to_string()]);
+    }
 }

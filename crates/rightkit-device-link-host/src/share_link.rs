@@ -432,7 +432,7 @@ fn unreachable_text(error: &MeshError) -> String {
     match error {
         MeshError::Refused(refusal) => refusal_words(refusal),
         MeshError::NotPaired => "That device is no longer paired.".to_string(),
-        _ => "That device can't be reached.".to_string(),
+        _ => rightkit_send::transport::UNREACHABLE.to_string(),
     }
 }
 

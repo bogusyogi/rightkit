@@ -21,6 +21,22 @@ use std::path::Path;
 
 use rightkit_fs::digest::Sha256Hasher;
 
+/// Runs `peer` when the request's `tool` is `peer_tool`, else `owner`: a request that names no
+/// tool is the owner's.
+#[cfg(feature = "engine")]
+pub fn route_by_tool<T>(
+    params: &serde_json::Value,
+    peer_tool: &str,
+    peer: impl FnOnce() -> T,
+    owner: impl FnOnce() -> T,
+) -> T {
+    if params["tool"] == peer_tool {
+        peer()
+    } else {
+        owner()
+    }
+}
+
 /// A flag or relative value: ASCII letters, digits and `-_.,@+/`, not absolute, no `..` part.
 pub fn plain_arg(arg: &str, max_bytes: usize) -> bool {
     !arg.is_empty()
@@ -135,4 +151,18 @@ pub fn read_from(
         read_failed(error);
     }
     buf
+}
+
+#[cfg(all(test, feature = "engine"))]
+mod route_tests {
+    use super::route_by_tool;
+    use serde_json::json;
+
+    #[test]
+    fn only_the_named_tool_goes_to_the_peer_engine() {
+        let route = |params| route_by_tool(&params, "peer.run", || "peer", || "owner");
+        assert_eq!(route(json!({"tool": "peer.run"})), "peer");
+        assert_eq!(route(json!({"tool": "owner.run"})), "owner");
+        assert_eq!(route(json!({})), "owner");
+    }
 }
