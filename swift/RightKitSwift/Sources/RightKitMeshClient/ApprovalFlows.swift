@@ -41,6 +41,9 @@ public enum ApprovalStage: Equatable, Sendable {
     case review
     case sending
     case done(String, ok: Bool)
+
+    /// The sheet cannot be swiped away while the answer is on its way.
+    public var blocksDismissal: Bool { self == .sending }
 }
 
 public struct ChatConfirmWording: Sendable {

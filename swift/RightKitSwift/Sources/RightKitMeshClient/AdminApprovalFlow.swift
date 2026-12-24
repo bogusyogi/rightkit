@@ -118,6 +118,9 @@ public final class AdminApprovalFlow {
         case sending
         case running
         case done(String, ok: Bool)
+
+        /// The sheet cannot be swiped away while the answer is on its way or the command runs.
+        public var blocksDismissal: Bool { self == .sending || self == .running }
     }
 
     public private(set) var stage: Stage = .review

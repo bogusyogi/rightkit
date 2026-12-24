@@ -58,6 +58,16 @@ public enum BiometryKind: Sendable, Equatable {
         case .none: return "Passcode"
         }
     }
+
+    /// The SF Symbol that stands for the method.
+    public var symbolName: String {
+        switch self {
+        case .faceID: return "faceid"
+        case .touchID: return "touchid"
+        case .opticID: return "opticid"
+        case .none: return "lock"
+        }
+    }
 }
 
 /// Why the lock could not be opened. The app words it.
