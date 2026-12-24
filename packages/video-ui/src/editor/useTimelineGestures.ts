@@ -99,6 +99,8 @@ export function useTimelineGestures({
   const [error, setError] = useState<string | null>(null);
   const shuttle = useRef(IDLE_SHUTTLE);
   const editing = mode === "edit";
+  /** Whether the toolbar's split runs: in edit mode, when the engine can split. */
+  const canSplitAtPlayhead = editing && supports("edit.split", caps);
 
   const duration = Math.max(model.durationS, 1);
   const showFrames = rulerShowsFrames(pps, model.fps);
@@ -339,6 +341,7 @@ export function useTimelineGestures({
     moveGesture,
     endGesture,
     splitAtPlayhead,
+    canSplitAtPlayhead,
     splitClipNow,
     removeClipNow,
     zoom,

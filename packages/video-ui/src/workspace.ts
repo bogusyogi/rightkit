@@ -40,7 +40,7 @@ export { loadRecent, rememberProject, forgetProject } from "./app/hooks/recentPr
 /** Headless clip editor behavior behind a host-drawn timeline, inspector and side panels. */
 export { useColourGrade } from "./editor/useColourGrade.js";
 export { useTimelineGestures, type TimelineDrag, type TimelineGestureWords } from "./editor/useTimelineGestures.js";
-export { useClipThumbnails, useWaveformPeaks, clipThumbTimesMs, clipWaveformBars, WAVEFORM_BARS } from "./editor/useClipMedia.js";
+export { useClipThumbnails, useWaveformPeaks, clipThumbTimesMs, clipWaveformBars, hasSourceDuration, WAVEFORM_BARS } from "./editor/useClipMedia.js";
 export { useTranscriptEditor } from "./editor/useTranscriptEditor.js";
 export { useInspectorCommit, useTakeDraft, useDuckDraft, useTitleDraft, useNumberField, useGainSlider } from "./editor/useInspectorDrafts.js";
 export { useChangeReview } from "./editor/useChangeReview.js";

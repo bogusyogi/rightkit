@@ -6,6 +6,7 @@ import {
   editTitle,
   linkNarration,
   positionTitle,
+  setUnder,
   trimTitle,
   unlinkNarration,
   type EditAction,
@@ -74,6 +75,10 @@ export function underAudio(mode: string, duckDb: number): UnderMode {
   if (mode === "duck") return { mode: "duck", amount: Math.round(duckDb * 1000) };
   return { mode: "keep" };
 }
+
+/** The edit that sets what an audio clip does to the video audio under it. */
+export const underAudioEdit = (audioId: string, mode: string, duckDb: number): EditAction =>
+  setUnder(audioId, underAudio(mode, duckDb));
 
 export const titleText = (t: TitleTemplate) => (t.template === "lower_third" ? t.title : t.text);
 

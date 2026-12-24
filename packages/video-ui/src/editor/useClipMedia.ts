@@ -13,6 +13,9 @@ export const WAVEFORM_BARS = 600;
  * The bars for the source range a clip uses. Peaks span the whole source file, so without its duration
  * the range cannot be placed on them and there is nothing to draw.
  */
+export const hasSourceDuration = (sourceDurationS: number | undefined): sourceDurationS is number =>
+  sourceDurationS !== undefined && sourceDurationS > 0;
+
 export function clipWaveformBars(
   peaks: readonly number[] | null,
   sourceDurationS: number | undefined,
@@ -20,7 +23,7 @@ export function clipWaveformBars(
   outS: number,
   bars: number,
 ): number[] {
-  return peaks && sourceDurationS !== undefined && sourceDurationS > 0
+  return peaks && hasSourceDuration(sourceDurationS)
     ? decimatePeaks(peaks, inS / sourceDurationS, outS / sourceDurationS, bars)
     : [];
 }

@@ -17,9 +17,10 @@ export function engineHealth(
   status: { state?: string; last_error?: string | null } | null,
   statusError: string | null,
   doctorError: string | null,
-): { error: string | null; tone: "ok" | "bad" | "warn" } {
+): { error: string | null; tone: "ok" | "bad" | "warn"; state: "ready" | "attention" | "starting" } {
   const error = statusError ?? status?.last_error ?? doctorError;
-  return { error, tone: status?.state === "ready" ? "ok" : error ? "bad" : "warn" };
+  const ready = status?.state === "ready";
+  return { error, tone: ready ? "ok" : error ? "bad" : "warn", state: ready ? "ready" : error ? "attention" : "starting" };
 }
 
 /** Latest doctor report, read by views that need one readiness check without polling. */

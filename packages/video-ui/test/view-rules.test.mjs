@@ -5,7 +5,8 @@ import { videoFinishingSettings } from "../dist/app/hooks/useVideoSettings.js";
 import { durationField, MAX_DURATION_S, modelKey, PROMPT_MAX_DURATION_S, unlistedChoices } from "../dist/app/lib/models.js";
 import { FINISHING_DEFAULTS, musicChoiceId, recipeStages } from "../dist/lib/presets.js";
 import { clipEditOptions, dragPreview, dropSlotTimeS, menuSelection } from "../dist/editor/gesture.js";
-import { clipWaveformBars } from "../dist/editor/useClipMedia.js";
+import { clipWaveformBars, hasSourceDuration } from "../dist/editor/useClipMedia.js";
+import { underAudioEdit } from "../dist/editor/inspector.js";
 import { engineHealth } from "../dist/hooks/useEngine.js";
 import { hdrPresetUnavailable } from "../dist/hooks/useHdrToSdr.js";
 import { batchProblem, batchRunState } from "../dist/app/hooks/useVideoBatchDelivery.js";
@@ -143,10 +144,10 @@ test("a waveform without its source duration has no bars", () => {
 });
 
 test("a ready engine is ok; otherwise the first error wins", () => {
-  assert.deepEqual(engineHealth({ state: "ready", last_error: "old" }, null, null), { error: "old", tone: "ok" });
-  assert.deepEqual(engineHealth({ state: "failed", last_error: "engine" }, "status", "doctor"), { error: "status", tone: "bad" });
-  assert.deepEqual(engineHealth({ state: "failed", last_error: "engine" }, null, "doctor"), { error: "engine", tone: "bad" });
-  assert.deepEqual(engineHealth(null, null, null), { error: null, tone: "warn" });
+  assert.deepEqual(engineHealth({ state: "ready", last_error: "old" }, null, null), { error: "old", tone: "ok", state: "ready" });
+  assert.deepEqual(engineHealth({ state: "failed", last_error: "engine" }, "status", "doctor"), { error: "status", tone: "bad", state: "attention" });
+  assert.deepEqual(engineHealth({ state: "failed", last_error: "engine" }, null, "doctor"), { error: "engine", tone: "bad", state: "attention" });
+  assert.deepEqual(engineHealth(null, null, null), { error: null, tone: "warn", state: "starting" });
 });
 
 test("an import succeeds only with nothing missing or unverified", () => {
@@ -189,4 +190,10 @@ test("an unlisted pick is kept and a malformed host status is worded by the host
   assert.deepEqual(unlistedChoices(choices, "q", "n"), { provider: "q", model: "n" });
   assert.equal(hostDetail({ state: "unavailable", malformedStatus: true }, "not ready"), "not ready");
   assert.equal(hostDetail({ state: "unavailable", detail: "d" }, "not ready"), "d");
+});
+
+test("the under-audio edit carries the chosen mode, and the waveform box needs a source duration", () => {
+  assert.deepEqual(underAudioEdit("a1", "duck", -12), { type: "set_under", audio_id: "a1", under: { mode: "duck", amount: -12000 } });
+  assert.deepEqual(underAudioEdit("a1", "mute", -12).under, { mode: "mute" });
+  assert.deepEqual([undefined, 0, 2].map(hasSourceDuration), [false, false, true]);
 });
