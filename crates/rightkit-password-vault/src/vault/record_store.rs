@@ -244,7 +244,7 @@ pub(super) fn read(path: &Path, id: Option<&str>) -> Result<(VaultFile, Stamp)> 
     read_connected(conn, id)
 }
 
-#[cfg(all(feature = "root-key", feature = "record-store-libtomcrypt"))]
+#[cfg(feature = "root-key")]
 pub(super) fn identity(stamp: &Stamp) -> Result<(&str, i64)> {
     if stamp.invalidated.load(Ordering::Acquire) {
         return Err(Error::Format("chooser snapshot no longer current"));
