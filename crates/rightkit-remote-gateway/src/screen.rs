@@ -718,8 +718,10 @@ fn judge_keys<'a>(
         shortcut: false,
     };
     let newline = |text: &str| text.contains(['\n', '\r']);
-    // (presses, can move the focus) for each key of the call, in the order sent.
-    let keys: Vec<(bool, bool)> = match action {
+    // (presses the focus, can move the focus, acts outside a text field) for each key of the
+    // call, in the order sent. Outside a text field a letter or digit can press any button by its
+    // mnemonic, and Delete and Backspace remove what is selected.
+    let keys: Vec<(bool, bool, bool)> = match action {
         // Read by the parser that sends them, so modifiers count in any order.
         Action::Keys(spec) => match parse_sequence(spec, cfg!(target_os = "macos")) {
             Ok(chords) => {
@@ -730,9 +732,15 @@ fn judge_keys<'a>(
                         let returns = chord.key == Key::Named(Named::Return);
                         let space = chord.key == Key::Named(Named::Space);
                         let held = chord.mods.ctrl || chord.mods.meta || chord.mods.alt;
-                        let types = space || matches!(chord.key, Key::Char(_));
+                        let character = matches!(chord.key, Key::Char(_));
+                        let deletes =
+                            matches!(chord.key, Key::Named(Named::Backspace | Named::Delete));
                         keyed.press_asks |= returns;
-                        (returns || space, held || !types)
+                        (
+                            returns || space,
+                            held || !(space || character || deletes),
+                            !held && (character || deletes),
+                        )
                     })
                     .collect()
             }
@@ -751,7 +759,8 @@ fn judge_keys<'a>(
             text.chars()
                 .map(|c| {
                     let presses = matches!(c, ' ' | '\n' | '\r');
-                    (presses, !presses && c.is_control())
+                    let control = c.is_control();
+                    (presses, !presses && control, !presses && !control)
                 })
                 .collect()
         }
@@ -759,7 +768,12 @@ fn judge_keys<'a>(
     };
     let in_text = text_control(focus);
     let (mut any, mut moved, mut unseen) = (false, false, false);
-    for (index, (presses, moves)) in keys.into_iter().enumerate() {
+    for (index, (presses, moves, acts)) in keys.into_iter().enumerate() {
+        // Never on a text field, or moved off it: what such a key presses cannot be known.
+        if acts && (moved || !in_text) {
+            any = true;
+            unseen = true;
+        }
         if presses {
             any = true;
             // Outside a text field even a letter can move the focus (type-ahead, page keys).
@@ -2867,6 +2881,30 @@ mod tests {
         }
         assert!(!judge_keys(&text("see you at 5"), None, Some(&field), false).press_asks);
         assert!(!judge_keys(&keys("h i space y o u"), None, Some(&field), false).press_asks);
+    }
+
+    /// `s` pressed a dialog's `&Send` by its mnemonic, and Delete removed the selected item.
+    #[test]
+    fn a_letter_or_delete_outside_a_text_field_is_asked() {
+        let field = control("textfield", "Message");
+        let cancel = control("button", "Cancel");
+        for action in [
+            keys("s"),
+            keys("shift+s"),
+            keys("7"),
+            keys("delete"),
+            keys("backspace"),
+            text("s"),
+        ] {
+            for focus in [Some(&cancel), None] {
+                assert!(judge_keys(&action, None, focus, false).press_asks);
+                assert!(judge_keys(&action, None, focus, true).press_asks);
+            }
+            assert!(!judge_keys(&action, None, Some(&field), false).press_asks);
+        }
+        let edit = keys("backspace h i space y o u delete");
+        assert!(!judge_keys(&edit, None, Some(&field), false).press_asks);
+        assert!(judge_keys(&keys("escape s"), None, Some(&field), false).press_asks);
     }
 
     #[test]

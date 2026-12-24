@@ -198,7 +198,9 @@ pub fn decide(intent: &Intent<'_>, pay_cleared: impl FnOnce() -> bool) -> Decisi
         Intent::Press { key, in_text_field } => {
             // As the browser reads a chord: the last part is the key.
             let space = matches!(key.rsplit('+').next(), Some(" " | "Space"));
-            if sensitive::keys_submit(key) || (space && !in_text_field) {
+            // Alt with a key is an access key: it presses a control wherever the focus is.
+            let alt = key.rsplit('+').skip(1).any(|modifier| modifier == "Alt");
+            if alt || sensitive::keys_submit(key) || (space && !in_text_field) {
                 Decision::Ask
             } else {
                 Decision::Go

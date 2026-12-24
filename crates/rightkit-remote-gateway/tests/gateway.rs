@@ -68,4 +68,6 @@ fn a_space_outside_a_text_field_asks() {
     }
     assert_eq!(press("Tab", false), Decision::Go);
     assert_eq!(press("Enter", true), Decision::Ask);
+    assert_eq!(press("Alt+s", true), Decision::Ask);
+    assert_eq!(press("Alt+Shift+s", false), Decision::Ask);
 }
