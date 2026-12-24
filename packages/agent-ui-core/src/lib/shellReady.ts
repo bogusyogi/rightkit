@@ -17,3 +17,18 @@ export function announceShellReady(): Promise<boolean> {
     }, 0);
   });
 }
+
+/**
+ * The loader for the main app. The main window fetches it at once and reports ready when it has arrived; any other
+ * window fetches it only if asked.
+ */
+export function mainAppLoader<Module>(
+  isMainWindow: boolean,
+  load: () => Promise<Module>,
+  announce: () => unknown = announceShellReady,
+): () => Promise<Module> {
+  if (!isMainWindow) return load;
+  const preloaded = load();
+  void preloaded.then(() => announce());
+  return () => preloaded;
+}

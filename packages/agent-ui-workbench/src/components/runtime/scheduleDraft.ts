@@ -28,6 +28,11 @@ export function canSaveScheduleDraft(draft: ScheduleDraft, pending: boolean): bo
   return draft.cronExpr.trim().length > 0 && draft.prompt.trim().length > 0 && !pending;
 }
 
+/** The id of a saved entry is fixed while it is edited. */
+export function scheduleIdFixed(draft: { editingId?: string | null }): boolean {
+  return Boolean(draft.editingId);
+}
+
 export function isScheduleDraftPending(pendingId: string | null, draft: ScheduleDraft): boolean {
   return pendingId === "create" || pendingId === `edit:${draft.editingId}`;
 }

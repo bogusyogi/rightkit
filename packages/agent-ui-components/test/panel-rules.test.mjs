@@ -21,7 +21,15 @@ import {
 } from "@rightkit/agent-ui-components/components/useSidebarSessions";
 import { fixedRowWindow, useVirtualRows } from "@rightkit/agent-ui-components/components/useVirtualRows";
 import { useComposerMenus } from "@rightkit/agent-ui-components/hooks/composer/useComposerMenus";
-import { attestationAge } from "@rightkit/agent-ui-components/hooks/useHarnessStatus";
+import { attestationAge, harnessTarget } from "@rightkit/agent-ui-components/hooks/useHarnessStatus";
+import { shownAgents } from "@rightkit/agent-ui-components/components/app/composerIsland/useActivityStack";
+import { attentionActionBlocked } from "@rightkit/agent-ui-components/components/attention/useAttentionPanel";
+import { browserControls } from "@rightkit/agent-ui-components/components/browser/useBrowserPane";
+import { deliveryTrustLabel } from "@rightkit/agent-ui-components/components/delivery/useDeliveryPanel";
+import { canDecideChanges } from "@rightkit/agent-ui-components/components/review/useReviewPane";
+import { agentProgress } from "@rightkit/agent-ui-components/components/run/runFacts";
+import { remoteFormExits } from "@rightkit/agent-ui-components/hooks/useRecoveryScreen";
+import { templateRowState } from "@rightkit/agent-ui-components/hooks/useTemplatePicker";
 import { navItemForTab } from "@rightkit/agent-ui-components/components/settings/types";
 import { codeLineNumber } from "@rightkit/agent-ui-components/components/codeLines";
 import { useEnvironmentsPanel } from "@rightkit/agent-ui-components/components/environments/useEnvironmentsPanel";
@@ -302,4 +310,51 @@ test("a row's context action copies, or reveals with shift, and a pick closes it
   assert.deepEqual(done, [["copy", "/w/a.ts"], ["reveal", "/w/a.ts"], ["open", "a.ts"], ["open", "b.ts"]]);
   assert.deepEqual(seen.map((tree) => [tree.quickOpenOpen, tree.recentOpen]), [[false, false], [true, true], [false, true], [false, false]]);
   assert.equal(seen[0].showsTree, false);
+});
+
+test("a browser address waits for loading, and session actions need a session", () => {
+  const idle = { url: "a", selectedSession: "s", loading: false, paused: false };
+  assert.deepEqual(browserControls(idle), { canOpen: true, canActOnSession: true, automationAction: "pause" });
+  assert.deepEqual(browserControls({ ...idle, loading: true, paused: true }), { canOpen: false, canActOnSession: false, automationAction: "resume" });
+  assert.deepEqual(browserControls({ ...idle, url: " ", selectedSession: null }), { canOpen: false, canActOnSession: false, automationAction: "pause" });
+});
+
+test("only a user's own template can be moved, exported or deleted", () => {
+  assert.deepEqual(templateRowState({ id: "a", builtIn: true }, "a"), { editable: false, moveMenuOpen: false });
+  assert.deepEqual(templateRowState({ id: "a", builtIn: false }, "a"), { editable: true, moveMenuOpen: true });
+});
+
+test("decisions and attention actions need an engine and nothing in flight", () => {
+  assert.deepEqual([[{}, false], [{}, true], [null, false]].map(([config, busy]) => canDecideChanges(config, busy)), [true, false, false]);
+  assert.equal(attentionActionBlocked({}, "deeplink", "deeplink"), true);
+  assert.equal(attentionActionBlocked({}, "deeplink", "save-policy"), false);
+  assert.equal(attentionActionBlocked(null, null, "deeplink"), true);
+});
+
+test("unreported trust reads untrusted, and a reply wins over working", () => {
+  assert.equal(deliveryTrustLabel(null), "untrusted");
+  assert.equal(deliveryTrustLabel({ authority: { trustLabel: "trusted" } }), "trusted");
+  assert.deepEqual(agentProgress({ summary: "done", state: "run" }), { reply: "done", working: false });
+  assert.deepEqual(agentProgress({ summary: "", state: "run" }), { reply: null, working: true });
+  assert.deepEqual(agentProgress({ state: "done" }), { reply: null, working: false });
+});
+
+test("the remote form's exits fall back to the older handlers", () => {
+  const chooseRemote = () => {};
+  const localSetup = () => {};
+  const exits = remoteFormExits({ onChooseRemote: chooseRemote, onEnterLocalSetup: localSetup });
+  assert.equal(exits.back, chooseRemote);
+  assert.equal(exits.useLocal, localSetup);
+});
+
+test("sub-agents show only while working, and a concrete model removes the conductor menu", () => {
+  assert.deepEqual([shownAgents(["a"], true), shownAgents(["a"], false)], [["a"], []]);
+  assert.equal(harnessTarget(undefined, ["first", "second"]), "first");
+  assert.equal(harnessTarget("second", ["first", "second"]), "second");
+  const option = { kind: "b", available: true, models: [{ id: "m" }] };
+  const press = (menu) => menu.setExpandedConductorKind("b");
+  const open = drive(menus([option]), [press])[1];
+  assert.deepEqual([open.showConductorMenu, open.expandedFlyout], [true, option]);
+  const replaced = drive(menus([option], true), [press])[1];
+  assert.deepEqual([replaced.showConductorMenu, replaced.expandedFlyout], [false, undefined]);
 });

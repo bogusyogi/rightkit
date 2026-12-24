@@ -27,6 +27,12 @@ export function agentsCost(agents: RunAgent[], roster: RunRoster): string | null
   return formatCost(total);
 }
 
+/** What an agent has to show: its reply once it has one, else whether it is still working. */
+export function agentProgress(agent: { summary?: string | null; state: string }): { reply: string | null; working: boolean } {
+  const reply = agent.summary || null;
+  return { reply, working: !reply && agent.state === "run" };
+}
+
 const VERDICT_LINE = /^\W*VERDICT:\W*(\w+).*$/im;
 const CONFIDENCE_LINE = /^\W*CONFIDENCE:\W*?(\d*\.?\d+)[ \t]*(%|percent\b|\/[ \t]*(\d+))?.*$/im;
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { getSessionAgentRoster } from "@rightkit/agent-ui-core/lib/daemon";
 import { formatCost } from "@rightkit/agent-ui-core/lib/usage/usageProjection";
 import { formatSpan, type ResultInfo } from "@rightkit/agent-ui-core/lib/turnSummary";
+import { goalVerificationState } from "./sessionRules.js";
 
 const REVIEW_ROLE = /review|audit|verif/i;
 
@@ -33,6 +34,23 @@ export function useRunReviewer(
     };
   }, [config, sessionId]);
   return reviewer;
+}
+
+/**
+ * What a result card offers. A goal check stands in for the reviewer, a reviewer that is not yet known is not shown,
+ * and the actions on changes are offered only when files changed.
+ */
+export function turnResultSections({
+  goalVerification,
+  reviewer,
+  changedFiles,
+}: {
+  goalVerification: string | null | undefined;
+  reviewer: RunReviewer | null | undefined;
+  changedFiles: number;
+}) {
+  const goalCheck = goalVerification ? goalVerificationState(goalVerification) : null;
+  return { goalCheck, reviewedBy: goalCheck ? undefined : reviewer, hasChanges: changedFiles > 0 };
 }
 
 export function totalChanges(

@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mainAppLoader } from "@rightkit/agent-ui-core/lib/shellReady";
+import { shownTurnUsage } from "@rightkit/agent-ui-core/lib/usage/turnUsageProjection";
 import { keepStoreOrder, paletteShellCommands, runPaletteItem } from "../dist/hooks/palette/usePaletteController.js";
 import { reloadPane, resumeAfterCrash } from "../dist/hooks/useCrashRecovery.js";
 import { resolvePluginPanel, selectedPluginPanel, selectPluginPanel } from "../dist/hooks/usePluginPanels.js";
@@ -44,4 +46,26 @@ test("a panel is selected before the host hears of it, and is not shown once it 
   assert.deepEqual(log, ["select:p", "told:p"]);
   assert.equal(selectedPluginPanel([panel], "p"), panel);
   assert.equal(selectedPluginPanel([], "p"), undefined);
+});
+
+test("only the main window fetches the app at once, and reports ready when it has it", async () => {
+  let loads = 0;
+  let ready = 0;
+  const load = async () => { loads += 1; return "app"; };
+  const other = mainAppLoader(false, load, () => { ready += 1; });
+  assert.equal(loads, 0);
+  await other();
+  assert.equal(ready, 0);
+  const main = mainAppLoader(true, load, () => { ready += 1; });
+  assert.equal(loads, 2);
+  assert.equal(await main(), "app");
+  assert.equal(loads, 2);
+  assert.equal(ready, 1);
+});
+
+test("supplied turn usage wins, and a turn that counted nothing shows none", () => {
+  const usage = { inputTokens: 1, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0 };
+  assert.equal(shownTurnUsage([], usage), usage);
+  assert.equal(shownTurnUsage([], null), null);
+  assert.equal(shownTurnUsage([], { ...usage, inputTokens: 0 }), null);
 });

@@ -45,6 +45,11 @@ function versionKey(entry: ChangeEntry): string {
 }
 
 /** Review pane behaviour: inventory, paged diff loading, comments, keep and undo. */
+/** A change is kept or undone only with an engine to ask and no other decision in flight. */
+export function canDecideChanges(config: object | null, busy: boolean): boolean {
+  return Boolean(config) && !busy;
+}
+
 export function useReviewPane({
   config,
   workspaceRoot,
@@ -322,7 +327,8 @@ export function useReviewPane({
       stage === "reverted" ? "reverted" : state.viewed.has(viewedKey(entry)) ? "viewed" : "counts";
     return { kept: stage === "staged", tail } as const;
   };
-  const canKeepAll = Boolean(config) && !busy && live.length > 0;
+  const canDecide = canDecideChanges(config, busy);
+  const canKeepAll = canDecide && live.length > 0;
   /** The selected entry's anchor status when it no longer points at the live file. */
   const staleAnchor =
     selectedEntry && selectedEntry.anchorStatus !== "live" ? selectedEntry.anchorStatus : null;
@@ -349,6 +355,7 @@ export function useReviewPane({
     sharedNames,
     entryLabel,
     entryMark,
+    canDecide,
     canKeepAll,
     staleAnchor,
     viewedKey,

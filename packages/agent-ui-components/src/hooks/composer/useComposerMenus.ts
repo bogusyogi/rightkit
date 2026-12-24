@@ -31,10 +31,12 @@ export function useComposerMenus({
   const [showPermissionMenu, setShowPermissionMenu] = useState(false);
   // The conductor row whose model submenu is open.
   const [expandedConductorKind, setExpandedConductorKind] = useState<string | null>(null);
+  // A concrete catalog model replaces the conductor list, the native models, the account picker and the submenu.
+  const showConductorMenu = !hasConcreteCatalogModels;
   // Derived, so a conductor that loses its models cannot leave an orphaned submenu.
-  const expandedFlyout = conductorOptions.find(
-    (option) => option.kind === expandedConductorKind && conductorHasModels(option),
-  );
+  const expandedFlyout = showConductorMenu
+    ? conductorOptions.find((option) => option.kind === expandedConductorKind && conductorHasModels(option))
+    : undefined;
   const modelPickerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const modelMenuRef = useRef<HTMLDivElement | null>(null);
   const flyoutMenuRef = useRef<HTMLDivElement | null>(null);
@@ -44,11 +46,11 @@ export function useComposerMenus({
 
   // The submenu is its own panel. Popover focuses the panel, so move focus to its first row.
   useEffect(() => {
-    if (!expandedFlyout || hasConcreteCatalogModels) return;
+    if (!expandedFlyout) return;
     flyoutMenuRef.current
       ?.querySelector<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)')
       ?.focus();
-  }, [expandedFlyout, hasConcreteCatalogModels]);
+  }, [expandedFlyout]);
 
   const { onMenuKeyDown: onModelMenuKeyDown, focusEdge } = useMenuNavigation(
     showModelMenu,
@@ -175,6 +177,7 @@ export function useComposerMenus({
     expandedConductorKind,
     setExpandedConductorKind,
     expandedFlyout,
+    showConductorMenu,
     modelPickerTriggerRef,
     modelMenuRef,
     flyoutMenuRef,

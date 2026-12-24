@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Added `hunkDecisionBlocked`, moved from the desktop app. Not compiled.
 - Added `drainDeeplinkQueue`, which `useAppEffects` reads queued links with, and tests for the queue. Not compiled.
 - Added `useAwaySummaryDismissal`, moved from the desktop app. Not compiled.
 - Added `useIncomingDeeplinks`: a session link opens that session on the session pane. Moved from the desktop app. Not compiled.

@@ -13,6 +13,7 @@ export interface UseRecoveryScreenOptions<Config> {
   isRetrying: boolean;
   onRetry?: () => void;
   onChooseRemote?: () => void;
+  onCloseRemoteForm?: () => void;
   onSwitchToLocalFromRemote?: () => void;
   onEnterLocalSetup?: () => void;
   onSubmitRemote?: (url: string, label: string) => void;
@@ -78,6 +79,21 @@ export function useConnectionRecovery<Config extends { url: string }>(options: C
   return connectionRecovery({ ...options, showRemoteForm, setShowRemoteForm });
 }
 
+/** Where the remote form's two ways out lead: a host that gives no dedicated handler gets the older one. */
+export function remoteFormExits({
+  onCloseRemoteForm,
+  onChooseRemote,
+  onSwitchToLocalFromRemote,
+  onEnterLocalSetup,
+}: {
+  onCloseRemoteForm?: () => void;
+  onChooseRemote?: () => void;
+  onSwitchToLocalFromRemote?: () => void;
+  onEnterLocalSetup?: () => void;
+}) {
+  return { back: onCloseRemoteForm ?? onChooseRemote, useLocal: onSwitchToLocalFromRemote ?? onEnterLocalSetup };
+}
+
 /** Retry, local restart and remote-form behaviour of a connection recovery screen. */
 export function useRecoveryScreen<Config>({
   variant,
@@ -86,6 +102,7 @@ export function useRecoveryScreen<Config>({
   isRetrying,
   onRetry,
   onChooseRemote,
+  onCloseRemoteForm,
   onSwitchToLocalFromRemote,
   onEnterLocalSetup,
   onSubmitRemote,
@@ -157,6 +174,7 @@ export function useRecoveryScreen<Config>({
   }, [showRemoteForm]);
 
   return {
+    remoteFormExits: remoteFormExits({ onCloseRemoteForm, onChooseRemote, onSwitchToLocalFromRemote, onEnterLocalSetup }),
     remoteUrl,
     setRemoteUrl,
     remoteLabel,
