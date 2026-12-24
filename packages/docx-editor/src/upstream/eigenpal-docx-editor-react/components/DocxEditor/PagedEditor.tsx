@@ -104,7 +104,7 @@ export interface PagedEditorProps {
   /** Zoom level (1 = 100%). */
   zoom?: number;
   /** Callback when document changes. */
-  onDocumentChange?: (document: Document) => void;
+  onDocumentChange?: (document: Document, transaction: Transaction) => void;
   /** Callback when selection changes. */
   onSelectionChange?: (from: number, to: number) => void;
   /** External ProseMirror plugins. */
@@ -402,7 +402,7 @@ const PagedEditorComponent = forwardRef<PagedEditorRef, PagedEditorProps>(
           // Notify document change - use ref to avoid infinite loops
           const newDoc = hiddenPMRef.current?.getDocument();
           if (newDoc) {
-            onDocumentChangeRef.current?.(newDoc);
+            onDocumentChangeRef.current?.(newDoc, transaction);
           }
         }
 

@@ -1,5 +1,6 @@
 import { useCallback, useRef } from 'react';
 import type { Comment } from '@eigenpal/docx-editor-core/types/content';
+import type { Document } from '@eigenpal/docx-editor-core/types/document';
 import { DocumentAgent } from '../../../coreAgent';
 import {
   injectReplyRangeMarkers,
@@ -15,6 +16,8 @@ import { readDocxFileFromInput, type DocxInput } from '../../../coreUtils';
 import type { EditorView } from 'prosemirror-view';
 import type { PagedEditorRef } from '../PagedEditor';
 import { defineNewLists, type NewLists } from '../newLists';
+import { emptyComments } from '../emptyComments';
+import { restoreCommentPlaces, type CommentPlaces } from '../commentPlaces';
 
 /**
  * File-IO surface of the editor: save (to buffer), download, print, open
@@ -26,10 +29,14 @@ import { defineNewLists, type NewLists } from '../newLists';
  * because they switch targets when the header/footer editor is active.
  */
 export function useFileIO({
-  agentRef,
+  documentRef,
+  commitHeaderFooterRef,
+  structureVersionRef,
   pagedEditorRef,
   containerRef,
   comments,
+  commentPlacesRef,
+  hadCommentsRef,
   newListsRef,
   documentName,
   onSave,
@@ -40,10 +47,18 @@ export function useFileIO({
   getActiveEditorView,
   focusActiveEditor,
 }: {
-  agentRef: React.RefObject<DocumentAgent | null>;
+  /** The document with every edit so far. */
+  documentRef: React.RefObject<Document | null>;
+  /** Puts the text of an open header or footer into the document. */
+  commitHeaderFooterRef: React.RefObject<() => void>;
+  /** Rises with every edit outside the body text. */
+  structureVersionRef: React.RefObject<number>;
   pagedEditorRef: React.RefObject<PagedEditorRef | null>;
   containerRef: React.RefObject<HTMLDivElement | null>;
   comments: Comment[];
+  commentPlacesRef: React.RefObject<CommentPlaces>;
+  /** Whether a comment was listed since the file was loaded. */
+  hadCommentsRef: React.RefObject<boolean>;
   newListsRef: React.RefObject<NewLists>;
   documentName: string | undefined;
   onSave: ((buffer: ArrayBuffer) => void) | undefined;
@@ -56,13 +71,18 @@ export function useFileIO({
 }) {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const docxInputRef = useRef<HTMLInputElement>(null);
+  const savedStructureVersionRef = useRef(structureVersionRef.current);
 
   const handleSave = useCallback(
     async (options?: { selective?: boolean }): Promise<ArrayBuffer | null> => {
-      if (!agentRef.current) return null;
+      if (!documentRef.current) return null;
 
       try {
-        const agentDoc = agentRef.current.getDocument();
+        commitHeaderFooterRef.current();
+        const agentDoc = documentRef.current;
+        const agent = new DocumentAgent(agentDoc);
+        const { originalBuffer } = agentDoc;
+        const structureVersion = structureVersionRef.current;
 
         // Get the document from the PM editor state — this runs fromProseDoc which
         // converts PM comment marks into commentRangeStart/End in the document body.
@@ -76,6 +96,13 @@ export function useFileIO({
         // Sync React comments state (including new replies) back to the document model
         agentDoc.package.document.comments = comments;
 
+        // Before the replies, which are put beside what they answer.
+        restoreCommentPlaces(
+          agentDoc.package.document.content,
+          commentPlacesRef.current,
+          new Set(comments.filter((c) => c.parentId == null).map((c) => c.id))
+        );
+
         // Inject commentRangeStart/End for reply comments that share the parent's range.
         // Pages/Word require every comment (including replies) to have range markers in document.xml.
         injectReplyRangeMarkers(agentDoc.package.document.content, comments);
@@ -85,7 +112,8 @@ export function useFileIO({
         // Build selective save options from change tracker state
         const useSelective = options?.selective !== false;
         const view = pagedEditorRef.current?.getView();
-        let selectiveOptions: Parameters<typeof agentRef.current.toBuffer>[0] = undefined;
+        const savedBody = view?.state.doc;
+        let selectiveOptions: Parameters<typeof agent.toBuffer>[0] = undefined;
 
         if (useSelective && view) {
           const editorState = view.state;
@@ -97,19 +125,30 @@ export function useFileIO({
           selectiveOptions = {
             selective: {
               changedParaIds: getChangedParagraphIds(editorState),
-              structuralChange: hasStructuralChanges(editorState) || hasInjectedReplies,
+              structuralChange:
+                hasStructuralChanges(editorState) ||
+                hasInjectedReplies ||
+                structureVersion !== savedStructureVersionRef.current,
               hasUntrackedChanges: hasUntrackedChanges(editorState),
             },
           };
         }
 
-        const buffer = await defineNewLists(
-          await agentRef.current.toBuffer(selectiveOptions),
+        let buffer = await defineNewLists(
+          await agent.toBuffer(selectiveOptions),
           newListsRef.current
         );
+        if (comments.length === 0 && hadCommentsRef.current) buffer = await emptyComments(buffer);
 
-        // Clear change tracker after successful save
-        if (view) {
+        // The engine keeps the new bytes on the document it saved. An edit made meanwhile has its
+        // own copy of that document, which must not be written into the older bytes next time.
+        const latest = documentRef.current;
+        if (latest && latest.originalBuffer === originalBuffer) {
+          latest.originalBuffer = agentDoc.originalBuffer;
+        }
+        savedStructureVersionRef.current = structureVersion;
+        // The changes stay listed when the text was edited meanwhile: the next save needs them.
+        if (view && !view.isDestroyed && view.state.doc === savedBody) {
           view.dispatch(clearTrackedChanges(view.state));
         }
 
@@ -120,7 +159,18 @@ export function useFileIO({
         return null;
       }
     },
-    [agentRef, pagedEditorRef, newListsRef, comments, onSave, onError]
+    [
+      documentRef,
+      commitHeaderFooterRef,
+      structureVersionRef,
+      pagedEditorRef,
+      newListsRef,
+      comments,
+      commentPlacesRef,
+      hadCommentsRef,
+      onSave,
+      onError,
+    ]
   );
 
   const handleDirectPrint = useCallback(() => {
