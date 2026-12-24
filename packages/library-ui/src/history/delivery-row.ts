@@ -45,6 +45,15 @@ export interface DeliveryRowConfig {
   };
 }
 
+/** The wire values of the suite's delivery store. It records this computer's own rows as `mac` on every system. */
+export const STANDARD_DELIVERY_WIRE = {
+  localDevice: "mac",
+  knownDevices: ["mac"],
+  fileSourceKind: "file_transcription",
+  syncedSourceKind: "cloud_sync",
+  cancelledKind: "cancelled",
+} as const satisfies Pick<DeliveryRowConfig, "localDevice" | "knownDevices" | "fileSourceKind" | "syncedSourceKind" | "cancelledKind">;
+
 function wireDevice(item: DeliveryRecordLike): string | undefined {
   return item.source?.device?.trim().toLowerCase() || undefined;
 }

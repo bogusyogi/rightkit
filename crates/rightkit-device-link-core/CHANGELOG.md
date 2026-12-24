@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Additive, moved from a host, not compiled: `admin_cli::change_admin_right` (revoke, then change) and `device_params::{role_set_params, phone_access_params}`.
 
 - Additive, moved from an app, not compiled: `tunnel::MeshCommand`. **Breaking:** `pair_cli::Stopped` gains `Unknown`; a join answered without a pairing id now stops as that, with `Why::NoPairingId`, not as `Stopped::Refused`. The host still words it.
 - Additive, moved from an app, not compiled: `pair_cli::{DeviceCommand, BadDevice, JoinState, join_state, DEVICE_METHODS, UNSEEN_AFTER, JOIN_WAIT}` and `admin_cli::{AdminCommand, BadAdmin, RunRequest, route, take_askpass_nonce}`; `admin_cli::ServiceVerb` is on every platform.

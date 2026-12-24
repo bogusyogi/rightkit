@@ -13,7 +13,7 @@ import { elapsed } from "../src/inbox.js";
 import { wholePercent } from "../src/levels.js";
 import { engineLevel, residentSensors, sensorsKey, stateText, uptimeParts, valueText, type EngineRoot } from "../src/memoryEngine.js";
 import { sortOrder } from "../src/monitorModel.js";
-import { approvalAnswers } from "../src/needsYou.js";
+import { approvalAnswers, needsShape, unansweredFields, type NeedsField } from "../src/needsYou.js";
 import { taskStateOf, taskStateText, type TaskState } from "../src/taskRecords.js";
 import { useVisibleRead } from "../src/visiblePoll.js";
 
@@ -165,11 +165,29 @@ it("signs an approval for the client that asked, and sends no proof with a denia
   const answer = vi.fn(async () => "ok");
   const sign = vi.fn(async () => ({ status: "signed", sig: "7" }));
   const texts = { gone: "gone", cancelled: "cancelled", failed: "failed" };
-  const answers = approvalAnswers({ answer, signer: () => sign, waiting: async () => ({ items: [{ id: "1", client: "c" }] }) }, texts);
+  const host = { answer, sign, waiting: async () => ({ items: [{ id: "1", client: "c" }] }) };
+  const answers = approvalAnswers({ ...host, platform: "macos" }, texts);
   await answers.approveOwner("1", "d", "once");
   expect(sign).toHaveBeenCalledWith({ op: "approve", challenge: "1", digest: "d", client: "c" });
   expect(answer).toHaveBeenLastCalledWith("1", "d", "once", { method: "sig", sig: 7 });
   await expect(answers.approveOwner("2", "d", "once")).rejects.toThrow("gone");
   await answers.approve("1", "d", "deny", "123");
   expect(answer).toHaveBeenLastCalledWith("1", "d", "deny", {});
+  sign.mockClear();
+  await approvalAnswers({ ...host, platform: "windows" }, texts).approveOwner("1", "d", "once");
+  expect(answer).toHaveBeenLastCalledWith("1", "d", "once", { method: "os" });
+  expect(sign).not.toHaveBeenCalled();
+});
+
+it("picks the card a request gets and asks only the fields not yet answered", () => {
+  const field = (name: string): NeedsField => ({ name, label: name, field_type: "text", required: true });
+  const none = { fields: [] };
+  const one = { fields: [field("a")] };
+  const mandate = { words: "w", action: "a", target: "t", limit: "1", currency: "c", span: "s", expires_at_ms: null, spent: "0", revision: 1 };
+  expect(needsShape("effect-approval", { ...one, mandate })).toBe("mandate");
+  expect(needsShape("permission-grant", one)).toBe("answers");
+  expect(needsShape("connect-account", none)).toBe("done");
+  expect(needsShape("credential-setup", one)).toBe("form");
+  expect(needsShape("question", none)).toBe("none");
+  expect(unansweredFields({ fields: [field("a"), field("b")], answered: ["a"] }).map((f) => f.name)).toEqual(["b"]);
 });

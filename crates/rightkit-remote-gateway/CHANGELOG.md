@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Additive, moved from a host app, not compiled: `approvals::ShownRequest::unlock_answer` and `unlock::hub_signed_recovery_params`.
 - Additive (feature `engine-door`), from a host, written, not compiled: `owner_door` (`OwnerDoor::owner`, `OwnerDoor::METHODS`, `approval`, the method names and `APPROVAL_QUERY_METHODS`), the engine's answers to the `remote.*` and `screen.*` methods and to other programs' approval questions. Both take the host's `gate::Gate`: a read-only engine answers none of them, and `owner` refuses every method to a program that is not one of the two owner surfaces.
 - Additive, moved from an app, not compiled: `cli::cli_failure` and `memory::runnable_profile_areas`.
 - Comments only: the protected keys, prefixes and owner commands name `RightKitSwift`'s `RemoteGatewayPolicy.swift` as the Mac copy.

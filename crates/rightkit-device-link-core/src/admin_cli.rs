@@ -50,6 +50,27 @@ pub fn revoke_before_admin_change(
     rightkit_child_process::run_or_stderr(&mut command).map(|_| ())
 }
 
+/// A change of a device's admin right, in order: `revoke(allow, device_id)` runs first
+/// ([`revoke_before_admin_change`] on a blocking thread, with the host's words) and `send` carries
+/// the `device.phone.access.set` parameters only when it succeeded.
+///
+/// # Errors
+///
+/// `revoke`'s, with nothing sent, else `send`'s.
+pub async fn change_admin_right<T, Revoked, Sent>(
+    device_id: String,
+    allow: bool,
+    revoke: impl FnOnce(bool, String) -> Revoked,
+    send: impl FnOnce(Value) -> Sent,
+) -> Result<T, String>
+where
+    Revoked: std::future::Future<Output = Result<(), String>>,
+    Sent: std::future::Future<Output = Result<T, String>>,
+{
+    revoke(allow, device_id.clone()).await?;
+    send(json!({ "deviceId": device_id, "admin": allow })).await
+}
+
 /// The parameters that file one command to run as root, after the owner approves it.
 pub fn run_params(
     on: &str,
@@ -543,4 +564,59 @@ pub fn service_command(
             .map_err(|failure| unfinished(failure, ServiceStop::NotRemoved))?;
     }
     Ok(report(service.status()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::future::{Future, ready};
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    fn done<F: Future>(future: F) -> F::Output {
+        match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(output) => output,
+            Poll::Pending => panic!("the steps of this test never wait"),
+        }
+    }
+
+    fn change(revoked: Result<(), String>) -> (Vec<String>, Result<Value, String>) {
+        let steps = RefCell::new(Vec::new());
+        let sent = done(change_admin_right(
+            "d1".to_string(),
+            false,
+            |allow, id| {
+                steps.borrow_mut().push(format!("revoke {allow} {id}"));
+                ready(revoked)
+            },
+            |params| {
+                steps.borrow_mut().push("send".to_string());
+                ready(Ok(params))
+            },
+        ));
+        (steps.into_inner(), sent)
+    }
+
+    #[test]
+    fn the_approval_key_is_revoked_before_the_right_changes() {
+        assert_eq!(
+            change(Ok(())),
+            (
+                vec!["revoke false d1".to_string(), "send".to_string()],
+                Ok(json!({ "deviceId": "d1", "admin": false }))
+            )
+        );
+    }
+
+    #[test]
+    fn a_failed_revoke_sends_nothing() {
+        assert_eq!(
+            change(Err("still works".to_string())),
+            (
+                vec!["revoke false d1".to_string()],
+                Err("still works".to_string())
+            )
+        );
+    }
 }

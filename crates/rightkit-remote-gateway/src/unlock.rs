@@ -921,6 +921,12 @@ pub fn recovery_action(repair: bool, new_pin: Option<&str>) -> String {
     ))
 }
 
+/// The parameters of `remote.security.recover` with a signature the hub's page made: it sets the
+/// new PIN and repairs nothing.
+pub fn hub_signed_recovery_params(pin: &str, challenge: &str, sig: &Value) -> Value {
+    serde_json::json!({ "repair": false, "pin": pin, "challenge": challenge, "sig": sig })
+}
+
 /// The hub's PIN recovery: nothing is asked without an attached engine (`resident`; `detached` is
 /// that refusal); `sign` is given the action the
 /// signature commits to ([`recovery_action`] for this new PIN, nothing repaired) and the PIN, and
@@ -980,6 +986,14 @@ mod hub_recovery_tests {
             },
         ));
         (order.into_inner(), done)
+    }
+
+    #[test]
+    fn a_signed_recovery_never_repairs() {
+        assert_eq!(
+            hub_signed_recovery_params("1234", "c", &serde_json::json!("s")),
+            serde_json::json!({ "repair": false, "pin": "1234", "challenge": "c", "sig": "s" })
+        );
     }
 
     #[test]

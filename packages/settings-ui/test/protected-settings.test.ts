@@ -84,3 +84,14 @@ it("replaces a lost PIN only with a signature", async () => {
   expect(hasErrorCode(new Error("pin_lost: x"), "pin_lost")).toBe(true);
   expect(hasErrorCode("pin_lost_x: y", "pin_lost")).toBe(false);
 });
+
+it("offers an approval card the PIN field and the platform's check by the stored mode", async () => {
+  const { settings } = setup();
+  expect(settings.needsOwner.pinOnly()).toBe(false);
+  settings.setMode("pin");
+  expect(settings.needsOwner.pinOnly()).toBe(true);
+  expect(await settings.needsOwner.pinOffered()).toBe(true);
+  settings.setMode("hello");
+  expect(settings.needsOwner.pinOnly()).toBe(false);
+  expect(await settings.needsOwner.pinOffered()).toBe(false);
+});

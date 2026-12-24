@@ -271,6 +271,8 @@ export function createProtectedSettings(host: ProtectedSettingsHost) {
       mode = value === "hello" || value === "pin" ? value : "both";
     },
     pinOffered,
+    /** What an approval card asks before it offers the platform's check or the PIN field. */
+    needsOwner: { pinOnly: (): boolean => mode === "pin", pinOffered },
     /** Hears each PIN that is needed, and null once it no longer is. Returns the stop. */
     onAsk: (show: (ask: ProtectedAsk | null) => void): (() => void) => {
       listener = show;

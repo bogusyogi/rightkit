@@ -4,7 +4,7 @@
 //! The application is a [`ResidentHost`]: it names the engine, proves which program may answer,
 //! starts its own services for the fallback and supplies every sentence in [`ResidentOptions`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -18,6 +18,75 @@ use rightkit_daemon::{
 use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Runtime};
+
+/// Device and remote-gateway methods that answer within `quick_deadline` in every application.
+pub const STANDARD_QUICK: &[&str] = &[
+    "device.list",
+    "device.guest.list",
+    "device.peer_run.grants",
+    "device.pair.pending",
+    "device.phone.asks",
+    "remote.approvals.pending",
+    "remote.unlock.pin.status",
+    "remote.secure.list",
+];
+
+/// The pairing, PIN, recovery and sync error codes every application gets coded.
+pub const STANDARD_CODED: &[&str] = &[
+    "listen_off",
+    "pin_not_set",
+    "pin_wrong",
+    "pin_locked",
+    "pin_invalid",
+    "approval_changed",
+    "unlock_needs_auth",
+    "pin_lost",
+    "recovery_needs_proof",
+    "recovery_unavailable",
+    "recovery_challenge_unknown",
+    "sync_key_elsewhere",
+];
+
+/// How long before a failed hand-over is tried again.
+pub const HANDOVER_RETRY: Duration = Duration::from_secs(10);
+
+/// The argument a launcher passes when it has started an engine for this window process.
+pub const ENGINE_EXPECTED_ARG: &str = "--engine-expected";
+
+/// Where an application ships its engine `program`: how many folders above the window program,
+/// and the path from there.
+fn bundled_engine(program: &str) -> (usize, PathBuf) {
+    #[cfg(windows)]
+    {
+        (1, Path::new("Helpers").join(format!("{program}.exe")))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        (4, PathBuf::from(program))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        (1, PathBuf::from(program))
+    }
+}
+
+/// The program that may answer as the engine: the one at `given`, else the bundled `program`.
+///
+/// # Errors
+///
+/// The window program's own path cannot be read.
+pub fn engine_expectation(given: Option<&Path>, program: &str) -> std::io::Result<HostExpectation> {
+    if let Some(engine) = given {
+        return Ok(HostExpectation::executable(engine));
+    }
+    let (up, path) = bundled_engine(program);
+    HostExpectation::relative_to_current_exe(up, path)
+}
+
+/// Whether an engine was promised to this process: one was `given`, or `args` say so.
+pub fn engine_promised(given: Option<&Path>, mut args: impl Iterator<Item = String>) -> bool {
+    given.is_some() || args.any(|arg| arg == ENGINE_EXPECTED_ARG)
+}
 
 /// The words, names and limits of one application.
 #[derive(Clone, Copy)]
@@ -35,7 +104,8 @@ pub struct ResidentOptions {
     pub connections: usize,
     pub probe_deadline: Duration,
     pub quick_deadline: Duration,
-    /// Methods that answer within `quick_deadline`; every other call has no deadline.
+    /// The application's methods that answer within `quick_deadline`, beside [`STANDARD_QUICK`];
+    /// every other call has no deadline.
     pub quick: &'static [&'static str],
     /// The error while the engine is not there yet.
     pub starting: &'static str,
@@ -43,8 +113,19 @@ pub struct ResidentOptions {
     pub lost: &'static str,
     /// The error when every pooled connection is in use.
     pub busy: &'static str,
-    /// Error codes returned as `"code: message"`; every other error returns its message.
+    /// The application's error codes returned as `"code: message"`, beside [`STANDARD_CODED`];
+    /// every other error returns its message.
     pub coded: &'static [&'static str],
+}
+
+impl ResidentOptions {
+    fn is_quick(&self, method: &str) -> bool {
+        STANDARD_QUICK.contains(&method) || self.quick.contains(&method)
+    }
+
+    fn is_coded(&self, code: &str) -> bool {
+        STANDARD_CODED.contains(&code) || self.coded.contains(&code)
+    }
 }
 
 /// What happened, for the application's log.
@@ -156,6 +237,19 @@ enum Probe {
     Refused(String),
 }
 
+fn route_secret(
+    frame: &str,
+    to_engine: bool,
+    engine: impl FnOnce(&[u8]) -> Result<(), String>,
+    local: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    if to_engine {
+        engine(frame.as_bytes())
+    } else {
+        local(frame)
+    }
+}
+
 /// One per process: keep it in a `static`.
 pub struct ResidentAttach<H: ResidentHost> {
     options: ResidentOptions,
@@ -196,7 +290,7 @@ fn classify(options: &ResidentOptions, error: ServiceError) -> (String, bool) {
         };
         return (message.to_string(), true);
     }
-    if options.coded.contains(&error.code.as_str()) {
+    if options.is_coded(&error.code) {
         return (format!("{}: {}", error.code, error.message), false);
     }
     (error.message, false)
@@ -247,8 +341,7 @@ impl<H: ResidentHost> ResidentAttach<H> {
             give_up_after: Duration::MAX,
             request_deadline: self
                 .options
-                .quick
-                .contains(&method)
+                .is_quick(method)
                 .then_some(self.options.quick_deadline),
             ..RetryPolicy::default()
         }
@@ -256,6 +349,19 @@ impl<H: ResidentHost> ResidentAttach<H> {
 
     pub fn resident(&self) -> bool {
         self.lock().mode == Mode::Resident
+    }
+
+    /// `refusal` unless an engine does this process's work.
+    ///
+    /// # Errors
+    ///
+    /// This process runs the work itself.
+    pub fn require_resident(&self, refusal: &str) -> Result<(), String> {
+        if self.resident() {
+            Ok(())
+        } else {
+            Err(refusal.to_string())
+        }
     }
 
     /// Block until the work of this process is local, or an engine connection other than `served`
@@ -465,6 +571,30 @@ impl<H: ResidentHost> ResidentAttach<H> {
         }
     }
 
+    /// [`ResidentAttach::hand_over`] of a secret frame, retried every [`HANDOVER_RETRY`]:
+    /// `frame(id)` goes to an engine as the secret body of `method`, else to `local`. The frame is
+    /// kept in the host's own type, so one that wipes itself on drop still does.
+    pub fn hand_over_secret<F: std::ops::Deref<Target = String>>(
+        &'static self,
+        method: &str,
+        frame: impl Fn(u64) -> Result<F, String>,
+        local: impl Fn(&str) -> Result<(), String>,
+        note: impl Fn(HandoverNote<'_>),
+    ) {
+        self.hand_over(
+            HANDOVER_RETRY,
+            |id, to_engine| {
+                route_secret(
+                    &frame(id)?,
+                    to_engine,
+                    |frame| self.call_secret(method, frame),
+                    &local,
+                )
+            },
+            note,
+        );
+    }
+
     fn note_lost(&'static self, epoch: u64, reason: &str) {
         let mut gate = self.lock();
         if gate.connected && gate.epoch == epoch {
@@ -639,6 +769,17 @@ impl<H: ResidentHost> ResidentAttach<H> {
             Ok(_) => Ok(()),
             Err(error) => Err(self.failed(epoch, error)),
         }
+    }
+
+    /// [`ResidentAttach::remote`] for a command only an engine can answer: `refusal` without one.
+    pub async fn remote_only<T: Send + 'static>(
+        &'static self,
+        method: &'static str,
+        params: Value,
+        refusal: &str,
+    ) -> Result<Reply<T>, String> {
+        self.require_resident(refusal)?;
+        self.remote(method, params).await
     }
 
     /// Call the engine for a command, on the blocking pool.
@@ -870,6 +1011,50 @@ mod tests {
             ("lost".to_string(), true)
         );
         assert_eq!(seen(ERROR_TIMEOUT, "request"), ("lost".to_string(), true));
+    }
+
+    #[test]
+    fn the_standard_methods_and_codes_need_no_entry_of_their_own() {
+        assert!(OPTIONS.is_quick("status"));
+        assert!(OPTIONS.is_quick("remote.unlock.pin.status"));
+        assert!(!OPTIONS.is_quick("scan"));
+        assert_eq!(
+            seen("unlock_needs_auth", "no"),
+            ("unlock_needs_auth: no".to_string(), false)
+        );
+    }
+
+    #[test]
+    fn a_secret_frame_goes_to_one_side_only() {
+        let engine = route_secret(
+            "f",
+            true,
+            |frame| Err(format!("engine {}", frame.len())),
+            |_| panic!("not local"),
+        );
+        assert_eq!(engine, Err("engine 1".to_string()));
+        let local = route_secret(
+            "f",
+            false,
+            |_| panic!("not the engine"),
+            |frame| Err(format!("local {frame}")),
+        );
+        assert_eq!(local, Err("local f".to_string()));
+    }
+
+    #[test]
+    fn an_engine_is_promised_by_its_path_or_the_argument() {
+        let args = |list: &[&str]| {
+            list.iter()
+                .map(|arg| arg.to_string())
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        assert!(engine_promised(Some(Path::new("engine")), args(&[])));
+        assert!(engine_promised(None, args(&["app", ENGINE_EXPECTED_ARG])));
+        assert!(!engine_promised(None, args(&["app"])));
+        let (_, path) = bundled_engine("engine");
+        assert_eq!(path.file_stem().and_then(|s| s.to_str()), Some("engine"));
     }
 
     #[test]

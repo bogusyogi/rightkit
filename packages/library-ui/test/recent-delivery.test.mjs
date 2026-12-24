@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appFilterOption, deliveryExportRow, recentDeliveryText, selectRecentDeliveries } from "../dist/history/delivery-row.js";
+import { STANDARD_DELIVERY_WIRE, appFilterOption, deliveryExportRow, isLocallyDeletable, recentDeliveryText, selectRecentDeliveries } from "../dist/history/delivery-row.js";
 import { createFileTranscriptionPort } from "../dist/tauri/fileTranscriptionPort.js";
 
 const config = { localDevice: "mac", knownDevices: ["mac", "iphone"], syncedSourceKind: "cloud_sync" };
@@ -44,4 +44,13 @@ test("a synced record offers no app filter, and an export row keeps only a diffe
   assert.equal(appFilterOption({ ...item, source: { kind: "cloud_sync" } }, rows), null);
   assert.deepEqual(deliveryExportRow(item, rows), { time: "1970-01-01T00:00:00.000Z", app: "Code", status: "p", text: "a", original: "" });
   assert.equal(deliveryExportRow({ ...item, raw_transcript: "raw" }, rows).original, "raw");
+});
+
+test("under the store's wire values only this computer's own rows may be deleted", () => {
+  const deletable = (source) => isLocallyDeletable({ ...row("a"), source }, STANDARD_DELIVERY_WIRE);
+  assert.equal(deletable(null), true);
+  assert.equal(deletable({ kind: "file_transcription" }), true);
+  assert.equal(deletable({ kind: "cloud_sync" }), false);
+  assert.equal(deletable({ kind: "cloud_sync", device: "iPhone" }), false);
+  assert.equal(deletable({ kind: "cloud_sync", device: "Mac" }), true);
 });

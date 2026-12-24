@@ -421,6 +421,12 @@ pub struct ShownRequest {
 }
 
 impl ShownRequest {
+    /// [`ShownRequest::answer`] to an unlock request: an approval always carries the PIN field,
+    /// empty when none was typed.
+    pub fn unlock_answer(&self, id: &str, approve: bool, pin: Option<&str>) -> Value {
+        self.answer(id, approve, Some(pin.unwrap_or_default()))
+    }
+
     /// The parameters of the owner's answer to request `id`, bound to what was shown. The PIN goes
     /// with an approval only.
     pub fn answer(&self, id: &str, approve: bool, pin: Option<&str>) -> Value {
@@ -1506,6 +1512,14 @@ mod shown_tests {
         assert_eq!(
             shown.answer("7", true, None),
             json!({ "id": "7", "approve": true, "digest": digest })
+        );
+        assert_eq!(
+            shown.unlock_answer("7", true, None),
+            json!({ "id": "7", "approve": true, "digest": digest, "method": "pin", "pin": "" })
+        );
+        assert_eq!(
+            shown.unlock_answer("7", false, None),
+            json!({ "id": "7", "approve": false, "digest": digest })
         );
     }
 }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { loadSetupProgress, useFeatureSetup, writeSetupSetting, type SetupSettingsHost } from "./feature-setup.js";
+import { loadSetupProgress, useFeatureSetup, withStandardNeeds, writeSetupSetting, type SetupFeature, type SetupSettingsHost } from "./feature-setup.js";
 import type { SettingsBackend } from "./types.js";
 
 afterEach(cleanup);
@@ -118,4 +118,9 @@ it("keeps the draft across a restart and writes no setting before the commit", a
   expect(after.view.result.current.on("scan")).toBe(false);
   expect(after.view.result.current.pick("edge")).toBe("left");
   expect(writes).toEqual([]);
+});
+
+it("gives each standard feature its permissions and leaves another as it was", () => {
+  const features: SetupFeature[] = [{ key: "hubAutoScan" }, { key: "windowManagementEnabled" }, { key: "nearbyEnabled" }, { key: "own", needs: ["x"] }, { key: "launchAtLogin" }];
+  expect(withStandardNeeds(features).map((f) => f.needs)).toEqual([["fullDiskAccess"], ["accessibility"], ["localNetwork"], ["x"], undefined]);
 });
