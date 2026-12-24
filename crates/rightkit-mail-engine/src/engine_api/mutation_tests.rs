@@ -503,6 +503,7 @@ fn a_change_gmail_never_stops_failing_on_is_given_up_and_the_later_one_goes() {
                 },
             )
             .await;
+            Ok(())
         })
         .unwrap();
     }
