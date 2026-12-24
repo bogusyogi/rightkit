@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- Security: `screen.act` judges Space, Return and their chords, also inside typed text and `set_value`, on the control that has the focus when they are sent, not the one of the snapshot: a Tab and then a Space no longer presses Send or Delete without the approval. A focus that cannot be read, or that an earlier key of the same call can move, is asked. Not compiled. (audit 022-3)
 - Fix: `term.stop`, the idle expiry and switching terminals off stop a program that never reads its input while a write to it waits. They waited for that write, which could end only with the program, and the stuck expiry then stopped no other session either. Not compiled. (audit 042-3)
 - Security: `google.mail_list`, `google.mail_read` and `google.calendar_list` mask secrets as the other tools do, and in a mail also a sign-in code; the answers gain `redactions`. `files.info` gives no `sha256` for a file that holds what looks like a secret and says so in `sha256Withheld`; it still gives size and time. Not compiled.
 - Additive, written, not compiled: feature `engine-door` (`engine_door`: `Door`, `RecoverySurfaces`, `take_settings`), `approvals::{item_digest, pending_rows, is_agent_client, withdraw_agent_requests, decline_held, local_proof}` and `unlock::recover_security`.

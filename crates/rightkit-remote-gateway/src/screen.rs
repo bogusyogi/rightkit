@@ -619,6 +619,71 @@ fn bool_arg(args: &Value, key: &str) -> Result<bool> {
     }
 }
 
+/// A control as it was read: role and (redacted) name.
+#[cfg(any(target_os = "macos", windows, test))]
+type Control = (String, String);
+
+/// True for a control that Space types into and does not press.
+#[cfg(any(target_os = "macos", windows, test))]
+fn text_control(control: Option<&Control>) -> bool {
+    control.is_some_and(|(role, _)| matches!(role.as_str(), "textfield" | "textarea" | "combobox"))
+}
+
+/// The control an action's keys can press (Space, Return and their chords), judged on `focus`, the
+/// control that has the focus now, never the one of a snapshot: keys land where the focus is,
+/// whatever element the call names. `None`: no key of this action presses anything.
+/// `Some(None)`: it cannot be known what is pressed (the focus was not read, an earlier key of the
+/// same call can move it, or `set_value` names a control that is not a text field), so the owner is
+/// asked.
+#[cfg(any(target_os = "macos", windows, test))]
+fn pressed<'a>(
+    action: &rightkit_automation::Action,
+    element: Option<&Control>,
+    focus: Option<&'a Control>,
+) -> Option<Option<&'a Control>> {
+    use rightkit_automation::{Action, sensitive};
+    // (presses, can move the focus) for each key of the call, in the order sent.
+    let keys: Vec<(bool, bool)> = match action {
+        Action::Keys(keys) => keys
+            .split_whitespace()
+            .map(|chord| {
+                let space = chord
+                    .rsplit('+')
+                    .next()
+                    .is_some_and(|k| k.eq_ignore_ascii_case("space"));
+                (
+                    space || sensitive::keys_space(chord) || sensitive::keys_submit(chord),
+                    sensitive::keys_typed(chord).is_empty(),
+                )
+            })
+            .collect(),
+        Action::TypeText(text) | Action::SetValue(text) => text
+            .chars()
+            .map(|c| {
+                let presses = matches!(c, ' ' | '\n' | '\r');
+                (presses, !presses && c.is_control())
+            })
+            .collect(),
+        _ => return None,
+    };
+    let in_text = text_control(focus);
+    let (mut any, mut moved, mut unseen) = (false, false, false);
+    for (index, (presses, moves)) in keys.into_iter().enumerate() {
+        if presses {
+            any = true;
+            // Outside a text field even a letter can move the focus (type-ahead, page keys).
+            unseen |= moved || (index > 0 && !in_text);
+        }
+        moved |= moves;
+    }
+    if !any {
+        return None;
+    }
+    // `set_value` focuses its element before it types, so a button there gets the keys.
+    unseen |= matches!(action, Action::SetValue(_)) && !text_control(element);
+    Some(focus.filter(|_| !unseen))
+}
+
 #[cfg(not(any(target_os = "macos", windows)))]
 mod imp {
     use super::*;
@@ -2168,8 +2233,16 @@ mod imp {
         }
 
         // What a press, click or key lands on, for the risk and submit checks. A click at a point
-        // lands on the deepest element under it; keys land on the focused or named element. An
-        // unlabelled control, or an element that cannot be resolved, is `Unknown` and asks.
+        // lands on the deepest element under it; keys that can press are judged on the focus read
+        // now, not the snapshot's. An unlabelled control, or an element that cannot be resolved,
+        // is `Unknown` and asks.
+        let focus = matches!(
+            action,
+            Action::Keys(_) | Action::TypeText(_) | Action::SetValue(_)
+        )
+        .then(|| focus_now(&state.auto, issued.pid, issued.window))
+        .flatten();
+        let press = pressed(&action, node, focus.as_ref());
         let landing: Option<Landing> = match &action {
             Action::Press => Some(landing_of(node)),
             Action::Click {
@@ -2177,15 +2250,7 @@ mod imp {
                 ..
             } => Some(landing_of(element_at(issued, *x, *y))),
             Action::Click { point: None, .. } => Some(landing_of(node)),
-            // Space presses a focused button, as does Return (asked anyway below). With the focus
-            // unknown it asks; on a text field it is ordinary typing.
-            Action::Keys(k) if sensitive::keys_space(k) => Some(landing_of(typing_node)),
-            // Typed text with a space in it presses a focused button the same way; it asks only
-            // when the focus is a known button that sends, buys or deletes.
-            Action::TypeText(t) if t.contains(' ') => {
-                typing_node.map(|(r, n)| Landing::Known(r, n))
-            }
-            _ => None,
+            _ => press.map(landing_of),
         };
         let landed_name: Option<&str> = match &landing {
             Some(Landing::Known(_, name)) => Some(*name),
@@ -2194,9 +2259,9 @@ mod imp {
         // A label that reads as a risky act is named to the user and confirmed by the approval.
         let risk = match (&action, landed_name, node) {
             (Action::MenuPress(path), _, _) => path.last().and_then(|l| classify_risk(l)),
-            (_, Some(name), _) => classify_risk(name),
-            (_, None, Some((_, name))) => classify_risk(name),
-            _ => None,
+            (_, name, node) => name
+                .and_then(classify_risk)
+                .or_else(|| node.and_then(|(_, name)| classify_risk(name))),
         };
         // Rule 3: a control that sends, buys, pays or publishes (or a typed newline or Return)
         // always asks; no grant covers it. So does a press, click or Space whose target is an
@@ -2212,8 +2277,17 @@ mod imp {
             (Action::MenuPress(path), _) => path.last().is_some_and(|l| sensitive::submit_label(l)),
             (Action::Keys(k), _) if sensitive::keys_submit(k) => true,
             (Action::TypeText(t), _) if t.contains(['\n', '\r']) => true,
+            // A value with a newline is ordinary only in a multi-line field.
+            (Action::SetValue(t), Some(Landing::Known(role, _)))
+                if t.contains(['\n', '\r']) && *role != "textarea" =>
+            {
+                true
+            }
             // Space or text with a space on a focused control that is a button of that kind.
-            (Action::Keys(_) | Action::TypeText(_), Some(Landing::Known(role, name))) => {
+            (
+                Action::Keys(_) | Action::TypeText(_) | Action::SetValue(_),
+                Some(Landing::Known(role, name)),
+            ) => {
                 button_like(role)
                     && (sensitive::submit_label(name) || classify_risk(name).is_some())
             }
@@ -2227,6 +2301,10 @@ mod imp {
             issued.app_name,
             masked(&window.title)
         );
+        // The focused control that the keys press, when the call did not name it.
+        if let Some((role, name)) = press.flatten().filter(|focus| node != Some(*focus)) {
+            summary.push_str(&format!(" (the focus is on {role} \"{name}\")"));
+        }
         if let Some(class) = risk {
             summary.push_str(&format!(" (risky: {})", class.label()));
         }
@@ -2278,7 +2356,8 @@ mod imp {
         let pid = issued.pid.to_be_bytes();
         let window_id = issued.window.to_be_bytes();
         let (role, name) = node.cloned().unwrap_or_default();
-        let canonical = format!("{action:?}");
+        // The approval holds for this focus only.
+        let canonical = format!("{action:?} {press:?}");
         let bind = approvals::bind_of(&[
             b"screen.act",
             origin_name.as_bytes(),
@@ -2357,6 +2436,13 @@ mod imp {
             };
             if foreground::request(settings, origin, requester, &wanted)? {
                 foreground::warn()?;
+                // The owner was asked and warned: the focus may no longer be where it was judged.
+                if press.is_some() && focus_now(&state.auto, issued.pid, issued.window) != focus {
+                    return Err(Refusal::new(
+                        "target_changed",
+                        "the focus moved before the keys could be sent; nothing was sent, call screen.observe again",
+                    ));
+                }
                 leased = true;
                 let _ceiling = CeilingGuard::set(Tier::Foreground);
                 let _watch = WatchGuard::start(&state.auto)?;
@@ -2431,6 +2517,19 @@ mod imp {
             );
         }
         Ok(answer)
+    }
+
+    /// The control that has the focus in this window now, read fresh from the app. `None` when it
+    /// cannot be read, or the app's focus is in another window.
+    fn focus_now(auto: &Auto, pid: i32, window: u64) -> Option<Control> {
+        let platform = auto.platform();
+        let element = platform.focused(pid).ok().flatten()?;
+        if platform.window_of(&element) != Some(window) {
+            return None;
+        }
+        let raw = platform.read(&element)?;
+        let name = raw.name.or(raw.description).or(raw.identifier);
+        Some((raw.role, masked(name.as_deref().unwrap_or(""))))
     }
 
     fn find_node<'n>(node: &'n Node, id: &str) -> Option<&'n Node> {
@@ -2587,5 +2686,50 @@ mod imp {
             AutoError::Unsupported(_) => Refusal::new("unsupported_platform", error.to_string()),
             _ => Refusal::new("act_failed", error.to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_automation::Action;
+
+    fn control(role: &str, name: &str) -> Control {
+        (role.to_string(), name.to_string())
+    }
+
+    /// Audit 022-3: Tab moved the focus to Send, and Space was judged on the old text field.
+    #[test]
+    fn a_pressing_key_is_judged_on_the_focus_it_lands_on() {
+        let field = control("textfield", "Message");
+        let send = control("button", "Send");
+        let keys = |k: &str| Action::Keys(k.into());
+        let text = |t: &str| Action::TypeText(t.into());
+        for action in [
+            keys("space"),
+            keys("shift+space"),
+            keys("ctrl+Space"),
+            keys("return"),
+            text(" "),
+        ] {
+            assert_eq!(pressed(&action, None, Some(&send)), Some(Some(&send)));
+            assert_eq!(
+                pressed(&action, Some(&field), Some(&send)),
+                Some(Some(&send))
+            );
+            assert_eq!(pressed(&action, Some(&field), None), Some(None));
+        }
+        // An earlier key of the same call can move the focus off the text field.
+        for action in [keys("escape space"), keys("ctrl+tab space"), text("\t ")] {
+            assert_eq!(pressed(&action, None, Some(&field)), Some(None));
+        }
+        let set = Action::SetValue(" ".into());
+        assert_eq!(pressed(&set, Some(&send), Some(&field)), Some(None));
+        // Typing into a text field stays typing.
+        for action in [text("see you at 5"), keys("h i space y o u")] {
+            assert_eq!(pressed(&action, None, Some(&field)), Some(Some(&field)));
+        }
+        assert_eq!(pressed(&keys("tab"), None, Some(&send)), None);
+        assert_eq!(pressed(&text("word"), None, None), None);
     }
 }
