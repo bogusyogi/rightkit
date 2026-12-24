@@ -106,7 +106,7 @@ pub fn upsert_account(conn: &Connection, email: &str) -> Result<(), String> {
     conn.execute(
         "INSERT INTO accounts(id, display_name, color, created_at)
          VALUES(?1, ?2, ?3, ?4)
-         ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name",
+         ON CONFLICT(id) DO NOTHING",
         rightkit_db::rusqlite::params![email, display, color, now_ms()],
     )
     .map_err(|e| format!("upsert account: {e}"))?;
@@ -434,9 +434,14 @@ pub fn count_threads_with_label(
     label: &str,
 ) -> Result<i64, String> {
     conn.query_row(
-        "SELECT count(*) FROM thread_labels
-         WHERE label = ?1 AND (?2 IS NULL OR account_id = ?2)",
-        params![label, account],
+        "SELECT count(*) FROM thread_labels tl
+         WHERE tl.label = ?1 AND (?2 IS NULL OR tl.account_id = ?2)
+           AND NOT EXISTS(
+             SELECT 1 FROM snoozes s
+             WHERE s.account_id = tl.account_id AND s.thread_id = tl.thread_id
+               AND s.until_ms > ?3
+           )",
+        params![label, account, now_ms()],
         |r| r.get(0),
     )
     .map_err(|e| format!("count label: {e}"))

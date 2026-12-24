@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Fix: with more than 100 outbox rows a due message could stay unsent; the drains now read every row. Not compiled. (audit viewright-004-4)
 - Fix: `workspace.update_event` takes only the changed fields (`EventPatch`). Editing an event emptied its description and location on Google.
 - Fix: queuing or scheduling a message and removing its local copy is one transaction. A copy that cannot be removed answers `not queued`; it used to stay beside the queued message. (bogusyogi/mailright#81)
 

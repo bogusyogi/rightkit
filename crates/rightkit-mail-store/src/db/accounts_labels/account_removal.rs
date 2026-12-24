@@ -3,6 +3,20 @@ use super::*;
 // Split out of `accounts_labels.rs` to keep that module under the 400-line
 // cap (L7 added the transactional variant here alongside the original).
 
+/// Settings kept once per account, each under `<name>:<account id>`.
+const ACCOUNT_SETTINGS: [&str; 10] = [
+    "delta_failed_ids",
+    "download_all_active",
+    "download_all_deleted",
+    "download_all_held",
+    "download_all_token",
+    "full_archive",
+    "metadata_backfill_done",
+    "metadata_backfill_held",
+    "metadata_backfill_token",
+    "new_mail_mark",
+];
+
 /// Transactional account removal (L7). Runs all the DELETEs plus the
 /// removal audit-log row in ONE transaction and propagates every error
 /// (`map_err` + `?`) instead of swallowing the four follow-up DELETEs. If
@@ -54,12 +68,17 @@ pub fn remove_account_tx(conn: &mut Connection, account_id: &str) -> Result<(), 
         [account_id],
     )
     .map_err(|e| format!("delete ai_summaries: {e}"))?;
-    // A re-added account starts its new-mail mark again, so its backfill is not announced.
+    // message_recipients has no foreign key either.
     tx.execute(
-        "DELETE FROM settings WHERE key = ?1",
-        [format!("new_mail_mark:{account_id}")],
+        "DELETE FROM message_recipients WHERE account_id = ?1",
+        [account_id],
     )
-    .map_err(|e| format!("delete new mail mark: {e}"))?;
+    .map_err(|e| format!("delete message_recipients: {e}"))?;
+    // Walk cursors and marks: a re-added account starts over, so it fetches the whole
+    // archive again and its backfill is not announced as new mail.
+    for name in ACCOUNT_SETTINGS {
+        crate::db::remove_setting(&tx, &format!("{name}:{account_id}"))?;
+    }
     tx.execute(
         "INSERT INTO audit_log(at, kind, account_id, detail) VALUES(?1, 'account', ?2, 'account removed')",
         rightkit_db::rusqlite::params![now_ms(), account_id],
@@ -132,6 +151,30 @@ mod tests {
             |r| r.get(0),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn removal_drops_recipients_and_walk_settings_of_that_account_only() {
+        let mut conn = test_conn();
+        for id in ["a@x.com", "b@x.com"] {
+            seed_account(&conn, id);
+            for name in ACCOUNT_SETTINGS {
+                crate::db::set_setting(&conn, &format!("{name}:{id}"), "1").unwrap();
+            }
+        }
+        crate::db::recipients::backfill_message_recipients(&conn).unwrap();
+        assert!(count(&conn, "message_recipients", "account_id", "a@x.com") > 0);
+        remove_account_tx(&mut conn, "a@x.com").unwrap();
+        assert_eq!(
+            count(&conn, "message_recipients", "account_id", "a@x.com"),
+            0
+        );
+        assert!(count(&conn, "message_recipients", "account_id", "b@x.com") > 0);
+        for name in ACCOUNT_SETTINGS {
+            let get = |id: &str| crate::db::get_setting(&conn, &format!("{name}:{id}")).unwrap();
+            assert_eq!(get("a@x.com"), None, "{name}");
+            assert_eq!(get("b@x.com").as_deref(), Some("1"), "{name}");
+        }
     }
 
     /// Every table the removal clears loses the target account's rows in one transaction,

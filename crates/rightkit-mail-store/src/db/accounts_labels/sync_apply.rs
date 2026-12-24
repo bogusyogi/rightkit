@@ -47,6 +47,28 @@ pub fn apply_labels(
     Ok(())
 }
 
+/// Drop the user labels that a full sync's label list no longer has. Gmail sends
+/// the whole list in one reply, and a failed read arrives as an empty list, which
+/// deletes nothing. System labels stay.
+pub(crate) fn drop_deleted_labels(
+    conn: &Connection,
+    account_id: &str,
+    labels: &[LabelInfo],
+) -> Result<(), String> {
+    if labels.is_empty() {
+        return Ok(());
+    }
+    let listed: Vec<&str> = labels.iter().map(|l| l.id.as_str()).collect();
+    let listed = serde_json::to_string(&listed).map_err(|e| format!("label ids: {e}"))?;
+    conn.execute(
+        "DELETE FROM labels WHERE account_id = ?1 AND type = 'user'
+           AND id NOT IN (SELECT value FROM json_each(?2))",
+        params![account_id, listed],
+    )
+    .map(|_| ())
+    .map_err(|e| format!("drop deleted labels: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
