@@ -19,6 +19,8 @@
 //!    idempotent, source BLAKE3 re-verified.
 
 pub mod analyze;
+#[cfg(feature = "engine-commands")]
+pub mod cmd;
 pub mod detect;
 pub mod error;
 pub mod frame;
@@ -27,6 +29,7 @@ pub mod models;
 pub mod ort_rt;
 pub mod plan;
 pub mod render;
+pub mod store;
 pub mod track;
 pub mod tracker;
 
