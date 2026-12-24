@@ -38,6 +38,34 @@ fn claude_sidechain_dropped_and_meta_rows() {
 }
 
 #[test]
+fn claude_tool_result_row_keeps_results_and_drops_its_text() {
+    let row = json!({
+        "type": "user",
+        "timestamp": "t1",
+        "toolUseResult": {"stderr": "boom"},
+        "message": {"role": "user", "content": [
+            {"type": "text", "text": "tool output mirrored as text"},
+            {"type": "tool_result", "tool_use_id": "tu_9", "is_error": true,
+             "content": "command failed"}
+        ]}
+    });
+    let evs = claude_events(&row);
+    assert_eq!(evs.len(), 1);
+    assert_eq!(evs[0].kind, "tool_result");
+    assert_eq!(evs[0].call_id.as_deref(), Some("tu_9"));
+    assert_eq!(evs[0].text, "command failed");
+    assert!(evs[0].is_error);
+    assert!(evs.iter().all(|ev| ev.kind != "user_message"));
+
+    let text_only = json!({
+        "type": "user",
+        "toolUseResult": {"stdout": ""},
+        "message": {"role": "user", "content": "mirrored text"}
+    });
+    assert!(claude_events(&text_only).is_empty());
+}
+
+#[test]
 fn codex_full_flow() {
     let call = json!({"type":"response_item","timestamp":"t","payload":{
         "type":"function_call","name":"shell","call_id":"c1","arguments":"cargo test"}});
