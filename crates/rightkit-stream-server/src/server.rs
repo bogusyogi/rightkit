@@ -431,6 +431,13 @@ async fn add_and_lease(
         bail!("the file is larger than the cache limit");
     }
     let lease = random_hex(32)?;
+    // A torrent that stopped on an error (a full disk) fails every wait until it is restarted.
+    {
+        let _selection = state.opening.lock().await;
+        if handle.with_state(|s| matches!(s, librqbit::ManagedTorrentState::Error(_))) {
+            session.unpause(&handle).await?;
+        }
+    }
     handle.wait_until_initialized().await?;
 
     // Select this file together with the files other leases of this torrent are reading.
