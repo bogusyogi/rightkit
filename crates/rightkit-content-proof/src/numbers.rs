@@ -88,6 +88,7 @@ const ABBREVIATED_MAGNITUDES: &[(&str, usize)] = &[
 /// Magnitude words after a number. They belong to the number's token, and the token has no value: a number
 /// written with a word is written in digits to be claimed.
 const SPELLED_MAGNITUDES: &[&str] = &[
+    "quadrillion",
     "hundred",
     "hundreds",
     "thousand",
@@ -154,10 +155,14 @@ pub fn styled_as(c: char) -> Option<char> {
 
 /// Characters of a magnitude that follows a number ending before `at`, with the space before it; 0 when
 /// there is none. The whole following word is read, so `5 mangoes` has none. A magnitude of two letters or
-/// more may also be joined by one hyphen. A spaced `t` is not one (`5 t-shirts`).
+/// more may also be joined by one hyphen.
 pub(crate) fn magnitude_suffix_len(chars: &[char], at: usize) -> usize {
     let mut from = at;
-    while chars.get(from).is_some_and(|c| c.is_whitespace()) {
+    // A magnitude is on the number's own line: `2019` then `B Corp` below it is not 2019B.
+    while chars
+        .get(from)
+        .is_some_and(|c| c.is_whitespace() && !matches!(c, '\n' | '\r'))
+    {
         from += 1;
     }
     let spaced = from > at;
@@ -178,7 +183,9 @@ pub(crate) fn magnitude_suffix_len(chars: &[char], at: usize) -> usize {
     }
     let known = SPELLED_MAGNITUDES.contains(&word.as_str())
         || ABBREVIATED_MAGNITUDES.iter().any(|(m, _)| *m == word);
-    if !known || (hyphen && word.len() < 2) || (spaced && word == "t") {
+    // `5 t-shirts`, `5 K-pop`, `5 M&Ms`: a lone spaced letter that starts a compound is not a magnitude.
+    let compound = spaced && word.len() == 1 && matches!(chars.get(end), Some('-' | '&'));
+    if !known || (hyphen && word.len() < 2) || compound {
         return 0;
     }
     end - at
@@ -203,14 +210,24 @@ pub(crate) fn percent_follows(chars: &[char], at: usize) -> bool {
         .iter()
         .skip(from)
         .take(11)
-        .map(|&c| styled_as(c).unwrap_or(c).to_ascii_lowercase())
-        .collect();
-    ["percentage", "percent", "per cent", "per-cent", "pct"]
-        .iter()
-        .any(|word| {
-            rest.strip_prefix(word)
-                .is_some_and(|after| !after.starts_with(char::is_alphanumeric))
+        .map(|&c| match styled_as(c).unwrap_or(c) {
+            space if space.is_whitespace() => ' ',
+            other => other.to_ascii_lowercase(),
         })
+        .collect();
+    [
+        "percentage",
+        "percents",
+        "percent",
+        "per cent",
+        "per-cent",
+        "pct",
+    ]
+    .iter()
+    .any(|word| {
+        rest.strip_prefix(word)
+            .is_some_and(|after| !after.starts_with(char::is_alphanumeric))
+    })
 }
 
 /// True when the digits at `start` follow a bare decimal point (`.5`, `$.50`): reading them alone would
@@ -393,13 +410,23 @@ mod tests {
             ("5MM", Some("5000000")),
             ("$5 M", Some("5000000")),
             ("5-bn", Some("5000000000")),
+            ("$5 T", Some("5000000000000")),
         ] {
             let found = tokens(text);
             assert_eq!(found.len(), 1, "{text}");
             assert_eq!(found[0].text, text);
             assert_eq!(found[0].value.as_deref(), value, "{text}");
         }
-        for text in ["5 mangoes", "5 miles", "5 minutes", "5 t-shirts", "5GB"] {
+        for text in [
+            "5 mangoes",
+            "5 miles",
+            "5 minutes",
+            "5 t-shirts",
+            "5 K-pop",
+            "5 M&Ms",
+            "5\nB Corp",
+            "5GB",
+        ] {
             assert_eq!(tokens(text)[0].text, "5", "{text}");
         }
     }
