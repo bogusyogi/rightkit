@@ -295,13 +295,14 @@ public final class WatchCaptureController: ObservableObject {
     public func cancel(source: String) async throws {
         guard let recorder, let id = currentID else { return }
         let fileURL = recorder.url
+        // First, so that a cancelled recording is never sent, whatever happens next.
+        journal.clearPendingFinalization(id: id)
         recorder.stop()
         await finishCapture()
         do {
             if FileManager.default.fileExists(atPath: fileURL.path) {
                 try FileManager.default.removeItem(at: fileURL)
             }
-            journal.clearPendingFinalization(id: id)
             errorMessage = nil
             transfer.sendWakeHint(phase: "cancelled")
             record("recording_cancelled", fields: [
