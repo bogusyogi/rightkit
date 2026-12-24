@@ -612,10 +612,15 @@ pub fn discover_skill_roots(roots: &[(SkillSourceScope, PathBuf)]) -> Vec<Discov
             let Some(raw) = read_bounded_skill_source(&path) else {
                 continue;
             };
-            let Ok(manifest) = SkillManifest::from_markdown(&raw) else {
-                continue;
+            let manifest = match SkillManifest::from_markdown(&raw) {
+                Ok(manifest) => manifest,
+                Err(error) => {
+                    warn_rejected(&path, &raw, &error);
+                    continue;
+                }
             };
-            if manifest.validate().is_err() {
+            if let Err(error) = manifest.validate() {
+                warn_rejected(&path, &raw, &error);
                 continue;
             }
             by_name.insert(
@@ -630,6 +635,15 @@ pub fn discover_skill_roots(roots: &[(SkillSourceScope, PathBuf)]) -> Vec<Discov
     }
 
     by_name.into_values().collect()
+}
+
+/// A rejected skill's tool limits are lost with it, so say which one it is. A file with no
+/// frontmatter declares none.
+pub(crate) fn warn_rejected(path: &Path, raw: &str, error: &SkillError) {
+    let head = frontmatter_head(raw);
+    if head.starts_with("---") || head.starts_with("+++") {
+        eprintln!("[skills] rejected {}: {error}", path.display());
+    }
 }
 
 /// Read a skill source only when it is a regular file (symlinks are followed; discovery

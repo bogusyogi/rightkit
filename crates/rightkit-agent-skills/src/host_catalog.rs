@@ -174,8 +174,12 @@ fn discover_triggered_skills(skill_dirs: &[PathBuf]) -> Vec<TriggeredSkill> {
                 continue;
             };
             seen.insert(slug.clone());
-            let Ok(manifest) = crate::SkillManifest::from_markdown(&raw) else {
-                continue;
+            let manifest = match crate::SkillManifest::from_markdown(&raw) {
+                Ok(manifest) => manifest,
+                Err(error) => {
+                    crate::manifest::warn_rejected(&skill_path, &raw, &error);
+                    continue;
+                }
             };
             if manifest.category == crate::SkillCategory::Behavioral {
                 continue;
@@ -186,7 +190,8 @@ fn discover_triggered_skills(skill_dirs: &[PathBuf]) -> Vec<TriggeredSkill> {
             {
                 continue;
             }
-            if manifest.validate().is_err() {
+            if let Err(error) = manifest.validate() {
+                crate::manifest::warn_rejected(&skill_path, &raw, &error);
                 continue;
             }
             out.push(TriggeredSkill {

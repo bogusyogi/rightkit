@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (unpublished)
+- Fixed: a rejected skill was left out of the triggered and listed skills in silence, its deny list with it. The file and the reason are now written to standard error. Not compiled.
 - Fixed: a limit key written `disallowed-tools` or in another letter case did not set the limit. It does now; in a `+++` manifest a spelling or place that is not read rejects the skill. Not compiled.
 - Fixed: a tool or path limit on a later line of a `{…}` mapping was ignored, so a deny list was lost. Such a skill is now rejected. Not compiled.
 - Fixed: tool names separated by spaces, or by commas inside one list item, were read as one unknown name, so a deny list blocked nothing. Each is a name now, in a `+++` manifest too; unpaired or detached parentheses reject the skill. Not compiled.
