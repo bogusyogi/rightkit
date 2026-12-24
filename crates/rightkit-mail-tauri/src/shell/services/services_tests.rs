@@ -25,17 +25,15 @@ impl DeviceIdSource for FixedDevice {
 #[test]
 fn a_patch_carries_no_licence_header_and_an_update_needs_a_licence() {
     let config = update_auth_config(&UpdateConfig {
-        product: "examplemail",
-        check_hosts: &["updates.example.com"],
-        artifact_hosts: &["files.example.com"],
-        artifact_prefix: "/examplemail",
+        product: "mailright",
     })
-    .expect("a usable configuration");
+    .expect("a product the suite contract lists");
+    let host = rightkit_license::suite_api::artifact_hosts("mailright").expect("listed")[0];
     let client = LicenseClient::new(LicenseSetup::Disabled, Arc::new(FixedDevice))
         .expect("a disabled client");
     let provider = UpdateAuthProvider::new(&client, config);
     let url = |text: &str| Url::parse(text).unwrap();
-    let artifact = url("https://files.example.com/examplemail/installers/setup.exe");
+    let artifact = url(&format!("https://{host}/mailright/installers/setup.exe"));
     let patch = UpdateBinding {
         revision: LicenseRevision::none(),
         route: UpdateRoute::Public,
@@ -45,12 +43,12 @@ fn a_patch_carries_no_licence_header_and_an_update_needs_a_licence() {
 
     let headers = provider.authorize(&patch, &artifact).expect("public route");
     assert!(headers.is_empty());
-    let elsewhere = url("https://evil.example/examplemail/x");
+    let elsewhere = url("https://evil.example/mailright/x");
     assert_eq!(
         provider.authorize(&patch, &elsewhere).unwrap_err(),
         UpdateAuthError::HostNotAllowed
     );
-    let other_app = url("https://files.example.com/otherapp/setup.exe");
+    let other_app = url(&format!("https://{host}/otherapp/setup.exe"));
     assert_eq!(
         provider.authorize(&patch, &other_app).unwrap_err(),
         UpdateAuthError::PathNotAllowed
@@ -61,4 +59,12 @@ fn a_patch_carries_no_licence_header_and_an_update_needs_a_licence() {
         ..patch
     };
     assert!(provider.authorize(&private, &artifact).is_err());
+}
+
+#[test]
+fn a_product_the_suite_contract_does_not_list_has_no_update_hosts() {
+    assert!(update_auth_config(&UpdateConfig {
+        product: "examplemail",
+    })
+    .is_err());
 }

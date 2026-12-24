@@ -10,7 +10,7 @@ use rightkit_captions::track::{
     resolve_corrections, CaptionTrack, CaptionTrackFull, Resolved, TrackBuilder,
 };
 use rightkit_captions::{config_for_preset, words_from_transcript, TimedWord};
-use rightkit_timeline::{Action, Preset, TextPosition, Ticks, Timeline};
+use rightkit_timeline::{Action, AudioRole, Preset, TextPosition, Ticks, Timeline};
 use rightkit_transcript::Transcript;
 use serde_json::{json, Value};
 
@@ -101,6 +101,20 @@ pub fn burn_track(
     let full = track_full(dir, timeline, preset)?;
     let resolved = current_corrections(timeline, &full.ids, "rendering")?;
     Ok(full.without_corrected(&resolved))
+}
+
+/// The windows a render ducks its music under: [`speech_windows_ms`] when `timeline` has a
+/// `Music`-role track, none otherwise (no transcript is read).
+pub fn music_duck_windows(dir: &Path, timeline: &Timeline) -> Vec<(u64, u64)> {
+    let has_music = timeline
+        .audio_tracks
+        .iter()
+        .any(|t| t.role == AudioRole::Music);
+    if has_music {
+        speech_windows_ms(dir, timeline)
+    } else {
+        Vec::new()
+    }
 }
 
 /// Output-millisecond windows where placed clips carry speech (music ducking): per occurrence,

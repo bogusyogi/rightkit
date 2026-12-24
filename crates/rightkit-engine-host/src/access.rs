@@ -229,4 +229,32 @@ impl ChatStart {
         }
         Ok(())
     }
+
+    /// [`ChatStart::gate`] for a chat service whose errors are text: `chat_starting: <sentence>`.
+    ///
+    /// # Errors
+    ///
+    /// While chat is starting.
+    pub fn ready(&self) -> Result<(), String> {
+        self.gate("chat.")
+            .map_err(|refused| format!("{}: {}", refused.code, refused.message))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_starting_chat_refuses_with_its_code_in_the_text() {
+        let chat = ChatStart::new();
+        assert_eq!(chat.ready(), Ok(()));
+        let starting = chat.begin(Claim::Owned);
+        assert_eq!(
+            chat.ready(),
+            Err("chat_starting: Chat is starting; retry shortly".to_string())
+        );
+        drop(starting);
+        assert_eq!(chat.ready(), Ok(()));
+    }
 }

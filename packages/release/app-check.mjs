@@ -1335,8 +1335,8 @@ function waiverAnchor(repo, commit) {
     try { return { anchor: gitLookup(["rev-parse", tip + "^1"], { cwd: repo }).trim(), trunk, how: "its first parent (the commit is already on " + trunk + ")" }; } catch { return { anchor: null, trunk, why: "the commit is on " + trunk + " and has no parent" }; }
   } catch (error) { return { anchor: null, trunk, why: String(error.message).split("\n")[0] }; }
 }
-function lintWaiversAdded({ root, commit, files, repo }) {
-  const at = waiverAnchor(repo, commit);
+function lintWaiversAdded({ root, commit, files, repo, sourceBase = null }) {
+  const at = sourceBase ? { anchor: sourceBase, how: "the selected source base" } : waiverAnchor(repo, commit);
   if (!at.anchor) return [{ subject: "anchor", problem: "cannot tell which lint waivers this commit adds: " + at.why, fix: "fetch " + at.trunk + " into this repository, then check again" }];
   const out = [];
   // A file the commit does not change since the anchor holds the same waivers as at the anchor, so only changed files are compared: one git diff

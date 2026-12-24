@@ -11,6 +11,20 @@
 /// Larger edits require separately authorized batches or explicit clipboard recovery.
 pub const MAX_PREPARED_INPUT_EVENTS: usize = 1024;
 
+/// Whether this process holds the Accessibility grant; `true` on an OS that has none. `prompt` asks
+/// macOS to offer it.
+pub fn accessibility_granted(prompt: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::accessibility_trusted(prompt)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = prompt;
+        true
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub mod macos;
 

@@ -1,9 +1,19 @@
 # Changelog
 
 ## 0.8.24
+- Additive, moved from a host, not compiled: `startup::{ParkMode::for_platform, hidden_run_needs_hub, exit_after_helper, exit_unless_started}`, `run_support::report_surface_ready_in`, `close_policy::DESKTOP_MAIN_HIDES_TO_TRAY`, `ForwardedLaunch::page_load_ready`, `Presentation::owner_reveal`, `LaunchHandoff::splash_closed` (macOS) and `HostServicesBuilder::update_or_log`.
+- Additive, moved from a host, not compiled: `blocking_task::{run, run_value}`, a command's work on the blocking pool with the join error named.
+- Security (feature `engine`): a failed `rk_shell_engine_call` or `rk_shell_engine_call_tagged` sent the engine's message to the webview unscrubbed. It is now scrubbed, and left out without feature `logs`. `details`, engine event frames and `hello` are unchanged. Not compiled or run.
+- Security (feature `engine`): the engine lifecycle event sent the raw stderr tail, and unscrubbed exit reasons and failure messages, to the webview. The events sent at startup and on lifecycle changes, `rk_shell_ready` and `rk_shell_engine_status` now scrub them with `rightkit_logs::scrub_text`, and leave them out in a build without feature `logs`. Not compiled or run.
+- Additive, moved from an app, not compiled: `host::registered_license_client_unless_guarded` (feature `license`) leaves licensing disabled while the credential guard is active, and `engine_log::remove_retired_log` (feature `logs`) deletes the engine log file an app wrote itself before the shell runtime took its events.
+- Additive, moved from a host, not compiled: `startup_steps::StartupSteps`, `Dock::leave_when_onboarded`, `macos_settings::{open_pane, open_url}` (`Ok` off macOS), `background_update_session::start_outside_owner_session` and `LicenseAccess::require_pro`.
+- Additive, not compiled: `windows::reveal_unshown_after`, a timed `MainReveal` for a host whose page shows its own window, so a page that never loads still leaves one.
+- The suite log redaction keys include `html`, so a collected bundle never carries a document body field. Moved from a host. Not compiled.
+- Additive: the package has a `links` key and publishes the commands `handler!` registers, by feature, to a dependent's build script (`rightkit_build_script::acl`).
 - Fix: require `rightkit-license` 0.3.7; this crate calls what 0.3.6 does not have, so a kept lock could not compile.
 - Additive, not compiled: `bundled_program::bundled_program_path` (feature `engine`) finds a bundled `externalBin` program beside the executable, else in the resource folder, and `host::SettingsHostService::open_keyed` opens a settings document that allows only the listed keys. Moved from RightPass. Requires `rightkit-daemon` 0.9.10.
 - Additive, moved from an app, written, not compiled: `ShellBuilder::prepare_setup_on_second_instance` with `lifecycle::{PREPARE_SETUP_ARG, EVENT_PREPARE_SETUP, wants_prepare_setup}`; `startup_extension::{begin_session, apply_hidden_session}`; the document-preview preset `preview::{document_preview_store, interactive_csp, MDX_CSP, KIND_MDX, KIND_INTERACTIVE}`; `webview2_menu::{install_preview_menu, PreviewMenu, classify_preview_frame}`; and `pdf_host::claim_document_keys` (feature `pdf-host`).
+- Fix (feature `logs`), not compiled: `engine_log::remove_retired_log` refuses a name that is not a plain file name, so it cannot delete outside the log folder.
 
 - Additive (features `license` and `update-license`), moved from a host, not compiled: `host::license_suite::SuiteLicense` builds a suite app's licence client (interactive stores, anti-rollback clock, owner-only licence directory) and update host from its product values and registers both.
 - Fix (feature `license`): `registered_license_client` opens the device identity on first use. A credential store that cannot be opened now fails the licence calls, not the client's construction, so it no longer stops a host's start. Not compiled.

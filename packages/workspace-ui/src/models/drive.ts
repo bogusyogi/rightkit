@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { DriveFile, DrivePermission, DriveShelf } from "../client.js";
 import { useWorkspaceClient, useWorkspaceHost, useWorkspaceState } from "../host.js";
 import { FOLDER_MIME, driveFileActions, driveLinkHtml, drivePreviewMeta, driveStorage } from "../lib/driveFiles.js";
+import { isSubmitKey, type SubmitKeyEvent } from "../lib/keys.js";
 import { createLatest, latestFor } from "../lib/latest.js";
 import { useWorkspaceLabels, type DriveLabels, type WorkspaceModelOptions } from "./labels.js";
 
@@ -433,6 +434,10 @@ export function useDriveModel(o: WorkspaceModelOptions = {}) {
     ],
     canAdd: !!shareEmail.trim(),
     add: addShare,
+    /** For the address field: Enter shares. */
+    emailKeyDown: (event: SubmitKeyEvent) => {
+      if (isSubmitKey(event)) addShare();
+    },
     people: perms.map((p) => ({
       id: p.id,
       name: p.email || p.display_name || p.kind || labels.drivePersonUnknown,
@@ -458,6 +463,10 @@ export function useDriveModel(o: WorkspaceModelOptions = {}) {
     query: driveQuery,
     setQuery: drive.setDriveQuery,
     search: () => drive.reload(undefined, driveQuery),
+    /** For the search field: Enter searches. */
+    queryKeyDown: (event: SubmitKeyEvent) => {
+      if (isSubmitKey(event)) drive.reload(undefined, driveQuery);
+    },
     typeFilter: driveType,
     typeOptions: [
       { value: "", label: labels.driveTypeAll },

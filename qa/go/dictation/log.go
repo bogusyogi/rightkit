@@ -16,6 +16,8 @@ const (
 	deliveryRecorded = `"event":"delivery_recorded"`
 	cancelSaved      = `"event":"cancel_to_history_lifecycle"`
 	discarded        = "could not be sealed"
+	// pasteSent is the outcome kind of a delivery that pasted.
+	pasteSent = "paste_keystroke_sent"
 )
 
 var endedMarks = []string{

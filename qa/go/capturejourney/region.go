@@ -163,3 +163,23 @@ func (r *Region) Transition(t owner.TB, id, title string, trigger func() error) 
 	}
 	r.Sequences = append(r.Sequences, brief)
 }
+
+// RegionAbove is the fixed rectangle of width by height centred over the window label of obs, ending
+// below its bottom edge, with that window's scale.
+func RegionAbove(t owner.TB, obs []capture.Obs, label string, width, height, below float64) (capture.Rect, float64) {
+	t.Helper()
+	for _, window := range obs {
+		if window.Label != label {
+			continue
+		}
+		cx, _ := window.Rect.Center()
+		bottom := window.Rect.Y + window.Rect.H + below
+		scale := window.Scale
+		if scale <= 0 {
+			scale = 1
+		}
+		return capture.Rect{X: math.Max(cx-width/2, 0), Y: math.Max(bottom-height, 0), W: width, H: height}, scale
+	}
+	t.Fatalf("%s region", label)
+	return capture.Rect{}, 0
+}

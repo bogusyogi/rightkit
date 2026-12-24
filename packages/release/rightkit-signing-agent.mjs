@@ -82,11 +82,13 @@ export function validateSigningRequest(request, { roots, stagingRoot, io = fs } 
     return request;
   }
   if (request?.type === "probe") {
-    shape(request, ["schema", "token", "type", "profile"]);
+    shape(request, ["schema", "token", "type", "profile", "identity", "updaterKey"]);
     if (request.schema !== 1) fail("MAC_SIGNING_AGENT_PROTOCOL", "Unsupported protocol schema");
     if (request.profile !== undefined && (typeof request.profile !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_. -]{0,127}$/.test(request.profile))) {
       fail("MAC_SIGNING_AGENT_PROTOCOL", "Invalid keychain profile name");
     }
+    if (request.identity !== undefined && (typeof request.identity !== "string" || !request.identity.trim() || request.identity.includes("\0") || request.identity.length > 512)) fail("MAC_SIGNING_AGENT_PROTOCOL", "Invalid signing identity name");
+    if (request.updaterKey !== undefined && typeof request.updaterKey !== "boolean") fail("MAC_SIGNING_AGENT_PROTOCOL", "Invalid updater key request");
     return request;
   }
   const notary = ["notarize", "staple"].includes(request?.type);
@@ -182,24 +184,31 @@ export function executeSigningRequest(request, { run = spawnSync, home = os.user
     const keychainOk = !kcRes.error && kcRes.status === 0 && !/errSecInteractionNotAllowed|User interaction is not allowed/i.test(String(kcRes.stderr ?? ""));
     let notaryOk;
     if (request.profile) {
-      const saved = run("/usr/bin/security", ["find-generic-password", "-s", `com.apple.gke.notary.tool.saved-creds.${request.profile}`], probeOpts);
-      if (!saved.error && saved.status === 0) {
-        notaryOk = true;
-      } else {
-        const hist = run("/usr/bin/xcrun", ["notarytool", "history", "--keychain-profile", request.profile, "--output-format", "json"], probeOpts);
-        notaryOk = !hist.error && hist.status === 0;
-      }
+      // Apple is asked even when the item is stored: a revoked or expired password is stored all the same.
+      const hist = run("/usr/bin/xcrun", ["notarytool", "history", "--keychain-profile", request.profile, "--output-format", "json"], { ...probeOpts, timeout: 120000 });
+      notaryOk = !hist.error && hist.status === 0;
+    }
+    const identityOk = request.identity === undefined ? undefined : !idRes.error && idRes.status === 0 && String(idRes.stdout ?? "").includes(`"${request.identity}"`);
+    // Existence only: without -w the key is never read.
+    let updaterKeyOk;
+    if (request.updaterKey) {
+      const item = run("/usr/bin/security", ["find-generic-password", "-a", username, "-s", "rightsuite-updater-key"], probeOpts);
+      updaterKeyOk = !item.error && item.status === 0;
     }
     const problems = [];
     if (!hasDeveloperId) problems.push("Developer ID Application identity unavailable");
     if (!keychainOk) problems.push("Aqua login keychain unreadable");
     if (request.profile && notaryOk === false) problems.push(`notarytool keychain profile ${request.profile} unavailable`);
+    if (identityOk === false) problems.push("pinned signing identity unavailable");
+    if (updaterKeyOk === false) problems.push("updater signing key unavailable");
     return {
       schema: 1,
       ok: true,
       hasDeveloperId,
       keychainOk,
       ...(request.profile ? { notaryOk } : {}),
+      ...(identityOk === undefined ? {} : { identityOk }),
+      ...(updaterKeyOk === undefined ? {} : { updaterKeyOk }),
       ...(problems.length ? { detail: problems.join("; ") } : {}),
     };
   }

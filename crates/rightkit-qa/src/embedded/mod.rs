@@ -731,6 +731,42 @@ fn ipc_fixture_script(service: Option<&str>) -> Option<&'static str> {
 /// inject it through its own seam.
 pub const QA_MUTE_JS: &str = include_str!("mute_media.js");
 
+/// The WebKit data store of one QA run: the first 16 bytes of the SHA-256 of
+/// `RIGHTKIT_QA_RUN_ID`; `None` outside a QA run (unset or empty). A macOS host passes it to
+/// `WebviewWindowBuilder::data_store_identifier` in its QA build, so a run never shares the
+/// webview storage of the user's app.
+pub fn run_data_store_identifier() -> Option<[u8; 16]> {
+    std::env::var("RIGHTKIT_QA_RUN_ID")
+        .ok()
+        .filter(|id| !id.is_empty())
+        .map(|id| data_store_identifier_of(&id))
+}
+
+fn data_store_identifier_of(run_id: &str) -> [u8; 16] {
+    let hex = rightkit_fs::digest::sha256_bytes(run_id.as_bytes());
+    let mut id = [0u8; 16];
+    for (i, byte) in id.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).expect("sha256 hex");
+    }
+    id
+}
+
+#[cfg(test)]
+mod data_store_tests {
+    #[test]
+    fn a_run_id_names_one_data_store() {
+        let id = super::data_store_identifier_of("abc");
+        // SHA-256("abc") starts ba7816bf 8f01cfea 414140de 5dae2223.
+        assert_eq!(
+            id,
+            [
+                0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae,
+                0x22, 0x23
+            ]
+        );
+    }
+}
+
 /// Whether `RIGHTKIT_QA_MUTE` asks for a silent page: `1` or `true`.
 fn mute_requested(value: Option<&str>) -> bool {
     matches!(value.map(str::trim), Some("1") | Some("true"))

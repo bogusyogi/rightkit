@@ -20,8 +20,16 @@ use rightkit_audio::setup::calibration_session::{
     finish, sweep_dead_runs, Cleanup, ResidentFailure, SessionHooks,
 };
 use rightkit_audio::setup::media_guard::{MediaLifecycle, MediaPauseGuard};
+use rightkit_audio::setup::mic_meter::MicMeter;
 
 use crate::model_host::{ModelHost, ModelUnavailable, RestartFailure};
+
+/// A hidden window keeps no microphone: the onboarding level meter stops and the setup capture is
+/// cancelled.
+pub fn stop_capture_when_hidden(meter: &MicMeter, setup: &CalibrationHost) {
+    meter.stop();
+    setup.cancel_when_hidden();
+}
 
 /// The words of the step that are not tied to a result.
 #[derive(Clone, Copy)]

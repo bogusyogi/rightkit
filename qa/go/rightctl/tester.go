@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -67,6 +68,17 @@ func (s *Session) DesktopWindows(program string) ([]DesktopWindow, error) {
 		return nil, fmt.Errorf("right-ctl run desktop.windows lists no window of %s", program)
 	}
 	return found, nil
+}
+
+// Pids is the processes that own windows, each once, in the order first seen.
+func Pids(windows []DesktopWindow) []uint32 {
+	var pids []uint32
+	for _, window := range windows {
+		if !slices.Contains(pids, window.Pid) {
+			pids = append(pids, window.Pid)
+		}
+	}
+	return pids
 }
 
 // Refusal sends an order that the dev entry's door may refuse. It says whether the door took it and, when it did not,

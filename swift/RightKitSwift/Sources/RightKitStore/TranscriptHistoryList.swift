@@ -77,3 +77,49 @@ public enum TranscriptDeletionRequest: Identifiable, Equatable, Sendable {
         return "\(kind)-\(ids.map(\.uuidString).sorted().joined(separator: ","))"
     }
 }
+
+/// History selection mode: whether rows are being picked, and which.
+public struct TranscriptSelection: Equatable, Sendable {
+    public private(set) var isSelecting = false
+    public private(set) var ids: Set<UUID> = []
+
+    public init() {}
+
+    /// The Select / Cancel button.
+    public mutating func toggleMode() {
+        if isSelecting { clear() } else { isSelecting = true }
+    }
+
+    /// Leaves selection mode: cancel, a changed source filter, a finished export or a deletion.
+    public mutating func clear() {
+        ids.removeAll()
+        isSelecting = false
+    }
+
+    /// A confirmed deletion. A request with no rows does nothing; otherwise `perform` gets the rows and
+    /// the request's trace source, then selection mode ends.
+    public mutating func delete(_ request: TranscriptDeletionRequest, perform: (Set<UUID>, String) -> Void) {
+        guard !request.ids.isEmpty else { return }
+        perform(request.ids, request.traceSource)
+        clear()
+    }
+
+    /// A tap on a row. Nothing happens outside selection mode or on a read-only row.
+    public mutating func tap<Item: TranscriptHistoryItem>(_ item: Item) {
+        guard isSelecting, !item.isReadOnly else { return }
+        ids = TranscriptHistoryList.toggling(item.id, in: ids)
+    }
+
+    public func allSelected(_ visible: Set<UUID>) -> Bool {
+        TranscriptHistoryList.allSelected(visible, in: ids)
+    }
+
+    public mutating func toggleAll(_ visible: Set<UUID>) {
+        ids = TranscriptHistoryList.togglingAll(visible, in: ids)
+    }
+
+    /// The picked rows that may be deleted.
+    public func deletableIDs<Item: TranscriptHistoryItem>(in items: [Item]) -> Set<UUID> {
+        ids.intersection(TranscriptHistoryList.deletableIDs(items))
+    }
+}

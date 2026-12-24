@@ -293,3 +293,65 @@ pub fn refuse_installed(path: &Path, what: &str) -> Result<()> {
     .collect();
     decide(os, what, &canonical_text(path), &roots, false)
 }
+
+/// Whether `path` is inside an installed-apps location, `%LOCALAPPDATA%\<product>` included, for a
+/// suite that must never drive an installed app: unlike [`refuse_installed`], installed-QA mode is
+/// not consulted. On Windows the local app data folder is also taken from the account database, so
+/// a launch environment that redirects `LOCALAPPDATA` cannot hide the install; an account that
+/// cannot be resolved is an error.
+pub fn is_installed_product(path: &Path, product: &str) -> Result<bool> {
+    let os = Os::current();
+    let home = std::env::var("HOME")
+        .ok()
+        .or_else(|| std::env::var("USERPROFILE").ok())
+        .unwrap_or_default();
+    let products = [product.to_owned()];
+    let roots = installed_roots_with(os, &|k| std::env::var(k).ok(), &home, &products);
+    #[cfg(windows)]
+    let roots = {
+        let mut roots = roots;
+        let suite = rightkit_daemon::Suite::per_user_default().map_err(|e| {
+            crate::util::Error(format!("cannot resolve the real local app data: {e}"))
+        })?;
+        let base = suite
+            .root()
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(|| crate::util::Error("cannot resolve the real local app data".into()))?
+            .display()
+            .to_string();
+        roots.extend(installed_roots_with(
+            os,
+            &|k| (k == "LOCALAPPDATA").then(|| base.clone()),
+            &home,
+            &products,
+        ));
+        roots
+    };
+    let raw = path.display().to_string();
+    let real = canonical_text(path);
+    let real_roots: Vec<String> = roots.iter().map(|r| canonical_text(Path::new(r))).collect();
+    // Both spellings: a link inside an installed location and a link into one are both installed.
+    Ok(installed_root_of(os, &raw, &roots).is_some()
+        || installed_root_of(os, &real, &real_roots).is_some())
+}
+
+#[cfg(test)]
+mod product_tests {
+    use super::is_installed_product;
+
+    #[test]
+    fn an_installed_product_is_recognised_and_a_build_output_is_not() {
+        let built = std::env::temp_dir().join("target/debug/sample.exe");
+        assert!(!is_installed_product(&built, "Sample").unwrap());
+        #[cfg(windows)]
+        let installed = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap())
+            .join("Sample")
+            .join("sample.exe");
+        #[cfg(not(windows))]
+        let installed = std::path::PathBuf::from("/Applications/Sample.app");
+        if cfg!(any(windows, target_os = "macos")) {
+            assert!(is_installed_product(&installed, "Sample").unwrap());
+        }
+    }
+}

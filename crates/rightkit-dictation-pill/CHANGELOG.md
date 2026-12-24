@@ -2,6 +2,9 @@
 
 ## 0.4.0 (unpublished)
 
+- `capsule_hwnd` (Windows): the capsule's own window handle. Moved from a host app. Additive. Not compiled.
+- Moved from a host, not compiled: `installed::InstalledPill` (Windows), `clip_flow::{request_card, dismiss_panel}`. A reveal after the splash is now dropped by `session_policy` while the host has no app handle (`Facts::app_ready`), and `reveal_after_splash_overlay` keeps its single-flight flag in `SessionFlags`: **breaking**, its `pending` argument is gone.
+- Additive, moved from a host, not compiled: `controls::CardRoutes` (the hint and clip cards' region ids and action tags to their controls) and `hide_all_surfaces` (Windows).
 - `ClipState::shows_alternate`: the single card shows its alternate payload. Moved from a host app. Additive.
 - `controls::Control`: the hit region and click action of each dictation control; `hint_catalog::view_code`: the number a native view reads for a hint kind; `hint_catalog::SwiftHintCatalog`: the Swift hint text file a build script writes from the catalog; `hint_session::stand_in`: the tip kind a platform shows in place of one it has no card for. Moved from a host app. Additive. Not compiled.
 - **Breaking:** requires `rightkit-dictation-core` 0.4; its `PillEvent` is in the public API.

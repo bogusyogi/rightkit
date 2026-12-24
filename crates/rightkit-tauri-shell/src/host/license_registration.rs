@@ -94,6 +94,20 @@ pub fn registered_license_client(
     LicenseClient::new(setup, device).map_err(|e| e.to_string())
 }
 
+/// [`registered_license_client`], except that a `store` under the credential guard is treated as
+/// unregistered: licensing is [`LicenseSetup::Disabled`] instead of configured over a store that
+/// refuses the client's reads and writes.
+pub fn registered_license_client_unless_guarded(
+    registration: Option<&LicenseRegistration>,
+    app_version: &str,
+    store: Store,
+    device_account: &str,
+    data_root: &Path,
+) -> Result<LicenseClient, String> {
+    let registration = registration.filter(|_| !store.guard_active());
+    registered_license_client(registration, app_version, store, device_account, data_root)
+}
+
 /// The HTTP client of a registered app: first-party to the licence host, HTTPS only, with the shared timeouts,
 /// bounded bodies and retry policy of `rightkit_http`. It sends `<product>/<app_version>` as its user agent.
 pub fn registered_http_client(

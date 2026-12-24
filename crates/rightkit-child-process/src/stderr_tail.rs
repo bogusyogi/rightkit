@@ -263,6 +263,24 @@ fn discard_rest_of_line(reader: &mut impl BufRead, skip_lf: &mut bool) -> bool {
     }
 }
 
+/// Where a cut at `start` may resume without leaving part of a URL behind. A cut inside a URL can
+/// take its `://` or `?` away, and a later redactor would then not know the rest for a query: the
+/// rest of that URL is dropped too.
+fn skip_cut_url(line: &str, start: usize) -> usize {
+    let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>' | '`');
+    let head = line[..start].rfind(ends).map_or(0, |at| {
+        at + line[at..].chars().next().map_or(0, char::len_utf8)
+    });
+    let end = line[start..].find(ends).map_or(line.len(), |at| start + at);
+    let word = &line[head..end];
+    let url = word.contains("://") || word.contains(r":\/\/") || word.contains('?');
+    if head < start && url {
+        end
+    } else {
+        start
+    }
+}
+
 /// Adds `kept` and drops the oldest lines until the total fits `max_bytes`. A line that alone
 /// costs more than the budget is cut to its last bytes (at a character boundary) first, so the
 /// bound holds for a single line too.
@@ -273,7 +291,7 @@ fn retain(state: &mut Retained, kept: String, max_bytes: usize) {
         while !kept.is_char_boundary(start) {
             start += 1;
         }
-        kept[start..].to_string()
+        kept[skip_cut_url(&kept, start)..].to_string()
     } else {
         kept
     };
@@ -534,6 +552,19 @@ mod tests {
             snapshot.ends_with("END"),
             "the newest bytes are the ones kept: {snapshot:?}"
         );
+    }
+
+    #[test]
+    fn a_cut_inside_a_url_drops_the_rest_of_that_url() {
+        // The budget cuts after `https://`, then inside the query.
+        for url in [
+            "https://h.example/o?sig=SECRET",
+            r"https:\/\/h.example\/o?sig=SECRET",
+            "https://h.example/o?a=1111111111111111111111&sig=SECRET",
+        ] {
+            let (snapshot, _, _) = capture_all(format!("GET {url} failed\n").into_bytes(), 24);
+            assert_eq!(snapshot, " failed", "{url}");
+        }
     }
 
     #[test]

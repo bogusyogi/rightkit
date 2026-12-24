@@ -2,14 +2,14 @@
 //! ffprobe, then the timeline `RegisterSource` action. Every step is idempotent, so
 //! re-running after a crash or retry converges on the same project.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
 use rightkit_fs::FsError;
 use rightkit_fs::{copy_verified_with_digest, AtomicWriteOptions, DigestAlgorithm};
-use rightkit_timeline::{Action, SourceId, SourceInfo};
+use rightkit_timeline::{Action, SourceId, SourceInfo, Timeline};
 
 use crate::error::ProjectError;
 use crate::probe::{probe_file, ProbeSummary};
@@ -99,6 +99,46 @@ pub fn verify_record(project: &Project, record: &SourceRecord) -> Result<PathBuf
         });
     }
     Ok(path)
+}
+
+/// [`verify_record`] for a source named by id; an id the project does not register is refused.
+pub fn verify_id(project: &Project, id: &SourceId) -> Result<PathBuf, ProjectError> {
+    let record = project
+        .source_record(id)
+        .ok_or_else(|| ProjectError::SourceNotFound(format!("{id} (not registered)")))?;
+    verify_record(project, record)
+}
+
+/// Verifies every source `timeline` lists, as a render of a derived timeline requires before it
+/// does anything else.
+pub fn verify_timeline(project: &Project, timeline: &Timeline) -> Result<(), ProjectError> {
+    for source in &timeline.sources {
+        verify_id(project, &source.id)?;
+    }
+    Ok(())
+}
+
+/// Verifies, once each, every registered source a video or audio clip of `timeline` places, so an
+/// integrity error precedes the finishing and framing gates of a render.
+pub fn verify_placed(project: &Project, timeline: &Timeline) -> Result<(), ProjectError> {
+    let mut seen = BTreeSet::new();
+    let video = timeline
+        .video_tracks
+        .iter()
+        .flat_map(|t| t.clips.iter().map(|c| &c.source));
+    let audio = timeline
+        .audio_tracks
+        .iter()
+        .flat_map(|t| t.clips.iter().map(|c| &c.source));
+    for id in video.chain(audio) {
+        if !seen.insert(id) {
+            continue;
+        }
+        if let Some(record) = project.source_record(id) {
+            verify_record(project, record)?;
+        }
+    }
+    Ok(())
 }
 
 /// Path, size and mtime of a file that hashed to its id.

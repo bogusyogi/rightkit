@@ -19,6 +19,12 @@ public final class MetricKitDiagnosticSubscriber: NSObject, MXMetricManagerSubsc
         MXMetricManager.shared.add(self)
     }
 
+    /// Registers only in the build shipped under `bundleIdentifier`, so development installs report nothing.
+    @MainActor public func register(onlyInBundle bundleIdentifier: String, bundle: Bundle = .main) {
+        guard bundle.bundleIdentifier == bundleIdentifier else { return }
+        register()
+    }
+
     @MainActor public func unregister() {
         guard registered else { return }
         MXMetricManager.shared.remove(self)

@@ -21,6 +21,8 @@ open class DictationSessionModel: ObservableObject {
     @Published public var transcripts: [TranscriptRow] = []
     @Published public private(set) var isHydratingTranscripts = true
     @Published public var modelRequiredForDictation = false
+    @Published public private(set) var advancedCleanupEnabled: Bool
+    @Published public private(set) var aiPolishEnabled: Bool
 
     public var recordingStartedAt: CFAbsoluteTime?
     public var currentSessionID: String?
@@ -56,6 +58,8 @@ open class DictationSessionModel: ObservableObject {
     ) {
         self.status = status
         self.ledger = ledger
+        advancedCleanupEnabled = ledger.advancedCleanupEnabled
+        aiPolishEnabled = ledger.aiPolishEnabled
         transcriptHistory = history
         self.recorder = recorder
         self.deviceSource = deviceSource
@@ -80,6 +84,21 @@ open class DictationSessionModel: ObservableObject {
 
     public func recoverJournaledAudio() async -> URL? {
         await checkpoints.recoverInterrupted(excluding: activeRecordingSessionIDs(), into: savedAudio)
+    }
+
+    // MARK: Polish preferences
+
+    /// Saves the cleanup switch, which also sets the ledger's polish mode, then reloads the history
+    /// so its rows are reworded.
+    public func setAdvancedCleanupEnabled(_ enabled: Bool) {
+        advancedCleanupEnabled = enabled
+        ledger.saveAdvancedCleanupEnabled(enabled)
+        Task { await rehydrateRecentTranscripts() }
+    }
+
+    public func setAIPolishEnabled(_ enabled: Bool) {
+        aiPolishEnabled = enabled
+        ledger.saveAIPolishEnabled(enabled)
     }
 
     // MARK: History

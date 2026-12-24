@@ -16,7 +16,7 @@ mod post;
 #[cfg(feature = "engine-commands")]
 pub(crate) use post::parse_stored_grade;
 #[cfg(feature = "engine-commands")]
-pub use post::{automatic_framing, saved_encoder, Finishing, OneSource, PostFinish};
+pub use post::{automatic_framing, saved_encoder, FinishRequest, Finishing, OneSource, PostFinish};
 
 /// The value a project's saved recipe supplies for one finishing key. Recipe `finish` holds
 /// colour, audio, LUT and match settings; recipe `captions` holds the caption style and the burn
@@ -109,6 +109,14 @@ pub fn captions_burn(settings: &Map<String, Value>) -> bool {
         .and_then(|r| r.get("captions"))
         .and_then(recipe_burn)
         .unwrap_or(true)
+}
+
+/// Whether a render lays a room-tone bed in its cut gaps: only a `room_tone` of `true` turns it on.
+pub fn room_tone_on(settings: &Map<String, Value>) -> bool {
+    settings
+        .get("room_tone")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
 /// The export encoder one settings object asks for; `None` when it says nothing. A value this

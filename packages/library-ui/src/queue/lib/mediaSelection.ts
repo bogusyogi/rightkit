@@ -290,6 +290,11 @@ export function isVideoQualityAllowed(quality: VideoQuality, pro: boolean): bool
   return allowedVideoQuality(quality, pro) === quality;
 }
 
+/** The video qualities in menu order, each marked when the plan may not request it. */
+export function videoQualityOptions(pro: boolean): { value: VideoQuality; locked: boolean }[] {
+  return VIDEO_QUALITIES.map((value) => ({ value, locked: !isVideoQualityAllowed(value, pro) }));
+}
+
 // Containers that always carry a video stream when the host app writes them. An
 // audio request that fell back to a combined YouTube format (builds before
 // `--extract-audio`) was saved as .mp4 with an "audio" label, so the file wins.

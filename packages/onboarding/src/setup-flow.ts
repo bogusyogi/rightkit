@@ -79,6 +79,18 @@ export const PREVIEW_CHORD_NAMES: ReadonlyMap<string, string> = new Map([
   ["escape", "esc"],
 ]);
 
+/**
+ * {@link previewChordKey} over {@link PREVIEW_CHORD_NAMES} on a platform. A hardware keyboard on iOS shows the Windows
+ * chip names, not the touch ones.
+ */
+export function platformPreviewChordKey<P extends string>(
+  key: string,
+  platform: P,
+  format: (chord: string, platform: P | "windows") => readonly string[],
+): string | null {
+  return previewChordKey(key, PREVIEW_CHORD_NAMES, (chord) => format(chord, platform === "ios" ? "windows" : platform));
+}
+
 export type SetupStatusKind = "none" | "micReady" | "audioDetected" | "other";
 
 /**
@@ -117,9 +129,12 @@ export function showsMicSetupStatus(kind: SetupStatusKind, micSignalSeen: boolea
   return kind !== "none" && kind !== "micReady" && !(micSignalSeen && kind === "audioDetected");
 }
 
+/** The ids of the setup steps that grant device access: the microphone step and the shortcuts step. */
+export type SetupDeviceStep = "hardware" | "controls";
+
 /** Whether Continue is open on a setup step that grants device access. */
 export function setupDeviceStepReady(
-  step: "hardware" | "controls",
+  step: SetupDeviceStep,
   input: Parameters<typeof setupHardwareReady>[0] & Parameters<typeof setupControlsReady>[0],
 ): boolean {
   return step === "hardware" ? setupHardwareReady(input) : setupControlsReady(input);

@@ -18,6 +18,7 @@ mod options;
 mod owner_change;
 mod published;
 mod request;
+mod request_params;
 mod secret;
 #[cfg(feature = "sql")]
 mod sql;
@@ -80,6 +81,7 @@ pub use published::{
 };
 pub use published::{on_unless_off, switched_off, FrontendDocuments};
 pub use request::{ChangeRequest, ChangeRequestQueue, RequestOutcome, RequestPolicy};
+pub use request_params::{expected_revision, patch_removing_held_nulls};
 pub use rightkit_fs::PublicationDurability;
 pub use secret::{Presence, SecretProbe, SecretRef};
 pub use store::{

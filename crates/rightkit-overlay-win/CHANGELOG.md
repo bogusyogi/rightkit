@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.9
+- Moved from a host, not compiled. Additive: `splash_card::{CardActions, CardHooks, CardPress, NoteWork}` and `splash_progress::local_taskbar_clock` (Windows; adds the `Win32_System_SystemInformation` feature of `windows-sys`).
 - `splash::SplashEvent::log_line`: the event name and detail line a host logs. Moved from a host app. Additive. (bogusyogi/heardright#349)
 
 - New Windows modules `takeover_window` and `lease_window`: the popups, system controls and message loops of a takeover and of a lease banner, with class names, titles, words and colours from the host; `show` takes where it sits as a `TakeoverPlace`. Moved from Pulse's `spot_takeover.rs` and `lease_overlay.rs`. Adds `rightkit-wait`. Not compiled.

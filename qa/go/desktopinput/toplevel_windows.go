@@ -5,7 +5,9 @@ package desktopinput
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"syscall"
+	"testing"
 	"unsafe"
 )
 
@@ -84,4 +86,29 @@ func HoldPointer() (restore func() error, err error) {
 		return nil, fmt.Errorf("desktopinput: read the pointer: %w", err)
 	}
 	return func() error { return ParkPointer(int(point.X), int(point.Y)) }, nil
+}
+
+// VisibleTitled is the visible windows whose title holds one of titles; empty, not nil, without any.
+func VisibleTitled(windows []TopWindow, titles []string) []TopWindow {
+	found := []TopWindow{}
+	for _, window := range windows {
+		if window.Visible && slices.ContainsFunc(titles, func(title string) bool { return strings.Contains(window.Title, title) }) {
+			found = append(found, window)
+		}
+	}
+	return found
+}
+
+// KeepPointer puts the pointer back where it is now when the test ends.
+func KeepPointer(t testing.TB) {
+	t.Helper()
+	restore, err := HoldPointer()
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	t.Cleanup(func() {
+		if err := restore(); err != nil {
+			t.Errorf("put the pointer back: %v", err)
+		}
+	})
 }

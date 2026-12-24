@@ -25,6 +25,15 @@ function fakeTarget() {
   return { target, handlers };
 }
 
+describe('scrubWindowCrashText', () => {
+  it('does not let a comma or bracket cut a URL redaction short', () => {
+    assert.equal(
+      scrubWindowCrashText('GET https://h.example/o?fields=a,(b)&d=S1 failed'),
+      'GET https://h.example/o?[redacted] failed',
+    );
+  });
+});
+
 describe('installWindowCrashCapture', () => {
   it('installs nothing until called and uninstalls cleanly', () => {
     const { target, handlers } = fakeTarget();

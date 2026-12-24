@@ -90,6 +90,8 @@ pub mod policy;
 pub mod pro_bridge;
 #[cfg(feature = "pro-bridge")]
 pub mod pro_bridge_wiring;
+#[cfg(feature = "license")]
+mod pro_gate;
 pub mod secrets;
 pub mod settings;
 /// The first-run completion flag over one app-settings document.
@@ -121,7 +123,8 @@ pub use legal::{
 pub use license::{LicenseHostService, LicenseOps, EVENT_LICENSE_CHANGED};
 #[cfg(feature = "license")]
 pub use license_registration::{
-    registered_http_client, registered_license_client, LicenseRegistration,
+    registered_http_client, registered_license_client, registered_license_client_unless_guarded,
+    LicenseRegistration,
 };
 #[cfg(feature = "models")]
 pub use models::{DeclaredModel, ModelEntry, ModelState, ModelsHostService, EVENT_MODELS_ENTRY};
@@ -388,6 +391,29 @@ impl HostServicesBuilder {
     /// Slot for the update service.
     pub fn update<T: Any + Send + Sync>(self, trust: ServiceTrust, instance: T) -> Self {
         self.service(ServiceId::UPDATE, trust, instance)
+    }
+
+    /// [`HostServicesBuilder::update`] for an update host that may have failed to build: the app
+    /// then runs without one (update checks answer with an error) and `sink` gets `error_event`
+    /// with the reason. `ready` runs only for a built host, before it is registered.
+    pub fn update_or_log<T: Any + Send + Sync>(
+        self,
+        trust: ServiceTrust,
+        host: Result<T, String>,
+        error_event: &str,
+        sink: fn(&str, &str),
+        ready: impl FnOnce(),
+    ) -> Self {
+        match host {
+            Ok(host) => {
+                ready();
+                self.update(trust, host)
+            }
+            Err(error) => {
+                sink(error_event, &error);
+                self
+            }
+        }
     }
 
     /// Register boot probation and the fetch bridge (feature `app-update`): the

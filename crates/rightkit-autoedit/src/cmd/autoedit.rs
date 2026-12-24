@@ -31,6 +31,7 @@ use rightkit_video_project::engine::{
     analysis_dir, bad, find_source, load_envelope, load_transcript, timemap_path,
     transcript_exists, write_json,
 };
+use rightkit_video_project::waveform::rms_envelope;
 
 /// How one source was analysed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,12 +147,7 @@ fn audio_envelope(tools: &MediaTools, media: &Path) -> Result<Vec<f32>, ProjectE
     ];
     decode_16k_mono(&tools.ffmpeg, &variants, media)
         .map_err(|e| bad(format!("decoding {} for analysis: {e}", media.display())))
-        .map(|samples| {
-            samples
-                .chunks(160)
-                .map(|c| (c.iter().map(|s| s * s).sum::<f32>() / c.len() as f32).sqrt())
-                .collect()
-        })
+        .map(|samples| rms_envelope(&samples))
 }
 
 fn visual_plan(

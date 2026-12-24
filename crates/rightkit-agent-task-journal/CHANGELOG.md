@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Additive, from a host, written, not compiled: `FinishedSinks::keep_answer` (`finished` calls it first for a task that succeeded) and `task_methods` (feature `engine-methods`: `METHODS`, the method names, `MethodHost`, `call`), the task, agent and thread methods as an engine serves them.
 - Additive: `suite` (`KINDS`, `KindSpec`, `execute`, `Runs`, `finished`, `FinishedSinks`, `resume_agents`, `agent_state`, `RegistryPath`, `ask_over_routes`, the breaker and queue limits), an assistant engine's task kinds, and `OwnerThread::keep_fresh_exchange`. Written, not compiled.
 - `Carrier` no longer stops for good on a record sealed under a lost, replaced sync key: it skips it, counts it and never writes over it, and counts each local change to that name it does not send. The names are dropped with the zone that held them. A record under a newer key still ends the round. Written, not compiled.
 - `JournalService::resume_answered` hands an answer on again for a task that is `waiting-device` or `cancel-requested`; only `accepted`, `leased`, `running` and `waiting-user` hold it back. Written, not compiled.

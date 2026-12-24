@@ -25,3 +25,13 @@ export function runTranscriptFileAction(
 ): void {
   invokeFn(TRANSCRIPT_FILE_COMMANDS[action], { id }).catch((e) => onError(formatInvokeError(e)));
 }
+
+/** A Pro action's button: an entitled reader runs it, anyone else is offered the upgrade. */
+export function entitledAction(entitled: boolean, run: () => void, upgrade: (() => void) | undefined) {
+  return { offersUpgrade: !entitled, onClick: entitled ? run : upgrade };
+}
+
+/** Where a transcript the plan cut short stops, in whole minutes; null for a whole one. */
+export function truncatedAtMinutes(detail: { truncated_at_s?: number | null }): number | null {
+  return detail.truncated_at_s == null ? null : Math.round(detail.truncated_at_s / 60);
+}

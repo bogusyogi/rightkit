@@ -80,6 +80,20 @@ export function createNativeLegalReceiptPort({ invoke, commands }: NativeLegalRe
   };
 }
 
+/** `port` with a follow-up after each created receipt, awaited before `create` resolves. Its failure is ignored. */
+export function legalReceiptPortThen(port: LegalReceiptPort, after: () => Promise<unknown>): LegalReceiptPort {
+  const { create } = port;
+  if (!create) return port;
+  return {
+    ...port,
+    async create(request: LegalReceiptCreateRequest) {
+      const record = await create.call(port, request);
+      await after().catch(() => undefined);
+      return record;
+    },
+  };
+}
+
 /**
  * Re-opens the agreement: the stored acceptance stops counting, so the gate shows as a re-acceptance on the next mount of
  * `Onboarding`. The old record (and the app's receipt) stays until the user agrees again; agreeing creates the new receipt and

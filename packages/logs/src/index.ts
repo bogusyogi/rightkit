@@ -1,3 +1,5 @@
+import { redactSignedQueryValues, redactUrlTokens } from './urls.js';
+
 export const RIGHTKIT_LOGS_WRITE_COMMAND = 'rightkit_logs_write';
 export const RIGHTKIT_LOGS_COLLECT_COMMAND = 'rightkit_logs_collect';
 export const RIGHTKIT_LOGS_CLEAR_COMMAND = 'rightkit_logs_clear';
@@ -73,23 +75,8 @@ const CREDENTIAL_PREFIXES = [
   'sk-', 'sk_', 'gsk_', 'csk-', 'ghp_', 'gho_', 'github_pat_', 'xoxb-', 'xoxp-', 'AKIA', 'AIza', 'nvapi-', 'eyJ',
 ];
 
-function redactUrlToken(token: string): string {
-  const beforeFragment = token.split('#')[0] ?? token;
-  const queryAt = beforeFragment.indexOf('?');
-  const head = queryAt >= 0 ? beforeFragment.slice(0, queryAt) : beforeFragment;
-  const slashAt = head.indexOf('/');
-  const authority = slashAt >= 0 ? head.slice(0, slashAt) : head;
-  const path = slashAt >= 0 ? head.slice(slashAt) : '';
-  const hostPort = authority.split('@').at(-1) ?? authority;
-  return `${hostPort}${path}${queryAt >= 0 ? '?[redacted]' : ''}`;
-}
-
 function redactUrls(text: string): string {
-  const withUrls = text.replace(
-    /([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^\s"'<>`)\]},]+)/g,
-    (_match, scheme: string, token: string) => scheme + redactUrlToken(token),
-  );
-  return withUrls.replace(
+  return redactSignedQueryValues(redactUrlTokens(text)).replace(
     /(^|[?&\s;,"'({])([A-Za-z0-9_-]+)=([^\s&"';,)}]+)/g,
     (match, boundary: string, name: string) =>
       SECRET_PARAM_NAMES.has(name.toLowerCase()) ? `${boundary}${name}=[redacted]` : match,

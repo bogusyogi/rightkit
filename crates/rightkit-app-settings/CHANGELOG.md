@@ -1,6 +1,7 @@
 # Changelog
 ## 0.4.7
 
+- Additive, moved from a host, not compiled: `expected_revision` (a request's `expected_revision` or `expectedRevision`) and `patch_removing_held_nulls` (a `null` removes a held key and is stored for one not held).
 - Additive, moved from a host, not compiled: `cli::{Screens, run, hub, ask, owner_down}` (the `settings` command and hub retry), `switched_off`, `on_unless_off` and `FrontendDocuments` (the named frontend documents).
 - Additive, written, not compiled: `read_published_as`, a published state read under other key names.
 - Additive, moved from rightkit-tauri-shell, behind feature `bridge`: `bridge::SettingsBridge` with its schema trait, `StaticSchema`, `SettingsError` (`details()`), snapshots, changes, subscriptions, `import_legacy_settings` and `DefaultOnSetting`; the key allowlist, size caps and revision check are unchanged and apply to every caller. Written, not compiled.

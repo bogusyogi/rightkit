@@ -1,0 +1,153 @@
+//! Summaries of a source's decoded audio: the per-10 ms RMS envelope the editorial engine reads,
+//! and `media.waveform`, the cached peak bars an editor timeline draws.
+//!
+//! Requires the `engine-commands` feature.
+
+use std::path::Path;
+
+use rightkit_cache::{Config as CacheConfig, DiskCache, Key as CacheKey};
+use rightkit_engine_host::env::Env;
+use rightkit_ffmpeg::mono16k::decode_16k_mono;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::engine::{bad, find_source, io_err, media_tools};
+use crate::{Access, Project, ProjectError};
+
+/// RMS level of each 10 ms frame of 16 kHz mono samples, starting at sample 0. A short last frame
+/// is averaged over the samples it has.
+pub fn rms_envelope(samples: &[f32]) -> Vec<f32> {
+    samples
+        .chunks(160)
+        .map(|c| (c.iter().map(|s| s * s).sum::<f32>() / c.len() as f32).sqrt())
+        .collect()
+}
+
+/// The largest absolute sample in each of `bars` equal buckets; a bucket past the end is 0.
+fn peaks(samples: &[f32], bars: usize) -> Vec<f32> {
+    let chunk = samples.len().div_ceil(bars);
+    (0..bars)
+        .map(|i| {
+            samples[(i * chunk).min(samples.len())..((i + 1) * chunk).min(samples.len())]
+                .iter()
+                .fold(0f32, |m, s| m.max(s.abs()))
+        })
+        .collect()
+}
+
+/// `media.waveform {dir, source, bars?}`: max-bucketed peak waveform (0..1). Decodes through the
+/// host's ffmpeg (16 kHz mono PCM), buckets to `bars` (default 600), cached in `.cache/waveform`
+/// (rightkit-cache, keyed by source and bars; the source is BLAKE3-immutable so the key is
+/// stable). Dry-run computes but writes no cache entry.
+pub fn m_media_waveform(
+    dir: &Path,
+    params: &Value,
+    env: &Env,
+    ffmpeg_variants: &[&str],
+    dry_run: bool,
+) -> Result<Value, ProjectError> {
+    #[derive(Deserialize)]
+    struct P {
+        source: String,
+        bars: Option<usize>,
+    }
+    let q: P =
+        serde_json::from_value(params.clone()).map_err(|e| bad(format!("invalid params: {e}")))?;
+    let bars = q.bars.unwrap_or(600).clamp(16, 8192);
+    let p = Project::open(dir, Access::Read)?;
+    let record = find_source(&p, &q.source)?.clone();
+    let cache_root = p.dir.join(".cache").join("waveform");
+    let key = waveform_key(record.id.as_str(), bars);
+    // A dry run writes nothing: it reads an existing cache through the read-only
+    // handle (no temp cleanup, no trim) and skips a missing one.
+    let cache = if dry_run {
+        if cache_root.is_dir() {
+            Some(open_waveform_cache_read_only(&cache_root)?)
+        } else {
+            None
+        }
+    } else {
+        Some(open_waveform_cache(&cache_root)?)
+    };
+    if let Some(bytes) = cache.as_ref().and_then(|c| c.get(&key)) {
+        let peaks: Vec<f32> = serde_json::from_slice(&bytes)
+            .map_err(|e| ProjectError::Corrupt(format!("{}: {e}", cache_root.display())))?;
+        return Ok(json!({
+            "status": "ok",
+            "source": record.id.as_str(),
+            "bars": bars,
+            "peaks": peaks,
+            "cached": true,
+        }));
+    }
+    let tools = media_tools(env)?;
+    let media = p.source_path(&record);
+    let samples = decode_16k_mono(&tools.ffmpeg, ffmpeg_variants, &media)
+        .map_err(|e| bad(format!("decoding {} for waveform: {e}", media.display())))?;
+    if samples.is_empty() {
+        return Err(bad(format!("{} has no decodable audio", media.display())));
+    }
+    let peaks = peaks(&samples, bars);
+    if dry_run {
+        return Ok(json!({
+            "dry_run": true,
+            "status": "ok",
+            "source": record.id.as_str(),
+            "bars": bars,
+            "peaks": peaks,
+        }));
+    }
+    if let Some(cache) = &cache {
+        let mut bytes = serde_json::to_vec_pretty(&peaks)
+            .map_err(|e| bad(format!("serialising waveform: {e}")))?;
+        bytes.push(b'\n');
+        cache
+            .put(&key, &bytes)
+            .map_err(io_err(format!("writing {}", cache_root.display())))?;
+    }
+    Ok(json!({
+        "status": "ok",
+        "source": record.id.as_str(),
+        "bars": bars,
+        "peaks": peaks,
+        "cached": false,
+    }))
+}
+
+/// Waveform cache size cap. Entries are regenerable, so eviction only costs a recompute.
+const WAVEFORM_CACHE_MAX_BYTES: u64 = 256 * 1024 * 1024;
+
+fn open_waveform_cache(root: &Path) -> Result<DiskCache, ProjectError> {
+    DiskCache::open(root, CacheConfig::new(WAVEFORM_CACHE_MAX_BYTES))
+        .map_err(io_err(format!("opening {}", root.display())))
+}
+
+/// Dry-run form: indexes an existing cache with zero filesystem writes. The root must exist.
+fn open_waveform_cache_read_only(root: &Path) -> Result<DiskCache, ProjectError> {
+    DiskCache::open_read_only(root).map_err(io_err(format!("opening {}", root.display())))
+}
+
+/// One waveform per (source, bars). Grouped by source so a source's peaks can be invalidated together.
+fn waveform_key(source_id: &str, bars: usize) -> CacheKey {
+    let bars = bars.to_string();
+    CacheKey::grouped(&[source_id], &[bars.as_str()])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{peaks, rms_envelope};
+
+    #[test]
+    fn envelope_has_one_rms_value_per_10_ms_and_keeps_a_short_tail() {
+        let mut samples = vec![0.5f32; 160];
+        samples.extend([-1.0f32; 3]);
+        assert_eq!(rms_envelope(&samples), vec![0.5, 1.0]);
+        assert!(rms_envelope(&[]).is_empty());
+    }
+
+    #[test]
+    fn peaks_are_the_loudest_sample_of_each_bar_and_silent_past_the_end() {
+        assert_eq!(peaks(&[0.1, -0.9, 0.3, 0.2], 2), vec![0.9, 0.3]);
+        assert_eq!(peaks(&[0.4, 0.5], 4), vec![0.4, 0.5, 0.0, 0.0]);
+    }
+}

@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
   type UIEvent,
@@ -22,6 +23,33 @@ import type { MarkdownExportApi } from "@rightkit/markdown-editor/documents/mark
 import type { SourceEditorViewState } from "../documents/txt/TxtEditor.js";
 import type { PdfSaveFunction } from "../documents/pdf/pdfEditor.js";
 import type { PdfSavePlan } from "../documents/pdf/pdfEditModel.js";
+
+/** How a mounted pane is shown. Inactive panes are hidden with visibility, never `display:none`:
+ *  WebView2 reloads a srcdoc iframe whose subtree was `display:none`. The paint-warm pane stays
+ *  painted but transparent, so switching back to it is immediate. */
+function paneStyle(visible: boolean, isPaintWarm: boolean, sideGeometry: CSSProperties): CSSProperties {
+  if (visible) {
+    return {
+      ...sideGeometry,
+      contentVisibility: "visible",
+      visibility: "visible",
+      opacity: 1,
+      willChange: "opacity",
+      zIndex: 1,
+    };
+  }
+  if (isPaintWarm) {
+    return {
+      contentVisibility: "visible",
+      visibility: "visible",
+      opacity: 0,
+      willChange: "opacity",
+      zIndex: 0,
+      pointerEvents: "none",
+    };
+  }
+  return { contentVisibility: "hidden", visibility: "hidden", zIndex: 0, pointerEvents: "none" };
+}
 
 // Inactive DOCX/PDF panes must not publish toolbar or view-state updates, but their callbacks also
 // must not change identity on every App render (their effects depend on these props).
@@ -279,6 +307,7 @@ export function useDocumentRouterTableModel({
       sideIndex,
       visible,
       sideGeometry,
+      paneStyle: paneStyle(visible, isPaintWarm, sideGeometry),
       hasRendered,
       isLive,
       isPaintWarm,

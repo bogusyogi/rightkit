@@ -8,8 +8,30 @@
 //! build host should additionally run tests with `SEM_FAILCRITICALERRORS` set (`SetErrorMode`), which
 //! children inherit and which turns any other loader failure into a plain exit code instead of a dialog.
 
+#[path = "src/command_list.rs"]
+mod command_list;
+
+/// Publish the enabled command groups as `group:command,command;group:…`.
+fn publish_commands() {
+    println!("cargo:rerun-if-changed=src/command_list.rs");
+    let enabled = |feature: &&str| {
+        let variable = format!(
+            "CARGO_FEATURE_{}",
+            feature.to_ascii_uppercase().replace('-', "_")
+        );
+        std::env::var_os(variable).is_some()
+    };
+    let groups: Vec<String> = command_list::GROUPS
+        .iter()
+        .filter(|(_, features, _)| features.iter().all(enabled))
+        .map(|(group, _, commands)| format!("{group}:{}", commands.join(",")))
+        .collect();
+    println!("cargo:commands={}", groups.join(";"));
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    publish_commands();
     let windows_msvc = std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|v| v == "windows")
         && std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|v| v == "msvc");
     if windows_msvc {

@@ -95,6 +95,36 @@ impl FocusCoverage {
     }
 }
 
+/// The coverage of this process's dictations, over the desktop observer and the lock-free runtime
+/// state.
+#[cfg(target_os = "macos")]
+static SHARED: FocusCoverage = FocusCoverage::new();
+#[cfg(target_os = "macos")]
+static DESKTOP: FocusCoverageHost = FocusCoverageHost {
+    arm: rightkit_automation::desktop::arm_focus_coverage,
+    end: rightkit_automation::desktop::end_focus_coverage,
+    wanted: rightkit_automation::desktop::focus_coverage_wanted,
+    runtime_state: crate::runtime::app_state_lock_free,
+};
+
+/// [`FocusCoverage::start_begin`] on this process's coverage.
+#[cfg(target_os = "macos")]
+pub fn start_begin() {
+    SHARED.start_begin(&DESKTOP);
+}
+
+/// [`FocusCoverage::start_finish`] on this process's coverage.
+#[cfg(target_os = "macos")]
+pub fn start_finish(outcome: Option<&AppState>) {
+    SHARED.start_finish(&DESKTOP, outcome);
+}
+
+/// [`FocusCoverage::reconcile`] on this process's coverage.
+#[cfg(target_os = "macos")]
+pub fn reconcile(hint: Option<&AppState>) {
+    SHARED.reconcile(&DESKTOP, hint);
+}
+
 impl Default for FocusCoverage {
     fn default() -> Self {
         Self::new()

@@ -130,9 +130,10 @@ impl NamedLog {
     }
 }
 
-/// Key fragments the six hand-copied implementations all add on top of the default policy: a
-/// collected bundle never carries a path, root, URL, query, free text or command output field.
-pub const SUITE_KEY_FRAGMENTS: [&str; 6] = ["path", "root", "url", "query", "text", "output"];
+/// Key fragments every app adds on top of the default policy: a collected bundle never carries a
+/// path, root, URL, query, free text, command output or document body (`html`) field.
+pub const SUITE_KEY_FRAGMENTS: [&str; 7] =
+    ["path", "root", "url", "query", "text", "output", "html"];
 
 /// A hook that sees each renderer record before key redaction: it returns the record to keep
 /// (possibly rewritten) or `None` to drop it.

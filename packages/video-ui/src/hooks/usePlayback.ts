@@ -29,6 +29,24 @@ function drawFrame(canvas: HTMLCanvasElement, buf: ArrayBuffer | Uint8Array) {
   return { frame, total, pts };
 }
 
+/** `control("loop", ...)` arguments that turn the whole-timeline loop on or off. */
+const loopToggle = (meta: PlaybackMeta | null): [number, number] =>
+  meta?.loop ? [-1, 0] : [0, meta?.duration_ms ?? 0];
+
+/** The last line of a playback error with directory paths cut to file names; null when there is none. */
+export function tidyPlaybackError(error: string | null): string | null {
+  if (!error) return null;
+  const last = error.split("\n").filter(Boolean).pop() ?? error;
+  return last.replace(/\S*\/([^\s/]+)/g, "$1");
+}
+
+/** A seek request for a player: a new one, even for the same time, each time `seek` is called. */
+export function useSeekRequest() {
+  const [seekRequest, setSeekRequest] = useState<{ ms: number; n: number } | null>(null);
+  const seek = (timeS: number) => setSeekRequest({ ms: timeS * 1000, n: Date.now() });
+  return { seekRequest, seek };
+}
+
 /**
  * Native playback session: frames are decoded and composited in Rust (FFmpeg +
  * wgpu) and painted on `canvasRef` as RGBA; the browser never decodes the timeline.
@@ -141,7 +159,11 @@ export function useNativePlayback({ dir, seekRequest, onStatus, onError }: {
       .then(() => draw())
       .catch((e) => setError(errorMessage(e)));
 
-  return { canvasRef, meta, state, error, control };
+  const toggleLoop = () => control("loop", ...loopToggle(meta));
+  /** A timeline preview whose audio is not playing. */
+  const silent = Boolean(meta && meta.audio !== "on" && meta.kind === "timeline");
+
+  return { canvasRef, meta, state, error, control, toggleLoop, silent };
 }
 
 type StageSession = { opened: boolean; ready: boolean };
@@ -317,6 +339,7 @@ export function useStagePlayback({ dir, revision, seekRequest, onPosition }: {
   };
 
   const retry = () => setAttempt((n) => n + 1);
+  const toggleLoop = () => control("loop", ...loopToggle(meta));
 
-  return { canvasRef, meta, state, error, volume, muted, onVolume, toggleMute, retry, control };
+  return { canvasRef, meta, state, error, errorSummary: tidyPlaybackError(error), volume, muted, onVolume, toggleMute, retry, control, toggleLoop };
 }

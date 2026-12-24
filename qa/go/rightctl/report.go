@@ -34,20 +34,31 @@ type Report struct {
 	bad     bool   // the current step reported a problem and went on
 	blocked int    // steps of the current journey that ended blocked
 	proving string // while set, ending early means blocked, for this reason
+	unasked string // why the current journey was not run
 }
 
 // Journey starts the record of t's journey; its line is written when the test ends. Call it before Open, so that it
 // runs after the session is closed and sees a restore that failed.
 func (r *Report) Journey(t testing.TB) {
-	r.blocked, r.proving, r.Hazard = 0, "", ""
+	r.blocked, r.proving, r.Hazard, r.unasked = 0, "", "", ""
 	t.Cleanup(func() {
-		state, note := journeyVerdict(t.Failed(), r.proving, r.blocked, t.Skipped())
+		state, note := JourneyVerdict(t.Failed(), r.proving, r.blocked, t.Skipped())
+		if state == "not run" && note == "" {
+			note = r.unasked
+		}
 		if r.Hazard != "" {
 			note += "; " + r.Hazard
 			t.Logf("%s", r.Hazard)
 		}
 		r.record(t.Name(), state, note)
 	})
+}
+
+// Skip ends t's journey as not run, with why on its line.
+func (r *Report) Skip(t testing.TB, why string) {
+	t.Helper()
+	r.unasked = why
+	t.Skip("not run: " + why)
 }
 
 // Proving marks what follows as a proof the journey rests on: until done is called, a step or journey that ends early
@@ -79,7 +90,7 @@ func (r *Report) Step(t testing.TB, name string, run func()) {
 	r.bad = false
 	defer func() {
 		why := recover()
-		state, note := verdict(done, r.bad, why)
+		state, note := Verdict(done, r.bad, why)
 		if r.proving != "" && !done {
 			state, note = "blocked", r.proving
 		}
@@ -116,8 +127,8 @@ func (r *Report) record(name, state, note string) {
 	r.rows = append(r.rows, fmt.Sprintf("| %s | %s | %s |", clean.Replace(name), state, clean.Replace(note)))
 }
 
-// verdict is a step's line. why is what the step panicked with, done whether it reached its end.
-func verdict(done, bad bool, why any) (state, note string) {
+// Verdict is a step's line: why is what the step panicked with, done whether it reached its end.
+func Verdict(done, bad bool, why any) (state, note string) {
 	// A reported problem stays a failure, however the step ended.
 	if bad {
 		return "fail", "see the test output and the last screenshot"
@@ -137,7 +148,8 @@ func verdict(done, bad bool, why any) (state, note string) {
 	}
 }
 
-func journeyVerdict(failed bool, unproved string, blockedSteps int, skipped bool) (state, note string) {
+// JourneyVerdict is a journey's line: unproved is why its proof failed, blockedSteps how many steps ended blocked.
+func JourneyVerdict(failed bool, unproved string, blockedSteps int, skipped bool) (state, note string) {
 	switch {
 	// First: a proof that fails ends the test with Fatal, and the journey is still only blocked.
 	case unproved != "":

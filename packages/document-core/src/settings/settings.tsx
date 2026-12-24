@@ -7,6 +7,7 @@ import {
   prefersDark,
   presetTokens,
 } from "@rightkit/theme";
+import { READING_LINE_HEIGHT, SOURCE_FONT_ZOOM } from "./readingLimits.js";
 import { toast } from "@rightkit/platform-ui/headless";
 import {
   useSettings as useRkSettings,
@@ -146,6 +147,14 @@ function parseSettingsDocument(stored: SettingsValues): Settings {
   merged.readingWidthMode =
     retiredTheme || merged.readingWidthMode === "column" ? "column" : "full";
   Object.assign(merged, normalizeMarkdownReading(merged));
+  merged.lineHeight = Math.min(
+    READING_LINE_HEIGHT.max,
+    Math.max(READING_LINE_HEIGHT.min, Number(merged.lineHeight) || DEFAULTS.lineHeight),
+  );
+  merged.sourceFontSizePx = Math.min(
+    SOURCE_FONT_ZOOM.max,
+    Math.max(SOURCE_FONT_ZOOM.min, Number(merged.sourceFontSizePx) || DEFAULTS.sourceFontSizePx),
+  );
   merged.motion = merged.motion === "reduce" || merged.motion === "full" ? merged.motion : "system";
   return merged;
 }

@@ -29,6 +29,8 @@ tool-broker = [
 ]
 # `agent_cli`: one bounded run of the person's command-line agent, with its launch presets and scratch folder.
 cli-run = ["dep:rightkit-llm"]
+# `task_methods`: the task, agent and thread methods as an engine serves them.
+engine-methods = ["dep:rightkit-engine-host"]
 # `replay`: the journal as the device link's replay store.
 link-replay = ["dep:rightkit-device-link-core"]
 
@@ -37,6 +39,8 @@ rightkit-agent-task-contract = { version = "0.1.6", path = "../rightkit-agent-ta
 rightkit-job-queue = { version = "0.6.3", path = "../rightkit-job-queue", default-features = false, features = ["store"] }
 # The journal's schema migrations and version check (`schema.rs`); the same crate and features the job store links, so one SQLite.
 rightkit-db = { version = "0.5.3", path = "../rightkit-db", features = ["bundled", "statement-cache"] }
+# The params and refusals of an engine's method table (`task_methods.rs`, feature `engine-methods`).
+rightkit-engine-host = { version = "0.2.3", path = "../rightkit-engine-host", optional = true }
 # `digest::hex` / `digest::unhex` for the stored request hash (`link.rs`); private atomic writes for `breaker.rs`.
 rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["digest", "fs"] }
 # The record store for device sync (`record_store.rs`, feature `mesh-sync`): `rightkit_mesh::RecordStore`. Optional, so the default journal does not link the network stack.

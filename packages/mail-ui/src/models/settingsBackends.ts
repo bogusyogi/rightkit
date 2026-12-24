@@ -41,6 +41,8 @@ async function saveCredential(
   if (failed) throw failure;
 }
 
+export type MailKeySlotId = "google-client-id" | "google-client-secret" | "ai-key" | "translate-google" | "translate-deepl";
+
 /** `service` names the app's entries in the credential store. */
 export function createMailSecrets({ service }: { service: string }) {
   const refs = {
@@ -93,7 +95,25 @@ export function createMailSecrets({ service }: { service: string }) {
       throw new Error(mailLabels().secretCannotClear);
     },
   };
-  return { refs, backend };
+  /**
+   * The key slots to show, in order, with the host's words for each. `googleClient`: the build signs in
+   * with a client the user supplies. `providers`: the AI and translation surfaces are on.
+   */
+  function keySlots<W extends object>(
+    words: Record<MailKeySlotId, W>,
+    show: { googleClient: boolean; providers: boolean },
+  ): Array<W & { id: MailKeySlotId; ref: SecretRef }> {
+    const slots: [MailKeySlotId, SecretRef, boolean][] = [
+      ["google-client-id", refs.googleClientId, show.googleClient],
+      ["google-client-secret", refs.googleClientSecret, show.googleClient],
+      ["ai-key", refs.aiKey, show.providers],
+      ["translate-google", refs.translateGoogle, show.providers],
+      ["translate-deepl", refs.translateDeepl, show.providers],
+    ];
+    return slots.flatMap(([id, ref, shown]) => (shown ? [{ ...words[id], id, ref }] : []));
+  }
+
+  return { refs, backend, keySlots };
 }
 
 const SEMANTIC_MODEL_ID = "semantic-embedding";

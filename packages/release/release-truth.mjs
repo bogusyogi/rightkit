@@ -49,3 +49,19 @@ export function releaseChannelProblems({ product, targets, channels }) {
   }
   return problems;
 }
+
+/**
+ * The facts a product fixes for good: its bundle name and identifier, its update provider, its own check among the
+ * build inputs, and every name its binary scan must forbid. `forbidden` is written out by the product, so a name
+ * dropped from the release config fails.
+ */
+export function releaseIdentityProblems({ product, tauriConfig, releaseConfig, productName, identifier, provider, checkScript, forbidden }) {
+  const problems = [];
+  const requireFact = (condition, message) => { if (!condition) problems.push(message); };
+  requireFact(tauriConfig.productName === productName && tauriConfig.identifier === identifier, `${product} bundle identity changed`);
+  requireFact(releaseConfig.distribution?.provider === provider, `${product} needs the ${provider} update provider`);
+  requireFact(releaseConfig.buildInputs?.include?.includes(checkScript), "The product check is missing from build inputs");
+  const blocked = new Set(releaseConfig.releaseSwitches?.forbid?.map((entry) => entry.name ?? entry));
+  for (const name of forbidden) requireFact(blocked.has(name), `The ${product} binary scan must forbid ${name}`);
+  return problems;
+}

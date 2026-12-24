@@ -3,8 +3,8 @@
 // Replaces the WhisperKit MelSpectrogram CoreML stage. Spec (pinned): n_fft=400,
 // hop=160, periodic Hann, reflect-pad n_fft/2, 128 slaney mel filters, log10
 // clamped to (max-8), then (x+4)/4. The filterbank bytes ARE whisper's shipped
-// mel_128 (assets/mel_filters.npz). Verified by numerical diff against the numpy
-// oracle (scripts/whisper_mel.py) to ≤1e-4/element BEFORE trusting CER — a subtly
+// mel_128 (scripts/mel_filters.npz). Verified by numerical diff against the numpy
+// oracle (scripts/whisper_mel_oracle.py, run from the crate folder) to ≤1e-4/element BEFORE trusting CER — a subtly
 // wrong mel transcribes fine then degrades silently (root cause on both platforms).
 const MEL_N_FFT: usize = 400;
 const MEL_HOP: usize = 160;

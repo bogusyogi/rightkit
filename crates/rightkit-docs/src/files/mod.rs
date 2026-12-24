@@ -8,11 +8,12 @@ use rightkit_fs::{AtomicWriteOptions, FsError, KeyedWriteLocks};
 use serde::Serialize;
 
 const MAX_TEXT_BYTES: u64 = 20 * 1024 * 1024;
-const MAX_BINARY_BYTES: u64 = 150 * 1024 * 1024;
+/// Largest binary document that opens or saves.
+pub const MAX_BINARY_BYTES: u64 = 150 * 1024 * 1024;
 /// Largest image file opened. The pixel count is capped where an image is decoded (the workspace's
 /// image decoder refuses more than 200 million pixels), so a file that passes this size but holds
 /// too many pixels is refused with a plain message at that point.
-const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
+pub const MAX_IMAGE_BYTES: u64 = 200 * 1024 * 1024;
 /// Largest file a checked binary save compares: whatever could be opened can be saved again.
 const MAX_CHECKED_SOURCE_BYTES: u64 = MAX_IMAGE_BYTES;
 const MAX_BINARY_BASE64_CHARS: usize = (MAX_BINARY_BYTES as usize).div_ceil(3) * 4;

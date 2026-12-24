@@ -18,6 +18,8 @@ export function useAccountSwitcher() {
   const setOpenThread = useAppStore((s) => s.setOpenThread);
   const notifyAccounts = useAppStore((s) => s.notifyAccounts);
   const setNotifyAccounts = useAppStore((s) => s.setNotifyAccounts);
+  const setSettingsTab = useAppStore((s) => s.setSettingsTab);
+  const setView = useAppStore((s) => s.setView);
 
   const active = accounts.find((a) => a.id === activeAccount) ?? null;
 
@@ -40,6 +42,12 @@ export function useAccountSwitcher() {
     open: open && accounts.length > 0,
     toggle: () => setSwitcherOpen((o) => !o),
     close: () => setSwitcherOpen(false),
+    /** Connecting, signing in again and removing live on the Accounts settings tab: close and go there. */
+    addAccount() {
+      setSwitcherOpen(false);
+      setSettingsTab("accounts");
+      setView("settings");
+    },
     accounts: accounts.map((a) => ({
       id: a.id,
       name: a.display_name,

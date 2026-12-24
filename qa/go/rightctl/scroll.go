@@ -41,9 +41,9 @@ func (s *Session) Wheel(container string, dy float64) {
 	s.order("wheel", map[string]any{"x": x, "y": (top + bottom) / 2, "dx": 0, "dy": dy}, nil)
 }
 
-// scrollDelta is how far to wheel so that a point at height centre comes between top and bottom; 0 when it is
+// ScrollDelta is how far to wheel so that a point at height centre comes between top and bottom; 0 when it is
 // already there.
-func scrollDelta(centre, top, bottom float64) float64 {
+func ScrollDelta(centre, top, bottom float64) float64 {
 	const edge = 4
 	if centre >= top+edge && centre <= bottom-edge {
 		return 0
@@ -65,7 +65,7 @@ func (s *Session) Reveal(container, selector, what string, n int, ok func(string
 		})
 		_, cy := m.Box.Centre()
 		_, top, bottom := s.area(container)
-		dy := scrollDelta(cy, top, bottom)
+		dy := ScrollDelta(cy, top, bottom)
 		if dy == 0 {
 			return m
 		}

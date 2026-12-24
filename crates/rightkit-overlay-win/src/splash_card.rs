@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use crate::splash::{SplashHandle, SplashModel};
+use crate::splash::{SplashActions, SplashEvent, SplashHandle, SplashModel};
 use crate::splash_progress::SplashProgress;
 use crate::{HitRegion, PaintCtx, Rect};
 
@@ -187,6 +187,93 @@ impl WallpaperOnce {
             return Ok(());
         }
         splash.spawn_change(thread_name, load, CardState::set_wallpaper)
+    }
+}
+
+/// The work of a button whose outcome the card shows.
+pub type NoteWork = Box<dyn FnOnce() -> Result<(), String> + Send>;
+
+/// Runs one button: `note` runs work off the calling thread and writes the given words, or the
+/// failure, on the card; `not_scheduled` reports a button that could not run.
+pub type CardPress<B> =
+    fn(B, note: &mut dyn FnMut(&'static str, NoteWork), not_scheduled: &mut dyn FnMut());
+
+/// What one app's card does on a poll, a tick and a click: its values and side effects.
+pub struct CardHooks<C: SplashCard> {
+    /// Whether the card is stalled after `waited_secs`.
+    pub stalled: fn(waited_secs: u64) -> bool,
+    /// Whether the wallpaper can be loaded yet.
+    pub wallpaper_ready: fn() -> bool,
+    /// Loads the wallpaper, once, on a thread named `wallpaper_thread`.
+    pub wallpaper: fn() -> Option<C::Image>,
+    pub wallpaper_thread: &'static str,
+    pub press: CardPress<C::Button>,
+    /// The thread a button's work runs on.
+    pub note_thread: &'static str,
+    /// The card's words for a failed button.
+    pub note_failed: fn(error: String) -> String,
+    /// Reports a wallpaper or action failure.
+    pub on_event: fn(SplashEvent),
+}
+
+/// The [`SplashActions`] of a [`CardState`] card.
+pub struct CardActions<C: SplashCard> {
+    hooks: CardHooks<C>,
+    wallpaper: WallpaperOnce,
+}
+
+impl<C: SplashCard> CardActions<C> {
+    pub fn new(hooks: CardHooks<C>) -> Self {
+        Self {
+            hooks,
+            wallpaper: WallpaperOnce::default(),
+        }
+    }
+}
+
+fn report_failure(on_event: fn(SplashEvent), stage: &'static str, error: impl ToString) {
+    on_event(SplashEvent::Failed {
+        stage,
+        error: error.to_string(),
+    });
+}
+
+impl<C: SplashCard> SplashActions<CardState<C>> for CardActions<C> {
+    fn poll(&mut self, splash: &SplashHandle<CardState<C>>) {
+        let stalled = self.hooks.stalled;
+        splash.update(|state| state.stalled = stalled(state.waited_secs()));
+    }
+
+    fn tick(&mut self, splash: &SplashHandle<CardState<C>>) {
+        let started = self.wallpaper.request(
+            (self.hooks.wallpaper_ready)(),
+            splash,
+            self.hooks.wallpaper_thread,
+            self.hooks.wallpaper,
+        );
+        if let Err(error) = started {
+            report_failure(self.hooks.on_event, "wallpaper", error);
+        }
+    }
+
+    fn click(&mut self, region: u32, splash: &SplashHandle<CardState<C>>) {
+        let Some(button) = C::button(region) else {
+            return;
+        };
+        let (thread, failed, on_event) = (
+            self.hooks.note_thread,
+            self.hooks.note_failed,
+            self.hooks.on_event,
+        );
+        (self.hooks.press)(
+            button,
+            &mut |done, work| {
+                if let Err(error) = run_note(splash, thread, done, failed, work) {
+                    report_failure(on_event, "action", error);
+                }
+            },
+            &mut || report_failure(on_event, "action", "not_scheduled"),
+        );
     }
 }
 

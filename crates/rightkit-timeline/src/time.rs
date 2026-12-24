@@ -20,6 +20,10 @@ use crate::error::TimelineError;
 /// Ticks per second of the timeline time base (see module docs).
 pub const TICKS_PER_SECOND: i64 = 705_600_000;
 
+/// Shortest source range an editor's typed trim leaves: 16 ms. An editing limit
+/// for hosts to clamp to; timeline validation has its own floor.
+pub const MIN_TRIM: Ticks = Ticks(TICKS_PER_SECOND / 1000 * 16);
+
 /// A point or span of timeline/source time in ticks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]

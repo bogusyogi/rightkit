@@ -10792,6 +10792,7 @@ dependencies = [
  "rightkit-daemon",
  "rightkit-db",
  "rightkit-device-link-core",
+ "rightkit-engine-host",
  "rightkit-env",
  "rightkit-fs",
  "rightkit-job-queue",
@@ -11970,6 +11971,7 @@ dependencies = [
 name = "rightkit-dictation-core"
 version = "0.4.0"
 dependencies = [
+ "rightkit-app-settings",
  "rightkit-credentials",
  "rightkit-fs",
  "rightkit-logs",
@@ -12261,9 +12263,11 @@ dependencies = [
  "image",
  "libc 0.2.191",
  "regex",
+ "rightkit-agent-tools",
  "rightkit-app-settings",
  "rightkit-child-process",
  "rightkit-crypto",
+ "rightkit-daemon",
  "rightkit-db",
  "rightkit-docs",
  "rightkit-file-watch",
@@ -13392,6 +13396,7 @@ dependencies = [
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-http",
+ "rightkit-timeline",
  "rightkit-transcript",
  "rightkit-video-project",
  "serde",
@@ -14061,6 +14066,7 @@ dependencies = [
  "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-timeline",
+ "rightkit-transcribe",
  "rightkit-transcript",
  "rightkit-video-project",
  "ring",
@@ -14150,7 +14156,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-shorts"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "rightkit-autoedit",
@@ -14491,7 +14497,7 @@ version = "0.1.6"
 
 [[package]]
 name = "rightkit-timeline"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "quick-xml",
  "rightkit-ffmpeg",
@@ -14877,6 +14883,7 @@ dependencies = [
  "rightkit-fs",
  "rightkit-media-gen-client",
  "rightkit-timeline",
+ "rightkit-transcribe",
  "rightkit-transcript",
  "serde",
  "serde_json",

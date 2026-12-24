@@ -8,13 +8,13 @@ use rightkit_media_gen_client::{
     Error as ClientError, ImportRecord, Journal, JournalData, MediaKind,
 };
 use rightkit_timeline::SourceId;
-use rightkit_video_project::place::{self, PlaceArgs, PlaceMode};
+use rightkit_video_project::place::{self, Asset, PlaceArgs, PlaceMode, Tracks};
 use rightkit_video_project::source::{hash_file, register_in_place};
 use rightkit_video_project::{Access, MediaTools, Project};
 use serde_json::{json, Value};
 
 use crate::error::{Error, Result};
-use crate::host::{asset, clip_key, source_json, Host};
+use crate::host::{asset, clip_key, source_json, Defaults, Host};
 
 /// Imported assets with provenance (prompt, provider, model, job, cost) and recovery state;
 /// `query` is a case-insensitive substring over prompt, model, provider, asset and path.
@@ -86,6 +86,57 @@ fn find_import(journal: &JournalData, params: &Value) -> Result<ImportRecord> {
         .find_import(asset_id, request_id, job_id)
         .cloned()
         .ok_or_else(|| Error::new("not_found", "no imported asset matches"))
+}
+
+/// The import `selection` (asset id or content hash) names as a music bed, with its file present.
+/// `library` is the host's name for the place a missing file is relinked.
+pub fn find_music(dir: &Path, selection: &str, library: &str) -> Result<ImportRecord> {
+    let journal = Journal::open(dir)
+        .read()
+        .map_err(|e| Error::bad(format!("music: cannot read the asset library: {e}")))?;
+    let rec = journal.find_asset(selection).ok_or_else(|| {
+        Error::bad(format!(
+            "music: {selection:?} is not in the asset library; import or generate it first"
+        ))
+    })?;
+    if !rec.media_path.is_file() {
+        return Err(Error::bad(format!(
+            "music: {} is missing; relink or regenerate it in {library}",
+            rec.media_rel
+        )));
+    }
+    Ok(rec.clone())
+}
+
+/// Lays `rec` as the music bed from the start of the programme, as clip `clip_id` at
+/// `defaults.gain_db`.
+pub fn place_music(
+    project: &mut Project,
+    tools: &MediaTools,
+    rec: &ImportRecord,
+    tracks: Tracks<'_>,
+    defaults: Defaults,
+    clip_id: &str,
+    cancel: &Arc<AtomicBool>,
+) -> Result<Vec<Value>> {
+    let args = PlaceArgs {
+        mode: PlaceMode::Music,
+        clip_id: clip_id.to_string(),
+        still_s: defaults.still_s,
+        start_s: Some(0.0),
+        end_s: None,
+        link_clip: None,
+        duck_db: defaults.duck_db,
+        gain_db: defaults.gain_db,
+    };
+    let bed = Asset {
+        media_rel: &rec.media_rel,
+        blake3: &rec.blake3,
+        still: false,
+        voice: false,
+    };
+    place::place(project, tools, tracks, &bed, &args, cancel)
+        .map_err(|e| Error::bad(format!("music: {e}")))
 }
 
 /// The record's kind, or what its media says when it has none.

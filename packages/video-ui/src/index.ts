@@ -16,16 +16,26 @@ export {
 
 // Editor logic. The host draws the editor.
 export { EditSession, StaleEditError, EngineEditError, type EngineCall, type EditResponse, type RevisionInfo } from "./editor/adapter.js";
-export type { EditAction } from "./editor/actions.js";
+export type { EditAction, UnderMode } from "./editor/actions.js";
 export * as actions from "./editor/actions.js";
 export * from "./editor/model.js";
 export * from "./editor/capabilities.js";
 export * from "./editor/keys.js";
 export * from "./editor/gesture.js";
 export * from "./editor/transcript.js";
+export * from "./editor/colour.js";
+export * from "./editor/inspector.js";
+export * from "./editor/changes.js";
+export * from "./editor/caption.js";
+export * from "./editor/commit.js";
+export * from "./lib/projectCard.js";
+export * from "./lib/renderCard.js";
+export * from "./lib/retention.js";
+export * from "./lib/readiness.js";
 
 // Preview.
-export { useNativePlayback, useStagePlayback } from "./hooks/usePlayback.js";
+export { useNativePlayback, useStagePlayback, useSeekRequest, tidyPlaybackError } from "./hooks/usePlayback.js";
+export { useRangePlayback } from "./hooks/useRangePlayback.js";
 
 // Typed client of the video engine, over the host.
 export {

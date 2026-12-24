@@ -4,6 +4,7 @@
 //! lifecycle event), host `hub_window` (reveal = show + unminimize + focus; macOS needs
 //! `app.show()` first), host (hidden-until-first-paint).
 
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -909,6 +910,37 @@ pub fn open_in_place_of(
         }
     }
     Ok(true)
+}
+
+/// For a host whose page shows its own window: a page that never gets that far must not leave the
+/// app without one. After `wait` the window is revealed, through the same guard as [`reveal`]. A
+/// window the page showed at any time in between is left alone, minimized or hidden again since,
+/// and a hidden launch stays hidden.
+pub fn reveal_unshown_after(app: &AppHandle<Wry>, label: &'static str, wait: std::time::Duration) {
+    static FALLBACK: crate::main_reveal::MainReveal = crate::main_reveal::MainReveal::new();
+    static SHOWN: AtomicBool = AtomicBool::new(false);
+    if crate::startup_extension::hidden() {
+        return;
+    }
+    let watched = app.clone();
+    let wait = async move {
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let started = std::time::Instant::now();
+            while started.elapsed() < wait && !SHOWN.load(SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                let shown = watched
+                    .get_webview_window(label)
+                    .is_some_and(|window| window.is_visible().unwrap_or(false));
+                SHOWN.fetch_or(shown, SeqCst);
+            }
+        })
+        .await;
+    };
+    FALLBACK.request(app, wait, move |app: &AppHandle<Wry>| {
+        if !SHOWN.load(SeqCst) {
+            reveal(app, Some(label));
+        }
+    });
 }
 
 /// [`reveal`] naming why, for the guard.

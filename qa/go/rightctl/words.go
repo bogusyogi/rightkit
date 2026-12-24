@@ -51,3 +51,8 @@ func SameSet(a, b []string) bool {
 	}
 	return slices.Equal(clean(a), clean(b))
 }
+
+// Without is list minus everything in drop.
+func Without(list, drop []string) []string {
+	return slices.DeleteFunc(slices.Clone(list), func(s string) bool { return slices.Contains(drop, s) })
+}

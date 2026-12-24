@@ -15,6 +15,7 @@ let package = Package(
         .library(name: "RightKitCloudSync", targets: ["RightKitCloudSync"]),
         .library(name: "RightKitIngestSync", targets: ["RightKitIngestSync"]),
         .library(name: "RightKitStore", targets: ["RightKitStore"]),
+        .library(name: "RightKitDebug", targets: ["RightKitDebug"]),
         .library(name: "RightKitImportQueue", targets: ["RightKitImportQueue"]),
         .library(name: "RightKitOnboarding", targets: ["RightKitOnboarding"]),
         .library(name: "RightKitLiveActivity", targets: ["RightKitLiveActivity"]),
@@ -131,6 +132,8 @@ let package = Package(
         // delivery ledger. Foundation-only (ActivityKit/WatchConnectivity guarded by canImport).
         .target(name: "RightKitStore", dependencies: ["RightKitFS", "RightKitJobQueue"]),
         .testTarget(name: "RightKitStoreTests", dependencies: ["RightKitStore"]),
+        // Launch switches, seeding and run state of developer harnesses and design previews; all but the release-safe flag check is DEBUG only.
+        .target(name: "RightKitDebug", dependencies: ["RightKitStore"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "RightKitImportQueue", dependencies: ["RightKitStore"]),
         .testTarget(name: "RightKitImportQueueTests", dependencies: ["RightKitImportQueue", "RightKitStore"]),
         // Setup flow of an onboarding screen: step restore, microphone check, model actions.
@@ -173,7 +176,7 @@ let package = Package(
         .target(name: "RightKitDictationPill", dependencies: ["RightKitOverlay", "RightKitPillCABI"]),
         .testTarget(name: "RightKitDictationPillTests", dependencies: ["RightKitDictationPill", "RightKitPillCABI"]),
         .target(name: "RightKitVoiceCommand", dependencies: ["RightKitStore"]),
-        .target(name: "RightKitDictationCapture", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio", "RightKitSpeech"]),
+        .target(name: "RightKitDictationCapture", dependencies: ["RightKitVoiceCommand", "RightKitStore", "RightKitAudio", "RightKitSpeech", "RightKitLiveActivity", "RightKitHotkeys"]),
         .target(name: "RightKitDictationLifecycle"),
         .testTarget(name: "RightKitDictationLifecycleTests", dependencies: ["RightKitDictationLifecycle"]),
         .target(name: "RightKitUIKitHost", dependencies: ["RightKitSpeech"], swiftSettings: [.swiftLanguageMode(.v5)]),
@@ -319,7 +322,7 @@ let package = Package(
         .target(name: "RightKitActivityClient", dependencies: ["RightKitEngineClient", "RightKitSystem"]),
         .target(name: "RightKitAppsClient", dependencies: ["RightKitEngineClient", "RightKitPresentation"]),
         .target(name: "RightKitSettingsModel", dependencies: ["RightKitHub", "RightKitEngineClient", "RightKitLLM", "RightKitPresentation", "RightKitSystem"]),
-        .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals"]),
+        .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals", "RightKitPresentation"]),
         .testTarget(name: "RightKitMeshClientTests", dependencies: ["RightKitMeshClient"]),
         .target(name: "RightKitAssistantClient", dependencies: ["RightKitMeshClient", "RightKitNotifications", "RightKitPresentation"]),
         .target(name: "RightKitAgentLoop", dependencies: ["RightKitAssistantClient", "RightKitLLM", "RightKitMeshClient", "RightKitPresentation"]),

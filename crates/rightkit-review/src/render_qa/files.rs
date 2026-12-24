@@ -31,8 +31,9 @@ pub fn sidecar_captions(render: &Path) -> Option<PathBuf> {
 }
 
 /// The persisted QA verdicts (`qa/<render-blake3>.report.json`) keyed by render hash. `issues`
-/// counts the checks that did not pass. Receipts are not verified and unreadable reports are
-/// left out: [`crate::render_qa::verify_receipt`] is the gate.
+/// counts the checks that did not pass, leaving out a speech check nobody asked for. Receipts
+/// are not verified and unreadable reports are left out: [`crate::render_qa::verify_receipt`]
+/// is the gate.
 pub fn list_reports(project_dir: &Path) -> std::io::Result<Vec<Value>> {
     let root = qa_dir(project_dir);
     let mut out = Vec::new();
@@ -52,7 +53,9 @@ pub fn list_reports(project_dir: &Path) -> std::io::Result<Vec<Value>> {
                 .as_array()
                 .map(|cs| {
                     cs.iter()
-                        .filter(|c| c["status"].as_str() != Some("pass"))
+                        .filter(|c| {
+                            !matches!(c["status"].as_str(), Some("pass" | "not_applicable"))
+                        })
                         .count()
                 })
                 .unwrap_or(0);

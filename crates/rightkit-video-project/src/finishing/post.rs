@@ -7,12 +7,17 @@ use std::path::{Path, PathBuf};
 
 use rightkit_color::{BuildEnv, ColorError, ColorPlan, FrameStats, Grade};
 use rightkit_engine_host::env::Env;
-use rightkit_timeline::{SourceId, Timeline};
+use rightkit_timeline::{FaceTracks, Preset, SourceId, Timeline};
 use serde_json::{Map, Value};
 
-use super::{encoder_setting, framing_setting, resolve_finishing};
+use super::{
+    caption_style_in_force, captions_burn, encoder_setting, framing_setting, resolve_finishing,
+    room_tone_on,
+};
+use crate::captions;
 use crate::engine::{bad, settings_object, settings_path};
-use crate::render::EncoderChoice;
+use crate::project::RENDERS_DIR;
+use crate::render::{EncoderChoice, RenderFinish};
 use crate::source::verify_record;
 use crate::{MediaTools, Project, ProjectError};
 
@@ -29,6 +34,18 @@ pub struct Finishing {
     pub lut_required: &'static str,
     /// Said, followed by the source name, when this FFmpeg cannot convert HDR to SDR.
     pub hdr_unavailable: &'static str,
+}
+
+/// The render [`Finishing::render_finish`] is asked to finish.
+#[derive(Debug, Clone, Copy)]
+pub struct FinishRequest<'a> {
+    pub timeline: &'a Timeline,
+    pub preset: Preset,
+    /// As in [`Finishing::filters`].
+    pub write: bool,
+    /// Choose a caption style from the picture when captions burn and none is set, before the
+    /// filters are built.
+    pub place_captions: bool,
 }
 
 /// Finishing filters for one timeline.
@@ -335,5 +352,52 @@ impl Finishing {
             "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv".into(),
         );
         Ok(post)
+    }
+
+    /// The finished look of `request.timeline` at `request.preset`, from the project's settings in
+    /// force: its captions, its filters and the room-tone choice, with the encoder left automatic.
+    /// `face_tracks` is the host's framing; it runs after captions and before the filters, so a refused one
+    /// writes nothing.
+    pub fn render_finish(
+        &self,
+        env: &Env,
+        p: &Project,
+        tools: &MediaTools,
+        request: FinishRequest<'_>,
+        face_tracks: impl FnOnce() -> Result<Option<FaceTracks>, ProjectError>,
+    ) -> Result<RenderFinish, ProjectError> {
+        let FinishRequest {
+            timeline: tl,
+            preset,
+            write,
+            place_captions,
+        } = request;
+        let settings = self.settings(env, &p.dir)?;
+        let track = captions::burn_track(&p.dir, tl, preset, captions_burn(&settings))?;
+        let mut caption_style = caption_style_in_force(&settings);
+        let mut caption_placement = Value::Null;
+        if place_captions && !track.cues.is_empty() && caption_style.is_none() {
+            (caption_style, caption_placement) = captions::placement::choose(p, tools, preset)?;
+        }
+        let face_tracks = face_tracks()?;
+        let color_dir = p.dir.join(RENDERS_DIR).join(".color");
+        let out = BuildEnv {
+            work_dir: &color_dir,
+            write,
+        };
+        let post = self.filters(env, p, tools, tl, out, None)?;
+        Ok(RenderFinish {
+            captions: track.cues,
+            caption_words: track.words,
+            caption_style,
+            caption_placement,
+            face_tracks,
+            video_pre: post.video_pre,
+            video_post: post.video_post,
+            audio_post: post.audio_post,
+            encoder: EncoderChoice::Auto,
+            encoder_args: post.encoder_args,
+            room_tone: room_tone_on(&settings),
+        })
     }
 }

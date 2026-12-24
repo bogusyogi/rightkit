@@ -13,6 +13,12 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 name = "rightkit_edit_plan"
 path = "src/lib.rs"
 
+[features]
+default = []
+# `listing`: `editplan.list`, the stored editorial plans mapped onto the live timeline. Needs the
+# `engine` layer of rightkit-video-project.
+engine-commands = ["rightkit-video-project/engine-commands"]
+
 [dependencies]
 chrono = { version = "0.4", features = ["clock"] }
 rightkit-fs = { version = "0.5.3", default-features = false, features = ["fs", "lock", "blake3"], path = "../rightkit-fs" }

@@ -29,5 +29,5 @@ pub use ffmpeg::{
 pub use model::*;
 pub use plan::{compile, RenderPlan, VideoSegment};
 pub use store::{ApplyOutcome, Revision, TimelineStore, SCHEMA_VERSION};
-pub use time::{Fps, MilliDb, Ticks, TICKS_PER_SECOND};
+pub use time::{Fps, MilliDb, Ticks, MIN_TRIM, TICKS_PER_SECOND};
 pub use title::{TextFile, TitleAssets};

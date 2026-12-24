@@ -411,6 +411,16 @@ impl OwnedBrand {
     }
 }
 
+/// [`rightkit_dictation_configure_brand_homophones_json`] for a Rust host, which hands over its
+/// static table instead of encoding it. Returns 0 when installed, 3 when a table is already
+/// installed (the first one stays).
+pub fn configure_brand_homophones(table: BrandHomophones<'static>) -> i32 {
+    match BRAND_HOMOPHONES.set(table) {
+        Ok(()) => 0,
+        Err(_) => 3,
+    }
+}
+
 /// Installs the brand homophone table `rightkit_dictation_polish` applies after the lexicon, so a
 /// product name that ASR splits into ordinary words ("example name") is repaired to its spelling.
 /// Call once at startup, before the first `rightkit_dictation_polish`; the table is process-wide.

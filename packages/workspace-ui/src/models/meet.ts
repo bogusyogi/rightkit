@@ -1,6 +1,7 @@
 // Meeting behaviour: start one now, join by code or link, mail a link, or schedule it in the calendar.
 import { useState } from "react";
 import { useWorkspaceClient, useWorkspaceHost, useWorkspaceState } from "../host.js";
+import { isSubmitKey, type SubmitKeyEvent } from "../lib/keys.js";
 import { meetUrlFromCode } from "../lib/meet.js";
 import { useWorkspaceLabels, type WorkspaceModelOptions } from "./labels.js";
 
@@ -65,6 +66,10 @@ export function useMeetModel(o: WorkspaceModelOptions = {}) {
     setCode,
     canJoin: !!code.trim(),
     join,
+    /** For the code field: Enter joins. */
+    codeKeyDown: (event: SubmitKeyEvent) => {
+      if (isSubmitKey(event)) join();
+    },
     schedule,
     emailLink,
   };
