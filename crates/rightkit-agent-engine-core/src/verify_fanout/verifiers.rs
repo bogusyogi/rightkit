@@ -1078,9 +1078,24 @@ impl KillOnDrop {
 
 #[cfg(feature = "host")]
 impl Drop for KillOnDrop {
+    /// A child still held here may be abandoned by a stop or a budget: end all it started, not only the
+    /// process itself, which is all `start_kill` ends on Mac and Linux. Ending one that has exited does
+    /// nothing.
     fn drop(&mut self) {
-        if let Some(child) = self.0.as_mut() {
-            child.start_kill();
+        let Some(mut child) = self.0.take() else {
+            return;
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(async move {
+                    if let Err(error) = child.cancel().await {
+                        tracing::debug!(?error, "abandoned verifier child did not cancel cleanly");
+                    }
+                });
+            }
+            Err(_) => {
+                child.start_kill();
+            }
         }
     }
 }

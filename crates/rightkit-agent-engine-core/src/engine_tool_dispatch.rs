@@ -13,14 +13,15 @@ mod single_result;
 /// Run the `PostToolUse` hooks (and `PostToolUseFailure` after a failed call) on a finished call
 /// and wait for them, as Claude Code does. A `"rewrite": true` hook may change the result before
 /// it is stored; the returned report carries the other hooks' feedback for the model. Stopping the
-/// turn stops the hooks and keeps the result as the tool produced it.
+/// turn stops the hooks and keeps the result as the tool produced it, and after a stop none starts;
+/// the flag beside the report says a stop kept a configured hook from running to its end.
 async fn run_post_tool_hooks(
     bus: &Option<rightkit_hooks::agent_hooks::HookBus>,
     interrupt: Option<tokio::sync::watch::Receiver<bool>>,
     session_id: &str,
     call: &ToolCall,
     result: &mut rightkit_agent_coding_tools::ToolResult,
-) -> rightkit_hooks::agent_hooks::PostToolUseReport {
+) -> (rightkit_hooks::agent_hooks::PostToolUseReport, bool) {
     let Some(bus) = bus else {
         return Default::default();
     };
@@ -43,13 +44,50 @@ async fn run_post_tool_hooks(
     // Read the stop first: a hook is a process, and a stopped turn starts none.
     let mut report = tokio::select! {
         biased;
-        () = stopped => return Default::default(),
+        () = stopped => {
+            let skipped = hooks_configured(bus, "PostToolUse", Some(&tool))
+                || (result.is_error && hooks_configured(bus, "PostToolUseFailure", Some(&tool)));
+            return (Default::default(), skipped);
+        }
         report = hooks => report,
     };
     if let Some(text) = report.content.take() {
         result.content = text;
     }
-    report
+    (report, false)
+}
+
+/// True when a hook of `event` would run for `target`; an invalid configuration counts as one.
+pub(in crate::engine) fn hooks_configured(
+    bus: &rightkit_hooks::agent_hooks::HookBus,
+    event: &str,
+    target: Option<&str>,
+) -> bool {
+    bus.specs_for(event)
+        .map_or(true, |specs| specs.iter().any(|spec| spec.matches(target)))
+}
+
+/// Publish `PostToolUse` to the bus's subscribers, which run hooks of their own. A stopped turn
+/// publishes nothing; true when that kept the event from a subscriber.
+fn publish_post_tool_use(
+    bus: &Option<rightkit_hooks::agent_hooks::HookBus>,
+    interrupt: &Option<tokio::sync::watch::Receiver<bool>>,
+    session_id: &str,
+    tool: &str,
+    is_error: bool,
+) -> bool {
+    let Some(bus) = bus else {
+        return false;
+    };
+    if interrupt.as_ref().is_some_and(|rx| *rx.borrow()) {
+        return bus.subscriber_count() > 0;
+    }
+    bus.publish(rightkit_hooks::agent_hooks::HookEvent::PostToolUse {
+        session_id: session_id.into(),
+        tool: tool.into(),
+        is_error,
+    });
+    false
 }
 
 impl SessionEngine {
@@ -58,8 +96,11 @@ impl SessionEngine {
         &mut self,
         sid: &str,
         call: &ToolCall,
-        report: rightkit_hooks::agent_hooks::PostToolUseReport,
+        (report, skipped): (rightkit_hooks::agent_hooks::PostToolUseReport, bool),
     ) {
+        if skipped {
+            self.stopped_hooks.insert("PostToolUse");
+        }
         for text in report.feedback {
             self.pending_hook_notes
                 .push((format!("PostToolUse {}", call.name), text));
