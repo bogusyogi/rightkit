@@ -74,10 +74,10 @@ fn hand_on(journal: &Journal, host: &dyn ResumeHost) {
             host.acknowledge(&wait.request_id);
             continue;
         }
-        let live = journal
+        if journal
             .status(&wait.task_id)
-            .is_ok_and(|view| view["terminal"] == false && view["status"] != "uncertain");
-        if live {
+            .is_ok_and(|view| is_live(&view))
+        {
             continue;
         }
         match host.ask_again(journal, &wait) {
@@ -87,6 +87,41 @@ fn hand_on(journal: &Journal, host: &dyn ResumeHost) {
                 "needs.resume_failed",
                 json!({ "request": wait.request_id, "code": error.code }),
             ),
+        }
+    }
+}
+
+/// Whether the task may still take the answer itself. One waiting for a computer or being cancelled is asked again.
+fn is_live(view: &Value) -> bool {
+    matches!(
+        view["status"].as_str(),
+        Some("accepted" | "leased" | "running" | "waiting-user")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use rightkit_agent_task_contract::TaskStatus::{self, *};
+    use serde_json::json;
+
+    use super::is_live;
+    use crate::pulse_name;
+
+    #[test]
+    fn only_a_task_that_can_take_the_answer_holds_it_back() {
+        let live = |status: TaskStatus| is_live(&json!({ "status": pulse_name(status) }));
+        for status in [Accepted, Leased, Running, WaitingUser] {
+            assert!(live(status), "{status:?}");
+        }
+        for status in [
+            WaitingDevice,
+            CancelRequested,
+            Uncertain,
+            Succeeded,
+            Failed,
+            Cancelled,
+        ] {
+            assert!(!live(status), "{status:?}");
         }
     }
 }

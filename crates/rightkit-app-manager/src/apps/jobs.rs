@@ -128,3 +128,124 @@ pub fn app_stem(path: &str) -> String {
         .unwrap_or("an app")
         .to_string()
 }
+
+/// Runs `work` on a thread of its own unless a job already holds `busy`; then nothing happens,
+/// since the running job reports by event.
+pub fn run_exclusive(busy: &'static AtomicBool, work: impl FnOnce() + Send + 'static) {
+    let Some(busy) = BusyGuard::try_begin(busy) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let _busy = busy;
+        work();
+    });
+}
+
+/// The last saved app list and when it was saved.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct CachedApps<T> {
+    pub saved_at: Option<i64>,
+    pub apps: Vec<T>,
+}
+
+impl<T> CachedApps<T> {
+    pub fn of(saved: Option<(i64, Vec<T>)>) -> Self {
+        match saved {
+            Some((saved_at, apps)) => CachedApps {
+                saved_at: Some(saved_at),
+                apps,
+            },
+            None => CachedApps {
+                saved_at: None,
+                apps: Vec::new(),
+            },
+        }
+    }
+}
+
+#[derive(serde::Serialize, Clone)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LeftoversEvent<P> {
+    Part { path: String, part: P },
+    Done { path: String, error: Option<String> },
+}
+
+/// Scans for `path`'s leftovers on a thread, sending each part as `scan` finds it and then how
+/// the scan ended.
+pub fn stream_leftovers<P: 'static>(
+    path: String,
+    scan: impl FnOnce(&str, &(dyn Fn(P) + Sync)) -> Result<(), String> + Send + 'static,
+    emit: impl Fn(LeftoversEvent<P>) + Send + Sync + 'static,
+) {
+    std::thread::spawn(move || {
+        let result = scan(&path, &|part: P| {
+            emit(LeftoversEvent::Part {
+                path: path.clone(),
+                part,
+            });
+        });
+        emit(LeftoversEvent::Done {
+            path: path.clone(),
+            error: result.err(),
+        });
+    });
+}
+
+#[derive(serde::Serialize, Clone)]
+pub struct IconEvent {
+    pub path: String,
+    pub data_url: Option<String>,
+}
+
+/// The cached icon file as a data URL, under the [`read_icon_png`] size limit.
+pub fn icon_file_data_url(png: &Path) -> Option<String> {
+    read_icon_png(png).map(|bytes| rightkit_app_icon::png_data_url(&bytes))
+}
+
+/// The icons already rendered, by app path; the others are rendered in the background and sent
+/// one by one. `render` returns the icon file, rendering it only when asked to.
+pub fn icons_now_and_later(
+    queue: &'static IconQueue,
+    paths: Vec<String>,
+    render: fn(&str, bool) -> Option<std::path::PathBuf>,
+    emit: impl Fn(IconEvent) + Send + Sync + 'static,
+) -> std::collections::HashMap<String, String> {
+    let mut ready = std::collections::HashMap::new();
+    let pending = queue.claim(paths, |path| {
+        match render(path, false).and_then(|png| icon_file_data_url(&png)) {
+            Some(url) => {
+                ready.insert(path.to_string(), url);
+                true
+            }
+            None => false,
+        }
+    });
+    if !pending.is_empty() {
+        std::thread::spawn(move || {
+            queue.render_all(
+                pending,
+                |path| render(path, true).and_then(|png| icon_file_data_url(&png)),
+                |path, data_url| emit(IconEvent { path, data_url }),
+            );
+        });
+    }
+    ready
+}
+
+/// Where one update stands: `running`, `done` or `failed`, with a sentence.
+#[derive(serde::Serialize, Clone)]
+pub struct UpdateJob {
+    pub path: String,
+    pub state: &'static str,
+    pub message: String,
+}
+
+impl UpdateJob {
+    pub fn new(path: &str, state: &'static str, message: String) -> Self {
+        Self {
+            path: path.to_string(),
+            state,
+            message,
+        }
+    }
+}

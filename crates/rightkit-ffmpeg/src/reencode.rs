@@ -34,8 +34,9 @@ impl ReencodeKind {
 /// How the output is scaled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReencodeResize {
+    /// The source's size; a video's odd side loses one pixel, which H.264 needs.
     Keep,
-    /// Longest side at most this many pixels, never enlarged, even sizes for the video encoders.
+    /// Longest side at most this many pixels, never enlarged; even sizes for a video.
     MaxDimension(u32),
     /// Both sides scaled by this percent (rounded down to an even size).
     ScalePercent(u16),
@@ -88,12 +89,26 @@ pub fn pick_reencode_encoder(
     pick_h264(&inventory, os, &mut |name| name != "h264_nvenc").ok_or(ReencodeError::NoH264Encoder)
 }
 
-fn resize_filter(resize: ReencodeResize) -> Option<String> {
+/// The `-vf` value for `resize`. H.264 in `yuv420p` takes even sizes only, so a video gets them
+/// whatever the source has.
+fn resize_filter(kind: ReencodeKind, resize: ReencodeResize) -> Option<String> {
     match resize {
+        ReencodeResize::Keep if kind.is_video() => {
+            Some("scale=trunc(iw/2)*2:trunc(ih/2)*2".to_string())
+        }
         ReencodeResize::Keep => None,
-        ReencodeResize::MaxDimension(n) => Some(format!(
-            "scale='if(gt(iw,ih),min({n},iw),-2)':'if(gt(iw,ih),-2,min({n},ih))'"
-        )),
+        ReencodeResize::MaxDimension(n) => {
+            let [w, h] = ["iw", "ih"].map(|side| {
+                if kind.is_video() {
+                    format!("trunc(min({n},{side})/2)*2")
+                } else {
+                    format!("min({n},{side})")
+                }
+            });
+            Some(format!(
+                "scale='if(gt(iw,ih),{w},-2)':'if(gt(iw,ih),-2,{h})'"
+            ))
+        }
         ReencodeResize::ScalePercent(p) => Some(format!("scale=trunc(iw*{p}/200)*2:-2")),
     }
 }
@@ -165,7 +180,7 @@ pub fn reencode_args(
         "-map_metadata".into(),
         "0".into(),
     ];
-    if let Some(filter) = resize_filter(resize) {
+    if let Some(filter) = resize_filter(kind, resize) {
         args.extend(["-vf".into(), filter.into()]);
     }
     if !kind.is_video() {
@@ -193,5 +208,37 @@ pub fn run_reencode(
         Ok(ProcessOutcome::Cancelled { .. }) => Err(ReencodeError::Cancelled),
         Ok(_) => Err(ReencodeError::Failed),
         Err(e) => Err(ReencodeError::Run(e.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn filter(kind: ReencodeKind, resize: ReencodeResize) -> Option<String> {
+        let args = reencode_args(Path::new("in"), Path::new("out"), kind, 80, resize, None);
+        let at = args.iter().position(|arg| arg == "-vf")?;
+        Some(args[at + 1].to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn a_video_gets_even_sides_and_a_still_keeps_its_own() {
+        for kind in [ReencodeKind::Mp4, ReencodeKind::Mov] {
+            assert_eq!(
+                filter(kind, ReencodeResize::Keep).as_deref(),
+                Some("scale=trunc(iw/2)*2:trunc(ih/2)*2")
+            );
+            assert_eq!(
+                filter(kind, ReencodeResize::MaxDimension(1280)).as_deref(),
+                Some("scale='if(gt(iw,ih),trunc(min(1280,iw)/2)*2,-2)':'if(gt(iw,ih),-2,trunc(min(1280,ih)/2)*2)'")
+            );
+        }
+        for kind in [ReencodeKind::Jpeg, ReencodeKind::Png] {
+            assert_eq!(filter(kind, ReencodeResize::Keep), None);
+            assert_eq!(
+                filter(kind, ReencodeResize::MaxDimension(1280)).as_deref(),
+                Some("scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))'")
+            );
+        }
     }
 }

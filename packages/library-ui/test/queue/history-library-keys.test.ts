@@ -66,3 +66,14 @@ test("a key held since before the rows were selected does not ask either", async
   assert.equal(library().confirmBulkDelete, false);
   assert.deepEqual(deleted, []);
 });
+
+test("the total goes down when records are deleted", async () => {
+  const { press, library } = await openLibrary();
+  await act(async () => {
+    library().toggleSelect("a");
+    library().toggleSelect("b");
+  });
+  await press("Delete");
+  await press("Delete");
+  assert.equal(library().total, 1);
+});

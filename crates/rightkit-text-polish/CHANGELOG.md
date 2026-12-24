@@ -1,6 +1,10 @@
 # Changelog
 
+## 0.1.5
+- The vocabulary store takes the changes moved from a host app. Written, not compiled.
+
 ## 0.1.4
+- Add `PersistedVocabulary::check_loaded`: whether the file could be read at load, without writing. Additive. Written, not compiled.
 - Add `polish_jsonl` (`polish_jsonl`, `polish_jsonl_line`, `json_string_field`, `json_escape`, `json_unescape`, and `polish_json_array` behind `store`): a JSON-lines driver that applies a host polish function to each `text` field, plus an `examples/polish_jsonl.rs` harness. Additive.
 
 ## 0.1.3

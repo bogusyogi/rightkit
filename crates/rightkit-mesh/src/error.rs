@@ -41,3 +41,25 @@ pub enum MeshError {
     #[error("no mailbox key has been exchanged with this device yet")]
     NoKeys,
 }
+
+impl MeshError {
+    /// The stable machine word for the variant, for logs and saved state.
+    pub fn code(&self) -> &'static str {
+        match self {
+            MeshError::Disabled => "disabled",
+            MeshError::NoRelay => "no_relay",
+            MeshError::Address(_) => "address",
+            MeshError::Endpoint(_) => "endpoint",
+            MeshError::Connect(_) => "connect",
+            MeshError::Stream(_) => "stream",
+            MeshError::Cancelled => "cancelled",
+            MeshError::NotPaired => "not_paired",
+            MeshError::Refused(_) => "refused",
+            MeshError::Malformed(_) => "malformed",
+            MeshError::Crypto(_) => "crypto",
+            MeshError::Mailbox { .. } => "mailbox",
+            MeshError::Store(_) => "store",
+            MeshError::NoKeys => "no_keys",
+        }
+    }
+}

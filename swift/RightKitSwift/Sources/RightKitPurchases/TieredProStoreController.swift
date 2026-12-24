@@ -82,6 +82,7 @@ public final class TieredProStoreController: ObservableObject, ProPurchaseAuthor
     private let blockedKey: String
     private let hasPersistedAccess: () -> Bool
     private let saveAccess: (String) -> Void
+    private let clearAccess: () -> Void
 
     /// - Parameters:
     ///   - storageNamespace: prefix of the persisted purchase hints.
@@ -90,6 +91,8 @@ public final class TieredProStoreController: ObservableObject, ProPurchaseAuthor
     ///     app that keeps one besides the purchase hints.
     ///   - hasPersistedAccess: the app's offline access hint.
     ///   - saveAccess: records the active product id into that hint.
+    ///   - clearAccess: removes that hint. Called whenever the store has answered and no purchase is
+    ///     active, so a refund ends offline access too. An app that passes `saveAccess` needs it.
     ///   - fullOffers: what stops the full purchases being offered.
     public init(
         productIDs: TieredProProductIDs,
@@ -102,6 +105,7 @@ public final class TieredProStoreController: ObservableObject, ProPurchaseAuthor
         blockedKey: String = "",
         hasPersistedAccess: @escaping () -> Bool = { false },
         saveAccess: @escaping (String) -> Void = { _ in },
+        clearAccess: @escaping () -> Void = {},
         fullOffers: TieredProFullOfferRule = .untilFullRights
     ) {
         self.productIDs = productIDs
@@ -109,6 +113,7 @@ public final class TieredProStoreController: ObservableObject, ProPurchaseAuthor
         self.blockedKey = blockedKey
         self.hasPersistedAccess = hasPersistedAccess
         self.saveAccess = saveAccess
+        self.clearAccess = clearAccess
         self.fullOffers = fullOffers
         purchaseController = PurchaseController(
             config: productIDs.purchaseConfig(storageNamespace: storageNamespace, messages: messages),
@@ -240,6 +245,7 @@ public final class TieredProStoreController: ObservableObject, ProPurchaseAuthor
         products = purchaseController.products
         ownedProductIDs = purchaseController.snapshot.ownedProductIDs
         activeProductID = purchaseController.activeProductID
+        if purchaseController.isResolved, activeProductID == nil { clearAccess() }
         originalTransactionID = purchaseController.snapshot.originalTransactionID
         verifiedMobileJWS = purchaseController.snapshot.signedTransaction(for: productIDs.mobileLifetime)
         verifiedUpgradeJWS = purchaseController.snapshot.signedTransaction(for: productIDs.fullUpgrade)

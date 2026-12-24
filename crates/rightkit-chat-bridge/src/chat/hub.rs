@@ -15,7 +15,7 @@
 //! functions are run by `headless`, started from `<cli> chat bridge-serve`.
 
 use super::control::{self, Request};
-use super::deliver_claude::ReplyMessage;
+use super::deliver_claude::{self, ReplyHub, ReplyMessage};
 use super::envelope::{Envelope, Sender, Target};
 use super::links::{self, Link};
 use super::roster::{self, LocalSession};
@@ -1647,6 +1647,102 @@ pub fn status() -> Status {
     }
 }
 
+// ---- what every host runs -------------------------------------------------------------
+
+/// Open the reply listeners, after [`start`].
+pub(super) fn open_replies() {
+    let on_reply = Arc::new(spawn_local_reply);
+    let is_known = Arc::new(|id: &str| is_known_local_session(id));
+    let replies = match Store::open_default() {
+        Ok(store) => ReplyHub::new_with_store(store, on_reply, is_known),
+        Err(_) => ReplyHub::new(on_reply, is_known),
+    };
+    deliver_claude::set_reply_hub(Some(replies));
+}
+
+/// Close the reply listeners, then [`stop`].
+pub(super) fn stop_with_replies() {
+    deliver_claude::set_reply_hub(None);
+    stop();
+}
+
+/// The host of a control reader: what [`control_pass`] asks it and tells it.
+pub(super) trait ControlHost: Clone + Send + 'static {
+    /// The answer to a request whose handler panicked.
+    const HANDLER_FAILED: &'static str;
+
+    /// Chat is started; until then the reader only beats.
+    fn active(&self) -> bool;
+    /// False once another reader took this one's place.
+    fn current(&self) -> bool {
+        true
+    }
+    /// The pass begins step 1 (read the requests), 2 (beat) or 3 (hand them out).
+    fn stage(&self, _step: usize) {}
+    fn handler_panicked(&self) {}
+    fn replied(&self) {}
+}
+
+/// Why a pass of the control reader failed; the store is then opened again.
+pub(super) enum ControlFailure {
+    Store,
+    Requests(std::io::Error),
+}
+
+impl std::fmt::Display for ControlFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ControlFailure::Store => f.write_str("store did not open"),
+            ControlFailure::Requests(error) => write!(f, "requests folder: {error}"),
+        }
+    }
+}
+
+/// One pass of the control reader: claim the CLI's requests and answer each on its own thread,
+/// with a handler that panics still answering so the CLI gets an outcome and the claim is
+/// released. Claims made before an error are still run; the reader beats only when it read and
+/// claimed without error.
+pub(super) fn control_pass<H: ControlHost>(
+    host: &H,
+    store: &mut Option<Store>,
+) -> Result<(), ControlFailure> {
+    if store.is_none() {
+        *store = Store::open_default().ok();
+    }
+    let open = store.as_ref().ok_or(ControlFailure::Store)?;
+    host.stage(1);
+    if !host.current() {
+        return Ok(());
+    }
+    if !host.active() {
+        host.stage(2);
+        control::beat_reader(open);
+        return Ok(());
+    }
+    let taken = control::take_requests(open);
+    host.stage(2);
+    if taken.error.is_none() {
+        control::beat_reader(open);
+    }
+    host.stage(3);
+    for request in taken.requests {
+        let (host, store) = (host.clone(), open.clone());
+        std::thread::spawn(move || {
+            let reply =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle_control(&request)))
+                    .unwrap_or_else(|_| {
+                        host.handler_panicked();
+                        json!({"ok": false, "error": H::HANDLER_FAILED})
+                    });
+            control::reply(&store, &request.id, &reply);
+            host.replied();
+        });
+    }
+    taken
+        .error
+        .map_or(Ok(()), |error| Err(ControlFailure::Requests(error)))
+}
+
 // ---- headless host --------------------------------------------------------------------
 
 /// Chat's service for a computer with no host app: the Linux server's `<cli> chat bridge-serve`
@@ -1663,7 +1759,6 @@ pub fn status() -> Status {
 #[cfg(target_os = "linux")]
 pub mod headless {
     use super::*;
-    use crate::chat::deliver_claude::{self, ReplyHub};
     use std::io::Read;
     use std::os::fd::FromRawFd;
     use std::sync::atomic::AtomicI32;
@@ -1777,27 +1872,29 @@ pub mod headless {
     /// `agent_chat::sync`'s start: register, then the reply listener.
     fn start_chat(alias: &str) {
         start(alias);
-        let on_reply = Arc::new(spawn_local_reply);
-        let is_known = Arc::new(|id: &str| is_known_local_session(id));
-        let reply_hub = match Store::open_default() {
-            Ok(store) => ReplyHub::new_with_store(store, on_reply, is_known),
-            Err(_) => ReplyHub::new(on_reply, is_known),
-        };
-        deliver_claude::set_reply_hub(Some(reply_hub));
+        open_replies();
         ACTIVE.store(true, Ordering::Release);
     }
 
     /// `agent_chat::sync`'s stop: close the reply listeners, remove the registration.
     fn stop_chat() {
-        deliver_claude::set_reply_hub(None);
-        stop();
+        stop_with_replies();
         ACTIVE.store(false, Ordering::Release);
     }
 
-    /// Claim and answer the CLI's control requests (`agent_chat::start_control`), each on its own
-    /// thread, with a handler that panics still answering so the CLI gets an outcome and the claim
-    /// is released. While Chat is not started the reader only beats, so the CLI sees the reader
-    /// alive and nothing is claimed. Each pass is guarded as the app's reader is: a panic
+    #[derive(Clone)]
+    struct Reader;
+
+    impl ControlHost for Reader {
+        const HANDLER_FAILED: &'static str = "The chat service failed while handling this request; nothing is known to have been sent.";
+
+        fn active(&self) -> bool {
+            ACTIVE.load(Ordering::Acquire)
+        }
+    }
+
+    /// Claim and answer the CLI's control requests (`control_pass`). While Chat is not started the
+    /// reader only beats, so the CLI sees the reader alive and nothing is claimed. Each pass is guarded as the app's reader is: a panic
     /// is logged, the store is reopened and the loop goes on, because a pass keeps no state but
     /// the store (claims it left are recovered by the tick, `control::recover_stale_claims`). A
     /// reader that panics five passes running cannot be recovered by retrying, and one that is
@@ -1808,12 +1905,16 @@ pub mod headless {
         let mut panics = 0u32;
         loop {
             std::thread::sleep(CONTROL_EVERY);
-            let pass =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| control_pass(&mut store)));
+            let pass = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                control_pass(&Reader, &mut store)
+            }));
             match pass {
-                Ok(failed) => {
+                Ok(result) => {
                     panics = 0;
-                    if failed {
+                    if let Err(failure) = result {
+                        if let ControlFailure::Requests(_) = &failure {
+                            note(failure.to_string());
+                        }
                         store = None;
                     }
                 }
@@ -1832,42 +1933,6 @@ pub mod headless {
                 }
             }
         }
-    }
-
-    /// One pass of the control reader. True when the requests folder could not be read (the store
-    /// is then reopened).
-    fn control_pass(store: &mut Option<Store>) -> bool {
-        if store.is_none() {
-            *store = Store::open_default().ok();
-        }
-        let Some(open) = store.as_ref() else {
-            return false;
-        };
-        if !ACTIVE.load(Ordering::Acquire) {
-            control::beat_reader(open);
-            return false;
-        }
-        let taken = control::take_requests(open);
-        let failed = taken.error.is_some();
-        match &taken.error {
-            // Claims made before the error are still run; the reader beats only when it
-            // read and claimed without error.
-            Some(error) => note(format!("requests folder: {error}")),
-            None => control::beat_reader(open),
-        }
-        for request in taken.requests {
-            let store = open.clone();
-            std::thread::spawn(move || {
-                let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    handle_control(&request)
-                }))
-                .unwrap_or_else(|_| {
-                    json!({"ok": false, "error": "The chat service failed while handling this request; nothing is known to have been sent."})
-                });
-                control::reply(&store, &request.id, &reply);
-            });
-        }
-        failed
     }
 
     /// The handler only writes a byte to the pipe, which is all a signal handler may safely do;

@@ -1,5 +1,7 @@
 #![deny(unsafe_code)]
 
+#[cfg(feature = "timeline")]
+pub mod activity;
 pub mod android;
 mod atomic;
 mod changed;
@@ -13,6 +15,7 @@ mod host;
 pub mod identity;
 mod known;
 pub mod kv;
+pub mod line_log;
 #[cfg(feature = "log-bridge")]
 mod log_bridge;
 mod outbox;
@@ -28,6 +31,7 @@ mod stderr_fmt;
 #[cfg(feature = "tracing")]
 mod stderr_tracing;
 mod store;
+pub mod switch_log;
 pub mod system;
 mod textlog;
 #[cfg(feature = "timeline")]
@@ -36,6 +40,7 @@ pub mod timeline;
 mod tracing_file;
 mod upload;
 mod value_writer;
+mod webview_batch;
 mod writer;
 
 pub use changed::ChangedLines;
@@ -93,6 +98,7 @@ pub use upload::{
     PAYLOAD_SCHEMA_VERSION,
 };
 pub use value_writer::{LogSink, ValueWriter, ValueWriterConfig, WriterError};
+pub use webview_batch::{webview_batch, WebviewEvent};
 pub use writer::{AsyncWriter, FailureReporting, FailureStatus, StderrReporter};
 
 pub(crate) fn now_ms() -> i64 {

@@ -118,6 +118,7 @@ fn walk_collects_attachment_names() {
 #[test]
 fn history_changes_cover_all_four_event_types() {
     let rec = HistoryRecord {
+        id: None,
         messages_added: vec![HistMsgWrap {
             message: HistMsgRef { id: "a".into() },
         }],

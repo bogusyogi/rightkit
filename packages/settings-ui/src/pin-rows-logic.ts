@@ -2,6 +2,15 @@
 // takes the PIN for one protected setting. The host owns the commands, the error codes, the device check's name and every
 // word; the page that draws these lives in the host.
 import { useEffect, useState } from "react";
+import { codedErrorText } from "./errors.js";
+import { OWNER_CHECK_CODES } from "./owner-pin-logic.js";
+
+const PIN_CODES = [
+  ...OWNER_CHECK_CODES, "pin_lost", "approval_changed", "recovery_needs_proof", "recovery_unavailable", "recovery_challenge_unknown",
+];
+
+/** What a PIN or PIN-recovery failure says, without its code. */
+export const pinErrorText = (error: unknown, fallback: string): string => codedErrorText(error, fallback, PIN_CODES);
 
 export interface PinSettingClient {
   /** The host's answer: `{ set: boolean, lost?: boolean }`. */

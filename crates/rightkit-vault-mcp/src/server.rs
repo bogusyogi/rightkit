@@ -26,7 +26,10 @@ const INSTRUCTIONS: &str = "RightPass lets you use a credential. It never lets y
 Ask for access with auth_request, poll it with auth_status, then run a typed action with \
 service_call. No tool returns a password, token, key or cookie, and there is no tool that \
 searches the vault, sends arbitrary HTTP, runs a process or approves a request. The owner \
-approves on a trusted device. A denial is final for that request: do not retry it.";
+approves on a trusted device. A denial is final for that request: do not retry it. If \
+auth_request answers confirmed_per_call, there is nothing to approve ahead: call service_call, \
+and the owner confirms that exact request. An unknown_outcome may already have reached the \
+service: do not repeat the call. A halted answer means the owner stopped agent access: stop.";
 
 /// What the server needs: the engine link and the principal this session declares.
 pub struct AgentServerConfig {

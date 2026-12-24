@@ -10,9 +10,11 @@ use std::ffi::OsString;
 
 /// Run one command line (argument zero is the program name) and return the exit code.
 ///
-/// A `hook` or `receipts confirm` command line always returns 0: whatever the host passed, a
-/// hook that fails would fail the agent turn it is attached to (`confirm` runs from the host app's
-/// Stop hook), so its parse errors become one line on stderr.
+/// A `hook`, `blueprint hook` or `receipts confirm` command line returns 0 on a parse error or refusal: whatever the
+/// host passed, a hook that fails would fail the agent turn it is attached to (`confirm` runs from
+/// the host app's Stop hook), so its parse errors and refusals become one line on stderr.
+///
+/// A session with a named memory caller runs only what [`caller_refusal`] allows.
 pub fn run<I, T>(args: I) -> i32
 where
     I: IntoIterator<Item = T>,
@@ -22,6 +24,8 @@ where
     let word = |index: usize| args.get(index).and_then(|arg| arg.to_str());
     let always_ok = if word(1) == Some("hook") {
         Some("hook")
+    } else if word(1) == Some("blueprint") && word(2) == Some("hook") {
+        Some("blueprint hook")
     } else if word(1) == Some("receipts") && word(2) == Some("confirm") {
         Some("receipts confirm")
     } else {
@@ -48,6 +52,14 @@ where
             };
         }
     };
+    if let Some(refusal) = caller_refusal(memory_verb(&parsed.command)) {
+        eprintln!("membrane: {refusal}");
+        return if always_ok.is_some() {
+            EXIT_OK
+        } else {
+            EXIT_USER_ERROR
+        };
+    }
     match store_newer_is_not_available(execute(parsed.command)) {
         DispatchOutcome::Ok => EXIT_OK,
         DispatchOutcome::UserError(error) => {
@@ -63,6 +75,42 @@ where
             EXIT_INTERNAL_ERROR
         }
         DispatchOutcome::Exit(code) => code,
+    }
+}
+
+/// Why this session may not run a command, or `None` when it may.
+///
+/// `memory_verb` is the word after `memory` (`push`, `search`, `get`, `delete`, ...), and `None`
+/// for every command outside `memory`. A session that names no caller is the owner and runs
+/// everything. A named caller runs only memory `push`, `search`, `get`, `list` and `scopes`. A
+/// malformed caller runs nothing.
+///
+/// [`run`] applies this itself; the functions in [`crate::modes`] do not. A host with its own
+/// dispatch calls this before it runs any command.
+pub fn caller_refusal(memory_verb: Option<&str>) -> Option<String> {
+    let caller = match rightkit_context_runtime::authorization::session_named_caller() {
+        Ok(None) => return None,
+        Ok(Some(caller)) => caller,
+        Err(denial) => return Some(denial.to_string()),
+    };
+    let allowed = matches!(
+        memory_verb,
+        Some("push" | "search" | "get" | "list" | "scopes")
+    );
+    (!allowed).then(|| {
+        format!("{caller} may only run memory push, search, get, list and scopes; the owner runs everything else")
+    })
+}
+
+fn memory_verb(command: &Command) -> Option<&str> {
+    match command {
+        Command::Memory { command } => match command {
+            MemoryCommand::Push(_) => Some("push"),
+            MemoryCommand::Search(_) => Some("search"),
+            MemoryCommand::Delete(_) => Some("delete"),
+            MemoryCommand::Durable(rest) => rest.first().map(String::as_str),
+        },
+        _ => None,
     }
 }
 

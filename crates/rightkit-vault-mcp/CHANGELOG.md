@@ -2,6 +2,8 @@
 
 ## 0.2.0 (unpublished)
 
+- Fixed: the engine's answers are no longer rewritten. `confirmed_per_call`, `unknown_outcome`, `too_many_keys`, `repair_required` and `user_required` pass through; an `unknown_outcome` receipt or call no longer reads as `transport_failure`; the owner's halt answers `denied` / `halted` and a refused request rate `unavailable` / `rate_limited`. The server instructions say what to do with them. Written, not compiled.
+- **Breaking:** `ToolStatus` gains `UnknownOutcome`; `EngineFailure` gains `Halted` and `RateLimited`.
 - **Breaking:** requires `rightkit-mcp` 0.11; its `ToolDescriptor`, `ToolResult`, `ClientOptions` and `ServerHost` are in the public API.
 - Additive. The host flag of an MCP server is read here, so a server program no longer parses it.
 - Additive. `run_program` is the whole server program: the app passes its names and suite. With the new `broker` feature, `--broker` serves through a workload machine's broker.

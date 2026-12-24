@@ -96,6 +96,19 @@ public final class RightKitShareHistory {
         insert([RightKitShareShelfEntry(path: "", from: peer, at: Date().timeIntervalSince1970, text: clean)])
     }
 
+    /// Keeps received text as the last thing and on the shelf.
+    func remember(text: String, from peer: String) {
+        rememberLast(RightKitShareLast(kind: "text", text: capped(text), files: nil, at: Date().timeIntervalSince1970))
+        rememberShelf(text: text, from: peer)
+    }
+
+    /// Keeps received files as the last thing and on the shelf; no files change nothing.
+    func remember(files: [String], from peer: String) {
+        guard !files.isEmpty else { return }
+        rememberLast(RightKitShareLast(kind: "files", text: nil, files: files, at: Date().timeIntervalSince1970))
+        rememberShelf(files: files, from: peer)
+    }
+
     private func insert(_ fresh: [RightKitShareShelfEntry]) {
         var seen = Set<String>()
         entries = Array((fresh + entries)

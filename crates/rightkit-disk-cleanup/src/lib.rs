@@ -13,6 +13,7 @@ pub mod cli;
 #[cfg(feature = "encode")]
 pub mod compress_run;
 pub mod compression;
+pub mod drive_list;
 pub mod duplicates;
 #[cfg(windows)]
 pub mod eject_windows;

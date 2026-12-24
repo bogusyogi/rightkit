@@ -33,12 +33,31 @@ public struct ProfileEntry: Decodable, Sendable, Identifiable {
     public let proposalId: String?
 
     public var rowID: String { proposalId ?? id }
+
+    public var standing: ProfileStanding {
+        switch state {
+        case "confirmed": return .confirmed
+        case "stale": return .stale
+        default: return .other
+        }
+    }
+}
+
+public enum ProfileStanding: Sendable {
+    case confirmed
+    case stale
+    case other
 }
 
 public struct ProfileList: Decodable, Sendable {
     public let entries: [ProfileEntry]
     public let proposals: [ProfileEntry]
     public let switches: ProfileSwitches
+
+    /// The entries grouped by area, areas in name order.
+    public var entriesByArea: [(area: String, entries: [ProfileEntry])] {
+        Dictionary(grouping: entries, by: \.area).sorted { $0.key < $1.key }.map { (area: $0.key, entries: $0.value) }
+    }
 }
 
 public struct ProfileSuggestion: Decodable, Sendable, Identifiable {
@@ -58,6 +77,9 @@ public struct ProfileQuestion: Decodable, Sendable, Identifiable {
     public let proposals: [ProfileSuggestion]
 
     public var id: String { "\(area)/\(key)" }
+
+    /// Whether it asks again about an entry past its review date.
+    public var isReview: Bool { reason == "stale" }
 }
 
 public struct ProfileQuestions: Decodable, Sendable {
@@ -161,8 +183,16 @@ public final class ProfileModel {
         }
     }
 
+    private func typedAnswer(_ question: ProfileQuestion) -> String {
+        (drafts[question.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public func canAnswer(_ question: ProfileQuestion) -> Bool {
+        busyID != question.id && !typedAnswer(question).isEmpty
+    }
+
     public func answer(_ question: ProfileQuestion) async {
-        let text = (drafts[question.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = typedAnswer(question)
         guard !text.isEmpty else { return }
         busyID = question.id
         defer { busyID = nil }

@@ -1,6 +1,14 @@
 # Changelog
 
 ## 0.3.0
+- `./inbox` `useActiveInbox`; `./cleanupScreen` `runProblems` and `freeSpaceChange`; `./memoryEngine` `openConditions`; `./monitorModel` `batteryParts`; `./storageScreen` `tileLabel`; `JoinedHost` and optional wire fields on the device, pairing and guest types. Moved from an app; additive. Written, not compiled.
+- `./needsYou` `approvalAnswers`, `useNeedsCount` and `NeedsWake`; `./askState` `useSingleAsk`; `./chartGeometry` `seriesSummary`, `sparkRuns` and `useTimeChart`; `./browserLogins` `listAnswer`; `DeviceRecord.role`. Moved from an app; additive. Written, not compiled.
+- `./memoryEngine` (new): what a memory engine reports and how it reads. View state moved from an app into `activityTimeline`, `appsScreen`, `askState`, `chartGeometry`, `cleanupScreen`, `devicesPage`, `duplicateReview`, `healthReadings`, `inbox`, `levels`, `monitorModel`, `overview`, `processHistory`, `storageScreen`, `taskRecords`, `visible` and `visiblePoll`. Additive. Written, not compiled.
+- Long-path forms (`\\?\C:\`, `\\?\UNC\server\share`) keep their drive or share breadcrumb and their kind colour. Not compiled.
+- The error of a failed resume goes once the agent runs again. Not compiled.
+- Undo on the Storage screen names what could not be put back, instead of closing as if everything had. Not compiled.
+- Windows paths are split on both separators: Storage breadcrumbs are one per folder and end at the drive, and rows get the right kind colour. Not compiled.
+- A failed action stays on screen: the read that follows no longer erases its error on the devices page, the inbox, the needs-you list, the browser sign-ins and the live page, and a failed Done no longer closes the view. Not compiled.
 - `./askState`, `./sendState`, `./alwaysOnState`: `useAskConversation({ client, words })`, `useSendShare({ share, pickFiles, send, sendFailed })` and `useAlwaysOn({ client })`: the agent conversation, sending to a nearby device, and choosing the always-on computer, as state, polling and calls. The markup, classes and wording stay with the host. Additive.
 - `./chatState`: `useChatState({ client, keptChatKey, keptDraftKey })`: the chats state (send, unread replies, link and unlink computers); the host passes the client and the storage keys for the kept chat and draft, and keeps the page, its words, classes and icons. Additive.
 - `./taskRecords`: `useTaskRecords({ client, tasksLoadFailed })` and `useAgentRecords({ agentId, allAsksAgent, client, tasksLoadFailed })`: the task records and the agent page's records, as state and calls. The host passes the client and the failure words, and keeps the task records and agent page markup, classes and wording. Additive.

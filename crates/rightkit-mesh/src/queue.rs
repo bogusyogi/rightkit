@@ -46,7 +46,6 @@ pub struct QueueHost {
     pub eligible: fn(&PeerInfo) -> bool,
     /// The kind and bytes of a receipt for `(seq, verdict)`.
     pub receipt: fn(u64, u8) -> (&'static str, Vec<u8>),
-    pub error_code: fn(&MeshError) -> &'static str,
     pub log: fn(LogLevel, &'static str, Value),
     /// How long the mailbox keeps an item; an older receipt is no longer owed.
     pub kept_ms: u64,
@@ -150,7 +149,7 @@ impl MailQueue {
             (self.host.log)(
                 LogLevel::Warn,
                 "device.mailbox.keys_kept",
-                json!({ "reason": (self.host.error_code)(&error) }),
+                json!({ "reason": error.code() }),
             );
         }
     }
@@ -239,7 +238,7 @@ impl MailQueue {
             Err(error) => (self.host.log)(
                 LogLevel::Warn,
                 "device.mailbox.not_queued",
-                json!({ "peer": peer, "kind": kind, "reason": (self.host.error_code)(error) }),
+                json!({ "peer": peer, "kind": kind, "reason": error.code() }),
             ),
         }
         sent.map(Some)
@@ -271,7 +270,7 @@ impl MailQueue {
     }
 
     fn note(&self, error: Option<&MeshError>) {
-        let reason = error.map(self.host.error_code);
+        let reason = error.map(MeshError::code);
         let before = std::mem::replace(&mut *lock(&self.trouble), reason);
         match (reason, before) {
             (Some(reason), before) if before != Some(reason) => {
@@ -333,7 +332,7 @@ impl MailQueue {
                 Err(error) => (self.host.log)(
                     LogLevel::Info,
                     "device.mailbox.keys_pending",
-                    json!({ "device": peer.device_id, "reason": (self.host.error_code)(&error) }),
+                    json!({ "device": peer.device_id, "reason": error.code() }),
                 ),
             }
         }
@@ -436,7 +435,7 @@ impl MailQueue {
             (self.host.log)(
                 LogLevel::Error,
                 "device.mailbox.state_not_saved",
-                json!({ "reason": (self.host.error_code)(&error) }),
+                json!({ "reason": error.code() }),
             );
         }
         Ok(true)
@@ -497,11 +496,6 @@ mod tests {
         let host = QueueHost {
             eligible: |_| true,
             receipt: |_, verdict| ("receipt", vec![verdict]),
-            error_code: |error| match error {
-                MeshError::Store(_) => "store",
-                MeshError::Disabled => "disabled",
-                _ => "other",
-            },
             log: |_, _, _| {},
             kept_ms: 60 * 60 * 1000,
         };

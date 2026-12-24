@@ -2,10 +2,16 @@
 
 ## 0.2.0 (unpublished)
 
+- Security: `apps.launch` read and ran programs and shortcuts on network shares. A network path, a mapped drive or a link that leads to a network path is now refused, and so is a shortcut not named by its full path. A link that leads to a mapped drive letter is not yet refused. Not compiled.
+- `files.read` by line: past the first 64 MiB of a file it answered as if the file ended there. It now answers `too_large`. Not compiled.
+- Security: an approval could show text in another order than it is typed or run, through direction overrides or invisible characters. Approval summaries blank them, and `chat_term_write` and `chat_start` refuse text that holds them. Not compiled.
+- `chat_term_write`: tmux took a final `;` as a command separator, so it was not typed. The text is typed as approved. Not compiled.
+- Fix: `term.stop`, the idle expiry and switching terminals off stop a program that never reads its input while a write to it waits. They waited for that write, which could end only with the program, and the stuck expiry then stopped no other session either. Not compiled. (audit 042-3)
 - Security: `google.mail_list`, `google.mail_read` and `google.calendar_list` mask secrets as the other tools do, and in a mail also a sign-in code; the answers gain `redactions`. `files.info` gives no `sha256` for a file that holds what looks like a secret and says so in `sha256Withheld`; it still gives size and time. Not compiled.
 - Additive, written, not compiled: feature `engine-door` (`engine_door`: `Door`, `RecoverySurfaces`, `take_settings`), `approvals::{item_digest, pending_rows, is_agent_client, withdraw_agent_requests, decline_held, local_proof}` and `unlock::recover_security`.
 - Additive, written, not compiled: owner approval list, answer, revoke and check in `approvals` (`owner_list`, `owner_answer`, `owner_revoke`, `owner_check`).
 - Additive: `cli` (files, docs, chat read and act command words) and `agent_tools` (routing of memory, Google and page-read tools); written, not compiled.
+- Additive, moved from an app, written, not compiled: `agent_secrets::entry` (a login, one-time code or card from the system prompt to the engine), `approvals::ShownRequest`, and `OwnerChannel::{send, run}` with `HubHost` and `HubWords`. Written, not compiled.
 - Security: a secret is masked whatever part of it a caller asks for. `files.read` (bytes and lines), `files.info` `tail`, `files.find` in content mode, `docs.read`, `term.*` output for the gateway, `chat_term_read` and the edit hint of `files.patch` looked at the returned part only, so a window that began inside a key returned the rest of it. A window that is not UTF-8 is masked before it becomes base64. A content search and the match of a `files.patch` edit no longer confirm a guess at a secret; an edit whose `old` touches one is `edit_not_found`. `term.read` with a cursor past the end returns nothing instead of failing. With `~/.config` or `~/.cargo` approved, the `gh`, `gcloud` and Cargo credentials in it stay refused (`sensitive_path`). The answers keep their fields. Written, not run.
 - `chat_phone::PhoneChat` (a paired phone's chats) and `screen::spot_call`, from the app; written, not compiled.
 - Additive, from a host: `agent_run` (feature `agent-run`), the tool-using agent runner behind `AgentRunHost`. Written, not compiled.

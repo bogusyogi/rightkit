@@ -185,10 +185,16 @@ pub fn assemble(
     let mut omitted = Vec::new();
     let mut output_tokens = 0usize;
     let protected_over_budget = protected_tokens > config.budget_tokens as usize;
+    // Protected tokens are reserved first: an unprotected item that sorts earlier takes only
+    // what they leave.
+    let mut unreserved = (config.budget_tokens as usize).saturating_sub(protected_tokens);
     for item in &all {
         let required = item.must_retain();
         let cost = item_tokens(item);
-        let fits = output_tokens.saturating_add(cost) <= config.budget_tokens as usize;
+        let fits = !required && cost <= unreserved;
+        if fits {
+            unreserved -= cost;
+        }
         if required || (!protected_over_budget && fits) {
             output_tokens = output_tokens.saturating_add(cost);
             retained.push(item.clone());
@@ -431,7 +437,18 @@ pub fn issue_compaction_federation_decision(
         expires_after_elapsed_ms,
         restart_epoch,
     };
-    if decision.identity.trim().is_empty()
+    check_federation_decision(&decision)?;
+    Ok(decision)
+}
+
+/// The wire schema, an approval and every required field. A parsed decision has passed none of
+/// these, so [`FederationCommitLedger::commit`] checks them again.
+fn check_federation_decision(
+    decision: &CompactionFederationDecision,
+) -> Result<(), FederationLivenessError> {
+    if decision.schema != COMPACTION_FEDERATION_V1_SCHEMA
+        || decision.decision != "approved"
+        || decision.identity.trim().is_empty()
         || decision.fence.trim().is_empty()
         || decision.scope.trim().is_empty()
         || decision.selection_receipt.selection_hash.trim().is_empty()
@@ -440,12 +457,12 @@ pub fn issue_compaction_federation_decision(
     {
         return Err(FederationLivenessError::InvalidDecision);
     }
-    Ok(decision)
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FederationLivenessError {
-    #[error("federation decision is missing required identity, fence, scope, receipt, expiry, or restart epoch")]
+    #[error("federation decision is not an approved compaction-federation-v1 decision with identity, fence, scope, receipt, expiry and restart epoch")]
     InvalidDecision,
     #[error("federation decision restart epoch {decision_epoch} does not match current epoch {current_epoch}")]
     RestartEpochStale {
@@ -524,13 +541,15 @@ impl FederationCommitLedger {
         self.committed.clear();
     }
 
-    /// Commit `decision` exactly once. Fails closed on stale restart epoch,
+    /// Commit `decision` exactly once. Fails closed on another schema, a decision
+    /// that is not approved, a missing required field, stale restart epoch,
     /// monotonic underflow, expiry, or replayed commit.
     pub fn commit(
         &mut self,
         decision: &CompactionFederationDecision,
         current_monotonic_elapsed_ms: u64,
     ) -> Result<(), FederationLivenessError> {
+        check_federation_decision(decision)?;
         check_federation_liveness(decision, self.restart_epoch, current_monotonic_elapsed_ms)?;
         if !self.committed.insert(decision.identity.clone()) {
             return Err(FederationLivenessError::AlreadyCommitted(

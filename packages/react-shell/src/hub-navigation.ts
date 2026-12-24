@@ -2,6 +2,7 @@
 // between pages, an overlay page and a settings row. Page ids, aliases and commands belong to the host.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useWindowCustomEvent } from "./hub-boot.js";
+import { usePersistedState } from "./react/hooks.js";
 
 export interface UseHubSettingsOptions<T extends object> {
   read: () => Promise<T>;
@@ -112,4 +113,88 @@ export function useHubNavigation<T extends string>(options: UseHubNavigationOpti
   }, [closeOverlay]);
 
   return { navigate, navigateIfValid, revealRequest, overlayPayload, openOverlayWith, dismissOverlay };
+}
+
+export interface UseHubSectionOptions {
+  /** Storage key of the page shown last. */
+  storageKey: string;
+  home: string;
+  isSection: (id: string) => boolean;
+  /** Ids that stand for another page when they come from storage or the native side. */
+  aliases?: Readonly<Record<string, string>>;
+  /** Ids that open something over the page instead of showing one. A stored one reads as `home`. */
+  overlays?: Readonly<Record<string, () => void>>;
+  /** Subscribes to the native side's requests for a page; resolves the unsubscribe. */
+  onShow: (show: (id: string) => void) => Promise<() => void>;
+  /** Tells the native side the page listens; resolves the page it wants first. */
+  ready: () => Promise<string | null | undefined>;
+}
+
+/** The page a hub window shows: stored across reloads, and set by the native side. An unknown id from either is ignored. */
+export function useHubSection(options: UseHubSectionOptions): [string, (id: string) => void] {
+  const ref = useRef(options);
+  ref.current = options;
+  const resolve = (id: string | null | undefined): string | null => {
+    const { aliases = {}, isSection } = ref.current;
+    if (!id) return null;
+    return Object.hasOwn(aliases, id) ? aliases[id] : isSection(id) ? id : null;
+  };
+  const overlay = (id: string) => {
+    const { overlays = {} } = ref.current;
+    return Object.hasOwn(overlays, id) ? overlays[id] : null;
+  };
+  const [active, setPage] = usePersistedState<string>(options.storageKey, options.home, {
+    parse: (raw) => (overlay(raw) ? null : resolve(raw)) ?? ref.current.home,
+    serialize: (id) => id,
+  });
+  const show = useCallback((id: string) => {
+    const open = overlay(id);
+    if (open) open();
+    else setPage(id);
+  }, [setPage]);
+  useEffect(() => {
+    const showNative = (id: string | null | undefined) => {
+      const known = resolve(id);
+      if (known) show(known);
+    };
+    const stop = ref.current.onShow(showNative);
+    void stop.then(() => ref.current.ready()).then(showNative).catch(() => {});
+    return () => void stop.then((off) => off());
+  }, [show]);
+  return [active, show];
+}
+
+export interface UseHubModeOptions {
+  active: string;
+  navigate: (id: string) => void;
+  home: string;
+  /** False until the host has said whether the mode is on. */
+  known: boolean;
+  on: boolean;
+  /** The first page of the mode. */
+  modeHome: string;
+  /** The pages only the mode has. */
+  inMode: (id: string) => boolean;
+  /** A page that is switched off. */
+  isOff: (id: string) => boolean;
+  /** Pages shown in place of others. */
+  redirects?: Readonly<Record<string, string>>;
+}
+
+/**
+ * The page to draw in a hub with an optional mode that has its own pages. Turning the mode on, or starting with it on at
+ * `home`, goes to `modeHome`; turning it off leaves its pages. A page that is off, or of a mode that is off, reads as `home`.
+ */
+export function useHubMode({ active, navigate, home, known, on, modeHome, inMode, isOff, redirects = {} }: UseHubModeOptions): string {
+  const last = useRef<boolean | null>(null);
+  const away = inMode(active);
+  useEffect(() => {
+    if (!known) return;
+    const previous = last.current;
+    last.current = on;
+    if (on && (previous === false || (previous === null && active === home))) navigate(modeHome);
+    else if (!on && previous === true && away) navigate(home);
+  }, [active, away, home, known, modeHome, navigate, on]);
+  if (Object.hasOwn(redirects, active)) return redirects[active];
+  return isOff(active) || (!on && away) ? home : active;
 }

@@ -1,6 +1,7 @@
 import Foundation
 
 #if os(macOS)
+import Security
 
 public enum RightKitRuntimeError: Error, Equatable, Sendable {
     case refusedUnderTest(String)
@@ -58,6 +59,14 @@ public enum RightKitRuntime {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
     }()
+
+    /// Whether this process runs in a login session with a desktop on this Mac, not in a remote one.
+    public static var hasLocalDesktopSession: Bool {
+        var attributes = SessionAttributeBits()
+        return SessionGetInfo(SecuritySessionId.max, nil, &attributes) == errSecSuccess
+            && attributes.rawValue & 0x0010 != 0 // sessionHasGraphicAccess
+            && attributes.rawValue & 0x1000 == 0 // sessionIsRemote
+    }
 
     /// Throws when an automated run reaches `what`, which stands for real user data.
     public static func requireNotUnderTest(_ what: String) throws {

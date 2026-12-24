@@ -155,6 +155,17 @@ public struct ClipItem: Identifiable, Equatable, Sendable {
     }
 
     public var isProtected: Bool { pinned || !boards.isEmpty }
+
+    /// The first line cut to `limit` characters, or `name` for an item with no text.
+    public func hint(orNamed name: String, limit: Int = 40) -> String {
+        String((firstLine.isEmpty ? name : firstLine).prefix(limit))
+    }
+
+    /// The items a quick picker offers: of the main history, none concealed, pinned ones first.
+    public static func quickPicks(from items: [ClipItem], limit: Int) -> [ClipItem] {
+        let usable = items.filter { !$0.concealed && $0.lane == .main }
+        return Array((usable.filter(\.pinned) + usable.filter { !$0.pinned }).prefix(limit))
+    }
 }
 
 public struct ClipBoard: Identifiable, Equatable, Sendable {

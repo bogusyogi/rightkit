@@ -177,6 +177,7 @@ export function useHistoryLibrary({ invoke, pickFolder, pageSize, labels }: Hist
       try {
         await invokeRef.current("delete_transcript", { id: row.id });
         setRows((current) => current.filter((item) => item.id !== row.id));
+        setTotal((n) => (n === null ? n : n - 1));
         // Selection changed — any armed bulk confirm is stale and disarms.
         setConfirmBulkDeleteIds(null);
         setSelectedIds((s) => {
@@ -255,6 +256,7 @@ export function useHistoryLibrary({ invoke, pickFolder, pageSize, labels }: Hist
     ).filter((id): id is string => id !== null);
     const failedSet = new Set(failed);
     setRows((current) => current.filter((r) => !armed.has(r.id) || failedSet.has(r.id)));
+    setTotal((n) => (n === null ? n : n - (ids.length - failed.length)));
     setSelectedIds((current) => {
       const next = new Set([...current].filter((id) => !armed.has(id)));
       for (const id of failed) next.add(id);

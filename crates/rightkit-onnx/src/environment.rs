@@ -307,11 +307,11 @@ pub fn init_environment_default_loader(
 /// Commit the default options (telemetry off) if nothing has initialised the environment,
 /// without loading a runtime; the first session loads it lazily exactly as before. Used by
 /// every session build in this crate. An earlier failed initialisation is returned as an
-/// error rather than letting the session create an environment with ORT defaults.
+/// error rather than letting the session create an environment with ORT defaults. A runtime
+/// that [`init_environment_default_loader`] would refuse is refused here too, so no session
+/// build reaches the Windows system loader; that refusal is not cached.
 pub(crate) fn ensure_environment() -> Result<(), String> {
-    ensure_with(&STATE, &mut OrtBackend, || {
-        default_loader_path().unwrap_or_else(|_| PathBuf::from(crate::runtime_filename()))
-    })
+    ensure_with(&STATE, &mut OrtBackend, default_loader_path)
 }
 
 fn default_loader_path() -> Result<PathBuf, String> {
@@ -433,7 +433,7 @@ fn init_default_loader(
 fn ensure_with(
     state: &State,
     backend: &mut impl EnvironmentBackend,
-    path: impl FnOnce() -> PathBuf,
+    path: impl FnOnce() -> Result<PathBuf, String>,
 ) -> Result<(), String> {
     if let Some(result) = state.report.get() {
         return result.as_ref().map(|_| ()).map_err(Clone::clone);
@@ -444,7 +444,7 @@ fn ensure_with(
         ..EnvironmentInitOptions::default()
     };
     // Failures here are not cached: nothing was loaded, so a later explicit call can still run.
-    let report = init_inner_with(None, path(), &options, backend)?;
+    let report = init_inner_with(None, path()?, &options, backend)?;
     record(state, Origin::Implicit, options.telemetry, &report);
     let _ = state.report.set(Ok(report));
     Ok(())
@@ -602,7 +602,8 @@ fn materialize() -> Result<&'static ort::environment::Environment, String> {
 /// pools) and loads the runtime the system loader or an absolute `ORT_DYLIB_PATH` names, exactly
 /// as [`crate::SessionOptions`] does. Call [`init_environment`] or
 /// [`init_environment_default_loader`] earlier to choose the runtime and pool. An error means no
-/// session may be built: a failed earlier initialisation, a runtime that does not load, or an
+/// session may be built: a failed earlier initialisation, a runtime that is refused (on Windows,
+/// nothing selected and `ORT_DYLIB_PATH` unset) or does not load, or an
 /// environment built outside this crate (ORT allows one per process, so build none directly).
 pub fn ort_environment() -> ort::Result<&'static ort::environment::Environment> {
     ensure_environment().map_err(ort::Error::new)?;
