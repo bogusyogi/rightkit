@@ -555,7 +555,8 @@ package = [
 [workspace.agent-ui-core]
 dir = "packages/agent-ui-core"
 kind = "node"
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+# Its tests compare the daemon client, events and sandbox switches with these sources outside the package.
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "crates/rightkit-agent-server", "crates/rightkit-agent-engine-protocol", "crates/rightkit-agent-coding-tools", "packages/agent-ui-web/src"]
 setup = [
   { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
   # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
