@@ -8,7 +8,7 @@ use std::fmt::{Display, Formatter};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use rightkit_http::{AsyncClient, CancelToken, HttpError, Request};
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
 
-use super::app_client::daemon_http_client;
+use super::app_client::daemon_client_with_idle;
 use super::{
     Admission, Classified, CursorHandle, EpochCursor, ReconnectBackoff, ReplayWire, ResumeVia,
     ResyncMarker, SeqFrom,
@@ -29,6 +29,14 @@ const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(45);
 const FAILED_AFTER_ATTEMPTS: u32 = 5;
 const STATUS_KIND: &str = "streamStatus";
+/// Kinds the daemon never stores. Each carries the number of the newest stored event, so that
+/// number is not a position in the stream.
+const LIVE_ONLY_KINDS: [&str; 4] = [
+    "assistantDelta",
+    "toolOutputDelta",
+    "toolArgumentsPartial",
+    "persistenceFailed",
+];
 
 /// Where one session and runtime resumes from.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -103,6 +111,7 @@ struct ClientInner {
     pending_events: Mutex<HashMap<SubscriptionKey, VecDeque<SequencedEvent>>>,
     cursors: Mutex<HashMap<SubscriptionKey, CursorHandle>>,
     wire: ReplayWire,
+    idle_timeout: Duration,
     disconnected: AtomicBool,
     thread_prefix: String,
 }
@@ -126,9 +135,25 @@ impl StreamTransport {
         token: impl Into<String>,
         resume_from: Vec<ReplayCursor>,
     ) -> Result<Self, TransportError> {
+        Self::connect_with_idle(options, address, token.into(), resume_from, IDLE_TIMEOUT)
+    }
+
+    fn connect_with_idle(
+        options: &StreamOptions,
+        address: &str,
+        token: String,
+        resume_from: Vec<ReplayCursor>,
+        idle_timeout: Duration,
+    ) -> Result<Self, TransportError> {
         let base_url = normalize_address(address)?;
-        let http = daemon_http_client(&options.user_agent, &base_url, Duration::from_secs(5), None)
-            .map_err(|error| TransportError::ClientBuild(error.to_string()))?;
+        let http = daemon_client_with_idle(
+            &options.user_agent,
+            &base_url,
+            Duration::from_secs(5),
+            None,
+            Some(idle_timeout),
+        )
+        .map_err(|error| TransportError::ClientBuild(error.to_string()))?;
         let cursors = resume_from
             .into_iter()
             .map(|cursor| {
@@ -156,12 +181,13 @@ impl StreamTransport {
         Ok(Self {
             inner: Arc::new(ClientInner {
                 base_url,
-                token: token.into(),
+                token,
                 http,
                 subscriptions: Mutex::new(HashMap::new()),
                 pending_events: Mutex::new(HashMap::new()),
                 cursors: Mutex::new(cursors),
                 wire,
+                idle_timeout,
                 disconnected: AtomicBool::new(false),
                 thread_prefix: options.thread_prefix.clone(),
             }),
@@ -274,9 +300,19 @@ async fn run_subscription(
     while !cancelled.load(Ordering::Acquire) && !inner.disconnected.load(Ordering::Acquire) {
         let after = cursor_handle(&inner, &key).last().unwrap_or(0);
         attempt = attempt.saturating_add(1);
-        let outcome = read_stream_once(&inner, &key, after, &cancelled, attempt).await;
+        let mut connected_at = None;
+        let outcome =
+            read_stream_once(&inner, &key, after, &cancelled, attempt, &mut connected_at).await;
         if cancelled.load(Ordering::Acquire) || inner.disconnected.load(Ordering::Acquire) {
             break;
+        }
+        // A pass that delivered an event, or outlasted what silence alone allows (so keepalives
+        // arrived), was a working connection: the failures before it are over.
+        let silent_limit = inner.idle_timeout + inner.idle_timeout / 3;
+        let worked = outcome.frames > 0
+            || connected_at.is_some_and(|at: Instant| at.elapsed() > silent_limit);
+        if worked {
+            consecutive_failures = 0;
         }
         if outcome.failed {
             consecutive_failures = consecutive_failures.saturating_add(1);
@@ -293,7 +329,7 @@ async fn run_subscription(
         } else {
             consecutive_failures = 0;
         }
-        tokio::time::sleep(backoff.next_delay(outcome.frames)).await;
+        tokio::time::sleep(backoff.next_delay(u64::from(worked))).await;
     }
 }
 
@@ -303,6 +339,7 @@ async fn read_stream_once(
     after: u64,
     cancelled: &Arc<AtomicBool>,
     attempt: u32,
+    connected_at: &mut Option<Instant>,
 ) -> PassOutcome {
     let failure = |http_status: Option<u16>, frames: u64| PassOutcome {
         frames,
@@ -326,6 +363,7 @@ async fn read_stream_once(
     if !(200..300).contains(&response.status) {
         return failure(Some(response.status), 0);
     }
+    *connected_at = Some(Instant::now());
     publish_status(
         inner,
         key,
@@ -341,18 +379,8 @@ async fn read_stream_once(
         .sse_with_limits(MAX_FRAME_BYTES, MAX_FRAME_BYTES)
         .eof_policy(rightkit_http::EofPolicy::Deliver);
     let mut frames: u64 = 0;
-    loop {
-        let next = match tokio::time::timeout(IDLE_TIMEOUT, events.next()).await {
-            Ok(Some(next)) => next,
-            Ok(None) => break,
-            Err(_elapsed) => {
-                return PassOutcome {
-                    frames,
-                    http_status: None,
-                    failed: true,
-                };
-            }
-        };
+    // The client's idle limit counts bytes, so the daemon's keepalives keep a quiet session open.
+    while let Some(next) = events.next().await {
         if cancelled.load(Ordering::Acquire) {
             break;
         }
@@ -384,11 +412,19 @@ async fn read_stream_once(
             }
             Classified::Event { seq, epoch, .. } => {
                 let Some(value) = value else { continue };
+                let live_only = value
+                    .get("$kind")
+                    .and_then(Value::as_str)
+                    .is_some_and(|kind| LIVE_ONLY_KINDS.contains(&kind));
                 let Some(event) =
                     decode_event(&key.session_id, &key.runtime_id, value, seq, epoch.clone())
                 else {
                     continue;
                 };
+                if live_only {
+                    publish(inner, key, event);
+                    continue;
+                }
                 match cursor_handle(inner, key).admit(epoch.as_deref(), seq) {
                     Admission::Duplicate => continue,
                     Admission::Admitted | Admission::EpochReset => publish(inner, key, event),
@@ -585,5 +621,131 @@ fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     match mutex.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    fn options() -> StreamOptions {
+        StreamOptions {
+            user_agent: "test".into(),
+            thread_prefix: "test".into(),
+        }
+    }
+
+    /// Accept one request and answer it with the head of an event stream that ends at close.
+    fn accept_stream(listener: &TcpListener) -> TcpStream {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        let mut byte = [0u8; 1];
+        while !request.ends_with(b"\r\n\r\n") && socket.read(&mut byte).unwrap() == 1 {
+            request.push(byte[0]);
+        }
+        socket
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            )
+            .unwrap();
+        socket
+    }
+
+    #[test]
+    fn live_text_is_delivered_and_never_moves_the_cursor() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let (done, hold) = mpsc::channel::<()>();
+        let server = thread::spawn(move || {
+            let mut socket = accept_stream(&listener);
+            // Two deltas carry the number of the stored event before them; the third is sent
+            // before the event it is numbered after has been stored.
+            for (kind, seq) in [
+                ("toolCallStarted", 7),
+                ("assistantDelta", 7),
+                ("toolOutputDelta", 7),
+                ("assistantDelta", 8),
+                ("assistantMessageCompleted", 8),
+            ] {
+                let frame = format!("data: {{\"$kind\":\"{kind}\",\"seq\":{seq}}}\n\n");
+                socket.write_all(frame.as_bytes()).unwrap();
+            }
+            let _ = hold.recv_timeout(Duration::from_secs(10));
+        });
+
+        let transport = StreamTransport::connect(&options(), &address, "", Vec::new()).unwrap();
+        let events = transport.subscribe("s1", "");
+        let mut kinds = Vec::new();
+        while kinds.len() < 5 {
+            let event = events
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap_or_else(|_| panic!("events lost, got only {kinds:?}"));
+            if stream_status(&event).is_none() {
+                kinds.push(event.event["$kind"].as_str().unwrap().to_owned());
+            }
+        }
+        assert_eq!(
+            kinds,
+            [
+                "toolCallStarted",
+                "assistantDelta",
+                "toolOutputDelta",
+                "assistantDelta",
+                "assistantMessageCompleted"
+            ]
+        );
+        assert_eq!(transport.last_sequences()[0].sequence, 8);
+        transport.shutdown();
+        drop(done);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn keepalives_hold_a_quiet_stream_open_and_a_later_silence_counts_as_one_failure() {
+        let idle = Duration::from_millis(600);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let (done, hold) = mpsc::channel::<()>();
+        let server = thread::spawn(move || {
+            let mut open = Vec::new();
+            for _ in 0..2 {
+                let mut socket = accept_stream(&listener);
+                // Keepalives for 1.5 s, then silence.
+                for _ in 0..15 {
+                    socket.write_all(b": keepalive\n\n").unwrap();
+                    thread::sleep(Duration::from_millis(100));
+                }
+                open.push(socket);
+            }
+            let _ = hold.recv_timeout(Duration::from_secs(10));
+        });
+
+        let transport = StreamTransport::connect_with_idle(
+            &options(),
+            &address,
+            String::new(),
+            Vec::new(),
+            idle,
+        )
+        .unwrap();
+        let started = Instant::now();
+        let events = transport.subscribe("s1", "");
+        let mut failures = Vec::new();
+        while failures.len() < 2 {
+            let event = events.recv_timeout(Duration::from_secs(10)).unwrap();
+            let status = stream_status(&event).unwrap();
+            if status.state != StreamState::Connected {
+                if failures.is_empty() {
+                    assert!(started.elapsed() > Duration::from_millis(1500));
+                }
+                failures.push(status.attempt);
+            }
+        }
+        assert_eq!(failures, [1, 1]);
+        transport.shutdown();
+        drop(done);
+        server.join().unwrap();
     }
 }

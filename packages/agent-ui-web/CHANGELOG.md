@@ -2,6 +2,7 @@
 
 ## 0.2.0
 
+- The answer did not appear while it was being written, and a stored event could be lost after a live one. Live events are now shown without moving the resume position. Not compiled.
 - Added `useTranscriptSearch`, `matchingMessageIds`, `stepMatch`, `matchCommands`, `filesToAttachments`, `imageFilesFromClipboard`, `visibleDiffLines` and `gutterNumber`.
 - Added `offlineShell.js`, a service worker script that caches the shell the host names, the static files its fallback page names, and never a daemon call.
 - `send` rejects with `UnconfirmedMessageError` when the daemon refuses or does not answer. A repeat keeps its nonce unless the daemon did nothing with the message, and `lateNonce` names one the feed shows after all.

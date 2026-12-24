@@ -13,6 +13,15 @@ import {
 
 export type Role = 'user' | 'assistant' | 'tool' | 'approval' | 'error'
 
+// Kinds the daemon never stores: each carries the number of the newest stored event.
+const LIVE_ONLY_KINDS = new Set(['assistantDelta', 'toolOutputDelta', 'toolArgumentsPartial', 'persistenceFailed'])
+
+/** The resume cursor once `ev` is applied, or null when `ev` repeats a stored event already applied. */
+export function streamCursorAfter(ev: { $kind: string; seq: number }, cursor: number): number | null {
+  if (LIVE_ONLY_KINDS.has(ev.$kind)) return cursor
+  return ev.seq <= cursor ? null : ev.seq
+}
+
 export interface Attachment {
   type: 'image'
   data: string
@@ -154,8 +163,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const applyEvents = useCallback((evs: ProtocolEvent[]) => {
     for (const ev of evs) {
-      if (ev.seq <= seq.current) continue
-      seq.current = Math.max(seq.current, ev.seq)
+      const cursor = streamCursorAfter(ev, seq.current)
+      if (cursor === null) continue
+      seq.current = cursor
 
       if (ev.$kind === 'assistantDelta' || ev.$kind === 'toolCallStarted' || ev.$kind === 'toolApprovalRequested' || ev.$kind === 'userMessageSubmitted') {
         setTurnRunning(true)

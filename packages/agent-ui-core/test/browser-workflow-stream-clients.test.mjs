@@ -212,3 +212,29 @@ test("a resync request replays the gap, then reconnects after the replayed curso
     [["events", "4"], ["replay", "5"], ["events", "7"]],
   );
 });
+
+test("live text does not move the resume cursor of the browser stream", async (t) => {
+  let reconnected;
+  const done = new Promise((resolve) => (reconnected = resolve));
+  let streams = 0;
+  const calls = answer((call) => {
+    streams += 1;
+    if (streams === 1) {
+      const frames = [event(5, "toolCallStarted"), event(6, "assistantDelta")];
+      return new Response(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""), { status: 200 });
+    }
+    reconnected();
+    const open = new ReadableStream({
+      start(controller) {
+        call.signal.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")));
+      },
+    });
+    return new Response(open, { status: 200 });
+  });
+  const stop = openEventStream(config, "s1", 4, () => {}, () => {});
+  t.after(stop);
+  const limit = setTimeout(reconnected, 5000);
+  await done;
+  clearTimeout(limit);
+  assert.deepEqual(calls.map((call) => new URL(call.url).searchParams.get("after")), ["4", "5"]);
+});

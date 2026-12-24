@@ -5,6 +5,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { totalTokens } from "@rightkit/agent-ui-web/contexts/usage";
 import { COLLAPSE_THRESHOLD, INITIAL_SHOW, gutterNumber, parseDiff, visibleDiffLines } from "@rightkit/agent-ui-web/components/diffParse";
 import { matchingMessageIds, stepMatch, useTranscriptSearch } from "@rightkit/agent-ui-web/components/useTranscriptWindow";
+import { streamCursorAfter } from "@rightkit/agent-ui-web/contexts/SessionContext";
+
+test("live text sharing a stored event's number is kept and moves no cursor", () => {
+  const delta = { $kind: "assistantDelta", seq: 7 };
+  assert.equal(streamCursorAfter(delta, 7), 7);
+  assert.equal(streamCursorAfter({ $kind: "assistantDelta", seq: 8 }, 7), 7);
+  assert.equal(streamCursorAfter({ $kind: "assistantMessageCompleted", seq: 8 }, 7), 8);
+  assert.equal(streamCursorAfter({ $kind: "toolCallStarted", seq: 7 }, 7), null);
+});
 
 test("search ignores case, and an empty query matches nothing", () => {
   const msgs = [{ id: "a", role: "user", text: "Build it" }, { id: "b", role: "assistant", text: "done" }, { id: "c", role: "tool", text: "rebuild" }];

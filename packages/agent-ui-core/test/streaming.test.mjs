@@ -60,6 +60,19 @@ test("a catch-up page is sorted and each event admitted once", () => {
   assert.deepEqual(seen, [4, 5]);
 });
 
+test("live events that share a stored event's number are all accepted and move no cursor", () => {
+  const reconciler = createStreamReconciler();
+  const scope = reconciler.openSession("s1", 4);
+  for (const kind of ["assistantDelta", "assistantDelta", "toolOutputDelta", "toolArgumentsPartial", "persistenceFailed"]) {
+    assert.equal(reconciler.accept(event(kind, 4), scope), true, kind);
+  }
+  // A delta sent before event 5 is stored already carries 5.
+  assert.equal(reconciler.accept(event("assistantDelta", 5), scope), true);
+  assert.equal(reconciler.snapshot().lastSeq, 4);
+  assert.equal(reconciler.accept(event("toolApprovalRequested", 5), scope), true);
+  assert.deepEqual(appendProtocolEvent([], event("assistantDelta", 5)), []);
+});
+
 // The batcher only needs these four functions of a window; frames are parked until the test runs them.
 async function withTimers(run) {
   const frames = [];

@@ -32,6 +32,17 @@ pub fn daemon_http_client(
     connect: Duration,
     total: Option<Duration>,
 ) -> Result<AsyncClient, HttpError> {
+    daemon_client_with_idle(user_agent, base_url, connect, total, None)
+}
+
+/// [`daemon_http_client`] whose streamed bodies fail after `idle` without a single byte.
+pub(super) fn daemon_client_with_idle(
+    user_agent: &str,
+    base_url: &str,
+    connect: Duration,
+    total: Option<Duration>,
+    idle: Option<Duration>,
+) -> Result<AsyncClient, HttpError> {
     let host = base_url
         .split("://")
         .nth(1)
@@ -51,6 +62,7 @@ pub fn daemon_http_client(
         connect_timeout: Some(connect),
         retry: RetryPolicy::none(),
         address_policy: policy,
+        idle_timeout: idle,
         ..ClientConfig::default()
     };
     if let Some(total) = total {
