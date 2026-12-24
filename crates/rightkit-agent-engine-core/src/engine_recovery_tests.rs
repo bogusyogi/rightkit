@@ -856,7 +856,7 @@ fn long_shell(
     store: &rightkit_agent_coding_tools::background_shell::BgStore,
 ) -> String {
     use rightkit_agent_coding_tools::process_resource_authority as authority;
-    let _ = authority::install_process_resource_profile(authority::ResourceProfile::Practical);
+    let _ = authority::install_process_resource_profile(authority::ResourceProfile::Expanded);
     let command = if cfg!(windows) {
         "ping -n 60 127.0.0.1"
     } else {
