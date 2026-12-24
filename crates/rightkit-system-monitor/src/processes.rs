@@ -19,6 +19,11 @@ const MAX_DEPTH: usize = 64;
 /// Label of a memory reading that is the macOS physical footprint; sums of such readings say so.
 pub const FOOTPRINT_LABEL: &str = "physical footprint (Activity Monitor's Memory)";
 
+/// Whether a memory reading's label says it is the physical footprint, a sum of them included.
+pub fn is_footprint(label: &str) -> bool {
+    label.starts_with("physical footprint")
+}
+
 /// Label of a memory reading that is the Windows private bytes (the Mac footprint's counterpart,
 /// #333); sums of such readings say so.
 pub const PRIVATE_LABEL: &str = "private bytes";
@@ -193,7 +198,7 @@ pub fn group(processes: &[ProcessInfo]) -> ProcessGroups {
             let known: Vec<u64> = members.iter().filter_map(|m| m.memory.value).collect();
             let footprints = members
                 .iter()
-                .filter(|m| m.memory.label.starts_with("physical footprint"))
+                .filter(|m| is_footprint(&m.memory.label))
                 .count();
             let privates = members
                 .iter()
@@ -254,5 +259,20 @@ pub fn group(processes: &[ProcessInfo]) -> ProcessGroups {
     ProcessGroups {
         groups,
         notes: notes.into_iter().collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_footprint_label_reads_as_footprint() {
+        assert!(is_footprint(FOOTPRINT_LABEL));
+        assert!(is_footprint("physical footprint sum"));
+        assert!(!is_footprint(
+            "resident memory (RSS); physical footprint unavailable"
+        ));
+        assert!(!is_footprint(PRIVATE_LABEL));
     }
 }

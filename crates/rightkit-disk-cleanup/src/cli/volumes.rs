@@ -36,6 +36,24 @@ pub fn is_disk_image_within(mount: &str, limit: std::time::Duration) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether `mount` has no drive of its own to read: a network share on Windows, a disk image
+/// elsewhere.
+pub fn has_no_drive(mount: &str) -> bool {
+    #[cfg(windows)]
+    {
+        crate::volumes::share_of(mount).is_some()
+    }
+    #[cfg(unix)]
+    {
+        is_disk_image(mount)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = mount;
+        false
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn startup_name() -> String {
     std::fs::read_dir("/Volumes")

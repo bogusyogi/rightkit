@@ -1,7 +1,7 @@
 //! The resident drive health service: which mounts are read, one sample at a time, the alerts it
 //! raises and the background loop. The host supplies its folder, switch, mount list and alert sink.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -31,6 +31,28 @@ pub struct Service {
 
 fn tool_candidates() -> Vec<PathBuf> {
     drive_health::tool_candidates(std::env::current_exe().ok().as_deref())
+}
+
+/// The saved view of `mounts`, sampling nothing.
+fn view(dir: &Path, mounts: &[String]) -> Report {
+    #[cfg(windows)]
+    {
+        drive_health_windows::report(dir, mounts, now_secs())
+    }
+    #[cfg(not(windows))]
+    {
+        drive_health::report(dir, &tool_candidates(), mounts, now_secs())
+    }
+}
+
+/// The saved view of the drives behind `mounted`, for a command line that only reads. `no_drive`
+/// names the mounts with no drive of their own, such as a network share or a disk image.
+pub fn saved_report(
+    dir: &Path,
+    mounted: impl IntoIterator<Item = String>,
+    no_drive: impl Fn(&str) -> bool,
+) -> Report {
+    view(dir, &drive_health::drive_mounts(mounted, no_drive))
 }
 
 impl Service {
@@ -64,14 +86,7 @@ impl Service {
         if (self.enabled)() {
             self.tell(mounts);
         }
-        #[cfg(windows)]
-        {
-            drive_health_windows::report(&(self.dir)(), mounts, now_secs())
-        }
-        #[cfg(not(windows))]
-        {
-            drive_health::report(&(self.dir)(), &tool_candidates(), mounts, now_secs())
-        }
+        view(&(self.dir)(), mounts)
     }
 
     /// The background loop. Never returns; the host gives it a thread of its own.

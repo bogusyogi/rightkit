@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.8
+- Additive, moved from an app, not compiled: `cli::volumes::has_no_drive` and `scan_summary::bounded_reclaim`.
 - Additive, written, not compiled: `compress_run::{compress_status, CompressStatus, ffmpeg_beside_app, FfmpegMissing, DEFAULT_QUALITY, VIDEO_LIMIT}`.
 - Rule pack 2: 276 cleanup rules ported from Kudu's rule data (macOS and Windows per-user caches and logs; 92 safe, 184 review), reviewed per bogusyogi/rightkit#1530; Kudu's MIT notice ships in `NOTICE`.
 - `volume_usage`: sysinfo 0.40 returns the disk list as a `Result`; an unreadable list leaves the usage unknown (it no longer fails to compile).
