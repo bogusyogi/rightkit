@@ -575,7 +575,7 @@ test("copy verification compares file sizes, not allocated blocks: a copy stored
   const before = treeStats(src);
   const dst = path.join(root, "dst");
   let after;
-  const sparse = (from, to) => { file(path.join(to, "f.bin"), 0); truncateSync(path.join(to, "f.bin"), 1 << 20); after = treeStats(to); };
+  const sparse = (from, to) => { file(path.join(to, "f.bin"), 4096); truncateSync(path.join(to, "f.bin"), 1 << 20); after = treeStats(to); };
   assert.equal(moveEntry(src, dst, { rename: otherVolume, copy: sparse }), "copy-verify-remove");
   assert.ok(after.bytes < before.bytes, "the copy really takes fewer blocks");
   assert.equal(existsSync(src), false);

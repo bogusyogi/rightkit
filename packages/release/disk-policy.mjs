@@ -744,8 +744,9 @@ export function pickHolding(candidate, { policy, platform = process.platform, en
       return dir;
     } catch (error) { refused = error; }
   }
-  // null lets the caller delete for good, so it means "no base on this volume", never "a base failed".
-  if (refused) throw refused;
+  // null lets the caller delete for good, so it means "no base on this volume", never "a base failed". The default
+  // bases end with one on the item's own volume, so finding none of them usable is a failure too.
+  if (refused || !bases) throw refused ?? new Error(`no usable holding folder on the volume of ${candidate}`);
   return null;
 }
 
