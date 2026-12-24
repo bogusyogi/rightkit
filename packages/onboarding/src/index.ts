@@ -55,6 +55,7 @@ export {
   micCheckView,
   showsMicSetupStatus,
   setupDeviceStepReady,
+  type SetupDeviceStep,
   previewChordKey,
   setupControlsReady,
   setupHardwareReady,

@@ -3,6 +3,7 @@
 // event names, key matching and every sentence are inputs. Imports only `react`.
 import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef, useState } from "react";
 import type { PermissionState } from "./types.js";
+import type { SetupDeviceStep } from "./setup-flow.js";
 import { platformPttMatcher, resolvePttKey } from "./ptt.js";
 import type { PlatformPttMatchers, ResolvePttKeyConfig } from "./ptt.js";
 
@@ -53,10 +54,12 @@ export interface UseSetupRecordingArgs {
   micState: PermissionState;
   /** `"macos"`, `"windows"`, ... Only `"windows"` treats a leaked left Ctrl specially. */
   platform: string;
+  /** The id of the device step showing; answers `onMicStep` and `onShortcutsStep` when they are not passed. */
+  step?: SetupDeviceStep;
   /** The microphone step is showing. */
-  onMicStep: boolean;
+  onMicStep?: boolean;
   /** The shortcuts step is showing (the preview runs only then). */
-  onShortcutsStep: boolean;
+  onShortcutsStep?: boolean;
   /** The saved input device, passed to the meter. */
   inputDevice: string | undefined;
   /** Stores a chosen input device. */
@@ -87,8 +90,8 @@ export function useSetupRecording(
   const {
     micState,
     platform,
-    onMicStep,
-    onShortcutsStep,
+    onMicStep = args.step === "hardware",
+    onShortcutsStep = args.step === "controls",
     inputDevice,
     patchInputDevice,
     chordKeyForEvent,

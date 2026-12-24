@@ -205,6 +205,9 @@ export function Onboarding({ settings, legal, legalMode = "gate", appName, steps
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [readyMap, setReadyMap] = useState<Record<string, boolean>>({});
+  /** The latest readiness, for the finish gate: it runs after awaits, when the closure's map may be old. */
+  const latestReady = useRef(readyMap);
+  latestReady.current = readyMap;
   const [gateCleared, setGateCleared] = useState(false);
   /** One auto-start per mount, even when the models step unmounts (Back/Next) or the step list is rebuilt. */
   const modelsStarted = useRef(false);
@@ -297,7 +300,11 @@ export function Onboarding({ settings, legal, legalMode = "gate", appName, steps
     const skippedBase = previousSkipped.filter((id) => id !== mark.completed);
     const skippedSteps = mark.skipped && !skippedBase.includes(mark.skipped) ? [...skippedBase, mark.skipped] : skippedBase;
     if (nextIndex >= builtins.length) {
-      if (await save({ completed, skippedSteps, currentStep: Math.max(0, builtins.length - 1), skipped: false })) await runCallback(() => onComplete(resultOf(completed, skippedSteps)));
+      if (await save({ completed, skippedSteps, currentStep: Math.max(0, builtins.length - 1), skipped: false })) {
+        const unmet = builtins.find((step) => step.finishRefusal && !latestReady.current[step.id]);
+        if (unmet?.finishRefusal) setError(unmet.finishRefusal);
+        else await runCallback(() => onComplete(resultOf(completed, skippedSteps)));
+      }
       return;
     }
     await save({ completed, skippedSteps, currentStep: nextIndex, skipped: false });
