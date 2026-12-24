@@ -1,6 +1,13 @@
 # Changelog
 ## 0.3.0
 
+- Fixed: after a rewind, reading a file again could answer "unchanged since earlier read" although its content was no longer in context; the file is sent again. Not compiled. (audit viewright-005-2)
+- Fixed: after rewinding a nearly full session the next turn could summarize the now short history, because the old context size stayed; the size is estimated again, an inline image as one image and not as its base64 text. Not compiled. (audit viewright-005-3)
+- Fixed: stopping a turn while a tool ran dropped the finished reply's tokens and cost from the totals and the budget; they are counted once, at the prices of that request, with its `turnUsage`. Not compiled. (audit viewright-005-4)
+- Fixed: after a compaction the token counters fell to the summary call's own numbers; `UsageUpdated` carries the session totals. Not compiled. (audit viewright-005-5)
+- Fixed: stopping a turn that had called no tool, or stopping between turns, could kill a background shell from an earlier turn such as a dev server; only the shells the stopped turn started are killed. A stop sent to an idle session no longer ends shells of a finished turn: a host that removes a session ends them itself. Not compiled. (audit viewright-005-7)
+- Fixed: a reply with more subagent calls than the limit left a tool result without its call, which providers can refuse; the call stays with its error result. Not compiled. (audit viewright-005-9)
+- Fixed: stopping a turn while an approval card was open left the card waiting; it is resolved as cancelled. Not compiled. (audit viewright-005-10)
 - **Security:** a skill's deny entry such as `Bash(rm *)`, `Write` or `mcp__server` matched no tool, so it blocked nothing. The whole tool is denied now (an argument rule is not matched), Claude Code tool names stand for the host's tools, and an `mcp_call` is denied under the MCP tool's name too. Not compiled.
 - **Security:** a skill's deny entry for an MCP server written with `-` or capitals, or with a `*` inside (`mcp__chrome-devtools__*`, `mcp__*__*create*`, `Bash*`), blocked nothing. MCP names are now cleaned like tool names and `*` matches anywhere, Claude Code names included. Not compiled.
 - **Security:** denying `AskUserQuestion`, `Agent`, `Skill`, `CronCreate`, `ListMcpResourcesTool` and other Claude Code names blocked nothing, `Edit` left `undo_edit`, `Read` left `view_image` and `WebFetch` left `recursive_fetch`. They are blocked now, and a deny entry that matches no built-in tool is logged. Not compiled.

@@ -58,7 +58,7 @@
 mod accepted_keys;
 pub mod managed_install;
 pub mod tauri_transport;
-pub use tauri_transport::{TauriUpdateConfig, TauriUpdateTransport};
+pub use tauri_transport::{client_policy, TauriUpdateConfig, TauriUpdateTransport};
 
 use std::any::Any;
 use std::collections::{BTreeSet, VecDeque};
@@ -1597,7 +1597,8 @@ pub fn right_suite_licensed_host(
         download_timeout,
     )?;
     let transport = TauriUpdateTransport::new(app.clone(), config)
-        .map_err(|error| format!("update transport is invalid: {error:?}"))?;
+        .map_err(|error| format!("update transport is invalid: {error:?}"))?
+        .with_suite_keys();
     let auth = rightkit_license::UpdateAuthConfig::right_suite(app_key)
         .map(|config| config.with_requirement(requirement))
         .map_err(|error| format!("update authorization is not configured: {error}"))?;
