@@ -22,8 +22,8 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use tauri::webview::{DownloadEvent, NewWindowFeatures, NewWindowResponse, WebviewBuilder};
 use tauri::{
@@ -135,8 +135,83 @@ pub struct ViewsConfig {
     pub max_popups: usize,
 }
 
-/// Popup window labels of each view, by key.
-type Popups = Arc<Mutex<HashMap<String, Vec<String>>>>;
+/// Popup windows of each view, by key. `views` is never held across a call into Tauri: on Windows those pump
+/// messages, and what runs then may take it again, or wait for a thread that wants it.
+#[derive(Default)]
+struct PopupTable {
+    /// One popup is built at a time: the pump can bring a second request in the middle of the first.
+    building: AtomicBool,
+    views: Mutex<HashMap<String, ViewPopups>>,
+}
+
+#[derive(Default)]
+struct ViewPopups {
+    /// Times the key was closed. A popup built across a close belongs to no view.
+    closes: u64,
+    labels: Vec<String>,
+}
+
+impl PopupTable {
+    fn views(&self) -> MutexGuard<'_, HashMap<String, ViewPopups>> {
+        self.views.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Claim the build slot for a popup of `key`. None while another popup is being built.
+    fn begin(&self, key: &str) -> Option<Build<'_>> {
+        if self.building.swap(true, Ordering::Acquire) {
+            return None;
+        }
+        let (closes, open) = self
+            .views()
+            .get(key)
+            .map_or_else(Default::default, |v| (v.closes, v.labels.clone()));
+        Some(Build {
+            table: self,
+            key: key.to_owned(),
+            closes,
+            open,
+        })
+    }
+
+    /// Record that the view under `key` closed, and hand over its popups.
+    fn close(&self, key: &str) -> Vec<String> {
+        let mut views = self.views();
+        let view = views.entry(key.to_owned()).or_default();
+        view.closes += 1;
+        std::mem::take(&mut view.labels)
+    }
+}
+
+/// The build slot, held while one popup window is made. Dropping it frees the slot.
+struct Build<'a> {
+    table: &'a PopupTable,
+    key: String,
+    closes: u64,
+    /// The view's popups when the slot was claimed.
+    open: Vec<String>,
+}
+
+impl Build<'_> {
+    /// Add the built popup to its view. False when the view was closed during the build.
+    fn commit(mut self, label: String) -> bool {
+        let mut views = self.table.views();
+        let view = views.entry(self.key.clone()).or_default();
+        if view.closes != self.closes {
+            return false;
+        }
+        view.labels = std::mem::take(&mut self.open);
+        view.labels.push(label);
+        true
+    }
+}
+
+impl Drop for Build<'_> {
+    fn drop(&mut self) {
+        self.table.building.store(false, Ordering::Release);
+    }
+}
+
+type Popups = Arc<PopupTable>;
 
 /// The embedded views of one parent window.
 pub struct ContentViews<R: Runtime> {
@@ -152,7 +227,7 @@ impl<R: Runtime> ContentViews<R> {
             app,
             config,
             hooks,
-            popups: Arc::new(Mutex::new(HashMap::new())),
+            popups: Popups::default(),
         }
     }
 
@@ -301,13 +376,12 @@ impl<R: Runtime> ContentViews<R> {
 
     /// Destroy the view and its popups. Ok means it is gone.
     pub fn close(&self, key: &str) -> Result<(), String> {
-        let popups = self
-            .popups
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(key)
-            .unwrap_or_default();
-        // Every popup is asked to close; the first failure is reported after the view itself.
+        // The view goes first: a popup being built meanwhile is then either refused or in the list taken next.
+        let view_closed = self
+            .view(key)
+            .map_or(Ok(()), |wv| wv.close().map_err(|e| e.to_string()));
+        let popups = self.popups.close(key);
+        // Every popup is asked to close; the view's failure is reported before the first of theirs.
         let mut popup_error = None;
         for label in popups {
             if let Some(w) = self.app.get_webview_window(&label)
@@ -316,10 +390,7 @@ impl<R: Runtime> ContentViews<R> {
                 popup_error.get_or_insert_with(|| format!("popup {label}: {e}"));
             }
         }
-        if let Some(wv) = self.view(key) {
-            wv.close().map_err(|e| e.to_string())?;
-        }
-        popup_error.map_or(Ok(()), Err)
+        view_closed.and(popup_error.map_or(Ok(()), Err))
     }
 
     /// Clear a slot's stored data (cookies, storage, cache): the slot is opened hidden at
@@ -384,6 +455,7 @@ impl<R: Runtime> ContentViews<R> {
 struct Guard<R: Runtime> {
     app: AppHandle<R>,
     key: String,
+    view_label: String,
     allow: Arc<dyn Fn(&Url) -> bool + Send + Sync>,
     policy: OriginPolicy,
     on_off_list: OffListHook,
@@ -409,21 +481,13 @@ impl<R: Runtime> Guard<R> {
         if !self.navigation(&url) {
             return NewWindowResponse::Deny;
         }
-        // Building a window pumps messages on Windows, so a second request can arrive while this lock is held.
-        let mut table = match self.popups.try_lock() {
-            Ok(table) => table,
-            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-            Err(TryLockError::WouldBlock) => return NewWindowResponse::Deny,
+        let Some(mut build) = self.popups.begin(&self.key) else {
+            return NewWindowResponse::Deny;
         };
-        let open: Vec<String> = table
-            .get(&self.key)
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|l| self.app.get_webview_window(l).is_some())
-            .collect();
-        if open.len() >= self.max_popups {
-            table.insert(self.key.clone(), open);
+        build
+            .open
+            .retain(|l| self.app.get_webview_window(l).is_some());
+        if build.open.len() >= self.max_popups {
             return NewWindowResponse::Deny;
         }
         let Ok(blank) = Url::parse("about:blank") else {
@@ -444,11 +508,14 @@ impl<R: Runtime> Guard<R> {
                 .on_download(|_wv, event| allows_download(&event))
                 .build();
         match built {
+            // Messages ran during the build, so the view may be gone: its popup must not outlive it.
             Ok(window) => {
-                let mut open = open;
-                open.push(label);
-                table.insert(self.key.clone(), open);
-                NewWindowResponse::Create { window }
+                if self.app.get_webview(&self.view_label).is_some() && build.commit(label) {
+                    NewWindowResponse::Create { window }
+                } else {
+                    let _ = window.close();
+                    NewWindowResponse::Deny
+                }
             }
             Err(_) => NewWindowResponse::Deny,
         }
@@ -546,6 +613,32 @@ mod tests {
                 height: 1.0
             }
         );
+    }
+
+    // rk-test: pure
+    #[test]
+    fn one_popup_builds_at_a_time_with_the_table_free() {
+        let table = PopupTable::default();
+        let build = table.begin("a").unwrap();
+        // What the pump runs during a build must find the lock free.
+        assert!(table.views.try_lock().is_ok());
+        assert!(table.begin("a").is_none());
+        assert!(table.begin("b").is_none());
+        assert!(build.commit("p-1".into()));
+        assert_eq!(table.begin("a").unwrap().open, ["p-1"]);
+        assert_eq!(table.close("a"), ["p-1"]);
+    }
+
+    // rk-test: pure
+    #[test]
+    fn a_popup_built_across_a_close_is_refused() {
+        let table = PopupTable::default();
+        let build = table.begin("a").unwrap();
+        assert!(table.close("a").is_empty());
+        assert!(!build.commit("p-1".into()));
+        assert!(table.close("a").is_empty());
+        // The refused build freed the slot, and a view opened again under the key takes popups.
+        assert!(table.begin("a").unwrap().commit("p-2".into()));
     }
 
     // rk-test: pure

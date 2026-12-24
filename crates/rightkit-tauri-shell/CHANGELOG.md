@@ -4,6 +4,7 @@
 
 - Settings bridge moved to `rightkit-app-settings` (feature `bridge`); `host::settings` re-exports the same names and keeps `SettingsHostService`, the `rightkit_settings_*` commands and `EVENT_SETTINGS_CHANGED`, with unchanged behaviour. Written, not compiled.
 - Additive, not compiled: `ShellBuilder::webview_policy_main_only` keeps the hardening script, the native hardening and the navigation policy to the main webview, for an app that embeds third-party pages in its own child views and popups.
+- Fix, not compiled: with `webview_policy_main_only`, frames under a remote page with an opaque origin (`CSP: sandbox`) were taken for local and hardened, `window.open` included.
 
 ## 0.8.23
 - Fix: a second launch or deep link arriving while the app was still starting crashed the handler and the link was lost. It now waits and is handled once the app's windows exist. Not compiled.
