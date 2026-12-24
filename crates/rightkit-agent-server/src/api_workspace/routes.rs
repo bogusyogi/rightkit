@@ -203,6 +203,8 @@ fn list_children(dir: &Path, trust_root: &Path) -> Result<Vec<WorkspaceEntry>, P
 
 // ── File read ─────────────────────────────────────────────────────────────────
 
+const NOT_UTF8: &str = "not UTF-8 text; editing it here would damage it";
+
 async fn get_workspace_file_handler(
     headers: HeaderMap,
     State(state): State<DaemonState>,
@@ -293,23 +295,30 @@ async fn get_workspace_file_handler(
             }));
         }
     };
-    if looks_binary(&bytes) {
-        let fp = rightkit_fs::digest::sha256_bytes(&bytes);
-        return Ok(Json(WorkspaceFileResponse {
-            workspace_root: trust_root.to_string_lossy().replace('\\', "/"),
-            path: pretty,
-            kind: WorkspaceFileKind::Binary,
-            size_bytes: size,
-            modified_at: modified_iso(metadata.modified().ok()),
-            fingerprint: Some(fp),
-            content: None,
-            permission: format_mode(mode),
-            truncated: false,
-            reason: Some("binary file; preview disabled".into()),
-        }));
-    }
     let fp = rightkit_fs::digest::sha256_bytes(&bytes);
-    let content = String::from_utf8_lossy(&bytes).to_string();
+    // Only text that a save can write back byte for byte is given out for editing.
+    let text = if looks_binary(&bytes) {
+        Err("binary file; preview disabled")
+    } else {
+        String::from_utf8(bytes).map_err(|_| NOT_UTF8)
+    };
+    let content = match text {
+        Ok(content) => content,
+        Err(reason) => {
+            return Ok(Json(WorkspaceFileResponse {
+                workspace_root: trust_root.to_string_lossy().replace('\\', "/"),
+                path: pretty,
+                kind: WorkspaceFileKind::Binary,
+                size_bytes: size,
+                modified_at: modified_iso(metadata.modified().ok()),
+                fingerprint: Some(fp),
+                content: None,
+                permission: format_mode(mode),
+                truncated: false,
+                reason: Some(reason.into()),
+            }))
+        }
+    };
     Ok(Json(WorkspaceFileResponse {
         workspace_root: trust_root.to_string_lossy().replace('\\', "/"),
         path: pretty,
@@ -363,6 +372,10 @@ async fn put_workspace_file_handler(
     let current_fp = rightkit_fs::digest::sha256_bytes(&current);
     if !current_fp.eq_ignore_ascii_case(body.expected_fingerprint.trim()) {
         return Err(StatusCode::CONFLICT);
+    }
+    // A client that read the file before it was refused for editing holds a damaged copy of it.
+    if looks_binary(&current) || std::str::from_utf8(&current).is_err() {
+        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
 
     // Atomic replace via rightkit-fs (same-directory temp, durable publish;
@@ -546,5 +559,94 @@ mod recent_tests {
                 ("b".to_string(), "2026-03-01T00:00:00Z".to_string()),
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    async fn read(state: &DaemonState, root: &str, path: &str) -> WorkspaceFileResponse {
+        let query = WorkspaceFileQuery {
+            workspace_root: root.into(),
+            path: path.into(),
+        };
+        get_workspace_file_handler(HeaderMap::new(), State(state.clone()), Query(query))
+            .await
+            .unwrap()
+            .0
+    }
+
+    async fn save(
+        state: &DaemonState,
+        root: &str,
+        path: &str,
+        content: &str,
+        fingerprint: Option<String>,
+    ) -> Result<(), StatusCode> {
+        let body = WorkspaceFileSaveRequest {
+            workspace_root: root.into(),
+            path: path.into(),
+            content: content.into(),
+            expected_fingerprint: fingerprint.unwrap(),
+            base_revision: None,
+        };
+        put_workspace_file_handler(HeaderMap::new(), State(state.clone()), Json(body))
+            .await
+            .map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn text_that_is_not_utf8_is_neither_given_out_for_editing_nor_saved_over() {
+        let state = crate::scratch_state::scratch_daemon();
+        let folder = tempfile::tempdir().unwrap();
+        let root = rightkit_fs::canonicalize_plain(folder.path()).unwrap();
+        let root_text = root.to_string_lossy().into_owned();
+        crate::main_runtime::trust_workspace(&root_text).unwrap();
+
+        // Windows-1252: "café" with one byte for the accented letter.
+        let windows_text = b"caf\xe9 = 1\n";
+        std::fs::write(root.join("old.ini"), windows_text).unwrap();
+        let old = read(&state, &root_text, "old.ini").await;
+        assert_eq!(old.kind, WorkspaceFileKind::Binary);
+        assert_eq!(old.content, None);
+        assert_eq!(old.reason.as_deref(), Some(NOT_UTF8));
+        // What a client that still holds the damaged text would send.
+        assert_eq!(
+            save(
+                &state,
+                &root_text,
+                "old.ini",
+                "caf\u{fffd} = 2\n",
+                old.fingerprint
+            )
+            .await,
+            Err(StatusCode::UNSUPPORTED_MEDIA_TYPE)
+        );
+        assert_eq!(std::fs::read(root.join("old.ini")).unwrap(), windows_text);
+
+        std::fs::write(root.join("new.ini"), "café = 1\n").unwrap();
+        let new = read(&state, &root_text, "new.ini").await;
+        assert_eq!(new.content.as_deref(), Some("café = 1\n"));
+        save(&state, &root_text, "new.ini", "café = 2\n", new.fingerprint)
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("new.ini")).unwrap(),
+            "café = 2\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_folder_trusted_from_the_terminal_is_open_to_the_file_routes() {
+        let state = crate::scratch_state::scratch_daemon();
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("a.txt"), "a\n").unwrap();
+        // The terminal records the canonical path, on Windows with its `\\?\` prefix.
+        let canonical = std::fs::canonicalize(folder.path()).unwrap();
+        crate::main_runtime::trust_workspace(&canonical.to_string_lossy().replace('\\', "/"))
+            .unwrap();
+        let file = read(&state, &folder.path().to_string_lossy(), "a.txt").await;
+        assert_eq!(file.content.as_deref(), Some("a\n"));
     }
 }

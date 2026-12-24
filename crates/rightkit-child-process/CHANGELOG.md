@@ -3,6 +3,7 @@
 ## 0.5.20
 - `UsageSampler`: this process's usage once per interval, with the CPU percent since the sample before. Moved from a host.
 
+- Additive, from a host: `show`. Written, not compiled.
 - Additive, moved from a host: `ReadLedger`, bytes read per named reader against the process total. Not compiled or run.
 - Moved from a host, written, not compiled: `sibling::launch`, an alias launcher for the program beside this one.
 - Additive, moved from an app, written, not compiled: `run_or_stderr`. Written, not compiled.

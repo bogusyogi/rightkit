@@ -72,6 +72,12 @@ function problemOf(e: unknown): LoginProblem {
   return e instanceof MissingNonce ? { kind: "key", key: "noApprovalNonce" } : { kind: "text", text: errText(e) };
 }
 
+/** The list in a host's answer. Throws `shapeError` when it is not a list. */
+export function listAnswer<T>(answer: unknown, shapeError: string): T[] {
+  if (!Array.isArray(answer)) throw new Error(shapeError);
+  return answer as T[];
+}
+
 /** The sites of a sign-in joined for a line, or null when there are none. */
 export function sitesList(sites: string[] | undefined): string | null {
   return sites && sites.length > 0 ? sites.join(", ") : null;

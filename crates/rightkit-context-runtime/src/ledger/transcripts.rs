@@ -52,8 +52,7 @@ use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-pub const MANIFEST_SCHEMA: &str = "ledger.transcript-sources.v1";
-pub const MANIFEST_FILE: &str = "ledger-transcript-sources.json";
+pub use rightkit_memory_client::transcript_sources::{MANIFEST_FILE, MANIFEST_SCHEMA};
 pub const STORE_SCHEMA: &str = "ledger.transcripts.v3";
 /// Most bytes of one rollout file read in one pass; the cursor resumes the rest next cycle.
 const MAX_TAIL_BYTES: u64 = 64 * 1024 * 1024;

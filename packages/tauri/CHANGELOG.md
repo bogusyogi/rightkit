@@ -2,6 +2,7 @@
 
 ## 0.4.9
 
+- `useHotkeyConflict` gives `error` and `check`, and takes `onRetryFailed`. Additive. Written, not compiled.
 - `createInvoke`: `invoke` behind a shell guard, with the app's own words. Additive.
 
 ## 0.4.8

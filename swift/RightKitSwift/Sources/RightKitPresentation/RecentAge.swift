@@ -30,6 +30,25 @@ public enum RightKitRecentAge: Equatable, Sendable {
     }
 }
 
+/// An age rounded to minutes, then to hours with the minutes left over. The host words each step.
+public enum RightKitElapsed: Equatable, Sendable {
+    case justNow
+    case minutes(Int)
+    case hours(Int, minutes: Int)
+
+    public init(from then: Date, now: Date) {
+        let seconds = max(0, now.timeIntervalSince(then))
+        let minutes = Int((seconds / 60).rounded())
+        if seconds < 45 {
+            self = .justNow
+        } else if minutes < 60 {
+            self = .minutes(max(1, minutes))
+        } else {
+            self = .hours(minutes / 60, minutes: minutes % 60)
+        }
+    }
+}
+
 public enum RightKitURLDisplay {
     /// The path and query of a web address, empty for the root or for text that has no host.
     public static func pathAndQuery(of url: String) -> String {

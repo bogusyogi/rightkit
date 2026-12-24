@@ -2144,6 +2144,7 @@
         "./inbox",
         "./labels",
         "./levels",
+        "./memoryEngine",
         "./metrics",
         "./monitorModel",
         "./needsYou",
@@ -3240,7 +3241,7 @@
       "pkId": "PK29",
       "id": "ci/consumers/rightkit-cache/src/main.rs",
       "files": {
-        "Cargo.toml": "b436aa9c83367e41a7f60fa727969fa31098b5fadc8ca3f4fb2623d29f9f29a9",
+        "Cargo.toml": "c7145ae279c877c4fbcf668c754031954f553068b31e132ba884c78b406f3c77",
         "README.md": "78d9ab0abe35176ce9a4593aaf2d16aaf7aeb44c1e8d0d02dfd4dc71d23fff18",
         "src/main.rs": "4a4e49201d9aa204a747b41a5dc80c5a391dcdee653ded5685da14b9618af903"
       }
@@ -3371,7 +3372,7 @@
       "pkId": "PK41",
       "id": "ci/consumers/rightkit-send/src/main.rs",
       "files": {
-        "Cargo.toml": "85e2ad560e1065cba1bbe67e0ad213903e47c1cd1af2a1b7ade31260766f3678",
+        "Cargo.toml": "fe19abe96ad833366d55589c122a9b524bb394ef25101d79b2a603dd0a90a391",
         "README.md": "41fdf302090f38c13374ba1ec456698fd86515c5564bd11113eeafb9c992b988",
         "src/main.rs": "3286b1eff5790e6385b24da7513476906fd460c87b829644e960afdeddddf0d4"
       }
@@ -3750,7 +3751,7 @@
       "pkId": "PK85",
       "id": "ci/consumers/rightkit-context-core/src/main.rs",
       "files": {
-        "Cargo.toml": "639ad9ac257b47161dd4bf889dc43e3305a47fd3a464e59beb8bdc3fd5534b24",
+        "Cargo.toml": "1bd1b965a2076b82cfd57438b0cce130a5b352ac0f25306f2635da015c2f16e9",
         "README.md": "2d88a97c604b733cda0c7b9c16e03adf5c4e04412ba9c9587d107049499a7df3",
         "src/main.rs": "53e9982f855344b26fb515b929d9a03103e14e674a6a0ca39c0dbb2adeecad01"
       }

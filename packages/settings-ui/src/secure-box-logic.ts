@@ -24,6 +24,9 @@ export interface SecureList {
   spentCents?: Record<string, number>;
 }
 
+/** What a save answers: the stored item, or that the owner closed the host's dialog. */
+export type SecureSaved = SecureItem | { cancelled: true };
+
 export interface SecureBoxClient {
   list(): Promise<SecureList>;
   remove(id: string): Promise<unknown>;

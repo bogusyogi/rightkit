@@ -1,6 +1,6 @@
 /**
  * `@rightkit/react-shell/headless`: behaviour-only controls for hosts that keep their own markup, classes and styles.
- * Imports only `react`; no stylesheet and no styled component.
+ * Imports only `react` and `@rightkit/platform-ui/headless`; no stylesheet and no styled component.
  */
 export { useToggle, useSegmentedControl } from "./react/headless.js";
 export type {
@@ -18,9 +18,13 @@ export { playTone, playStateCue, dictationCueFor, type ToneSpec, type PlayCueOpt
 export { dictationErrorRules, type DictationErrorSentences } from "./dictation-errors.js";
 export { useTabList } from "./tab-list.js";
 export {
+  useHubMode,
   useHubNavigation,
+  useHubSection,
   useHubSettings,
+  type UseHubModeOptions,
   type UseHubNavigationOptions,
+  type UseHubSectionOptions,
   type UseHubSettingsOptions,
 } from "./hub-navigation.js";
 
@@ -41,6 +45,21 @@ export {
   type UseFeatureReelFrameOptions,
   type PreloadImagesOptions,
 } from "./feature-reel.js";
+export {
+  DEFAULT_LIST_VIEW,
+  LIST_SHOWS,
+  arrangeList,
+  needsYouCount,
+  useConversationList,
+  type ListItem,
+  type ListRow,
+  type ListShow,
+  type ListSort,
+  type ListView,
+  type RowFlags,
+  type RowState,
+  type ShownRow,
+} from "./conversation-list.js";
 export { focusConnectedOrPageDestination, focusPageDestination, type FocusPageOptions } from "./focus-page.js";
 export { useHashRoute, type UseHashRouteOptions } from "./hash-route.js";
 export {
@@ -64,8 +83,10 @@ export { usePaletteFocusRestore, type UsePaletteFocusRestoreOptions } from "./pa
 export {
   useHubSetupGate,
   useStartupRead,
+  useStateCues,
   useThemeChoiceSave,
   useWindowCustomEvent,
+  type StateCueSource,
   type UseHubSetupGateOptions,
   type UseStartupReadOptions,
   type UseThemeChoiceSaveOptions,

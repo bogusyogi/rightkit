@@ -69,3 +69,45 @@ public enum CleanupRules {
         )
     }
 }
+
+/// How much of a group of findings is selected.
+public enum CleanupSelection: Equatable, Sendable {
+    case none, some, all
+}
+
+extension CleanupModel {
+    public func selection(of findings: [CleanupAPI.Finding]) -> CleanupSelection {
+        let count = findings.filter { selected.contains($0.id) }.count
+        return count == 0 ? .none : count == findings.count ? .all : .some
+    }
+}
+
+/// Where an item of a cleanup run is now.
+public enum CleanupItemState: Equatable, Sendable {
+    case restored
+    /// The run stopped before its result was known.
+    case unknown
+    case inTrash
+    case notRestorable
+}
+
+public extension CleanupAPI.ActivityItem {
+    var state: CleanupItemState {
+        if isRestored { return .restored }
+        if interrupted != nil { return .unknown }
+        return trashPath != nil ? .inTrash : .notRestorable
+    }
+}
+
+public extension CleanupAPI.Activity {
+    /// The items not put back yet.
+    var remaining: [CleanupAPI.ActivityItem] { items.filter { !$0.isRestored } }
+
+    var canRestore: Bool { items.contains { $0.state == .inTrash } }
+
+    /// The parts of the run to warn about, or nil when it finished cleanly.
+    var issues: (unknown: Int, skipped: Int, interrupted: Bool)? {
+        let found = (unknown: unknown ?? 0, skipped: skipped ?? 0, interrupted: recovered ?? false)
+        return found.unknown > 0 || found.skipped > 0 || found.interrupted ? found : nil
+    }
+}

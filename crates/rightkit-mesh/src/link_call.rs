@@ -240,6 +240,72 @@ pub fn call_once(
     })
 }
 
+/// How long the first attempt of a call and its redial may take.
+#[derive(Clone, Copy, Debug)]
+pub struct RedialWaits {
+    pub first: Duration,
+    pub redial: Duration,
+}
+
+/// What the host does around the attempts of a call.
+pub trait RedialWatch {
+    type Attempt;
+    fn began(&self, redial: bool) -> Self::Attempt;
+    fn ended(&self, attempt: Self::Attempt, outcome: &Result<Value, CallFailed>);
+    fn before_redial(&self, failure: &CallFailed);
+}
+
+/// A call with one redial. Before the redial the shared connection to the peer is dropped.
+pub fn call_redialing(
+    route: Route<'_>,
+    method: &str,
+    params: &Value,
+    mark: &CallMark,
+    waits: RedialWaits,
+    watch: &impl RedialWatch,
+) -> Result<Value, CallFailed> {
+    let attempt = |redial: bool, wait: Duration| {
+        let state = watch.began(redial);
+        let result = call_once(route, method, params, mark, wait);
+        watch.ended(state, &result);
+        result
+    };
+    with_redial(
+        mark,
+        || attempt(false, waits.first),
+        |failure| {
+            watch.before_redial(failure);
+            route.mesh.forget_shared_key(route.endpoint, route.alpn);
+        },
+        || attempt(true, waits.redial),
+    )
+}
+
+/// Ask every `(device id, name)` peer at once and list `{name, <field>}` for each, with an
+/// empty `<field>` and `error` for one that failed.
+pub fn gather_from_peers(
+    peers: &[(String, String)],
+    field: &str,
+    stopped: &str,
+    ask: impl Fn(&str) -> Result<Value, String> + Sync,
+) -> Vec<Value> {
+    let ask = &ask;
+    std::thread::scope(|scope| {
+        let asked: Vec<_> = peers
+            .iter()
+            .map(|(device_id, name)| (name, scope.spawn(move || ask(device_id))))
+            .collect();
+        asked
+            .into_iter()
+            .map(|(name, call)| match call.join() {
+                Ok(Ok(answer)) => json!({ "name": name, field: answer[field] }),
+                Ok(Err(why)) => json!({ "name": name, field: [], "error": why }),
+                Err(_) => json!({ "name": name, field: [], "error": stopped }),
+            })
+            .collect()
+    })
+}
+
 /// Make the call, and once more if the device was not reached or did not answer. The second
 /// failure says "may have arrived" if either attempt may have. `before_redial` sees the first
 /// failure.

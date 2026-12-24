@@ -48,6 +48,8 @@
 mod attach;
 pub mod chunk;
 mod client;
+#[cfg(feature = "companion")]
+pub mod companion;
 pub mod contract;
 pub mod crash_latch;
 mod discovery;

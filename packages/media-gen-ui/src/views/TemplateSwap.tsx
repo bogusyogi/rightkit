@@ -85,7 +85,7 @@ export function TemplateSwap({ onNavigate }: { onNavigate: (view: ViewId) => voi
         <div className="setting" style={{ borderTop: 0 }}><b style={{ fontSize: 12.5 }}>New template</b></div>
         <div style={{ padding: '0 12px 12px', display: 'grid', gap: 8 }}>
           <Input aria-label="Base media file path or URL" placeholder="A local image or video file, or an https:// link" value={source} onChange={(e) => setSource(e.target.value)} spellCheck={false} disabled={busy} />
-          {isUrl(source) ? <p style={{ fontSize: 11.5, margin: 0 }}>Links need {hostAppName()}; if it is not available {hostAppName()} says so and you can import a local file instead.</p> : null}
+          {isUrl(source) ? <p style={{ fontSize: 11.5, margin: 0 }}>Links need a downloader; if there is none, {hostAppName()} says so and you can import a local file instead.</p> : null}
           <Input aria-label="Template name" placeholder="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} disabled={busy} />
           <textarea className="rk-input" aria-label="Swap prompt" placeholder="What to swap, e.g. Replace the person with the new subject." value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={2} disabled={busy} />
           <div><Button type="button" variant="primary" disabled={busy || !canImport(source, prompt)} onClick={create}>Create template</Button></div>

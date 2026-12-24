@@ -105,3 +105,17 @@ extension CompactText {
         return line.count > limit ? String(line.prefix(limit)) + "…" : line
     }
 }
+
+extension CompactText {
+    /// The start and the end of the text around an ellipsis, `limit` characters in all.
+    public static func middle(_ text: String, limit: Int) -> String {
+        if text.count <= limit { return text }
+        return "\(text.prefix(limit / 2))…\(text.suffix((limit - 1) / 2))"
+    }
+
+    /// The text with a capital first letter, and the rest in lower case when asked for.
+    public static func capitalized(_ text: String, lowercasingRest: Bool = false) -> String {
+        let rest = String(text.dropFirst())
+        return text.prefix(1).uppercased() + (lowercasingRest ? rest.lowercased() : rest)
+    }
+}

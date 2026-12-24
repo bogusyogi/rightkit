@@ -11,7 +11,8 @@ use serde_json::Value;
 use crate::circle::CIRCLE_REVOKE_TTL_MS;
 use crate::host_support::OutboxEntry;
 use crate::link::DeviceLink;
-use crate::{DevicePlatform, PairedDevice, Registry};
+use crate::policy::is_phone;
+use crate::{PairedDevice, Registry};
 
 /// A fresh message is retried soon until it is this old.
 const QUICK_AGE_MS: u64 = 10 * 60 * 1000;
@@ -172,11 +173,7 @@ pub fn pump(outbox: &Outbox<'_>, removal_method: &str, host: &dyn PumpHost) -> b
 
 /// Whether circle messages are sent to this device: active and not a phone.
 pub fn pushable(record: &PairedDevice) -> bool {
-    record.is_active()
-        && !matches!(
-            record.device.platform,
-            DevicePlatform::Ios | DevicePlatform::Android
-        )
+    record.is_active() && !is_phone(record)
 }
 
 /// Who hears of the newly paired `new_id`.
