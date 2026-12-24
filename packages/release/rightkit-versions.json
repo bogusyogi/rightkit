@@ -39,7 +39,7 @@
     "@rightkit/license": "0.3.7",
     "@rightkit/lint": "0.2.4",
     "@rightkit/logs": "0.1.10",
-    "@rightkit/mail-ui": "0.4.6",
+    "@rightkit/mail-ui": "0.5.0",
     "@rightkit/markdown-editor": "0.4.4",
     "@rightkit/media-gen-ui": "0.3.0",
     "@rightkit/media-ui": "0.3.13",
@@ -64,7 +64,7 @@
     "@rightkit/vault-web": "0.3.0",
     "@rightkit/video-ui": "0.2.2",
     "@rightkit/waitlist-worker": "0.1.2",
-    "@rightkit/workspace-ui": "0.4.1"
+    "@rightkit/workspace-ui": "0.5.0"
   },
   "legacyNpm": {
     "@rightkit/agent-ui-approvals": [
