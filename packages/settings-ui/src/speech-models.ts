@@ -501,15 +501,18 @@ export function useSpeechModelReady(
 ) {
   const [attempt, setAttempt] = useState(0);
   const [model, setModel] = useState<{ ready: boolean; error?: unknown } | null>(null);
+  // Held in a ref: a client built on every render must not ask again for every answer.
+  const host = useRef(client);
+  host.current = client;
   useEffect(() => {
     if (!enabled) return;
     let current = true;
     setModel(null);
-    void (usesAlt ? client.altStatus().then(altModelReady) : client.localStatus().then(localModelReady)).then(
+    void (usesAlt ? host.current.altStatus().then(altModelReady) : host.current.localStatus().then(localModelReady)).then(
       (ready) => { if (current) setModel({ ready }); },
       (error: unknown) => { if (current) setModel({ ready: false, error }); },
     );
     return () => { current = false; };
-  }, [client, enabled, usesAlt, attempt]);
+  }, [enabled, usesAlt, attempt]);
   return { model, retry: () => setAttempt((n) => n + 1) };
 }
