@@ -20,7 +20,10 @@ import {
   withExecutionBackend,
 } from "@rightkit/agent-ui-components/components/useSidebarSessions";
 import { fixedRowWindow, useVirtualRows } from "@rightkit/agent-ui-components/components/useVirtualRows";
-import { useComposerMenus } from "@rightkit/agent-ui-components/hooks/composer/useComposerMenus";
+import { offersCompaction } from "@rightkit/agent-ui-components/components/app/composerBarHelpers";
+import { pasteIntoComposer } from "@rightkit/agent-ui-components/lib/composer/attachmentFiles";
+import { composerPromptKey, externalConductorName, modelMenuActions } from "@rightkit/agent-ui-components/hooks/composer/useComposerSelection";
+import { conductorRowState, useComposerMenus } from "@rightkit/agent-ui-components/hooks/composer/useComposerMenus";
 import { attestationAge, harnessTarget } from "@rightkit/agent-ui-components/hooks/useHarnessStatus";
 import { shownAgents } from "@rightkit/agent-ui-components/components/app/composerIsland/useActivityStack";
 import { attentionActionBlocked } from "@rightkit/agent-ui-components/components/attention/useAttentionPanel";
@@ -28,7 +31,7 @@ import { browserControls } from "@rightkit/agent-ui-components/components/browse
 import { deliveryTrustLabel } from "@rightkit/agent-ui-components/components/delivery/useDeliveryPanel";
 import { canDecideChanges } from "@rightkit/agent-ui-components/components/review/useReviewPane";
 import { agentProgress } from "@rightkit/agent-ui-components/components/run/runFacts";
-import { remoteFormExits } from "@rightkit/agent-ui-components/hooks/useRecoveryScreen";
+import { recoveryView, remoteFormExits } from "@rightkit/agent-ui-components/hooks/useRecoveryScreen";
 import { templateRowState } from "@rightkit/agent-ui-components/hooks/useTemplatePicker";
 import { navItemForTab } from "@rightkit/agent-ui-components/components/settings/types";
 import { codeLineNumber } from "@rightkit/agent-ui-components/components/codeLines";
@@ -357,4 +360,51 @@ test("sub-agents show only while working, and a concrete model removes the condu
   assert.deepEqual([open.showConductorMenu, open.expandedFlyout], [true, option]);
   const replaced = drive(menus([option], true), [press])[1];
   assert.deepEqual([replaced.showConductorMenu, replaced.expandedFlyout], [false, undefined]);
+});
+
+test("recovery offers only what the variant allows and the host can do", () => {
+  const offers = (variant, hasRetry, localAvailable) => {
+    const view = recoveryView({ variant, hostLabel: "box", hasRetry, localAvailable });
+    return [view.serverAddress, view.offersRetry, view.offersLocal];
+  };
+  assert.deepEqual(offers("remote-unreachable", true, true), ["box", true, true]);
+  assert.deepEqual(offers("local-unavailable", false, false), [undefined, false, false]);
+  assert.equal(offers("remote-wrong-service", true, true)[1], false);
+});
+
+test("a conductor row explains itself only when it cannot be used", () => {
+  const option = { kind: "b", available: true, models: [{ id: "m" }], unavailableReason: "stale" };
+  assert.deepEqual(conductorRowState(option, "b", "b"), { selected: true, hasModels: true, expanded: true, unavailableReason: null });
+  assert.deepEqual(conductorRowState({ ...option, available: false }, "native", "b"), { selected: false, hasModels: false, expanded: false, unavailableReason: "stale" });
+});
+
+test("menu picks apply and close, and only a row with models opens its submenu", () => {
+  const picked = [];
+  const seen = drive(menus([]), [
+    (menu) => menu.togglePermissionMenu(),
+    (menu) => menu.choosePermissionMode("plan", (mode) => picked.push(mode)),
+    (menu) => menu.openConductorModels({ kind: "c", available: true }),
+    (menu) => menu.openConductorModels({ kind: "b", available: true, models: [{ id: "m" }] }),
+  ]);
+  assert.deepEqual(seen.map((menu) => menu.showPermissionMenu).slice(0, 3), [false, true, false]);
+  assert.equal(seen.at(-1).expandedConductorKind, "b");
+  assert.deepEqual(picked, ["plan"]);
+});
+
+test("composer notices and offers", () => {
+  assert.deepEqual([[true, true], [false, true], [false, false]].map(([goal, fresh]) => composerPromptKey(goal, fresh)), ["goal", "fresh", "session"]);
+  assert.equal(externalConductorName("native", []), null);
+  assert.equal(externalConductorName("claude", [{ kind: "claude", label: "Claude" }]), "Claude");
+  assert.deepEqual([offersCompaction(() => {}, true), offersCompaction(undefined, true), offersCompaction(() => {}, false)], [true, false, false]);
+  const order = [];
+  modelMenuActions({ activeConductor: "native", close: () => order.push("close"), onOpenModelSettings: () => order.push("settings") }).openModelSettings();
+  assert.deepEqual(order, ["close", "settings"]);
+});
+
+test("a disabled composer takes no paste", () => {
+  const seen = [];
+  const event = { clipboardData: { items: [] } };
+  pasteIntoComposer(true, event, () => seen.push("image"), () => seen.push("text"));
+  pasteIntoComposer(false, event, () => seen.push("image"), () => seen.push("text"));
+  assert.deepEqual(seen, ["text"]);
 });

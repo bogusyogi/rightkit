@@ -1,5 +1,7 @@
 import { projectConnectionError } from "@rightkit/agent-ui-core/lib/connection/connectionErrorProjection";
 import {
+  formatRecoveryHost,
+  getRecoveryConfig,
   resolveRecoveryNextStep,
   type RecoveryVariant,
 } from "@rightkit/agent-ui-core/lib/connection/recovery/recoveryPolicy";
@@ -77,6 +79,32 @@ export function connectionRecovery<Config extends { url: string }>({
 export function useConnectionRecovery<Config extends { url: string }>(options: ConnectionRecoveryOptions<Config>) {
   const [showRemoteForm, setShowRemoteForm] = useState(false);
   return connectionRecovery({ ...options, showRemoteForm, setShowRemoteForm });
+}
+
+/**
+ * What the recovery view shows for a variant: a server address only for a remote one, and Retry and the local way out
+ * only when the variant allows them and the host can act on them.
+ */
+export function recoveryView({
+  variant,
+  hostLabel,
+  hostUrl,
+  hasRetry,
+  localAvailable,
+}: {
+  variant: RecoveryVariant;
+  hostLabel?: string;
+  hostUrl?: string;
+  hasRetry: boolean;
+  localAvailable: boolean;
+}) {
+  const config = getRecoveryConfig(variant, hostLabel, hostUrl);
+  return {
+    config,
+    serverAddress: config.iconKey === "remote" ? formatRecoveryHost(hostLabel, hostUrl) : undefined,
+    offersRetry: config.showRetry && hasRetry,
+    offersLocal: config.showUseLocal && localAvailable,
+  };
 }
 
 /** Where the remote form's two ways out lead: a host that gives no dedicated handler gets the older one. */

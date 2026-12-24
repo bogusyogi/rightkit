@@ -174,6 +174,16 @@ export function routeComposerPaste<E extends { clipboardData: DataTransfer }>(
   else otherwise(event);
 }
 
+/** A disabled composer takes no paste. */
+export function pasteIntoComposer<E extends { clipboardData: DataTransfer }>(
+  disabled: boolean,
+  event: E,
+  stageImages: (event: E) => void,
+  otherwise: (event: E) => void,
+) {
+  if (!disabled) routeComposerPaste(event, stageImages, otherwise);
+}
+
 export function isAttachmentUnavailable(state: string): boolean {
   return state === "error" || state === "lost";
 }

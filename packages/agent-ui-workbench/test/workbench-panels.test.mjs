@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { buildStageDiffHunkPayload, looksLikeDiff, parseDiffHunks, parseDiffRows } from "@rightkit/agent-ui-hooks/components/workbench/diffModel";
 import { deletePlanStep, movePlanStep, parseEditablePlan, updatePlanStep } from "../dist/components/workbench/planEditing.js";
 import { buildStructuredQuestionAnswers, submitStructuredAnswers } from "../dist/components/workbench/structuredAnswers.js";
-import { turnResultSections } from "../dist/components/workbench/useResultSummary.js";
+import { turnResultSections, turnTestsReading } from "../dist/components/workbench/useResultSummary.js";
 import { driverStripButtons } from "../dist/components/workbench/useDriverLifecycleStrip.js";
 import { scheduleIdFixed } from "../dist/components/runtime/scheduleDraft.js";
 import { canRefreshTriggers, triggerIdLocked } from "../dist/components/runtime/useWebhookTriggers.js";
@@ -177,9 +177,18 @@ test("only a run with an artifact opens one, and a bound spec is not bound again
 
 test("a goal check replaces the reviewer, and an unknown reviewer is not shown", () => {
   const reviewer = { role: "reviewer", model: null };
-  assert.deepEqual(turnResultSections({ goalVerification: "failed", reviewer, changedFiles: 2 }), { goalCheck: "failed", reviewedBy: undefined, hasChanges: true });
-  assert.deepEqual(turnResultSections({ goalVerification: null, reviewer: null, changedFiles: 0 }), { goalCheck: null, reviewedBy: null, hasChanges: false });
-  assert.equal(turnResultSections({ goalVerification: undefined, reviewer: undefined, changedFiles: 0 }).reviewedBy, undefined);
+  const entries = [{ additions: 2, deletions: 1 }];
+  assert.deepEqual(turnResultSections({ goalVerification: "failed", reviewer, entries }), {
+    goalCheck: "failed", reviewedBy: undefined, changes: { files: 1, additions: 2, deletions: 1 }, hasChanges: true,
+  });
+  assert.deepEqual(turnResultSections({ goalVerification: null, reviewer, entries: undefined }).reviewedBy, { role: "reviewer", name: "reviewer" });
+  assert.equal(turnResultSections({ goalVerification: null, reviewer: null, entries: [] }).reviewedBy, null);
+  assert.equal(turnResultSections({ goalVerification: undefined, reviewer: undefined, entries: [] }).hasChanges, false);
+});
+
+test("a failed run reads the runner's words over the count", () => {
+  assert.deepEqual(turnTestsReading({ failed: 2, passed: 1, outcome: "failed", words: "2 broke" }), { failed: true, words: "2 broke", count: 2 });
+  assert.deepEqual(turnTestsReading({ failed: 0, passed: 3, outcome: "passed", words: "ok" }), { failed: false, words: null, count: 3 });
 });
 
 test("incomplete answers are never submitted", () => {

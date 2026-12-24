@@ -38,19 +38,31 @@ export function useRunReviewer(
 
 /**
  * What a result card offers. A goal check stands in for the reviewer, a reviewer that is not yet known is not shown,
- * and the actions on changes are offered only when files changed.
+ * the model names a reviewer before its role does, and the actions on changes are offered only when files changed.
  */
 export function turnResultSections({
   goalVerification,
   reviewer,
-  changedFiles,
+  entries,
 }: {
   goalVerification: string | null | undefined;
   reviewer: RunReviewer | null | undefined;
-  changedFiles: number;
+  entries: ReadonlyArray<{ additions: number; deletions: number }> | null | undefined;
 }) {
   const goalCheck = goalVerification ? goalVerificationState(goalVerification) : null;
-  return { goalCheck, reviewedBy: goalCheck ? undefined : reviewer, hasChanges: changedFiles > 0 };
+  const changed = entries ?? [];
+  return {
+    goalCheck,
+    reviewedBy: goalCheck ? undefined : reviewer && { role: reviewer.role, name: reviewer.model ?? reviewer.role },
+    changes: { files: changed.length, ...totalChanges(changed) },
+    hasChanges: changed.length > 0,
+  };
+}
+
+/** What a turn's test figure reads: a failure shows the runner's own words over the count. */
+export function turnTestsReading(tests: { failed: number; passed: number; outcome: string; words?: string | null }) {
+  const failed = turnTestsFailed(tests);
+  return { failed, words: failed ? tests.words || null : null, count: failed ? tests.failed : tests.passed };
 }
 
 export function totalChanges(

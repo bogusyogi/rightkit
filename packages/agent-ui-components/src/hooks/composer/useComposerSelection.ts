@@ -17,6 +17,18 @@ export type EffortTier = "faster" | "balanced" | "deeper";
 export function modelPromptKey(modelUnavailable: boolean, modelOptionsCount: number): "connect" | "choose" {
   return !modelUnavailable && modelOptionsCount === 0 ? "connect" : "choose";
 }
+/** Which prompt the empty editor shows: goal mode wins over a fresh session. */
+export function composerPromptKey(showGoalComposer: boolean, fresh: boolean): "goal" | "fresh" | "session" {
+  if (showGoalComposer) return "goal";
+  return fresh ? "fresh" : "session";
+}
+
+/** The name of the external conductor bringing its own model, or nothing while the native one conducts. */
+export function externalConductorName(activeConductor: DriverKind, conductorOptions: ConductorOption[]): string | null {
+  if (activeConductor === "native") return null;
+  return conductorOptions.find((option) => option.kind === activeConductor)?.label ?? activeConductor;
+}
+
 export const EFFORT_TIERS: readonly EffortTier[] = ["faster", "balanced", "deeper"];
 export function effortTier(effort: ComposerEffort): EffortTier {
   return effort === "smarter" ? "deeper" : effort;
@@ -137,6 +149,7 @@ export function modelMenuActions({
   onConductorModelChange,
   onConductorModelSelect,
   onSelectAccount,
+  onOpenModelSettings,
 }: {
   activeConductor: DriverKind;
   close: () => void;
@@ -145,8 +158,13 @@ export function modelMenuActions({
   onConductorModelChange: (modelId: string) => void;
   onConductorModelSelect: (kind: ExternalDriverKind, modelId: string) => void;
   onSelectAccount?: (accountId: string) => void;
+  onOpenModelSettings?: () => void;
 }) {
   return {
+    openModelSettings() {
+      close();
+      onOpenModelSettings?.();
+    },
     chooseSelection(selection: InferenceSelection) {
       onSelectionChange?.(selection);
       close();
