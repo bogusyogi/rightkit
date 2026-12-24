@@ -154,20 +154,25 @@ export function useTerminalPaneLayout({
     Math.min(MAX_PANE_WIDTH, safeViewportWidth() * MAX_PANE_WIDTH_FRACTION),
   );
 
-  // The output as last drawn. The pane follows new output unless the reader has scrolled up.
-  const drawn = useRef<{ node: HTMLPreElement; processId: string | undefined; text: string | null; height: number } | null>(null);
+  // The output as last drawn. The pane follows new output while the reader's last scroll left it at the
+  // bottom: a pane or window that changes size scrolls nothing, so it does not end the following.
+  const drawn = useRef<{ node: HTMLPreElement; processId: string | undefined; text: string | null } | null>(null);
+  const atEnd = useRef(true);
+  const noteScroll = useCallback((event: Event) => {
+    const node = event.currentTarget as HTMLPreElement;
+    atEnd.current = node.scrollTop + node.clientHeight >= node.scrollHeight - 8;
+  }, []);
   useEffect(() => {
     const node = outputRef.current;
     if (!node) return;
     const processId = selectedProcess?.id;
     const before = drawn.current;
+    if (before?.node !== node) node.addEventListener("scroll", noteScroll);
     const other = !before || before.node !== node || before.processId !== processId;
-    if (other || (before.text !== node.textContent && node.scrollTop + node.clientHeight >= before.height - 8)) {
-      node.scrollTop = node.scrollHeight;
-    }
-    drawn.current = { node, processId, text: node.textContent, height: node.scrollHeight };
+    if (other) atEnd.current = true;
+    if (atEnd.current && (other || before.text !== node.textContent)) node.scrollTop = node.scrollHeight;
+    drawn.current = { node, processId, text: node.textContent };
   });
-
   return {
     ...terminalControls({
       processId: selectedProcess?.id ?? null,

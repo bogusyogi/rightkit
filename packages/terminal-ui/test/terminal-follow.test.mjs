@@ -23,7 +23,8 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", {
     return this.textContent.split("\n").length * 10;
   },
 });
-Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 50 });
+let shown = 50;
+Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => shown });
 
 const root = createRoot(dom.window.document.getElementById("root"));
 after(async () => act(async () => root.unmount()));
@@ -39,7 +40,12 @@ test("output that arrives later is followed until the reader scrolls up", async 
   await draw(40);
   const node = dom.window.document.getElementById("root").firstChild;
   assert.equal(node.scrollTop, 400);
+  // A smaller pane scrolls nothing: it is still following.
+  shown = 30;
+  await draw(50);
+  assert.equal(node.scrollTop, 500);
   node.scrollTop = 100;
+  node.dispatchEvent(new dom.window.Event("scroll"));
   await draw(60);
   assert.equal(node.scrollTop, 100);
 });
