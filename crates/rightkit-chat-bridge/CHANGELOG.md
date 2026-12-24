@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- `chat::asking`: the chat a command line runs in (`session_chat`, `with_from_chat`, `verified_label`), from the app; written, not compiled.
 
 - Fix: a chat store file that cannot be read is no longer replaced by an empty one (state files, inbox and receipt cursors, inbox and receipt lists, refused messages). The call fails instead. Not compiled here.
 - Fix: `links.json` is never replaced when it cannot be read or does not parse, and adding or removing a link holds its lock for the whole edit. `chat link` and `chat unlink` report the error.

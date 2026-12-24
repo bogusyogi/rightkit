@@ -89,3 +89,20 @@ pub fn age_text(seconds: u64) -> String {
 pub fn without_controls(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
+
+/// How long ago something started, in the coarsest whole unit from a minute up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Elapsed {
+    Hours(i64),
+    Minutes(i64),
+}
+
+/// The time since `since` (Unix seconds); `None` under a minute.
+pub fn elapsed_since(since: i64) -> Option<Elapsed> {
+    let now = crate::health::since_epoch().map_or(0, |d| d.as_secs() as i64);
+    match (now - since).max(0) {
+        secs if secs >= 3600 => Some(Elapsed::Hours(secs / 3600)),
+        secs if secs >= 60 => Some(Elapsed::Minutes(secs / 60)),
+        _ => None,
+    }
+}

@@ -30,6 +30,7 @@ ruzstd = "0.9.1"
 sysinfo = { version = "0.40" }
 rightkit-app-host = { version = "0.1.0", path = "../rightkit-app-host" }
 rightkit-ai-accounts = { version = "0.1.0", path = "../rightkit-ai-accounts" }
+rightkit-env = { version = "0.1.0", path = "../rightkit-env" }
 rightkit-device-link-types = { version = "0.1.5", path = "../rightkit-device-link-types" }
 rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }

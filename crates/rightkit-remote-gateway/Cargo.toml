@@ -29,6 +29,8 @@ rightkit-approvals = { version = "0.2.0", default-features = false, path = "../r
 rightkit-agent-gateway = { version = "0.4.1", default-features = false, path = "../rightkit-agent-gateway" }
 rightkit-chat-bridge = { version = "0.3.0", path = "../rightkit-chat-bridge" }
 rightkit-device-link-types = { version = "0.1.5", path = "../rightkit-device-link-types" }
+# The phone service's chat types and request parameters (`chat_phone`, `screen::spot_call`).
+rightkit-device-link-core = { version = "0.2.0", path = "../rightkit-device-link-core" }
 rightkit-system-monitor = { version = "0.3.5", path = "../rightkit-system-monitor" }
 rightkit-automation = { version = "0.7.15", default-features = false, path = "../rightkit-automation" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }

@@ -2,6 +2,8 @@
 
 ## 0.2.0 (unpublished)
 
+- `cli`: the browser command line (arguments as requests and the owner waits), from the app; written, not compiled.
+- `Browser::phone_call` (a paired phone's `browser.*` requests), from the app; written, not compiled.
 - **Breaking:** requires `rightkit-remote-gateway` 0.2; its `Settings` and `clean_site` are in the public API.
 Written, not compiled. Needs `rightkit-remote-gateway` 0.2.0.
 
