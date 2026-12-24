@@ -62,6 +62,20 @@ pub struct TbenchTask {
     pub expected_pass_rate: f64,
 }
 
+/// Runs `cli.sh` as found, then with a `PATH` that holds no `jq`.
+const TB009_TEST: &str = r#"#!/bin/bash
+python=$(python3 -c 'import sys; print(sys.executable)' 2>/dev/null || python -c 'import sys; print(sys.executable)')
+mkdir -p nojq
+for tool in python python3; do
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$python" > "nojq/$tool"
+done
+for tool in cat grep sed env; do
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v $tool)" > "nojq/$tool"
+done
+chmod +x nojq/*
+bash cli.sh | grep -q '"key"' && PATH="$PWD/nojq" "$BASH" cli.sh | grep -q '"key"' && echo PASS || echo FAIL
+"#;
+
 /// The canonical the host app internal task catalog for promotion targeting.
 pub struct TbenchCatalog;
 
@@ -75,10 +89,10 @@ impl TbenchCatalog {
                 id: "tb-001".into(),
                 category: TbenchCategory::BugFix,
                 difficulty: TbenchDifficulty::Easy,
-                prompt: "The function `add(a, b)` in `math.py` returns `a - b` instead of `a + b`. Fix it and ensure the test `test_add.py` passes.".into(),
+                prompt: "The function `add(a, b)` in `mathops.py` returns `a - b` instead of `a + b`. Fix it and ensure the test `test_add.py` passes.".into(),
                 setup_files: vec![
-                    ("math.py".into(), "def add(a, b):\n    return a - b\n".into()),
-                    ("test_add.py".into(), "from math import add\ndef test_add():\n    assert add(2, 3) == 5\n".into()),
+                    ("mathops.py".into(), "def add(a, b):\n    return a - b\n".into()),
+                    ("test_add.py".into(), "from mathops import add\ndef test_add():\n    assert add(2, 3) == 5\n".into()),
                 ],
                 verify_command: "python -m pytest test_add.py -q".into(),
                 expected_pass_rate: 0.95,
@@ -101,7 +115,8 @@ impl TbenchCatalog {
                 difficulty: TbenchDifficulty::Hard,
                 prompt: "Implement a correct, O(n log n) merge sort in `sort.rs`. The function signature must be `pub fn merge_sort(arr: &mut Vec<i32>)`. Tests in `sort_test.rs` must pass.".into(),
                 setup_files: vec![
-                    ("sort_test.rs".into(), "// tests that will be injected by the runner".into()),
+                    ("Cargo.toml".into(), "[package]\nname = \"merge-sort-task\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"sort.rs\"\n\n[[test]]\nname = \"sort_test\"\npath = \"sort_test.rs\"\n\n[workspace]\n".into()),
+                    ("sort_test.rs".into(), "use merge_sort_task::merge_sort;\n\n#[test]\nfn sorts() {\n    for len in [0, 1, 2, 3, 100, 10_001] {\n        let mut arr: Vec<i32> = (0..len).map(|i| (i * 7919 + 13) % 101 - 50).collect();\n        let mut expected = arr.clone();\n        expected.sort();\n        merge_sort(&mut arr);\n        assert_eq!(arr, expected);\n    }\n}\n".into()),
                 ],
                 verify_command: "cargo test --test sort_test".into(),
                 expected_pass_rate: 0.55,
@@ -159,10 +174,11 @@ impl TbenchCatalog {
                 difficulty: TbenchDifficulty::Easy,
                 prompt: "Add a docstring to every public function in `utils.js` describing its parameters, return value, and one example. Functions: `formatDate`, `parseCSV`, `deepClone`.".into(),
                 setup_files: vec![
-                    ("utils.js".into(), "function formatDate(d) { return d.toISOString().split('T')[0]; }\nfunction parseCSV(s) { return s.split('\\n').map(l=>l.split(',')); }\nfunction deepClone(o) { return JSON.parse(JSON.stringify(o)); }\n".into()),
+                    ("utils.js".into(), "function formatDate(d) { return d.toISOString().split('T')[0]; }\nfunction parseCSV(s) { return s.split('\\n').map(l=>l.split(',')); }\nfunction deepClone(o) { return JSON.parse(JSON.stringify(o)); }\nmodule.exports = { formatDate, parseCSV, deepClone };\n".into()),
+                    ("check_docs.js".into(), "const src = require('fs').readFileSync('utils.js', 'utf8');\nfor (const name of ['formatDate', 'parseCSV', 'deepClone']) {\n  const documented = new RegExp('/\\\\*\\\\*(?:(?!\\\\*/)[\\\\s\\\\S])*\\\\*/\\\\s*(?:export\\\\s+)?function\\\\s+' + name + '\\\\b');\n  if (!documented.test(src)) { console.error(name + ' has no doc comment'); process.exit(1); }\n}\n".into()),
                     ("test_utils.js".into(), "const {formatDate,parseCSV,deepClone}=require('./utils');\nconst d=new Date('2026-01-01');\nconsole.assert(formatDate(d)==='2026-01-01');\n".into()),
                 ],
-                verify_command: "node test_utils.js && node -e \"const u=require('./utils'); if(!u.formatDate.toString().includes('/**')) process.exit(1)\"".into(),
+                verify_command: "node test_utils.js && node check_docs.js".into(),
                 expected_pass_rate: 0.80,
             },
             TbenchTask {
@@ -172,7 +188,7 @@ impl TbenchCatalog {
                 prompt: "The script `cli.sh` fails with 'command not found: jq'. Fix it to handle the case where `jq` is not installed by falling back to Python's `json.tool`. Tests verify both paths.".into(),
                 setup_files: vec![
                     ("cli.sh".into(), "#!/bin/bash\necho '{\"key\":\"value\"}' | jq .\n".into()),
-                    ("test_cli.sh".into(), "#!/bin/bash\nbash cli.sh | grep -q '\"key\"' && echo PASS || echo FAIL\n".into()),
+                    ("test_cli.sh".into(), TB009_TEST.into()),
                 ],
                 verify_command: "bash test_cli.sh | grep -q PASS".into(),
                 expected_pass_rate: 0.65,
@@ -184,7 +200,7 @@ impl TbenchCatalog {
                 prompt: "Implement a streaming CSV-to-JSON converter in `converter.py` that handles files >1GB without loading them into memory. Output one JSON object per line (JSONL). Tests use a 10MB file.".into(),
                 setup_files: vec![
                     ("gen_test_csv.py".into(), "import csv,io\nf=io.StringIO()\nw=csv.writer(f)\nw.writerow(['name','age','city'])\nfor i in range(100000):\n    w.writerow([f'user{i}',i%100,f'city{i%50}'])\nwith open('test.csv','w') as out:\n    out.write(f.getvalue())\n".into()),
-                    ("test_converter.py".into(), "import subprocess,json,os\nos.system('python gen_test_csv.py')\nresult=subprocess.run(['python','converter.py','test.csv'],capture_output=True,text=True)\nlines=result.stdout.strip().split('\\n')\nassert len(lines)==100000\nassert json.loads(lines[0])['name']=='user0'\n".into()),
+                    ("test_converter.py".into(), "import subprocess,json,os\ndef test_converter():\n    os.system('python gen_test_csv.py')\n    result=subprocess.run(['python','converter.py','test.csv'],capture_output=True,text=True)\n    lines=result.stdout.strip().split('\\n')\n    assert len(lines)==100000\n    assert json.loads(lines[0])['name']=='user0'\n".into()),
                 ],
                 verify_command: "python -m pytest test_converter.py -q".into(),
                 expected_pass_rate: 0.35,
@@ -251,5 +267,47 @@ mod tests {
             );
             assert!(task.expected_pass_rate >= 0.0 && task.expected_pass_rate <= 1.0);
         }
+    }
+
+    #[test]
+    fn python_tasks_can_be_passed_by_a_correct_answer() {
+        for task in TbenchCatalog::all_tasks() {
+            for (name, content) in &task.setup_files {
+                // pytest has loaded the standard `math` before the test imports it.
+                assert_ne!(name, "math.py", "{}", task.id);
+                // pytest fails a file in which it collects nothing.
+                if task.verify_command.contains(&format!("pytest {name}")) {
+                    assert!(content.contains("def test_"), "{} {name}", task.id);
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_jq_task_fails_unchanged_and_passes_with_a_fallback() {
+        let task = TbenchCatalog::all_tasks()
+            .into_iter()
+            .find(|task| task.id == "tb-009")
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for (name, content) in &task.setup_files {
+            std::fs::write(dir.path().join(name), content).unwrap();
+        }
+        let passes = || {
+            std::process::Command::new("bash")
+                .args(["-c", &task.verify_command])
+                .current_dir(dir.path())
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(!passes(), "the unchanged script must fail");
+        std::fs::write(
+            dir.path().join("cli.sh"),
+            "#!/bin/bash\nif command -v jq >/dev/null; then f='jq .'; else f='python3 -m json.tool'; fi\necho '{\"key\":\"value\"}' | $f\n",
+        )
+        .unwrap();
+        assert!(passes(), "a script with a fallback must pass");
     }
 }

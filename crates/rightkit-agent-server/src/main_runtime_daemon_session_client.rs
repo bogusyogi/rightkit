@@ -148,7 +148,13 @@ impl DaemonSessionClient {
             .await
             .map_err(|error| format!("read hooks status: {error}"))?;
         if !rightkit_agent_daemon::http_client::is_success(response.status) {
-            return Err(format!("read hooks status: HTTP {}", response.status));
+            let status = response.status;
+            let reason = response
+                .json::<Value>()
+                .ok()
+                .and_then(|body| body["error"].as_str().map(str::to_owned))
+                .unwrap_or_default();
+            return Err(format!("read hooks status: HTTP {status} {reason}"));
         }
         response
             .json::<Value>()

@@ -1572,7 +1572,7 @@ impl SessionExecutionHost {
 
     async fn hooks_status(&self) -> Result<serde_json::Value, String> {
         match self {
-            Self::Inline(_) => Ok(crate::hooks::current_hook_status_value()),
+            Self::Inline(_) => crate::hooks::current_hook_status_value(),
             Self::Service(host) => host.client.hooks_status().await,
         }
     }
