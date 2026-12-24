@@ -23,6 +23,8 @@ impl From<Refused> for Failed {
 
 #[test]
 fn an_approved_character_batch_hands_the_token_to_its_lock() {
+    // The test must never read the real keychain; this is its own process.
+    std::env::set_var("RIGHTKIT_NO_KEYCHAIN", "1");
     register_approval_kinds();
     rightkit_media_gen_approvals::install_consent_check();
     let dir = std::env::temp_dir().join(format!("rk-batch-upload-{}", std::process::id()));
