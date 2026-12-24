@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::pending::text;
 use crate::worker::{Choice, Shell, first, locked, spawn};
 
 const EVERY: Duration = Duration::from_secs(5);
@@ -319,10 +320,6 @@ fn decide(host: &impl BrowserHost, request: &SignInRequest, approve: bool) -> Re
     )
     .map(|_| ())
     .map_err(|failure| failure.reason())
-}
-
-fn text(row: &Value, key: &str) -> Option<String> {
-    row.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
 fn sites_of(row: &Value) -> Vec<String> {

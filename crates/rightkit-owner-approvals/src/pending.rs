@@ -175,6 +175,6 @@ pub fn clip_line(text: &str, limit: usize) -> String {
     format!("{words}…")
 }
 
-fn text(row: &Value, key: &str) -> Option<String> {
+pub(crate) fn text(row: &Value, key: &str) -> Option<String> {
     row.get(key).and_then(Value::as_str).map(str::to_string)
 }
