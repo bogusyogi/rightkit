@@ -58,19 +58,42 @@ pub enum Action {
 
 type Item = Row<Action>;
 
+/// The name a file or folder row is titled with.
+fn file_label(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Whether what an "open" row names, an address as typed or else a file, starts with `http`.
+fn names_web(target: &str) -> bool {
+    match input::typed_target(target, None) {
+        Some(Target::Address) => target.starts_with("http"),
+        _ => file_label(Path::new(target)).starts_with("http"),
+    }
+}
+
 /// The mark a row shows where it has no file icon, from its section and what choosing it does.
 /// `own_section` is the application's section, whose rows open its pages: `pages` gives the
-/// marks of those, and any other page of it shows the drive.
-pub fn row_glyph(row: &Row<Action>, own_section: &str, pages: &[(&str, RowGlyph)]) -> RowGlyph {
+/// marks of those, and any other page of it shows the drive. A note row titled `new_note`, the
+/// words of [`Text::NewNote`], shows the compose mark.
+pub fn row_glyph(
+    row: &Row<Action>,
+    own_section: &str,
+    pages: &[(&str, RowGlyph)],
+    new_note: &str,
+) -> RowGlyph {
     match (row.section, &row.action) {
         ("answer", _) => RowGlyph::Calc,
-        ("open", Action::Open(target)) if target.starts_with("http") => RowGlyph::Globe,
+        ("open", Action::Open(target)) if names_web(target) => RowGlyph::Globe,
         ("open", _) => RowGlyph::Folder,
         ("quicklinks", _) => RowGlyph::Link,
         ("clipboard" | "files", _) => RowGlyph::Doc,
         ("snippets", _) => RowGlyph::Quote,
         ("commands", _) => RowGlyph::Terminal,
         ("notes", Action::NoteNew(_)) => RowGlyph::Compose,
+        ("notes", _) if row.title == new_note => RowGlyph::Compose,
         ("notes" | "dictionary", _) => RowGlyph::Note,
         ("actions", Action::AskChatGpt(_)) => RowGlyph::Bubble,
         ("actions", Action::AiAsk(_)) => RowGlyph::Sparkles,
@@ -539,10 +562,7 @@ fn open_rows<H: ResultHost>(host: H, text: &str) -> Vec<Item> {
         return Vec::new();
     }
     let shown = path.to_string_lossy().into_owned();
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| shown.clone());
+    let name = file_label(&path);
     vec![Item {
         icon: Some(shown.clone()),
         ..Item::new(
@@ -1152,7 +1172,7 @@ mod tests {
     fn mark(section: &'static str, action: Action) -> RowGlyph {
         let row = Item::new(section, String::new(), String::new(), action);
         let pages = [("cleanup", RowGlyph::Sparkles)];
-        row_glyph(&row, "own", &pages)
+        row_glyph(&row, "own", &pages, "New note")
     }
 
     #[test]
@@ -1161,10 +1181,20 @@ mod tests {
         assert_eq!(mark("open", address), RowGlyph::Globe);
         let folder = Action::Open("C:\\a".to_string());
         assert_eq!(mark("open", folder), RowGlyph::Folder);
+        let web_file = Action::Open("C:\\a\\httpd.conf".to_string());
+        assert_eq!(mark("open", web_file), RowGlyph::Globe);
+        let shouted = Action::Open("HTTP://a/httpd".to_string());
+        assert_eq!(mark("open", shouted), RowGlyph::Folder);
         let note = Action::NoteNew(String::new());
         assert_eq!(mark("notes", note), RowGlyph::Compose);
         let saved = Action::NoteEdit(String::new());
         assert_eq!(mark("notes", saved), RowGlyph::Note);
+        let edit = Action::NoteEdit(String::new());
+        let titled = Item::new("notes", "New note".to_string(), String::new(), edit);
+        assert_eq!(
+            row_glyph(&titled, "own", &[], "New note"),
+            RowGlyph::Compose
+        );
         assert_eq!(mark("own", Action::Page("cleanup")), RowGlyph::Sparkles);
         assert_eq!(mark("own", Action::Page("storage")), RowGlyph::Drive);
         assert_eq!(mark("running", Action::QuitAll), RowGlyph::Power);
