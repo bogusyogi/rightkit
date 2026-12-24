@@ -217,6 +217,15 @@ pub const WEEKLY_RADIUS: f32 = 37.5 * DESIGN;
 pub const WEEKLY_STROKE: f32 = 5.0 * DESIGN;
 /// The second ring's radius when it is drawn outside the main ring (the Mac's 65 px).
 pub const WEEKLY_OUTSIDE_RADIUS: f32 = 65.0 * DESIGN;
+
+/// The second ring's radius where the choice puts it; `None` draws none.
+pub fn second_ring_radius(ring: host::WeeklyRing) -> Option<f32> {
+    match ring {
+        host::WeeklyRing::Off => None,
+        host::WeeklyRing::Inside => Some(WEEKLY_RADIUS),
+        host::WeeklyRing::Outside => Some(WEEKLY_OUTSIDE_RADIUS),
+    }
+}
 /// The dashed second ring's dash and gap along the arc (the Mac's `[4, 2]` points).
 pub const WEEKLY_DASH: (f32, f32) = (4.0, 2.0);
 /// Space between neighbouring rings along the stack.

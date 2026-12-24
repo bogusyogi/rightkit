@@ -111,6 +111,10 @@ impl Tree {
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
+
+    pub fn items(&self) -> &[Element] {
+        &self.items
+    }
 }
 
 pub struct Snapshot {
@@ -149,10 +153,24 @@ pub fn clear(area: &'static str) {
 }
 
 pub fn shown(hwnd: HWND) -> Option<Bounds> {
-    // SAFETY: a plain query about a window handle; no pointer is involved.
-    if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+    if !visible(hwnd) {
         return None;
     }
+    frame(hwnd)
+}
+
+/// [`shown`] for a window held as its handle's value.
+pub fn shown_key(window: isize) -> Option<Bounds> {
+    shown(HWND(window as *mut core::ffi::c_void))
+}
+
+pub fn visible(hwnd: HWND) -> bool {
+    // SAFETY: a plain query about a window handle; no pointer is involved.
+    unsafe { IsWindowVisible(hwnd) }.as_bool()
+}
+
+/// Where the window is, whether or not it is visible.
+pub fn frame(hwnd: HWND) -> Option<Bounds> {
     let mut rect = RECT::default();
     // SAFETY: `rect` is a live, writable RECT.
     unsafe { GetWindowRect(hwnd, &mut rect) }.ok()?;
