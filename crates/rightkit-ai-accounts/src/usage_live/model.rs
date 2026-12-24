@@ -7,8 +7,6 @@ use rightkit_launcher::json::Value;
 pub trait Wording: Sync {
     fn window_label(&self, label: &WindowLabel) -> String;
     fn group_label(&self, group: &str) -> String;
-    /// The length a label held as text stands for, in seconds.
-    fn label_length(&self, label: &str) -> Option<u64>;
     fn session_limit_reached(&self) -> String;
     fn limit_reached(&self, label: &str) -> String;
     fn daily_pace_label(&self) -> String;
@@ -219,6 +217,19 @@ pub struct Usage {
 }
 
 impl Usage {
+    /// The first three plain readings (no group, known) as labels with whole percentages.
+    pub fn brief(&self) -> Vec<(&str, i32)> {
+        self.windows
+            .iter()
+            .filter(|window| window.group.is_none() && !window.unknown)
+            .take(3)
+            .map(|window| {
+                let percent = (window.fraction * 100.0).round() as i32;
+                (window.label.as_str(), percent)
+            })
+            .collect()
+    }
+
     pub const fn waiting() -> Self {
         Self {
             status: Status::Waiting,
@@ -270,14 +281,34 @@ impl Usage {
     }
 }
 
-fn label_length(wording: &dyn Wording, label: &WindowLabel) -> Option<u64> {
+/// The length an English limit label stands for, in seconds: `Weekly limit`, `Monthly limit` or
+/// `<count>m|h|d limit`. Readings saved without a length, and labels held as text, carry it only
+/// there.
+pub(super) fn english_length(label: &str) -> Option<u64> {
+    match label {
+        "Weekly limit" => return Some(7 * 86_400),
+        "Monthly limit" => return Some(30 * 86_400),
+        _ => {}
+    }
+    let body = label.strip_suffix(" limit")?;
+    let (count, unit) = body.split_at(body.find(|c: char| !c.is_ascii_digit())?);
+    let count: u64 = count.parse().ok()?;
+    match unit {
+        "m" => Some(count * 60),
+        "h" => Some(count * 3600),
+        "d" => Some(count * 86_400),
+        _ => None,
+    }
+}
+
+fn label_length(label: &WindowLabel) -> Option<u64> {
     match label {
         WindowLabel::Minutes(count) => Some(count * 60),
         WindowLabel::Hours(count) => Some(count * 3600),
         WindowLabel::Days(count) => Some(count * 86_400),
         WindowLabel::WeeklyLimit => Some(7 * 86_400),
         WindowLabel::MonthlyLimit => Some(30 * 86_400),
-        WindowLabel::Other(text) => wording.label_length(text),
+        WindowLabel::Other(text) => english_length(text),
         _ => None,
     }
 }
@@ -286,7 +317,7 @@ pub(super) fn worded(wording: &dyn Wording, found: Vec<windows::LimitWindow>) ->
     found
         .into_iter()
         .map(|window| LimitWindow {
-            length: label_length(wording, &window.label),
+            length: label_length(&window.label),
             key: window.key,
             group: window.group.map(|group| wording.group_label(&group)),
             label: wording.window_label(&window.label),

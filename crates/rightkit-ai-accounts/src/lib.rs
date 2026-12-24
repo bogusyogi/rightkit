@@ -38,5 +38,6 @@ pub mod runs;
 pub mod switcher;
 pub mod switcher_card;
 pub mod sync;
+pub mod sync_card;
 pub mod usage_live;
 pub mod usage_windows;

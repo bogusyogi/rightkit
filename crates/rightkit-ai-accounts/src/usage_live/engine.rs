@@ -1,9 +1,10 @@
 use super::model::{
     DAILY_PACE_KEY, Extras, LimitWindow, Provider, Status, Usage, Wording, block_of,
-    claude_windows, codex_credits_text, codex_windows, daily_pace, unknown_past_reset, worded,
+    claude_windows, codex_credits_text, codex_windows, daily_pace, english_length,
+    unknown_past_reset, worded,
 };
 use super::sources::{
-    self, CLAUDE_CONFIG_MAX_BYTES, CREDENTIAL_MAX_BYTES, CodexLogin, CodexTokens, REQUEST_TIMEOUT,
+    self, CLAUDE_CONFIG_MAX_BYTES, CREDENTIAL_MAX_BYTES, CodexLogin, REQUEST_TIMEOUT,
     RESPONSE_MAX_BYTES, claude_reset_credits, home, https_get,
 };
 use crate::account_match::{Weekly, plans_differ, weekly_differs};
@@ -77,7 +78,6 @@ pub trait UsageHost: Wording {
     fn mismatch_notice(&self, mismatch: Mismatch<'_>) -> String;
     /// Claude Desktop's config file was read, `bytes` long.
     fn desktop_bytes_read(&self, bytes: u64);
-    fn codex_tokens(&self) -> Result<CodexTokens, Status>;
     fn other_account_ids(&self, live: Option<&str>) -> Vec<String>;
     fn account_name_and_tag(&self, id: &str) -> Option<(String, String)>;
     fn account_label(&self, id: &str) -> String;
@@ -966,7 +966,7 @@ impl UsageEngine {
                 let label = w.get("label")?.as_str()?.to_string();
                 let length = match w.get("lengthSeconds").and_then(Value::as_f64) {
                     Some(seconds) => Some(seconds as u64),
-                    None => self.host.label_length(&label),
+                    None => english_length(&label),
                 };
                 Some(LimitWindow {
                     unknown: false,
@@ -1524,17 +1524,14 @@ impl UsageEngine {
     }
 
     fn poll_codex(&self, now: u64) -> Outcome {
-        let login = match self
-            .host
-            .codex_tokens()
-            .and_then(|tokens| sources::codex_login(tokens, now))
-        {
-            Ok(login) => login,
-            Err(status) => {
-                *lock(&self.codex_email) = None;
-                return Outcome::Failed(status);
-            }
-        };
+        let login =
+            match sources::codex_tokens().and_then(|tokens| sources::codex_login(tokens, now)) {
+                Ok(login) => login,
+                Err(status) => {
+                    *lock(&self.codex_email) = None;
+                    return Outcome::Failed(status);
+                }
+            };
         *lock(&self.codex_email) = login.email.clone();
         let bearer = format!("Bearer {}", login.token);
         let response = https_get(
