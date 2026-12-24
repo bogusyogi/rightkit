@@ -2113,7 +2113,7 @@
         ]
       },
       "files": {
-        "ci/consumers/npm/social-ui/README.md": "52ce438812281093bc2357a6ef26ffa3b32e54454d2c6643f972a23abbacef4a",
+        "ci/consumers/npm/social-ui/README.md": "80d901a96dfd754c13158ae8fc79d2e5179ac195183466ed2255cf29c7149fe9",
         "ci/consumers/npm/social-ui/consumer.mjs": "adcdaad5ca320cfeb499312cccebe5eeda0757399a936bdce2204b5d846244e8",
         "ci/consumers/npm/social-ui/package.json": "d16435014d022f520650bb79f2b2b52e3a89436800c175e41d2971ad69d64438",
         "ci/consumers/npm/social-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
