@@ -172,9 +172,11 @@ pub struct RunVia<'a> {
     pub name: &'a str,
 }
 
-/// What paired devices ask of the app. The host has checked who asks before each call.
+/// What paired devices ask of the app. The host has checked who asks before each call, except for
+/// `assistant`.
 pub trait PeerWork: Send + Sync + 'static {
     fn assistant_serves(&self, method: &str) -> bool;
+    /// The host has only turned guests away: the app checks that the caller is the owner's phone.
     fn assistant(
         &self,
         record: &PairedDevice,

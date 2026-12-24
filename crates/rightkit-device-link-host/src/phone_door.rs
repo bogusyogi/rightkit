@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::consts::{MESH_CALL_WAIT, SLOW_REQUEST_MS};
 use crate::error::HostError;
 use crate::inbound::{answer_of, send_answer};
+use crate::log;
 use crate::peer_calls::{
     serve_chat, serve_duty, serve_google_install, serve_relay, serve_sync, serve_usage,
 };
@@ -286,21 +287,29 @@ impl StreamService for PhoneService {
             return;
         };
         let key = hex(&peer);
-        let record = self.store.load().ok().and_then(|r| {
+        let record = self.store.load().map(|r| {
             r.devices
                 .into_iter()
                 .find(|d| d.is_active() && d.public_key == key)
         });
         let answer = match (record, request) {
-            (None, _) => {
+            (Err(error), _) => {
+                log::step_failed("device.link.peer_lookup", error);
+                audit(
+                    "link.peer_refused",
+                    json!({ "door": "phone", "reason": "state_unavailable" }),
+                );
+                refusal_answer("state_unavailable", &self.p.say(Say::ListUnreadable), true)
+            }
+            (Ok(None), _) => {
                 audit(
                     "link.peer_refused",
                     json!({ "door": "phone", "reason": "not_paired" }),
                 );
                 refusal_answer("forbidden", "not a paired device", false)
             }
-            (Some(_), Err(())) => refusal_answer("malformed", "bad request line", false),
-            (Some(record), Ok(mut request)) => {
+            (Ok(Some(_)), Err(())) => refusal_answer("malformed", "bad request line", false),
+            (Ok(Some(record)), Ok(mut request)) => {
                 let caller = phone_service::Caller {
                     device_id: record.device.device_id.clone(),
                     pairing_id: record.pairing_id.clone(),
