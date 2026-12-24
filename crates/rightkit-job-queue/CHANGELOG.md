@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.5
+- Additive, moved from a host: `Dispatcher::with_max_in_flight` (a request past the cap answers a retryable `busy`; `shutdown` is never refused) and `Dispatcher::with_init_method` (it succeeds at most once, then `already_initialised`). Both off by default. Written, not compiled.
 - Moved from a host, written, not compiled: `worker_cli`, `Fit::halving`, `read_worker::{unsupported, invalid, internal}`.
 - Additive, moved from a host: `From<JobError> for ServiceError` (feature `service`). Written, not compiled.
 - Fix: a job whose settlement journal file cannot be read is no longer run again; it counts as unsettled until the file reads, is set aside or is gone (`UnsettledRecovery::Rerun` still runs it). Recovery reads the file again; no reopen is needed.
