@@ -2,6 +2,7 @@
 
 ## 0.3.0 (unpublished)
 
+- **Breaking:** `PeerTrust::{peer, peer_by_device, members}` return `Result` and `PeerTrust::is_revoked` is new and required: an unreadable device registry is an error, no longer "no devices". Gates still refuse on it; a mailbox pull acknowledges nothing further and stops, an owed receipt stays owed and the allow list is not sent. `MailQueue::round` reads the paired devices itself (the `members` argument is gone). An item from an unknown sender stays in the mailbox until it expires; only a revoked sender's is dropped. Such items at the head of the mailbox are fetched once, not on every pull, until their sender is paired or revoked. `Mesh::connect` and `connect_shared` answer `MeshError::Store`, not `NotPaired`, when the registry cannot be read. `mailbox::store::Limits` gains `sender_parts` (default 4): one sender may fill at most a quarter of a mailbox. Not compiled, not tested.
 - **Breaking:** requires `rightkit-device-link-core` 0.2; its `LinkError`, `DeviceIdentity` and `JoinToken` are in the public API.
 - `mail_route::{MailItem, MailHost, route}`: the mailbox item format (unchanged on the wire) and what a collected item does, from the app.
 - `pump::send_blocking`, `pair_stream::{join_with_code, join_with_token}`, `MeshShape::serves` and `SyncMesh::publish_lan_addrs`, from the app. Not compiled.

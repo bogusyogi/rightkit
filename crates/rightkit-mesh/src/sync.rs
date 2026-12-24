@@ -203,7 +203,7 @@ impl SyncHandler {
 impl ProtocolHandler for SyncHandler {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let remote = *connection.remote_id().as_bytes();
-        let Some(peer) = self.trust.peer(&remote) else {
+        let Ok(Some(peer)) = self.trust.peer(&remote) else {
             connection.close(1u32.into(), b"not a paired device");
             return Ok(());
         };
