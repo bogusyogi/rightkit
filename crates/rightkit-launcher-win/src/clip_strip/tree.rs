@@ -31,16 +31,17 @@ fn view_name(view: &View) -> String {
     }
 }
 
-/// A card's name: the item's title, else the start of its text, else what `kind` calls it.
+/// A card's name: the item's title, else the start of its text, else what `kind` calls it. `words`
+/// is [`Item::spoken`](rightkit_clipboard_history::model::Item::spoken); an item that gives none is
+/// named `concealed_name`.
 fn card_name(
-    concealed_name: Option<&str>,
-    title: Option<&str>,
-    preview: &str,
+    words: Option<(Option<&str>, &str)>,
+    concealed_name: &str,
     kind: impl FnOnce() -> String,
 ) -> String {
-    if let Some(name) = concealed_name {
-        return name.to_string();
-    }
+    let Some((title, preview)) = words else {
+        return concealed_name.to_string();
+    };
     title
         .map(str::to_string)
         .or_else(|| Some(preview.chars().take(NAME_CHARS).collect()))
@@ -48,17 +49,17 @@ fn card_name(
         .unwrap_or_else(kind)
 }
 
-/// The preview window's element. `item` is the selected item as concealed, words and kind; a
-/// concealed item gives it neither.
+/// The preview window's element. `item` is the selected item's words and kind; an item that
+/// gives no words gives it neither.
 fn preview_element(
     id: String,
     name: &str,
     frame: [i32; 4],
-    item: Option<(bool, &str, &str)>,
+    item: Option<(Option<&str>, &str)>,
 ) -> Element {
     let element = Element::new(id, Role::Group, frame).named(name);
     match item {
-        Some((false, words, kind)) => element.valued(words).attr("kind", kind),
+        Some((Some(words), kind)) => element.valued(words).attr("kind", kind),
         _ => element,
     }
 }
@@ -113,12 +114,7 @@ pub fn tree(
         let Some(item) = state.browse.snap.items.get(card.item) else {
             continue;
         };
-        let name = card_name(
-            item.concealed.then_some(names.concealed),
-            item.title.as_deref(),
-            &item.preview,
-            || kind_name(item.kind),
-        );
+        let name = card_name(item.spoken(), names.concealed, || kind_name(item.kind));
         tree.add(
             Some(strip),
             Element::new(
@@ -136,10 +132,10 @@ pub fn tree(
         );
     }
     if let Some(frame) = preview {
-        let item = state
-            .browse
-            .selected_item()
-            .map(|item| (item.concealed, item.preview.as_str(), item.kind.as_str()));
+        let item = state.browse.selected_item().map(|item| {
+            let words = item.spoken().map(|(_, preview)| preview);
+            (words, item.kind.as_str())
+        });
         tree.add(
             Some(strip),
             preview_element(part("preview"), names.preview, frame, item),
@@ -151,14 +147,26 @@ pub fn tree(
 #[cfg(test)]
 mod tests {
     use super::{card_name, preview_element};
+    use rightkit_clipboard_history::json;
+    use rightkit_clipboard_history::model::{Item, parse_item};
+
+    fn item(concealed: bool) -> Item {
+        let row = format!(
+            r#"{{"id":"0123abcd","kind":"text","title":"pin","preview":"1234","concealed":{concealed}}}"#
+        );
+        parse_item(&json::parse(row.as_bytes(), 1024).expect("json")).expect("an item")
+    }
 
     #[test]
     fn a_concealed_preview_carries_no_value_or_kind() {
-        let preview = |item| preview_element("s.preview".into(), "Preview", [0, 0, 10, 10], item);
-        let hidden = preview(Some((true, "1234", "text")));
+        let preview = |item: Option<&Item>| {
+            let item = item.map(|item| (item.spoken().map(|(_, words)| words), "text"));
+            preview_element("s.preview".into(), "Preview", [0, 0, 10, 10], item)
+        };
+        let hidden = preview(Some(&item(true)));
         assert_eq!(hidden.value, None);
         assert!(hidden.attrs.is_empty());
-        let shown = preview(Some((false, "1234", "text")));
+        let shown = preview(Some(&item(false)));
         assert_eq!(shown.value.as_deref(), Some("1234"));
         assert_eq!(shown.attrs, [("kind".to_string(), "text".to_string())]);
         assert_eq!(preview(None).value, None);
@@ -166,18 +174,18 @@ mod tests {
 
     #[test]
     fn a_concealed_card_never_says_its_words() {
-        let name = card_name(Some("Concealed"), Some("pin"), "1234", || "Text".into());
+        let name = card_name(item(true).spoken(), "Concealed", || "Text".into());
         assert_eq!(name, "Concealed");
     }
 
     #[test]
     fn a_card_is_named_by_title_then_text_then_kind() {
         let kind = || "Image".to_string();
-        assert_eq!(card_name(None, Some("Notes"), "body", kind), "Notes");
-        assert_eq!(
-            card_name(None, None, &"a".repeat(100), kind),
-            "a".repeat(80)
-        );
-        assert_eq!(card_name(None, None, "  ", kind), "Image");
+        let named = |title: Option<&str>, preview: &str| {
+            card_name(Some((title, preview)), "Concealed", kind)
+        };
+        assert_eq!(named(Some("Notes"), "body"), "Notes");
+        assert_eq!(named(None, &"a".repeat(100)), "a".repeat(80));
+        assert_eq!(named(None, "  "), "Image");
     }
 }

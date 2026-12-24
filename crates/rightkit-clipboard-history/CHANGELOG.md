@@ -2,6 +2,7 @@
 
 ## 0.4.3
 
+- Additive: `model::Item::spoken`, the words something may name an item by; a concealed item gives none. Not compiled or run.
 - Additive, moved from a host, not compiled: `strip::tab_row_scroll` and (Windows) `control::{TabNames, TabPill}` with `Browse::tabs`.
 - Additive, moved from a host: `win::Offered::is_text`, the offer as a paste target asks it. Not compiled.
 - Additive, moved from a host, not compiled: `strip::Surface`, `model::Item::any_missing`, `paste::Choice::default_paste` and (Windows) `app_colours::AppColours::source_colour`.
