@@ -40,7 +40,7 @@ pub fn linked_worktree_data(worktree: &Path) -> Option<PathBuf> {
 /// worktree is opened to this folder, and an agent can make the whole layout wherever it can write. So
 /// the parent of a folder that is not a `.git` is never named, nor a folder inside the worktree. An
 /// agent can still replace the folder with a link later: launch with
-/// `shell::WriteGrantSandboxAdapter::at_settled_root`, which refuses that.
+/// `shell::WriteGrantSandboxAdapter::settled`, which refuses that.
 pub fn linked_worktree_source(workspace: &Path) -> Option<PathBuf> {
     let data = linked_worktree_data(workspace)?;
     let common = data.parent()?.parent()?;

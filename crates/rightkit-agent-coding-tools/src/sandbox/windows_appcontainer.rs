@@ -1782,6 +1782,12 @@ mod imp {
             Ok(profile)
         }
 
+        /// Whether this is the workspace profile of `root`, a resolved path in either spelling.
+        pub fn is_for(&self, root: &Path) -> bool {
+            rightkit_fs::plain_path(self.workspace_root.clone())
+                == rightkit_fs::plain_path(root.to_path_buf())
+        }
+
         /// Create the named profile, or adopt it if a previous run already made
         /// one. Profiles persist across runs by design, so `ALREADY_EXISTS` is a
         /// normal outcome, not a failure.

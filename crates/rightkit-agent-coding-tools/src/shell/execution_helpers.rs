@@ -71,92 +71,139 @@ pub(crate) fn scratch_env(dir: Option<std::path::PathBuf>) -> Vec<(String, Strin
 #[cfg(feature = "host")]
 pub struct NativeCommandSandboxAdapter;
 
-/// [`NativeCommandSandboxAdapter`] for a program that may also write one folder outside the
-/// workspace, such as git making a worktree the person placed elsewhere. The folder is named by its
-/// resolved path ([`crate::repository_root::settled_folder`]). The launch is refused when a real
-/// folder is not at that path (it is gone, or a link took its place), and when it is one the sandbox
-/// never grants: a secret location, the home folder, a disk root.
-#[cfg(all(feature = "host", any(target_os = "linux", target_os = "macos")))]
+/// [`NativeCommandSandboxAdapter`] for a program that may also write folders outside the workspace,
+/// such as git making a worktree the person placed elsewhere, and for a sandbox root an agent could
+/// replace with a link.
+#[cfg(feature = "host")]
 #[derive(Default)]
 pub struct WriteGrantSandboxAdapter {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     folder: Option<std::path::PathBuf>,
-    settled_root: bool,
+    settled: Vec<std::path::PathBuf>,
+}
+
+#[cfg(feature = "host")]
+impl WriteGrantSandboxAdapter {
+    /// One more folder, named by its resolved path ([`crate::repository_root::settled_folder`]). The
+    /// launch is refused when a real folder is not at that path (it is gone, or a link took its
+    /// place), and when it is one the sandbox never grants: a secret location, the home folder, a
+    /// disk root.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub fn new(folder: impl Into<std::path::PathBuf>) -> Self {
+        Self {
+            folder: Some(folder.into()),
+            settled: Vec::new(),
+        }
+    }
+
+    /// The program may write `folders`, and the launch is refused when one of them is no longer the
+    /// folder its resolved path names. Pass the launch's `workspace_root` as one of them; on Windows
+    /// only that one is granted.
+    pub fn settled(folders: Vec<std::path::PathBuf>) -> Self {
+        Self {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            folder: None,
+            settled: folders,
+        }
+    }
 }
 
 #[cfg(all(feature = "host", any(target_os = "linux", target_os = "macos")))]
 impl WriteGrantSandboxAdapter {
-    pub fn new(folder: impl Into<std::path::PathBuf>) -> Self {
-        Self {
-            folder: Some(folder.into()),
-            settled_root: false,
-        }
-    }
-
-    /// No extra folder, but the launch's `workspace_root` is a resolved path that something an agent
-    /// can write has named ([`crate::repository_root::linked_worktree_source`]): the launch is refused
-    /// when a link took its place.
-    pub fn at_settled_root() -> Self {
-        Self {
-            folder: None,
-            settled_root: true,
-        }
-    }
-
     /// Run before and after the sandbox is prepared: both systems look the folders up by name then.
-    fn check_folders(
-        &self,
-        root: &Path,
-    ) -> Result<(), rightkit_sandbox::execution::EffectExecutionError> {
-        if self.settled_root && root.canonicalize().ok().as_deref() != Some(root) {
-            return Err(rightkit_sandbox::execution::EffectExecutionError::SandboxMissing);
-        }
-        let Some(folder) = &self.folder else {
-            return Ok(());
+    fn check_folders(&self) -> Result<(), rightkit_sandbox::execution::EffectExecutionError> {
+        let in_place = |folder: &std::path::PathBuf| {
+            folder.is_dir() && folder.canonicalize().ok().as_ref() == Some(folder)
         };
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-        let unmoved = grantable_path(folder, home.as_deref(), false).as_ref() == Some(folder);
-        if unmoved && folder.is_dir() {
+        let granted = self.folder.as_ref().is_none_or(|folder| {
+            let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+            in_place(folder)
+                && grantable_path(folder, home.as_deref(), false).as_ref() == Some(folder)
+        });
+        if granted && self.settled.iter().all(in_place) {
             Ok(())
         } else {
             Err(rightkit_sandbox::execution::EffectExecutionError::SandboxMissing)
         }
     }
 
-    /// The workspace sandbox with the folder added. One in a temporary folder that every confined
-    /// process may write anyway gets no grant: an agent could swap it for a link.
+    /// The workspace sandbox with the folders added. The one folder of [`Self::new`] gets no grant in
+    /// a temporary folder that every confined process may write anyway: an agent could swap it for a
+    /// link.
     fn config(&self, workspace_root: &Path, tier: crate::sandbox::SandboxTier) -> SandboxConfig {
         let config = local_sandbox_config_for_tier_with_grant(workspace_root, tier, None);
-        match &self.folder {
-            Some(folder) if !crate::repository_root::in_open_temporary_folder(folder) => {
+        self.folder
+            .iter()
+            .filter(|folder| !crate::repository_root::in_open_temporary_folder(folder))
+            .chain(
+                self.settled
+                    .iter()
+                    .filter(|folder| *folder != workspace_root),
+            )
+            .fold(config, |config, folder| {
                 config.allow_read(folder).allow_write(folder)
-            }
-            _ => config,
-        }
+            })
     }
 
-    /// Whether the profile names the settled folders themselves. The sandbox resolves each path while
-    /// it writes the profile, so a link that stood there only for that moment, which no check before or
+    /// The same configuration with every settled folder named through a descriptor that is open on it.
+    /// Landlock opens the paths it is given, and a link put there for that moment only is seen by no
+    /// check before or after. Keep the descriptors until the ruleset is made.
+    #[cfg(target_os = "linux")]
+    fn hold_folders(
+        &self,
+        config: SandboxConfig,
+    ) -> std::io::Result<(SandboxConfig, Vec<std::fs::File>)> {
+        use std::os::fd::AsRawFd as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let mut config = config;
+        let mut held = Vec::new();
+        for folder in self.folder.iter().chain(&self.settled) {
+            let open = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
+                .open(folder)?;
+            let name = std::path::PathBuf::from(format!("/proc/self/fd/{}", open.as_raw_fd()));
+            if std::fs::read_link(&name)? != *folder {
+                return Err(std::io::Error::other("a sandbox folder was replaced"));
+            }
+            for path in config
+                .allowed_read_paths
+                .iter_mut()
+                .chain(&mut config.allowed_write_paths)
+                .filter(|path| *path == folder)
+            {
+                path.clone_from(&name);
+            }
+            held.push(open);
+        }
+        Ok((config, held))
+    }
+
+    /// Whether the profile names the folders themselves. The sandbox resolves each path while it
+    /// writes the profile, so a link that stood there only for that moment, which no check before or
     /// after sees, shows up here as another path.
     #[cfg(target_os = "macos")]
-    fn profile_names_folders(&self, root: &Path, config: &SandboxConfig, args: &[String]) -> bool {
-        let granted = self
-            .folder
-            .as_deref()
-            .filter(|folder| config.allowed_write_paths.iter().any(|path| path == folder));
-        let settled = self.settled_root.then_some(root);
-        granted.into_iter().chain(settled).all(|folder| {
-            let quoted = folder
-                .to_string_lossy()
-                .replace('\\', "\\\\")
-                .replace('"', "\\\"");
-            let rule = format!("(subpath \"{quoted}\")");
-            // `-p`, the profile, the program.
-            args.get(1).is_some_and(|profile| profile.contains(&rule))
-        })
+    fn profile_names_folders(&self, config: &SandboxConfig, args: &[String]) -> bool {
+        self.folder
+            .iter()
+            .chain(&self.settled)
+            .filter(|folder| config.allowed_write_paths.contains(folder))
+            .all(|folder| {
+                let quoted = folder
+                    .to_string_lossy()
+                    .replace('\\', "\\\\")
+                    .replace('"', "\\\"");
+                let rule = format!("(subpath \"{quoted}\")");
+                // `-p`, the profile, the program.
+                args.get(1).is_some_and(|profile| profile.contains(&rule))
+            })
     }
 }
 
-#[cfg(all(feature = "host", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    feature = "host",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 #[async_trait::async_trait]
 impl rightkit_sandbox::execution::ProcessLaunchAdapter for NativeCommandSandboxAdapter {
     async fn spawn(
@@ -309,7 +356,7 @@ impl rightkit_sandbox::execution::ProcessLaunchAdapter for WriteGrantSandboxAdap
                         sandbox_tier_for_workspace(&root)
                     }
                 });
-                self.check_folders(&root)?;
+                self.check_folders()?;
                 let config = self.config(&root, tier);
                 network_enforced = config.network_denied;
                 // The launched program must be readable and executable (see process_launch).
@@ -338,10 +385,13 @@ impl rightkit_sandbox::execution::ProcessLaunchAdapter for WriteGrantSandboxAdap
                 };
                 // RightKit prepares the confinement in the parent; a failure is a
                 // refused launch, never an unconfined one.
-                config.confine(command.as_std_mut()).map_err(|_| {
+                let confined = self
+                    .hold_folders(config)
+                    .and_then(|(config, _held)| config.confine(command.as_std_mut()));
+                confined.map_err(|_| {
                     rightkit_sandbox::execution::EffectExecutionError::SandboxMissing
                 })?;
-                self.check_folders(&root)?;
+                self.check_folders()?;
                 enforced = true;
             }
         }
@@ -430,7 +480,7 @@ impl rightkit_sandbox::execution::ManagedChild for WindowsManagedChild {
 
 #[cfg(all(feature = "host", target_os = "windows"))]
 #[async_trait::async_trait]
-impl rightkit_sandbox::execution::ProcessLaunchAdapter for NativeCommandSandboxAdapter {
+impl rightkit_sandbox::execution::ProcessLaunchAdapter for WriteGrantSandboxAdapter {
     async fn spawn(
         &self,
         spec: rightkit_sandbox::execution::CommandLaunchSpec,
@@ -483,8 +533,13 @@ impl rightkit_sandbox::execution::ProcessLaunchAdapter for NativeCommandSandboxA
         let program = spec.program.clone();
         let argv = spec.argv.clone();
         let env = spec.env.clone();
+        let settled = self.settled.contains(&root);
         let confined = tokio::task::spawn_blocking(move || {
             crate::sandbox::AppContainerProfile::for_workspace(&root).and_then(|profile| {
+                // The profile resolved the root again: a link may have taken its place since.
+                if settled && !profile.is_for(&root) {
+                    return Err(std::io::Error::other("the sandbox folder was replaced"));
+                }
                 let profile = profile.with_network(network_allowed);
                 crate::sandbox::spawn_confined_piped_with_env(
                     &profile, &program, &argv, &cwd, true, &env,
@@ -620,11 +675,11 @@ impl rightkit_sandbox::execution::ProcessLaunchAdapter for WriteGrantSandboxAdap
             if tier.is_disabled() {
                 return Err(rightkit_sandbox::execution::EffectExecutionError::SandboxMissing);
             }
-            self.check_folders(&root)?;
+            self.check_folders()?;
             let config = self.config(&root, tier);
             let wrapped = macos_sandbox_wrap_config(&spec.program, &spec.argv, &config);
-            self.check_folders(&root)?;
-            if !self.profile_names_folders(&root, &config, &wrapped.1) {
+            self.check_folders()?;
+            if !self.profile_names_folders(&config, &wrapped.1) {
                 return Err(rightkit_sandbox::execution::EffectExecutionError::SandboxMissing);
             }
             enforced = true;
@@ -2331,27 +2386,18 @@ mod write_grant_tests {
             std::fs::create_dir(made).unwrap();
         }
         let adapter = WriteGrantSandboxAdapter::new(&folder);
-        assert!(adapter.check_folders(&workspace).is_ok());
+        assert!(adapter.check_folders().is_ok());
         let config = adapter.config(&workspace, crate::sandbox::SandboxTier::Strict);
         assert!(config.allowed_write_paths.contains(&folder));
         assert!(!config.allowed_write_paths.contains(&root));
 
         std::fs::remove_dir(&folder).unwrap();
-        assert!(
-            adapter.check_folders(&workspace).is_err(),
-            "a missing folder"
-        );
+        assert!(adapter.check_folders().is_err(), "a missing folder");
         std::os::unix::fs::symlink(&other, &folder).unwrap();
-        assert!(
-            adapter.check_folders(&workspace).is_err(),
-            "a link in its place"
-        );
+        assert!(adapter.check_folders().is_err(), "a link in its place");
         std::fs::remove_file(&folder).unwrap();
         std::fs::write(&folder, "").unwrap();
-        assert!(
-            adapter.check_folders(&workspace).is_err(),
-            "a file in its place"
-        );
+        assert!(adapter.check_folders().is_err(), "a file in its place");
     }
 
     #[test]
@@ -2361,26 +2407,25 @@ mod write_grant_tests {
         let (root, other) = (base.join("root"), base.join("other"));
         std::fs::create_dir(&root).unwrap();
         std::fs::create_dir(&other).unwrap();
-        let adapter = WriteGrantSandboxAdapter::at_settled_root();
-        assert!(adapter.check_folders(&root).is_ok());
+        let adapter = WriteGrantSandboxAdapter::settled(vec![root.clone(), other.clone()]);
+        assert!(adapter.check_folders().is_ok());
+        let config = adapter.config(&root, crate::sandbox::SandboxTier::Strict);
+        assert!(config.allowed_write_paths.contains(&other));
         std::fs::remove_dir(&root).unwrap();
         std::os::unix::fs::symlink(&other, &root).unwrap();
-        assert!(adapter.check_folders(&root).is_err());
-        assert!(WriteGrantSandboxAdapter::default()
-            .check_folders(&root)
-            .is_ok());
+        assert!(adapter.check_folders().is_err());
+        #[cfg(target_os = "linux")]
+        assert!(adapter.hold_folders(config).is_err());
 
         // Swapped while the profile was written, and back before the second check.
         #[cfg(target_os = "macos")]
         {
-            let tier = crate::sandbox::SandboxTier::Strict;
-            let config = adapter.config(&root, tier);
             let during = macos_sandbox_wrap_config("true", &[], &config).1;
-            assert!(!adapter.profile_names_folders(&root, &config, &during));
+            assert!(!adapter.profile_names_folders(&config, &during));
             std::fs::remove_file(&root).unwrap();
             std::fs::create_dir(&root).unwrap();
             let still = macos_sandbox_wrap_config("true", &[], &config).1;
-            assert!(adapter.profile_names_folders(&root, &config, &still));
+            assert!(adapter.profile_names_folders(&config, &still));
         }
     }
 }

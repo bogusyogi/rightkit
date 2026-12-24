@@ -1129,13 +1129,13 @@ pub(crate) fn governed_child_process_launcher_writing(
     governed_launcher(rightkit_agent_coding_tools::shell::WriteGrantSandboxAdapter::new(folder))
 }
 
-/// [`governed_child_process_launcher`] for a sandbox root that a worktree's `.git` file named: refused
-/// when a link took its place.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn governed_child_process_launcher_at_settled_root(
+/// [`governed_child_process_launcher`] whose confined child may write `folders`, each a resolved path
+/// and one of them the sandbox root: refused when a link took the place of one.
+pub(crate) fn governed_child_process_launcher_settled(
+    folders: Vec<std::path::PathBuf>,
 ) -> Result<Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>, String> {
     governed_launcher(
-        rightkit_agent_coding_tools::shell::WriteGrantSandboxAdapter::at_settled_root(),
+        rightkit_agent_coding_tools::shell::WriteGrantSandboxAdapter::settled(folders),
     )
 }
 
