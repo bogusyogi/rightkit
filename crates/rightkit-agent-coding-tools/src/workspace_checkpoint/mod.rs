@@ -53,7 +53,7 @@ use git2::{Index, IndexAddOption, ObjectType, Repository};
 use rightkit_agent_policy::{CapabilityClass, PermissionDecision, PermissionEngine};
 use serde_json::{json, Value};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub use store::{CheckpointRecord, CheckpointStore};
 
@@ -257,28 +257,80 @@ fn seed_with_tracked(
             ) => {}
         Err(error) => return Err(error),
     }
-    add_files_on_disk(workdir, &Index::open(&repo.path().join("index"))?, index)?;
+    // libgit2 cannot read a split or a sparse index. A restore then does not
+    // see the staged files either, so it does not remove them.
+    match Index::open(&repo.path().join("index")) {
+        Ok(staged) => {
+            for path in missing_paths(&staged, index)? {
+                if is_file(&workdir.join(&path)) {
+                    index.add_path(&path)?;
+                }
+            }
+        }
+        Err(error) => tracing::warn!(%error, "checkpoint without the staged-only files"),
+    }
     if let Some(tree) = overwritten {
         let mut target = Index::new()?;
         target.read_tree(tree)?;
-        add_files_on_disk(workdir, &target, index)?;
+        let mut in_the_way = Vec::new();
+        for path in missing_paths(&target, index)? {
+            files_in_the_way(workdir, &path, &mut in_the_way)?;
+        }
+        for path in in_the_way {
+            index.add_path(&path)?;
+        }
     }
     Ok(())
 }
 
-/// Add to `index` each path `listed` names that it lacks and that is a file on disk.
-fn add_files_on_disk(workdir: &Path, listed: &Index, index: &mut Index) -> Result<(), git2::Error> {
+/// The file paths `listed` has and `index` has not.
+fn missing_paths(listed: &Index, index: &Index) -> Result<Vec<PathBuf>, git2::Error> {
     let present: HashSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
-    for entry in listed.iter() {
-        if entry.mode == u32::from(git2::FileMode::Commit) || present.contains(&entry.path) {
-            continue;
+    listed
+        .iter()
+        .filter(|entry| entry.mode != u32::from(git2::FileMode::Commit))
+        .filter(|entry| !present.contains(&entry.path))
+        .map(|entry| {
+            String::from_utf8(entry.path)
+                .map(PathBuf::from)
+                .map_err(|_| {
+                    git2::Error::from_str("a tracked file has a name that is not valid UTF-8")
+                })
+        })
+        .collect()
+}
+
+fn is_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_dir())
+}
+
+/// Every file on disk that goes when `path` is written: the file itself, all
+/// files of a directory of that name, or a file where a parent directory of
+/// `path` must be.
+fn files_in_the_way(
+    workdir: &Path,
+    path: &Path,
+    found: &mut Vec<PathBuf>,
+) -> Result<(), git2::Error> {
+    let on_disk = workdir.join(path);
+    if on_disk.is_dir() && !on_disk.is_symlink() {
+        let unreadable = |error: std::io::Error| {
+            git2::Error::from_str(&format!("cannot read {}: {error}", on_disk.display()))
+        };
+        for entry in std::fs::read_dir(&on_disk).map_err(unreadable)? {
+            let name = entry.map_err(unreadable)?.file_name();
+            if name != ".git" {
+                files_in_the_way(workdir, &path.join(name), found)?;
+            }
         }
-        let path = std::str::from_utf8(&entry.path).map_err(|_| {
-            git2::Error::from_str("a tracked file has a name that is not valid UTF-8")
-        })?;
-        let on_disk = std::fs::symlink_metadata(workdir.join(path));
-        if on_disk.is_ok_and(|metadata| !metadata.is_dir()) {
-            index.add_path(Path::new(path))?;
+    } else if let Some(file) = path
+        .ancestors()
+        .filter(|part| !part.as_os_str().is_empty())
+        .filter(|part| is_file(&workdir.join(part)))
+        .last()
+    {
+        if found.last().is_none_or(|known| known != file) {
+            found.push(file.to_path_buf());
         }
     }
     Ok(())
@@ -1068,6 +1120,24 @@ mod turn_checkpoint_tests {
             std::fs::read_to_string(ws.join("committed.settings")).unwrap(),
             "edited later"
         );
+    }
+
+    #[test]
+    fn everything_a_restored_path_replaces_is_found() {
+        let temp = TempDir::new().unwrap();
+        let ws = temp.path();
+        std::fs::create_dir_all(ws.join("out/deep")).unwrap();
+        std::fs::write(ws.join("out/deep/a.log"), "a").unwrap();
+        std::fs::write(ws.join("notes"), "n").unwrap();
+        let found = |path: &str| {
+            let mut found = Vec::new();
+            files_in_the_way(ws, Path::new(path), &mut found).unwrap();
+            found
+        };
+        assert_eq!(found("out"), [Path::new("out").join("deep").join("a.log")]);
+        assert_eq!(found("notes/today.md"), [PathBuf::from("notes")]);
+        assert_eq!(found("notes"), [PathBuf::from("notes")]);
+        assert!(found("absent/file").is_empty());
     }
 
     #[test]
