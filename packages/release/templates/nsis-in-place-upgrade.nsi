@@ -44,6 +44,8 @@ ManifestDPIAwareness PerMonitorV2
 ;                                      RK_TEXT_NO_ROLLBACK     logged when an install over an existing one fails
 ;                                      !macro RK_ABORT_INSTALL_FAILED STEP CODE LOG   the app's Abort message
 ;                                    and may define !macro RK_APP_BEFORE_COPY, run after the files are known to be free
+;   RK_REFUSE_UNINSTALL_WHILE_HELD   the uninstaller removes nothing while the program (or RK_REQUIRED_FILE) is held for
+;                                    20 s; the app defines RK_TEXT_UNINSTALL_STILL_RUNNING
 
 !include MUI2.nsh
 !include FileFunc.nsh
@@ -986,10 +988,11 @@ FunctionEnd
 ; <<< rk-rollback-functions
 !endif
 
-!ifdef RK_VERIFIED_INSTALL
-; >>> rk-verified-functions (nsis-verified-install.test.mjs builds an installer from this block)
-; Stack: a program file. Waits 20 seconds for it to be free and refuses the install otherwise; nothing is stopped.
-Function RkRequireClosed
+; >>> rk-require-closed (the NSIS tests build installers and uninstallers from this block)
+; Stack: a program file. Waits 20 seconds for it to be free and refuses otherwise; nothing is stopped. NSIS keeps
+; installer and uninstaller functions apart, so each side that asks gets its own copy.
+!macro RkRequireClosedFunction PREFIX TEXT
+Function ${PREFIX}RkRequireClosed
   Exch $0
   Push $R1
   StrCpy $R1 0
@@ -1003,14 +1006,24 @@ Function RkRequireClosed
     IntOp $R1 $R1 + 1
     ${If} $R1 >= 40
       !insertmacro RkLog "refused: $0 is in use"
-      Abort "${RK_TEXT_STILL_RUNNING}"
+      Abort "${TEXT}"
     ${EndIf}
     Sleep 500
   ${Loop}
   Pop $R1
   Pop $0
 FunctionEnd
+!macroend
+!ifdef RK_VERIFIED_INSTALL
+  !insertmacro RkRequireClosedFunction "" "${RK_TEXT_STILL_RUNNING}"
+!endif
+!ifdef RK_REFUSE_UNINSTALL_WHILE_HELD
+  !insertmacro RkRequireClosedFunction "un." "${RK_TEXT_UNINSTALL_STILL_RUNNING}"
+!endif
+; <<< rk-require-closed
 
+!ifdef RK_VERIFIED_INSTALL
+; >>> rk-verified-functions (nsis-verified-install.test.mjs builds an installer from this block)
 ; No copy of the previous version exists, so an install over one is left as it is; only a first install is cleared.
 Function RkInstallFailed
   !insertmacro RkLog "$RkInstallStep exit=$R0"
@@ -1313,6 +1326,7 @@ Function un.onInit
   ${EndIf}
 FunctionEnd
 
+; >>> rk-uninstall (nsis-uninstall.test.mjs builds an uninstaller from this block)
 Section Uninstall
 
   !ifmacrodef NSIS_HOOK_PREUNINSTALL
@@ -1325,6 +1339,16 @@ Section Uninstall
   !else
     !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
   !endif
+  !endif
+
+  ; Before anything is removed: a program still running would keep its files and lose its uninstall entry.
+  !ifdef RK_REFUSE_UNINSTALL_WHILE_HELD
+    Push "$INSTDIR\${MAINBINARYNAME}.exe"
+    Call un.RkRequireClosed
+    !ifdef RK_REQUIRED_FILE
+      Push "$INSTDIR\${RK_REQUIRED_FILE}"
+      Call un.RkRequireClosed
+    !endif
   !endif
 
   ; Delete the app directory and its content from disk
@@ -1452,6 +1476,7 @@ Section Uninstall
   ${EndIf}
   !endif
 SectionEnd
+; <<< rk-uninstall
 
 Function RestorePreviousInstallLocation
   ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""

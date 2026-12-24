@@ -80,7 +80,10 @@
 ; tells new shells. Never reads Path through an NSIS string: a value longer than the string limit reads as "" and would
 ; be replaced by this one entry. Leaves PowerShell's exit code in $R0.
 !macro RK_APPEND_USER_PATH DIR
-  nsExec::ExecToStack /TIMEOUT=30000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$d='${DIR}'; $$k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$$true); $$v=[string]$$k.GetValue('Path','','DoNotExpandEnvironmentNames'); $$parts=@(($$v -split ';') | Where-Object { $$_ }); if((($$parts | ForEach-Object { $$_.TrimEnd('\') }) -notcontains $$d)){ $$parts += $$d }; $$k.SetValue('Path',($$parts -join ';'),[Microsoft.Win32.RegistryValueKind]::ExpandString); $$k.Close()"`
+  ; The folder reaches PowerShell through the environment: written into the command, an apostrophe in it ends the string.
+  StrCpy $R0 "${DIR}"
+  System::Call 'kernel32::SetEnvironmentVariableW(w "RK_PATH_DIR", w R0)'
+  nsExec::ExecToStack /TIMEOUT=30000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$d=$$env:RK_PATH_DIR;$$k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$$true); $$v=[string]$$k.GetValue('Path','','DoNotExpandEnvironmentNames'); $$parts=@(($$v -split ';') | Where-Object { $$_ }); if((($$parts | ForEach-Object { $$_.TrimEnd('\') }) -notcontains $$d)){ $$parts += $$d }; $$k.SetValue('Path',($$parts -join ';'),[Microsoft.Win32.RegistryValueKind]::ExpandString); $$k.Close()"`
   Pop $R0
   Pop $R1
 !macroend

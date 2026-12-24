@@ -1,6 +1,8 @@
 # Changelog
 ## 0.6.120-rc.39
 
+- Added (bogusyogi/coderight#567): `RK_REFUSE_UNINSTALL_WHILE_HELD` in `templates/nsis-in-place-upgrade.nsi`, off unless an app sets it: the uninstaller removes nothing while the program is held. `releasePolicy` now refuses a desktop `installKind` that names no system, missing `distMarkers` and a missing NSIS template or hooks file. Not run.
+- Fixed (bogusyogi/coderight#567): `RK_APPEND_USER_PATH` failed for a folder with an apostrophe in it (a user name such as O'Brien). Not run.
 - Moved from an app (bogusyogi/coderight#567): `bundle-agent-skills.py` copies the phone-capable skills of a release pinned in the app's lock file into an app bundle and writes their catalog. Not run.
 - Moved from an app (bogusyogi/coderight#567): `release-policy.mjs` checks a signed desktop release and its QA separation for a config that declares `releasePolicy`, and release preflight fails on it; `install-channels facts` writes a release's channel facts from the app's configs and installers (`installChannels` section); `cross-targets.mjs` is exported with `windowsTargetTriple`. Not run.
 - Moved from an app (bogusyogi/coderight#567): opt-ins in `templates/nsis-in-place-upgrade.nsi` for a fixed-folder install that never stops the app, keeps no rollback copy, keeps app data and logs its steps (`RK_VERIFIED_INSTALL`, `RK_INSTALL_LOG`, `RK_NO_REINSTALL_PAGE`, `RK_NEVER_STOP_APP`, `RK_KEEP_APP_DATA`, `RK_FIXED_INSTALL_ROOT`, `RK_REFRESH_SHORTCUT_IDENTITIES`, `RK_KEEP_URL_SCHEMES`, `RK_NO_AUTO_CLOSE`), and `RK_APPEND_USER_PATH`, `RK_REMOVE_DIR_NO_FOLLOW`, `RK_REMOVE_SHORTCUTS` in `templates/nsis-app-hooks.nsh`. An app that defines none is built as before. No installer was compiled or run.

@@ -51,6 +51,7 @@ function build(root, version, required = REQUIRED) {
     "!macro RK_APP_BEFORE_COPY", "!insertmacro RK_REMOVE_DIR_NO_FOLLOW \"$INSTDIR.previous\" \"previous stays\"", "!macroend",
     "Var RkInstallStep", "Var RkHadInstall",
     block("rk-log"),
+    block("rk-require-closed"),
     render(block("rk-verified-functions"), values),
     "Section", "SetOutPath $INSTDIR", render(block("rk-plain-install"), values), "SectionEnd", "",
   ].join("\n");

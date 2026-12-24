@@ -13,12 +13,15 @@ const macApp = "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Edito
 
 const macOS = { signingIdentity: "Developer ID Application: Example (ABCDE12345)", providerShortName: "ABCDE12345", entitlements: "entitlements.plist" };
 
-function appRoot(t, updater = { pubkey: "key" }, bundle = { macOS }) {
+const nsis = { template: "installer.nsi" };
+
+function appRoot(t, updater = { pubkey: "key" }, bundle = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "rk-policy-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(path.join(root, "src-tauri"));
   writeFileSync(path.join(root, "src-tauri", "entitlements.plist"), "<plist/>");
-  writeFileSync(path.join(root, "src-tauri", "tauri.conf.json"), JSON.stringify({ productName: "Editor", version: "1.2.3", plugins: { updater }, bundle }));
+  writeFileSync(path.join(root, "src-tauri", "installer.nsi"), "Section\nSectionEnd\n");
+  writeFileSync(path.join(root, "src-tauri", "tauri.conf.json"), JSON.stringify({ productName: "Editor", version: "1.2.3", plugins: { updater }, bundle: { macOS, windows: { nsis }, ...bundle } }));
   return root;
 }
 
@@ -101,12 +104,29 @@ test("each Tauri config signing rule fails the release", (t) => {
   assert.match(failures(appRoot(t, {})), /updater pubkey is missing/);
   assert.match(failures(appRoot(t, { pubkey: "key" }, { macOS: { ...macOS, signingIdentity: "-" } })), /Developer ID Application identity/);
   assert.match(failures(appRoot(t, { pubkey: "key" }, { macOS: { ...macOS, entitlements: undefined } })), /development signing reads it/);
-  const dead = appRoot(t, { pubkey: "key" }, { macOS, windows: { nsis: { installerHooks: "hooks.nsh" } } });
+  const dead = appRoot(t, { pubkey: "key" }, { windows: { nsis: { ...nsis, installerHooks: "hooks.nsh" } } });
   writeFileSync(path.join(dead, "src-tauri", "hooks.nsh"), "; inert source compatibility\n");
   assert.match(failures(dead), /dead upstream Tauri/);
   const unreadable = appRoot(t);
   writeFileSync(path.join(unreadable, "src-tauri", "tauri.conf.json"), "{");
   assert.match(failures(unreadable), /tauri\.conf\.json is not readable JSON/);
+});
+
+test("a missing or undeclared NSIS template or hooks file fails the release", (t) => {
+  const failures = (windows) => problems(t, () => {}, appRoot(t, { pubkey: "key" }, { windows })).failures.join("\n");
+  assert.match(failures({ nsis: { template: "absent.nsi" } }), /template or hooks file is missing: absent\.nsi/);
+  assert.match(failures({ nsis: { ...nsis, installerHooks: "absent.nsh" } }), /template or hooks file is missing: absent\.nsh/);
+  assert.match(failures({}), /declares no bundle\.windows\.nsis\.template/);
+  assert.equal(failures({ nsis: { template: "../node_modules/@rightkit/release/templates/nsis-in-place-upgrade.nsi" } }), "", "a shipped template counts before the app's packages are installed");
+});
+
+test("a QA policy that would check nothing fails the release", (t) => {
+  const failures = (edit) => problems(t, edit).failures.join("\n");
+  assert.match(failures((c) => { c.releasePolicy.qa.installKind = {}; }), /installKind names no system/);
+  assert.match(failures((c) => { c.releasePolicy.qa.installKind = { windows: "tauri-authenticode" }; }), /windows is not a known setting/);
+  assert.match(failures((c) => { c.releasePolicy.qa.installKind = { win: "" }; }), /system without a kind/);
+  assert.match(failures((c) => { delete c.releasePolicy.qa.distMarkers; }), /distMarkers is missing/);
+  assert.match(failures((c) => { c.releasePolicy.qa.distMarkers = []; }), /distMarkers is missing/);
 });
 
 test("a sidecar that is not staged for this host warns", (t) => {

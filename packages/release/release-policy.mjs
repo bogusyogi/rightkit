@@ -7,6 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { windowsTargetTriple } from "./cross-targets.mjs";
+import { shippedTemplate } from "./nsis-upgrade-contract.mjs";
 
 const QA_FORBIDDEN = [/test-mode/, /qa-native/, /qa-control/, /rightkit-qa\/control/, /--features[^"'\]]*\bcontrol\b/];
 const DEV_BUILD_FORBIDDEN = /--debug|--profile|"debug"|test-mode|qa-control|--no-default-features/;
@@ -39,6 +40,15 @@ function qaProblems(config, policy) {
   if (failures.length) return failures;
   const desktop = isObject(policy.installKind);
   if (!desktop && (typeof policy.installKind !== "string" || !policy.installKind)) return ["releasePolicy.qa.installKind is missing"];
+  if (desktop) {
+    const systems = Object.entries(policy.installKind);
+    if (!systems.length) return ["releasePolicy.qa.installKind names no system, so no desktop build would be checked"];
+    const wrong = unknownKeys(policy.installKind, ["mac", "win", "linux"], "releasePolicy.qa.installKind");
+    if (wrong.length) return wrong;
+    if (systems.some(([, kind]) => typeof kind !== "string" || !kind)) return ["releasePolicy.qa.installKind has a system without a kind"];
+  }
+  // Only a payload with no web build has nothing for dist-scan to read.
+  if ((desktop || config.web !== undefined) && !list(policy.distMarkers).length) failures.push("releasePolicy.qa.distMarkers is missing");
   const { development, releasePolicy: _policy, ...shipping } = config;
   const shippingText = JSON.stringify(shipping);
   for (const re of QA_FORBIDDEN) if (re.test(shippingText)) failures.push(`the shipping release config matches ${re}`);
@@ -99,12 +109,22 @@ function signingProblems({ config, policy, appRoot, env, platform, arch }) {
   need(updater?.endpoints === undefined, "Tauri updater endpoints must be absent from tauri.conf.json (the native update host takes the feed from the Right Suite API contract)");
   need(existsSync(path.join(appRoot, policy.macEntitlements)), `macOS ${policy.macEntitlements} is missing`);
 
-  const nsis = tauri.bundle?.windows?.nsis;
-  for (const name of [nsis?.template, nsis?.installerHooks]) {
-    const file = name ? path.resolve(path.dirname(tauriPath), name) : null;
-    if (file && existsSync(file)) {
-      need(!readFileSync(file, "utf8").includes("inert source compatibility"), "NSIS installer must not carry the dead upstream Tauri install/uninstall sections");
-    }
+  const windowsPath = path.join(path.dirname(tauriPath), "tauri.windows.conf.json");
+  let windowsNsis;
+  try {
+    windowsNsis = existsSync(windowsPath) ? JSON.parse(readFileSync(windowsPath, "utf8")).bundle?.windows?.nsis : undefined;
+  } catch (error) {
+    failures.push(`${path.relative(appRoot, windowsPath)} is not readable JSON: ${error.message}`);
+  }
+  const nsis = { ...tauri.bundle?.windows?.nsis, ...windowsNsis };
+  need(nsis.template, "tauri.conf.json declares no bundle.windows.nsis.template");
+  for (const name of [nsis.template, nsis.installerHooks]) {
+    if (!name) continue;
+    const declared = path.resolve(path.dirname(tauriPath), name);
+    // Preflight runs before the app's packages are installed, so a template this package ships is read from the tool.
+    const file = existsSync(declared) ? declared : shippedTemplate(declared);
+    if (!file) failures.push(`the NSIS template or hooks file is missing: ${name}`);
+    else need(!readFileSync(file, "utf8").includes("inert source compatibility"), "NSIS installer must not carry the dead upstream Tauri install/uninstall sections");
   }
 
   const system = platform === "win32" ? "win" : platform === "darwin" ? "mac" : null;

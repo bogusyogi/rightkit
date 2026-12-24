@@ -50,7 +50,7 @@ export function assertNsisInPlaceUpgradeContract(appRoot, options = {}) {
 
 // A release checks this contract before the app's node_modules exists. A template the app takes from this package is
 // then read from the running release tool. Once the app's copy of the package is installed, only that copy counts.
-function shippedTemplate(templatePath) {
+export function shippedTemplate(templatePath) {
   const named = /^(.*\/node_modules\/@rightkit\/release)\/templates\/([^/]+)$/.exec(templatePath.split(path.sep).join("/"));
   if (!named || existsSync(named[1])) return null;
   const shipped = fileURLToPath(new URL(`./templates/${named[2]}`, import.meta.url));
