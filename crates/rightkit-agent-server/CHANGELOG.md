@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Data loss:** closing the app or losing the connection while a prompt was being sent left its turn open, and a later rewind could undo your own edits. The turn now ends with the request. Not compiled.
+- A late turn end, an old driver process or a second agent could end the running turn, which then lost restore points. Each end now closes its own turn. Not compiled.
+- A file rewind or redo names the folder that keeps what it replaced (`keptDir` in the reply, a line in the terminal). Not compiled.
+- **Data loss:** with a command in the background, a rewind after a driver turn (driver, agent-runtime or vendor CLI) could undo your own edits. Each such turn is now recorded from its own start to its end. Not compiled.
+- A rewind names the files changed after the last turn while a background command runs, and leaves them. Not compiled.
+
 ## 0.4.0
 - Fixed: a conductor run's goal and summary were remembered in global scope, so another repository could recall them. They are now kept in the run's workspace scope. Not compiled.
 - Fixed: the terminal's live shell output stopped updating after 64 KiB. It now follows the command to its end. Not compiled.
@@ -11,6 +19,25 @@
 - Fixed: `/new` in a chat whose folder has no repository entry started the new chat in the launch directory. It now starts in that chat's folder. Not compiled.
 - Fixed: after switching chats during a turn, typed text was pushed into the old chat's turn and its streamed reply appeared in the new chat. Such text is now queued and the reply stays with its own chat. Not compiled.
 - Fixed: `/model <route>::<model>` and `/preset` accepted a model that a declared route does not list, then failed with "unknown route". The model is now selected, as with `--model`. Not compiled.
+- **Security:** a command could replace a session's isolation worktree with a link to another repository's worktree, and the next resume worked there with the workspace's trust. Such a link is now refused and the session runs in the workspace folder. Not compiled.
+- **Security:** a sub-agent stored its parent's worktree, or a worktree at a path the caller named, as its own folder, so a resume followed a link a command had put there, out of the workspace. It is now not resumed when that folder, under its top session's workspace or in an engine worktree, is missing or reached through a link. Not compiled.
+- **Security:** a sub-agent given a relative worktree path such as `wt` stored it as written, so a resume followed a link later put at that name. The full path is now stored; an older relative one is resumed from the top session's workspace and refused when it does not lie under it or is not that session's direct child. Not compiled.
+- **Security:** a fork of a sub-session copied its stored folder without checking it, so it could start in a linked folder. Such a fork is now refused with 403. This check runs when the fork is made: a folder swapped for a link after the fork is not caught when the fork is resumed. Not compiled.
+- A Bypass switch refused because of a linked worktree folder reported the code `bypass_refused_untrusted`. It now reports `bypass_refused_linked_worktree`. Not compiled.
+- **Security:** a `--yolo` session whose state or `worktrees` folder was a link ran in the real tree without isolation. It is now made in Ask mode, switching it to Bypass is refused, so a `--yolo` run stops with that reason, and nothing is made through the link. Not compiled.
+- A run naming a stored session that could not be resumed showed only "HTTP 409". The message now says the id is taken and to look in the log. Not compiled.
+- One failed read of the trust file, such as while another process replaced it, made a new session untrusted. It is now read up to three times; a missing or damaged file still grants nothing. Not compiled.
+- **Security:** trust that was revoked, or whose record was deleted, stayed in a running daemon until restart, and environments and `GET /workspace/trust` did not read the trust file again. New sessions and `GET /workspace/trust` now follow the file, as does an environment with no running session in its folder; a running session keeps the trust it started with, and so does an environment in its folder. A missing or damaged file grants nothing. Not compiled.
+- An agent on `opencode` got no key when the engine's key was for `opencode-go`, or the reverse. The two share their host and now share that key again. Not compiled.
+- **Security:** switching to a model or agent whose provider had no saved key sent the engine's key (for example OpenRouter's) to that provider's address, from `/model`, a new session and the planner. The engine's key now goes only to the engine's own base URL; otherwise no key is sent and the request fails. A key saved under an id outside the provider catalog is no longer sent to the engine's address. Not compiled. (audit scraperight 008-2)
+- **Data loss:** a `--yolo` session that was resumed went on in the original folder, without the edits it had made in its isolation worktree. It now goes on in that worktree, still in Ask or Plan mode. Not compiled. (audit scraperight 008-3)
+- A running daemon refused bypass for a folder trusted with `trust` on the command line until it was restarted. It now reads the trust file again. Not compiled. (audit scraperight 008-4)
+- **Security:** a session started with its own tool limit (`--own-toolset`) had every tool after a resume. The limit is stored and read back. Not compiled. (audit scraperight 008-5)
+- **Security:** a `!{...}` command that would destroy the machine or the home folder ran in bypass mode or after approval; it is now refused like in the shell tool. Not compiled.
+- In the web client, approving a plan right after picking a mode such as Ask could switch the chat to accept-edits; `resolvePlan` now waits for the pick before approving, and if the pick fails sends nothing and leaves the plan pending. Not compiled.
+- Approving a plan set accept-edits even after the user had picked another mode such as Ask; it now switches only a chat still in Plan mode. Not compiled.
+- In the web client a message sent right after a mode pick could run in the old mode; `sendMessage` and `submitDraft` now wait for the pick, and send nothing if it fails. Not compiled.
+- Approving a plan answered before the chat had left Plan mode, so the screen could read Plan again, and a mode picked at once could be overwritten; `resolve-plan` now switches to accept-edits before it answers. Not compiled.
 - **Data loss:** a text file that is not UTF-8 (an old Windows file, for example) was given out for editing with every foreign character replaced, and a save wrote that back over the whole file. `GET /workspace/file` now answers it as `binary` with a reason and no content, and `PUT /workspace/file` answers 415 for it. Not compiled. (audit rightkit16-007-1)
 - On Windows the workspace routes find a trust decision stored under the plain path; they looked for `\\?\C:\...` and answered 403. Not compiled.
 - **Security:** the tools of an `expose = "direct"` MCP server reach the model only on a channel the server allows, as calls to them do. Not compiled. (audit 031-1b)
