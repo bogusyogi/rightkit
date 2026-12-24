@@ -285,36 +285,37 @@ public final class RightKitTextExpander: @unchecked Sendable {
         return String(decoding: typed, as: UTF16.self)
     }
 
-    /// `expected` is nil once the keyword has been deleted: from then on a later key press must
-    /// not drop the paste, so only the target (app, field, secure input, host window) decides.
+    /// The text field the replacement may go into, or nil. `expected` is nil once the keyword has
+    /// been deleted: from then on a later key press must not drop the paste, so only the target
+    /// (app, secure input, host window, and the field the caller compares) decides.
     @MainActor
-    private func mayReplace(generation expected: Int?, pid: pid_t) -> Bool {
+    private func replaceableField(generation expected: Int?, pid: pid_t) -> RightKitAXElement? {
         lock.lock()
         let stillValid = expected.map { active && generation == $0 && plainLayout } ?? true
         lock.unlock()
         guard stillValid, !Self.hostWindowIsKey, NSApp.keyWindow == nil,
               !IsSecureEventInputEnabled(), RightKitAXTrust.isTrusted(),
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
-        else { return false }
-        return Self.textFieldHasFocus(pid: pid)
+        else { return nil }
+        return Self.focusedTextField(pid: pid)
     }
 
     @MainActor
-    private static func textFieldHasFocus(pid: pid_t) -> Bool {
+    private static func focusedTextField(pid: pid_t) -> RightKitAXElement? {
         let system = RightKitAXElement.systemWide
         system.setMessagingTimeout(0.15)
-        guard let focused = system.element("AXFocusedUIElement") else { return false }
-        guard focused.pid == pid else { return false }
+        guard let focused = system.element("AXFocusedUIElement") else { return nil }
+        guard focused.pid == pid else { return nil }
         let role = focused.string("AXRole") ?? ""
         let subrole = focused.string("AXSubrole") ?? ""
-        if subrole == "AXSecureTextField" { return false }
-        if ["AXTextField", "AXTextArea", "AXComboBox"].contains(role) || subrole == "AXSearchField" { return true }
-        return (try? focused.value("AXSelectedTextRange")) != nil
+        if subrole == "AXSecureTextField" { return nil }
+        if ["AXTextField", "AXTextArea", "AXComboBox"].contains(role) || subrole == "AXSearchField" { return focused }
+        return (try? focused.value("AXSelectedTextRange")) != nil ? focused : nil
     }
 
     @MainActor
     private func expand(_ keyword: String, generation expected: Int, pid: pid_t) {
-        guard mayReplace(generation: expected, pid: pid),
+        guard let field = replaceableField(generation: expected, pid: pid),
               let resolver = resolve, let snippet = resolver(keyword), !snippet.isEmpty
         else { return }
 
@@ -334,7 +335,8 @@ public final class RightKitTextExpander: @unchecked Sendable {
         post(kVK_Delete, flags: [], count: keyword.count)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.mayReplace(generation: nil, pid: pid) else {
+                // Tab or a click moves the focus within the same app: never paste into another field.
+                guard let self, self.replaceableField(generation: nil, pid: pid) == field else {
                     self?.restore(saved, ifChangeCount: written)
                     return
                 }
