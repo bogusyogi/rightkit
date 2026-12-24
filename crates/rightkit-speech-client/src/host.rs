@@ -1,6 +1,7 @@
 //! Making sure a speech host answers: yield to the one that does, or start the installed engine.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::{connect, plan_host, start_installed_engine, EngineLaunch, HostPlan, HostRole};
@@ -41,6 +42,47 @@ pub fn ensure_host(suite_root: &Path, role: HostRole, launch: &HostLaunch) -> St
         Ok(()) => Stance::Unavailable("the speech host started and did not answer".into()),
         Err(_) if answers_handshake(suite_root) => Stance::Yielded,
         Err(e) => Stance::Unavailable(format!("the speech host did not start: {e}")),
+    }
+}
+
+/// Hosts the speech service when the application that normally does has not attached for a
+/// while.
+#[derive(Default)]
+pub struct UnhostedFallback {
+    attached_since: AtomicBool,
+}
+
+impl UnhostedFallback {
+    pub const fn new() -> Self {
+        Self {
+            attached_since: AtomicBool::new(false),
+        }
+    }
+
+    /// The hosting application connected.
+    pub fn note_attached(&self) {
+        self.attached_since.store(true, Ordering::SeqCst);
+    }
+
+    /// Never returns; run it on a thread of its own. Every `wait`, when the hosting application
+    /// is not `attached`, `host` is tried once after each time it was seen (and once at first),
+    /// and again until it succeeds.
+    pub fn run(
+        &self,
+        wait: Duration,
+        waiting_for: &'static str,
+        attached: impl Fn() -> bool,
+        host: impl Fn() -> bool,
+    ) {
+        let mut unhosted = true;
+        loop {
+            rightkit_wait::named(waiting_for).settle(wait);
+            let now_attached = attached();
+            unhosted |= self.attached_since.swap(false, Ordering::SeqCst) || now_attached;
+            if unhosted && !now_attached {
+                unhosted = !host();
+            }
+        }
     }
 }
 

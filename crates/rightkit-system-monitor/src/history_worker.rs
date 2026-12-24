@@ -3,6 +3,8 @@
 //! joined before another starts.
 
 use crate::system_history::{Sample, SystemHistory};
+use rightkit_file_watch::one_file::OneFileWatch;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
@@ -152,6 +154,59 @@ impl HistoryWorker {
             }
             rightkit_wait::named("rightkit-system-monitor history finish_stop pause")
                 .settle(remaining.min(Duration::from_millis(10)));
+        }
+    }
+}
+
+/// Where the preference is kept and who to tell, for [`SettingsFollower`].
+pub struct SettingsSource {
+    /// The settings file's name inside `folder`.
+    pub file: &'static str,
+    pub folder: fn() -> PathBuf,
+    /// Reads the preference; asked only after the file may have changed.
+    pub enabled: fn() -> bool,
+    /// The host's loop should call [`SettingsFollower::service`] again.
+    pub wake: fn(),
+    pub watch_failed: fn(String),
+}
+
+/// Follows the settings file from the host's loop and reconciles the worker when the watch is
+/// rearmed, the file changed or the sampling thread ended.
+pub struct SettingsFollower {
+    worker: &'static HistoryWorker,
+    source: &'static SettingsSource,
+    watch: OneFileWatch,
+}
+
+impl SettingsFollower {
+    pub fn new(worker: &'static HistoryWorker, source: &'static SettingsSource) -> Self {
+        let mut follower = Self {
+            worker,
+            source,
+            watch: OneFileWatch::new(source.file, source.wake),
+        };
+        follower.service();
+        follower
+    }
+
+    pub fn service(&mut self) {
+        if self.worker.closed() {
+            self.watch.close();
+            return;
+        }
+        let found = self.watch.service(self.source.folder);
+        if found.rearmed {
+            self.worker.reconcile(Some(false));
+        }
+        if let Some(error) = found.failed {
+            (self.source.watch_failed)(error.to_string());
+        }
+        let Some(dirty) = found.dirty else {
+            return;
+        };
+        if dirty || self.worker.done() {
+            self.worker
+                .reconcile(dirty.then(|| (self.source.enabled)()));
         }
     }
 }
