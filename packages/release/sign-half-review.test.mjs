@@ -8,6 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { gateAdmissionRecord } from "./gate-release-admission.mjs";
+import { locateManagedGate } from "./gate/go-door.mjs";
 import { HalfRefusal, MIN_GATE_FOR_STORED_APP, RESUME_REFUSED, assertReusableSeal } from "./sign-half.mjs";
 import { STORED_APP_NEXT, StoredAppError, assertLinksStayInside, copyAndVerifyStored, selectStoredApp } from "./stored-app-input.mjs";
 
@@ -67,6 +68,45 @@ test("the worker does not trust its receipt: one written for another commit is r
       assert.ok(r.said.includes(`the stored unsigned app cannot be read (the receipt is for ${"b".repeat(40)}, not this checkout's commit ${a.commit})`), r.said);
     } finally { fs.rmSync(receipt, { force: true }); }
   } finally { a.done(); }
+});
+
+// The real worker, a real git checkout and a stand-in gate at the path the door looks in. The refusal comes where the worker reads the
+// stored app, before anything is restored or signed.
+test("package refuses a checkout whose git-ignored bundled resources are not the ones the build recorded, and a store with no record", { skip: process.platform === "win32" && "not run: the stand-in gate is a shell script" }, () => {
+  const config = { winPackage: { installer: "nsis", productName: "Demo", updater: false }, sign: { prePackageFiles: ["src-tauri/target/x86_64-pc-windows-msvc/release/demo.exe"], files: ["src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/Demo_1.0.0_x64-setup.exe"] } };
+  const a = app({ win: config });
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-halves-store-")));
+  const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  const put = (root, rel, bytes, mode) => { const file = path.join(root, ...rel.split("/")); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes, mode ? { mode } : undefined); };
+  const git = (...args) => { const r = spawnSync("git", ["-c", "user.email=t@example.invalid", "-c", "user.name=t", ...args], { cwd: a.dir, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  try {
+    put(a.dir, "src-tauri/tauri.conf.json", JSON.stringify({ bundle: { resources: ["resources/runtime/*"] } }));
+    put(a.dir, ".gitignore", "src-tauri/resources/\n");
+    git("add", "-A"); git("commit", "-q", "-m", "tauri");
+    const commit = git("rev-parse", "HEAD");
+    put(a.dir, "src-tauri/resources/runtime/tool.bin", "staged by another commit's build");
+    const home = path.join(base, "home");
+    const gate = locateManagedGate({ env: { HOME: home }, homedir: () => home, exists: () => true }).gate;
+    assert.ok(gate.startsWith(base), gate);
+    put(path.dirname(gate), path.basename(gate), `#!/bin/sh\nif [ "$1" = version ]; then echo "simple-gate 99.0.0"; else cat "${path.join(base, "reply.json")}"; fi\n`, 0o755);
+    const say = (resources) => {
+      const work = path.join(base, "work");
+      const document = JSON.stringify({ schema: "rightkit.unsigned-app/1", app: "demo", version: "1.0.0", platform: "win", triples: ["x86_64-pc-windows-msvc"], commit, payload: [{ role: "exe", store: "demo.exe", restoreTo: config.sign.prePackageFiles[0] }], tools: {}, lockfiles: {}, ...(resources ? { resources } : {}) });
+      put(work, "app/unsigned-app.json", document); put(work, "app/demo.exe", "MZ");
+      const expected = { "unsigned-app.json": sha(document), "demo.exe": sha("MZ") };
+      const files = Object.fromEntries(Object.entries(expected).map(([rel, digest]) => [`app/${rel}`, digest]));
+      put(base, "reply.json", JSON.stringify({ commit, to: "build", class_a: "pass", build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass", workspaces: { app: { not_stored: [], stored: [{ step: "build-app", class: "build", folder: work, sha256: files }] } } }));
+      put(base, "receipt.json", JSON.stringify({ schema: "rightkit.stored-app-input/1", commit, workspace: "app", step: "build-app", workDir: work, expected }));
+      return a.run("release.mjs", ["--platform", "win", "--dry-run", "--config", "right-release.config.json"], { HOME: home, RIGHT_RELEASE_STORED_APP: path.join(base, "receipt.json") });
+    };
+    const stale = say({ "src-tauri/resources/runtime/tool.bin": sha("staged by this commit's build") });
+    assert.notEqual(stale.status, 0);
+    assert.match(stale.said, /changed: src-tauri\/resources\/runtime\/tool\.bin.*`gate build`/, stale.said);
+    assert.doesNotMatch(stale.said, /restored the gate's unsigned/, "nothing was restored or signed");
+    assert.match(say(null).said, /records no resource digests.*`gate build`/);
+    const same = say({ "src-tauri/resources/runtime/tool.bin": sha("staged by another commit's build") });
+    assert.doesNotMatch(same.said, /resource digests|bundled resources/, `positive control: matching resources are not refused: ${same.said}`);
+  } finally { a.done(); fs.rmSync(base, { recursive: true, force: true }); }
 });
 
 test("build-app runs only as a gate step and only for a target the standard builds; package refuses inside a gate step", () => {

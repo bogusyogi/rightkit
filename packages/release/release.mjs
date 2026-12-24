@@ -74,6 +74,7 @@ import { productionBuildEnv, productionModeProblems } from "./production-mode.mj
 import { evaluatePrebuildGates } from "./prebuild-gates.mjs";
 import { unstagedSidecars, sidecarsMissingFromApp } from "./stage-sidecar.mjs";
 import { RESUME_REFUSED, STORED_APP_ENV, assertBuildAppInGateStep, buildAppOutDir, bundleTargetDir, collectBuildAppTools, collectPayload, denormalizeTree, isSplitTarget, normalizeTree, readStoredAppReceipt, splitTriples } from "./sign-half.mjs";
+import { assertStoredResources, windowsResourceDigests } from "./tauri-resource-record.mjs";
 import { declaredWindowsIdentity, storedIdentityDigest } from "./windows-identity-plan.mjs";
 import { inRepoSourcesFor, isInRepoPackageLink } from "./in-repo-app.mjs";
 import { readStoredAppDocument, selectStoredApp } from "./stored-app-input.mjs";
@@ -1195,6 +1196,11 @@ function loadStoredInput() {
     document = readStoredAppDocument(again, { platform: opts.platform, app: config.app, version: config.version }, { root: receipt.workDir });
     verifyLockfileDigestForSeal({ ...lockSource(commit), lockfiles: document.lockfiles });
   } catch (error) { fail(`the stored unsigned app cannot be read (${error.message}); run it through \`right-release package\`, which takes it from the gate's store`); }
+  // Before anything is restored, patched or signed: the installer step reads resources from this checkout, not from the store.
+  // config.targets.win is the target as declared; the expanded one no longer says winPackage.
+  if (opts.platform === "win" && config.targets?.win?.winPackage) {
+    try { assertStoredResources({ document, actual: windowsResourceDigests({ appRoot: root, target: config.targets.win }) }); } catch (error) { fail(error.message); }
+  }
   return { receipt, document };
 }
 
@@ -1262,11 +1268,14 @@ async function finishBuildApp({ sidecarPlan, externalPlan }) {
   const left = config.assembly?.[opts.platform] ? [] : sidecarsMissingFromApp({ platform: opts.platform, payload, manifest: config.sidecars, targets: triples });
   if (left.length) fail(`the finished ${opts.platform} app does not hold the sidecars its config declares: ${left.join(", ")}; list them in ${opts.platform === "mac" ? "the Tauri bundle's externalBin" : "sign.stageReceipt, so that the installer is made with them"}`);
   const commit = process.env.GATE_COMMIT;
+  let resources;
+  try { resources = opts.platform === "win" ? windowsResourceDigests({ appRoot: root, target: config.targets.win }) : null; } catch (error) { fail(error.message); }
   const document = unsignedAppDocument({
     app: config.app, version: config.version, platform: opts.platform, triples, commit, payload,
     lockfiles: verifyLockfileDigestForSeal({ ...lockSource(commit), lockfiles: buildLocks }),
     tools: collectBuildAppTools({ projectType: resolveProjectType({ appRoot: root, config, target }), packageManager: config.packageManager ?? "pnpm", toolOutput }),
     featureTree: normalizeTree(releaseTreeText, [sourceTop()]),
+    resources,
   });
   const written = writeUnsignedApp({ outDir: buildAppOutDir(process.env), document, sources: new Map(payload.map((entry) => [entry.store, entry.source])) });
   console.log(`right-release: build-app wrote the unsigned ${opts.platform} app (${payload.map((entry) => `${entry.role} ${entry.store}`).join(", ")}) and ${written}`);
