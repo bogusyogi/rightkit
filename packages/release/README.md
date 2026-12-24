@@ -956,6 +956,14 @@ For a Vite app. Every value is the app's; the package assembles, tags, hashes an
 
 `node node_modules/@rightkit/release/clear-staged-dir.mjs --dir <dir> --marker <file>` empties `<dir>` and writes `<file>`. An app declares it as its first `command` sidecar when a folder must hold only what the current stage put there, as a runtime manifest requires; `<file>` is the entry's `output`. Both paths are relative to the app.
 
+## Build stamp (`build-stamp.mjs`)
+
+`node node_modules/@rightkit/release/build-stamp.mjs --component <dir> [--out <file>]` writes `dist/build-stamp.json`: the version in `package.json`, the source commit and the SHA-256 of the component's git tree ID. A snapshot without git answers from the source identity file.
+
+## Install facts (`install-facts.mjs`)
+
+`node node_modules/@rightkit/release/install-facts.mjs --identity <file.json> --host https://HOST [--mac <dmg>] [--windows <setup.exe> --signer CN=...] [--linux <tar.gz>] [--out <dir>] [--approve <SHA-256>]` writes `facts.json` from the built installers and runs `right-release install-channels` on it. A platform the identity file names needs its installer.
+
 ## Linux guest scripts (`linux-guest.mjs`)
 
 `node node_modules/@rightkit/release/linux-guest.mjs --values <guest.json> --out <dir>` writes a Linux archive's `install.sh` and `uninstall.sh` from `templates/linux-guest`, before the archive is packed. Values: `mark`, `unit`, `cli`, `tool`, `engine`, `context`, `dataDir`, `stateDir`, `tmpPrefix`, `passPrefix`, `product`, `owner`, `approveNote`, `revokeNote`; each is checked against its own shape, and an unknown or missing one writes nothing.
@@ -966,7 +974,7 @@ For a Vite app. Every value is the app's; the package assembles, tags, hashes an
 
 | Set | Writes | Rules | Values |
 | --- | --- | --- | --- |
-| `relay` | `relay-revoke.sh`, `relay-cutoff.sh` | A removed or expired endpoint restarts the relay (660 s link rule, 300 s between restarts); a 300 GiB monthly byte budget stops it | `unit`, `configDir`, `allowList`, `grants`, `revokeStateDir`, `cutoffStateDir` |
+| `relay` | `relay-revoke.sh`, `relay-cutoff.sh`, `relay-cert-deploy.sh`, `harden-live-relay.sh`, `mailbox-setup.sh` | A removed or expired endpoint restarts the relay (660 s link rule, 300 s between restarts); a 300 GiB monthly byte budget stops it; a renewed certificate is installed after its checks; hardening and the mailbox back up first and restore on failure. The last two install what stands beside them: run them from a folder that also holds the app's unit files and `relay.nginx.conf` | `unit`, `configDir`, `allowList`, `grants`, `revokeStateDir`, `cutoffStateDir`, `name`, `product`, `issue`, `host`, `httpsPort`, `quicPort`, `callbackPort`, `relayUser`, `mailboxUser`, `admitGroup`, `siteUser`, `binDir`, `nginxDir`, `nginxConf`, `nginxCerts`, `webroot` (the last three inside `nginxDir`), `nginxReload`, `container`, `hiddenPaths`, `blockedService`, `blockedPort`, `sites` (array), `admissionHint`, `mailboxCommand` |
 | `engine` | `<name>-user.sh`, `<name>-inbox.sh`, `<name>-always-on.sh` | The engine under its own unprivileged user, a hardened unit, a loopback firewall table, the chat bridge, the shared inbox and device trust, the sealed credential route | `name`, `product`, `vendor`, `issue`, `siteUser`, `relayHost`, `hiddenPaths`, `blockedPaths`, `blockedNote`, `sandboxPaths`, `blockedService`, `blockedPort`, `sites` (array), `sitesNote` |
 
 The engine templates end in `.sh.in` because their shell identifiers hold the app's name. The rendered files are what runs: render them again immediately before each copy, and keep them out of the app's git so a stale copy cannot be mistaken for the source.

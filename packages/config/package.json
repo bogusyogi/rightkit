@@ -19,6 +19,10 @@
       "types": "./dist/eslint.d.ts",
       "import": "./dist/eslint.js"
     },
+    "./native-catalog": {
+      "types": "./native-catalog/index.d.mts",
+      "import": "./native-catalog/index.mjs"
+    },
     "./settings-manifest": {
       "types": "./settings-manifest/index.d.mts",
       "import": "./settings-manifest/index.mjs"
@@ -31,6 +35,7 @@
   "files": [
     "dist",
     "tsconfig",
+    "native-catalog",
     "settings-manifest",
     "rust",
     "README.md",

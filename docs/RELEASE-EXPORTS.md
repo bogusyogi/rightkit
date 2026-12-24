@@ -16,6 +16,7 @@ Plan item 2.10 (gaps C4-16, C4-17). `@rightkit/release` had no `exports` map, so
 |---|---|---|
 | `./bin/rightkit-gate.mjs` | bin | target of the `rightkit-gate` bin; hooks and docs name the installed path |
 | `./bin/rightkit-linux-setup.mjs` | bin | target of the `rightkit-linux-setup` bin; provisions a Linux host (Node, pnpm, Rust, pnpm store) for the gate |
+| `./build-stamp.mjs` | sdk | README (Build stamp): run as a program to write the `build-stamp.json` a payload ships |
 | `./cargo-contract.mjs` | app-import | imported by heardright |
 | `./cargo-target.mjs` | app-import | imported by coderight, cutright, heardright, postright, pulse, scraperight, viewright |
 | `./clear-staged-dir.mjs` | sdk | README (Clearing a staged folder): run as a program, as the first `command` sidecar of an app's list |
@@ -31,6 +32,7 @@ Plan item 2.10 (gaps C4-16, C4-17). `@rightkit/release` had no `exports` map, so
 | `./engine-sandbox.mjs` | app-import | imported by scraperight |
 | `./forbidden-literals.mjs` | sdk | README (Forbidden literal scan): `runForbiddenLiteralScan` and `scanForbiddenLiterals` are the SDK; no app imports it |
 | `./github-release.mjs` | app-import | imported by legion |
+| `./install-facts.mjs` | sdk | README (Install facts): run as a program to take the `install-channels` facts from the built installers |
 | `./installer-art.mjs` | app-import | imported by heardright |
 | `./legal-contract.mjs` | app-import | imported by coderight, heardright, mailright, viewright |
 | `./linux-guest.mjs` | sdk | README (Linux guest scripts): run as a program to write a Linux archive's install and uninstall scripts |

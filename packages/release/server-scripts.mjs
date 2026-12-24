@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The server scripts of a relay host and of a headless engine host, written from templates/server-scripts
 // with the app's names, paths and sentences. The rules (user separation, unit hardening, firewall, byte
-// budget, restart on revocation) are the templates'. These scripts run as root: run this in the app just
+// budget, restart on revocation, certificate checks, rollback) are the templates'. These scripts run as root: run this in the app just
 // before the files are copied to the server, and every value is checked against its own shape.
 //   node node_modules/@rightkit/release/server-scripts.mjs --set <relay|engine> --values <file.json> --out <dir>
 import * as nodeFs from "node:fs";
@@ -17,6 +17,8 @@ const UNIT = /^[A-Za-z0-9_-]+\.service$/;
 // An absolute path with no space, no "..", and no hidden folder.
 const SEGMENTS = String.raw`(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)+`;
 const PATH = new RegExp(`^${SEGMENTS}$`);
+// A path inside a folder another value names.
+const INSIDE = /^[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/;
 const PATHS = new RegExp(`^${SEGMENTS}(?: ${SEGMENTS})*$`);
 // systemd InaccessiblePaths: a leading "-" allows a path that does not exist.
 const HIDDEN = new RegExp(`^-?${SEGMENTS}(?: -?${SEGMENTS})*$`);
@@ -27,6 +29,7 @@ const ISSUE = /^[A-Za-z0-9][A-Za-z0-9._/#-]*$/;
 const WORDS = /^[^"'`$\\%@\r\n]+$/;
 const PORT = /^[1-9][0-9]{0,4}$/;
 const HOSTS = { each: HOST };
+const CONTAINER = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
 export const SERVER_SCRIPT_SETS = Object.freeze({
   relay: Object.freeze({
@@ -37,10 +40,41 @@ export const SERVER_SCRIPT_SETS = Object.freeze({
       grants: PATH,
       revokeStateDir: PATH,
       cutoffStateDir: PATH,
+      name: IDENT,
+      product: TITLE,
+      issue: ISSUE,
+      host: HOST,
+      httpsPort: PORT,
+      quicPort: PORT,
+      callbackPort: PORT,
+      // The relay, its mailbox and the website run as unprivileged accounts; root would undo that.
+      relayUser: NOT_ROOT_ACCOUNT,
+      mailboxUser: NOT_ROOT_ACCOUNT,
+      admitGroup: NOT_ROOT_ACCOUNT,
+      siteUser: NOT_ROOT_ACCOUNT,
+      binDir: PATH,
+      nginxDir: PATH,
+      // These three are inside nginxDir.
+      nginxConf: INSIDE,
+      nginxCerts: INSIDE,
+      webroot: INSIDE,
+      nginxReload: PATH,
+      container: CONTAINER,
+      hiddenPaths: HIDDEN,
+      blockedService: IDENT,
+      blockedPort: PORT,
+      sites: HOSTS,
+      admissionHint: WORDS,
+      mailboxCommand: WORDS,
     }),
     scripts: Object.freeze([
       Object.freeze({ template: "relay-revoke.sh", file: () => "relay-revoke.sh" }),
       Object.freeze({ template: "relay-cutoff.sh", file: () => "relay-cutoff.sh" }),
+      Object.freeze({ template: "relay-cert-deploy.sh", file: () => "relay-cert-deploy.sh" }),
+      // These two install what stands beside them: run them from a folder holding the rendered scripts, the
+      // unit files and relay.nginx.conf.
+      Object.freeze({ template: "harden-live-relay.sh", file: () => "harden-live-relay.sh" }),
+      Object.freeze({ template: "mailbox-setup.sh", file: () => "mailbox-setup.sh" }),
     ]),
   }),
   engine: Object.freeze({
@@ -92,13 +126,20 @@ export function checkServerScriptValues(set, values) {
   return values;
 }
 
-// A template line holding @SITE@ is written once for each entry of `sites`. @NAME_UPPER@ is `name` in capitals.
+// Tokens worked out from a value: `name` in capitals, `unit` without its suffix, the folder of `nginxConf`.
+const DERIVED = Object.freeze({
+  nameUpper: ["name", (name) => name.toUpperCase()],
+  unitName: ["unit", (unit) => unit.replace(/\.service$/, "")],
+  nginxConfFolder: ["nginxConf", (file) => path.posix.dirname(file)],
+});
+
+// A template line holding @SITE@ is written once for each entry of `sites`.
 export function renderServerScript(set, template, values) {
   checkServerScriptValues(set, values);
   const fill = (line, site) => line.replace(/@([A-Z_]+)@/g, (_, token) => {
     const key = keyOf(token);
     if (key === "site" && site !== undefined) return site;
-    if (key === "nameUpper" && Object.hasOwn(values, "name")) return values.name.toUpperCase();
+    if (Object.hasOwn(DERIVED, key) && Object.hasOwn(values, DERIVED[key][0])) return DERIVED[key][1](values[DERIVED[key][0]]);
     if (!Object.hasOwn(values, key) || typeof values[key] !== "string") throw new Error(`server scripts: the template asks for an unknown value @${token}@`);
     return values[key];
   });
