@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Fixed: `blueprint path A B` answered found with an empty path; the two words are now its `from` and `to`.
 
 - Fixed (data loss): a memory that differs from another only in a number, path, identifier, negation or the case of an identifier was dropped as its duplicate and reported as stored. It is now kept in quarantine and the error names both. One that says what it replaces (`supersedes`) is not held against that memory, and restoring from quarantine now puts the text beside the one it differs from. Answers name the memory a text joined: `memory push` gives `already-stored` (same text) or `deduplicated`, with `dedup.joinedTo`; `put` gives `joined`; the lifecycle receipt `joined`; `import` counts `imported`, `joined` and `inQuarantine` and no longer stops at a conflict. Not compiled.
 - Fixed (data loss): kept chat history is no longer deleted because the source manifest stopped listing its folder (deleted, renamed, on a disk that is not mounted). It stays, is reported as `source_unavailable`, and can be read once the source is listed again. Deletion for a withdrawn permission needs the new manifest field `revoked` (source ids). A host that relied on leaving a source out to delete it must send it. Not compiled.
