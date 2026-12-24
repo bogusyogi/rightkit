@@ -227,6 +227,7 @@ fn never_written(member: &str) -> bool {
     let lands = destination(member);
     let in_media = lands.starts_with("media/");
     (!in_media && left_out(relative))
+        || lands == "media"
         || (lands == "project.json" && member != PROJECT_JSON)
         || (lands == "settings.json" && member != SETTINGS_JSON)
 }
@@ -552,6 +553,7 @@ mod tests {
             "project/qa/report.json",
             "project/.cache/x",
             "project/.lock",
+            "project/media",
             "project/analysis/x.partial",
             "project/Settings.json",
             "project/imports/generated-source-j.json",
