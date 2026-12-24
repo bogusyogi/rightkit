@@ -2,6 +2,7 @@
 
 ## 0.5.6
 
+- Additive: `trash::list_for`, the trash that holds what was at a path; on Windows only that drive's Recycle Bin is read. Written, not compiled.
 - Fixed: in a folder shared between computers, `sweep_owned_temps` could remove a temp another computer was still writing, because its process looked dead here. An owned-temp record now names its computer; records of another computer, and older records naming none, are kept. A computer named `localhost...` counts as unnamed, since two can share that name: its temps are never swept. Not compiled.
 - Fixed: two computers with the same name (cloned Linux machines, Windows names cut at 15 characters, containers) could remove each other's live temps on a shared folder. A record now also carries a hash of the machine id and one of the boot session (on Linux with the pid namespace), and `sweep_owned_temps` removes a temp only when name and both hashes match, so it keeps what was left before a reboot. Records lacking any of them, and computers where one cannot be read (systems other than Linux, macOS and Windows), keep their temps. The `fs` feature now pulls `sha2`. Not compiled.
 - Added: `sweep_owned_temps_in_local_only_dir`, for a folder only this computer writes. It needs name and machine id to match but not the boot session, so it also removes temps left before a reboot. Not compiled.

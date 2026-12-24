@@ -485,7 +485,8 @@ fn decide(s: &Arc<Shared>, ev: &TapEvent) -> TapDecision {
         }
         return TapDecision::Pass;
     }
-    if ev.kind == TapKind::KeyDown {
+    // A held chord is one press; its repeats are swallowed like it and do nothing.
+    if ev.kind == TapKind::KeyDown && !ev.autorepeat {
         let cb = if keycode == KEYCODE_ESCAPE {
             s.cb.on_cancel.clone()
         } else if flags & FLAG_SHIFT != 0 {
@@ -635,7 +636,33 @@ mod tests {
             button: -1,
             location: (0.0, 0.0),
             user_data: 0,
+            autorepeat: false,
         }
+    }
+
+    #[test]
+    fn a_held_fn_space_toggles_once() {
+        let (tx, toggles) = mpsc::channel();
+        let mut callbacks = FnHotkeyCallbacks::noop();
+        callbacks.on_toggle = Arc::new(move || {
+            let _ = tx.send(());
+        });
+        let shared = Arc::new(Shared::new(callbacks, Duration::from_millis(30)));
+        shared.fn_down.store(true, Ordering::SeqCst);
+        let space = |autorepeat| TapEvent {
+            kind: TapKind::KeyDown,
+            keycode: KEYCODE_SPACE,
+            flags: FLAG_SECONDARY_FN,
+            button: -1,
+            location: (0.0, 0.0),
+            user_data: 0,
+            autorepeat,
+        };
+        for autorepeat in [false, true, true] {
+            assert_eq!(decide(&shared, &space(autorepeat)), TapDecision::Swallow);
+        }
+        assert_eq!(toggles.recv_timeout(Duration::from_secs(2)), Ok(()));
+        assert!(toggles.recv_timeout(Duration::from_millis(200)).is_err());
     }
 
     #[test]

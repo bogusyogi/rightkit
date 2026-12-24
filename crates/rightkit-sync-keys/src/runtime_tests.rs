@@ -284,6 +284,123 @@ fn a_computer_revoked_after_another_one_is_wiped_and_only_then_called_told() {
 }
 
 #[test]
+fn a_computer_with_sync_off_obeys_a_wipe_and_refuses_everything_else() {
+    let ((owner, _), (target, runtime)) = (computer("asleep-owner"), computer("asleep-target"));
+    share_key(owner, target);
+    target.sync.store(false, Ordering::SeqCst);
+    let asked = runtime.on_peer("asleep-owner", "sync.key.transfer", &json!({}));
+    assert_eq!(asked.unwrap_err().0, "sync_off");
+    let notice = wipe_notice(owner, target);
+    let told = runtime.on_peer("asleep-owner", "sync.wipe", &notice);
+    assert_eq!(told.unwrap()["outcome"], "wiped");
+    assert!(!has_data(target) && !target.keys.enrolled());
+    clean(&[owner, target]);
+}
+
+#[test]
+fn a_mistyped_code_can_be_typed_again() {
+    let ((owner, approving), (target, runtime)) = (computer("typo-owner"), computer("typo-target"));
+    owner.keys.create().unwrap();
+    *target.peer.lock().unwrap() = Some(approving);
+    let asked = runtime
+        .call("sync.key.request", &json!({ "device": "typo-owner" }))
+        .unwrap();
+    let typed = json!({ "typedCode": asked["code"] });
+    approving.call("sync.key.approve", &typed).unwrap();
+    let shown = approving.call("sync.key.show", &json!({})).unwrap();
+    let right = json!({ "typedCode": shown["code"] });
+
+    let digits = shown["code"].as_str().unwrap().replace(' ', "");
+    let wrong = (digits.parse::<u32>().unwrap() + 1) % 1_000_000;
+    let wrong = json!({ "typedCode": format!("{wrong:06}") });
+    assert_eq!(
+        runtime.call("sync.key.accept", &wrong).unwrap_err().0,
+        "sync_code_refused"
+    );
+    assert_eq!(
+        runtime.call("sync.key.accept", &right).unwrap()["installed"],
+        true
+    );
+    assert!(target.keys.enrolled());
+    clean(&[owner, target]);
+}
+
+/// A zone's first listing: missing, empty, or one record behind an empty page.
+struct Listing(Option<usize>);
+
+impl Backend for Listing {
+    fn prepare(&self) -> SyncResult<()> {
+        Ok(())
+    }
+    fn fetch_changes(&self, since: Option<&[u8]>) -> SyncResult<ChangePage> {
+        let Some(records) = self.0 else {
+            return Err(SyncError::ZoneMissing);
+        };
+        let first = since.is_none();
+        let record = (!first && records > 0).then(|| RawRecord {
+            record_type: "item".into(),
+            record_name: "one".into(),
+            fields: Default::default(),
+            modified_ms: None,
+            created_ms: None,
+            change_tag: None,
+        });
+        Ok(ChangePage {
+            records: record.into_iter().collect(),
+            deleted_record_names: Vec::new(),
+            new_token: Some(b"next".to_vec()),
+            more_coming: first,
+        })
+    }
+    fn fetch_record(&self, _: &str) -> SyncResult<Option<RawRecord>> {
+        unreachable!("only the listing is read")
+    }
+    fn save_records(&self, _: &[RawRecord], _: SavePolicy) -> SyncResult<Vec<RecordOutcome>> {
+        unreachable!("only the listing is read")
+    }
+}
+
+#[test]
+fn a_record_in_any_zone_means_the_account_has_a_key() {
+    let holds = |zones: &[Option<usize>]| {
+        let zones = zones
+            .iter()
+            .map(|z| Arc::new(Listing(*z)) as Arc<dyn Backend>);
+        holds_records(zones).unwrap()
+    };
+    assert!(!holds(&[None, Some(0)]));
+    assert!(holds(&[None, Some(0), Some(1)]));
+}
+
+#[test]
+fn no_key_is_made_while_drive_cannot_say_whether_one_exists() {
+    let (host, runtime) = computer("second-key");
+    assert_eq!(
+        runtime.call("sync.key.create", &json!({})).unwrap_err().0,
+        SIGN_IN_AGAIN
+    );
+    assert!(!host.keys.enrolled());
+    clean(&[host]);
+}
+
+#[test]
+fn the_owner_can_replace_a_lost_key() {
+    let (host, runtime) = computer("lost-key");
+    let create = |replace: Value| runtime.call("sync.key.create", &json!({ "replace": replace }));
+    assert_eq!(create(json!("true")).unwrap_err().0, "invalid_request");
+    assert_eq!(create(json!(false)).unwrap_err().0, SIGN_IN_AGAIN);
+    assert!(!host.keys.enrolled());
+
+    // Drive is not asked: this computer is signed out, and without `replace` that refuses the key.
+    assert_eq!(create(json!(true)).unwrap()["created"], true);
+    let key = host.keys.manager().unwrap().require_current().unwrap();
+    assert_eq!(create(json!(true)).unwrap()["created"], false);
+    let kept = host.keys.manager().unwrap().require_current().unwrap();
+    assert_eq!(kept.key_id(), key.key_id());
+    clean(&[host]);
+}
+
+#[test]
 fn the_deadman_does_not_count_the_time_sync_was_off() {
     let (host, runtime) = computer("off");
     host.keys.create().unwrap();
@@ -440,4 +557,18 @@ fn a_revoke_without_the_older_keys_says_so_and_tries_every_notice() {
     assert_eq!(revoke(owner, false), (false, false, vec![2, 1]));
     assert_eq!(revoke(owner, true), (true, false, vec![3, 2, 1]));
     clean(&[owner, late]);
+}
+
+#[test]
+fn a_record_sealed_with_a_newer_key_marks_this_computer_out_of_date() {
+    let held =
+        crate::StaticKeys::new(vec![crate::DataKey::generate(2).unwrap()], "app", "zone").unwrap();
+    let keys = NewerKeys {
+        keys: SyncKeys::new(Arc::new(held)),
+        seen: Arc::default(),
+    };
+    assert!(keys.key_for_version(1).unwrap().is_none());
+    assert!(!keys.seen.load(Ordering::SeqCst));
+    assert!(keys.key_for_version(3).unwrap().is_none());
+    assert!(keys.seen.load(Ordering::SeqCst));
 }

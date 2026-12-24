@@ -125,6 +125,7 @@ pub const K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
 pub const K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF;
 
 // Event fields.
+pub const K_CG_KEYBOARD_EVENT_AUTOREPEAT: u32 = 8;
 pub const K_CG_KEYBOARD_EVENT_KEYCODE: u32 = 9;
 pub const K_CG_MOUSE_EVENT_BUTTON_NUMBER: u32 = 3;
 /// Event-source user data: lets a process mark its own synthetic events.
