@@ -21,6 +21,15 @@ ManifestDPIAwareness PerMonitorV2
 
 !define RIGHTKIT_AUTOMATIC_IN_PLACE_UPGRADE
 
+; An app's installerHooks file may opt in to these. An app that defines none of them gets this template as it stands.
+;   !macro RK_APP_BRAND              its MUI_* colours and page wording, expanded before the first page (VERSION is known)
+;   RK_SHORTCUT_AUMID                the AUMID written on the shortcuts instead of the bundle id, and rewritten on every
+;                                    install; needs templates/nsis-sparse-identity.nsh
+;   RK_PLAIN_INSTALL                 files are written in place: no lock check, set-aside or rollback
+;   RK_CHECK_RUNNING_BY_NAME         the running-app check is given the program's file name, not its path
+;   RK_KEEP_UNINSTALLER_ON_REINSTALL an uninstall chosen on the reinstall page leaves uninstall.exe and the folder
+;   RK_HOW_TO_INSTALL_OLD_KEY        that page's subtitle reads only the old `choowHowToInstall` string
+
 !include MUI2.nsh
 !include FileFunc.nsh
 !include x64.nsh
@@ -168,8 +177,14 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_LANGDLL_REGISTRY_VALUENAME "Installer Language"
 
 ; Cancel puts back whatever the install had set aside.
-!ifndef MUI_CUSTOMFUNCTION_ABORT
-  !define MUI_CUSTOMFUNCTION_ABORT RkOnUserAbort
+!ifndef RK_PLAIN_INSTALL
+  !ifndef MUI_CUSTOMFUNCTION_ABORT
+    !define MUI_CUSTOMFUNCTION_ABORT RkOnUserAbort
+  !endif
+!endif
+
+!ifmacrodef RK_APP_BRAND
+  !insertmacro RK_APP_BRAND
 !endif
 
 ; Installer pages, must be ordered as they appear
@@ -258,8 +273,12 @@ Function PageReinstall
   ; Read the install choice header through $R5 so a custom language file that only
   ; defines the misspelled `choowHowToInstall` still shows its own text
   ; TODO: remove the `choowHowToInstall` fallback in a future major version
-  StrCpy $R5 "$(chooseHowToInstall)"
-  ${IfThen} $R5 == "" ${|} StrCpy $R5 "$(choowHowToInstall)" ${|}
+  !ifdef RK_HOW_TO_INSTALL_OLD_KEY
+    StrCpy $R5 "$(choowHowToInstall)"
+  !else
+    StrCpy $R5 "$(chooseHowToInstall)"
+    ${IfThen} $R5 == "" ${|} StrCpy $R5 "$(choowHowToInstall)" ${|}
+  !endif
 
   ; Reinstalling the same version
   ${If} $R0 = 0
@@ -414,11 +433,13 @@ Function PageLeaveReinstall
     ; The NSIS uninstaller was run in place (`_?=`), so it cannot delete itself
     ; and the install directory, clean them up here once the uninstall succeeded
     ; https://nsis.sourceforge.io/Docs/Chapter3.html#:~:text=path%20contains%20spaces.-,3.2.3%20Examples,-installer.exe%20/NCRC
-    ${If} $WixMode = 0
-    ${AndIf} $4 != ""
-      Delete "$4\uninstall.exe"
-      RMDir "$4"
-    ${EndIf}
+    !ifndef RK_KEEP_UNINSTALLER_ON_REINSTALL
+      ${If} $WixMode = 0
+      ${AndIf} $4 != ""
+        Delete "$4\uninstall.exe"
+        RMDir "$4"
+      ${EndIf}
+    !endif
   reinst_done:
 FunctionEnd
 
@@ -692,6 +713,7 @@ Section WebView2
   ${EndIf}
 SectionEnd
 
+!ifndef RK_PLAIN_INSTALL
 ; >>> rk-rollback-functions
 ; A failed or interrupted upgrade leaves the previous version usable. Every file the install replaces is moved into
 ; RK_BACKUP_DIR first, and each step is written to its journal before it is taken. While the journal exists the install is
@@ -907,6 +929,7 @@ Function RkOnUserAbort
   !endif
 FunctionEnd
 ; <<< rk-rollback-functions
+!endif
 
 Section Install
   SetOutPath $INSTDIR
@@ -915,9 +938,30 @@ Section Install
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
 
-  ; >>> rk-install-files (nsis-in-place-rollback.test.mjs builds an installer from this block)
-  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !ifdef RK_CHECK_RUNNING_BY_NAME
+    !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !else
+    !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !endif
 
+  !ifdef RK_PLAIN_INSTALL
+    ; Copy main executable
+    File "${MAINBINARYSRCPATH}"
+
+    ; Copy resources
+    {{#each resources_dirs}}
+      CreateDirectory "$INSTDIR\\{{this}}"
+    {{/each}}
+    {{#each resources}}
+      File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
+    {{/each}}
+
+    ; Copy external binaries
+    {{#each binaries}}
+      File /a "/oname={{this}}" "{{no-escape @key}}"
+    {{/each}}
+  !else
+  ; >>> rk-install-files (nsis-in-place-rollback.test.mjs builds an installer from this block)
   ; A killed installer may have left the previous files set aside: put them back first.
   Call RkRestore
   ${If} $RkRestoreFailed != ""
@@ -1010,6 +1054,7 @@ Section Install
   StrCpy $RkArmed 0
   RMDir /r "${RK_BACKUP_DIR}"
   ; <<< rk-install-files
+  !endif
 
   ; Create file associations
   {{#each file_associations as |association| ~}}
@@ -1025,6 +1070,11 @@ Section Install
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}\DefaultIcon" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
   {{/each}}
+
+  !ifdef RK_PLAIN_INSTALL
+    ; Create uninstaller
+    WriteUninstaller "$INSTDIR\uninstall.exe"
+  !endif
 
   ; Save $INSTDIR in registry for future installations
   WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
@@ -1078,6 +1128,11 @@ Section Install
     Call CreateOrUpdateDesktopShortcut
   ${EndIf}
 
+  ; Update and repair keep existing shortcuts, so their AUMID is rewritten here
+  !ifdef RK_SHORTCUT_AUMID
+    Call RkRefreshShortcutIdentities
+  !endif
+
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
@@ -1127,7 +1182,11 @@ Section Uninstall
     !insertmacro NSIS_HOOK_PREUNINSTALL
   !endif
 
-  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !ifdef RK_CHECK_RUNNING_BY_NAME
+    !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !else
+    !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !endif
 
   ; Delete the app directory and its content from disk
   ; Copy main executable
@@ -1161,8 +1220,10 @@ Section Uninstall
 
   ; Delete uninstaller
   Delete "$INSTDIR\uninstall.exe"
-  ; What an interrupted setup left aside is program files of this app.
-  RMDir /r "$INSTDIR\.rk-install-backup"
+  !ifndef RK_PLAIN_INSTALL
+    ; What an interrupted setup left aside is program files of this app.
+    RMDir /r "$INSTDIR\.rk-install-backup"
+  !endif
 
   {{#each resources_ancestors}}
   RMDir /REBOOTOK "$INSTDIR\\{{this}}"
@@ -1261,6 +1322,14 @@ Function un.SkipIfPassive
   ${IfThen} $PassiveMode = 1  ${|} Abort ${|}
 FunctionEnd
 
+!macro RkSetShortcutIdentity lnk
+  !ifdef RK_SHORTCUT_AUMID
+    !insertmacro RK_SET_LNK_AUMID "${lnk}" "${RK_SHORTCUT_AUMID}"
+  !else
+    !insertmacro SetLnkAppUserModelId "${lnk}"
+  !endif
+!macroend
+
 Function CreateOrUpdateStartMenuShortcut
   ; We used to use product name as MAINBINARYNAME
   ; migrate old shortcuts to target the new MAINBINARYNAME
@@ -1296,12 +1365,26 @@ Function CreateOrUpdateStartMenuShortcut
   !if "${STARTMENUFOLDER}" != ""
     CreateDirectory "$SMPROGRAMS\$AppStartMenuFolder"
     CreateShortcut "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-    !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
+    !insertmacro RkSetShortcutIdentity "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
   !else
     CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-    !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+    !insertmacro RkSetShortcutIdentity "$SMPROGRAMS\${PRODUCTNAME}.lnk"
   !endif
 FunctionEnd
+
+!ifdef RK_SHORTCUT_AUMID
+Function RkRefreshShortcutIdentities
+  !if "${STARTMENUFOLDER}" != ""
+    IfFileExists "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" 0 +2
+    !insertmacro RkSetShortcutIdentity "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
+  !else
+    IfFileExists "$SMPROGRAMS\${PRODUCTNAME}.lnk" 0 +2
+    !insertmacro RkSetShortcutIdentity "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+  !endif
+  IfFileExists "$DESKTOP\${PRODUCTNAME}.lnk" 0 +2
+  !insertmacro RkSetShortcutIdentity "$DESKTOP\${PRODUCTNAME}.lnk"
+FunctionEnd
+!endif
 
 Function CreateOrUpdateDesktopShortcut
   ; We used to use product name as MAINBINARYNAME
@@ -1323,5 +1406,5 @@ Function CreateOrUpdateDesktopShortcut
   ${EndIf}
 
   CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-  !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME}.lnk"
+  !insertmacro RkSetShortcutIdentity "$DESKTOP\${PRODUCTNAME}.lnk"
 FunctionEnd
