@@ -87,6 +87,8 @@ mod shared;
 // when these items lived flat in this module via include!.
 pub use control_tail::engine_state_snapshot_is_transcribing_session;
 pub use engine::recover_orphaned_drafts_in_store;
+#[cfg(test)]
+pub(crate) use history_ops::FileJob;
 pub use history_ops::{file_job_running, transcribe_file};
 pub use prepared::{
     CancelSource, PreparedCancel, PreparedStart, PreparedStartError, PreparedStartResult,

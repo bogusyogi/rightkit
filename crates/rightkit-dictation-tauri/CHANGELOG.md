@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.5.0
+- Fix: turning AI polish off or removing a key while a file was being transcribed waited for the file to end, so the next dictation could still go to the cloud. The change now reaches the engine at once; only the engine restart waits. Not compiled.
+- Fix: a file timed out and its text was lost when the user dictated while it ran. `runtime::transcribe_file` now waits up to 900 s for any file size. Not compiled.
+- Fix: changing the language or speech model while a file was being transcribed failed the file. The change now applies when the file ends; dictations until then use the old one. Not compiled.
+- Fix: installing the shared speech model while a file was being transcribed failed as busy. It now waits for the file to end. Not compiled.
 - Fix: transcribing a long file held the runtime lock, so Quit froze the app and no dictation could start until it ended. `runtime::transcribe_file(path, verbatim)` holds the lock only to ready the engine and save the row; a host switches to it. A model switch or engine restart waits or is refused while `runtime::file_job_running()`. Not compiled.
 - Fix: Retry for a taken second send chord hid the warning and left the chord dead. It now registers the shortcuts again and keeps the warning if the chord is still taken. Not compiled.
 - **Breaking**, fix: the delivery tip never received the destination of an ordinary dictation. It now does; `lifecycle::emit_delivery_recorded` takes the target. Not compiled.

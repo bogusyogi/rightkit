@@ -884,6 +884,26 @@ impl EngineSupervisor {
         }
     }
 
+    /// Put an AI-polish or key change in force while the engine restart it needs has to wait.
+    /// The new policy is recorded for the next config push, which the caller sends, and the
+    /// running engine's keys are replaced, so a removed key is gone from it. When the keys cannot
+    /// be replaced, the recorded policy withdraws cloud consent until the next spawn. Never
+    /// starts, restarts or retires an engine.
+    pub fn apply_l3_policy_now(&self) -> Result<(), String> {
+        let mut config = crate::supervisor_config();
+        record_l3_policy(&config);
+        if !self.is_running() {
+            return Ok(());
+        }
+        // A delivery in flight may have read the old keys: it must not land after this one.
+        self.gate.wait_if_inflight(self.generation());
+        let keys = take_provider_keys(&mut config).unwrap_or_else(ProviderKeys::none);
+        self.send_provider_keys(keys).inspect_err(|_| {
+            config.product_provider_ready = false;
+            record_l3_policy(&config);
+        })
+    }
+
     fn sidecar_supports_live_l3(&self, generation: u64) -> Result<bool, String> {
         if let Ok(cached) = self.live_l3_support.lock() {
             if let Some((cached_generation, supported)) = *cached {

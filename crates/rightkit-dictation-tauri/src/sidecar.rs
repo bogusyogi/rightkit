@@ -6,7 +6,8 @@
 //! compute change always restarts the engine, and so does a live apply that is unsupported or
 //! failed. A change that arrives while a session is busy (recording, transcribing, pasting) is
 //! queued, and a watcher applies it as soon as the runtime goes idle. The watcher's poll interval
-//! and give-up deadline come from [`crate::host::DictationHost::sidecar_restart_timing`].
+//! and give-up deadline come from [`crate::host::DictationHost::sidecar_restart_timing`]. Only the
+//! restart waits: a queued L3 change pushes its policy and keys to the engine at once.
 //!
 //! Log labels are this module's own, as in the rest of the package. The Tauri entry points stay in
 //! the application.
@@ -230,6 +231,9 @@ fn apply_sidecar_change(context: &str, full_restart: bool) {
                 &format!("{context}; state={}", state_label(&runtime.app_state())),
             );
             drop(restart);
+            if !full_restart {
+                push_l3_change_now(&mut runtime, context);
+            }
             drop(runtime);
             spawn_l3_restart_watcher_if_needed();
             return Ok(());
@@ -243,6 +247,25 @@ fn apply_sidecar_change(context: &str, full_restart: bool) {
     });
     if let Err(err) = result {
         telemetry::log_message("sidecar_l3_env_restart_lock", &format!("{context}: {err}"));
+    }
+}
+
+/// AI polish switched off, or a key removed, must hold for the next dictation even while the
+/// restart waits. Neither call stops a recording or a file job.
+fn push_l3_change_now(runtime: &mut RuntimeApp, context: &str) {
+    let Some(supervisor) = runtime.engine_supervisor_handle() else {
+        return;
+    };
+    if let Err(err) = supervisor.apply_l3_policy_now() {
+        telemetry::log_message("sidecar_l3_push_keys", &format!("{context}: {err}"));
+    }
+    if !supervisor.is_running() {
+        return;
+    }
+    // The push without the provider-key gate: a failed delivery must not retire an engine in use.
+    let RuntimeApp::Engine(engine) = runtime;
+    if let Err(err) = engine.sync_sidecar_runtime_snapshot_for_start() {
+        telemetry::log_message("sidecar_l3_push_config", &format!("{context}: {err}"));
     }
 }
 

@@ -17,10 +17,10 @@ pub fn file_job_running() -> bool {
     FILE_JOBS.load(Ordering::SeqCst) > 0
 }
 
-struct FileJob;
+pub(crate) struct FileJob;
 
 impl FileJob {
-    fn begin() -> Self {
+    pub(crate) fn begin() -> Self {
         FILE_JOBS.fetch_add(1, Ordering::SeqCst);
         Self
     }
@@ -33,21 +33,30 @@ impl Drop for FileJob {
 }
 
 /// Transcribe a file and save it to history, holding the runtime lock only to ready the engine
-/// and to save the row, so dictation and Quit go on while the engine decodes. Blocking (up to the
-/// file time limit): call it off the UI thread and without the runtime lock.
+/// and to save the row, so dictation and Quit go on while the engine decodes. Blocking (up to
+/// [`SIDECAR_FILE_TRANSCRIBE_TIMEOUT_MAX_SECS`]): call it off the UI thread and without the
+/// runtime lock.
 pub fn transcribe_file(
     path: std::path::PathBuf,
     verbatim: bool,
 ) -> Result<rightkit_dictation_core::engine::FileTranscript, String> {
     let _turn = FILE_JOB_TURN.lock().unwrap_or_else(|p| p.into_inner());
-    let (supervisor, _job) = {
+    let (supervisor, job) = {
         let mut runtime = crate::runtime_lock::runtime_lock_for_commands()?;
         let RuntimeApp::Engine(engine) = &mut *runtime;
         engine.ensure_engine_ready()?;
         (engine.engine_supervisor_handle(), FileJob::begin())
     };
-    let out = decode_file(&supervisor, &path, verbatim)?;
-    if let Some(record) = file_history_record(&path, &out.text) {
+    // The engine pauses file work while the user dictates, so a limit sized to the file would run
+    // out during a dictation. The engine fails a job that stops making progress by itself.
+    let timeout = Duration::from_secs(SIDECAR_FILE_TRANSCRIBE_TIMEOUT_MAX_SECS);
+    let out = decode_file(&supervisor, &path, verbatim, timeout);
+    drop(job);
+    let record = out
+        .as_ref()
+        .ok()
+        .and_then(|out| file_history_record(&path, &out.text));
+    if let Some(record) = record {
         let saved = crate::runtime_lock::runtime_lock_for_commands().and_then(|mut runtime| {
             let RuntimeApp::Engine(engine) = &mut *runtime;
             engine.push_history_record(record)
@@ -56,7 +65,12 @@ pub fn transcribe_file(
             crate::telemetry::log_message("file_transcribe_history", &err);
         }
     }
-    Ok(out)
+    // A model or language change held back for the job goes now; during a dictation the next
+    // start sends it.
+    if crate::sidecar::dictation_idle() {
+        crate::sidecar::sync_sidecar_runtime_snapshot_best_effort("file_job_ended");
+    }
+    out
 }
 
 /// The engine's file transcription. Needs a ready engine, not the runtime lock.
@@ -64,8 +78,8 @@ fn decode_file(
     supervisor: &EngineSupervisor,
     path: &std::path::Path,
     verbatim: bool,
+    timeout: Duration,
 ) -> Result<rightkit_dictation_core::engine::FileTranscript, String> {
-    let timeout = sidecar_file_transcribe_timeout(path);
     let request_id = format!("transcribe_file:{}", supervisor.next_request_id());
     let frame = engine_supervisor::build_request(
         &request_id,
@@ -275,7 +289,9 @@ impl EngineRuntime {
         verbatim: bool,
     ) -> Result<rightkit_dictation_core::engine::FileTranscript, String> {
         self.ensure_engine_ready()?;
-        let out = decode_file(&self.sidecar.supervisor, &path, verbatim)?;
+        // No dictation starts while the caller holds the lock, so the limit follows the file.
+        let timeout = sidecar_file_transcribe_timeout(&path);
+        let out = decode_file(&self.sidecar.supervisor, &path, verbatim, timeout)?;
         // A history write failure must never fail the transcription the user is waiting on.
         if let Some(record) = file_history_record(&path, &out.text) {
             if let Err(err) = self.push_history_record(record) {

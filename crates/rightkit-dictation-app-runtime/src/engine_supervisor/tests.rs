@@ -335,6 +335,65 @@ thread_local! {
     static KEYS_ELIGIBLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// The provider is process-wide and set once, so every test that needs one installs this one.
+#[cfg(unix)]
+fn install_test_config() {
+    let _ = crate::install_supervisor_config_provider(|| crate::SupervisorConfig {
+        ai_polish_enabled: KEYS_ELIGIBLE.get(),
+        product_provider_ready: KEYS_ELIGIBLE.get(),
+        ..Default::default()
+    });
+}
+
+/// A change whose restart waits for a file job holds at once: the recorded policy is what the next
+/// config push sends, and an engine that does not take the new keys loses cloud consent.
+#[cfg(unix)]
+#[test]
+fn a_change_applied_without_a_restart_records_the_policy_and_fails_closed() {
+    use rightkit_job_queue::{OwnedCommand, RestartMode, RestartPolicy};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    install_test_config();
+    let consent = || super::l3_policy_value()["cloud_consent"] == true;
+    let policy = RestartPolicy::new(
+        RestartMode::OnDemand,
+        3,
+        Duration::from_secs(60),
+        Duration::from_millis(1),
+        Duration::from_millis(5),
+    )
+    .unwrap();
+    // Says hello and never acknowledges a key hand-off.
+    let (supervisor, _events) = super::EngineSupervisor::with_parts(
+        policy,
+        Arc::new(Mutex::new(None)),
+        false,
+        || {
+            let mut command = OwnedCommand::new("/bin/sh");
+            command.env_allowlist(["PATH"]);
+            command.command_mut().arg("-c").arg(
+                r#"printf '%s\n' '{"type":"hello","engine":"t","version":"t/1","contract_version":1,"instance":"i"}'; while IFS= read -r line; do case "$line" in *shutdown*) exit 0;; esac; done"#,
+            );
+            Ok(command)
+        },
+    );
+
+    KEYS_ELIGIBLE.set(true);
+    assert_eq!(supervisor.apply_l3_policy_now(), Ok(()));
+    assert!(consent());
+    KEYS_ELIGIBLE.set(false);
+    assert_eq!(supervisor.apply_l3_policy_now(), Ok(()));
+    assert!(!consent(), "switched off: the next push carries no consent");
+
+    assert!(supervisor.start().is_ok());
+    KEYS_ELIGIBLE.set(true);
+    assert!(supervisor.apply_l3_policy_now().is_err());
+    assert!(!consent(), "the engine may still hold the old keys");
+    assert!(supervisor.is_running(), "an engine in use is left alone");
+    supervisor.shutdown();
+}
+
 /// engine-runtime#8, engine-runtime#c1. `KeyGate` keeps a generation's failed delivery for good,
 /// so one lost ack left a cloud-polish user unable to start dictation until a settings change or
 /// a relaunch. The failed generation is retired: the next `start()` spawns a fresh one that is
@@ -347,11 +406,7 @@ fn a_failed_key_delivery_retires_its_generation_and_the_next_start_redelivers() 
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    let _ = crate::install_supervisor_config_provider(|| crate::SupervisorConfig {
-        ai_polish_enabled: KEYS_ELIGIBLE.get(),
-        product_provider_ready: KEYS_ELIGIBLE.get(),
-        ..Default::default()
-    });
+    install_test_config();
     KEYS_ELIGIBLE.set(true);
 
     let spawns = Arc::new(AtomicUsize::new(0));
