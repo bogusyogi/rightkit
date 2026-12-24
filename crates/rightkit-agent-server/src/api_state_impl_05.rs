@@ -1,4 +1,3 @@
-
 impl DaemonState {
     pub fn get_session(&self, id: &str) -> Option<Arc<LiveSession>> {
         lock_recover(&self.sessions, "sessions").get(id).cloned()
@@ -165,7 +164,7 @@ impl DaemonState {
             let message = TranscriptMessage::Assistant {
                 id: format!("assistant-{}", now_millis()),
                 created_at: now_iso(),
-                content: missing_provider_key_message(),
+                content: live.no_engine_reply(),
                 reasoning_content: None,
                 tool_calls: Vec::new(),
                 pinned: false,
@@ -262,7 +261,7 @@ impl DaemonState {
             let message = TranscriptMessage::Assistant {
                 id: format!("assistant-{}", now_millis()),
                 created_at: now_iso(),
-                content: missing_provider_key_message(),
+                content: live.no_engine_reply(),
                 reasoning_content: None,
                 tool_calls: Vec::new(),
                 pinned: false,
@@ -370,40 +369,50 @@ impl DaemonState {
         // the lineage cost is evaluated in SQL per session instead of loading
         // every lineage session's whole log.
         let read_pool = storage.read_pool();
-        let (row, lineage_root_id, lineage_ceiling_usd, lineage_member_ids, compaction_epoch) =
-            tokio::task::spawn_blocking(move || {
-                let store = storage2.blocking_lock();
-                let row = store.get_session(&id_owned).ok().flatten();
-                let compaction_epoch = store
-                    .compaction_epoch(&id_owned)
-                    .ok()
-                    .and_then(|epoch| u64::try_from(epoch).ok())
-                    .unwrap_or_default();
-                let rows = store.list_sessions().ok().unwrap_or_default();
-                let lineage_root_id = persisted_lineage_root_id(&id_owned, &rows);
-                let lineage_ceiling_usd = rows
-                    .iter()
-                    .find(|candidate| candidate.id == lineage_root_id)
-                    .and_then(|root| {
-                        session_runtime_options_from_config(&root.config_json).budget_ceiling_usd
-                    });
-                let lineage_member_ids = rows
-                    .iter()
-                    .filter(|candidate| {
-                        persisted_lineage_root_id(&candidate.id, &rows) == lineage_root_id
-                    })
-                    .map(|candidate| candidate.id.clone())
-                    .collect::<Vec<_>>();
-                (
-                    row,
-                    lineage_root_id,
-                    lineage_ceiling_usd,
-                    lineage_member_ids,
-                    compaction_epoch,
-                )
-            })
-            .await
-            .unwrap_or_default();
+        let (
+            row,
+            lineage_root_id,
+            top_root,
+            lineage_ceiling_usd,
+            lineage_member_ids,
+            compaction_epoch,
+        ) = tokio::task::spawn_blocking(move || {
+            let store = storage2.blocking_lock();
+            let row = store.get_session(&id_owned).ok().flatten();
+            let compaction_epoch = store
+                .compaction_epoch(&id_owned)
+                .ok()
+                .and_then(|epoch| u64::try_from(epoch).ok())
+                .unwrap_or_default();
+            let rows = store.list_sessions().ok().unwrap_or_default();
+            let lineage_root_id = persisted_lineage_root_id(&id_owned, &rows);
+            let top = rows
+                .iter()
+                .find(|candidate| candidate.id == lineage_root_id);
+            let top_root = top
+                .map(|top| top.workspace_root.trim().to_string())
+                .unwrap_or_default();
+            let lineage_ceiling_usd = top.and_then(|root| {
+                session_runtime_options_from_config(&root.config_json).budget_ceiling_usd
+            });
+            let lineage_member_ids = rows
+                .iter()
+                .filter(|candidate| {
+                    persisted_lineage_root_id(&candidate.id, &rows) == lineage_root_id
+                })
+                .map(|candidate| candidate.id.clone())
+                .collect::<Vec<_>>();
+            (
+                row,
+                lineage_root_id,
+                top_root,
+                lineage_ceiling_usd,
+                lineage_member_ids,
+                compaction_epoch,
+            )
+        })
+        .await
+        .unwrap_or_default();
         // Audit M12: the log is read twice, page by page, and never held whole. The scan learns
         // the ids, seqs and unsettled calls resume needs; the fold below rebuilds the transcript.
         let scan_storage = storage.clone();
@@ -568,6 +577,11 @@ impl DaemonState {
                 SessionRuntimeOptions::default(),
             ),
         };
+        let direct_child = parent.as_deref() == Some(lineage_root_id.as_str());
+        let Some(ws) = absolute_stored_root(&top_root, direct_child, ws) else {
+            tracing::warn!(session_id = %id, "resume refused: the stored workspace is relative and not under the top session's");
+            return None;
+        };
         // Sessions rule 35: restore Ask or Plan, never Bypass (a child included).
         let (resumed_mode, lowered_from) = match &row {
             Some(r) => resumed_permission_mode(&r.config_json),
@@ -575,6 +589,20 @@ impl DaemonState {
         };
         options.permission_mode = Some(resumed_mode);
         let workspace_root = ws_override.unwrap_or(&ws);
+        // A child stores its parent's checkout as its root, and a command may have swapped a folder
+        // on the way for a link since. Checked before anything is read from there.
+        let session_root = if ws.trim().is_empty() {
+            ws_override.unwrap_or_default()
+        } else {
+            &ws
+        };
+        if !is_unlinked_stored_root(
+            std::path::Path::new(&top_root),
+            std::path::Path::new(session_root.trim()),
+        ) {
+            tracing::warn!(session_id = %id, workspace_root = %session_root, "resume refused: the stored workspace is missing or leads elsewhere through a link");
+            return None;
+        }
         if let Some(selection) = options.inference_selection.clone() {
             let route = match crate::inference_runtime::ensure_inference_selection_qualified(
                 self, &selection,

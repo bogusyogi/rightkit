@@ -1,11 +1,12 @@
-//! The one bounded `git` runner for Blueprint, on `rightkit_child_process::run_command_capture`:
-//! stdout kept to a byte cap and the wall clock bounded.
+//! The one bounded `git` runner for Blueprint, on `rightkit_child_process::run_git_read`: only
+//! reading commands, which can start no program the repository's config names, stdout kept to a byte
+//! cap and the wall clock bounded.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rightkit_child_process::{run_command_capture, CaptureOptions, OwnedCommand};
+use rightkit_child_process::{run_git_read, CaptureOptions, RunOutput};
 
 /// `path` without the Windows verbatim drive prefix. `git -C` refuses a verbatim path and
 /// `Path::canonicalize` returns one on Windows, so every `-C` argument goes through here. A
@@ -34,11 +35,11 @@ pub(crate) struct GitOutput {
     pub truncated: bool,
 }
 
-/// Runs `git <args>` (in `cwd` when given) with stdin and stderr closed. `timeout` bounds the
+/// Runs `git <args>`, a reading command, in `cwd` with stdin and stderr closed. `timeout` bounds the
 /// whole run, process exit and stdout end-of-stream together; `None` waits without a bound.
 /// Output beyond `max_bytes` is drained and discarded so git never blocks on a full pipe.
 pub(crate) fn run_git<I, S>(
-    cwd: Option<&Path>,
+    cwd: &Path,
     args: I,
     timeout: Option<Duration>,
     max_bytes: usize,
@@ -47,30 +48,22 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let mut command = OwnedCommand::new("git");
-    {
-        let inner = command.command_mut();
-        // A read that is killed at its deadline must not leave `.git/index.lock` behind.
-        inner.env("GIT_OPTIONAL_LOCKS", "0");
-        inner.args(args);
-        if let Some(cwd) = cwd {
-            inner.current_dir(cwd);
-        }
-    }
     // The owner's capture: first `max_bytes` of stdout kept and the rest drained, stderr drained
     // and dropped, stdin closed, the whole tree killed at the deadline (`None` waits).
     let mut options = CaptureOptions::new().stdout_cap(max_bytes).stderr_cap(0);
     if let Some(timeout) = timeout {
         options = options.timeout(timeout);
     }
-    let output =
-        run_command_capture(command, None, &options).map_err(|error| match error.kind() {
-            std::io::ErrorKind::TimedOut => GitFailure::Timeout,
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
-                GitFailure::Spawn
-            }
-            _ => GitFailure::Wait,
-        })?;
+    finished(run_git_read(cwd, args, &options))
+}
+
+/// What a bounded run that has ended means.
+pub(crate) fn finished(run: std::io::Result<RunOutput>) -> Result<GitOutput, GitFailure> {
+    let output = run.map_err(|error| match error.kind() {
+        std::io::ErrorKind::TimedOut => GitFailure::Timeout,
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => GitFailure::Spawn,
+        _ => GitFailure::Wait,
+    })?;
     if output.timed_out {
         return Err(GitFailure::Timeout);
     }

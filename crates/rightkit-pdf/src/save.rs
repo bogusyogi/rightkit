@@ -52,7 +52,7 @@
 //!   this recheck (and the frontend's `verifyPdfCandidate`, per §10.2) can check against.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -148,11 +148,17 @@ pub struct PdfSaveTokenStore {
 }
 
 impl PdfSaveTokenStore {
+    /// A panic in one holder must not take down every later call. Recovering is sound: the maps
+    /// hold independent entries, and every reader tolerates a queued id with no record.
+    fn lock(&self) -> MutexGuard<'_, TokenStoreInner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Registers a newly composed+verified candidate under a fresh token, evicting the oldest
     /// token for `source_path` if this would exceed [`MAX_TOKENS_PER_SOURCE`]. Returns the token.
     fn insert(&self, source_path: &str, source_sha256: &str, candidate_bytes: Vec<u8>) -> String {
         let token = random_save_token();
-        let mut inner = self.inner.lock().expect("token store mutex poisoned");
+        let mut inner = self.lock();
 
         let mut evicted = Vec::new();
         {
@@ -190,7 +196,7 @@ impl PdfSaveTokenStore {
     /// semantics). Returns `Err(WriteConflict)` for an unknown/already-consumed/replayed token,
     /// or an expired one.
     fn consume(&self, token: &str) -> Result<SaveTokenRecord, PdfEditError> {
-        let mut inner = self.inner.lock().expect("token store mutex poisoned");
+        let mut inner = self.lock();
         let Some(record) = inner.tokens.remove(token) else {
             return Err(PdfEditError::WriteConflict);
         };
@@ -207,7 +213,7 @@ impl PdfSaveTokenStore {
     /// token. An expired token still reports it (consuming it is `consume`'s job): the commit
     /// needs the destination to serialise on before it touches the token.
     pub(crate) fn source_path_of(&self, token: &str) -> Option<String> {
-        let inner = self.inner.lock().expect("token store mutex poisoned");
+        let inner = self.lock();
         inner
             .tokens
             .get(token)
@@ -218,7 +224,7 @@ impl PdfSaveTokenStore {
     /// For a candidate that holds only part of the source, such as split-out pages. Returns
     /// `false` when the token is unknown.
     pub fn restrict_to_new_file(&self, token: &str) -> bool {
-        let mut inner = self.inner.lock().expect("token store mutex poisoned");
+        let mut inner = self.lock();
         inner
             .tokens
             .get_mut(token)
@@ -228,7 +234,7 @@ impl PdfSaveTokenStore {
 
     /// The source a new-document candidate must not replace; `None` for an ordinary candidate.
     pub(crate) fn protected_source_of(&self, token: &str) -> Option<String> {
-        let inner = self.inner.lock().expect("token store mutex poisoned");
+        let inner = self.lock();
         inner
             .tokens
             .get(token)
@@ -238,7 +244,7 @@ impl PdfSaveTokenStore {
 
     /// Every source path that has a live token, each once.
     pub(crate) fn source_paths(&self) -> Vec<String> {
-        let inner = self.inner.lock().expect("token store mutex poisoned");
+        let inner = self.lock();
         inner
             .by_source
             .iter()
@@ -251,7 +257,7 @@ impl PdfSaveTokenStore {
     /// comment): drops every remaining token for `source_path`, e.g. after a successful commit
     /// changes that path's on-disk bytes out from under any other outstanding token.
     pub fn invalidate_source(&self, source_path: &str) {
-        let mut inner = self.inner.lock().expect("token store mutex poisoned");
+        let mut inner = self.lock();
         if let Some(queue) = inner.by_source.remove(source_path) {
             for token in queue {
                 inner.tokens.remove(&token);
@@ -694,6 +700,29 @@ mod tests {
         let store = PdfSaveTokenStore::default();
         let err = store.peek("does-not-exist").unwrap_err();
         assert!(matches!(err, PdfEditError::WriteConflict));
+    }
+
+    #[test]
+    fn a_panic_while_holding_the_lock_leaves_the_store_usable() {
+        let store = PdfSaveTokenStore::default();
+        let earlier = store.insert("/a.pdf", "sha", vec![1]);
+        std::thread::scope(|scope| {
+            let holder = scope.spawn(|| {
+                let _guard = store.inner.lock().unwrap();
+                panic!("poison the token store");
+            });
+            assert!(holder.join().is_err());
+        });
+        assert!(store.inner.is_poisoned());
+
+        let later = store.insert("/b.pdf", "sha", vec![2]);
+        assert_eq!(store.source_path_of(&later).as_deref(), Some("/b.pdf"));
+        assert!(store.restrict_to_new_file(&later));
+        assert_eq!(store.protected_source_of(&later).as_deref(), Some("/b.pdf"));
+        assert_eq!(store.source_paths().len(), 2);
+        store.invalidate_source("/b.pdf");
+        assert!(store.consume(&later).is_err());
+        assert!(store.consume(&earlier).is_ok());
     }
 
     #[test]

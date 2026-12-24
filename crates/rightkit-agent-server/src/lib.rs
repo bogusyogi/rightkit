@@ -131,6 +131,7 @@ mod doctor;
 mod driver_host_runtime;
 mod effect_receipt_sink;
 mod evo_db;
+mod git_workspace;
 mod github_signin;
 mod goal_terminal;
 mod guest_shares;

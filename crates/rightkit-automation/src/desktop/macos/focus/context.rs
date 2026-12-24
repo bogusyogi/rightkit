@@ -218,7 +218,9 @@ pub(in crate::desktop::macos) unsafe fn focused_descendant(
     root: &CFType,
     deadline: std::time::Instant,
 ) -> Option<CFType> {
-    use core_foundation::array::{CFArrayGetCount, CFArrayGetValueAtIndex, CFArrayRef};
+    use core_foundation::array::{
+        CFArrayGetCount, CFArrayGetTypeID, CFArrayGetValueAtIndex, CFArrayRef,
+    };
 
     const MAX_VISITS: usize = 1536;
     let mut queue = std::collections::VecDeque::from([root.clone()]);
@@ -278,11 +280,13 @@ pub(in crate::desktop::macos) unsafe fn focused_descendant(
         }
         if let Some(children) = ax_copy(element, "AXChildren") {
             let children = CFType::wrap_under_create_rule(children);
-            let array = children.as_CFTypeRef() as CFArrayRef;
-            for index in 0..CFArrayGetCount(array) {
-                let child = CFArrayGetValueAtIndex(array, index);
-                if !child.is_null() {
-                    queue.push_back(CFType::wrap_under_get_rule(child));
+            if children.type_of() == CFArrayGetTypeID() {
+                let array = children.as_CFTypeRef() as CFArrayRef;
+                for index in 0..CFArrayGetCount(array) {
+                    let child = CFArrayGetValueAtIndex(array, index);
+                    if !child.is_null() {
+                        queue.push_back(CFType::wrap_under_get_rule(child));
+                    }
                 }
             }
         }

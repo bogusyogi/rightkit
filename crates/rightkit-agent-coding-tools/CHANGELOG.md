@@ -1,8 +1,28 @@
 # Changelog
 
+## Unreleased
+
+- Security fixed, not compiled: when a line held two secrets, such as a JSON password and token, only the first was masked; every one is masked now, and a quoted object key such as `"key": "PROJ-1234"` is no longer masked. Not compiled.
+- Security fixed, not compiled: a fetched or mask-checked JSON pair such as `"api_key": "..."` and an env line such as `DB_PASSWORD=...` were not masked, so the value reached the agent. Both forms are masked now; ordinary prose is not. Not compiled.
+- Data loss fixed: with a command in the background, a late or unrelated turn end could end the running turn, and a turn start abandoned half-way lost the command's tracking. A turn now ends by its own id (`new_file_tracking_turn`, `begin_turn_file_tracking(session, turn)`, new `settle_turn_file_tracking`), and a start or end that is abandoned still finishes. Not compiled.
+- Data loss fixed, not compiled: after `cp big.mp4 assets/ && rm big.mp4` (or a cross-volume move, or gzip) a rewind deleted the only copy. When content a command removed or overwrote cannot be put back, no new file is removed; they are named. Not compiled.
+- Data loss fixed, not compiled: a driver's background command could let a rewind undo your own edit, also for a driver with no turns (new `settle_file_tracking_outside_turn`). Not compiled.
+- Fixed, not compiled: `rm -r conf && echo x > conf` lost the removal of the files in `conf`; a workspace that is a link had no new files removed by a rewind. Not compiled.
+- Fixed, not compiled: a retired skill copy in a later folder served its files; with more than 400 configuration files the guard could rewrite an unchanged script and drop its executable bit. Not compiled.
+- Data loss fixed, not compiled: a rewind after a shell command could delete a file the command had not created (one that only stopped being ignored, or a moved file too large to hold). Only a file that was absent before and was created, or comes back elsewhere, is removed; the others are named.
+- Data loss fixed, not compiled: with a command in the background, a rewind could undo earlier turns' work and your own edits. Each turn is recorded from its own start; what changes between turns is named and left alone. Hosts must call `begin_turn_file_tracking`, `background_changes_since_turn` and `rebase_background_file_tracking`.
+- Data loss fixed, not compiled: with more than 400 configuration files the guard could remove one that had always been there.
+- Fixed, not compiled: a PTY command's changes are recorded; the verifier's read-only shell and the configuration guard refuse background and PTY commands; a command does not run when its `workdir` cannot be entered; a retired skill serves none of its files.
+- Security fixed, not compiled: typed input (`process` `input`) to a background shell skipped the destructive guard, so a refused command such as `rm -rf /` ran when typed into a running shell in Bypass. The guard now refuses that input with "Blocked by destructive guard", also when control keys such as Ctrl-C come first, and the daemon self-protection check applies to it. Not compiled.
+- **Security:** typed input still passed `kill -9 -1`, `kill 0`, the host's `stop` command, `sh x.sh` on a catastrophic script, and `rm -rf /` behind a control or arrow key. It now gets the shell tool's command refusals, and line-editing keys that change the typed text are refused. Not compiled.
+- Typed input: a command behind an open quote and Ctrl-C ran unchecked, and clearing the line with Ctrl-U before typing was refused. Text after Ctrl-C or Ctrl-D is now checked on its own, and an erase key is refused only when text comes before it. Not compiled.
+- Fixed, not compiled: `browser_fetch` ran HTML extraction on every text type, so raw source, JSON and plain text lost their tags and indentation and were joined onto one line. Only HTML and XHTML go through the reader now. Not compiled.
+
 ## 0.3.0
+- **Security:** resolving a merge conflict at a path that is a link wrote to the file the link led to, also outside the workspace. The link is now replaced by the resolved file. Not compiled.
 - **Security:** `browser_act action=upload` gives a page no file that the agent may not read. The read deny list (`.env`, keys, configured globs) did not hold there, so a page could be handed such a file and send it on. A path relative to the workspace now works too. Not compiled.
 
+- **Security:** in auto-safe mode the `github` tool could merge or open a pull request and post comments with no approval card. Each action that changes GitHub now asks. Not compiled.
 - **Security:** with network, `media_fetch` and `web_extract` took a cloud-metadata or LAN address, any scheme, and a model-chosen `binary` or `extra_args`. The address must now be `http` or `https` and pass the `browser_fetch` guard, and `binary` and `extra_args` are refused on a media launch with network (still ignored under the hardened argument rules). Redirects and DNS inside the program are not checked. Not compiled.
 - `recursive_fetch` stopped after one page when the start address redirected to another origin (`http` to `https`, bare domain to `www`), and a `#top` link could fetch the start page twice. It now crawls the origin the start page ended on, once per page. Not compiled.
 - Linux: with `shell_withhold_secrets`, a launch given network in a Strict workspace (the media fetch tools) could read the withheld secret files. They stay withheld. Not compiled.
