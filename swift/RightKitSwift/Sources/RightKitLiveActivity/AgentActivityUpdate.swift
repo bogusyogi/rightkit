@@ -74,6 +74,11 @@ public struct AgentActivityUpdate: Equatable, Sendable {
         self.card = card
     }
 
+    /// The host words each case with the agent's name; only a waiting agent reads as needing the person.
+    public func headline(needsYou: (_ name: String) -> String, working: (_ name: String) -> String) -> String {
+        kind == .needsYou ? needsYou(bot.name) : working(bot.name)
+    }
+
     public var displayLine: String { line.isEmpty ? (card?.title ?? "") : line }
     public var pendingRequestId: String? { card?.isPending == true ? card?.requestId : nil }
     public var pendingOptions: [String] { card?.isPending == true ? (card?.options ?? []) : [] }

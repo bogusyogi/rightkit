@@ -225,3 +225,16 @@ public struct SyncedCredentialReconciler: Sendable {
         return saved
     }
 }
+
+/// Where Apple sync stands for one account.
+public enum SyncedCopyStatus: Equatable, Sendable {
+    case off
+    case on(found: Bool)
+}
+
+extension SyncedCredentialReconciler {
+    /// The Keychain is asked for a synchronized copy only when sync is on.
+    public func syncedCopyStatus(_ account: String) -> SyncedCopyStatus {
+        isSyncEnabled ? .on(found: hasSyncedCopy(account)) : .off
+    }
+}
