@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Added `reference_sources` (configured image folders: a newest-first listing over every file, network and device paths refused before disk access) and `reference_run` (one locked image run with dry run, the one-time upload approval, and at most one job per request even when its record cannot be written). The host supplies folders, project rules, styles, prompt and locks. Written, not compiled.
 - Fixed: a local Blender video without transparency (turntable, exploded view, film) failed to encode, because it asked for `libx264`, which the bundled ffmpeg does not carry. It now uses the platform H.264 encoder by `rightkit_ffmpeg::h264_rule`. Not compiled. (audit viewright-012-2)
 - Fixed, security: a network path in `params.image_path` of `wan2gp-i2v` was looked up on disk, which on Windows contacts that server. It is now refused from its text. Not compiled. (audit viewright-012-3)
 - Fixed: a Higgsfield request failed `price_unknown` when the key was in the key store and not in the environment. The price is now asked with the stored key of the host's context. Not compiled. (audit viewright-012-4)
