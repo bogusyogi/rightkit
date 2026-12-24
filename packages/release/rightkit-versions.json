@@ -1003,6 +1003,7 @@
     "rightkit-social-analytics": "0.3.1",
     "rightkit-social-inbox": "0.3.1",
     "rightkit-social-publish": "0.2.2",
+    "rightkit-social-store": "0.1.0",
     "rightkit-speech-client": "0.5.5",
     "rightkit-spend": "0.2.5",
     "rightkit-sync": "0.4.7",

@@ -9,7 +9,7 @@ Owners come from `packages/release/rightkit-ownership.json`, which the ownership
 - Published availability: `published` means a registry version is recorded. `staged` means a version is prepared and unverified on the registry.
 - Hosted sync: the `rightkit-sync` `http` feature and `@rightkit/sync-worker` are live and supported (rightkit#967).
 
-Capabilities: 335 (57 with fingerprints, 278 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 336 (57 with fingerprints, 279 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -287,6 +287,7 @@ Capabilities: 335 (57 with fingerprints, 278 declaration-only). Internal owners 
 | social-analytics | `rightkit-social-analytics` | none | declaration-only | 0 | rightkit-social-analytics: published 0.3.1 (crates.io) |
 | social-inbox | `rightkit-social-inbox` | none | declaration-only | 0 | rightkit-social-inbox: published 0.3.1 (crates.io) |
 | social-publish | `rightkit-social-publish` | none | declaration-only | 0 | rightkit-social-publish: published 0.2.1 (crates.io) |
+| social-store | `rightkit-social-store` | none | declaration-only | 0 | rightkit-social-store: staged 0.1.0, not published |
 | social-ui | `@rightkit/social-ui` | none | declaration-only | 0 | @rightkit/social-ui: published 0.2.1 (npm) |
 | speech-recognition | `rightkit-asr` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-asr: published 0.5.4 (crates.io) |
 | spend-ledger | `rightkit-spend` | none | declaration-only | 0 | rightkit-spend: published 0.2.4 (crates.io) |

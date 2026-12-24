@@ -4995,6 +4995,17 @@
       ]
     },
     {
+      "package": "rightkit-social-store",
+      "capability": "social-store",
+      "summary": "The social channel store: its numbered schema migrations and open path, and verified backup and restore of the store.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-speech-client",
       "capability": "shared-speech-service",
       "summary": "Client and contract for the Orthic Labs shared speech service (one resident engine per machine), built on rightkit-daemon. Wire-compatible with HeardRight's v1 host.",

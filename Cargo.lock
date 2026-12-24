@@ -14065,6 +14065,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-social-store"
+version = "0.1.0"
+dependencies = [
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-social-publish",
+ "rightkit-spend",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "rightkit-speech-client"
 version = "0.5.5"
 dependencies = [

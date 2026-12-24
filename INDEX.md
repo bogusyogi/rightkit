@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (274)
+## Rust crates (275)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -248,6 +248,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-social-analytics` | crates.io | 0.3.1 | 0.3.1 | 0.3.1 | ok | social-analytics | Social campaign analytics without a store: tracked short links (public-https destination checks, UTM tagging, deterministic link ids, redirect-route rules), platform insight pulls and the metric registry, manual metric CSV import and calendar change proposals, over host-implemented stores. |
 | `rightkit-social-inbox` | crates.io | 0.3.1 | 0.3.1 | 0.3.1 | ok | social-inbox | Signed social webhook inbox core: constant-time HMAC-SHA256 signature verification, bounded body decoding, app-secret handling, Meta delivery parsing into bounded events, and keyword matching for comment automation. |
 | `rightkit-social-publish` | crates.io | 0.2.2 | 0.2.1 | 0.2.2 | staged, not yet published | social-publish | Social platform publish adapters (X, Bluesky, Mastodon, Threads, Instagram, Facebook, LinkedIn, Pinterest, TikTok, YouTube) with a no-retry HTTP layer, Retry-After parsing, media checks, pinned API versions and error-text redaction. |
+| `rightkit-social-store` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | social-store | The social channel store: its numbered schema migrations and open path, and verified backup and restore of the store. |
 | `rightkit-speech-client` | crates.io | 0.5.5 | 0.5.3 | 0.5.5 | staged, not yet published | shared-speech-service | Client and contract for the Orthic Labs shared speech service (one resident engine per machine), built on rightkit-daemon. Wire-compatible with HeardRight's v1 host. |
 | `rightkit-spend` | crates.io | 0.2.5 | 0.2.4 | 0.2.5 | staged, not yet published | spend-ledger | Spend reservation, allowance and compare-and-swap ledger on SQLite: integer micro-units, idempotent reserve, atomic multi-cap reserve, carry-over, budgets, reconciliation, cap audit. |
 | `rightkit-sync` | crates.io | 0.4.7 | 0.4.6 | 0.4.7 | staged, not yet published | cloud-sync | Brand-neutral desktop/mobile cloud sync engine: change tokens, tombstones, last-writer-wins conflicts, resumable batches, offline queue, retry/backoff. |
