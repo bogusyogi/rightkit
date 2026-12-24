@@ -6,7 +6,7 @@ import { classifyShortcutConflicts, settleShortcutRecordingState, updateShortcut
 import { readShortcutOverrides, SHORTCUT_OVERRIDES_STORAGE_KEY } from "../dist/components/settings/keyboard/shortcutOverrides.js";
 import { diagnosticsCardStatusClass, diagnosticsLabel, diagnosticsStatusClass } from "../dist/components/settings/tabs/shared.js";
 import { summarizeAppleSync } from "../dist/hooks/useAppleSync.js";
-import { telegramReadiness } from "../dist/components/settings/tabs/remote/telegramRules.js";
+import { readinessOrWarn, telegramReadiness } from "../dist/components/settings/tabs/remote/telegramRules.js";
 import CliUpdatePanel from "../dist/components/settings/cliUpdate/CliUpdatePanel.js";
 import { largestGpuMemoryMb, localModelVram } from "../dist/components/settings/tabs/models/localModelVram.js";
 import { executionBackendSummary } from "../dist/components/settings/tabs/execution/executionBackendSummary.js";
@@ -204,4 +204,8 @@ test("Telegram without a token is blocked, and bindings follow the store rather 
   assert.deepEqual([readiness.bot, readiness.bindings, readiness.activeChats], ["block", "pass", "warn"]);
   assert.equal(telegramReadiness({ ...status, tokenConfigured: true }).bot, "warn");
   assert.equal(telegramReadiness({ ...status, tokenConfigured: true, allowedUserCount: 1 }).bot, "pass");
+});
+
+test("a missing or unknown verdict reads as warn", () => {
+  assert.deepEqual(["pass", "warn", "block", "ready", undefined].map(readinessOrWarn), ["pass", "warn", "block", "warn", "warn"]);
 });
