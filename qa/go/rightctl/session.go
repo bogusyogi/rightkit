@@ -63,6 +63,8 @@ type Session struct {
 	noPicture bool
 	log       string
 	eventFrom int64
+	// run counts the runs of the app: a Proof is good only for the one it was made in.
+	run int
 }
 
 // One right-ctl order may take a minute at most, so a longer wait is several.
@@ -175,6 +177,8 @@ func (s *Session) Log() string {
 // Restart quits the app and starts it again on the data the session has now.
 func (s *Session) Restart() {
 	s.t.Helper()
+	// Counted first: a restart that fails part way must not leave an old Proof good.
+	s.run++
 	if _, err := qa(s.config, "restart", nil, nil); err != nil {
 		s.t.Fatal(err)
 	}
@@ -189,6 +193,7 @@ var leftOver = regexp.MustCompile(`the restore is verified, but .* still running
 func (s *Session) Close() json.RawMessage {
 	s.t.Helper()
 	s.open = false
+	s.run++
 	report, err := qa(s.config, "close", nil, nil)
 	if err != nil {
 		if left := leftOver.FindStringSubmatch(err.Error()); left != nil {
