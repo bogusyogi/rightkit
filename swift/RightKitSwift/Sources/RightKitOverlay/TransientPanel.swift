@@ -13,6 +13,19 @@ public enum RightKitPointerPlacement {
         return origin
     }
 
+    /// An event's point, measured down from the top of the first screen, as a screen point.
+    public static func screenPoint(eventPoint: CGPoint, primaryHeight: CGFloat) -> CGPoint {
+        CGPoint(x: eventPoint.x, y: primaryHeight - eventPoint.y)
+    }
+
+    /// `centred` on the pointer of an event, inside the visible part of the screen it is on.
+    @MainActor
+    public static func centred(onEventPoint point: CGPoint, side: CGFloat) -> CGPoint {
+        let pointer = screenPoint(eventPoint: point, primaryHeight: NSScreen.screens.first?.frame.height ?? 0)
+        let screen = RightKitDisplayLookup.screen(at: pointer) ?? NSScreen.main
+        return centred(on: pointer, side: side, within: screen?.visibleFrame)
+    }
+
     /// Centred `gap` below `pointer`, or above it when there is no room, `inset` from the side edges.
     public static func below(_ pointer: CGPoint, size: CGSize, gap: CGFloat, inset: CGFloat,
                              within frame: CGRect?) -> CGPoint {
