@@ -1618,6 +1618,34 @@ impl StreamParser {
                     text: str_field(block, "thinking").unwrap_or_default(),
                     parent_tool_use_id: parent.clone(),
                 }),
+                // Encrypted thinking has nothing to show, but the line is thinking, not an
+                // empty reply.
+                Some("redacted_thinking") => events.push(AgentEvent::Thinking {
+                    text: String::new(),
+                    parent_tool_use_id: parent.clone(),
+                }),
+                // Calls the API runs itself, and their answers, stay on the assistant message.
+                Some("server_tool_use" | "mcp_tool_use") => events.push(AgentEvent::ToolUse {
+                    id: str_field(block, "id").unwrap_or_default(),
+                    name: str_field(block, "name").unwrap_or_default(),
+                    input: block.get("input").cloned().unwrap_or(Value::Null),
+                    parent_tool_use_id: parent.clone(),
+                }),
+                Some(kind) if kind.ends_with("_tool_result") => {
+                    let id = str_field(block, "tool_use_id").unwrap_or_default();
+                    let is_error = server_result_failed(block);
+                    events.push(AgentEvent::ToolResultContent {
+                        id: id.clone(),
+                        is_error,
+                        content: server_result_text(block),
+                        parent_tool_use_id: parent.clone(),
+                    });
+                    events.push(AgentEvent::ToolResult {
+                        id,
+                        is_error,
+                        parent_tool_use_id: parent.clone(),
+                    });
+                }
                 Some("tool_use") => {
                     let id = str_field(block, "id").unwrap_or_default();
                     let name = str_field(block, "name").unwrap_or_default();
@@ -2064,6 +2092,40 @@ fn tool_result_text(block: &Value) -> String {
             .collect::<Vec<&str>>()
             .join("\n"),
         _ => String::new(),
+    }
+}
+
+fn server_result_failed(block: &Value) -> bool {
+    block.get("is_error").and_then(Value::as_bool) == Some(true)
+        || block
+            .get("content")
+            .and_then(|content| content.get("type"))
+            .and_then(Value::as_str)
+            .is_some_and(|kind| kind.ends_with("_error"))
+}
+
+/// The text of a server tool's answer, or else the answer as JSON without the encrypted
+/// fields only the API can read.
+fn server_result_text(block: &Value) -> String {
+    let text = tool_result_text(block);
+    if !text.is_empty() {
+        return text;
+    }
+    let Some(mut content) = block.get("content").cloned() else {
+        return String::new();
+    };
+    drop_encrypted(&mut content);
+    content.to_string()
+}
+
+fn drop_encrypted(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.retain(|key, _| !key.starts_with("encrypted_"));
+            map.values_mut().for_each(drop_encrypted);
+        }
+        Value::Array(items) => items.iter_mut().for_each(drop_encrypted),
+        _ => {}
     }
 }
 

@@ -460,15 +460,18 @@ fn normalize(
             None if is_thinking_only(events) => NormalizedEventKind::ThinkingCompleted {
                 text: thinking_of(events),
             },
-            None => NormalizedEventKind::AssistantCompleted {
-                text: events
-                    .iter()
-                    .filter_map(|event| match event {
-                        AgentEvent::Text { text, .. } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join(""),
+            None => match tool_results_of(events)?.into_iter().next() {
+                Some((_, result)) if !has_text(events) => result,
+                _ => NormalizedEventKind::AssistantCompleted {
+                    text: events
+                        .iter()
+                        .filter_map(|event| match event {
+                            AgentEvent::Text { text, .. } => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                        .join(""),
+                },
             },
         },
         "control_cancel_request" => match value.get("request_id").and_then(Value::as_str) {
@@ -477,31 +480,10 @@ fn normalize(
             },
             _ => return Ok(None),
         },
-        "user" => {
-            let result = events.iter().find_map(|event| match event {
-                AgentEvent::ToolResultContent {
-                    id,
-                    is_error,
-                    content,
-                    ..
-                } => Some((id, *is_error, content)),
-                _ => None,
-            });
-            let Some((id, is_error, content)) = result else {
-                return Ok(None);
-            };
-            if id.is_empty() {
-                return Err(invalid(
-                    DriverKind::Claude,
-                    "tool_result missing tool_use_id",
-                ));
-            }
-            NormalizedEventKind::ToolResult {
-                call_id: id.clone(),
-                is_error,
-                content: Value::String(content.clone()),
-            }
-        }
+        "user" => match tool_results_of(events)?.into_iter().next() {
+            Some((_, result)) => result,
+            None => return Ok(None),
+        },
         "result" => {
             let summary = result_summary(events)
                 .ok_or_else(|| invalid(DriverKind::Claude, "result message carried no summary"))?;
@@ -591,7 +573,11 @@ fn stream_event_kind(value: &Value, events: &[AgentEvent]) -> Option<NormalizedE
                 block_type,
                 id,
                 name,
-            } if block_type == "tool_use" => {
+            } if matches!(
+                block_type.as_str(),
+                "tool_use" | "server_tool_use" | "mcp_tool_use"
+            ) =>
+            {
                 return Some(NormalizedEventKind::ToolArgumentsDelta {
                     index: *index,
                     call_id: id.clone(),
@@ -690,12 +676,19 @@ fn thinking_of(events: &[AgentEvent]) -> String {
         .collect()
 }
 
-/// An assistant line that carries thinking and neither text nor a tool call.
+/// An assistant line that carries thinking, readable or not, and no text, call or result.
 fn is_thinking_only(events: &[AgentEvent]) -> bool {
-    !thinking_of(events).is_empty()
-        && !events
-            .iter()
-            .any(|event| matches!(event, AgentEvent::Text { .. } | AgentEvent::ToolUse { .. }))
+    events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Thinking { .. }))
+        && !events.iter().any(|event| {
+            matches!(
+                event,
+                AgentEvent::Text { .. }
+                    | AgentEvent::ToolUse { .. }
+                    | AgentEvent::ToolResultContent { .. }
+            )
+        })
 }
 
 fn saturating_u32(value: u64) -> u32 {
@@ -757,6 +750,46 @@ fn tool_uses_of(events: &[AgentEvent]) -> Result<Vec<ClaudeToolUse>, DriverHostE
         .collect()
 }
 
+/// Every tool result of a line, in order, with its call id.
+fn tool_results_of(
+    events: &[AgentEvent],
+) -> Result<Vec<(String, NormalizedEventKind)>, DriverHostError> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::ToolResultContent {
+                id,
+                is_error,
+                content,
+                ..
+            } => Some((id, *is_error, content)),
+            _ => None,
+        })
+        .map(|(id, is_error, content)| {
+            if id.is_empty() {
+                return Err(invalid(
+                    DriverKind::Claude,
+                    "tool_result missing tool_use_id",
+                ));
+            }
+            Ok((
+                id.clone(),
+                NormalizedEventKind::ToolResult {
+                    call_id: id.clone(),
+                    is_error,
+                    content: Value::String(content.clone()),
+                },
+            ))
+        })
+        .collect()
+}
+
+fn has_text(events: &[AgentEvent]) -> bool {
+    events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Text { .. }))
+}
+
 /// Every `tool_use` block of an assistant line, in order, with the message's
 /// `parent_tool_use_id`. Empty for any other line type.
 pub fn parse_claude_assistant_tool_uses(line: &str) -> Result<Vec<ClaudeToolUse>, DriverHostError> {
@@ -783,18 +816,33 @@ pub(crate) fn claude_followup_events(
     followup_events(&message_type, &value, &events, source_offset)
 }
 
-/// For an assistant line: the second and later tool calls, thinking that shares the line with
-/// text or a tool call, and a main-thread reply error.
+/// For an assistant line: the second and later tool calls, server tool results, thinking that
+/// shares the line with text or a tool call, and a main-thread reply error.
 fn followup_events(
     message_type: &str,
     value: &Value,
     events: &[AgentEvent],
     source_offset: u64,
 ) -> Result<Vec<NormalizedEvent>, DriverHostError> {
-    let mut out = extra_tool_use_events(tool_uses_of(events)?, source_offset);
+    let tools = tool_uses_of(events)?;
+    // A line with no call and no text already gave its first result as its own event.
+    let shown = usize::from(tools.is_empty() && !has_text(events));
+    let mut out = extra_tool_use_events(tools, source_offset);
     if message_type != "assistant" {
         return Ok(out);
     }
+    out.extend(
+        tool_results_of(events)?
+            .into_iter()
+            .skip(shown)
+            .map(|(id, kind)| NormalizedEvent {
+                event_key: format!("claude:tool_result:{id}"),
+                driver: DriverKind::Claude,
+                source_offset,
+                vendor_method: "assistant/tool_result".into(),
+                kind,
+            }),
+    );
     let thinking = thinking_of(events);
     let thinking = (!thinking.is_empty() && !is_thinking_only(events)).then_some((
         "thinking",
@@ -1222,6 +1270,46 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn redacted_thinking_and_server_tool_blocks_reach_the_host() {
+        let kinds = |blocks: &str| -> Vec<NormalizedEventKind> {
+            let line =
+                format!(r#"{{"type":"assistant","uuid":"u1","message":{{"content":[{blocks}]}}}}"#);
+            parse_claude_stream_events(&line, 1, None)
+                .expect("assistant line")
+                .into_iter()
+                .map(|event| event.kind)
+                .collect()
+        };
+        assert_eq!(
+            kinds(r#"{"type":"redacted_thinking","data":"EmwK"}"#),
+            vec![NormalizedEventKind::ThinkingCompleted {
+                text: String::new()
+            }]
+        );
+        let call =
+            r#"{"type":"server_tool_use","id":"s1","name":"web_search","input":{"query":"q"}}"#;
+        let called = NormalizedEventKind::ToolCallStarted {
+            call_id: "s1".into(),
+            tool_name: "web_search".into(),
+            arguments: serde_json::json!({"query": "q"}),
+        };
+        let answer = r#"{"type":"web_search_tool_result","tool_use_id":"s1","content":[{"type":"web_search_result","url":"u","encrypted_content":"x"}]}"#;
+        let answered = NormalizedEventKind::ToolResult {
+            call_id: "s1".into(),
+            is_error: false,
+            content: Value::String(r#"[{"type":"web_search_result","url":"u"}]"#.into()),
+        };
+        assert_eq!(kinds(call), vec![called.clone()]);
+        assert_eq!(kinds(answer), vec![answered.clone()]);
+        assert_eq!(kinds(&format!("{call},{answer}")), vec![called, answered]);
+        let failed = r#"{"type":"web_search_tool_result","tool_use_id":"s1","content":{"type":"web_search_tool_result_error","error_code":"unavailable"}}"#;
+        assert!(matches!(
+            kinds(failed).as_slice(),
+            [NormalizedEventKind::ToolResult { is_error: true, .. }]
+        ));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- With the workflow gate off (the default), the API document and `/api/contract` still listed 46 workflow routes that answered 404. They now list the workflow routes only on a daemon that mounted them (rightkit#2385). Not compiled.
 - A coding worker still at work after 5 minutes was stopped and started again on its half-done edits, up to the retry limit. It now has the configured `max-wall-clock-minutes`. Not compiled.
 - A cron schedule with a set hour ran twice when the clocks went back and was skipped when they went forward. It now runs once each time. Not compiled.
 - Deleting, killing, archiving, evicting or restarting a session now ends its background shells itself, those of finished turns too; interactive terminals are left alone. The engine's stop no longer ends a finished turn's shells. Not compiled. (audit viewright-005-7)
