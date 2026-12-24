@@ -194,6 +194,24 @@ pub struct Block {
     pub resets_at: Option<u64>,
 }
 
+impl Block {
+    /// The reset time, while it is still ahead of `now`.
+    pub fn until(&self, now: u64) -> Option<u64> {
+        self.resets_at.filter(|reset| *reset > now)
+    }
+}
+
+impl Extras {
+    /// The unused resets, when there are any: how many, and the next expiry still ahead of `now`.
+    pub fn unused_resets(&self, now: u64) -> Option<(u32, Option<u64>)> {
+        let resets = self.resets.as_ref().filter(|resets| resets.available > 0)?;
+        Some((
+            resets.available,
+            resets.next_expiry.filter(|expiry| *expiry > now),
+        ))
+    }
+}
+
 pub(super) fn block_of(wording: &dyn Wording, windows: &[LimitWindow]) -> Option<Block> {
     let own = |w: &&LimitWindow| w.is_plan_window() && w.fraction >= 1.0;
     windows.iter().find(own).map(|w| Block {
@@ -234,6 +252,19 @@ impl Usage {
             },
             source: "",
         }
+    }
+
+    /// The seconds since the windows shown were read; `None` without windows or a reading.
+    pub fn reading_age(&self, now: u64) -> Option<u64> {
+        self.updated
+            .filter(|_| !self.windows.is_empty())
+            .map(|updated| now.saturating_sub(updated))
+    }
+
+    /// Whether a reading of this `age` should say how old it is: the last poll did not succeed,
+    /// or it is older than `busy_poll_seconds`, for a source polled that often while busy.
+    pub fn age_matters(&self, age: u64, busy_poll_seconds: Option<u64>) -> bool {
+        self.status != Status::Ok || busy_poll_seconds.is_some_and(|poll| age > poll)
     }
 
     /// What the summary says, and the age to add when the figures are not current.

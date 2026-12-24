@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
+use crate::layout::{Cell, CellView};
+
 /// A value on a spring: `step` moves it toward `target`. `(response, damping)` are SwiftUI's
 /// `spring(response:dampingFraction:)`.
 #[derive(Clone, Copy, Default)]
@@ -410,4 +412,146 @@ fn warn_level() -> f32 {
     let breath = 0.5 - 0.5 * (TAU * seconds / GLOW_PERIOD).cos();
     // Never exactly 0 while the warning lasts, so "no warning" stays the one rest state.
     ((breath * GLOW_STEPS).round() / GLOW_STEPS).max(1.0 / GLOW_STEPS)
+}
+
+const SWEEP_STEP_SECONDS: f32 = 0.016;
+
+#[derive(Clone, Copy)]
+struct Sweep {
+    cell: u32,
+    main: bool,
+    spring: Spring,
+    target: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Turn {
+    cell: u32,
+    seen: u32,
+    spring: Spring,
+    target: f32,
+}
+
+/// The motion of the rings between readings: each ring's value glides to a new one, and the ring
+/// turns once for every refresh of its reading.
+pub struct Sweeps {
+    sweeps: Mutex<Vec<Sweep>>,
+    turns: Mutex<Vec<Turn>>,
+}
+
+impl Sweeps {
+    pub const fn new() -> Self {
+        Self {
+            sweeps: Mutex::new(Vec::new()),
+            turns: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Replaces the ring values of `views` (one per cell of `cells`, in order) with what is shown
+    /// now. `refresh` gives a refreshing cell's `(refreshing, refresh count)`.
+    pub fn apply(
+        &self,
+        cells: impl IntoIterator<Item = Cell>,
+        views: &mut [CellView],
+        refresh: impl Fn(Cell) -> Option<(bool, u32)>,
+    ) {
+        for (cell, view) in cells.into_iter().zip(views) {
+            if view.provider {
+                view.main = view.main.map(|target| self.percent(cell.id, true, target));
+                view.inner = view
+                    .inner
+                    .map(|target| self.percent(cell.id, false, target));
+            }
+            let Some((refreshing, refreshes)) = refresh(cell) else {
+                continue;
+            };
+            view.pressed_in = refreshing;
+            view.turn = self.turned(cell.id, refreshes);
+        }
+    }
+
+    pub fn moving(&self) -> bool {
+        self.sweeps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|sweep| !sweep.spring.resting_at(sweep.target))
+            || self
+                .turns
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .any(|turn| !turn.spring.resting_at(turn.target))
+    }
+
+    /// One 16 ms frame; true when anything moved.
+    pub fn step(&self) -> bool {
+        let mut sweeps = self.sweeps.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut moved = false;
+        for sweep in sweeps
+            .iter_mut()
+            .filter(|sweep| !sweep.spring.resting_at(sweep.target))
+        {
+            sweep.spring.step(sweep.target, GLIDE, SWEEP_STEP_SECONDS);
+            moved = true;
+        }
+        for turn in self
+            .turns
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter_mut()
+            .filter(|turn| !turn.spring.resting_at(turn.target))
+        {
+            turn.spring.step(turn.target, GLIDE, SWEEP_STEP_SECONDS);
+            moved = true;
+        }
+        moved
+    }
+
+    fn turned(&self, cell: u32, refreshes: u32) -> u16 {
+        let mut turns = self.turns.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(turn) = turns.iter_mut().find(|turn| turn.cell == cell) {
+            if turn.seen != refreshes {
+                turn.seen = refreshes;
+                turn.target += 1.0;
+            }
+            return (turn.spring.value.rem_euclid(1.0) * 1000.0).round() as u16 % 1000;
+        }
+        turns.push(Turn {
+            cell,
+            seen: refreshes,
+            spring: Spring::at(0.0),
+            target: 0.0,
+        });
+        0
+    }
+
+    fn percent(&self, cell: u32, main: bool, target: u8) -> u8 {
+        let value = self.shown(cell, main, f32::from(target) / 100.0);
+        (value.clamp(0.0, 1.0) * 100.0).round() as u8
+    }
+
+    fn shown(&self, cell: u32, main: bool, target: f32) -> f32 {
+        let mut sweeps = self.sweeps.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(sweep) = sweeps
+            .iter_mut()
+            .find(|sweep| sweep.cell == cell && sweep.main == main)
+        {
+            sweep.target = target;
+            return sweep.spring.value;
+        }
+        sweeps.push(Sweep {
+            cell,
+            main,
+            spring: Spring::at(target),
+            target,
+        });
+        target
+    }
+}
+
+impl Default for Sweeps {
+    fn default() -> Self {
+        Self::new()
+    }
 }

@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use windows::core::{Error, HRESULT, PCWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, LocalFree, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, E_INVALIDARG,
-    HANDLE, HLOCAL,
+    HANDLE, HLOCAL, LPARAM, WPARAM,
 };
 use windows::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
 use windows::Win32::Security::{
@@ -15,6 +15,7 @@ use windows::Win32::Security::{
 };
 use windows::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
 use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, OpenProcessToken};
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
 
 /// Where a failure to close a handle is reported: the operation, the error and what it was for.
 pub type Report = fn(&str, &Error, &str);
@@ -253,7 +254,62 @@ pub struct InstanceLock {
     report: Report,
 }
 
+/// The copy that holds the lock: its window, what asks it to close, and how long it may take.
+pub struct OlderCopy {
+    pub class: PCWSTR,
+    pub title: String,
+    /// Posted to the window in this order, without parameters.
+    pub messages: &'static [u32],
+    pub wait: std::time::Duration,
+    /// What the wait is for, as the wait is named.
+    pub waiting_for: &'static str,
+}
+
 impl InstanceLock {
+    /// [`InstanceLock::acquire`], where the newest copy wins: when another holds the lock, asks
+    /// its window to close and waits for the lock. `older` is asked only then, and `found` hears
+    /// that its window exists.
+    pub fn acquire_newest_wins(
+        name: fn(&str) -> String,
+        report: Report,
+        older: impl FnOnce() -> OlderCopy,
+        found: impl FnOnce(),
+    ) -> Result<Self, InstanceError> {
+        match Self::acquire(name, report) {
+            Err(InstanceError::AlreadyRunning) => {}
+            other => return other,
+        }
+        let older = older();
+        let title: Vec<u16> = older
+            .title
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: both strings are NUL-terminated and outlive the call.
+        let window = unsafe { FindWindowW(older.class, PCWSTR(title.as_ptr())) };
+        if let Ok(window) = window {
+            found();
+            for &message in older.messages {
+                // SAFETY: PostMessageW is given no pointers, only a window handle, a message id
+                // and two zero parameters; a handle that has gone makes it return an error.
+                let posted = unsafe { PostMessageW(Some(window), message, WPARAM(0), LPARAM(0)) };
+                if let Err(error) = posted {
+                    report("PostMessageW", &error, "retire_older");
+                }
+            }
+        }
+        let deadline = std::time::Instant::now() + older.wait;
+        loop {
+            match Self::acquire(name, report) {
+                Err(InstanceError::AlreadyRunning) if std::time::Instant::now() < deadline => {
+                    rightkit_wait::named(older.waiting_for)
+                        .settle(std::time::Duration::from_millis(100));
+                }
+                other => return other,
+            }
+        }
+    }
+
     /// Takes the per-session mutex `name` builds from the current user's SID.
     pub fn acquire(
         name: impl FnOnce(&str) -> String,
