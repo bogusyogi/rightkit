@@ -4,7 +4,7 @@
 
 - **Fixed:** the search index could read "Indexing" for good after an older message changed; it now finishes. Not compiled. (audit viewright-004-1)
 - **Fixed:** hybrid search found no keyword match for a word with punctuation, such as `follow-up`; it now does. Not compiled. (audit viewright-004-2)
-- **Fixed:** unread and folder badges counted snoozed threads that the lists hide; they no longer do. Not compiled. (audit viewright-004-3)
+- **Fixed:** unread and folder badges and label counts counted snoozed threads that the lists hide; they no longer do. Not compiled. (audit viewright-004-3)
 - **Fixed:** with more than 100 outbox rows a due message could stay unsent; a drain now reads every row (`db::list_outbox_all`). Not compiled. (audit viewright-004-4)
 - **Fixed:** removing an account left its correspondents' names and addresses in the database; they are now removed with it. Not compiled. (audit viewright-004-5)
 - **Fixed:** an account removed during download-all and added again skipped part of the archive; removal now clears its cursors and marks. Not compiled. (audit viewright-004-6)

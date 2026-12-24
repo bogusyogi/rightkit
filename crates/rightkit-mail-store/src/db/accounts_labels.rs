@@ -481,15 +481,19 @@ pub fn list_label_catalog(conn: &Connection, account_id: &str) -> Result<Vec<Lab
         conn,
         "SELECT l.id, l.name, l.type,
            (SELECT COUNT(*) FROM thread_labels tl
-              WHERE tl.account_id = l.account_id AND tl.label = l.id) AS total,
+              WHERE tl.account_id = l.account_id AND tl.label = l.id
+                AND NOT EXISTS(SELECT 1 FROM snoozes s WHERE s.account_id = tl.account_id
+                  AND s.thread_id = tl.thread_id AND s.until_ms > ?2)) AS total,
            (SELECT COUNT(*) FROM thread_labels tl
               JOIN threads t ON t.account_id = tl.account_id AND t.id = tl.thread_id
-              WHERE tl.account_id = l.account_id AND tl.label = l.id AND t.unread = 1) AS unread,
+              WHERE tl.account_id = l.account_id AND tl.label = l.id AND t.unread = 1
+                AND NOT EXISTS(SELECT 1 FROM snoozes s WHERE s.account_id = tl.account_id
+                  AND s.thread_id = tl.thread_id AND s.until_ms > ?2)) AS unread,
            l.color
          FROM labels l
          WHERE l.account_id = ?1
          ORDER BY l.name",
-        [account_id],
+        params![account_id, now_ms()],
         "label catalog",
         |r| {
             Ok(LabelRow {

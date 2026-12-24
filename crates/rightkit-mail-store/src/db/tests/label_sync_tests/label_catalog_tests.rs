@@ -69,3 +69,26 @@ fn a_snoozed_thread_is_not_counted() {
     assert_eq!(unread_counts(&conn).unwrap().total, 1);
     assert_eq!(count_threads_with_label(&conn, None, "INBOX").unwrap(), 1);
 }
+
+#[test]
+fn the_label_catalog_does_not_count_a_snoozed_thread() {
+    let conn = test_conn();
+    upsert_account(&conn, "a@x.com").unwrap();
+    let labels = vec![LabelInfo {
+        id: "INBOX".into(),
+        name: "INBOX".into(),
+        label_type: "system".into(),
+        color: None,
+    }];
+    apply_labels(&conn, "a@x.com", &labels).unwrap();
+    let msgs = vec![msg("t1", &["INBOX", "UNREAD"], true, 10)];
+    apply_messages(&conn, "a@x.com", &msgs).unwrap();
+    let counts = || {
+        let inbox = list_label_catalog(&conn, "a@x.com").unwrap().remove(0);
+        (inbox.total, inbox.unread)
+    };
+    snooze_thread(&conn, "a@x.com", "t1", i64::MAX).unwrap();
+    assert_eq!(counts(), (0, 0));
+    snooze_thread(&conn, "a@x.com", "t1", 0).unwrap();
+    assert_eq!(counts(), (1, 1));
+}
