@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.7
+- Additive, moved from a host. `dock` (Windows): one docked window per display (`Dock`, `Panel`, `DockHost`, `DockSettings`): reconcile with retry, follow the active display, redock, fold, minimise in place. Not compiled or run.
 - `motion::Sweeps`: ring values glide to a new reading and a ring turns once per refresh. Moved from a host. Not compiled.
 - Additive, moved from a host. `throttle::StallWatch` (slow pass, card frame and window message logging, hover-to-card timing) and `survey::Request::new`. Not compiled or run.
 - `wheel_window::chosen_tools`: the chosen tools that are offered and shown, in order. Moved from a host. Not compiled.

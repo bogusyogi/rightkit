@@ -1,6 +1,6 @@
 //! The notch drawing core: geometry ([`layout`]), motion ([`motion`]), the hover card model
 //! (`card`), the software renderer (`render`), the card swell (`swell`), the card glide (`glide`),
-//! the card sequencing (`card_flow`), the liquid form (`liquid`) and the bound on how much of a string is ever shaped
+//! the card sequencing (`card_flow`), the docked windows (`dock`), the liquid form (`liquid`) and the bound on how much of a string is ever shaped
 //! ([`text`]). The renderer and the card model are Windows-only; the application supplies switches, thumbnails and
 //! translation through [`host`].
 
@@ -10,6 +10,8 @@ pub mod blur;
 pub mod card;
 #[cfg(windows)]
 pub mod card_flow;
+#[cfg(windows)]
+pub mod dock;
 #[cfg(windows)]
 pub mod glide;
 pub mod host;
