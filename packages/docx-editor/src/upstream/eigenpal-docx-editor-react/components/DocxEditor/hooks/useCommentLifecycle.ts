@@ -1,12 +1,13 @@
 import { useEffect } from 'react';
 import type { EditorState as PMEditorState } from 'prosemirror-state';
 import type { Comment } from '@eigenpal/docx-editor-core/types/content';
+import { revisionParentOf } from '../commentFactories';
 
 /**
  * Small effects that link the comment-management state to the document
  * lifecycle:
  *  - Thread top-level comments under any tracked-change that overlaps
- *    their range (parentId = revisionId). The overlap map is computed
+ *    their range (revisionParentId = revisionId). The overlap map is computed
  *    in the same doc walk as `extractTrackedChanges`, so this is a
  *    no-op extra cost per transaction.
  *  - Auto-open the comments sidebar on the first load of a document
@@ -40,11 +41,11 @@ export function useCommentLifecycle({
     setComments((prev) => {
       let changed = false;
       const updated = prev.map((c) => {
-        if (c.parentId != null) return c; // already threaded
+        if (c.parentId != null || revisionParentOf(c) != null) return c; // already threaded
         const rid = commentToRevision.get(c.id);
         if (rid != null) {
           changed = true;
-          return { ...c, parentId: rid };
+          return { ...c, revisionParentId: rid };
         }
         return c;
       });

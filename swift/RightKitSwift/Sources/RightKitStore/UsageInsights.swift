@@ -189,7 +189,7 @@ public final class UsageInsightsStore: ObservableObject {
     private static func makeCalendar() -> Calendar {
         var calendar = Calendar(identifier: .iso8601)
         calendar.locale = Locale(identifier: "en_US_POSIX")
-        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        calendar.timeZone = .autoupdatingCurrent
         return calendar
     }
 

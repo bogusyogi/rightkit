@@ -17,6 +17,7 @@ import type { EditorView } from 'prosemirror-view';
 import type { PagedEditorRef } from '../PagedEditor';
 import { defineNewLists, type NewLists } from '../newLists';
 import { emptyComments } from '../emptyComments';
+import { revisionParentOf } from '../commentFactories';
 import { restoreCommentPlaces, type CommentPlaces } from '../commentPlaces';
 
 /**
@@ -100,14 +101,25 @@ export function useFileIO({
         restoreCommentPlaces(
           agentDoc.package.document.content,
           commentPlacesRef.current,
-          new Set(comments.filter((c) => c.parentId == null).map((c) => c.id))
+          new Set(
+            comments
+              .filter((c) => c.parentId == null && revisionParentOf(c) == null)
+              .map((c) => c.id)
+          )
         );
 
         // Inject commentRangeStart/End for reply comments that share the parent's range.
         // Pages/Word require every comment (including replies) to have range markers in document.xml.
         injectReplyRangeMarkers(agentDoc.package.document.content, comments);
         // Also inject range markers for comments that reply to tracked changes.
-        injectTCReplyRangeMarkers(agentDoc.package.document.content, comments);
+        // The engine reads the revision from `parentId` here.
+        injectTCReplyRangeMarkers(
+          agentDoc.package.document.content,
+          comments.flatMap((c) => {
+            const revisionId = revisionParentOf(c);
+            return revisionId == null ? [] : [{ ...c, parentId: revisionId }];
+          })
+        );
 
         // Build selective save options from change tracker state
         const useSelective = options?.selective !== false;
@@ -121,7 +133,9 @@ export function useFileIO({
           // tracked-change replies need range markers injected into document.xml,
           // which selective save can't handle since the affected paragraphs may not
           // be in changedParaIds)
-          const hasInjectedReplies = comments.some((c) => c.parentId != null);
+          const hasInjectedReplies = comments.some(
+            (c) => c.parentId != null || revisionParentOf(c) != null
+          );
           selectiveOptions = {
             selective: {
               changedParaIds: getChangedParagraphIds(editorState),

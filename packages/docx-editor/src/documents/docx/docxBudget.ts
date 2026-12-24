@@ -4,8 +4,8 @@ import { hostAppName } from "../../appName.js";
  * (src-tauri documents.rs MAX_BINARY_BYTES), but the vendored JSZip inflates with no aggregate or
  * ratio limit, so a small "zip bomb" DOCX could exhaust memory. This reads only the ZIP central
  * directory (a few KB, no inflation) and refuses a document whose declared sizes exceed the budget.
- * JSZip itself rejects entries whose real inflated size differs from the declared one, so the
- * declared sizes are what bound expansion.
+ * JSZip compares a declared size with the real one only after inflating the whole part, so
+ * docxInflation.ts also bounds what really comes out.
  */
 
 /** Total declared uncompressed bytes across all entries. Real documents are dominated by
@@ -39,9 +39,9 @@ export function assertDocxWithinBudget(buffer: ArrayBuffer): void {
   const view = new DataView(buffer);
   const len = bytes.length;
   if (len < 22) return;
-  // End-of-central-directory record: scan back through the max 64 KiB comment.
+  // End-of-central-directory record: the last one in the whole file, which is the one JSZip reads.
   let eocd = -1;
-  for (let i = len - 22; i >= Math.max(0, len - 22 - 0xffff); i -= 1) {
+  for (let i = len - 22; i >= 0; i -= 1) {
     if (view.getUint32(i, true) === 0x06054b50) {
       eocd = i;
       break;
@@ -51,7 +51,9 @@ export function assertDocxWithinBudget(buffer: ArrayBuffer): void {
   const total = view.getUint16(eocd + 10, true);
   const cdSize = view.getUint32(eocd + 12, true);
   const cdOffset = view.getUint32(eocd + 16, true);
-  if (total === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+  // Any of these markers sends JSZip to the ZIP64 record instead of the fields read here.
+  const zip64 = [4, 6, 8, 10].some((at) => view.getUint16(eocd + at, true) === 0xffff);
+  if (zip64 || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
     throw new DocxBudgetError(
       `this Word document uses ZIP64 packaging, which is larger than ${hostAppName()} will expand safely`,
     );
@@ -61,11 +63,18 @@ export function assertDocxWithinBudget(buffer: ArrayBuffer): void {
       `this Word document contains ${total} parts (limit ${DOCX_MAX_ENTRIES}); refusing to expand it`,
     );
   }
+  // JSZip shifts every offset by any surplus or gap here; a plain .docx has neither.
+  if (cdOffset + cdSize !== eocd) {
+    throw new DocxBudgetError("this Word document has a damaged ZIP index; refusing to expand it");
+  }
   let pos = cdOffset;
+  let count = 0;
   let sumCompressed = 0;
   let sumUncompressed = 0;
-  for (let n = 0; n < total; n += 1) {
-    if (pos + 46 > len || view.getUint32(pos, true) !== 0x02014b50) return; // malformed: editor reports
+  // JSZip reads headers for as long as they follow one another, whatever the count says.
+  while (pos + 4 <= len && view.getUint32(pos, true) === 0x02014b50) {
+    if (pos + 46 > len) return; // malformed: editor reports
+    count += 1;
     const compressed = view.getUint32(pos + 20, true);
     const uncompressed = view.getUint32(pos + 24, true);
     const nameLen = view.getUint16(pos + 28, true);
@@ -89,6 +98,9 @@ export function assertDocxWithinBudget(buffer: ArrayBuffer): void {
       );
     }
     pos += 46 + nameLen + extraLen + commentLen;
+  }
+  if (count !== total) {
+    throw new DocxBudgetError("this Word document has a damaged ZIP index; refusing to expand it");
   }
   if (
     sumUncompressed > DOCX_RATIO_FLOOR_BYTES &&

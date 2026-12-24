@@ -94,7 +94,13 @@ export function growComposerTextarea(
     input.style.overflowY = "hidden";
     return 1;
   }
-  const measuredRows = input.scrollHeight > 0 ? input.scrollHeight / lineHeightPx : 0;
+  // scrollHeight is never less than the box, so the box is shrunk before measuring, and it
+  // counts the padding. The line height on screen wins over the one passed.
+  input.rows = 1;
+  const style = input.ownerDocument?.defaultView?.getComputedStyle(input);
+  const padding = style ? (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0) : 0;
+  const lineHeight = (style?.lineHeight.endsWith("px") && parseFloat(style.lineHeight)) || lineHeightPx;
+  const measuredRows = input.scrollHeight > 0 ? (input.scrollHeight - padding) / lineHeight : 0;
   const newlineRows = Math.max(1, value.split("\n").length);
   const rows = clampComposerRows(Math.max(measuredRows, newlineRows), maxRows);
   input.rows = rows;
