@@ -203,6 +203,9 @@ export function useDictation({
     canOpenSettings: denied,
     openSettings,
     phase,
+    recording: phase === "recording",
+    /** Captured speech is still waiting or being turned into text. */
+    working: phase === "transcribing" || phase === "queued",
     queue,
     notice,
     toggle,

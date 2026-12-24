@@ -25,3 +25,8 @@ export function describeExecutionTarget(
 export function goalVerificationState(value: string): "verified" | "failed" | "cancelled" | "unverified" {
   return value === "verified" || value === "failed" || value === "cancelled" ? value : "unverified";
 }
+
+/** Any strategy but multi-agent is shown as direct. */
+export function dispatchKind(strategy: string): "multi-agent" | "direct" {
+  return strategy === "multi-agent" ? "multi-agent" : "direct";
+}

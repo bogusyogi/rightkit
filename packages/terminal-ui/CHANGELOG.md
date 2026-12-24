@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- Added `terminalOutputText`; `terminalControls` also returns `hasSubmittableInput`. Not compiled.
 - The output pane follows new output and a newly chosen process, and stays where it is after scrolling up; it used to scroll only once, before any output existed. Not compiled.
 - New `terminalControls`: what a terminal surface may do now, read from the pending action. `useTerminalPaneLayout` and `useTerminalOverlay` return its flags.
 - Changed: `useTerminalOverlay` also owns the selected process, the stop candidate and the input keys, and returns at most five suggestions. It needs `hasSession` and the full persistent terminal state.

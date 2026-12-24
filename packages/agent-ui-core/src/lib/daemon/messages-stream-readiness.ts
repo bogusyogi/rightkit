@@ -362,3 +362,12 @@ export function isTauriHost() {
     typeof window !== "undefined" && ("__TAURI_INTERNALS__" in window || "__TAURI__" in window)
   );
 }
+
+export function blockingReadinessRows(snapshot: Pick<ReadinessSnapshot, "rows">): ReadinessRow[] {
+  return snapshot.rows.filter((row) => row.verdict === "block");
+}
+
+/** A row that passed needs no fix, whatever it carries. */
+export function readinessRowFix(row: Pick<ReadinessRow, "verdict" | "fix">) {
+  return row.verdict !== "pass" && row.fix ? row.fix : null;
+}

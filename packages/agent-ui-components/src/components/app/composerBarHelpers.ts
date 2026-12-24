@@ -175,6 +175,15 @@ export function skillSourceLabel(skill: SkillItem): string {
   return scope.charAt(0).toUpperCase() + scope.slice(1);
 }
 
+export function skillDisplayName(skill: SkillItem): string {
+  return skill.name || skill.slug;
+}
+
+/** The hover text of a skill: its description, else what triggers it, else its slug. */
+export function skillHoverText(skill: SkillItem): string {
+  return skill.description || skill.trigger || skill.slug;
+}
+
 export function pickPopoverItem(
   item: PopoverItem,
   handlers: {

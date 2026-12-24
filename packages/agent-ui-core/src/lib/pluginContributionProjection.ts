@@ -176,3 +176,13 @@ export function projectDaemonPluginManifest(
 // Explicit alias for callers that prefer the shorter verb used by the
 // extension registry API.
 export const projectPluginManifest = projectPluginContributions;
+
+export function visibleStatusBarItems(items: readonly ProjectedStatusBarItem[]): ProjectedStatusBarItem[] {
+  return items.filter((item) => item.visible);
+}
+
+/** What a session action's badge shows: its text, else its count; null when it has neither. */
+export function sessionActionBadgeValue(badge: ProjectedSessionAction["badge"]): string | number | null {
+  if (!(badge?.text || badge?.count !== undefined)) return null;
+  return badge.text ?? badge.count ?? null;
+}

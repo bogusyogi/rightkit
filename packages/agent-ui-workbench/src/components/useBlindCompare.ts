@@ -36,8 +36,12 @@ export function useBlindCompare<Config, Entry, Judged extends { mapping: { label
     setSelected((s) => (s.includes(id) ? s.filter((m) => m !== id) : [...s, id]));
   }
 
+  const ready = Boolean(config) && Boolean(prompt.trim()) && selected.length >= 2;
+  /** A comparison needs a connection, a prompt, two models and no run in flight. */
+  const canRun = ready && !running;
+
   async function run() {
-    if (!config || !prompt.trim() || selected.length < 2) return;
+    if (!config || !ready) return;
     setRunning(true);
     setError(null);
     setResult(null);
@@ -83,6 +87,7 @@ export function useBlindCompare<Config, Entry, Judged extends { mapping: { label
     enabledModels,
     modelForLabel,
     run,
+    canRun,
     pick,
     slug,
   };

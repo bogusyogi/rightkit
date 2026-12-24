@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Added `workspaceStartupPhase` and `workspaceStartupNeedsUser`; `useDictation` returns `recording` and `working`. Not compiled.
 - Added `deleteSessionAndQueue`, `openIncomingDeeplinks`, `railTasks` and `workspaceStartupTaskPhase`, moved from the desktop app. Not compiled.
 - `hooks/useRuntimeAggregates` exports `DEFAULT_SPEC_CONSTITUTION_DRAFT`. Not compiled.
 - A steered message left the queue while it waited for a mode pick, and was lost if the pick never answered and the app closed; it now stays queued until the pick is written, and is steered only if the run is still working. Not compiled.

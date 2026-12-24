@@ -309,6 +309,20 @@ export function useReviewPane({
     dispatch({ type: "viewed/toggle", key: viewedKey(entry) });
   const setSearch = (query: string) => dispatch({ type: "search/set", query });
 
+  /** The file name alone, or the whole path when another changed file has the same name. */
+  const entryLabel = (path: string) => (sharedNames.has(nameOf(path)) ? path : nameOf(path));
+  /** A row's trailing mark: reverted outranks viewed, which outranks the line counts. */
+  const entryMark = (entry: ChangeEntry) => {
+    const stage = stageOf(entry);
+    const tail =
+      stage === "reverted" ? "reverted" : state.viewed.has(viewedKey(entry)) ? "viewed" : "counts";
+    return { kept: stage === "staged", tail } as const;
+  };
+  const canKeepAll = Boolean(config) && !busy && live.length > 0;
+  /** The selected entry's anchor status when it no longer points at the live file. */
+  const staleAnchor =
+    selectedEntry && selectedEntry.anchorStatus !== "live" ? selectedEntry.anchorStatus : null;
+
   return {
     state,
     inventory,
@@ -329,6 +343,10 @@ export function useReviewPane({
     diff,
     nameOf,
     sharedNames,
+    entryLabel,
+    entryMark,
+    canKeepAll,
+    staleAnchor,
     viewedKey,
     selectedViewed,
     commentCount,

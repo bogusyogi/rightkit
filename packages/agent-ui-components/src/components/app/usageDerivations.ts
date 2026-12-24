@@ -38,3 +38,8 @@ export function rateLimitChoices(event: RateLimitEvent, accounts: Account[]) {
     others: accounts.filter((account) => account.id !== capped?.id && account.ready),
   };
 }
+
+/** A rate limit is announced only once a request was refused. */
+export function cappedRateLimit(event: RateLimitEvent | null): RateLimitEvent | null {
+  return event?.status === "rejected" ? event : null;
+}

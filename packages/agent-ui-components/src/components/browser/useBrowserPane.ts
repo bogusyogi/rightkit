@@ -238,7 +238,14 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
       }
     };
 
+  const setHostPolicy = reported(ws.setHostPolicy);
+
   return {
+    canOpen: !loading && Boolean(url.trim()),
+    canSaveProfile: !loading && !(profileKind === "named_shared" && !profileLabel.trim()),
+    canSaveHostRule: Boolean(host.trim()) && !loading,
+    saveHostRule: () => setHostPolicy(host.trim(), hostDecision),
+    canSendNote: Boolean(selectedSession) && Boolean(note.trim()),
     loading,
     summary,
     screenshot,
@@ -257,7 +264,7 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
       resume: reported(() => ws.resume()),
       takeControl: reported(() => ws.takeControl()),
       releaseControl: reported(() => ws.releaseControl()),
-      setHostPolicy: reported(ws.setHostPolicy),
+      setHostPolicy,
       sendAnnotation: reported(ws.sendAnnotation),
       refreshSignals: reported(ws.refreshSignals),
     },
@@ -300,6 +307,11 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
     applyProfile: reported(applyProfile),
     confirmProfileShare,
   };
+}
+
+/** A browser session is listed by its title, else its address, else its id. */
+export function browserSessionLabel(session: { sessionId: string; title?: string | null; url?: string | null }): string {
+  return session.title || session.url || session.sessionId;
 }
 
 export function screenshotPointLocator(

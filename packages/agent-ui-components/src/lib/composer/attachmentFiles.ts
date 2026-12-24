@@ -173,3 +173,18 @@ export function routeComposerPaste<E extends { clipboardData: DataTransfer }>(
   if (hasImage) stageImages(event);
   else otherwise(event);
 }
+
+export function isAttachmentUnavailable(state: string): boolean {
+  return state === "error" || state === "lost";
+}
+
+/** Only a ready image shows its own picture. */
+export function attachmentPreviewUrl(attachment: {
+  kind: string;
+  state: string;
+  previewUrl?: string;
+}): string | null {
+  return attachment.kind === "image" && attachment.state === "ready" && attachment.previewUrl
+    ? attachment.previewUrl
+    : null;
+}

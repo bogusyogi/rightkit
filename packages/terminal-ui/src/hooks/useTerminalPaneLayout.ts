@@ -71,7 +71,18 @@ export function terminalControls({
     canOpen: hasSession && !creating,
     canType,
     canSend: canType && input.length > 0,
+    /** A process is chosen and there is input for it, whether or not a send is in flight. */
+    hasSubmittableInput: processId !== null && input.length > 0,
   };
+}
+
+/** What the output area shows: the log text, or the host's word for loading or for no output. */
+export function terminalOutputText(
+  output: string | null | undefined,
+  loading: boolean,
+  labels: { loading: string; empty: string },
+): string {
+  return output || (loading ? labels.loading : labels.empty);
 }
 
 /** Resizable process list: persisted width, selection, stop confirmation, output scroll and allowed actions. */
