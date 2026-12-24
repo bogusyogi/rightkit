@@ -185,7 +185,9 @@ struct ParakeetCoreMLRuntime {
     /// so a group is a word plus any punctuation trailing it. Dropping the group
     /// takes the filler's bracketing comma with it ("Uh, hello" -> "hello") and
     /// leaves the next word's own `▁` intact, so spacing needs no repair.
-    static let mandatoryFillers: Set<String> = ["uh", "um"]
+    /// "um" is a word in some languages (German, Portuguese) and no language is
+    /// known here, so only "uh" goes.
+    static let mandatoryFillers: Set<String> = ["uh"]
 
     static func isMandatoryFiller(_ word: String) -> Bool {
         let stripped = word.replacingOccurrences(of: "\u{2581}", with: "")

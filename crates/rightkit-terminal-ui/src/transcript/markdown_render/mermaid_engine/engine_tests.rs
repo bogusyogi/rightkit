@@ -104,8 +104,8 @@ fn oversized_label_and_node_count_report_limit() {
 #[test]
 fn unsupported_syntax_and_text_fail_intact() {
     for source in [
-        // Unknown diagram family.
-        "pie\n\"Cats\": 2",
+        // Diagram family outside the subset (pie charts render; see `pie_*` tests).
+        "gantt\n\"Cats\": 2",
         // Frontmatter directives are outside the subset.
         "%%{init: {}}%%\nflowchart TD\nA --> B",
         // Undecoded entities must not become literal text.
@@ -160,5 +160,69 @@ fn wide_unicode_labels_render_aligned() {
             let last = line.rfind('│').unwrap();
             assert!(last > first, "box sides must bracket content: {line}");
         }
+    }
+}
+
+#[test]
+fn pie_chart_renders_labels_shares_and_values() {
+    let diagram =
+        render_spans("pie showData\ntitle Pets\n\"Dogs\": 3\n\"Cats\": 1", 80).expect("render");
+    let output = text(&diagram);
+    assert!(output.starts_with("Pets"), "{output}");
+    assert!(
+        output.contains("Dogs") && output.contains("75.0% (3)"),
+        "{output}"
+    );
+    assert!(
+        output.contains("Cats") && output.contains("25.0% (1)"),
+        "{output}"
+    );
+}
+
+#[test]
+fn pie_title_counts_toward_the_width_limit() {
+    let source = format!("pie title {}\n\"Dogs\": 1", "t".repeat(100));
+    assert_eq!(render_spans(&source, 80), Err(RenderError::TooWide));
+    let diagram = render_spans(&source, 120).expect("render");
+    for line in &diagram {
+        let width = line
+            .iter()
+            .map(|span| UnicodeWidthStr::width(span.text.as_str()))
+            .sum::<usize>();
+        assert!(width <= 120, "pie row exceeds width: {width}");
+    }
+}
+
+#[test]
+fn pie_wide_labels_keep_bars_in_one_column() {
+    // A CJK label is two columns per character; its bar must start in the same column as an
+    // ASCII label's bar.
+    let diagram = render_spans("pie\n\"请求\": 1\n\"Reply\": 3", 80).expect("render");
+    let bar_columns = diagram
+        .iter()
+        .map(|line| {
+            let prefix: String = line
+                .iter()
+                .take_while(|span| !span.text.contains(['█', '░']))
+                .map(|span| span.text.as_str())
+                .collect();
+            UnicodeWidthStr::width(prefix.as_str())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(bar_columns.len(), 2);
+    assert_eq!(bar_columns[0], bar_columns[1], "{}", text(&diagram));
+}
+
+#[test]
+fn pie_title_rejects_zero_width_and_bidi_text() {
+    for source in [
+        "pie title a\u{200B}b\n\"Dogs\": 1",
+        "pie title a\u{202E}b\n\"Dogs\": 1",
+    ] {
+        assert_eq!(
+            render_spans(source, 120),
+            Err(RenderError::Unsupported),
+            "{source:?}"
+        );
     }
 }

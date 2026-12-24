@@ -40,12 +40,18 @@ pub trait DaemonClient: Send + Sync {
         approved: bool,
     ) -> Result<(), DaemonError>;
 
+    /// Stop the session's running turn.
+    async fn interrupt(&self, session_id: &str) -> Result<(), DaemonError>;
+
     /// Fetch events newer than `after_seq` for a session.
     async fn events_after(
         &self,
         session_id: &str,
         after_seq: i64,
     ) -> Result<Vec<ProtocolEvent>, DaemonError>;
+
+    /// The session's newest page of events, oldest first: where a new reader starts from.
+    async fn newest_events(&self, session_id: &str) -> Result<Vec<ProtocolEvent>, DaemonError>;
 
     /// Record a chat-to-session binding for SQL dual-write.
     /// The `target_key` is an opaque/redacted identifier (e.g. redacted chat id).
@@ -63,6 +69,7 @@ pub struct StubDaemon {
     pub submitted: std::sync::Mutex<Vec<(String, String)>>,
     pub channel_submitted: std::sync::Mutex<Vec<(String, String, String, String)>>,
     pub approvals: std::sync::Mutex<Vec<(String, String, bool)>>,
+    pub interrupted: std::sync::Mutex<Vec<String>>,
     pub bindings: std::sync::Mutex<Vec<(String, String, String)>>,
     /// Optional error to return from `record_binding` instead of the default
     /// success. Used to exercise the Telegram dual-write failure path.
@@ -77,6 +84,7 @@ impl StubDaemon {
             submitted: std::sync::Mutex::new(Vec::new()),
             channel_submitted: std::sync::Mutex::new(Vec::new()),
             approvals: std::sync::Mutex::new(Vec::new()),
+            interrupted: std::sync::Mutex::new(Vec::new()),
             bindings: std::sync::Mutex::new(Vec::new()),
             binding_error: std::sync::Mutex::new(None),
             events: Vec::new(),
@@ -158,6 +166,14 @@ impl DaemonClient for StubDaemon {
         Ok(())
     }
 
+    async fn interrupt(&self, session_id: &str) -> Result<(), DaemonError> {
+        self.interrupted
+            .lock()
+            .unwrap()
+            .push(session_id.to_string());
+        Ok(())
+    }
+
     async fn events_after(
         &self,
         _session_id: &str,
@@ -171,6 +187,10 @@ impl DaemonClient for StubDaemon {
             .cloned()
             .collect();
         Ok(filtered)
+    }
+
+    async fn newest_events(&self, session_id: &str) -> Result<Vec<ProtocolEvent>, DaemonError> {
+        self.events_after(session_id, 0).await
     }
 
     async fn record_binding(

@@ -121,7 +121,7 @@ pub async fn ensure_inference_selection_qualified(
                 header,
                 secret,
                 connection.public_headers.clone(),
-                catalog_entry_hash(&model),
+                catalog_entry_hash(&model, connection.manual_model_ids.contains(&model.id)),
                 connection.configuration_revision,
                 connection.credential_revision,
                 Some(connection),

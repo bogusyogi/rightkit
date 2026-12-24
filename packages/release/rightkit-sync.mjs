@@ -196,6 +196,8 @@ export function recordPublished({ registry, name, version }, { file = VERSIONS_F
   }
 }
 
+// The sources in this package are the only ones to edit. build-control-policy keeps byte copies because it installs its
+// src/ as one folder with no packages/release beside it; preflight G38 refuses a copy that differs.
 export function syncConsumerCopies(root = rightkitRoot) {
   const release = path.join(root, "packages", "release");
   const targets = [

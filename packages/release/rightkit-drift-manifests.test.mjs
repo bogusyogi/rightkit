@@ -101,3 +101,29 @@ test("a comment neither hides a pin nor renames it", () => {
   ].join("\n");
   assert.deepEqual(cargoPins(cargoToml).map((p) => [p.name, p.index]), [["rightkit-x", 1], ["rightkit-y", 3]]);
 });
+
+test("a pre-release pin is read whole, ordered by its number, and written back whole", () => {
+  const dir = appWith('[dependencies]\nrightkit-x = "=1.0.0-rc.5"\nrightkit-y = { version = "0.3.0-rc.2" }\n[dependencies.rightkit-z]\nversion = "2.0.0-rc.9"\n');
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ dependencies: { "@rightkit/release": "0.6.120-rc.5" }, devDependencies: { "@rightkit/release": "0.6.120-rc.37" } }));
+  const feed = { npm: { "@rightkit/release": "0.6.120-rc.37" }, cargo: { "rightkit-x": "1.0.0-rc.37", "rightkit-y": "0.3.0", "rightkit-z": "2.0.0-rc.10" } };
+  assert.deepEqual(rightkitDrift(dir, feed).map((d) => `${d.name}:${d.current}->${d.latest}`).sort(), [
+    "@rightkit/release:0.6.120-rc.5->0.6.120-rc.37",
+    "rightkit-x:1.0.0-rc.5->1.0.0-rc.37",
+    "rightkit-y:0.3.0-rc.2->0.3.0",
+    "rightkit-z:2.0.0-rc.9->2.0.0-rc.10",
+  ]);
+  applyRightkitAdoption(dir, feed, { refreshLocks: false });
+  assert.equal(fs.readFileSync(path.join(dir, "Cargo.toml"), "utf8"), '[dependencies]\nrightkit-x = "=1.0.0-rc.37"\nrightkit-y = { version = "0.3.0" }\n[dependencies.rightkit-z]\nversion = "2.0.0-rc.10"\n');
+  const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+  assert.equal(pkg.dependencies["@rightkit/release"], "0.6.120-rc.37");
+  assert.equal(pkg.devDependencies["@rightkit/release"], "0.6.120-rc.37");
+});
+
+test("a pre-release is never offered over its own release, and a release pin does not rewrite a pre-release one", () => {
+  const dir = appWith('[dependencies]\nrightkit-x = "1.0.1"\n');
+  for (const latest of ["1.0.1-rc.3", "1.0.2-rc.1"]) assert.deepEqual(rightkitDrift(dir, { cargo: { "rightkit-x": latest } }), []);
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ dependencies: { "@rightkit/logs": "0.1.3" }, devDependencies: { "@rightkit/logs": "0.1.3-rc.1" } }));
+  applyRightkitAdoption(dir, { npm: { "@rightkit/logs": "0.1.4" }, cargo: {} }, { refreshLocks: false });
+  const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+  assert.deepEqual([pkg.dependencies["@rightkit/logs"], pkg.devDependencies["@rightkit/logs"]], ["0.1.4", "0.1.4"]);
+});

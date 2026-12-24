@@ -241,6 +241,31 @@ async fn a_named_path_works_at_the_root_and_in_a_linked_worktree() {
     assert_eq!(layout.added(), Vec::<String>::new());
 }
 
+/// The session stores the returned place, so it must name one folder wherever it is read from.
+#[tokio::test]
+async fn a_relative_named_path_is_returned_from_the_workspace() {
+    let layout = Layout::new();
+    let wanted = removed_afterwards(Some(Path::new("wt")));
+    let (place, cleanup) = prepare(&layout.root, "r", wanted).await.unwrap();
+    assert_eq!(Path::new(&place), layout.root.join("wt"));
+    assert!(Path::new(&place).join("sub/file.txt").is_file());
+    let kept = cleanup_finished_subagent_worktree(text(&layout.root), &cleanup.unwrap()).await;
+    assert_eq!(kept, None);
+}
+
+/// A link above the named folder is resolved once, so pointing it elsewhere later moves nothing.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_named_path_through_a_link_is_returned_resolved() {
+    let layout = Layout::new();
+    let real = layout.root.join("real");
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, layout.root.join("through")).unwrap();
+    let wanted = removed_afterwards(Some(Path::new("through/wt")));
+    let (place, _) = prepare(&layout.root, "l", wanted).await.unwrap();
+    assert_eq!(Path::new(&place), real.join("wt"));
+}
+
 fn two_admitted() -> u32 {
     let mut ledger = RunBudgetLedger::new(RunSubagentBudget {
         concurrent_max: 2,
