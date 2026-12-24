@@ -309,8 +309,11 @@ mod interactive_session {
         pub(super) effort: Option<String>,
     }
 
+    /// The session `--resume` or `--continue` names. With `within`, `--continue` takes the newest
+    /// session of that workspace only.
     pub(super) async fn resolve_launch_session(
         launch: &super::LaunchCli,
+        within: Option<&str>,
     ) -> Result<Option<LaunchSession>, String> {
         if launch.resume.is_none() && !launch.continue_last {
             return Ok(None);
@@ -339,6 +342,7 @@ mod interactive_session {
                         Some("archived" | "deleted")
                     )
                 })
+                .filter(|row| within.is_none_or(|workspace| row_is_in_workspace(row, workspace)))
                 .max_by_key(|row| {
                     row.get("updatedAt")
                         .or_else(|| row.get("updated_at"))
@@ -364,6 +368,13 @@ mod interactive_session {
             model: string("model"),
             effort: string("effort"),
         }))
+    }
+
+    fn row_is_in_workspace(row: &serde_json::Value, workspace: &str) -> bool {
+        row.get("workspaceRoot")
+            .or_else(|| row.get("workspace"))
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|root| crate::api::same_path(root, std::path::Path::new(workspace)))
     }
 
     pub(super) async fn resolve_launch_route_state(
@@ -1404,15 +1415,33 @@ mod interactive_session {
     fn resolve_catalog_route<'a>(
         catalog: &'a [CatalogRoute],
         selection: &str,
-    ) -> Result<&'a CatalogRoute, String> {
+    ) -> Result<std::borrow::Cow<'a, CatalogRoute>, String> {
+        use std::borrow::Cow;
         let trimmed = selection.trim();
         if let Some((kind, model)) = super::parse_vendor_route(trimmed) {
             return resolve_catalog_route(catalog, &format!("{}::{model}", kind.provider_id()));
         }
         if let Some((provider, model)) = trimmed.split_once(ROUTE_SELECTION_SEP) {
-            return catalog
+            if let Some(route) = catalog
                 .iter()
                 .find(|route| route.provider == provider && route.model == model)
+            {
+                return Ok(Cow::Borrowed(route));
+            }
+            // A declared route takes model ids it does not list, as `resolve_model_selection`
+            // and `run --model` do.
+            return catalog
+                .iter()
+                .find(|route| route.provider == provider)
+                .map(|route| {
+                    Cow::Owned(CatalogRoute {
+                        model: model.to_string(),
+                        display_name: model.to_string(),
+                        is_default: false,
+                        capability: None,
+                        ..route.clone()
+                    })
+                })
                 .ok_or_else(|| format!("unknown route '{trimmed}'"));
         }
         let selectable: Vec<&CatalogRoute> = catalog
@@ -1420,7 +1449,7 @@ mod interactive_session {
             .filter(|route| route.model == trimmed && route.selectable)
             .collect();
         match selectable.len() {
-            1 => Ok(selectable[0]),
+            1 => Ok(Cow::Borrowed(selectable[0])),
             n if n > 1 => Err(format!(
                 "model '{trimmed}' is served by multiple providers; qualify it as '<provider>::{trimmed}'"
             )),
@@ -1446,7 +1475,7 @@ mod interactive_session {
         catalog: &'a [CatalogRoute],
         selection: &str,
         committed: Option<(&str, &str)>,
-    ) -> Result<&'a CatalogRoute, String> {
+    ) -> Result<std::borrow::Cow<'a, CatalogRoute>, String> {
         match resolve_catalog_route(catalog, selection) {
             Err(reason) => {
                 let trimmed = selection.trim();
@@ -1456,7 +1485,7 @@ mod interactive_session {
                             .iter()
                             .find(|route| route.model == model && route.provider == provider)
                         {
-                            return Ok(route);
+                            return Ok(std::borrow::Cow::Borrowed(route));
                         }
                     }
                 }
@@ -1748,7 +1777,7 @@ mod interactive_session {
     /// guessing, and this function falls back to the line-oriented loop when
     /// it does.
     pub(crate) async fn run(launch: super::LaunchCli) -> i32 {
-        let requested_session = match resolve_launch_session(&launch).await {
+        let requested_session = match resolve_launch_session(&launch, None).await {
             Ok(session) => session,
             Err(error) => {
                 eprintln!("{error}");
@@ -2453,6 +2482,8 @@ mod interactive_session {
         /// (P1-5 sideways movement) without touching the session being left.
         active_session_id: std::sync::Mutex<String>,
         turn_cancellation: std::sync::Mutex<Option<std::sync::Arc<super::RunCancellation>>>,
+        /// The turn of a sub-agent chat, which runs beside the root turn's control.
+        agent_turn: std::sync::Mutex<Option<std::sync::Arc<super::RunCancellation>>>,
         /// #132: tool/model overrides of the custom command whose expanded
         /// prompt the next matching turn submits.
         pending_command_turn: std::sync::Mutex<Option<crate::custom_commands::TurnOverrides>>,
@@ -2645,6 +2676,7 @@ mod interactive_session {
                 stream_endpoint: std::sync::Mutex::new(None),
                 active_session_id: std::sync::Mutex::new(String::new()),
                 turn_cancellation: std::sync::Mutex::new(None),
+                agent_turn: std::sync::Mutex::new(None),
                 live_pending: std::sync::Mutex::new(Vec::new()),
                 viewed_cursors: std::sync::Mutex::new(std::collections::HashMap::new()),
                 timeline_cursors: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -3258,12 +3290,16 @@ mod interactive_session {
             };
             // The engine answers on this chat's own request prefix and writes nothing back: no
             // transcript entry, no tool call, no fork, no workspace or session-store change.
-            self.enqueue_text("Side question asked. The answer shows here and is not added to this chat.");
+            self.enqueue_text(
+                "Side question asked. The answer shows here and is not added to this chat.",
+            );
             let events = std::sync::Arc::clone(&self.host_events);
             let question = question.to_string();
             tokio::spawn(async move {
                 let text = match host.side_question(&session_id, &question).await {
-                    Ok(answer) => format!("Side answer (not added to this chat):\n{}", answer.trim()),
+                    Ok(answer) => {
+                        format!("Side answer (not added to this chat):\n{}", answer.trim())
+                    }
                     Err(reason) => format!("Side answer: none ({reason})."),
                 };
                 if let Ok(mut queue) = events.lock() {
@@ -4536,10 +4572,35 @@ mod interactive_session {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .clone();
-            match control {
-                Some(control) => control.cancel_and_wait().await,
-                None => Ok(()),
-            }
+            let agent = self
+                .agent_turn
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone();
+            // Both are stopped whatever the other answers.
+            let (agent, chat) = tokio::join!(
+                async {
+                    let Some(agent) = agent else {
+                        return Ok(());
+                    };
+                    let stopped = agent.cancel_and_wait().await;
+                    // Kept until it settles, so that a press that gave up waiting can ask again.
+                    if agent.completion.borrow().is_some() {
+                        self.agent_turn
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .take();
+                    }
+                    stopped
+                },
+                async {
+                    match control {
+                        Some(control) => control.cancel_and_wait().await,
+                        None => Ok(()),
+                    }
+                },
+            );
+            agent.and(chat)
         }
 
         async fn resolve_approval(
@@ -4634,6 +4695,10 @@ mod interactive_session {
                 .clone()
                 .ok_or("No active turn to steer")?;
             let (host, session_id) = control.host.get().ok_or("Turn host is not ready")?;
+            // The turn goes on after a chat switch; what is typed in another chat is not for it.
+            if *session_id != self.current_session_id() {
+                return Err("The running turn belongs to another chat".to_string());
+            }
             host.steer(session_id, text).await
         }
 
@@ -5474,23 +5539,15 @@ mod interactive_session {
         }
 
         async fn new_session(&self) -> Result<rightkit_terminal_ui::nav::SessionId, String> {
-            // A brand-new durable root session under the currently selected
-            // repository root (else the launch workspace); the old session
-            // keeps running.
-            let root = {
-                let selected = self
-                    .selected_repository
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .as_ref()
-                    .map(|scope| scope.root.clone());
-                match selected {
-                    Some(root) => root,
-                    None => std::env::current_dir()
-                        .map_err(|e| format!("workspace root unavailable: {e}"))?
-                        .to_string_lossy()
-                        .to_string(),
-                }
+            // A brand-new durable root session in the folder of the chat in view (the selected
+            // repository, its recorded folder, else the launch workspace); the old session keeps
+            // running.
+            let root = match self.active_workspace_root() {
+                Some(root) => root,
+                None => std::env::current_dir()
+                    .map_err(|e| format!("workspace root unavailable: {e}"))?
+                    .to_string_lossy()
+                    .to_string(),
             };
             let id = match resolve_repository_selection(&root) {
                 Ok(scope) => self.start_session_in_scope(scope).await?.1,
@@ -5594,20 +5651,36 @@ mod interactive_session {
             // history: the cursor starts just below that page and the view pages older history from its first
             // seq in the reader. With no readable page the whole history replays, as before.
             let newest_page = host
-                .fetch_history(&id.0, i64::MAX, rightkit_agent_engine_storage::RESUME_PAGE_ROWS)
+                .fetch_history(
+                    &id.0,
+                    i64::MAX,
+                    rightkit_agent_engine_storage::RESUME_PAGE_ROWS,
+                )
                 .await
                 .ok()
                 .and_then(|page| {
-                    page.as_array()
-                        .cloned()
-                        .or_else(|| page.get("events").and_then(serde_json::Value::as_array).cloned())
+                    page.as_array().cloned().or_else(|| {
+                        page.get("events")
+                            .and_then(serde_json::Value::as_array)
+                            .cloned()
+                    })
                 });
             let floor = newest_page.as_ref().and_then(|events| {
-                let oldest = events.iter().map(daemon_event_seq_of).filter(|seq| *seq > 0).min()?;
-                Some((oldest, events.len() < rightkit_agent_engine_storage::RESUME_PAGE_ROWS || oldest <= 1))
+                let oldest = events
+                    .iter()
+                    .map(daemon_event_seq_of)
+                    .filter(|seq| *seq > 0)
+                    .min()?;
+                Some((
+                    oldest,
+                    events.len() < rightkit_agent_engine_storage::RESUME_PAGE_ROWS || oldest <= 1,
+                ))
             });
             {
-                let mut cursors = self.timeline_cursors.lock().unwrap_or_else(|e| e.into_inner());
+                let mut cursors = self
+                    .timeline_cursors
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 match floor {
                     Some((oldest, _)) => cursors.insert(id.0.clone(), oldest - 1),
                     None => cursors.remove(&id.0),
@@ -5836,7 +5909,8 @@ mod interactive_session {
             // durable journal; they arrive on the turn's live stream.
             let merged = {
                 let mut pending = self.live_pending.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(control) = control.as_ref() {
+                // Another chat's turn keeps its deltas until that chat is viewed again.
+                if let Some(control) = control.as_ref().filter(|_| bound.is_some()) {
                     let now = std::time::Instant::now();
                     pending.extend(
                         control
@@ -5845,21 +5919,7 @@ mod interactive_session {
                             .map(|e| (now, e)),
                     );
                 }
-                let now = std::time::Instant::now();
-                let mut ready = Vec::new();
-                pending.retain(|(seen, event)| {
-                    // Anchor = newest durable seq allocated when the delta was
-                    // emitted. Wait for those facts so the delta renders after
-                    // them, but never hold a delta indefinitely.
-                    if daemon_event_seq_of(event) <= next
-                        || now.duration_since(*seen) > LIVE_PROJECTION_HOLD
-                    {
-                        ready.push(event.clone());
-                        false
-                    } else {
-                        true
-                    }
-                });
+                let ready = ready_projections(&mut pending, &session_id, next);
                 merge_live_projections(durable.clone(), ready)
             };
             if merged.is_empty() {
@@ -5908,7 +5968,10 @@ mod interactive_session {
         }
 
         fn take_resume_floor(&self) -> Option<(i64, bool)> {
-            self.resume_floor.lock().unwrap_or_else(|e| e.into_inner()).take()
+            self.resume_floor
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
         }
 
         async fn fetch_older_history_page(
@@ -6729,7 +6792,9 @@ mod interactive_session {
             value: Option<&str>,
         ) -> Result<String, String> {
             let host = super::SessionExecutionHost::select().await?;
-            let here = (action == "fork_here").then(|| self.active_directory()).flatten();
+            let here = (action == "fork_here")
+                .then(|| self.active_directory())
+                .flatten();
             let (action, value) = match (action, here.as_deref()) {
                 ("fork_here", Some(folder)) => ("fork_into", Some(folder)),
                 ("fork_here", None) => ("fork", value),
@@ -7026,6 +7091,12 @@ mod interactive_session {
             let child_id = agent_id.0.clone();
             let catalog = tokio::runtime::Handle::try_current()
                 .map_err(|error| format!("agent chat needs an active runtime: {error}"))?;
+            let control = super::RunCancellation::new();
+            *self
+                .agent_turn
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()) = Some(control.clone());
+            let notices = std::sync::Arc::clone(&self.host_events);
             Ok(catalog.spawn(async move {
                 let result = async {
                     let host = super::SessionExecutionHost::select().await?;
@@ -7065,13 +7136,29 @@ mod interactive_session {
                         true,
                     );
                     args.permission_mode = Some(rightkit_agent_policy::PermissionMode::Ask);
-                    Ok::<i32, String>(super::run_session(args).await)
+                    let seen = host
+                        .events_after(&child_id, 0)
+                        .await?
+                        .iter()
+                        .map(daemon_event_seq_of)
+                        .max()
+                        .unwrap_or(0);
+                    // This chat has no surface for cards, so what the turn asks is refused at once.
+                    let code = tokio::select! {
+                        code = super::run_session_controlled(args, control.clone()) => code,
+                        never = refuse_unseen_cards(&host, &child_id, seen, &control, &notices) => {
+                            match never {}
+                        }
+                    };
+                    Ok::<i32, String>(code)
                 }
                 .await;
                 match result {
                     Ok(code) => code,
                     Err(error) => {
                         tracing::warn!(%error, "live agent chat failed");
+                        // No engine turn ran, so there is nothing for Stop to wait for.
+                        control.settled();
                         1
                     }
                 }
@@ -7157,11 +7244,6 @@ mod interactive_session {
     static UNPRICED_MODEL_NOTED: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
 
-    /// Cumulative live output per running tool call (see `toolOutputDelta`).
-    static LIVE_TOOL_TAILS: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<String, String>>,
-    > = std::sync::OnceLock::new();
-
     /// One-line, user-facing notice for an UNEXPECTED prompt-cache break
     /// (expected ones are suppressed; the durable event and `/usage` keep them).
     fn prompt_cache_break_notice(event: &serde_json::Value) -> String {
@@ -7188,23 +7270,23 @@ mod interactive_session {
         format!("Prompt cache miss ({reason}): {lost} tokens re-billed{cost}{detail}")
     }
 
-/// A hook that failed without blocking (`hookError`): one line naming the event and the cause.
-fn hook_error_notice(event: &serde_json::Value) -> String {
-    let hook_event = event
-        .get("hookEvent")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("A");
-    let error = event
-        .get("error")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("")
-        .trim();
-    if error.is_empty() {
-        format!("{hook_event} hook failed; the turn went on.")
-    } else {
-        format!("Hook error (the turn went on): {error}")
+    /// A hook that failed without blocking (`hookError`): one line naming the event and the cause.
+    fn hook_error_notice(event: &serde_json::Value) -> String {
+        let hook_event = event
+            .get("hookEvent")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("A");
+        let error = event
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if error.is_empty() {
+            format!("{hook_event} hook failed; the turn went on.")
+        } else {
+            format!("Hook error (the turn went on): {error}")
+        }
     }
-}
 
     /// Clear system line for the live-only persistence latch event.
     fn persistence_failed_notice(event: &serde_json::Value) -> String {
@@ -7385,32 +7467,17 @@ fn hook_error_notice(event: &serde_json::Value) -> String {
                     cache_ttl_ms: event.get("cacheTtlMs").and_then(serde_json::Value::as_u64),
                 }
             }
-            // Live shell tail: the exec cell consumes a CUMULATIVE preview,
-            // so chunks accumulate per call here (bounded) and the settled
-            // `toolResultAdded` replaces them with the authoritative output.
-            "toolOutputDelta" => {
-                let call_id = id("callId");
-                let chunk = event
+            // Live shell output: each update carries the new text only; the exec cell appends
+            // it and bounds what it keeps. The settled `toolResultAdded` replaces it.
+            "toolOutputDelta" => DaemonEvent::ToolUpdated {
+                call_id: id("callId"),
+                status: ToolStatus::Running,
+                output_preview: event
                     .get("text")
                     .and_then(serde_json::Value::as_str)
-                    .unwrap_or("");
-                let mut tails = LIVE_TOOL_TAILS
-                    .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                if tails.len() > 64 && !tails.contains_key(&call_id) {
-                    tails.clear();
-                }
-                let tail = tails.entry(call_id.clone()).or_default();
-                if tail.len() < 64 * 1024 {
-                    tail.push_str(chunk);
-                }
-                DaemonEvent::ToolUpdated {
-                    call_id,
-                    status: ToolStatus::Running,
-                    output_preview: tail.clone(),
-                }
-            }
+                    .unwrap_or_default()
+                    .to_string(),
+            },
             // A live view of a call whose arguments are still streaming (never replayed).
             "toolArgumentsPartial" => DaemonEvent::ToolArgumentsPartial {
                 call_id: id("callId"),
@@ -7589,14 +7656,6 @@ fn hook_error_notice(event: &serde_json::Value) -> String {
                 //   isError } }`. Flat `toolCallId`/`status`/`content` fields
                 // remain as a fallback for legacy `toolExecutionCompleted` /
                 // `toolResult` producers.
-                if let Some(tails) = LIVE_TOOL_TAILS.get() {
-                    if let Some(done) = event
-                        .pointer("/result/toolCallId")
-                        .and_then(serde_json::Value::as_str)
-                    {
-                        tails.lock().unwrap_or_else(|e| e.into_inner()).remove(done);
-                    }
-                }
                 let result = event.get("result");
                 let result_str = |field: &str| {
                     result
@@ -7991,6 +8050,73 @@ fn hook_error_notice(event: &serde_json::Value) -> String {
     /// Longest a live delta waits for the committed facts it is anchored to.
     const LIVE_PROJECTION_HOLD: std::time::Duration = std::time::Duration::from_millis(100);
 
+    /// Take the viewed session's deltas that are due out of `pending`; those of another session
+    /// are dropped. `next` is the newest durable seq already shown: a delta anchored past it waits
+    /// for those facts, so it renders after them, but never longer than the hold.
+    fn ready_projections(
+        pending: &mut Vec<(std::time::Instant, serde_json::Value)>,
+        session_id: &str,
+        next: i64,
+    ) -> Vec<serde_json::Value> {
+        let now = std::time::Instant::now();
+        let mut ready = Vec::new();
+        pending.retain(|(seen, event)| {
+            if event.get("sessionId").and_then(serde_json::Value::as_str) != Some(session_id) {
+                false
+            } else if daemon_event_seq_of(event) <= next
+                || now.duration_since(*seen) > LIVE_PROJECTION_HOLD
+            {
+                ready.push(event.clone());
+                false
+            } else {
+                true
+            }
+        });
+        ready
+    }
+
+    /// Deny every approval, decline every question and stop on a plan that a turn raises after
+    /// `seen`, and say so. For a turn whose cards nobody can see: it never ends.
+    async fn refuse_unseen_cards(
+        host: &super::SessionExecutionHost,
+        session_id: &str,
+        mut seen: i64,
+        control: &super::RunCancellation,
+        notices: &std::sync::Mutex<
+            std::collections::VecDeque<rightkit_terminal_ui::transcript::timeline::DaemonEvent>,
+        >,
+    ) -> std::convert::Infallible {
+        use super::hosted_run_session::{apply_unattended_policy, UnattendedInteraction};
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            // A failed read is read again; the card stays unanswered until then.
+            let Ok(events) = host.events_after(session_id, seen).await else {
+                continue;
+            };
+            for event in fresh_agent_events(&events, seen) {
+                seen = seen.max(daemon_event_seq_of(&event));
+                let refused = match apply_unattended_policy(host, session_id, &event, true).await {
+                    UnattendedInteraction::Continue => continue,
+                    UnattendedInteraction::ApprovalDenied => "asked for an approval; it was denied",
+                    UnattendedInteraction::QuestionDeclined => "asked a question; it was declined",
+                    UnattendedInteraction::PlanEndsRun => {
+                        control.requested.cancel();
+                        "proposed a plan; its turn was stopped"
+                    }
+                };
+                if let Ok(mut queue) = notices.lock() {
+                    queue.push_back(
+                        rightkit_terminal_ui::transcript::timeline::DaemonEvent::System {
+                            text: format!(
+                                "The sub-agent {refused}: a sub-agent chat cannot show it."
+                            ),
+                        },
+                    );
+                }
+            }
+        }
+    }
+
     /// Interleave live projections with committed facts. A projection carries
     /// the newest durable seq allocated when it was emitted, so it renders
     /// after the fact with that seq and before the next one.
@@ -8357,5 +8483,97 @@ fn hook_error_notice(event: &serde_json::Value) -> String {
     /// offset); `None` when it does not parse.
     fn rfc3339_utc_secs(ts: &str) -> Option<i64> {
         rightkit_time::DateTime::parse_rfc3339(ts).map(|parsed| parsed.unix_seconds())
+    }
+
+    #[cfg(test)]
+    mod session_view_tests {
+        use super::*;
+
+        #[test]
+        fn live_shell_output_goes_on_past_the_first_64_kib() {
+            let delta = |text: String| {
+                let event =
+                    serde_json::json!({"$kind": "toolOutputDelta", "callId": "c", "text": text});
+                match daemon_event_to_timeline_event(&event) {
+                    Some(
+                        rightkit_terminal_ui::transcript::timeline::DaemonEvent::ToolUpdated {
+                            output_preview,
+                            ..
+                        },
+                    ) => output_preview,
+                    other => panic!("not a tool update: {other:?}"),
+                }
+            };
+            delta("x".repeat(64 * 1024));
+            assert_eq!(delta("last line".into()), "last line");
+        }
+
+        #[test]
+        fn continue_in_a_workspace_passes_over_sessions_of_another() {
+            let here = tempfile::tempdir().unwrap();
+            let there = tempfile::tempdir().unwrap();
+            let row = serde_json::json!({"workspaceRoot": there.path().to_str().unwrap()});
+            assert!(!row_is_in_workspace(&row, here.path().to_str().unwrap()));
+            assert!(row_is_in_workspace(&row, there.path().to_str().unwrap()));
+        }
+
+        #[tokio::test]
+        async fn stop_cancels_the_chat_turn_when_the_sub_agent_turn_did_not_settle() {
+            let host = EngineTurnHost::new("s".into(), "p".into(), true, true);
+            let agent = super::super::RunCancellation::new();
+            agent
+                .completion
+                .send_replace(Some(Err("feed ended".into())));
+            let chat = super::super::RunCancellation::new();
+            chat.settled();
+            *host.agent_turn.lock().unwrap() = Some(agent);
+            *host.turn_cancellation.lock().unwrap() = Some(chat.clone());
+            let stopped = crate::tui_host::TurnHost::cancel_turn(&host).await;
+            assert!(stopped.is_err());
+            assert!(chat.requested.is_cancelled());
+        }
+
+        #[tokio::test]
+        async fn a_stop_that_gave_up_waiting_still_holds_the_sub_agent_turn() {
+            let host = EngineTurnHost::new("s".into(), "p".into(), true, true);
+            let agent = super::super::RunCancellation::new();
+            *host.agent_turn.lock().unwrap() = Some(agent.clone());
+            let gave_up = tokio::time::timeout(
+                std::time::Duration::from_millis(20),
+                crate::tui_host::TurnHost::cancel_turn(&host),
+            )
+            .await;
+            assert!(gave_up.is_err());
+            assert!(host.agent_turn.lock().unwrap().is_some());
+            agent.settled();
+            assert!(crate::tui_host::TurnHost::cancel_turn(&host).await.is_ok());
+            assert!(host.agent_turn.lock().unwrap().is_none());
+        }
+
+        #[test]
+        fn a_delta_of_another_chat_is_not_shown_in_this_one() {
+            let now = std::time::Instant::now();
+            let delta = |session: &str| (now, serde_json::json!({"sessionId": session, "seq": 1}));
+            let mut pending = vec![delta("a"), delta("b")];
+            let ready = ready_projections(&mut pending, "b", 1);
+            assert_eq!(ready, vec![delta("b").1]);
+            assert!(pending.is_empty());
+        }
+
+        #[test]
+        fn a_declared_route_takes_a_model_it_does_not_list() {
+            let catalog = vec![CatalogRoute {
+                provider: "gw".into(),
+                model: "a".into(),
+                display_name: "A".into(),
+                selectable: true,
+                availability_note: None,
+                is_default: true,
+                capability: None,
+            }];
+            let route = resolve_picker_route(&catalog, "gw::b", None).unwrap();
+            assert_eq!((route.provider.as_str(), route.model.as_str()), ("gw", "b"));
+            assert!(resolve_picker_route(&catalog, "other::b", None).is_err());
+        }
     }
 }

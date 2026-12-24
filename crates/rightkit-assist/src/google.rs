@@ -13,6 +13,7 @@ pub fn found(found: Discovery) -> Found {
             ids: Vec::new(),
             baseline: true,
             advanced: true,
+            ..Found::default()
         },
         Discovery::Delta {
             cursor,
@@ -23,12 +24,14 @@ pub fn found(found: Discovery) -> Found {
             ids,
             baseline: false,
             advanced,
+            ..Found::default()
         },
         Discovery::Reconcile { cursor, ids, .. } => Found {
             cursor,
             ids,
             baseline: false,
             advanced: true,
+            ..Found::default()
         },
     }
 }

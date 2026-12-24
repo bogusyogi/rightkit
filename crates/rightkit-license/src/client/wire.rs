@@ -360,7 +360,8 @@ fn license_answer(reply: &Reply) -> Answer {
             .and_then(|value| value.get("ok").and_then(Value::as_bool))
             == Some(false);
         if let (true, Some(body)) = (ok_false, parsed) {
-            if body.status != "active" {
+            // A rate limit is not a verdict on the licence: the cached one stays.
+            if body.status != "active" && body.status != "rate_limited" && reply.status != 429 {
                 return Answer::Body(body);
             }
         }
@@ -415,6 +416,12 @@ mod tests {
         assert_eq!(status_of(&answer), Some("active"));
         let answer = license_answer(&reply(200, r#"{"status":"revoked"}"#));
         assert_eq!(status_of(&answer), Some("revoked"));
+    }
+
+    #[test]
+    fn a_rate_limited_answer_is_not_a_verdict() {
+        let limited = license_answer(&reply(429, r#"{"ok":false,"status":"rate_limited"}"#));
+        assert!(matches!(limited, Answer::Unusable { http: 429 }));
     }
 
     #[test]

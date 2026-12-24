@@ -15,6 +15,11 @@
 //! oldest are kept and extra ones dropped. A renderer that reloads and calls ready again receives
 //! only paths that arrived since.
 //!
+//! Only the main webview can say it is ready, and a page load or the window's destruction ends that.
+//! Paths taken for a page that is gone, or that could not be sent, go back in the queue. One case
+//! remains: the ready call carries no page identity, so a call the old page sent that is handled
+//! after the new page started loading counts for the new one. A sent event is not acknowledged.
+//!
 //! The filter keeps path-shaped arguments only: flags (`-psn_...`, `--background`), URLs (those go
 //! through [`crate::open_url`] and deep links), empty or control-character arguments are dropped, a
 //! relative path joins the working directory of the process that was given it (the second launch's
@@ -144,6 +149,8 @@ pub fn split_opened_urls<'a>(urls: impl IntoIterator<Item = &'a tauri::Url>) -> 
 struct Gate {
     paths: Vec<PathBuf>,
     renderer_ready: bool,
+    /// Raised when the page that may have said it was ready is gone.
+    page: u64,
 }
 
 /// Paths queued until the renderer is ready.
@@ -167,6 +174,7 @@ impl PendingOpenPaths {
         Self(Mutex::new(Gate {
             paths,
             renderer_ready: false,
+            page: 0,
         }))
     }
 
@@ -182,18 +190,78 @@ impl PendingOpenPaths {
         std::mem::take(&mut gate.paths)
     }
 
-    /// Ready: hand `paths` back to deliver now. Not ready: queue them (up to [`MAX_QUEUED`]) and
-    /// return nothing. The check and the queueing share one lock, so a path is never both queued and
-    /// delivered, and never lost between the two.
-    pub fn queue_or_take(&self, paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    /// The renderer that was listening is gone: queue again until the next one is ready.
+    pub(crate) fn reset_ready(&self) {
         let mut gate = self.gate();
-        if gate.renderer_ready {
-            paths
-        } else {
+        gate.renderer_ready = false;
+        gate.page = gate.page.wrapping_add(1);
+    }
+
+    /// Ready: hand `paths` back to deliver now, behind any that could not be sent earlier. Not
+    /// ready: queue them (up to [`MAX_QUEUED`]) and return nothing. The check and the queueing share
+    /// one lock, so a path is never both queued and delivered, and never lost between the two.
+    pub fn queue_or_take(&self, paths: Vec<PathBuf>) -> Vec<PathBuf> {
+        self.queue_or_take_for_page(paths).1
+    }
+
+    /// [`PendingOpenPaths::queue_or_take`], with the page the taken paths are for.
+    fn queue_or_take_for_page(&self, paths: Vec<PathBuf>) -> (u64, Vec<PathBuf>) {
+        let mut gate = self.gate();
+        let page = gate.page;
+        if !gate.renderer_ready {
             let room = MAX_QUEUED.saturating_sub(gate.paths.len());
             gate.paths.extend(paths.into_iter().take(room));
-            Vec::new()
+            return (page, Vec::new());
         }
+        if gate.paths.is_empty() {
+            return (page, paths);
+        }
+        let mut out = std::mem::take(&mut gate.paths);
+        for path in paths {
+            if !out.contains(&path) {
+                out.push(path);
+            }
+        }
+        (page, out)
+    }
+
+    /// The webview `caller` says it listens. Only the main one counts: it gets the queued paths and
+    /// the page they are for. `None` changes nothing.
+    pub(crate) fn ready_from(&self, caller: &str, main_label: &str) -> Option<(u64, Vec<PathBuf>)> {
+        if caller != main_label {
+            return None;
+        }
+        let mut gate = self.gate();
+        gate.renderer_ready = true;
+        Some((gate.page, std::mem::take(&mut gate.paths)))
+    }
+
+    /// Give `paths`, taken for `page`, to `send`. If that page is gone or `send` answers `false`,
+    /// they go back to the front of the queue and the answer is `false`.
+    pub(crate) fn hand_over(
+        &self,
+        page: u64,
+        paths: Vec<PathBuf>,
+        send: impl FnOnce() -> bool,
+    ) -> bool {
+        // The lock is not held while sending.
+        let sent = !self.page_changed(page) && send();
+        if !sent {
+            let mut gate = self.gate();
+            let mut kept = paths;
+            for path in std::mem::take(&mut gate.paths) {
+                if !kept.contains(&path) {
+                    kept.push(path);
+                }
+            }
+            kept.truncate(MAX_QUEUED);
+            gate.paths = kept;
+        }
+        sent
+    }
+
+    fn page_changed(&self, page: u64) -> bool {
+        self.gate().page != page
     }
 
     /// Number of paths waiting for the renderer.
@@ -234,9 +302,13 @@ pub fn install(app: &AppHandle<Wry>) {
 /// webview at once. Does nothing when the queue is not installed or the app opted out of the broker
 /// (nothing could be granted, and a raw path is never sent instead).
 pub fn deliver(app: &AppHandle<Wry>, paths: Vec<PathBuf>) {
-    if paths.is_empty() {
-        return;
+    if !paths.is_empty() {
+        send_live(app, paths);
     }
+}
+
+/// Queue `paths`, or grant and emit them with any that are still waiting for a ready renderer.
+fn send_live(app: &AppHandle<Wry>, paths: Vec<PathBuf>) {
     let (Some(pending), Some(state)) = (
         app.try_state::<PendingOpenPaths>(),
         app.try_state::<ShellState>(),
@@ -246,17 +318,22 @@ pub fn deliver(app: &AppHandle<Wry>, paths: Vec<PathBuf>) {
     if !state.modules.contains(Module::Broker) {
         return;
     }
-    let now = pending.queue_or_take(paths);
-    if now.is_empty() {
+    let (page, now) = pending.queue_or_take_for_page(paths);
+    let granted = grant_paths(&state.broker, now.clone());
+    if granted.is_empty() {
         return;
     }
-    let granted = grant_paths(&state.broker, now);
-    if !granted.is_empty() {
-        let _ = app.emit_to(
+    let sent = pending.hand_over(page, now, || {
+        app.emit_to(
             state.main_label.as_str(),
             EVENT_OPEN_PATHS,
             json!({ "paths": granted }),
-        );
+        )
+        .is_ok()
+    });
+    // A new page may have said it was ready before these went back in the queue.
+    if !sent && pending.page_changed(page) {
+        send_live(app, Vec::new());
     }
 }
 
@@ -275,7 +352,8 @@ pub fn deliver_argv(app: &AppHandle<Wry>, argv: &[String], cwd: &str) {
 /// The renderer listens for [`EVENT_OPEN_PATHS`]: hand over the files that arrived first, already
 /// granted, and switch to live delivery. Answers the granted display paths (use them with the
 /// `rk_shell_path_*` commands); a file that vanished since launch is skipped. Only an app webview
-/// may call it ([`crate::caller_gate`]). The grants run off the UI thread.
+/// may call it ([`crate::caller_gate`]), and only the main one counts: any other gets an empty list
+/// and changes nothing. The grants run off the UI thread.
 #[tauri::command]
 pub async fn rk_shell_open_paths_ready(
     webview: Webview<Wry>,
@@ -290,13 +368,30 @@ pub async fn rk_shell_open_paths_ready(
     let pending = app
         .try_state::<PendingOpenPaths>()
         .ok_or_else(|| ShellError::Unsupported("open paths are not installed".into()))?;
-    let queued = pending.mark_ready_and_drain();
+    let Some((page, queued)) = pending.ready_from(webview.label(), &state.main_label) else {
+        return Ok(Vec::new());
+    };
     let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        grant_paths(&handle.state::<ShellState>().broker, queued)
+    let paths = queued.clone();
+    let granted = tauri::async_runtime::spawn_blocking(move || {
+        grant_paths(&handle.state::<ShellState>().broker, paths)
     })
-    .await
-    .map_err(|e| ShellError::Other(e.to_string()))
+    .await;
+    match granted {
+        Ok(granted) => {
+            if pending.hand_over(page, queued, || true) {
+                Ok(granted)
+            } else {
+                // The page that asked is gone; a newer one may already be ready.
+                send_live(&app, Vec::new());
+                Ok(Vec::new())
+            }
+        }
+        Err(e) => {
+            pending.hand_over(page, queued, || false);
+            Err(ShellError::Other(e.to_string()))
+        }
+    }
 }
 
 type DropFilter = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
@@ -536,6 +631,44 @@ mod tests {
         assert!(q.mark_ready_and_drain().is_empty());
         // After ready: handed straight back, never queued.
         assert_eq!(q.queue_or_take(vec![p("/four.md")]), [p("/four.md")]);
+        assert_eq!(q.pending(), 0);
+    }
+
+    #[test]
+    fn ready_from_another_webview_is_ignored() {
+        let q = PendingOpenPaths::from_paths(vec![p("/one.md")]);
+        assert!(q.ready_from("settings", "main").is_none());
+        assert!(!q.is_ready());
+        assert_eq!(q.pending(), 1);
+        let (_, taken) = q.ready_from("main", "main").expect("main");
+        assert_eq!(taken, [p("/one.md")]);
+    }
+
+    #[test]
+    fn ready_before_a_reload_does_not_count_after_it() {
+        let q = PendingOpenPaths::from_paths(vec![p("/one.md")]);
+        let (page, taken) = q.ready_from("main", "main").expect("main");
+        q.reset_ready();
+        let mut called = false;
+        assert!(!q.hand_over(page, taken, || {
+            called = true;
+            true
+        }));
+        assert!(!called, "sent to a page that is gone");
+        assert!(q.queue_or_take(vec![p("/two.md")]).is_empty());
+        let (_, again) = q.ready_from("main", "main").expect("main");
+        assert_eq!(again, [p("/one.md"), p("/two.md")]);
+    }
+
+    #[test]
+    fn a_failed_send_keeps_the_paths_in_order_without_repeats() {
+        let q = PendingOpenPaths::from_paths(vec![p("/one.md"), p("/two.md")]);
+        let (page, taken) = q.ready_from("main", "main").expect("main");
+        assert!(!q.hand_over(page, taken, || false));
+        assert_eq!(
+            q.queue_or_take(vec![p("/two.md"), p("/three.md")]),
+            [p("/one.md"), p("/two.md"), p("/three.md")]
+        );
         assert_eq!(q.pending(), 0);
     }
 

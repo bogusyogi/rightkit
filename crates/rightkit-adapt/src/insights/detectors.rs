@@ -455,7 +455,7 @@ pub fn detect_false_not_found_after_search(events: &[TranscriptEventV1]) -> Vec<
                 } else if let Some(nf) = pending {
                     if !looks_like_failure(&events[idx].text) {
                         out.push(FailureEpisodeV1::new(
-                            "false_not_found",
+                            "false_not_found_after_search",
                             Severity::Medium,
                             0.8,
                             "false-not-found",
@@ -478,7 +478,7 @@ pub fn detect_false_not_found_after_search(events: &[TranscriptEventV1]) -> Vec<
                         || lower.contains("it's there")
                     {
                         out.push(FailureEpisodeV1::new(
-                            "false_not_found",
+                            "false_not_found_after_search",
                             Severity::Medium,
                             0.7,
                             "false-not-found",
@@ -689,7 +689,7 @@ pub fn detect_postmortem_ask(events: &[TranscriptEventV1]) -> Vec<FailureEpisode
         .filter(|(_, event)| patterns().postmortem.is_match(&event.text))
         .map(|(idx, _)| {
             episode_from(
-                "user_asks_why_missed_or_postmortem",
+                "postmortem_ask",
                 Severity::Medium,
                 0.85,
                 "postmortem-request",
@@ -969,9 +969,9 @@ pub fn detect_model_or_client_specific_gotcha(
         .filter(|(_, ev)| p.model_gotcha.is_match(&ev.text) && !is_historical_or_negated(&ev.text))
         .map(|(idx, ev)| {
             let slug = if client.is_match(&ev.text) {
-                "client_or_tool_specific_gotcha"
+                "model_or_client_specific_gotcha"
             } else {
-                "model_specific_gotcha"
+                "model_or_client_specific_gotcha"
             };
             episode_from(
                 slug,
