@@ -48,6 +48,7 @@ pub mod circle;
 pub mod circle_inbound;
 pub mod circle_outbox;
 pub mod circle_place;
+pub mod device_params;
 pub mod guest_duty;
 pub mod host;
 pub mod host_support;
