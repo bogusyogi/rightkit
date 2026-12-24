@@ -629,6 +629,26 @@ impl BackgroundSaves {
         );
     }
 
+    /// [`latest_scan_in`] the folder `dir` answers, once the saves under way are done.
+    pub fn latest_scan(
+        &self,
+        dir: impl FnOnce() -> Option<PathBuf>,
+        root: &Path,
+    ) -> Option<(crate::model::ScanReport, u64)> {
+        self.wait();
+        latest_scan_in(&dir()?, root)
+    }
+
+    /// [`growth_in`] the folder `dir` answers, once the saves under way are done.
+    ///
+    /// # Errors
+    ///
+    /// Why there is no folder or its snapshots cannot be read.
+    pub fn growth(&self, dir: impl FnOnce() -> Result<PathBuf, String>) -> Result<Growth, String> {
+        self.wait();
+        growth_in(&dir()?)
+    }
+
     pub fn wait(&self) {
         for _ in 0..300 {
             if self.0.load(std::sync::atomic::Ordering::SeqCst) == 0 {
@@ -658,5 +678,49 @@ impl BackgroundSaves {
 impl Default for BackgroundSaves {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod save_order_tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    fn reads_after_the_save(read: impl FnOnce(&BackgroundSaves, Arc<AtomicBool>)) {
+        let saves: &'static BackgroundSaves = Box::leak(Box::new(BackgroundSaves::new()));
+        let saved = Arc::new(AtomicBool::new(false));
+        let done = saved.clone();
+        saves.spawn(
+            move || {
+                rightkit_wait::named("growth test save")
+                    .settle(std::time::Duration::from_millis(300));
+                done.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+            |_| {},
+        );
+        read(saves, saved);
+    }
+
+    #[test]
+    fn a_snapshot_read_waits_for_the_save_under_way() {
+        reads_after_the_save(|saves, saved| {
+            let read = saves.growth(|| {
+                assert!(saved.load(Ordering::SeqCst));
+                Err("no folder".to_string())
+            });
+            assert!(read.is_err());
+        });
+        reads_after_the_save(|saves, saved| {
+            let read = saves.latest_scan(
+                || {
+                    assert!(saved.load(Ordering::SeqCst));
+                    None
+                },
+                Path::new("/"),
+            );
+            assert!(read.is_none());
+        });
     }
 }

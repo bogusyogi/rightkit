@@ -1322,6 +1322,14 @@ pub fn bin_entry_matches(item: &ActivityItem, deleted_at: i64, bin_size: Option<
     true
 }
 
+impl Activity {
+    /// When the run moved something and how many bytes, for a history of moves. `None` for a run
+    /// that moved no item.
+    pub fn moved(&self) -> Option<(u64, u64)> {
+        (!self.items.is_empty()).then_some((self.at, self.bytes))
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Activity {
     pub id: String,
@@ -3197,6 +3205,19 @@ pub fn restore(home: &Path, activity_id: &str) -> Result<RestoreResult, String> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_run_counts_as_a_move_only_when_it_moved_an_item() {
+        let run = |items: serde_json::Value| -> super::Activity {
+            serde_json::from_value(serde_json::json!({
+                "id": "a", "at": 7, "bytes": 3, "items": items,
+            }))
+            .unwrap()
+        };
+        assert_eq!(run(serde_json::json!([])).moved(), None);
+        let item = serde_json::json!({ "path": "/x", "trash_path": null, "bytes": 3 });
+        assert_eq!(run(serde_json::json!([item])).moved(), Some((7, 3)));
+    }
+
     use super::*;
 
     #[test]

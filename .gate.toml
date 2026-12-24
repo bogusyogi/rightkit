@@ -447,6 +447,9 @@ features = "project-budgets"
 [workspace.rightkit-agent-engine-attention]
 features = "host"
 
+[workspace.rightkit-disk-cleanup]
+features = "encode"
+
 [workspace.rightkit-agent-task-journal]
 features = "cli-run,drive-sync,engine-methods,link-replay,tool-broker"
 

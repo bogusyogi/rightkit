@@ -32,6 +32,18 @@ pub fn drop_developer_items(report: &mut cs::Report, is_developer: &dyn Fn(&str)
     totals(report);
 }
 
+/// A saved report as it may be shown now: without developer findings while those are off.
+pub fn cached_report(
+    mut report: cs::Report,
+    developer_on: bool,
+    is_developer: &dyn Fn(&str) -> bool,
+) -> cs::Report {
+    if !developer_on {
+        drop_developer_items(&mut report, is_developer);
+    }
+    report
+}
+
 /// Adds the host's own items (`items`, read only when `developer_on`) when developer items are on,
 /// or drops every developer item when they are off, then sorts the report the way the core scan
 /// does (category, then largest first) and recomputes the totals.
@@ -459,6 +471,41 @@ pub fn run_fields(
     })
 }
 
+/// The counts a host logs for one restore: every item of the run was asked for, so the request is
+/// what came back and what was skipped.
+pub fn restore_fields(result: &cs::RestoreResult) -> serde_json::Value {
+    run_fields(
+        result.restored_items + result.skipped.len(),
+        result.restored_items,
+        result.restored_bytes,
+        &result.skipped,
+    )
+}
+
+/// The Trash move of a cleanup. Only on macOS and Windows, where [`restore`] and [`history`] can
+/// find the item again; every other system refuses.
+///
+/// # Errors
+///
+/// Why the item was not moved.
+#[cfg(any(target_os = "macos", windows))]
+pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
+    rightkit_fs::move_to_trash(path)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// The Trash move of a cleanup. Only on macOS and Windows, where [`restore`] and [`history`] can
+/// find the item again; every other system refuses.
+///
+/// # Errors
+///
+/// Always, on this system.
+#[cfg(not(any(target_os = "macos", windows)))]
+pub fn move_to_trash(_path: &std::path::Path) -> Result<(), String> {
+    Err("moving to the Trash is available on macOS and Windows only".to_string())
+}
+
 #[derive(serde::Serialize)]
 pub struct CleanupHistory {
     pub actions: Vec<cs::Activity>,
@@ -478,4 +525,70 @@ pub fn restore(home: &std::path::Path, id: &str) -> Result<cs::RestoreResult, St
 #[cfg(windows)]
 pub fn restore(home: &std::path::Path, id: &str) -> Result<cs::RestoreResult, String> {
     restore_from_bin(home, id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn finding(category: &str, bytes: u64) -> cs::Finding {
+        serde_json::from_value(serde_json::json!({
+            "id": category, "rule_id": category, "category": category, "name": category,
+            "path": "/x", "bytes": bytes, "partial": false, "eligible": true, "risk": "safe",
+            "preselected": false, "reason": "", "action": "", "dev": "0", "ino": "0",
+        }))
+        .unwrap()
+    }
+
+    fn saved() -> cs::Report {
+        cs::Report {
+            findings: vec![finding("developer", 4), finding("caches", 1)],
+            safe_bytes: 5,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_saved_report_loses_developer_findings_only_while_they_are_off() {
+        let developer = |category: &str| category == "developer";
+        let off = cached_report(saved(), false, &developer);
+        assert_eq!(off.findings.len(), 1);
+        assert_eq!(off.safe_bytes, 1);
+        let on = cached_report(saved(), true, &developer);
+        assert_eq!(on.findings.len(), 2);
+        assert_eq!(on.safe_bytes, 5);
+    }
+
+    #[test]
+    fn a_restore_asked_for_what_came_back_and_what_was_skipped() {
+        let fields = restore_fields(&cs::RestoreResult {
+            restored_items: 2,
+            restored_bytes: 9,
+            skipped: vec![cs::Skipped {
+                path: "/x".into(),
+                reason: "gone: /x".into(),
+            }],
+            warnings: Vec::new(),
+        });
+        assert_eq!(fields["requested"], 3);
+        assert_eq!(fields["moved"], 2);
+        assert_eq!(fields["skipped"], 1);
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    #[test]
+    fn a_system_without_a_cleanup_restore_moves_nothing_to_the_trash() {
+        let refused = move_to_trash(std::path::Path::new("/nowhere"));
+        assert_eq!(
+            refused,
+            Err("moving to the Trash is available on macOS and Windows only".to_string())
+        );
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn a_path_that_is_not_there_is_not_moved_to_the_trash() {
+        let missing = std::env::temp_dir().join("rightkit-cleanup-no-such-item");
+        assert!(move_to_trash(&missing).is_err());
+    }
 }
