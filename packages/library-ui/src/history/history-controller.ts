@@ -112,7 +112,8 @@ export interface HistoryStats {
   terms: number | null;
 }
 
-/** Words dictated today, dictations of the last seven days without the cancelled ones, and the size of the vocabulary. */
+/** Words dictated today, dictations of the last seven days without the cancelled ones, and the size of the vocabulary.
+ *  The same object until a reading or `knownTerms` changes. */
 export function useHistoryStats<R extends DeliveryRecordLike>(
   client: {
     query(query: HistoryWindowQuery): Promise<HistoryWindowPage<R>>;
@@ -146,7 +147,7 @@ export function useHistoryStats<R extends DeliveryRecordLike>(
     void host.terms().then((terms) => put({ terms: terms.length }), () => put({ terms: null }));
     return () => { stale = true; };
   }, [active, revision]);
-  return { ...stats, terms: knownTerms ?? stats.terms };
+  return useMemo(() => ({ ...stats, terms: knownTerms ?? stats.terms }), [stats, knownTerms]);
 }
 
 /** While `active`, calls `changed` for every event of the given registrations. Keep `listeners` stable (module level). */
