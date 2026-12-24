@@ -16,8 +16,10 @@ export type Role = 'user' | 'assistant' | 'tool' | 'approval' | 'error'
 // Kinds the daemon never stores: each carries the number of the newest stored event.
 const LIVE_ONLY_KINDS = new Set(['assistantDelta', 'toolOutputDelta', 'toolArgumentsPartial', 'persistenceFailed'])
 
-/** The resume cursor once `ev` is applied, or null when `ev` repeats a stored event already applied. */
+/** The resume cursor once `ev` is applied, or null when `ev` is not to be applied. */
 export function streamCursorAfter(ev: { $kind: string; seq: number }, cursor: number): number | null {
+  // A resync request numbers itself past every stored event: it is never a position.
+  if (ev.$kind === 'streamResyncRequired') return null
   if (LIVE_ONLY_KINDS.has(ev.$kind)) return cursor
   return ev.seq <= cursor ? null : ev.seq
 }
@@ -107,6 +109,88 @@ function readSseMessages(buffer: string, onData: (data: string) => void): string
   }
 }
 
+/**
+ * Applies one stream connection until it ends. On `streamResyncRequired` the events after the
+ * cursor are paged from `/events/replay`, so the next connection resumes after them.
+ */
+export async function readSessionStream({ body, cursor, apply, replayPage, stopped, received }: {
+  body: ReadableStream<Uint8Array>
+  /** The resume position. `apply` moves it; replay also moves it past rows the daemon skipped. */
+  cursor: { current: number }
+  apply: (event: ProtocolEvent) => void
+  replayPage: (after: number) => Promise<Response>
+  stopped: () => boolean
+  received?: () => void
+}): Promise<void> {
+  const skipped = (error: unknown) =>
+    console.warn('session event skipped', error instanceof Error ? error.name : 'unknown')
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let resync = false
+  while (!stopped() && !resync) {
+    const { value, done } = await reader.read()
+    if (done) break
+    received?.()
+    buffer += decoder.decode(value, { stream: true })
+    buffer = readSseMessages(buffer, (data) => {
+      if (resync) return
+      try {
+        const event = JSON.parse(data) as ProtocolEvent
+        if (event.$kind === 'streamResyncRequired') resync = true
+        else apply(event)
+      } catch (error) {
+        skipped(error)
+      }
+    })
+  }
+  if (!resync) return
+  await reader.cancel().catch(() => undefined)
+  while (!stopped()) {
+    const after = cursor.current
+    const res = await replayPage(after)
+    if (!res.ok) throw new Error(`event replay ${res.status}`)
+    const page = await res.json() as { events?: ProtocolEvent[]; next?: number; complete?: boolean }
+    if (stopped()) return
+    received?.()
+    for (const event of page.events ?? []) {
+      try {
+        apply(event)
+      } catch (error) {
+        skipped(error)
+      }
+    }
+    cursor.current = Math.max(cursor.current, page.next ?? 0)
+    if (page.complete !== false) return
+    if (cursor.current <= after) throw new Error(`event replay made no progress after ${after}`)
+  }
+}
+
+// Events after which more answer text belongs to a new row.
+const ENDS_ANSWER = new Set(['toolCallStarted', 'toolApprovalRequested', 'sessionTurnFinished', 'runFailed', 'runInterrupted', 'persistenceFailed'])
+
+/**
+ * The rows once `ev` has touched the answer being written. The open answer is found wherever it
+ * is, because notices are added under it while it is written.
+ */
+export function answerRows(rows: Msg[], ev: ProtocolEvent): Msg[] {
+  const open = rows.findLastIndex(m => m.role === 'assistant' && m.streaming)
+  if (ev.$kind === 'assistantDelta') {
+    if (ev.isReasoning) return rows
+    if (open < 0) return [...rows, { id: `a${ev.seq}`, role: 'assistant', text: ev.text, streaming: true }]
+    return rows.map((m, i) => i === open ? { ...m, text: m.text + ev.text } : m)
+  }
+  if (ev.$kind === 'assistantMessageCompleted') {
+    if (open >= 0) {
+      return rows.map((m, i) => i === open ? { ...m, text: ev.message?.content || m.text, streaming: false } : m)
+    }
+    const display = messageFromProtocolEvent(ev)
+    return display ? [...rows, { id: `a${ev.seq}`, ...display }] : rows
+  }
+  if (open < 0 || !ENDS_ANSWER.has(ev.$kind)) return rows
+  return rows.map(m => m.streaming ? { ...m, streaming: false } : m)
+}
+
 // ── Context value ─────────────────────────────────────────────────────────────
 
 export interface SessionContextValue {
@@ -173,25 +257,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         setTurnRunning(false)
       }
 
-      if (ev.$kind === 'assistantDelta') {
-        if (ev.isReasoning) continue
-        setMsgs(p => {
-          const last = p[p.length - 1]
-          if (last?.role === 'assistant' && last.streaming)
-            return [...p.slice(0, -1), { ...last, text: last.text + ev.text }]
-          return [...p, { id: `a${ev.seq}`, role: 'assistant', text: ev.text, streaming: true }]
-        })
-      } else if (ev.$kind === 'assistantMessageCompleted') {
-        setMsgs(p => {
-          const last = p[p.length - 1]
-          if (last?.streaming) {
-            const text = ev.message?.content || last.text
-            return [...p.slice(0, -1), { ...last, text, streaming: false }]
-          }
-          const display = messageFromProtocolEvent(ev)
-          return display ? [...p, { id: `a${ev.seq}`, ...display }] : p
-        })
-      } else if (ev.$kind === 'toolCallStarted') {
+      setMsgs(p => answerRows(p, ev))
+      if (ev.$kind === 'assistantDelta' || ev.$kind === 'assistantMessageCompleted') continue
+
+      if (ev.$kind === 'toolCallStarted') {
         const display = messageFromProtocolEvent(ev)
         if (display) setMsgs(p => [...p, { id: `t${ev.call.id}`, ...display }])
       } else if (ev.$kind === 'toolApprovalRequested') {
@@ -267,22 +336,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           if (!res.ok || !res.body) throw new Error(`stream ${res.status}`)
           setOnline(true)
           delay = 1000
-          const reader = res.body.getReader()
-          const decoder = new TextDecoder()
-          let buffer = ''
-          while (!cancelled) {
-            const { value, done } = await reader.read()
-            if (done) break
-            armDeadBound()
-            buffer += decoder.decode(value, { stream: true })
-            buffer = readSseMessages(buffer, (data) => {
-              try {
-                applyEvents([JSON.parse(data) as ProtocolEvent])
-              } catch (error) {
-                console.warn('session event skipped', error instanceof Error ? error.name : 'unknown')
-              }
-            })
-          }
+          await readSessionStream({
+            body: res.body,
+            cursor: seq,
+            apply: (event) => applyEvents([event]),
+            replayPage: (after) => daemonFetch(`${base}/sessions/${session}/events/replay?after=${after}`, {
+              headers: daemonHeaders(token),
+              signal: attempt.signal,
+            }),
+            stopped: () => cancelled,
+            received: armDeadBound,
+          })
         } catch (err) {
           if (cancelled) return
           if (stalled) {

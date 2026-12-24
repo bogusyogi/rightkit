@@ -170,7 +170,10 @@ globalThis.createAgentWebClient = function createAgentWebClient(config) {
   function streamChanges(view, event) {
     const changes = [];
     const push = (type, fields) => changes.push({ type, ...fields });
-    if (event.$kind !== "streamResyncRequired" && typeof event.seq === "number" && event.seq > view.lastSeq) push("seq", { seq: event.seq });
+    // Kinds the daemon never stores carry the number of the newest stored event, and may be sent
+    // before it is stored: neither they nor a resync request move the resume position.
+    const unstored = ["assistantDelta", "toolOutputDelta", "toolArgumentsPartial", "persistenceFailed", "streamResyncRequired"];
+    if (!unstored.includes(event.$kind) && typeof event.seq === "number" && event.seq > view.lastSeq) push("seq", { seq: event.seq });
     switch (event.$kind) {
       case "userMessageSubmitted":
         push("endLive", { answer: true, reasoning: true });

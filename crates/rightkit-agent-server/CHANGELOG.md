@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- In the web client a stored event could be skipped after a reconnect, because live text moved the resume position. Live events no longer move it. Not compiled.
 - `attach` (and `logs` when it lagged) stopped printing events without a word after the daemon asked for a resync. It now reads the missed events from the daemon's log and keeps tailing. Not compiled.
 - **Data loss:** undoing a file the agent created over 512 KiB could delete your own edit when the edit kept the file's length, because the undo compared sizes only. The undo now compares a hash of the whole file. An entry saved before this fix carries a size token, so its undo is now refused and it stays for review. Not compiled. (audit rightpass-017-33)
 - With the workflow gate off (the default), the API document and `/api/contract` still listed 46 workflow routes that answered 404. They now list the workflow routes only on a daemon that mounted them (rightkit#2385). Not compiled.

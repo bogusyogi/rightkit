@@ -15,6 +15,9 @@ data class TranscriptRow(
     val awaitsDecision: Boolean get() = kind == Kind.APPROVAL && pending
 }
 
+/** Kinds the daemon never stores. */
+private val LIVE_ONLY_KINDS = setOf("assistantDelta", "toolOutputDelta", "toolArgumentsPartial", "persistenceFailed")
+
 class TranscriptReducer(
     private val runFailed: String = "Run failed",
     private val runInterrupted: String = "Run interrupted",
@@ -29,10 +32,14 @@ class TranscriptReducer(
 
     fun apply(events: Iterable<JSONObject>) {
         for (event in events) {
-            val kind = event.optString("kind")
+            val kind = event.optString("\$kind")
             val seq = event.optLong("seq", cursor)
-            if (kind == "streamResyncRequired" || seq <= cursor) continue
-            cursor = seq
+            if (kind == "streamResyncRequired") continue
+            // A live event carries the number of the newest stored one: not a repeat, not a position.
+            if (kind !in LIVE_ONLY_KINDS) {
+                if (seq <= cursor) continue
+                cursor = seq
+            }
             applyOne(kind, seq, event)
         }
     }
@@ -107,8 +114,13 @@ class TranscriptReducer(
                 val text = event.optString("text").ifEmpty { event.optJSONObject("message")?.optString("content").orEmpty() }
                 rows += TranscriptRow("u$seq", TranscriptRow.Kind.USER, text)
             }
+            "persistenceFailed" -> {
+                turnRunning = false
+                rows += TranscriptRow("p$seq", TranscriptRow.Kind.ERROR, event.optString("reason", runFailed))
+            }
             "sessionTurnFinished" -> turnRunning = false
-            "usageUpdated" -> Unit
+            // Several of these share one number, so a note row for each would repeat an id.
+            "usageUpdated", "toolOutputDelta", "toolArgumentsPartial" -> Unit
             else -> rows += TranscriptRow("$kind-$seq", TranscriptRow.Kind.NOTE, kind)
         }
     }
