@@ -5,10 +5,13 @@ import Foundation
 public struct DeepLinkRoutes<Action: Hashable & Sendable>: Sendable {
     public let scheme: String
     private let routes: [(action: Action, names: [String])]
+    private let matchesPath: Bool
 
-    public init(scheme: String, routes: [(action: Action, names: [String])]) {
+    /// With `matchesPath` false only a URL's host names a route; a URL without one matches nothing.
+    public init(scheme: String, routes: [(action: Action, names: [String])], matchesPath: Bool = true) {
         self.scheme = scheme
         self.routes = routes
+        self.matchesPath = matchesPath
     }
 
     /// Nil only when the table has no route for `action` or the route is not a valid URL.
@@ -19,7 +22,7 @@ public struct DeepLinkRoutes<Action: Hashable & Sendable>: Sendable {
 
     public func action(for url: URL) -> Action? {
         guard url.scheme == scheme else { return nil }
-        let route = url.host ?? url.pathComponents.dropFirst().first ?? ""
+        let route = url.host ?? (matchesPath ? url.pathComponents.dropFirst().first : nil) ?? ""
         return routes.first(where: { $0.names.contains(route) })?.action
     }
 }
