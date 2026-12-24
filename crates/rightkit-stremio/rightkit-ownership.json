@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-stremio",
+  "capabilities": [
+    {
+      "capability": "stremio-addons",
+      "summary": "Stremio add-on engine on stremio-core: add-on collection, catalogues, meta, opaque stream candidates and account sync.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

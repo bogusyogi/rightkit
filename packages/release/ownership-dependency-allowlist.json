@@ -1394,6 +1394,7 @@
         "cargo:spki",
         "cargo:sqlcipher-src",
         "cargo:sqlite-vec",
+        "cargo:stremio-core#git",
         "cargo:subsetter",
         "cargo:subtle",
         "cargo:supports-color",
