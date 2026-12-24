@@ -1,7 +1,7 @@
 ; Installer hooks for an app that holds open documents: a running-app gate that asks the app to save its recovery data
-; instead of killing it, a lock probe, a backup of the program file with rollback, and a relaunch after an abort or an update.
-; For the shipped nsis-in-place-upgrade.nsi. The app's installer hooks file defines the five values below, then includes
-; this file:
+; instead of killing it, a lock probe, and a relaunch after a failure, an abort or an update. For the shipped
+; nsis-in-place-upgrade.nsi, which sets every file it replaces aside and puts it back when the install does not finish.
+; The app's installer hooks file defines the five values below, then includes this file:
 ;
 ;   RK_MAIN_EXE               the installed program file name, for example "editor.exe"
 ;   RK_TEXT_PRESERVING        progress line shown while the app saves its documents
@@ -12,8 +12,8 @@
 ; The app must save its recovery data and quit when a second launch passes --prepare-setup. A silent install never
 ; asks it to: it leaves the installed app unchanged and exits with code 32.
 ;
-; This file owns NSIS_HOOK_POSTINSTALL, because the backup is deleted before, and the update relaunch happens after,
-; anything the app adds. An app that needs its own post-install steps defines !macro RK_APP_POSTINSTALL.
+; This file owns NSIS_HOOK_INSTALLFAILED and NSIS_HOOK_POSTINSTALL, because the update relaunch happens after anything the
+; app adds. An app that needs its own post-install steps defines !macro RK_APP_POSTINSTALL.
 
 !ifndef RK_MAIN_EXE
   !error "RK_MAIN_EXE must be defined before nsis-preserve-documents.nsh is included"
@@ -34,13 +34,6 @@
 Var RkSetupResume
 Var RkLockTries
 
-Function RkRestoreInstallerBackup
-  IfFileExists "$INSTDIR\${RK_MAIN_EXE}.install-backup" 0 rk_restore_done
-  Delete "$INSTDIR\${RK_MAIN_EXE}"
-  Rename "$INSTDIR\${RK_MAIN_EXE}.install-backup" "$INSTDIR\${RK_MAIN_EXE}"
-rk_restore_done:
-FunctionEnd
-
 Function RkResumeAfterSetup
   StrCmp $RkSetupResume "1" 0 rk_resume_done
   StrCpy $RkSetupResume "0"
@@ -49,16 +42,13 @@ Function RkResumeAfterSetup
 rk_resume_done:
 FunctionEnd
 
-Function .onInstFailed
-  Call RkRestoreInstallerBackup
+; Runs after a failed install and after a cancel, once the template has put the previous files back. $RkRestoreFailed names
+; one it could not put back: the app then stays closed, for its files are of two versions.
+!macro NSIS_HOOK_INSTALLFAILED
+  StrCmp $RkRestoreFailed "" +2 0
+  StrCmp $RkRestoreFailed "${RK_BACKUP_DIR}" 0 +2 ; the folder itself: an old leftover, and no installed file was touched
   Call RkResumeAfterSetup
-FunctionEnd
-
-!define MUI_CUSTOMFUNCTION_ABORT RkOnUserAbort
-Function RkOnUserAbort
-  Call RkRestoreInstallerBackup
-  Call RkResumeAfterSetup
-FunctionEnd
+!macroend
 
 ; Replaces the check in Tauri's utils.nsh. The first argument is not used: the template passes a full path there, and
 ; every step below needs the bare program name.
@@ -115,13 +105,21 @@ FunctionEnd
       "${RK_TEXT_CLOSE_APP}" \
       IDRETRY rk_process_check_${RkSetupGateId} IDCANCEL rk_setup_cancel_${RkSetupGateId}
 
-  ; The app is gone but antivirus or Explorer can briefly retain the executable. Probe for DELETE access, shared
-  ; with every holder that allows it, which is what moving the known-good executable aside needs.
+  ; The app is gone but antivirus or Explorer can briefly retain the executable. The installer probes for
+  ; what the template asks of every file before it replaces one: to write it, alone. The template clears a read-only
+  ; attribute first, so such a file is left to it. The uninstaller needs only DELETE access.
   rk_lock_check_${RkSetupGateId}:
     IfFileExists "$INSTDIR\${RK_MAIN_EXE}" 0 rk_setup_done_${RkSetupGateId}
     StrCpy $RkLockTries 0
   rk_lock_probe_${RkSetupGateId}:
-    System::Call 'kernel32::CreateFileW(w "$INSTDIR\${RK_MAIN_EXE}", i 0x00010000, i 7, p 0, i 3, i 0, p 0) p.R0'
+    !ifdef __UNINSTALL__
+      System::Call 'kernel32::CreateFileW(w "$INSTDIR\${RK_MAIN_EXE}", i 0x00010000, i 7, p 0, i 3, i 0, p 0) p.R0'
+    !else
+      System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\${RK_MAIN_EXE}") i.R0'
+      IntOp $R0 $R0 & 1
+      StrCmp $R0 "1" rk_setup_done_${RkSetupGateId} 0
+      System::Call 'kernel32::CreateFileW(w "$INSTDIR\${RK_MAIN_EXE}", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.R0'
+    !endif
     StrCmp $R0 "-1" rk_lock_busy_${RkSetupGateId} 0
     System::Call 'kernel32::CloseHandle(p R0)'
     Goto rk_setup_done_${RkSetupGateId}
@@ -150,26 +148,10 @@ FunctionEnd
     Quit
 
   rk_setup_done_${RkSetupGateId}:
-    ; Recover a stale backup from a prior hard interruption, then move the current executable aside.
-    ; On abort/failure it is restored; POSTINSTALL deletes it only after the new copy succeeds.
-    !ifdef __UNINSTALL__
-      Goto rk_setup_ready_${RkSetupGateId}
-    !else
-      IfFileExists "$INSTDIR\${RK_MAIN_EXE}.install-backup" 0 rk_backup_current_${RkSetupGateId}
-      Delete "$INSTDIR\${RK_MAIN_EXE}"
-      Rename "$INSTDIR\${RK_MAIN_EXE}.install-backup" "$INSTDIR\${RK_MAIN_EXE}"
-    rk_backup_current_${RkSetupGateId}:
-      IfFileExists "$INSTDIR\${RK_MAIN_EXE}" 0 rk_setup_ready_${RkSetupGateId}
-      ClearErrors
-      Rename "$INSTDIR\${RK_MAIN_EXE}" "$INSTDIR\${RK_MAIN_EXE}.install-backup"
-      IfErrors rk_file_locked_${RkSetupGateId} rk_setup_ready_${RkSetupGateId}
-    !endif
-  rk_setup_ready_${RkSetupGateId}:
   !undef RkSetupGateId
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
-  Delete "$INSTDIR\${RK_MAIN_EXE}.install-backup"
   !ifmacrodef RK_APP_POSTINSTALL
     !insertmacro RK_APP_POSTINSTALL
   !endif

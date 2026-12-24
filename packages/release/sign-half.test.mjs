@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { gateAdmissionRecord, gateAdmissionRefusal, producerFilesOf, readGateStored } from "./gate-release-admission.mjs";
 import { HalfRefusal, assertBuildAppInGateStep, assertPackageOutsideGate, collectBuildAppTools, collectPayload, denormalizeTree, bundleTargetDir, isSplitTarget, resolveSignOnlyTools, splitTriples, normalizeTree, readStoredAppReceipt, writeStoredAppReceipt } from "./sign-half.mjs";
 import { planSwiftBuild } from "./swift-build-context.mjs";
+import { assertStoredResources, windowsResourceDigests } from "./tauri-resource-record.mjs";
 import { UNSIGNED_APP_SCHEMA, UnsignedAppError, restoreUnsignedApp, treeDigests, unsignedAppDocument, validateUnsignedApp, writeUnsignedApp } from "./unsigned-app.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -272,6 +273,35 @@ test("build-app records swift and go toolchains when applicable, and sign-only r
     toolOutput: probe({ "go version": "go version go1.24.1 darwin/arm64" }),
   });
   assert.equal(legacyGoTools.go, "go version go1.24.1 darwin/arm64");
+}));
+
+// The installer step packs `bundle.resources` from the checkout, not from the store, and git-ignored files are invisible to the dirty
+// check: without a record, a file another commit's build staged is packed under this commit's name.
+test("the build half records every file the effective Windows Tauri config bundles; the sign half refuses one that is missing, changed or new", () => tmp((dir) => {
+  const put = (rel, bytes) => { const file = path.join(dir, ...rel.split("/")); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes); };
+  put("src-tauri/tauri.conf.json", JSON.stringify({ bundle: { resources: { "resources/runtime/*": "runtime/", "../legal/": "legal/", "mac-only.bin": "mac-only.bin" } } }));
+  put("src-tauri/tauri.windows.conf.json", JSON.stringify({ bundle: { resources: { "mac-only.bin": null, "resources/whisper.dll": "whisper.dll" } } }));
+  put("src-tauri/tauri.extra.conf.json", JSON.stringify({ bundle: { resources: { "resources/tree/**/*": "tree/" } } }));
+  for (const rel of ["src-tauri/resources/runtime/ffmpeg.exe", "src-tauri/resources/runtime/deep/lib/model.bin", "src-tauri/resources/whisper.dll", "src-tauri/resources/tree/a/b/c.txt", "legal/NOTICE.txt", "src-tauri/mac-only.bin", "src-tauri/resources/unbundled.txt"]) put(rel, rel);
+  put("src-tauri/resources/runtime/empty", "");
+  const target = { winPackage: { installer: "nsis", tauriConfig: "src-tauri/tauri.extra.conf.json" } };
+  const recorded = windowsResourceDigests({ appRoot: dir, target });
+  assert.deepEqual(Object.keys(recorded).sort(), ["legal/NOTICE.txt", "src-tauri/resources/runtime/deep/lib/model.bin", "src-tauri/resources/runtime/empty", "src-tauri/resources/runtime/ffmpeg.exe", "src-tauri/resources/tree/a/b/c.txt", "src-tauri/resources/whisper.dll"], "the glob's folders, the merged platform file, the passed config and the null removal all count");
+  assert.equal(recorded["legal/NOTICE.txt"], sha("legal/NOTICE.txt"));
+  assert.equal(windowsResourceDigests({ appRoot: dir, target: { prePackage: {} } }), null, "only a Tauri recipe bundles from the checkout");
+
+  const document = unsignedAppDocument({ app: "Demo", version: "1.2.3", platform: "win", triples: ["x86_64-pc-windows-msvc"], commit: COMMIT, payload: [{ role: "exe", store: "Demo.exe", restoreTo: "src-tauri/target/x86_64-pc-windows-msvc/release/Demo.exe" }], resources: recorded });
+  assert.deepEqual(validateUnsignedApp(JSON.parse(JSON.stringify(document))).resources, recorded, "the record travels in unsigned-app.json");
+  const check = () => assertStoredResources({ document, actual: windowsResourceDigests({ appRoot: dir, target }) });
+  assert.doesNotThrow(check, "positive control: the checkout the build left");
+  put("src-tauri/resources/runtime/ffmpeg.exe", "another commit's ffmpeg");
+  fs.rmSync(path.join(dir, "src-tauri", "resources", "whisper.dll"));
+  put("src-tauri/resources/runtime/leftover.dll", "x");
+  assert.throws(check, (error) => error instanceof HalfRefusal && /missing: src-tauri\/resources\/whisper\.dll/.test(error.message) && /changed: src-tauri\/resources\/runtime\/ffmpeg\.exe/.test(error.message) && /extra: src-tauri\/resources\/runtime\/leftover\.dll/.test(error.message) && /`gate build`/.test(error.message));
+  assert.throws(() => assertStoredResources({ document: { ...document, resources: undefined }, actual: recorded }), (error) => error instanceof HalfRefusal && /records no resource digests/.test(error.message) && /`gate build`/.test(error.message));
+  // A path the store carries is put back from the store, so what the checkout holds before the restore does not matter.
+  const carried = { ...document, payload: [...document.payload, { role: "file", store: "runtime", restoreTo: "src-tauri/resources/runtime" }, { role: "file", store: "whisper.dll", restoreTo: "src-tauri/resources/whisper.dll" }] };
+  assert.doesNotThrow(() => assertStoredResources({ document: carried, actual: windowsResourceDigests({ appRoot: dir, target }) }));
 }));
 
 test("release.mjs finishBuildApp and build-release.mjs signOnly wire collectBuildAppTools and resolveSignOnlyTools", () => {

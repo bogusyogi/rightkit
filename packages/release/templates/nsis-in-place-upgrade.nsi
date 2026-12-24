@@ -167,6 +167,11 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_LANGDLL_REGISTRY_KEY "${MANUPRODUCTKEY}"
 !define MUI_LANGDLL_REGISTRY_VALUENAME "Installer Language"
 
+; Cancel puts back whatever the install had set aside.
+!ifndef MUI_CUSTOMFUNCTION_ABORT
+  !define MUI_CUSTOMFUNCTION_ABORT RkOnUserAbort
+!endif
+
 ; Installer pages, must be ordered as they appear
 ; 1. Welcome Page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
@@ -687,6 +692,222 @@ Section WebView2
   ${EndIf}
 SectionEnd
 
+; >>> rk-rollback-functions
+; A failed or interrupted upgrade leaves the previous version usable. Every file the install replaces is moved into
+; RK_BACKUP_DIR first, and each step is written to its journal before it is taken. While the journal exists the install is
+; unfinished: a failure, an abort or the next run of an installer puts the files back and removes the ones this run added.
+; Without a journal the folder is a finished install's leftover. Only files the installer itself writes are ever touched.
+!define RK_BACKUP_DIR "$INSTDIR\.rk-install-backup"
+Var RkArmed
+Var RkLockedFile
+Var RkRestoreFailed
+
+; Stops the install with the message on top of the stack, in every mode, with a non-zero exit code.
+Function RkRefuse
+  Exch $R0
+  DetailPrint "$R0"
+  ${If} ${Silent}
+    System::Call 'kernel32::AttachConsole(i -1)i.r0'
+    ${If} $0 <> 0
+      System::Call 'kernel32::GetStdHandle(i -11)i.r0'
+      FileWrite $0 "$R0$\r$\n"
+    ${EndIf}
+  ${Else}
+    MessageBox MB_OK|MB_ICONSTOP "$R0" /SD IDOK
+  ${EndIf}
+  SetErrorLevel 2
+  Abort
+FunctionEnd
+
+; Puts the previous files back, then refuses with the reason on top of the stack.
+Function RkUndo
+  Exch $R0
+  Call RkRestore
+  StrCpy $RkArmed 0
+  ${If} $RkRestoreFailed == ""
+    StrCpy $R0 "$R0 The installed version was not changed."
+  ${Else}
+    StrCpy $R0 "$R0 $RkRestoreFailed could not be put back. Close ${PRODUCTNAME} and run this installer again."
+  ${EndIf}
+  Push $R0
+  Call RkRefuse
+FunctionEnd
+
+; Stack: a path under $INSTDIR. Records it in $RkLockedFile when the existing file cannot be opened for writing alone,
+; after waiting five seconds for a program that is closing.
+Function RkCheckLocked
+  Exch $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  ${If} $RkLockedFile == ""
+  ${AndIf} ${FileExists} "$INSTDIR\$R0"
+    System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\$R0") i .R2'
+    IntOp $R2 $R2 & 1
+    ${If} $R2 = 1
+      SetFileAttributes "$INSTDIR\$R0" NORMAL
+    ${EndIf}
+    StrCpy $R1 0
+    rk_probe:
+      System::Call 'kernel32::CreateFileW(w "$INSTDIR\$R0", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p .R3'
+      ${If} $R3 = -1
+        IntOp $R1 $R1 + 1
+        ${If} $R1 < 20
+          Sleep 250
+          Goto rk_probe
+        ${EndIf}
+        StrCpy $RkLockedFile "$INSTDIR\$R0"
+      ${Else}
+        System::Call 'kernel32::CloseHandle(p R3)'
+      ${EndIf}
+    ${If} $R2 = 1
+      SetFileAttributes "$INSTDIR\$R0" READONLY
+    ${EndIf}
+  ${EndIf}
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Pop $R0
+FunctionEnd
+
+; Stack: a path under $INSTDIR. Journals it, then moves the installed file aside; a path with no file is journalled as added.
+Function RkSetAside
+  Exch $R0
+  Push $R1
+  Push $R2
+  ${IfNot} ${FileExists} "${RK_BACKUP_DIR}\files\$R0"
+    ${If} ${FileExists} "$INSTDIR\$R0"
+      StrCpy $R2 "M"
+    ${Else}
+      StrCpy $R2 "A"
+    ${EndIf}
+    ClearErrors
+    FileOpen $R1 "${RK_BACKUP_DIR}\journal" a
+    ${If} ${Errors}
+      Push "Setup cannot write ${RK_BACKUP_DIR}."
+      Call RkUndo
+    ${EndIf}
+    FileSeek $R1 0 END
+    FileWriteUTF16LE $R1 "$R2 $R0$\r$\n"
+    FileClose $R1
+    ${If} ${Errors}
+      Push "Setup cannot write ${RK_BACKUP_DIR}."
+      Call RkUndo
+    ${EndIf}
+    ${If} $R2 == "M"
+      ${GetParent} "${RK_BACKUP_DIR}\files\$R0" $R1
+      CreateDirectory "$R1"
+      ClearErrors
+      Rename "$INSTDIR\$R0" "${RK_BACKUP_DIR}\files\$R0"
+      ${If} ${Errors}
+        Push "$INSTDIR\$R0 cannot be set aside."
+        Call RkUndo
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  Pop $R2
+  Pop $R1
+  Pop $R0
+FunctionEnd
+
+; Stack: a path under $INSTDIR, straight after the instruction that wrote it.
+Function RkWritten
+  Exch $R0
+  ${If} ${Errors}
+    Push "$INSTDIR\$R0 could not be written."
+    Call RkUndo
+  ${EndIf}
+  Pop $R0
+FunctionEnd
+
+; Puts back what the journal names. $RkRestoreFailed holds the first file that would not move; the journal then stays.
+Function RkRestore
+  Push $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  StrCpy $RkRestoreFailed ""
+  ${IfNot} ${FileExists} "${RK_BACKUP_DIR}\journal"
+    RMDir /r "${RK_BACKUP_DIR}"
+    ; An old copy that stays would be taken for this run's, and the installed file would then have no backup.
+    ${If} ${FileExists} "${RK_BACKUP_DIR}\files\*.*"
+      StrCpy $RkRestoreFailed "${RK_BACKUP_DIR}"
+    ${EndIf}
+    Goto rk_restore_done
+  ${EndIf}
+  ClearErrors
+  FileOpen $R1 "${RK_BACKUP_DIR}\journal" r
+  ${If} ${Errors}
+    StrCpy $RkRestoreFailed "${RK_BACKUP_DIR}\journal"
+    Goto rk_restore_done
+  ${EndIf}
+  rk_restore_next:
+    ClearErrors
+    FileReadUTF16LE $R1 $R2
+    IfErrors rk_restore_end
+    ; A line without its end was cut off while being written, so its step was never taken.
+    StrCpy $R3 $R2 1 -1
+    StrCmp $R3 "$\n" 0 rk_restore_next
+    StrCpy $R0 $R2 -2 2
+    StrCpy $R3 $R2 1
+    StrCmp $R0 "" rk_restore_next
+    ${If} $R3 == "M"
+      ${If} ${FileExists} "${RK_BACKUP_DIR}\files\$R0"
+        SetFileAttributes "$INSTDIR\$R0" NORMAL
+        Delete "$INSTDIR\$R0"
+        ClearErrors
+        Rename "${RK_BACKUP_DIR}\files\$R0" "$INSTDIR\$R0"
+        ${If} ${Errors}
+        ${AndIf} $RkRestoreFailed == ""
+          StrCpy $RkRestoreFailed "$INSTDIR\$R0"
+        ${EndIf}
+      ${EndIf}
+    ${ElseIf} $R3 == "A"
+      SetFileAttributes "$INSTDIR\$R0" NORMAL
+      Delete "$INSTDIR\$R0"
+      ${If} ${FileExists} "$INSTDIR\$R0"
+      ${AndIf} $RkRestoreFailed == ""
+        StrCpy $RkRestoreFailed "$INSTDIR\$R0"
+      ${EndIf}
+    ${EndIf}
+    Goto rk_restore_next
+  rk_restore_end:
+  FileClose $R1
+  ${If} $RkRestoreFailed == ""
+    Delete "${RK_BACKUP_DIR}\journal"
+    RMDir /r "${RK_BACKUP_DIR}"
+  ${EndIf}
+  rk_restore_done:
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Pop $R0
+FunctionEnd
+
+; NSIS raises some failures itself (a damaged payload, a full disk), and a user can cancel. An app that has something to do then, such as
+; starting itself again, defines NSIS_HOOK_INSTALLFAILED: by then the previous files are back, unless $RkRestoreFailed
+; names one that is still in use. It keeps no backup of its own.
+Function .onInstFailed
+  ${If} $RkArmed = 1
+    Call RkRestore
+    StrCpy $RkArmed 0
+  ${EndIf}
+  !ifmacrodef NSIS_HOOK_INSTALLFAILED
+    !insertmacro NSIS_HOOK_INSTALLFAILED
+  !endif
+  SetErrorLevel 2
+FunctionEnd
+Function RkOnUserAbort
+  ${If} $RkArmed = 1
+    Call RkRestore
+    StrCpy $RkArmed 0
+  ${EndIf}
+  !ifmacrodef NSIS_HOOK_INSTALLFAILED
+    !insertmacro NSIS_HOOK_INSTALLFAILED
+  !endif
+FunctionEnd
+; <<< rk-rollback-functions
+
 Section Install
   SetOutPath $INSTDIR
 
@@ -694,23 +915,101 @@ Section Install
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
 
+  ; >>> rk-install-files (nsis-in-place-rollback.test.mjs builds an installer from this block)
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
+  ; A killed installer may have left the previous files set aside: put them back first.
+  Call RkRestore
+  ${If} $RkRestoreFailed != ""
+    Push "An earlier setup was interrupted and $RkRestoreFailed is still in use. Close ${PRODUCTNAME} and run this installer again."
+    Call RkRefuse
+  ${EndIf}
+
+  ; Before anything changes: no file this install replaces may be in use.
+  StrCpy $RkLockedFile ""
+  Push "${MAINBINARYNAME}.exe"
+  Call RkCheckLocked
+  {{#each resources}}
+    Push "{{this.[1]}}"
+    Call RkCheckLocked
+  {{/each}}
+  {{#each binaries}}
+    Push "{{this}}"
+    Call RkCheckLocked
+  {{/each}}
+  Push "uninstall.exe"
+  Call RkCheckLocked
+  ${If} $RkLockedFile != ""
+    Push "$RkLockedFile is in use, so nothing was changed. Close the program that holds it and run this installer again."
+    Call RkRefuse
+  ${EndIf}
+
+  ; Set the installed files aside; until the journal is deleted any failure puts them back.
+  ClearErrors
+  CreateDirectory "${RK_BACKUP_DIR}\files"
+  ${If} ${Errors}
+    Push "Setup cannot create ${RK_BACKUP_DIR}, so nothing was changed."
+    Call RkRefuse
+  ${EndIf}
+  StrCpy $RkArmed 1
+  Push "${MAINBINARYNAME}.exe"
+  Call RkSetAside
+  {{#each resources}}
+    Push "{{this.[1]}}"
+    Call RkSetAside
+  {{/each}}
+  {{#each binaries}}
+    Push "{{this}}"
+    Call RkSetAside
+  {{/each}}
+  Push "uninstall.exe"
+  Call RkSetAside
+
+  SetOverwrite try
+
   ; Copy main executable
+  ClearErrors
   File "${MAINBINARYSRCPATH}"
+  Push "${MAINBINARYNAME}.exe"
+  Call RkWritten
 
   ; Copy resources
   {{#each resources_dirs}}
     CreateDirectory "$INSTDIR\\{{this}}"
   {{/each}}
   {{#each resources}}
+    ClearErrors
     File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
+    Push "{{this.[1]}}"
+    Call RkWritten
   {{/each}}
 
   ; Copy external binaries
   {{#each binaries}}
+    ClearErrors
     File /a "/oname={{this}}" "{{no-escape @key}}"
+    Push "{{this}}"
+    Call RkWritten
   {{/each}}
+
+  SetOverwrite on
+
+  ; Create uninstaller
+  ClearErrors
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  Push "uninstall.exe"
+  Call RkWritten
+
+  ; Every file is in place. Deleting the journal commits; the registry is written only after this.
+  ClearErrors
+  Delete "${RK_BACKUP_DIR}\journal"
+  ${If} ${Errors}
+    Push "Setup cannot finish writing ${RK_BACKUP_DIR}."
+    Call RkUndo
+  ${EndIf}
+  StrCpy $RkArmed 0
+  RMDir /r "${RK_BACKUP_DIR}"
+  ; <<< rk-install-files
 
   ; Create file associations
   {{#each file_associations as |association| ~}}
@@ -726,9 +1025,6 @@ Section Install
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}\DefaultIcon" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
   {{/each}}
-
-  ; Create uninstaller
-  WriteUninstaller "$INSTDIR\uninstall.exe"
 
   ; Save $INSTDIR in registry for future installations
   WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
@@ -865,6 +1161,8 @@ Section Uninstall
 
   ; Delete uninstaller
   Delete "$INSTDIR\uninstall.exe"
+  ; What an interrupted setup left aside is program files of this app.
+  RMDir /r "$INSTDIR\.rk-install-backup"
 
   {{#each resources_ancestors}}
   RMDir /REBOOTOK "$INSTDIR\\{{this}}"
