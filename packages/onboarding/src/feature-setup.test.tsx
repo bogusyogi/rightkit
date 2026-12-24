@@ -82,6 +82,28 @@ it("starts a finished setup from the stored settings, not from what was picked t
   expect(view.result.current.on("scan")).toBe(false);
 });
 
+it("does not replay progress kept from before setup was finished", async () => {
+  const progress = memory({ [KEY]: { version: 1, first: true, draft: { scan: true }, deferred: [], commit: { status: "idle", failed: {} } } });
+  const stored = { scan: false, edge: "left", done: true };
+  const { view } = setup({ read: async () => stored, set: async () => null }, stored, progress);
+  await waitFor(() => expect(view.result.current.progress?.first).toBe(false));
+  expect(view.result.current.on("scan")).toBe(false);
+});
+
+it("reads the progress again after a failed read", async () => {
+  const progress = memory();
+  const load = progress.load;
+  let failures = 1;
+  progress.load = async () => {
+    if (failures-- > 0) throw new Error("locked");
+    return load();
+  };
+  const stored = { scan: false, edge: "left" };
+  const { view } = setup({ read: async () => stored, set: async () => null }, stored, progress);
+  await waitFor(() => expect(view.result.current.progress?.first).toBe(true), { timeout: 5000 });
+  expect(view.result.current.saveError).toBeNull();
+});
+
 it("keeps the draft across a restart and writes no setting before the commit", async () => {
   const writes: string[] = [];
   const stored = { scan: true, edge: "left", done: true };

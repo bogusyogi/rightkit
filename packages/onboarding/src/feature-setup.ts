@@ -24,6 +24,11 @@ export interface SetupProgress {
 
 export const freshSetupProgress = (first: boolean): SetupProgress => ({ version: PROGRESS_VERSION, first, draft: {}, deferred: [], commit: { status: "idle", failed: {} } });
 
+const READ_AGAIN_MS = 2_000;
+
+/** Progress kept from before setup was finished (a skip, or a save that failed) is not replayed. */
+const unreplayed = (p: SetupProgress, done: boolean): SetupProgress => (done && p.first ? { ...p, first: false, draft: {} } : p);
+
 /** The progress stored under `key`; null when there is none or it is of another version. Rejects when it cannot be read,
  * so that fresh progress is never saved over it. */
 export async function loadSetupProgress(settings: SettingsBackend, key: string): Promise<SetupProgress | null> {
@@ -131,8 +136,10 @@ export function useFeatureSetup<F extends SetupFeature, P extends SetupPermissio
   const saves = useRef<Promise<void>>(Promise.resolve());
   const loading = useRef(false);
   const mounted = useRef(true);
-  // True while there is no stored progress and the host has not answered, so whether this is the first run is unknown.
+  // True while the progress says first run and the host has not answered, so it is unknown whether setup was finished.
   const unknown = useRef(false);
+  const again = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [attempt, setAttempt] = useState(0);
 
   const show = useCallback((next: SetupProgress, save: boolean) => {
     current.current = next;
@@ -149,9 +156,12 @@ export function useFeatureSetup<F extends SetupFeature, P extends SetupPermissio
 
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+      clearTimeout(again.current);
+    };
   }, []);
-  // A failed read is tried again whenever the host's settings are read again.
+  // A failed read is tried again after a while, and whenever the host's settings are read again.
   useEffect(() => {
     if (current.current || loading.current || !settled) return;
     loading.current = true;
@@ -159,19 +169,23 @@ export function useFeatureSetup<F extends SetupFeature, P extends SetupPermissio
       loading.current = false;
       if (!mounted.current || current.current) return;
       setSaveError(null);
-      if (saved) return show(saved, false);
       const host = latest.current.stored;
-      unknown.current = !host;
-      show(freshSetupProgress(host?.[latest.current.doneKey] !== true), true);
+      const kept = saved ?? freshSetupProgress(true);
+      const next = unreplayed(kept, host?.[latest.current.doneKey] === true);
+      unknown.current = !host && next.first;
+      show(next, !saved || next !== kept);
     }, () => {
       loading.current = false;
-      if (mounted.current) setSaveError(latest.current.words.saveFailed);
+      if (!mounted.current) return;
+      setSaveError(latest.current.words.saveFailed);
+      clearTimeout(again.current);
+      again.current = setTimeout(() => setAttempt((n) => n + 1), READ_AGAIN_MS);
     });
-  }, [settled, backend, progressKey, show, stored]);
+  }, [settled, backend, progressKey, show, stored, attempt]);
   useEffect(() => {
     if (!unknown.current || !stored || !current.current) return;
     unknown.current = false;
-    show({ ...current.current, first: stored[latest.current.doneKey] !== true }, true);
+    show(unreplayed(current.current, stored[latest.current.doneKey] === true), true);
   }, [stored, progress, show]);
 
   const values = stored ?? {};
