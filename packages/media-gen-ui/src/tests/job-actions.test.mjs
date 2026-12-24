@@ -398,3 +398,34 @@ test('a run handed another run of the same line is refused; the next click sends
   assert.equal(e.made(), 1);
   assert.equal((await run('bye')).jobId, 'avatar-2');
 });
+
+test('a declined upload keeps the id of the send whose answer was lost', async () => {
+  const request = { kind: 'music', provider: 'fal', model: 'm', prompt: 'declined', params: {} };
+  const ids = [];
+  let next = 0;
+  const newId = () => `id-${(next += 1)}`;
+  const send = (outcome) => async (sent) => {
+    ids.push(sent.request_id);
+    if (outcome === 'lost') throw new Error('answer lost');
+    return outcome === 'declined' ? null : { jobId: 'job-1' };
+  };
+  await assert.rejects(sendOnce(request, newId, send('lost')), /answer lost/);
+  assert.equal(await sendOnce(request, newId, send('declined')), null);
+  await sendOnce(request, newId, send('sent'));
+  assert.deepEqual(ids, ['id-1', 'id-1', 'id-1']);
+});
+
+test('a failed job handed back for a lost answer is sent again under a new id', async () => {
+  const request = { kind: 'music', provider: 'fal', model: 'm', prompt: 'dead', params: {} };
+  const ids = [];
+  let next = 0;
+  const newId = () => `id-${(next += 1)}`;
+  const send = async (sent) => {
+    ids.push(sent.request_id);
+    if (ids.length === 1) throw new Error('answer lost');
+    return ids.length === 2 ? { jobId: 'job-1', status: 'failed', deduplicated: true } : { jobId: 'job-2', status: 'queued' };
+  };
+  await assert.rejects(sendOnce(request, newId, send), /answer lost/);
+  assert.equal((await sendOnce(request, newId, send)).jobId, 'job-2');
+  assert.deepEqual(ids, ['id-1', 'id-1', 'id-2']);
+});

@@ -195,12 +195,17 @@ export async function resendJob<T extends SentJob>(
  * Send a request that follows no earlier job. Until the engine answers, the same request is sent
  * under the same id, so sending it again after a lost answer finds the job instead of paying again.
  */
-export async function sendOnce<T>(request: GenerateRequest, newRequestId: () => string, send: (request: GenerateRequest) => Promise<T>): Promise<T> {
+export async function sendOnce<T extends SentJob>(request: GenerateRequest, newRequestId: () => string, send: (request: GenerateRequest) => Promise<T | null>): Promise<T | null> {
   const key = JSON.stringify([request.kind, request.provider, request.model, request.prompt, request.params]);
-  const requestId = unanswered.get(key) ?? newRequestId();
-  unanswered.set(key, requestId);
-  const answer = await send({ ...request, request_id: requestId });
-  unanswered.delete(key);
+  const sendUnder = (requestId: string) => {
+    unanswered.set(key, requestId);
+    return send({ ...request, request_id: requestId });
+  };
+  let answer = await sendUnder(unanswered.get(key) ?? newRequestId());
+  // The job of a lost answer has since failed or been cancelled: this send is a new one.
+  if (answer?.deduplicated && isDead(answer.status ?? '')) answer = await sendUnder(newRequestId());
+  // Null: the upload was declined and nothing was sent. The id stays, an earlier send may hold it.
+  if (answer !== null) unanswered.delete(key);
   return answer;
 }
 
