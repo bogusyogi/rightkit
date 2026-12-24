@@ -11,6 +11,7 @@ import { plantedTargets } from "./release-artifact-path.mjs";
 import { preflightOwnershipScope } from "./ownership-scope.mjs";
 import { assertVersionCommit } from "./release-version.mjs";
 import { desktopUpdaterTrust } from "./desktop-updater-trust.mjs";
+import { releasePolicyProblems } from "./release-policy.mjs";
 
 export const PREFLIGHT_OK = "ok";
 export const PREFLIGHT_WARN = "warn";
@@ -167,6 +168,13 @@ export function collectReleasePreflight({
     bridge: Boolean(nativeLayout) && !signOnly,
     msix: targetUsesMsix(target) || (platform === "win" && Boolean(config.windows?.identity)),
   });
+  if (config.releasePolicy !== undefined) {
+    const { failures, warnings } = releasePolicyProblems({ config, appRoot });
+    checks.push(failures.length
+      ? fail("release-policy", failures.join("; "), "fix the release or Tauri configuration each message names")
+      : ok("release-policy", "the release config meets its declared signing and QA policy"));
+    for (const warning of warnings) checks.push(warn("release-policy", warning, "add the file before release verification"));
+  }
   if (!["mac", "win"].includes(platform) || !target) return checks;
   if (target.updater?.artifacts?.length && target.updater.kind !== "appinstaller") {
     try {
