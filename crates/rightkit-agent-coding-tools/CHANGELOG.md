@@ -13,8 +13,10 @@
 - Fixed, not compiled: a PTY command's changes are recorded; the verifier's read-only shell and the configuration guard refuse background and PTY commands; a command does not run when its `workdir` cannot be entered; a retired skill serves none of its files.
 
 ## 0.3.0
+- **Security:** resolving a merge conflict at a path that is a link wrote to the file the link led to, also outside the workspace. The link is now replaced by the resolved file. Not compiled.
 - **Security:** `browser_act action=upload` gives a page no file that the agent may not read. The read deny list (`.env`, keys, configured globs) did not hold there, so a page could be handed such a file and send it on. A path relative to the workspace now works too. Not compiled.
 
+- **Security:** in auto-safe mode the `github` tool could merge or open a pull request and post comments with no approval card. Each action that changes GitHub now asks. Not compiled.
 - **Security:** with network, `media_fetch` and `web_extract` took a cloud-metadata or LAN address, any scheme, and a model-chosen `binary` or `extra_args`. The address must now be `http` or `https` and pass the `browser_fetch` guard, and `binary` and `extra_args` are refused on a media launch with network (still ignored under the hardened argument rules). Redirects and DNS inside the program are not checked. Not compiled.
 - `recursive_fetch` stopped after one page when the start address redirected to another origin (`http` to `https`, bare domain to `www`), and a `#top` link could fetch the start page twice. It now crawls the origin the start page ended on, once per page. Not compiled.
 - Linux: with `shell_withhold_secrets`, a launch given network in a Strict workspace (the media fetch tools) could read the withheld secret files. They stay withheld. Not compiled.

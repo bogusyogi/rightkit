@@ -133,6 +133,7 @@ export async function publishUpdate(source, { tier, dryRun = false }) {
       assets: [...assets.values()].map((asset) => ({ file: asset.file, evidence: asset.evidence })),
       latest,
       stateDir,
+      commit,
       dryRun,
     });
     console.log(`publish-update: github-releases ${result.status} ${tag}${result.latestJsonUrl ? ` ${result.latestJsonUrl}` : ""}`);

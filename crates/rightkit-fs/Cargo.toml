@@ -129,8 +129,8 @@ required-features = ["fs"]
 [features]
 default = []
 # Atomic writes, owner-only files, StateDir, netfs, clonefile, and the error type. Pulls
-# libc (unix) and thiserror. `db` uses this layer and no more.
-fs = ["dep:libc", "dep:thiserror", "dep:zeroize"]
+# libc (unix), thiserror and sha2 (owned-temp machine identity). `db` uses this layer and no more.
+fs = ["dep:libc", "dep:thiserror", "dep:zeroize", "dep:sha2"]
 # Cross-process locks (POSIX record locks via libc on unix) on top of `fs`. Also names the
 # `write_locks` module: `KeyedWriteLocks`, in-process write locks keyed by destination with an
 # optional cross-process lock file.
