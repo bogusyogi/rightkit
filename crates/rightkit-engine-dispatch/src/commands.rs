@@ -10,21 +10,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rightkit_social_publish::Fail;
 use rightkit_social_publish::calendar_time as time;
 use rightkit_social_publish::protocol::Scope;
+use rightkit_social_publish::Fail;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
-use crate::attempts::{Flight, owner_pid, settle_running, sweep_dead};
-use crate::child::{Ended, EngineRecord, Execution, execute, spawn_failure};
+use crate::attempts::{owner_pid, settle_running, sweep_dead, Flight};
+use crate::child::{execute, spawn_failure, Ended, EngineRecord, Execution};
 use crate::judge::judge;
-use crate::port::{AttemptRead, AttemptStore, AttemptTxn, BriefView, DispatchHost, NewAttempt};
+use crate::port::{AttemptRead, AttemptStore, BriefView, DispatchHost, NewAttempt};
 use crate::protocol::{
     DispatchAttempt, DispatchListInput, DispatchListOutput, DispatchRunInput, DispatchRunOutput,
     DispatchSweepInput, DispatchSweepOutput,
 };
-use crate::{DEFAULT_TIMEOUT_SECS, EngineDef, MAX_TIMEOUT_SECS};
+use crate::{EngineDef, DEFAULT_TIMEOUT_SECS, MAX_TIMEOUT_SECS};
 
 /// The host's ports and the engines it registers, for one call.
 pub struct Dispatch<'a> {
