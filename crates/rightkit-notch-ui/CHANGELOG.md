@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.7
+- `card_window` (Windows): the one card window beside the docked windows (`CardHost`, `Cards`, `card_proc`): which card wins, placement, open, glide and close frames, hit test, pressed and hot state, drag-out and the menu. `interaction` holds the pointer's state. `Dock` takes the host's action type and holds both; `DockHost` extends `CardHost`, gains `HOST` and loses `sync_card`, `card_window`, `dismiss_card_for` and `Reading`. Moved from a host. Not compiled.
 - `card_flow::place`: where a hover card goes beside its notch, and its tail. Moved from a host. Not compiled.
 - `card::push_windows` and `Panel::session_actions`: grouping of usage windows with their detail rows, and the actions of session rows. Moved from a host. Not compiled.
 - `gauges`: which readings go on a cell's rings, the text under them and the gauge past its limit. Moved from a host. Not compiled.

@@ -2,12 +2,14 @@
 //! retry, following the active display, docking to the work area, folding after the pointer leaves
 //! and resizing in place when the notch is minimised. Then keeping them on show: hiding under
 //! full-screen programs, healing a cloaked or covered window, drawing only what changed, and the
-//! motion and working-arc timers.
+//! motion and working-arc timers. The hover card beside them is [`card_window`].
 //!
 //! The host keeps a [`Dock`] inside its own state lock, so one lock still covers the panels and
 //! whatever else the host decides from, and drives it with the functions here through
 //! [`DockHost`].
 
+use crate::card_window::{self, CardHost, Cards};
+use crate::interaction::Interaction;
 use crate::layout::{self, Badges, CellView, Edge, Handle};
 use crate::monitors;
 use crate::motion;
@@ -125,7 +127,9 @@ impl Panel {
 }
 
 /// The docked windows and what their keeping remembers.
-pub struct Dock {
+pub struct Dock<A> {
+    pub card: Cards<A>,
+    pub ui: Interaction,
     pub panels: Vec<Panel>,
     /// The windows are going: nothing is made any more.
     pub shutting_down: bool,
@@ -148,9 +152,11 @@ pub struct Dock {
     resized: Option<Instant>,
 }
 
-impl Dock {
+impl<A: Clone> Dock<A> {
     pub const fn new() -> Self {
         Self {
+            card: Cards::new(),
+            ui: Interaction::new(),
             panels: Vec::new(),
             shutting_down: false,
             retry: false,
@@ -171,6 +177,14 @@ impl Dock {
             fit: 0,
             resized: None,
         }
+    }
+
+    /// The DPI the panel `key` is drawn at.
+    pub(crate) fn dpi_of(&self, key: isize) -> Option<u32> {
+        self.panels
+            .iter()
+            .find(|p| p.window.key() == key)
+            .map(|p| p.slot.dpi)
     }
 
     /// Each panel's window with its display's bounds, as a survey wants them.
@@ -202,7 +216,7 @@ impl Dock {
     }
 }
 
-impl Default for Dock {
+impl<A: Clone> Default for Dock<A> {
     fn default() -> Self {
         Self::new()
     }
@@ -230,7 +244,9 @@ pub trait DockSettings {
 }
 
 /// What the application supplies to the docked windows.
-pub trait DockHost {
+pub trait DockHost: CardHost + Sized {
+    /// The host, for window procedures, which get no context.
+    const HOST: Self;
     /// The class the application registered for the panel windows.
     const CLASS: PCWSTR;
     /// The controller's timer that watches for the pointer to leave open panels.
@@ -245,11 +261,8 @@ pub trait DockHost {
     const WIN32_ERROR: fn(&str, &Error, &str);
     const LAST_ERROR: fn(&str, &str);
     type Settings: DockSettings + Clone;
-    /// One reading of whatever the cells show.
-    type Reading;
-
     /// Runs `f` under the application's state lock.
-    fn state<R>(&self, f: impl FnOnce(&mut Dock, &Self::Settings) -> R) -> R;
+    fn state<R>(&self, f: impl FnOnce(&mut Dock<Self::Action>, &Self::Settings) -> R) -> R;
     /// The window title of the panel on `monitor`.
     fn title(&self, monitor: &str) -> String;
     /// A panel window was made.
@@ -258,8 +271,6 @@ pub trait DockHost {
     fn controller(&self) -> Option<HWND>;
     /// Refreshes every panel and re-arms the refresh timer.
     fn refresh(&self);
-    /// The hover card may have changed.
-    fn sync_card(&self);
     /// A panel folded: nothing on it is hovered any more.
     fn folded(&self);
     /// Whether something keeps the panels open, and the card window when a card is on it.
@@ -286,9 +297,6 @@ pub trait DockHost {
     fn folds_for_fullscreen(&self) -> bool;
     /// What surrounds a panel.
     fn survey(&self, key: isize, bounds: Bounds, own: &[isize]) -> survey::Found;
-    fn card_window(&self) -> Option<isize>;
-    /// A panel is hidden: whatever hangs from it goes.
-    fn dismiss_card_for(&self, key: isize);
     /// Whether every panel is hidden by the settings or a full-screen program.
     fn all_hidden(&self, hidden: bool);
     fn pointer(&self) -> Pointer;
@@ -360,7 +368,7 @@ pub fn spot_at<H: DockHost>(host: &H, point: (i32, i32)) -> Option<(Edge, (i32, 
     None
 }
 
-fn snapshot(dock: &Dock) -> Vec<(isize, Bounds, Slot)> {
+fn snapshot<A: Clone>(dock: &Dock<A>) -> Vec<(isize, Bounds, Slot)> {
     dock.panels
         .iter()
         .map(|p| (p.window.key(), p.bounds, p.slot))
@@ -579,11 +587,13 @@ fn create_panel<H: DockHost>(host: &H, placed: &Placed) -> Result<Panel, Error> 
 
 /// Destroys every panel and makes no more.
 pub fn teardown<H: DockHost>(host: &H) {
-    let panels = host.state(|dock, _| {
+    let (panels, card) = host.state(|dock, _| {
         dock.shutting_down = true;
-        std::mem::take(&mut dock.panels)
+        let card = dock.card.window.take();
+        (std::mem::take(&mut dock.panels), card)
     });
     drop(panels);
+    drop(card);
 }
 
 /// Folds a panel to its pill or opens it, and watches an opened one for the pointer leaving.
@@ -632,7 +642,7 @@ pub fn set_folded<H: DockHost>(host: &H, key: isize, folded: bool) {
     redraw_all(host, &[key]);
     if let Some(controller) = host.controller() {
         if folded {
-            host.sync_card();
+            card_window::sync(host);
         } else {
             timer::set(controller, H::FOLD_TIMER, H::FOLD_POLL_MS);
         }
@@ -811,12 +821,17 @@ pub fn refresh_badges<H: DockHost>(host: &H) -> bool {
 /// Brings hidden panels on or off show when what cannot wait has changed; true when it
 /// refreshed them.
 pub fn sync_reveal<H: DockHost>(host: &H) -> bool {
-    let toast = host.toast_up();
+    let toast = toast_up(host);
     if host.state(|dock, _| dock.revealed) == toast {
         return false;
     }
     host.refresh();
     true
+}
+
+/// Something cannot wait: the application says so, or a revealed card is still going back in.
+fn toast_up<H: DockHost>(host: &H) -> bool {
+    host.toast_up() || host.state(|dock, _| dock.revealed && dock.card.flow.closing.is_some())
 }
 
 /// One pass over the panels: hides or shows each, heals, draws and lets the card follow. Returns
@@ -826,10 +841,10 @@ pub fn refresh<H: DockHost>(host: &H) -> u32 {
     let stalls = host.stalls();
     stalls.pass_started();
     stalls.timed("badges", 0, || refresh_badges(host));
-    let reveal = stalls.timed("toast", 0, || host.toast_up());
+    let reveal = stalls.timed("toast", 0, || toast_up(host));
     host.state(|dock, _| dock.revealed = reveal);
     let reading = stalls.timed("usage", 0, || host.read());
-    let card = host.card_window();
+    let card = host.state(|dock, _| dock.card.window_key());
     let (targets, settings_visible, cadence) = host.state(|dock, settings| {
         let targets: Vec<(isize, Bounds, Retry<bool>)> = dock
             .panels
@@ -856,7 +871,7 @@ pub fn refresh<H: DockHost>(host: &H) -> u32 {
         all_naturally_hidden &= natural;
         let hidden = natural && !reveal;
         if hidden {
-            stalls.timed("dismiss", key, || host.dismiss_card_for(key));
+            stalls.timed("dismiss", key, || card_window::dismiss_for(host, key));
         } else {
             if !visibility.applied() {
                 stalls.timed("heal", key, || heal(host, key, found));
@@ -919,7 +934,7 @@ pub fn refresh<H: DockHost>(host: &H) -> u32 {
                 .count(),
         )
     });
-    host.sync_card();
+    card_window::sync(host);
     stalls.pass_done(refreshing.elapsed(), |panel| {
         host.state(|dock, _| {
             dock.panels
@@ -957,7 +972,7 @@ fn heal<H: DockHost>(host: &H, key: isize, found: survey::Found) {
         let cloaked = found.cloaked;
         if cloaked != 0 {
             let moved = if cloaked & 2 != 0 {
-                let card = host.card_window();
+                let card = host.state(|dock, _| dock.card.window_key());
                 let mut targets = vec![hwnd];
                 targets.extend(card.map(hwnd_from_key));
                 monitors::move_to_foreground_desktop(&targets, |hresult| {
@@ -1244,8 +1259,8 @@ pub fn step_motion<H: DockHost>(host: &H) {
     }
 }
 
-/// The host's card frame timer started or stopped: it needs the fine timer period too.
-pub fn set_card_frames<H: DockHost>(host: &H, running: bool) {
+/// The card's frame timer started or stopped: it needs the fine timer period too.
+pub(crate) fn set_card_frames<H: DockHost>(host: &H, running: bool) {
     host.state(|dock, _| {
         dock.card_frames = running;
         dock.sync_fine_period();
