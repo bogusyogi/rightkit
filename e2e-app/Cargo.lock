@@ -6143,7 +6143,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "getrandom 0.4.3",
  "object",
@@ -6372,7 +6372,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-crash"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "rightkit-crypto",
  "rightkit-fs",
@@ -6587,7 +6587,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-job-queue"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "rightkit-child-process",
  "rightkit-db",
@@ -6886,7 +6886,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-roots"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",
@@ -7002,7 +7002,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.23"
+version = "0.8.24"
 dependencies = [
  "block2",
  "libc",
@@ -7040,7 +7040,7 @@ version = "0.1.6"
 
 [[package]]
 name = "rightkit-transcript"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -7092,7 +7092,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vad"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rightkit-onnx",
 ]

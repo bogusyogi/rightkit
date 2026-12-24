@@ -1223,30 +1223,40 @@ pub fn run_cli_delivered(
     }
 }
 
+/// The bounds of one framed answer: its size in bytes and the contract's error codes for a refusal and for a
+/// result nobody knows.
+pub struct Framing<'a> {
+    pub limit: usize,
+    pub refusal_codes: &'a [&'a str],
+    pub unknown_codes: &'a [&'a str],
+}
+
 /// [`run_cli`] for a command line that speaks a helper's framing: a JSON result goes to `out` as one
-/// line of at most `limit` bytes (plain text, such as usage, as it is), and the exit code is
-/// [`exit_code_for`] with the contract's `refusal_codes` and `unknown_codes`. An error is a result
-/// that was not written, a line over `limit` included: the caller never saw what the command did.
-#[allow(clippy::too_many_arguments)]
+/// line of at most `framing.limit` bytes (plain text, such as usage, as it is), and the exit code is
+/// [`exit_code_for`] with the codes in `framing`. An error is a result
+/// that was not written, a line over the limit included: the caller never saw what the command did.
 pub fn run_cli_framed(
     d: &Dispatcher,
     args: impl Iterator<Item = String>,
     stdin: &mut dyn Read,
     mut out: &mut dyn Write,
     err_out: &mut (dyn Write + Send),
-    limit: usize,
-    refusal_codes: &[&str],
-    unknown_codes: &[&str],
+    framing: &Framing<'_>,
 ) -> io::Result<i32> {
     let mut printed = Vec::new();
     let code = run_cli(d, args, stdin, &mut printed, err_out);
     match serde_json::from_slice::<Value>(&printed) {
         Ok(value) => {
-            write_json_line_flush(&mut out, &value, limit).map_err(io::Error::other)?;
+            write_json_line_flush(&mut out, &value, framing.limit).map_err(io::Error::other)?;
         }
         Err(_) => out.write_all(&printed)?,
     }
-    Ok(exit_code_for(code, &printed, refusal_codes, unknown_codes))
+    Ok(exit_code_for(
+        code,
+        &printed,
+        framing.refusal_codes,
+        framing.unknown_codes,
+    ))
 }
 
 /// The answers that open no store, for a host whose `run_cli` needs one opened first: `--version` / `-V` writes
@@ -1458,9 +1468,11 @@ mod serve_reap_tests {
                 &mut io::empty(),
                 &mut out,
                 &mut io::sink(),
-                limit,
-                &["locked"],
-                &["unreachable"],
+                &Framing {
+                    limit,
+                    refusal_codes: &["locked"],
+                    unknown_codes: &["unreachable"],
+                },
             );
             (code.ok(), String::from_utf8(out).unwrap())
         };

@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.6.6
-- Additive, moved from a host, not compiled: `run_cli_framed`, `run_cli` answering one bounded JSON line with the contract's exit-code classes.
+- Additive, moved from a host, not compiled: `run_cli_framed`, `run_cli` answering one bounded JSON line with the contract's exit-code classes, bounded by a `Framing` value.
 
 ## 0.6.5
 - Fix: boot-stage notes were sent as lifecycle events, so during a restart a host read the old crash as a failed start, and could then miss a real crash. They are no longer sent; only transitions are. Not compiled.
