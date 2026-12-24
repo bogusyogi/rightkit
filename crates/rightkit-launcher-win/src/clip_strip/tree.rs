@@ -59,6 +59,21 @@ fn card_name(
         .unwrap_or_else(kind)
 }
 
+/// The preview window's element. `item` is the selected item as concealed, words and kind; a
+/// concealed item gives it neither.
+fn preview_element(
+    id: String,
+    name: &str,
+    frame: [i32; 4],
+    item: Option<(bool, &str, &str)>,
+) -> Element {
+    let element = Element::new(id, Role::Group, frame).named(name);
+    match item {
+        Some((false, words, kind)) => element.valued(words).attr("kind", kind),
+        _ => element,
+    }
+}
+
 /// The tree of the open strip. `preview` is the preview window's frame while it shows, and
 /// `kind_name` words a kind of item.
 pub fn tree(
@@ -132,21 +147,33 @@ pub fn tree(
         );
     }
     if let Some(frame) = preview {
-        let shown = state.browse.selected_item().filter(|item| !item.concealed);
-        let mut element = Element::new(part("preview"), Role::Group, frame).named(names.preview);
-        if let Some(item) = shown {
-            element = element
-                .valued(item.preview.clone())
-                .attr("kind", item.kind.as_str());
-        }
-        tree.add(Some(strip), element);
+        let item = state
+            .browse
+            .selected_item()
+            .map(|item| (item.concealed, item.preview.as_str(), item.kind.as_str()));
+        tree.add(
+            Some(strip),
+            preview_element(part("preview"), names.preview, frame, item),
+        );
     }
     tree
 }
 
 #[cfg(test)]
 mod tests {
-    use super::card_name;
+    use super::{card_name, preview_element};
+
+    #[test]
+    fn a_concealed_preview_carries_no_value_or_kind() {
+        let preview = |item| preview_element("s.preview".into(), "Preview", [0, 0, 10, 10], item);
+        let hidden = preview(Some((true, "1234", "text")));
+        assert_eq!(hidden.value, None);
+        assert!(hidden.attrs.is_empty());
+        let shown = preview(Some((false, "1234", "text")));
+        assert_eq!(shown.value.as_deref(), Some("1234"));
+        assert_eq!(shown.attrs, [("kind".to_string(), "text".to_string())]);
+        assert_eq!(preview(None).value, None);
+    }
 
     #[test]
     fn a_concealed_card_never_says_its_words() {

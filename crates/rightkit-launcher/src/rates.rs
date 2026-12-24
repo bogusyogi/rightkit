@@ -286,6 +286,5 @@ fn shown_money(value: f64, money: &Money) -> String {
 /// The cache's date as the Mac shows it in an English locale, such as "Oct 11, 2026". The
 /// day is counted in UTC.
 fn date_text(fetched_at: u64) -> String {
-    let (year, month, day) = rightkit_time::civil_from_days((fetched_at / 86_400) as i64);
-    format!("{} {day}, {year}", MONTHS[month.clamp(1, 12) as usize - 1])
+    rightkit_time::month_day_year(fetched_at, |month| MONTHS[month])
 }

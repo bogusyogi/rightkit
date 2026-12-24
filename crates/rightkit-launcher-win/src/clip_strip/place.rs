@@ -87,6 +87,24 @@ fn extent(
     Extent { length, across }
 }
 
+/// The first and last centre that keep `length` at least `margin` inside `span`.
+fn centre_range((lo, hi): (f32, f32), margin: f32, length: f32) -> (f32, f32) {
+    (lo + margin + length / 2.0, hi - margin - length / 2.0)
+}
+
+/// Where along the screen the strip is centred. One longer than its room is held by the far end.
+fn strip_centre(wanted: f32, span: (f32, f32), margin: f32, length: f32) -> f32 {
+    let (first, last) = centre_range(span, margin, length);
+    wanted.max(first).min(last)
+}
+
+/// Where along the screen the preview is centred. One longer than its room is held by the near
+/// end.
+fn preview_centre(wanted: f32, span: (f32, f32), margin: f32, length: f32) -> f32 {
+    let (first, last) = centre_range(span, margin, length);
+    wanted.max(first).min(last.max(first))
+}
+
 /// Sets scale, card side, edge, size, pose and position for this monitor. `card_side` is the
 /// unscaled side of a card of the state's size class.
 pub fn place(
@@ -138,9 +156,7 @@ pub fn place(
         Some(spot) => (spot.notch.0 + spot.notch.2) as f32 / 2.0,
         None => (lo + hi) / 2.0,
     };
-    let centre = middle
-        .max(lo + margin + length / 2.0)
-        .min(hi - margin - length / 2.0);
+    let centre = strip_centre(middle, (lo, hi), margin, length);
     match attached {
         Some(spot) => {
             let slack = (metrics.slack * s).ceil() as i32;
@@ -232,27 +248,25 @@ pub fn preview_pose(
     } else {
         (picture.height as f32, picture.width as f32)
     };
-    let strip_centre = if vertical {
+    let middle = if vertical {
         sy as f32 + sh as f32 / 2.0
     } else {
         sx as f32 + sw as f32 / 2.0
     };
     let (wl, wt, wr, wb) = work;
-    let (lo, hi) = if vertical {
+    let span = if vertical {
         (wt as f32, wb as f32)
     } else {
         (wl as f32, wr as f32)
     };
     let margin = (metrics.edge_margin * s).round();
-    let centre = strip_centre
-        .max(lo + margin + length / 2.0)
-        .min((hi - margin - length / 2.0).max(lo + margin + length / 2.0));
+    let centre = preview_centre(middle, span, margin, length);
     let slack = (metrics.slack * s).ceil() as i32;
     let pose = render::emerging_body(
         edge,
         notch,
         (centre, length, across),
-        strip_centre,
+        middle,
         slack,
         state.dpi,
     );
@@ -297,6 +311,20 @@ mod tests {
         assert_eq!((level(false), level(true)), (155.0, 175.0));
         let upright = extent(&METRICS, one(), true, 100.0, 3, true, 1000.0);
         assert_eq!((upright.across, upright.length), (120.0, 952.0));
+    }
+
+    #[test]
+    fn a_centre_is_held_inside_the_work_area() {
+        for held in [strip_centre, preview_centre] {
+            let at = |wanted| held(wanted, (0.0, 1000.0), 24.0, 200.0);
+            assert_eq!((at(500.0), at(0.0), at(990.0)), (500.0, 124.0, 876.0));
+        }
+    }
+
+    #[test]
+    fn what_is_longer_than_the_work_area_is_held_by_one_end() {
+        assert_eq!(strip_centre(50.0, (0.0, 100.0), 10.0, 120.0), 30.0);
+        assert_eq!(preview_centre(50.0, (0.0, 100.0), 10.0, 120.0), 70.0);
     }
 
     #[test]
