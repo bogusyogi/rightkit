@@ -52,6 +52,21 @@ export function vaultPhase({ status, error }: Pick<VaultSessionState, "status" |
   return status.unlocked ? "open" : "locked";
 }
 
+/** Which view fills the window, and whether what needs an open vault (overlays, shortcuts) may be offered. */
+export type ContentView<S> =
+  | { view: "settings" | "error" | "loading" | "open"; unlocked: boolean }
+  | { view: "locked"; unlocked: boolean; status: S };
+
+/** Settings holds no vault data, so it is shown whatever the phase; then the error, the wait, the unlock screen. */
+export function contentView<S extends { unlocked: boolean }>(settings: boolean, phase: VaultPhase, status: S | undefined): ContentView<S> {
+  const unlocked = status?.unlocked === true;
+  if (settings) return { view: "settings", unlocked };
+  if (phase === "error") return { view: "error", unlocked };
+  if (phase === "loading" || !status) return { view: "loading", unlocked };
+  if (phase === "locked") return { view: "locked", unlocked, status };
+  return { view: "open", unlocked };
+}
+
 /** The captured login to ask about now: the oldest, and only while unlocked. */
 export const activeCapture = ({ status, captures }: Pick<VaultSessionState, "status" | "captures">): CapturedLogin | undefined =>
   status?.unlocked === true ? captures[0] : undefined;
