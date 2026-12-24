@@ -43,7 +43,8 @@ type Config struct {
 	EvidenceRoot string
 	// Visible shows the app's window. Without it the app runs hidden.
 	Visible bool
-	// PrivateSelectors keeps selectors out of errors too, for a caller whose selectors can hold the user's words.
+	// PrivateSelectors keeps the selector of a failed order out of its error, for a caller whose selectors can hold
+	// the user's words. Waits and assertions still name what they were given, so such a selector goes to none of them.
 	PrivateSelectors bool
 	// Never names what no order and no command of the journey may use, such as a control or a command that changes a key
 	// the session cannot restore. It is refused before it is sent. A click by coordinates names nothing and is not caught.

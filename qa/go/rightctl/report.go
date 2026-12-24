@@ -34,20 +34,31 @@ type Report struct {
 	bad     bool   // the current step reported a problem and went on
 	blocked int    // steps of the current journey that ended blocked
 	proving string // while set, ending early means blocked, for this reason
+	unasked string // why the current journey was not run
 }
 
 // Journey starts the record of t's journey; its line is written when the test ends. Call it before Open, so that it
 // runs after the session is closed and sees a restore that failed.
 func (r *Report) Journey(t testing.TB) {
-	r.blocked, r.proving, r.Hazard = 0, "", ""
+	r.blocked, r.proving, r.Hazard, r.unasked = 0, "", "", ""
 	t.Cleanup(func() {
 		state, note := journeyVerdict(t.Failed(), r.proving, r.blocked, t.Skipped())
+		if state == "not run" && note == "" {
+			note = r.unasked
+		}
 		if r.Hazard != "" {
 			note += "; " + r.Hazard
 			t.Logf("%s", r.Hazard)
 		}
 		r.record(t.Name(), state, note)
 	})
+}
+
+// Skip ends t's journey as not run, with why on its line.
+func (r *Report) Skip(t testing.TB, why string) {
+	t.Helper()
+	r.unasked = why
+	t.Skip("not run: " + why)
 }
 
 // Proving marks what follows as a proof the journey rests on: until done is called, a step or journey that ends early
