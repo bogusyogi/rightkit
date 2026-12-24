@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.3
+- Fixed: a crafted Word file could pass the size check before opening, through shifted or miscounted ZIP records or a part larger than it declares. All are refused.
 
 - Fixed: Print and Save as PDF no longer load anything from the network that a Word file names.
 - Ships its own host-toolbar editor adapter, so an app needs no patch and no bundler alias for `@eigenpal/docx-editor-react`.
