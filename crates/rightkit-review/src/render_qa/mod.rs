@@ -14,7 +14,6 @@
 pub mod critic;
 pub mod error;
 pub mod fsutil;
-pub mod list;
 pub mod package;
 pub mod probe;
 pub mod receipt;
@@ -25,7 +24,6 @@ pub mod spec;
 
 pub use critic::{CriticError, CriticInput, CriticLoop, CriticRunner, Span};
 pub use error::QaError;
-pub use list::list_reports;
 pub use package::{
     package_render, requalify_package, verify_package, verify_package_report, PackageManifest,
     PackageOutcome, PackageRequest, PackageVerification, Platform, PlatformRules, SocialMetadata,

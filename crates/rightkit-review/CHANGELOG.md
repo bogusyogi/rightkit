@@ -1,9 +1,5 @@
 # Changelog
 
-## 0.6.2 (unpublished)
-
-- `render_qa::list_reports` (feature `render-qa`): the QA reports on file in a project, moved from CutRight `qa.list`. Not compiled.
-
 ## 0.6.1
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.6.0 requires 0.4.9. The 0.6.0 manifest on crates.io stays as published; this version carries the new requirements.
