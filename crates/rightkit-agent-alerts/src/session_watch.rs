@@ -2,6 +2,7 @@
 //! scanners want, a wake on writes, and the news of a finished or blocked session. The host
 //! gives the switches, the thread names and what to do with each finding.
 
+use crate::notice::Kind;
 use crate::sessions::{BlockedScanner, CLAUDE, FinishScanner, Session, SessionHost};
 use rightkit_file_watch::{FolderChanges, FolderWatch, watch_folder};
 use std::path::PathBuf;
@@ -36,6 +37,16 @@ pub enum Ended<'a> {
     Blocked {
         name: &'a str,
     },
+}
+
+impl Ended<'_> {
+    /// The kind of card an ended turn becomes.
+    pub fn kind(self) -> Kind {
+        match self {
+            Ended::Finished { .. } => Kind::Finished,
+            Ended::Blocked { .. } => Kind::Blocked,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +131,12 @@ impl SessionWatch {
         at != 0 && now_secs().saturating_sub(at) < self.names.finished_shown_secs
     }
 
+    /// Whether `provider`'s ring shows a finish: it finished a moment ago and sessions are
+    /// watched.
+    pub fn lit<H: WatchHost>(&self, host: &H, provider: usize) -> bool {
+        host.watching() && self.finished_recently(provider)
+    }
+
     /// The process of the last announced finished session, as id and start time.
     pub fn finished_process(&self) -> Option<(u32, u64)> {
         *self
@@ -161,7 +178,7 @@ impl SessionWatch {
             rightkit_wait::named(self.names.finish_wait).settle(scanner.next_wait(host.leased()));
             let mut lapsed = false;
             for (index, was) in lit.iter_mut().enumerate() {
-                let now_lit = host.watching() && self.finished_recently(index);
+                let now_lit = self.lit(host, index);
                 lapsed |= *was && !now_lit;
                 *was = now_lit;
             }
@@ -312,5 +329,73 @@ impl SessionWatch {
                 self.blocked(host, name);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NAMES: WatchNames = WatchNames {
+        finish_thread: "finish",
+        records_thread: "records",
+        finish_folder_threads: ["claude", "codex"],
+        records_folder_thread: "record-folders",
+        finish_wait: "finish-wait",
+        missing_retry: Duration::from_secs(1),
+        finished_shown_secs: 60,
+    };
+
+    struct Watching(bool);
+
+    impl SessionHost for Watching {
+        fn process_alive(&self, _: u32, _: Option<u64>) -> bool {
+            false
+        }
+        fn bytes_read(&self, _: u64) {}
+        fn claude_session_dirs(&self) -> Vec<PathBuf> {
+            Vec::new()
+        }
+    }
+
+    impl WatchHost for Watching {
+        fn watching(&self) -> bool {
+            self.0
+        }
+        fn leased(&self) -> bool {
+            false
+        }
+        fn notifications(&self) -> bool {
+            false
+        }
+        fn announces_end(&self) -> bool {
+            false
+        }
+        fn end_sound(&self, _: Ended<'_>) {}
+        fn announce(&self, _: Ended<'_>) {}
+        fn set_working(&self, _: usize, _: bool) {}
+        fn set_sessions(&self, _: usize, _: Vec<Session>) {}
+        fn wake(&self) {}
+        fn unproven(&self, _: &str) {}
+        fn thread_failed(&self, _: WatchThread, _: &std::io::Error) {}
+        fn watch_failed(&self, _: &str, _: &std::io::Error) {}
+    }
+
+    #[test]
+    fn a_ring_is_lit_only_by_a_recent_finish_that_is_watched() {
+        let watch = SessionWatch::new(NAMES);
+        assert!(!watch.lit(&Watching(true), 0));
+        watch.finished_at[0].store(now_secs(), Ordering::Relaxed);
+        assert!(watch.lit(&Watching(true), 0));
+        assert!(!watch.lit(&Watching(true), 1));
+        assert!(!watch.lit(&Watching(false), 0));
+        watch.finished_at[0].store(now_secs() - NAMES.finished_shown_secs, Ordering::Relaxed);
+        assert!(!watch.lit(&Watching(true), 0));
+    }
+
+    #[test]
+    fn an_ended_turn_becomes_its_own_card() {
+        assert_eq!(Ended::Finished { provider: 0 }.kind(), Kind::Finished);
+        assert_eq!(Ended::Blocked { name: "one" }.kind(), Kind::Blocked);
     }
 }

@@ -17,6 +17,8 @@ include = ["src/**", "tests/**", "examples/**", "README.md", "CHANGELOG.md", "NO
 default = []
 # `takeover_runner`: the takeover's thread, which finds the window a request names through rightkit-automation.
 takeover-loop = ["dep:rightkit-automation"]
+# `uia`: the accessibility trees of the lease banner and the takeover, over rightkit-a11y-win.
+uia = ["dep:rightkit-a11y-win"]
 # Builds the two interactive-desktop tests (`tests/windows_smoke.rs`, `tests/windows_gdi_handles.rs`), which need a real Windows
 # desktop and run by hand with `--features interactive-desktop -- --ignored`. Off by default so a default test build holds no test
 # that can only be skipped. Adds no code to the library.
@@ -30,6 +32,7 @@ rightkit-wait = { version = "=0.1.0", path = "../rightkit-wait" }
 
 [target.'cfg(windows)'.dependencies]
 rightkit-automation = { version = "0.7.15", path = "../rightkit-automation", optional = true }
+rightkit-a11y-win = { version = "0.1.0", path = "../rightkit-a11y-win", optional = true }
 windows-sys = { version = "0.61.2", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",

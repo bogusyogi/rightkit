@@ -386,6 +386,40 @@ impl<A: Clone> Panel<A> {
         }
     }
 
+    /// Gives every slot of row `row` the same action.
+    pub fn fill_row(&mut self, row: usize, action: A) {
+        if let Some(slots) = self.actions.get_mut(row) {
+            slots.fill(Some(action));
+        }
+    }
+
+    /// The first of the rows' actions that `pick` takes.
+    pub fn first_of<T>(&self, pick: impl Fn(A) -> Option<T>) -> Option<T> {
+        self.actions
+            .iter()
+            .flatten()
+            .flatten()
+            .cloned()
+            .find_map(pick)
+    }
+
+    /// A press on a panel that asks a question, answered from the panel as it was drawn: the
+    /// question it was drawn for and the answer under `hit`, `None` when the press was on no
+    /// answer. `None` altogether when the panel asks nothing. Whatever holds the card's place by
+    /// now is not looked at, so a press never answers a question the person did not see.
+    pub fn drawn_answer<Q, C>(
+        &self,
+        hit: Option<Hit>,
+        ask: impl Fn(A) -> Option<(Q, C)>,
+    ) -> Option<(Q, Option<C>)> {
+        let question = self.first_of(|action| ask(action).map(|(question, _)| question))?;
+        let answer = hit
+            .and_then(|hit| self.action(hit))
+            .and_then(&ask)
+            .map(|(_, answer)| answer);
+        Some((question, answer))
+    }
+
     pub fn row(&mut self, row: Row, action: Option<A>) {
         self.content.rows.push(row);
         self.actions.push(vec![action]);
@@ -422,5 +456,69 @@ impl<A: Clone> Panel<A> {
                 .cloned()
                 .flatten(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq)]
+    enum Action {
+        Ask(u8, bool),
+        Close,
+    }
+
+    fn ask(action: Action) -> Option<(u8, bool)> {
+        match action {
+            Action::Ask(question, answer) => Some((question, answer)),
+            Action::Close => None,
+        }
+    }
+
+    fn question(id: u8) -> Panel<Action> {
+        let mut panel = Panel::default();
+        panel.buttons(
+            Row::Buttons {
+                buttons: Vec::new(),
+                close: true,
+            },
+            vec![
+                Some(Action::Ask(id, true)),
+                Some(Action::Ask(id, false)),
+                Some(Action::Close),
+            ],
+        );
+        panel
+    }
+
+    #[test]
+    fn a_press_is_answered_from_the_panel_it_landed_on() {
+        let panel = question(7);
+        assert_eq!(
+            panel.drawn_answer(Some(Hit::Row(0, 1)), ask),
+            Some((7, Some(false)))
+        );
+        assert_eq!(
+            panel.drawn_answer(Some(Hit::Row(0, 2)), ask),
+            Some((7, None))
+        );
+        assert_eq!(panel.drawn_answer(None, ask), Some((7, None)));
+    }
+
+    #[test]
+    fn a_panel_that_asks_nothing_has_no_answer() {
+        let mut panel: Panel<Action> = Panel::default();
+        panel.row(Row::Note("done".into()), Some(Action::Close));
+        assert_eq!(panel.drawn_answer(Some(Hit::Row(0, 0)), ask), None);
+    }
+
+    #[test]
+    fn a_filled_row_takes_the_action_in_every_slot() {
+        let mut panel = question(1);
+        panel.fill_row(0, Action::Close);
+        assert_eq!(panel.actions, vec![vec![Some(Action::Close); 3]]);
+        panel.fill_row(4, Action::Close);
+        assert_eq!(panel.actions.len(), 1);
     }
 }

@@ -3,6 +3,7 @@
 
 pub mod center;
 pub mod home;
+pub mod hub_alerts;
 pub mod levels;
 pub mod notice;
 pub mod plugin_asks;
