@@ -17,18 +17,24 @@ import type { PagedEditorRef } from '../PagedEditor';
  *  - Cmd/Ctrl+K → open Hyperlink dialog (edit if cursor sits on a link)
  *  - Delete/Backspace on a full-table layout selection → delete the table
  *
- * Listens on `document` so the shortcut works even when focus isn't in the
- * editor. `disableFindReplaceShortcuts` lets the host app reclaim Cmd+F /
+ * Listens on `document` because the body's text is mounted outside the editor's
+ * container; keys with the focus elsewhere are left alone. `disableFindReplaceShortcuts` lets the host app reclaim Cmd+F /
  * Cmd+H when the editor is embedded inside another shell.
  */
 export function useKeyboardShortcuts({
+  containerRef,
   pagedEditorRef,
+  undoActiveEditor,
+  redoActiveEditor,
   disableFindReplaceShortcuts,
   findReplace,
   hyperlinkDialog,
   tableSelection,
 }: {
+  containerRef: React.RefObject<HTMLElement | null>;
   pagedEditorRef: React.RefObject<PagedEditorRef | null>;
+  undoActiveEditor: () => void;
+  redoActiveEditor: () => void;
   disableFindReplaceShortcuts: boolean;
   findReplace: ReturnType<typeof useFindReplace>;
   hyperlinkDialog: ReturnType<typeof useHyperlinkDialog>;
@@ -36,12 +42,31 @@ export function useKeyboardShortcuts({
 }) {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Another document may be open on the same page. A key belongs to the editor that has the
+      // focus: its toolbar and pages, or the body's text, which is mounted outside the container.
+      const target = e.target instanceof Element ? e.target : null;
+      const inBody = !!target && !!pagedEditorRef.current?.getView()?.dom.contains(target);
+      if (!inBody && !(target && containerRef.current?.contains(target))) return;
+      const inOtherField =
+        !inBody && !!target?.closest('input, textarea, select, [contenteditable="true"]');
+
       const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
       const cmdOrCtrl = isMac ? e.metaKey : e.ctrlKey;
 
       // Delete a layout-selected table (the non-ProseMirror selection in the
       // pages overlay) or a full ProseMirror CellSelection covering all cells.
-      if (!cmdOrCtrl && !e.shiftKey && !e.altKey) {
+      // The text editors have their own undo keys. This one is for a focus on a control beside them.
+      if (cmdOrCtrl && !e.altKey && !inBody && !inOtherField) {
+        const key = e.key.toLowerCase();
+        if (key === 'z' || (key === 'y' && !e.shiftKey)) {
+          e.preventDefault();
+          if (key === 'z' && !e.shiftKey) undoActiveEditor();
+          else redoActiveEditor();
+          return;
+        }
+      }
+
+      if (!cmdOrCtrl && !e.shiftKey && !e.altKey && !inOtherField) {
         if (e.key === 'Delete' || e.key === 'Backspace') {
           const view = pagedEditorRef.current?.getView();
           if (view) {
@@ -114,5 +139,14 @@ export function useKeyboardShortcuts({
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [pagedEditorRef, disableFindReplaceShortcuts, findReplace, hyperlinkDialog, tableSelection]);
+  }, [
+    containerRef,
+    pagedEditorRef,
+    undoActiveEditor,
+    redoActiveEditor,
+    disableFindReplaceShortcuts,
+    findReplace,
+    hyperlinkDialog,
+    tableSelection,
+  ]);
 }
