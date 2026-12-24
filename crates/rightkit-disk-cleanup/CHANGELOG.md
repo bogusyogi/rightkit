@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.8
+
+- Additive, not compiled: `rules::INITIAL_PACK_JSON`, the initial rule pack, so a host reads it from here instead of keeping a copy.
 - Additive, moved from an app, not compiled: `cleanup_runs::{cached_report, restore_fields, move_to_trash}` (the Trash move refuses off macOS and Windows), `cleanup_scan::Activity::moved` and `folder_growth::BackgroundSaves::{latest_scan, growth}`, which wait for saves under way.
 - Changed before its first release, not compiled: `compress_run::compress_path` takes `enabled` first and answers `CompressPathError::Off` without it.
 - Additive, moved from a host, not compiled: `cleanup_runs::background_scan_and_save`, `duplicates::scan_folder_when`, `folder_growth::{history_copy, BackgroundSaves::save_history}` and `storage_index::Host::home_scanned`, which `Host::scanned` now calls for a scan of the home folder. Adds `rightkit-sys` and, on macOS, `rightkit-sysmem`.

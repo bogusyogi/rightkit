@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.7.10
+
+- Additive, from a host, not compiled: `suite::catalog::LLMLINGUA_2_SMALL`, the pinned LLMLingua-2 small ONNX model.
 - Additive, from a host: `ModelStore::status_reply` and `ModelStore::install_command`, the `models.status` and `models.install` answers over the models the app names. Written, not compiled.
 - Additive, from a host: `suite::readiness` (`NotReadyText`, `service_row`, `ModelStore::readiness_row`, `ModelStore::install_reporting`), the model rows and `model.progress` events an app's model settings show. Written, not compiled.
 
