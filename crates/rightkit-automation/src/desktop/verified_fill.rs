@@ -467,6 +467,11 @@ impl ForegroundSnapshot {
         if anchor_instance != now.process_instance {
             return Err(FillRefusal::TargetChanged("process instance differs"));
         }
+        // The anchor only sees what happens from here on: a move made while waiting for the modifiers
+        // or settling shows only in a second read.
+        if read_field(now.pid)? != field {
+            return Err(FillRefusal::TargetChanged("the focused field differs"));
+        }
         Ok(ArmedTarget {
             identity: now,
             field,
@@ -593,6 +598,9 @@ impl ArmedTarget {
             capture_focus_continuity(self.identity.pid, self.identity.window)
                 .ok_or(FillRefusal::FocusChanged)?;
         if anchor_instance != self.identity.process_instance {
+            return Err(FillRefusal::FocusChanged);
+        }
+        if read_field(pid)? != landed {
             return Err(FillRefusal::FocusChanged);
         }
         self.anchor_at = anchor_at;

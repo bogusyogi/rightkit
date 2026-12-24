@@ -14,15 +14,29 @@ const RECOVER_CHALLENGE: &str = "remote.security.recover.challenge";
 /// Why a call to the engine failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallFailure {
-    Refused { code: String, message: String },
-    Unreachable,
+    Refused {
+        code: String,
+        message: String,
+    },
+    /// The call never reached the engine.
+    Unreachable(String),
+    /// It may have reached the engine; no answer can be relied on.
+    Unknown(String),
 }
 
 impl CallFailure {
     fn code(&self) -> Option<&str> {
         match self {
             Self::Refused { code, .. } => Some(code),
-            Self::Unreachable => None,
+            Self::Unreachable(_) | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The failure as a log line.
+    pub fn reason(&self) -> String {
+        match self {
+            Self::Unreachable(text) | Self::Unknown(text) => text.clone(),
+            Self::Refused { code, message } => format!("{code}: {message}"),
         }
     }
 }
@@ -37,6 +51,28 @@ pub enum Why {
     Signing(String),
 }
 
+impl Why {
+    /// What to tell the owner; `unconfirmed` is the host's line for no usable answer.
+    pub fn text(self, unconfirmed: impl FnOnce() -> String) -> String {
+        match self {
+            Why::Call(CallFailure::Refused { message, .. }) if !message.is_empty() => message,
+            Why::Call(CallFailure::Refused { code, .. }) => code,
+            Why::Signing(text) => text,
+            Why::Call(CallFailure::Unreachable(_) | CallFailure::Unknown(_)) | Why::Unconfirmed => {
+                unconfirmed()
+            }
+        }
+    }
+}
+
+/// What a PIN window shows after an entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PinStep {
+    Done,
+    Retry(String),
+    Stop(String),
+}
+
 /// What a PIN window does next.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PinAnswer {
@@ -47,6 +83,11 @@ pub enum PinAnswer {
 
 pub trait Engine {
     fn call(&self, method: &str, params: Value) -> Result<Value, CallFailure>;
+
+    /// A repeated read; a host may serve it on a kept connection with a deadline.
+    fn poll(&self, method: &str, params: Value) -> Result<Value, CallFailure> {
+        self.call(method, params)
+    }
 }
 
 pub fn pin_is_set(engine: &impl Engine) -> bool {

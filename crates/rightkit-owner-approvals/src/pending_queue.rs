@@ -36,6 +36,18 @@ impl CardQueue {
         self.shown.is_some()
     }
 
+    /// Names a listed card, so a press can be matched to the list it was drawn with.
+    pub fn listing(ids: &[String]) -> String {
+        ids.join("\n")
+    }
+
+    /// Whether the card shown lists exactly `listing`.
+    pub fn shows(&self, listing: &str) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|ids| Self::listing(ids) == listing)
+    }
+
     /// Another card has the slot: nothing is closed, and what was listed is offered again later.
     pub fn yield_slot(&mut self) {
         self.shown = None;
@@ -65,15 +77,11 @@ impl CardQueue {
         Present::Show
     }
 
-    /// Takes the card down and does not offer what it listed again. `false` when none was shown.
-    pub fn dismiss_shown(&mut self) -> bool {
-        match self.shown.take() {
-            Some(ids) => {
-                self.dismissed.extend(ids);
-                true
-            }
-            None => false,
-        }
+    /// Takes the card down and does not offer what it listed again; returns what it listed.
+    pub fn dismiss_shown(&mut self) -> Option<Vec<String>> {
+        let ids = self.shown.take()?;
+        self.dismissed.extend(ids.iter().cloned());
+        Some(ids)
     }
 
     /// `id` was answered: it is not offered again. `true` when a card has to come down.
@@ -240,7 +248,7 @@ mod tests {
         let mut queue = CardQueue::new();
         assert_eq!(queue.present(&ids(&["a"])), Present::Show);
         assert_eq!(queue.present(&ids(&["a"])), Present::Keep);
-        assert!(queue.dismiss_shown());
+        assert_eq!(queue.dismiss_shown(), Some(ids(&["a"])));
         assert!(queue.is_dismissed("a"));
         queue.retain(|_| false);
         assert!(!queue.is_dismissed("a"));

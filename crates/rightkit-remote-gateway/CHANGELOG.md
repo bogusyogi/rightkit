@@ -2,6 +2,10 @@
 
 ## 0.2.0 (unpublished)
 
+- Security: `apps.launch` read and ran programs and shortcuts on network shares. A network path, a mapped drive or a link that leads to a network path is now refused, and so is a shortcut not named by its full path. A link that leads to a mapped drive letter is not yet refused. Not compiled.
+- `files.read` by line: past the first 64 MiB of a file it answered as if the file ended there. It now answers `too_large`. Not compiled.
+- Security: an approval could show text in another order than it is typed or run, through direction overrides or invisible characters. Approval summaries blank them, and `chat_term_write` and `chat_start` refuse text that holds them. Not compiled.
+- `chat_term_write`: tmux took a final `;` as a command separator, so it was not typed. The text is typed as approved. Not compiled.
 - Fix: `term.stop`, the idle expiry and switching terminals off stop a program that never reads its input while a write to it waits. They waited for that write, which could end only with the program, and the stuck expiry then stopped no other session either. Not compiled. (audit 042-3)
 - Security: `google.mail_list`, `google.mail_read` and `google.calendar_list` mask secrets as the other tools do, and in a mail also a sign-in code; the answers gain `redactions`. `files.info` gives no `sha256` for a file that holds what looks like a secret and says so in `sha256Withheld`; it still gives size and time. Not compiled.
 - Additive, written, not compiled: feature `engine-door` (`engine_door`: `Door`, `RecoverySurfaces`, `take_settings`), `approvals::{item_digest, pending_rows, is_agent_client, withdraw_agent_requests, decline_held, local_proof}` and `unlock::recover_security`.
