@@ -14,6 +14,15 @@ public enum RightKitDisplayLookup {
         case mouseInRect
     }
 
+    /// The `pinned` screen while it is attached, else the `active` one, else the first.
+    public static func preferred<Screen>(_ screens: [Screen], pinned: String?, id: (Screen) -> String?,
+                                         active: Screen?) -> Screen? {
+        if let pinned, let selected = screens.first(where: { id($0) == pinned }) {
+            return selected
+        }
+        return active ?? screens.first
+    }
+
     /// `screen` while it is still attached.
     @MainActor
     public static func attached(_ screen: NSScreen?) -> NSScreen? {

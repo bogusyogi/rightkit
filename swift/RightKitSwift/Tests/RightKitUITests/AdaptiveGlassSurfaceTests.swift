@@ -23,6 +23,12 @@ final class AdaptiveGlassSurfaceTests: XCTestCase {
         )
     }
 
+    func testAHostStyleThatNeedsGlassFallsBackWithoutIt() {
+        XCTAssertEqual(RightKitNativeGlass.resolved("glass", needsGlass: true, fallback: "solid", available: false), "solid")
+        XCTAssertEqual(RightKitNativeGlass.resolved("glass", needsGlass: true, fallback: "solid", available: true), "glass")
+        XCTAssertEqual(RightKitNativeGlass.resolved("solid", needsGlass: false, fallback: "other", available: false), "solid")
+    }
+
     private func mode(
         supportsNativeGlass: Bool,
         reduceTransparency: Bool = false,
