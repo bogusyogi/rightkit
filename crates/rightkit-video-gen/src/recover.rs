@@ -15,6 +15,7 @@ use rightkit_video_project::{Access, MediaTools, Project};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::assemble::{assemble_requests, ASSEMBLE_JOB_PREFIX};
 use crate::error::{Error, Result};
 use crate::generate::generate_job;
 use crate::generated::{place_generated, records_source};
@@ -134,11 +135,24 @@ fn commit_import(
     Ok(json!({"sources": sources, "placed": placed}))
 }
 
+/// Whether the generate or assemble that bought `request_id` is still running in this process:
+/// it commits and acknowledges the result itself.
+fn is_running(host: &Host<'_>, dir: &Path, request_id: &str) -> bool {
+    host.jobs.get(&generate_job(request_id)).is_some()
+        || host
+            .jobs
+            .list()
+            .iter()
+            .filter_map(|job| job.id.strip_prefix(ASSEMBLE_JOB_PREFIX))
+            .any(|aid| assemble_requests(dir, aid).iter().any(|r| r == request_id))
+}
+
 /// Restart recovery for `request_id`, or every open request. Pending requests are looked up by
 /// request id before anything is submitted; submitted requests are polled; finished results are
 /// imported, registered and placed from the intent journaled at submit, and acknowledged only
-/// after that commit. A refused request is asked again only with `retry_failed`. A finished
-/// regeneration is left for [`crate::regenerate()`].
+/// after that commit. A refused request is asked again only with `retry_failed`. The result of a
+/// command still running here is left to it, and a finished regeneration to
+/// [`crate::regenerate()`].
 pub fn recover(
     host: &Host<'_>,
     dir: &Path,
@@ -168,8 +182,11 @@ pub fn recover(
     let tools = (host.tools)()?;
     let orch = host.orchestrator(&dir, &engine, &host.sink);
     let recovered = orch.recover_results(request_id, retry_failed, |entry, records| {
+        if is_running(host, &dir, &entry.request_id) {
+            return Ok(Commit::Deferred(json!("running")));
+        }
         if is_regeneration(entry) {
-            return Ok(Commit::Deferred(Value::Null));
+            return Ok(Commit::Deferred(json!("ready")));
         }
         commit_import(host, &dir, &tools, entry, records).map(Commit::Done)
     })?;
@@ -221,8 +238,8 @@ pub fn recover(
                 }
                 row
             }
-            Recovery::Deferred { job_id, .. } => {
-                json!({"request_id": rid, "job_id": job_id, "state": "ready"})
+            Recovery::Deferred { job_id, done } => {
+                json!({"request_id": rid, "job_id": job_id, "state": done})
             }
         })
         .collect();

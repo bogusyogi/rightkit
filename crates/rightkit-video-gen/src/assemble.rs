@@ -305,9 +305,19 @@ fn assemble_id_of(input: &AssembleInput) -> String {
     }
 }
 
+pub(crate) const ASSEMBLE_JOB_PREFIX: &str = "assemble-";
+
 /// Registry key [`cancel`] stops an assemble under.
 pub fn assemble_job(aid: &str) -> String {
-    format!("assemble-{aid}")
+    format!("{ASSEMBLE_JOB_PREFIX}{aid}")
+}
+
+/// The request ids of one assemble run; none when `aid` names no run of this project.
+pub(crate) fn assemble_requests(dir: &Path, aid: &str) -> Vec<String> {
+    match load_state(dir, aid) {
+        Ok(Some(st)) => st.requests.into_values().collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Registry key of the render job nested in assemble job `job`.
