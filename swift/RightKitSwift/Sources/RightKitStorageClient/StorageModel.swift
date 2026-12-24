@@ -9,6 +9,25 @@ public struct StorageSwitches: Sendable {
     public let storageScan: Bool?
     public let duplicateFinder: Bool?
 
+    /// Reads the host's notch state JSON; nil when it cannot be decoded.
+    public init?(notchState data: Data) {
+        struct Envelope: Decodable {
+            struct Settings: Decodable {
+                let hubAutoScan: Bool?
+                let mediaCompression: Bool?
+                let storageScan: Bool?
+                let duplicateFinder: Bool?
+            }
+            let settings: Settings?
+        }
+        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data) else { return nil }
+        self.init(
+            autoScan: envelope.settings?.hubAutoScan,
+            mediaCompression: envelope.settings?.mediaCompression,
+            storageScan: envelope.settings?.storageScan,
+            duplicateFinder: envelope.settings?.duplicateFinder)
+    }
+
     public init(autoScan: Bool?, mediaCompression: Bool?, storageScan: Bool?, duplicateFinder: Bool?) {
         self.autoScan = autoScan
         self.mediaCompression = mediaCompression

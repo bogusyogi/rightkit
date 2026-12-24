@@ -294,6 +294,11 @@ public final class CleanupModel {
         }
     }
 
+    public var canFreeUp: Bool { CleanupModel.canAct(busy: busy, items: freeable.count) }
+    public var canMoveChosen: Bool { CleanupModel.canAct(busy: busy, items: chosen.count) }
+    /// Freeing up and moving both need an idle model and something to act on.
+    nonisolated static func canAct(busy: Bool, items: Int) -> Bool { !busy && items > 0 }
+
     public func askToMove() {
         pending = chosen
         confirmOpen = true

@@ -63,6 +63,11 @@ public enum MonProcessRules {
         "secure system", "system", "system idle process", "system interrupts", "registry", "memory compression",
     ]
 
+    /// Quit and Force Quit are for a process that is not a system one and that may be acted on.
+    public static func canQuit(_ p: MonProcess, extraProtectedNames: Set<String> = []) -> Bool {
+        !isSystem(p, extraProtectedNames: extraProtectedNames) && p.canAct
+    }
+
     /// True for a process the host must not act on. Hosts add their own names through `extraProtectedNames`.
     public static func isSystem(_ p: MonProcess, extraProtectedNames: Set<String> = []) -> Bool {
         let name = p.name.lowercased()

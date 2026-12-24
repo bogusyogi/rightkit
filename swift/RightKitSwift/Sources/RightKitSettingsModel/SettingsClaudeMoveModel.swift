@@ -195,7 +195,13 @@ public final class SettingsClaudeMoveModel {
         offers = (try? await engine.call("claude_move_offers", EngineEmpty(), as: [SettingsClaudeMovePlan].self, timeout: .seconds(30))) ?? []
     }
 
-    public func ask(_ plan: SettingsClaudeMovePlan) { pending = plan }
+    /// A running target account keeps its chats: it has to be closed first.
+    public static func canMove(_ plan: SettingsClaudeMovePlan) -> Bool { !plan.targetRunning }
+
+    public func ask(_ plan: SettingsClaudeMovePlan) {
+        guard Self.canMove(plan) else { return }
+        pending = plan
+    }
 
     public func cancel() { pending = nil }
 

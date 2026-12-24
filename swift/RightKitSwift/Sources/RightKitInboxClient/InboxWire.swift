@@ -56,6 +56,11 @@ public struct ScheduleRow: Decodable, Sendable, Identifiable {
     public let confirmed: Bool
 }
 
+extension ScheduleRow {
+    /// Nil for a policy this client does not know.
+    public var misfirePolicy: ScheduleMisfire? { ScheduleMisfire(rawValue: misfire) }
+}
+
 public struct ScheduleList: Decodable, Sendable {
     public let schedules: [ScheduleRow]
 }

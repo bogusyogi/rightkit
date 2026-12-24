@@ -40,6 +40,24 @@ public struct LinkedChatReceipt: Decodable, Sendable {
     public let detail: String
 }
 
+/// How a delivery ended, as the engine names it.
+public enum LinkedChatReceiptState: String, Sendable, CaseIterable {
+    case delivered, sent, queued, held, refused, unsupported, unknown
+
+    /// The other side has the text, so the typed draft is done with.
+    public var tookIt: Bool {
+        switch self {
+        case .delivered, .sent, .queued, .held: true
+        case .refused, .unsupported, .unknown: false
+        }
+    }
+}
+
+extension LinkedChatReceipt {
+    /// Nil for a state this client does not know.
+    public var outcome: LinkedChatReceiptState? { LinkedChatReceiptState(rawValue: state) }
+}
+
 public struct LinkedChatMessage: Decodable, Sendable, Hashable {
     public let id: String
     public let chat: String
@@ -191,7 +209,6 @@ public struct LinkedChatFormat: Sendable {
 public final class LinkedChatModel {
     public static let liveSeconds = 3
     public static let peersSeconds = 30
-    public static let tookIt: Set<String> = ["delivered", "sent", "queued", "held"]
 
     private let engine: any EngineClient
     private let wording: LinkedChatWording
@@ -340,7 +357,7 @@ public final class LinkedChatModel {
                 timeout: .seconds(120)
             )
             receipt = value
-            if Self.tookIt.contains(value.state), draft == text { draft = "" }
+            if value.outcome?.tookIt == true, draft == text { draft = "" }
         } catch {
             sendError = EngineWire.describe(error)
         }
