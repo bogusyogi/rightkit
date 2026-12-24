@@ -184,7 +184,7 @@ features = "commands"
 
 # The same for these: preflight refuses a crate whose tests sit behind a feature no step turns on (scripts/ci/unrun-tests.mjs).
 [workspace.rightkit-sync-keys]
-features = "runtime"
+features = "runtime,report"
 
 [workspace.rightkit-mcp]
 features = "agent_mcp,advanced-http,agent_mcp-host-env"
