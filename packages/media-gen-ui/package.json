@@ -1,7 +1,7 @@
 {
   "name": "@rightkit/media-gen-ui",
-  "version": "0.3.0",
-  "description": "Media-generation UI components (generate form, jobs, gallery, voices, models, recipes and production panels) over a host-supplied engine client.",
+  "version": "0.4.0",
+  "description": "Media-generation logic, hooks and data (jobs, approvals, model and route rules, recipes and production) over a host-supplied engine client. The screens belong to the host.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "main": "dist/index.js",
@@ -11,7 +11,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./styles.css": "./dist/styles.css",
     "./package.json": "./package.json",
     "./lib/engine-error": {
       "types": "./dist/lib/engine-error.d.ts",
@@ -36,6 +35,30 @@
     "./lib/spend-caps": {
       "types": "./dist/lib/spend-caps.d.ts",
       "import": "./dist/lib/spend-caps.js"
+    },
+    "./lib/fal-consent": {
+      "types": "./dist/lib/fal-consent.d.ts",
+      "import": "./dist/lib/fal-consent.js"
+    },
+    "./views/rentals-logic": {
+      "types": "./dist/views/rentals-logic.d.ts",
+      "import": "./dist/views/rentals-logic.js"
+    },
+    "./views/template-swap-logic": {
+      "types": "./dist/views/template-swap-logic.d.ts",
+      "import": "./dist/views/template-swap-logic.js"
+    },
+    "./views/panels/approval-settings": {
+      "types": "./dist/views/panels/approval-settings.d.ts",
+      "import": "./dist/views/panels/approval-settings.js"
+    },
+    "./views/panels/character-lock": {
+      "types": "./dist/views/panels/character-lock.d.ts",
+      "import": "./dist/views/panels/character-lock.js"
+    },
+    "./views/panels/video-quality": {
+      "types": "./dist/views/panels/video-quality.d.ts",
+      "import": "./dist/views/panels/video-quality.js"
     }
   },
   "files": [
@@ -45,19 +68,14 @@
     "LICENSE-MIT",
     "LICENSE-APACHE"
   ],
-  "sideEffects": [
-    "*.css"
-  ],
   "dependencies": {
     "@rightkit/logs": "workspace:^",
-    "@rightkit/media-ui": "workspace:^",
     "@rightkit/onboarding": "workspace:^",
     "@rightkit/platform-ui": "workspace:^",
     "@rightkit/react-shell": "workspace:^",
     "@rightkit/settings-ui": "workspace:^",
     "@rightkit/tauri-shell": "workspace:^",
-    "@tauri-apps/api": "^2.12.4",
-    "tailwindcss": "^4.3.3"
+    "@tauri-apps/api": "^2.12.4"
   },
   "peerDependencies": {
     "react": ">=18 <21",
