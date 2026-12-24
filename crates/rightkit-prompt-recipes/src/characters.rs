@@ -15,7 +15,7 @@
 //!   (written by `rightkit_media_gen::fal_storage`, the only upload code; images go to the
 //!   user's own fal storage and only when `lock` with `upload:true` brings the app's one-time
 //!   token for exactly these images, kind [`UPLOAD_KIND`]),
-//!   `_trainings/<training_id>.json` training jobs.
+//!   `_trainings/<training_id>.json` training jobs, `_locks/` one submit lock per character.
 //!
 //! Training spends real money on fal. `train` runs only with an app-minted
 //! approval token (kind `character_training`, see `approvals.rs`): `train_preflight`
@@ -24,6 +24,9 @@
 //! running app mints the token, `train` consumes it once, and never above the cost
 //! cap unless `override_cap` was part of the approved plan. A plan id alone, or
 //! `operator_approved`, approves nothing.
+//!
+//! A training record is on disk before the submit is sent, so a paid job is never unknown to
+//! `train_status`. Brand codes are the host's ([`crate::brands::set_brands`]).
 
 #[cfg(feature = "commands")]
 use std::collections::BTreeSet;
@@ -72,8 +75,6 @@ const IMAGE_MODELS: &str = include_str!("../data/characters/image_models.json");
 #[cfg(feature = "commands")]
 const TRAINERS: &str = include_str!("../data/characters/trainers.json");
 
-#[cfg(feature = "commands")]
-const KNOWN_BRANDS: [&str; 8] = ["DD", "RH", "TS", "HR", "DV", "SS", "KDP", "NA"];
 #[cfg(feature = "commands")]
 const LORA_MANIFEST: &str = "flux-character-fal.json";
 
@@ -499,14 +500,14 @@ impl Character {
 #[cfg(feature = "commands")]
 fn normalize_brand(value: Option<&str>, venture: &str) -> String {
     let b = value.unwrap_or("").trim().to_ascii_uppercase();
-    if KNOWN_BRANDS.contains(&b.as_str()) {
+    if crate::brands::is_known(&b) {
         return b;
     }
     let v = venture.trim().to_ascii_uppercase();
-    if KNOWN_BRANDS.contains(&v.as_str()) {
+    if crate::brands::is_known(&v) {
         v
     } else {
-        "NA".into()
+        crate::brands::NO_BRAND.into()
     }
 }
 
@@ -577,6 +578,19 @@ fn read_lora_manifest(
 }
 
 #[cfg(feature = "commands")]
+/// `metadata.json` as an object; empty when there is none. `None` when a file is there but cannot
+/// be read as a JSON object: its `identifiable` flag is then unknown and it is never rewritten.
+fn read_metadata(path: &Path) -> Option<Value> {
+    match std::fs::read(path) {
+        Ok(b) => serde_json::from_slice::<Value>(&b)
+            .ok()
+            .filter(Value::is_object),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(json!({})),
+        Err(_) => None,
+    }
+}
+
+#[cfg(feature = "commands")]
 fn read_character(
     venture: &str,
     dir_name: &str,
@@ -584,14 +598,13 @@ fn read_character(
     diagnostics: &mut Vec<Value>,
 ) -> Character {
     let meta_path = dir.join("metadata.json");
-    let meta = if meta_path.exists() {
-        read_json(&meta_path).unwrap_or_else(|| {
-            diagnostics.push(json!({"severity": "warning", "path": meta_path.to_string_lossy(), "message": "metadata.json is not valid JSON"}));
-            json!({})
-        })
-    } else {
-        json!({})
-    };
+    let meta = read_metadata(&meta_path);
+    // An unknown consent flag counts as set: training then needs consent.json.
+    let unreadable = meta.is_none();
+    if unreadable {
+        diagnostics.push(json!({"severity": "warning", "path": meta_path.to_string_lossy(), "message": "metadata.json is not a readable JSON object; the character is treated as identifiable"}));
+    }
+    let meta = meta.unwrap_or_else(|| json!({}));
     let cid = text(&meta, "character_id")
         .filter(|c| valid_id(c))
         .unwrap_or(dir_name)
@@ -615,7 +628,7 @@ fn read_character(
         lora_scale,
         refs,
         training_photos: list_images(&dir.join("training-set")).len(),
-        identifiable: meta["identifiable"].as_bool() == Some(true),
+        identifiable: unreadable || meta["identifiable"].as_bool() == Some(true),
         has_consent: dir.join("consent.json").exists(),
     }
 }
@@ -1765,15 +1778,18 @@ const HELD: &str = "outcome_unknown";
 fn held_error(rec: &Value) -> RecipeError {
     let reserved = rec["reserved_usd"].as_f64().unwrap_or(0.0);
     if rec["held_settled"].as_bool() == Some(true) {
-        // fal finished the training and charged; its result could not be used. Settled, not retried.
+        // fal finished the training and charged; its result could not be used. Settled, never sent again.
+        let id = rec["training_id"].as_str().unwrap_or("");
+        let next = match text(rec, "lora_url") {
+            Some(url) => format!("The LoRA is at {url}: fix the cause and call train_status with training_id {id} to install it, or add resolve=\"abandon\" to close it."),
+            None => format!("It is not retried. Call train_status with training_id {id} and resolve=\"abandon\" to close it, then train again if you want."),
+        };
         return RecipeError::new(
             HELD,
             format!(
-                "training {} for {} finished at fal but its result could not be used ({}); ${reserved:.2} is counted as spent and it is not retried. Call train_status with training_id {} and resolve=\"abandon\" to close it, then train again if you want.",
-                rec["training_id"].as_str().unwrap_or(""),
+                "training {id} for {} finished at fal but its result could not be used ({}); ${reserved:.2} is counted as spent. {next}",
                 rec["character_id"].as_str().unwrap_or(""),
                 rec["held_cause"]["message"].as_str().unwrap_or("no usable result"),
-                rec["training_id"].as_str().unwrap_or(""),
             ),
         )
         .with_details(json!({
@@ -1781,6 +1797,7 @@ fn held_error(rec: &Value) -> RecipeError {
             "reservation_id": rec["reservation_id"],
             "reserved_usd": rec["reserved_usd"],
             "held_at": rec["held_at"],
+            "lora_url": rec["lora_url"],
             "resolve": ["abandon"],
         }));
     }
@@ -1833,6 +1850,12 @@ fn resolve_held(
     }
     if settled && action == "release" {
         return Err(err("invalid_input", "fal finished this training and charged for it, so it cannot be released; use resolve=\"abandon\""));
+    }
+    // Never resolve a submit that is still in flight; read the record again once it cannot be.
+    let _submit = submit_lock(ctx, rec["character_id"].as_str().unwrap_or(""))?;
+    rec = read_json(path).unwrap_or(rec);
+    if rec["status"].as_str() != Some(HELD) {
+        return Ok(rec);
     }
     let job_id = rec["reservation_id"].as_str().unwrap_or("").to_string();
     let mut conn = store::open(ctx)?;
@@ -1888,49 +1911,96 @@ fn train(ctx: &Context, input: &Value) -> RecipeResult<Value> {
     let trainer = find_trainer(p["trainer"]["id"].as_str())?;
     let plan_id = p["plan_id"].as_str().unwrap_or("");
 
-    // Verify and consume the single-use token for exactly this plan; it approves one run.
-    let approval = rightkit_media_gen_approvals::consume(
+    start_training(
         ctx,
-        &gate,
-        "character_training",
-        plan_id,
-        &training_approval_view(&p),
-        plan_id,
-    )?;
-    let approval = Value::Object(rightkit_media_gen_approvals::approval_fields(&approval));
+        &p,
+        &character,
+        &trainer,
+        // Verify and consume the single-use token for exactly this plan; it approves one run.
+        || {
+            let approval = rightkit_media_gen_approvals::consume(
+                ctx,
+                &gate,
+                "character_training",
+                plan_id,
+                &training_approval_view(&p),
+                plan_id,
+            )?;
+            Ok(Value::Object(
+                rightkit_media_gen_approvals::approval_fields(&approval),
+            ))
+        },
+        |zip: &[u8], name: &str| Ok(upload_bytes(&key, zip, name, "application/zip")?),
+        |endpoint: &str, body: &Value| {
+            fal_post_checked(&format!("{}/{endpoint}", queue_base()), &key, body)
+        },
+    )
+}
 
-    // One live training per approved plan: a retry returns it instead of paying twice.
-    let token = plan_id;
-    if let Ok(rd) = std::fs::read_dir(root(ctx).join("_trainings")) {
-        for e in rd.filter_map(|e| e.ok()) {
-            if let Some(r) = read_json(&e.path()) {
-                // A held training (outcome unknown) blocks a new one for the same plan or character.
-                if r["status"].as_str() == Some(HELD)
-                    && (plan_of(&r) == Some(token)
-                        || r["character_id"].as_str() == Some(character.id.as_str()))
-                {
-                    return Err(held_error(&r));
-                }
-                if plan_of(&r) == Some(token) && !terminal(r["status"].as_str().unwrap_or("")) {
-                    let mut r = r;
-                    r["deduplicated"] = json!(true);
-                    return Ok(r);
-                }
+#[cfg(feature = "commands")]
+/// One submit at a time per character, across processes: the duplicate check, the submit and a
+/// `resolve` of its record never overlap.
+fn submit_lock(ctx: &Context, character_id: &str) -> RecipeResult<rightkit_fs::FileLock> {
+    let dir = root(ctx).join("_locks");
+    std::fs::create_dir_all(&dir).map_err(io)?;
+    let name = format!("{}.lock", &sha256_hex(character_id.as_bytes())[..16]);
+    rightkit_fs::FileLock::try_lock_with(
+        &dir.join(name),
+        rightkit_fs::LockKind::Flock,
+        std::time::Duration::ZERO,
+    )
+    .map_err(|e| {
+        err(
+            "training_busy",
+            format!("a training submit for {character_id} is in progress ({e}); call train_status shortly"),
+        )
+    })
+}
+
+#[cfg(feature = "commands")]
+/// The record that stops a new paid run of this plan: a held one (same plan or character) is an
+/// error, a live one of the same plan is returned instead of paying twice.
+fn live_training(ctx: &Context, plan_id: &str, character_id: &str) -> RecipeResult<Option<Value>> {
+    let Ok(rd) = std::fs::read_dir(root(ctx).join("_trainings")) else {
+        return Ok(None);
+    };
+    for e in rd.filter_map(|e| e.ok()) {
+        if let Some(mut r) = read_json(&e.path()) {
+            // A held training (outcome unknown) blocks a new one for the same plan or character.
+            if r["status"].as_str() == Some(HELD)
+                && (plan_of(&r) == Some(plan_id)
+                    || r["character_id"].as_str() == Some(character_id))
+            {
+                return Err(held_error(&r));
+            }
+            if plan_of(&r) == Some(plan_id) && !terminal(r["status"].as_str().unwrap_or("")) {
+                r["deduplicated"] = json!(true);
+                return Ok(Some(r));
             }
         }
     }
+    Ok(None)
+}
 
-    let training_id = format!(
-        "train_{}",
-        &sha256_hex(format!("{token}|{}", store::now()).as_bytes())[..12]
-    );
-    let job_id = format!("training:{training_id}");
-    let mut conn = store::open(ctx)?;
-    ledger::reserve(&mut conn, &job_id, 1, cost)?;
-    let fail = |conn: &mut _, e: RecipeError| {
-        let _ = ledger::reconcile(conn, &job_id, 1, 0.0);
-        e
-    };
+#[cfg(feature = "commands")]
+/// The paying half of `train`. The duplicate, held and spend-cap refusals come before `consume`,
+/// so they do not spend the approval. The record is written as held before the submit, so a crash,
+/// a failed write or a lost reply leaves the job known, reserved and never sent twice.
+fn start_training(
+    ctx: &Context,
+    p: &Value,
+    character: &Character,
+    trainer: &Value,
+    consume: impl FnOnce() -> RecipeResult<Value>,
+    upload: impl FnOnce(&[u8], &str) -> RecipeResult<String>,
+    post: impl FnOnce(&str, &Value) -> Result<Value, (rightkit_media_gen::GenError, bool)>,
+) -> RecipeResult<Value> {
+    let token = p["plan_id"].as_str().unwrap_or("");
+    let cost = p["predicted_cost_usd"].as_f64().unwrap_or(0.0);
+    let _submit = submit_lock(ctx, &character.id)?;
+    if let Some(running) = live_training(ctx, token, &character.id)? {
+        return Ok(running);
+    }
 
     let ds = inspect_dataset(&character.dir.join("training-set"));
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
@@ -1940,23 +2010,36 @@ fn train(ctx: &Context, input: &Value) -> RecipeResult<Value> {
             .and_then(|n| n.to_str())
             .unwrap_or("file")
             .to_string();
-        match std::fs::read(pth) {
-            Ok(b) => files.push((name, b)),
-            Err(e) => return Err(fail(&mut conn, io(e))),
-        }
+        files.push((name, std::fs::read(pth).map_err(io)?));
     }
-    let zip = match zip_stored(&files) {
-        Ok(z) => z,
-        Err(e) => return Err(fail(&mut conn, io(e))),
+    let zip = zip_stored(&files).map_err(io)?;
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let training_id = format!(
+        "train_{}",
+        &sha256_hex(format!("{token}|{}|{nanos}", store::now()).as_bytes())[..12]
+    );
+    let job_id = format!("training:{training_id}");
+    let mut conn = store::open(ctx)?;
+    ledger::reserve(&mut conn, &job_id, 1, cost)?;
+    // Nothing was sent to the trainer: release the reservation.
+    let fail = |conn: &mut _, e: RecipeError| {
+        let _ = ledger::reconcile(conn, &job_id, 1, 0.0);
+        e
     };
-    let zip_url = match upload_bytes(
-        &key,
+    let approval = match consume() {
+        Ok(a) => a,
+        Err(e) => return Err(fail(&mut conn, e)),
+    };
+    let zip_url = match upload(
         &zip,
         &format!("{}-training-set.zip", character.character_id),
-        "application/zip",
     ) {
         Ok(u) => u,
-        Err(e) => return Err(fail(&mut conn, e.into())),
+        Err(e) => return Err(fail(&mut conn, e)),
     };
 
     let mut body = Map::new();
@@ -1983,52 +2066,11 @@ fn train(ctx: &Context, input: &Value) -> RecipeResult<Value> {
         }
     }
     let endpoint = trainer["endpoint"].as_str().unwrap_or("");
-    let submitted = match fal_post_checked(
-        &format!("{}/{endpoint}", queue_base()),
-        &key,
-        &Value::Object(body),
-    ) {
-        Ok(v) => v,
-        // Connect failure or a definite rejection: nothing was started, so release the reservation.
-        Err((e, false)) => return Err(fail(&mut conn, e.into())),
-        // The POST may have been accepted (timeout or drop after send, 408/429/5xx, unreadable
-        // reply): keep the reservation at its estimate, record the training as held and never
-        // send it again on its own.
-        Err((cause, true)) => {
-            let now = store::now();
-            let held = json!({
-                "training_id": training_id,
-                "status": HELD,
-                "character_id": character.id,
-                "trainer": trainer["id"],
-                "endpoint": endpoint,
-                "base_model": trainer["base_model"],
-                "steps": p["steps"],
-                "predicted_cost_usd": cost,
-                "plan_id": token,
-                "approval": approval,
-                "dataset_hash": p["dataset"]["hash"],
-                "photo_count": p["dataset"]["photo_count"],
-                "uploaded_dataset_url": zip_url,
-                "request_id": Value::Null,
-                "reservation_id": job_id,
-                "reserved_usd": cost,
-                "held_at": now,
-                "held_cause": {"code": cause.code, "message": cause.message},
-                "resolve": ["release", "abandon"],
-                "created_at": now,
-                "updated_at": now,
-            });
-            let mut e = held_error(&held);
-            if let Err(w) = write_json(&training_path(ctx, &training_id), &held) {
-                e.message.push_str(&format!(" The held record could not be written ({}); the reservation {job_id} still stays counted.", w.message));
-            }
-            return Err(e);
-        }
-    };
-    let record = json!({
+    let path = training_path(ctx, &training_id);
+    let now = store::now();
+    let mut record = json!({
         "training_id": training_id,
-        "status": "submitted",
+        "status": HELD,
         "character_id": character.id,
         "trainer": trainer["id"],
         "endpoint": endpoint,
@@ -2040,13 +2082,77 @@ fn train(ctx: &Context, input: &Value) -> RecipeResult<Value> {
         "dataset_hash": p["dataset"]["hash"],
         "photo_count": p["dataset"]["photo_count"],
         "uploaded_dataset_url": zip_url,
-        "request_id": submitted["request_id"],
-        "status_url": submitted["status_url"],
-        "response_url": submitted["response_url"],
-        "created_at": store::now(),
-        "updated_at": store::now(),
+        "request_id": Value::Null,
+        "reservation_id": job_id,
+        "reserved_usd": cost,
+        "held_at": now,
+        "held_cause": {"code": "submit_interrupted", "message": "the submit was started and its answer was never recorded"},
+        "resolve": ["release", "abandon"],
+        "created_at": now,
+        "updated_at": now,
     });
-    write_json(&training_path(ctx, &training_id), &record)?;
+    if let Err(e) = write_json(&path, &record) {
+        return Err(fail(&mut conn, e));
+    }
+    // A held record stays on disk; a failed update of it is only reported.
+    let hold = |mut record: Value, code: &str, message: &str| {
+        record["held_cause"] = json!({"code": code, "message": message});
+        record["updated_at"] = json!(store::now());
+        let mut e = held_error(&record);
+        if let Err(w) = write_json(&path, &record) {
+            e.message.push_str(&format!(" The held record could not be updated ({}); the one written before the submit still holds it.", w.message));
+        }
+        e
+    };
+
+    let submitted = match post(endpoint, &Value::Object(body)) {
+        Ok(v) => v,
+        // Connect failure or a definite rejection: nothing was started, so release the reservation.
+        // If the record cannot be removed it stays held, and `resolve="release"` closes it.
+        Err((e, false)) => {
+            let e = fail(&mut conn, e.into());
+            let _ = std::fs::remove_file(&path);
+            return Err(e);
+        }
+        // The POST may have been accepted (timeout or drop after send, 408/429/5xx, unreadable
+        // reply): keep the reservation at its estimate, hold the training and never send it again
+        // on its own.
+        Err((cause, true)) => return Err(hold(record, &cause.code, &cause.message)),
+    };
+    record["request_id"] = submitted["request_id"].clone();
+    record["status_url"] = submitted["status_url"].clone();
+    record["response_url"] = submitted["response_url"].clone();
+    // Without both addresses the job cannot be polled: it stays held.
+    if text(&submitted, "status_url").is_none() || text(&submitted, "response_url").is_none() {
+        return Err(hold(
+            record,
+            "bad_response",
+            "fal accepted the submit without a status_url and response_url",
+        ));
+    }
+    record["status"] = json!("submitted");
+    record["updated_at"] = json!(store::now());
+    if let Some(o) = record.as_object_mut() {
+        for k in ["held_at", "held_cause", "resolve"] {
+            o.remove(k);
+        }
+    }
+    if let Err(w) = write_json(&path, &record) {
+        let request_id = submitted["request_id"].as_str().unwrap_or("");
+        let status_url = submitted["status_url"].as_str().unwrap_or("");
+        return Err(err(
+            HELD,
+            format!("fal accepted training {training_id} (request {request_id}, status at {status_url}) but its record could not be saved ({}); ${cost:.2} stays reserved as {job_id} and it is not retried.", w.message),
+        )
+        .with_details(json!({
+            "training_id": training_id,
+            "request_id": submitted["request_id"],
+            "status_url": submitted["status_url"],
+            "response_url": submitted["response_url"],
+            "reservation_id": job_id,
+            "reserved_usd": cost,
+        })));
+    }
     Ok(record)
 }
 
@@ -2062,6 +2168,82 @@ fn extract_url(v: &Value) -> Option<String> {
         Value::Array(a) => a.iter().find_map(extract_url),
         _ => None,
     }
+}
+
+#[cfg(feature = "commands")]
+/// Put a finished LoRA into its character: manifest, training log and the audit in
+/// `metadata.json`. Returns a note when `metadata.json` had to be left as it is.
+fn install_lora(ctx: &Context, rec: &Value) -> RecipeResult<Option<String>> {
+    let c = resolve_character(ctx, rec["character_id"].as_str().unwrap_or(""))?;
+    let base = assert_known_base(rec["base_model"].as_str().unwrap_or(""), "training record")?;
+    let url = text(rec, "lora_url")
+        .ok_or_else(|| err("training_result_unusable", "no LoRA URL was recorded"))?;
+    let manifest = json!({
+        "schema_version": "1.0.0",
+        "provider": "fal",
+        "endpoint": rec["endpoint"],
+        "url": url,
+        "scale": 1,
+        "base_model": base,
+        "trained_at": store::now(),
+        "dataset_hash": rec["dataset_hash"],
+        "dataset_photo_count": rec["photo_count"],
+        "steps": rec["steps"],
+        "cost_usd": rec["predicted_cost_usd"],
+        "config_url": rec["config_url"],
+    });
+    write_json(&c.dir.join("lora").join(LORA_MANIFEST), &manifest)?;
+    write_json(
+        &c.dir.join("lora").join("training-log.json"),
+        &json!({"status": "completed", "training": rec, "manifest": manifest}),
+    )?;
+    let meta_path = c.dir.join("metadata.json");
+    let Some(mut meta) = read_metadata(&meta_path) else {
+        return Ok(Some("metadata.json is not a readable JSON object and was left as it is; the training audit is in lora/training-log.json".into()));
+    };
+    meta["training_audit"] = json!({
+        "trainer": rec["trainer"], "steps": rec["steps"], "base_model": base,
+        "dataset_hash": rec["dataset_hash"], "photo_count": rec["photo_count"],
+        "cost_usd": rec["predicted_cost_usd"], "trained_at": store::now(), "output": url,
+    });
+    write_json(&meta_path, &meta)?;
+    Ok(None)
+}
+
+#[cfg(feature = "commands")]
+/// fal finished and charged: settle the reservation and install the LoRA named in
+/// `rec["lora_url"]`. A character that cannot take it leaves the record held (settled) with the
+/// URL, and the next `train_status` installs it without asking fal again.
+fn finish_training(ctx: &Context, path: &Path, mut rec: Value) -> RecipeResult<Value> {
+    let job_id = format!("training:{}", rec["training_id"].as_str().unwrap_or(""));
+    let spent = rec["predicted_cost_usd"].as_f64().unwrap_or(0.0);
+    let mut conn = store::open(ctx)?;
+    let _ = ledger::reconcile(&mut conn, &job_id, 1, spent);
+    if let Some(o) = rec.as_object_mut() {
+        for k in ["note", "held_at", "held_settled", "held_cause", "resolve"] {
+            o.remove(k);
+        }
+    }
+    match install_lora(ctx, &rec) {
+        Ok(note) => {
+            rec["status"] = json!("complete");
+            if let Some(n) = note {
+                rec["note"] = json!(n);
+            }
+        }
+        Err(e) => {
+            rec["status"] = json!(HELD);
+            rec["held_at"] = json!(store::now());
+            rec["held_settled"] = json!(true);
+            rec["held_cause"] = json!({"code": e.code, "message": e.message});
+            rec["reservation_id"] = json!(job_id);
+            rec["reserved_usd"] = json!(spent);
+            rec["resolve"] = json!(["abandon"]);
+        }
+    }
+    rec["updated_at"] = json!(store::now());
+    write_json(path, &rec)?;
+    Ok(rec)
 }
 
 #[cfg(feature = "commands")]
@@ -2104,6 +2286,13 @@ fn train_status(ctx: &Context, input: &Value) -> RecipeResult<Value> {
     }
     // No request id was returned, so fal's queue cannot be asked about it: the user decides.
     if rec["status"].as_str() == Some(HELD) {
+        // A finished LoRA that could not be installed is tried again; nothing is sent to fal.
+        if text(input, "resolve").is_none()
+            && rec["held_settled"].as_bool() == Some(true)
+            && text(&rec, "lora_url").is_some()
+        {
+            return finish_training(ctx, &path, rec);
+        }
         return resolve_held(ctx, &path, rec, text(input, "resolve"));
     }
     let key = fal_key(ctx)?;
@@ -2117,8 +2306,6 @@ fn train_status(ctx: &Context, input: &Value) -> RecipeResult<Value> {
     rec["updated_at"] = json!(store::now());
     if fal_status == "COMPLETED" {
         let (rc, result, rraw) = fal_get(rec["response_url"].as_str().unwrap_or(""), &key)?;
-        let job_id = format!("training:{id}");
-        let mut conn = store::open(ctx)?;
         // fal reported COMPLETED, so the training ran and is charged. A transient answer (408, 429,
         // 5xx) leaves the record as it is for the next status call; any other reply that yields no
         // LoRA URL holds the training with the reservation SETTLED at the prediction. It is never
@@ -2138,46 +2325,14 @@ fn train_status(ctx: &Context, input: &Value) -> RecipeResult<Value> {
         };
         match url {
             Some(url) => {
-                let c = resolve_character(ctx, rec["character_id"].as_str().unwrap_or(""))?;
-                let base =
-                    assert_known_base(rec["base_model"].as_str().unwrap_or(""), "training record")?;
-                let manifest = json!({
-                    "schema_version": "1.0.0",
-                    "provider": "fal",
-                    "endpoint": rec["endpoint"],
-                    "url": url,
-                    "scale": 1,
-                    "base_model": base,
-                    "trained_at": store::now(),
-                    "dataset_hash": rec["dataset_hash"],
-                    "dataset_photo_count": rec["photo_count"],
-                    "steps": rec["steps"],
-                    "cost_usd": rec["predicted_cost_usd"],
-                    "config_url": extract_url(&result["config_file"]),
-                });
-                write_json(&c.dir.join("lora").join(LORA_MANIFEST), &manifest)?;
-                write_json(
-                    &c.dir.join("lora").join("training-log.json"),
-                    &json!({"status": "completed", "training": rec, "manifest": manifest}),
-                )?;
-                let mut meta = read_json(&c.dir.join("metadata.json")).unwrap_or_else(|| json!({}));
-                meta["training_audit"] = json!({
-                    "trainer": rec["trainer"], "steps": rec["steps"], "base_model": base,
-                    "dataset_hash": rec["dataset_hash"], "photo_count": rec["photo_count"],
-                    "cost_usd": rec["predicted_cost_usd"], "trained_at": store::now(), "output": url,
-                });
-                write_json(&c.dir.join("metadata.json"), &meta)?;
-                let _ = ledger::reconcile(
-                    &mut conn,
-                    &job_id,
-                    1,
-                    rec["predicted_cost_usd"].as_f64().unwrap_or(0.0),
-                );
-                rec["status"] = json!("complete");
                 rec["lora_url"] = json!(url);
+                rec["config_url"] = json!(extract_url(&result["config_file"]));
+                return finish_training(ctx, &path, rec);
             }
             None => {
+                let job_id = format!("training:{id}");
                 let spent = rec["predicted_cost_usd"].as_f64().unwrap_or(0.0);
+                let mut conn = store::open(ctx)?;
                 let _ = ledger::reconcile(&mut conn, &job_id, 1, spent);
                 let cause = format!(
                     "result fetch answered {rc}: {}",
@@ -2221,5 +2376,178 @@ pub fn handle(ctx: &Context, name: &str, input: &Value) -> RecipeResult<Value> {
             "unknown_command",
             format!("unknown command: {name}"),
         )),
+    }
+}
+
+#[cfg(all(test, feature = "commands"))]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn fresh(name: &str) -> Context {
+        let dir = std::env::temp_dir().join(format!("rk-characters-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Context::new(dir)
+    }
+
+    fn hero(ctx: &Context) -> Character {
+        create(ctx, &json!({"character_id": "hero"})).unwrap();
+        let c = resolve_character(ctx, "na/hero").unwrap();
+        std::fs::write(c.dir.join("training-set").join("a.png"), b"image").unwrap();
+        c
+    }
+
+    fn planned(cost: f64) -> Value {
+        json!({"plan_id": "ap1_test", "predicted_cost_usd": cost, "steps": 10, "trigger_word": "t",
+               "dataset": {"hash": "sha256:x", "photo_count": 1}})
+    }
+
+    fn accepted() -> Value {
+        json!({"request_id": "r1", "status_url": "https://example.com/s", "response_url": "https://example.com/r"})
+    }
+
+    /// Runs `start_training` with the network replaced; `consumed` says if the approval was spent.
+    fn run(
+        ctx: &Context,
+        c: &Character,
+        cost: f64,
+        consumed: &Cell<bool>,
+        post: impl FnOnce() -> Result<Value, (rightkit_media_gen::GenError, bool)>,
+    ) -> RecipeResult<Value> {
+        start_training(
+            ctx,
+            &planned(cost),
+            c,
+            &find_trainer(None).unwrap(),
+            || {
+                consumed.set(true);
+                Ok(json!({}))
+            },
+            |_: &[u8], _: &str| Ok("https://example.com/set.zip".to_string()),
+            |_: &str, _: &Value| post(),
+        )
+    }
+
+    fn records(ctx: &Context) -> Vec<PathBuf> {
+        std::fs::read_dir(root(ctx).join("_trainings"))
+            .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).collect())
+            .unwrap_or_default()
+    }
+
+    /// `(reserved, settled)` of a training's ledger row.
+    fn row(ctx: &Context, job_id: &str) -> (f64, Option<f64>) {
+        ledger::attempt_row(&store::open(ctx).unwrap(), job_id, 1)
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_record_is_on_disk_before_the_submit_and_a_failed_save_keeps_the_money_held() {
+        let ctx = fresh("save-fails");
+        let c = hero(&ctx);
+        let e = run(&ctx, &c, 1.0, &Cell::new(false), || {
+            let path = records(&ctx).pop().expect("intent record");
+            assert_eq!(read_json(&path).unwrap()["status"], HELD);
+            // A folder in the record's place makes the next write fail.
+            std::fs::remove_file(&path).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            Ok(accepted())
+        })
+        .unwrap_err();
+        assert_eq!(e.code, HELD);
+        let d = e.details.unwrap();
+        assert_eq!(d["status_url"], "https://example.com/s");
+        assert_eq!(
+            row(&ctx, d["reservation_id"].as_str().unwrap()),
+            (1.0, None)
+        );
+    }
+
+    #[test]
+    fn a_second_train_of_a_live_or_held_plan_keeps_its_approval() {
+        let ctx = fresh("dedupe");
+        let c = hero(&ctx);
+        let first = run(&ctx, &c, 1.0, &Cell::new(false), || Ok(accepted())).unwrap();
+        assert_eq!(first["status"], "submitted");
+        assert!(first.get("held_cause").is_none());
+
+        let consumed = Cell::new(false);
+        let again = run(&ctx, &c, 1.0, &consumed, || panic!("sent twice")).unwrap();
+        assert_eq!(again["deduplicated"], true);
+        assert!(!consumed.get());
+
+        let ctx = fresh("held");
+        let c = hero(&ctx);
+        let lost = || Err((rightkit_media_gen::GenError::new("transport", "lost"), true));
+        assert_eq!(
+            run(&ctx, &c, 1.0, &Cell::new(false), lost)
+                .unwrap_err()
+                .code,
+            HELD
+        );
+        let e = run(&ctx, &c, 1.0, &consumed, || panic!("sent twice")).unwrap_err();
+        assert_eq!(e.code, HELD);
+        assert!(!consumed.get());
+    }
+
+    #[test]
+    fn a_daily_cap_refusal_keeps_the_approval_and_a_rejection_releases_the_money() {
+        let ctx = fresh("refusals");
+        let c = hero(&ctx);
+        let consumed = Cell::new(false);
+        run(&ctx, &c, 100.0, &consumed, || panic!("sent")).unwrap_err();
+        assert!(!consumed.get());
+        assert!(records(&ctx).is_empty());
+
+        let rejected = || Err((rightkit_media_gen::GenError::new("http", "400"), false));
+        assert_eq!(
+            run(&ctx, &c, 1.0, &consumed, rejected).unwrap_err().code,
+            "http"
+        );
+        assert!(records(&ctx).is_empty());
+    }
+
+    fn finished(ctx: &Context, character_id: &str) -> (PathBuf, Value) {
+        std::fs::create_dir_all(&ctx.data_dir).unwrap();
+        ledger::reserve(&mut store::open(ctx).unwrap(), "training:train_t", 1, 1.0).unwrap();
+        let rec = json!({"training_id": "train_t", "status": "running", "character_id": character_id,
+                         "base_model": find_trainer(None).unwrap()["base_model"], "predicted_cost_usd": 1.0,
+                         "lora_url": "https://example.com/lora"});
+        let path = training_path(ctx, "train_t");
+        write_json(&path, &rec).unwrap();
+        (path, rec)
+    }
+
+    #[test]
+    fn a_finished_lora_is_kept_and_settled_until_its_character_can_take_it() {
+        let ctx = fresh("no-character");
+        let (path, rec) = finished(&ctx, "na/hero");
+        let held = finish_training(&ctx, &path, rec).unwrap();
+        assert_eq!(held["status"], HELD);
+        assert_eq!(
+            read_json(&path).unwrap()["lora_url"],
+            "https://example.com/lora"
+        );
+        assert_eq!(row(&ctx, "training:train_t"), (1.0, Some(1.0)));
+
+        let c = hero(&ctx);
+        let done = train_status(&ctx, &json!({"training_id": "train_t"})).unwrap();
+        assert_eq!(done["status"], "complete");
+        assert!(c.dir.join("lora").join(LORA_MANIFEST).exists());
+    }
+
+    #[test]
+    fn unreadable_metadata_is_never_rewritten_and_still_needs_consent() {
+        let ctx = fresh("bad-metadata");
+        let c = hero(&ctx);
+        let meta = c.dir.join("metadata.json");
+        std::fs::write(&meta, b"{broken").unwrap();
+        assert!(resolve_character(&ctx, "na/hero").unwrap().identifiable);
+
+        let (path, rec) = finished(&ctx, "na/hero");
+        let done = finish_training(&ctx, &path, rec).unwrap();
+        assert_eq!(done["status"], "complete");
+        assert!(done["note"].is_string());
+        assert_eq!(std::fs::read(&meta).unwrap(), b"{broken");
     }
 }

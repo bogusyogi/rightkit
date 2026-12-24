@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Fixed: character training records are written before the submit, a finished LoRA is kept until it can be installed, unreadable `metadata.json` is left alone and needs consent, duplicate and spend-cap refusals no longer spend the approval, and character brands are the host's. Written, not compiled.
 - Fixed: a refused `templates.save` (wrong `kind`, `slots` or `default_model`) had already replaced the base file of the stored template. The file is now copied last. Not compiled.
 - **Breaking**: requires `rightkit-media-gen` 0.3.0, whose types are in this crate's API.
 - **Breaking**, security: locking a character with `upload: true` needs the user's one-time approval of its images (`character_upload`; `register_approval_kinds` registers the kind). `confirm_fal_upload` grants nothing.
