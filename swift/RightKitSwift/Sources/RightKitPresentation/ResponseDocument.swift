@@ -81,3 +81,38 @@ public struct DisplayReceipt: Sendable, Equatable {
         self.detail = detail
     }
 }
+
+/// How a status or a receipt reads. The host gives each its colour.
+public enum DisplayTone: Sendable, Equatable {
+    case ok, info, warning, problem, idle
+
+    /// Reads a free status text by the words in it.
+    public init(status: String) {
+        let word = status.lowercased()
+        func has(_ words: String...) -> Bool { words.contains { word.contains($0) } }
+        if has("offline", "unavailable") {
+            self = .idle
+        } else if has("refused", "failed") {
+            self = .problem
+        } else if has("online", "nearby", "direct") {
+            self = .ok
+        } else if has("relay") {
+            self = .info
+        } else if has("busy", "connecting", "checking") {
+            self = .warning
+        } else {
+            self = .idle
+        }
+    }
+
+    /// Reads the state of a receipt.
+    public init(receipt state: String) {
+        self = switch state.lowercased() {
+        case "delivered": .ok
+        case "sent": .info
+        case "queued", "held", "unknown", "uncertain": .warning
+        case "refused", "unsupported", "failed": .problem
+        default: .idle
+        }
+    }
+}

@@ -2144,6 +2144,7 @@
         "./inbox",
         "./labels",
         "./levels",
+        "./memoryEngine",
         "./metrics",
         "./monitorModel",
         "./needsYou",
@@ -3750,7 +3751,7 @@
       "pkId": "PK85",
       "id": "ci/consumers/rightkit-context-core/src/main.rs",
       "files": {
-        "Cargo.toml": "639ad9ac257b47161dd4bf889dc43e3305a47fd3a464e59beb8bdc3fd5534b24",
+        "Cargo.toml": "1bd1b965a2076b82cfd57438b0cce130a5b352ac0f25306f2635da015c2f16e9",
         "README.md": "2d88a97c604b733cda0c7b9c16e03adf5c4e04412ba9c9587d107049499a7df3",
         "src/main.rs": "53e9982f855344b26fb515b929d9a03103e14e674a6a0ca39c0dbb2adeecad01"
       }

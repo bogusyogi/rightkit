@@ -259,6 +259,13 @@ extension SettingsNotchState: Decodable {
 }
 
 public extension SettingsNotchState {
+    var isWindows: Bool { SettingsPlatform.isWindows || platform == "windows" }
+
+    /// The published options over the defaults; an empty published list keeps the default.
+    func options(over defaults: [String: [String]]) -> [String: [String]] {
+        defaults.merging(options.filter { !$0.value.isEmpty }) { $1 }
+    }
+
     static func settings(from data: Data) -> [String: SettingsJSON]? {
         struct Only: Decodable {
             var settings: [String: SettingsJSON]?

@@ -4,11 +4,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   isStale,
+  type ChromeSnapshots,
   type CleanupActivity as Activity,
+  type CleanupActivityItem,
   type CleanupApplyResult,
   type CleanupFinding as Finding,
   type CleanupReport as Report,
   type CleanupRestoreResult,
+  type CleanupVolumeFree,
 } from "./api.js";
 import { readKept, writeKept } from "./kept.js";
 
@@ -24,6 +27,67 @@ export type CleanupNote = { tone: "ok" | "warn" | "error"; text: string; detail?
 
 /** A path as the screen shows it: the home folder becomes "~". */
 export const shortPath = (path: string) => path.replace(/^\/Users\/[^/]+/, "~");
+
+/** Keeps the start and the end of a long text, so the result has `max` characters. */
+export function middleEllipsis(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = Math.ceil((max - 1) / 2);
+  const tail = Math.floor((max - 1) / 2);
+  return `${text.slice(0, head)}…${text.slice(text.length - tail)}`;
+}
+
+/** Whether a sum of finding sizes is a floor, a ceiling or exact (null). A partial size wins. */
+export const sizeBound = (xs: readonly Pick<Finding, "partial" | "upper_bound">[]): MoveBound | null =>
+  xs.some((f) => f.partial) ? "lower" : xs.some((f) => f.upper_bound) ? "upper" : null;
+
+export const sizeTotal = (xs: readonly Finding[]) => ({ bytes: xs.reduce((n, f) => n + f.bytes, 0), bound: sizeBound(xs) });
+
+const skippedLines = (skipped: CleanupApplyResult["skipped"]) => skipped.map((s) => `${shortPath(s.path)}: ${s.reason}`);
+
+/** How a move or a restore ended: some items were skipped, all went through with warnings, or all went through. */
+export function moveOutcome(result: CleanupApplyResult | CleanupRestoreResult) {
+  const warnings = result.warnings ?? [];
+  const kind: "partly" | "warned" | "done" = result.skipped.length ? "partly" : warnings.length ? "warned" : "done";
+  return { kind, skipped: skippedLines(result.skipped), warnings };
+}
+
+export type MovedItemState = "restored" | "interrupted" | "inTrash" | "gone";
+
+export const movedItemState = (i: CleanupActivityItem): MovedItemState =>
+  i.restored ? "restored" : i.interrupted ? "interrupted" : i.trash_path ? "inTrash" : "gone";
+
+/** What a past move still holds: items not restored yet, and whether any of them can be. */
+export function restoreState(a: Activity) {
+  const left = a.items.filter((i) => !i.restored);
+  return { left: left.length, restored: a.items.length - left.length, canRestore: left.some((i) => movedItemState(i) === "inTrash") };
+}
+
+/** What a past move has to warn about: it was interrupted, items were left unconfirmed or items were skipped. */
+export function runProblems(a: Pick<Activity, "unknown" | "skipped" | "recovered">): { interrupted: boolean; unknown: number; skipped: number } | null {
+  const unknown = a.unknown ?? 0;
+  const skipped = a.skipped ?? 0;
+  const interrupted = a.recovered === true;
+  return interrupted || unknown > 0 || skipped > 0 ? { interrupted, unknown, skipped } : null;
+}
+
+/** Which way a drive's free space moved, and by how much. */
+export function freeSpaceChange(v: Pick<CleanupVolumeFree, "before_available" | "after_available">): { direction: "more" | "less" | "none"; bytes: number } {
+  const change = v.after_available - v.before_available;
+  return { direction: change > 0 ? "more" : change < 0 ? "less" : "none", bytes: Math.abs(change) };
+}
+
+export function selectionOf(xs: readonly Finding[], selected: ReadonlySet<string>) {
+  const count = xs.filter((f) => selected.has(f.id)).length;
+  return { checked: count === xs.length, indeterminate: count > 0 && count < xs.length };
+}
+
+/** The change since the last count (null when there is none to show) and the size claim the reading supports. */
+export function snapshotReading(info: ChromeSnapshots): { change: number | null; claim: "apparent" | "nothing" | "gain" } {
+  return {
+    change: info.since_at != null && info.since_count != null ? info.count - info.since_count || null : null,
+    claim: !info.reclaimable_known ? "apparent" : info.reclaimable_bytes === 0 ? "nothing" : "gain",
+  };
+}
 
 const movable = (f: Finding) =>
   f.eligible && f.action === "Move to Trash" && (f.risk === "safe" || f.risk === "review") && !!f.dev && !!f.ino;
@@ -185,7 +249,7 @@ export function useCleanupScreen({ autoScan = true, notes }: { autoScan?: boolea
       const sent = picked.filter(movable);
       const result = await api.cleanupApply(sent);
       if (result.activity_id) {
-        const bound: MoveBound | null = sent.some((f) => f.partial) ? "lower" : sent.some((f) => f.upper_bound) ? "upper" : null;
+        const bound = sizeBound(sent);
         if (bound) {
           const next = { ...bounds, [result.activity_id]: bound };
           setBounds(next);
@@ -210,7 +274,7 @@ export function useCleanupScreen({ autoScan = true, notes }: { autoScan?: boolea
         return next;
       });
       const result = await api.cleanupRestore(id);
-      const detail = result.skipped.map((s) => `${shortPath(s.path)}: ${s.reason}`).join("\n");
+      const detail = skippedLines(result.skipped).join("\n");
       if (result.skipped.length) setRestoreIssue((prev) => ({ ...prev, [id]: detail }));
       setNote(notes.restored(result));
       await loadHistory();

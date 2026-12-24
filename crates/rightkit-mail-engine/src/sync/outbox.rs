@@ -1,7 +1,7 @@
 use super::*;
 
 /// Which outbox rows a drain should pick up. `send_outbox_batch` filters
-/// `list_outbox()` down to this predicate before applying `cap`.
+/// `list_outbox_all()` down to this predicate before applying `cap`.
 #[derive(Clone, Copy)]
 pub(crate) enum OutboxFilter {
     /// `dispatch_scheduled_sends`: scheduled rows whose `send_at` has passed.
@@ -83,7 +83,7 @@ pub(crate) async fn send_outbox_batch(
     };
     let repos = crate::runtime::repos::build_repos(app.clone());
     let candidates: Vec<(String, String, String)> = {
-        let rows = match repos.read.list_outbox().await {
+        let rows = match repos.read.list_outbox_all().await {
             Ok(v) => v,
             Err(_) => return (0, 0),
         };
