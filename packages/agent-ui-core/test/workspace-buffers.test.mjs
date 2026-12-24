@@ -23,6 +23,17 @@ test("typed LF text takes CRLF only from a baseline that is all CRLF", () => {
   assert.equal(typed("a\nb"), "x\ny");
 });
 
+test("an edit to a file with mixed line ends keeps the end of every line it left alone", () => {
+  const typed = (content) => {
+    disposeEditorBuffer("mixed");
+    registerEditorBuffer("mixed", "/repo", "a.txt", "a\r\nb\nc\r\nd");
+    useEditorBufferStore.getState().updateContent("mixed", content);
+    return getEditorBuffer("mixed").content;
+  };
+  assert.equal(typed("a\nb\nC\nd"), "a\r\nb\nC\r\nd");
+  assert.equal(typed("a\nb\nnew\nc\nd"), "a\r\nb\nnew\r\nc\r\nd");
+  assert.equal(typed("a\nb\nc\nd"), "a\r\nb\nc\r\nd");
+});
 test("a buffer keeps its draft and view state across tab changes and renames", () => {
   registerEditorBuffer("tab-1", "/repo", "src/a.ts");
   useEditorBufferStore.getState().updateContent("tab-1", "draft");

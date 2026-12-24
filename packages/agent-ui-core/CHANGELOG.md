@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- A message could go out before the mode just picked reached the daemon; `sendMessage`, `orchestrate` and `runCommand` now wait for it and send nothing if it failed. Not compiled.
+- Approving a plan or running a slash command changed the mode unseen; `resolvePlan` and `runCommand` now ask views to read it again (`subscribePermissionModeReads`). Not compiled.
+- One edit to a file with mixed line ends turned every CRLF into LF; lines the edit left alone now keep their own end. Not compiled.
 - One edit turned every CRLF of a file into LF; `keepLineEndings` keeps an all-CRLF file so. Not compiled.
 - Editing a saved connection lost its private-network trust, headers and models; profiles now carry them. Not compiled.
 - A session showed "Ask first" whatever its mode; `permissionLabel(null)` is empty and `SessionRow` has `permissionMode`. Not compiled.

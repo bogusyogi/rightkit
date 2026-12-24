@@ -7,6 +7,7 @@ import {
   interruptRun,
   killExecutionProcess,
   orchestrate,
+  permissionModeSettled,
   rewindSession,
   runCommand,
   sendMessage,
@@ -372,6 +373,7 @@ export function useAppInteractionActions({
       composerState.rememberPrompt(text);
       composerState.clear();
       try {
+        if (selected) await permissionModeSettled(selected.id);
         await driverSend(text, undefined, attachments.length ? attachments : undefined);
       } catch (err) {
         restorePrompt({ text, attachments, references }, attachments.length > 0);

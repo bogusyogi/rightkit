@@ -9,6 +9,7 @@ import {
   STREAM_REVISION_2_ENABLED,
   parseNonLiveStreamBody,
 } from "../connection/streamRevision2.js";
+import { permissionModeSettled } from "./permissionModeWrites.js";
 
 export async function orchestrate(
   config: DaemonConfig,
@@ -17,6 +18,7 @@ export async function orchestrate(
   dryRun = false,
   requestLabel?: string,
 ): Promise<void> {
+  await permissionModeSettled(sessionId);
   await requestDaemonApi(config, "postSessionsByIdOrchestrate", {
     pathParams: { id: sessionId },
     body: { goal, dryRun, requestLabel },
@@ -32,6 +34,7 @@ export async function sendMessage(
   workspaceRoot?: string,
   references?: ReferenceMeta[],
 ): Promise<void> {
+  await permissionModeSettled(sessionId);
   await requestDaemonApi(config, "postSessionsByIdMessages", {
     pathParams: { id: sessionId },
     body: {

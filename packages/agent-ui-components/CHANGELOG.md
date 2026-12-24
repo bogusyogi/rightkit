@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- The shown permission mode stayed old after a plan approval, a slash command or a turn; it is now read again each time. Not compiled.
+- After reading the away digest, everything watched since still counted as missed; the place follows the transcript again. Not compiled.
+- A browser refusal from one chat stayed on screen in the next; switching chats now clears it. Not compiled.
 - The file tree jumped to the active row on a folder click or file change, and Enter opened a row other than the focused one; it now scrolls only when the active row moves, and a clicked or focused row is active. Not compiled.
 - The browser address, zoom, viewport and profile fields were overwritten while typing; they now change only when the value does. Not compiled.
 - Review showed "no diff body available" after the agent used a tool; the open diff is now read again. Not compiled.

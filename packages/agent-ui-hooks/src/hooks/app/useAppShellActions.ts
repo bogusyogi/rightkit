@@ -1,6 +1,8 @@
 import { pickFile, pickFolder } from "@rightkit/tauri/dialog";
 import type React from "react";
+import { useRef } from "react";
 import {
+  permissionModeWritePending,
   setPermissionMode,
   switchGitBranch,
   type Attachment,
@@ -77,6 +79,8 @@ export function useAppShellActions(params: UseAppShellActionsParams) {
     composerState,
     confirm,
   } = params;
+  const shownSessionRef = useRef<string | null>(selected?.id ?? null);
+  shownSessionRef.current = selected?.id ?? null;
 
   function setWorkspace(path: string) {
     setWorkspaceRoot(path);
@@ -135,17 +139,21 @@ export function useAppShellActions(params: UseAppShellActionsParams) {
   }
 
   async function selectPermissionMode(next: PermissionMode) {
-    if (!config || next === permissionMode) return;
+    if (!config) return;
     if (!selected) {
       setStatus("Send a first message, then change the permission mode");
       return;
     }
+    const sessionId = selected.id;
     setPermissionModeState(next);
     try {
-      await setPermissionMode(config, selected.id, next);
+      await setPermissionMode(config, sessionId, next);
       setStatus(`Permission mode: ${permissionLabel(next)}`);
     } catch (err) {
-      setPermissionModeState(permissionMode);
+      // Another chat may be on screen by now, or a later pick on its way: theirs stays.
+      if (shownSessionRef.current === sessionId && !permissionModeWritePending(sessionId)) {
+        setPermissionModeState(permissionMode);
+      }
       setStatus(messageOf(err, "Permission mode failed"));
     }
   }

@@ -91,7 +91,9 @@ test("a refused save keeps its reason until the next edit", async () => {
   await act(async () => { await api.save(); });
   assert.equal(api.status, "error");
   assert.match(api.reason, /415/);
+  assert.equal(api.saveFailed, true);
   await act(async () => api.setContent("mine again"));
+  assert.equal(api.saveFailed, false);
   assert.equal(api.status, "ready");
   assert.equal(api.reason, null);
 });

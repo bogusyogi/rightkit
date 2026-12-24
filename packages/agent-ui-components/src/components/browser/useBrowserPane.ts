@@ -55,6 +55,9 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
   const hostSessionId = props.sessionId;
   const liveSession = summary?.sessions.find((session) => session.sessionId === selectedSession);
   const humanLease = liveSession?.controlLease?.owner === "workspace-user";
+  const [actionError, setActionError] = useState<string | null>(null);
+  const hostRef = useRef(hostSessionId);
+  hostRef.current = hostSessionId;
 
   // What the address field was last given. Other text in it is the user's and is not overwritten.
   const shownAddress = useRef<{ session: string | null; url: string }>({ session: null, url: "" });
@@ -65,6 +68,7 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
     setSelectedSession(null);
     setUrl("");
     setAnnotationLocator(undefined);
+    setActionError(null);
   }, [hostSessionId, resetBrowserStore]);
 
   useEffect(() => {
@@ -222,14 +226,15 @@ export function useBrowserPane(options: UseBrowserPaneOptions) {
   };
 
   // The host calls these with `void`. A refusal is kept here: the next poll clears the store's error.
-  const [actionError, setActionError] = useState<string | null>(null);
   const reported = <A extends unknown[]>(run: (...args: A) => Promise<unknown>) =>
     async (...args: A): Promise<void> => {
+      const host = hostSessionId;
       setActionError(null);
       try {
         await run(...args);
       } catch (error) {
-        setActionError(browserErrorMessage(error));
+        // A refusal that arrives after a chat switch belongs to the chat that asked.
+        if (hostRef.current === host) setActionError(browserErrorMessage(error));
       }
     };
 

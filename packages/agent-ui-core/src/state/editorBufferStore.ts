@@ -52,13 +52,33 @@ export interface EditorBuffer {
 }
 
 /**
- * A textarea gives back LF line ends. When every line of `baseline` ends CRLF, so does every line of
- * `content`; a mixed or LF baseline leaves the text as it is.
+ * A textarea gives back LF line ends, so CRLF comes from `baseline`: a line the edit left alone, counted
+ * from the start or the end, keeps its own end. A changed line keeps the end at its place, or takes the
+ * commoner one when lines were added or removed. An LF baseline leaves the text as it is.
  */
 export function keepLineEndings(content: string, baseline: string): string {
-  const lines = baseline.split("\n").length - 1;
-  if (lines === 0 || baseline.split("\r\n").length - 1 !== lines) return content;
-  return content.replace(/\r?\n/g, "\r\n");
+  if (!baseline.includes("\r\n")) return content;
+  // Lines at even places, the end of each after it; the last line has none.
+  const was = baseline.split(/(\r?\n)/);
+  const now = content.split(/(\r?\n)/);
+  const oldEnds = was.length >> 1;
+  const newEnds = now.length >> 1;
+  const shorter = Math.min(oldEnds, newEnds);
+  let head = 0;
+  while (head < shorter && now[2 * head] === was[2 * head]) head += 1;
+  let tail = 0;
+  while (tail <= shorter - head && now[now.length - 1 - 2 * tail] === was[was.length - 1 - 2 * tail]) tail += 1;
+  const crlf = baseline.split("\r\n").length - 1;
+  const common = crlf * 2 > oldEnds ? "\r\n" : "\n";
+  for (let line = 0; line < newEnds; line += 1) {
+    const fromLast = newEnds - line;
+    let from: number | null = null;
+    if (line < head) from = line;
+    else if (fromLast < tail) from = oldEnds - fromLast;
+    else if (oldEnds === newEnds) from = line;
+    now[2 * line + 1] = from === null ? common : was[2 * from + 1];
+  }
+  return now.join("");
 }
 
 export type ExternalChangeOutcome = "none" | "reload" | "flag";

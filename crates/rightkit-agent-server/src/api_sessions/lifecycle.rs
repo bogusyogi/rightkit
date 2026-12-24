@@ -2541,6 +2541,16 @@ mod stored_row_permission_mode_tests {
                 .await
                 .expect("binding row");
             assert_eq!(bound["permissionMode"], *expected, "binding row {id}");
+            // The session a message wakes, with no mode from the client, runs in that mode.
+            let live = state
+                .resume_session(id)
+                .await
+                .unwrap_or_else(|| panic!("{id} resumes"));
+            assert_eq!(
+                crate::api::session_row(&live)["permissionMode"],
+                *expected,
+                "resumed {id}"
+            );
         }
     }
 

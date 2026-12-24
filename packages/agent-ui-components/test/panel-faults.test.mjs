@@ -26,6 +26,8 @@ const { useConnectionSwitcher } = await import("@rightkit/agent-ui-components/ho
 const { useComposerSubmit } = await import("@rightkit/agent-ui-components/hooks/composer/useComposerSubmit");
 const { useAppEffects } = await import("@rightkit/agent-ui-components/hooks/app/useAppEffects");
 const { useCliAccountProfiles } = await import("@rightkit/agent-ui-components/hooks/app/useCliAccountProfiles");
+const { useAppAdminActions } = await import("@rightkit/agent-ui-components/hooks/app/useAppAdminActions");
+const { resolvePlan, runCommand, setPermissionMode } = await import("@rightkit/agent-ui-core/lib/daemon");
 const { useBrowserWorkspaceStore } = await import("@rightkit/agent-ui-core/state/browserStore");
 const { useWorkspaceStore } = await import("@rightkit/agent-ui-core/state/workspaceStore");
 const { defaultToastBus } = await import("@rightkit/react-shell");
@@ -224,6 +226,91 @@ test("a reopened session shows its own permission mode", async () => {
   await mount(() => useAppEffects(effects({ config, selectedSessionId: "s1", setPermissionModeState })));
   await until(() => mode === "plan");
   assert.equal(calls.filter((call) => call.method !== "GET").length, 0);
+});
+
+test("the shown mode follows the daemon after a plan decision, a slash command and a turn", async () => {
+  let stored = "plan";
+  answer = (call) => {
+    if (call.path === "/sessions") return [{ id: "m1", permissionMode: stored }];
+    return call.path === "/commands/execute" ? { action: "none", output: "", success: true } : {};
+  };
+  let mode = null;
+  const setPermissionModeState = (next) => { mode = next; };
+  const at = (isWorking) => effects({ config, selectedSessionId: "m1", setPermissionModeState, isWorking });
+  await mount((value) => useAppEffects(value), at(true));
+  await until(() => mode === "plan");
+  stored = "accept-edits";
+  await act(async () => resolvePlan(config, "m1", "p1", true));
+  await until(() => mode === "accept-edits");
+  stored = "ask";
+  await act(async () => { await runCommand(config, "m1", "/ask", {}); });
+  await until(() => mode === "ask");
+  stored = "plan";
+  await rerender(at(false));
+  await until(() => mode === "plan");
+});
+
+test("a mode read while a pick is on its way does not replace the pick", async () => {
+  let release;
+  answer = (call) =>
+    call.method === "GET" ? [{ id: "m2", permissionMode: "ask" }] : new Promise((resolve) => { release = resolve; });
+  let mode = null;
+  const setPermissionModeState = (next) => { mode = next; };
+  const at = (isWorking) => effects({ config, selectedSessionId: "m2", setPermissionModeState, isWorking });
+  await mount((value) => useAppEffects(value), at(false));
+  await until(() => mode === "ask");
+  const picked = setPermissionMode(config, "m2", "plan");
+  mode = "plan";
+  const reads = () => calls.filter((call) => call.method === "GET").length;
+  const before = reads();
+  await rerender(at(true));
+  await until(() => reads() > before && release);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  assert.equal(mode, "plan");
+  release({});
+  await act(async () => picked);
+});
+
+test("after the away digest is fetched the place follows the transcript again", async () => {
+  let cursor;
+  answer = () => ({ nextIndex: 7, hasActivity: true });
+  const setAwaySummaryCursor = (value) => { cursor = value; };
+  const at = (selectedSessionId, messagesLength) =>
+    effects({ config, selected: { id: selectedSessionId }, selectedSessionId, messagesLength, awaySummaryCursor: 0, setAwaySummaryCursor });
+  await mount((value) => {
+    useAppEffects(effects({ selectedSessionId: value.selectedSessionId, messagesLength: value.messagesLength, setAwaySummaryCursor }));
+    return useAppAdminActions(value);
+  }, at("w1", 0));
+  for (const [session, length] of [["w1", 4], ["w2", 4], ["w2", 2], ["w1", 2], ["w1", 0], ["w1", 7]]) {
+    await rerender(at(session, length));
+  }
+  await act(async () => api.loadAwaySummary());
+  await rerender(at("w1", 8));
+  assert.equal(cursor, 8);
+});
+
+test("a refused browser action is not carried into the next chat", async () => {
+  let release;
+  const refusal = () => new Response(JSON.stringify({ error: "no browser" }), { status: 500 });
+  answer = (call) => (call.method === "GET" ? new Promise(() => {}) : new Promise((resolve) => { release = resolve; }));
+  useBrowserWorkspaceStore.getState().reset();
+  await mount((sessionId) => useBrowserPane({ baseUrl: config.url, token: config.token, sessionId }), "c1");
+  let pending;
+  release = undefined;
+  await act(async () => { pending = api.ws.pause(); });
+  await until(() => release);
+  release(refusal());
+  await act(async () => pending);
+  assert.ok(api.lastError);
+  await rerender("c2");
+  assert.equal(api.lastError, null);
+  release = undefined;
+  await act(async () => { pending = api.ws.pause(); });
+  await until(() => release);
+  await rerender("c3");
+  release(refusal());
+  await act(async () => pending);
+  assert.equal(api.lastError, null);
 });
 
 test("a sign-in that does not start rejects with a reason", async () => {

@@ -1,7 +1,7 @@
 import { listen } from "@rightkit/agent-ui-core/host/tauriHost";
 import { invoke } from "@rightkit/agent-ui-core/host/tauriHost";
 import { useDismiss } from "@rightkit/platform-ui/headless";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { registerShortcut } from "@rightkit/agent-ui-core/lib/shortcuts/dispatcher";
 import { useEscapeOwner } from "@rightkit/react-shell/react";
 import {
@@ -9,6 +9,9 @@ import {
   getSystemUsername,
   isTauriHost,
   listSessions,
+  permissionModeReadVersion,
+  subscribePermissionModeReads,
+  watchPermissionModeWrites,
   type PermissionMode,
 } from "@rightkit/agent-ui-core/lib/daemon";
 import type { PendingApproval } from "@rightkit/agent-ui-hooks/hooks/useApprovals";
@@ -23,6 +26,7 @@ import type {
 } from "@rightkit/agent-ui-core/lib/types";
 import { hostAppSlug } from "../../appSlug.js";
 import { usePermissionsStore } from "../../state/permissionsStore.js";
+import { awayDigestRead } from "./awayDigestRead.js";
 import { setVisibleInterval } from "@rightkit/agent-ui-core/lib/visibleInterval";
 
 /**
@@ -309,11 +313,14 @@ export function useAppEffects(params: {
     away.length = messagesLength;
     if (away.arriving) {
       away.arriving = false;
+      awayDigestRead.delete(selectedSessionId);
       const seen = away.seen.get(selectedSessionId) ?? messagesLength;
       away.behind = messagesLength > seen;
       setAwaySummaryCursor(Math.min(seen, messagesLength));
-    } else if (!away.behind) {
-      setAwaySummaryCursor(messagesLength);
+    } else {
+      // Having fetched the digest, the user has caught up: follow the transcript again.
+      if (awayDigestRead.delete(selectedSessionId)) away.behind = false;
+      if (!away.behind) setAwaySummaryCursor(messagesLength);
     }
   }, [messagesLength, selectedSessionId, setAwaySummary, setAwaySummaryCursor]);
 
@@ -395,14 +402,21 @@ export function useAppEffects(params: {
     setUsagePromptTokens,
   ]);
 
+  const modeReads = useSyncExternalStore(
+    subscribePermissionModeReads,
+    permissionModeReadVersion,
+    permissionModeReadVersion,
+  );
+  // Read when a chat opens, when a turn starts or ends, and when the daemon may have changed the mode.
   useEffect(() => {
     if (!config || !selectedSessionId) return;
     let cancelled = false;
+    const current = watchPermissionModeWrites(selectedSessionId);
     void listSessions(config)
       .then((rows) => {
         const mode = rows.find((row) => row.id === selectedSessionId)?.permissionMode;
-        // A mode picked while this was loading stays.
-        if (!cancelled && mode) setPermissionModeState((current) => current ?? mode);
+        // A pick made or still on its way stays.
+        if (!cancelled && mode && current()) setPermissionModeState(mode);
       })
       .catch((err) => {
         if (!cancelled) setStatus(messageOf(err, "Permission mode could not be read"));
@@ -410,7 +424,7 @@ export function useAppEffects(params: {
     return () => {
       cancelled = true;
     };
-  }, [config?.url, config?.token, selectedSessionId, setPermissionModeState]);
+  }, [config?.url, config?.token, selectedSessionId, setPermissionModeState, isWorking, modeReads]);
 
   const anyMenuOpen = showRunMenu || showWorkspaceMenu || showBranchMenu;
   const closeMenus = () => {

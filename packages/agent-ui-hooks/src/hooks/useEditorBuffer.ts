@@ -38,6 +38,8 @@ export interface UseEditorBufferResult {
   loaded: boolean;
   loading: boolean;
   externalChanged: boolean;
+  /** `status` is "error" because a save failed, not a read: saving again is safe. */
+  saveFailed: boolean;
   viewState: EditorViewState | null;
   setContent: (content: string) => void;
   setViewState: (viewState: EditorViewState | null) => void;
@@ -97,7 +99,7 @@ export function useEditorBuffer({
   const shownRef = useRef(stableBufferId);
   shownRef.current = stableBufferId;
   const savingRef = useRef<Promise<unknown>>(Promise.resolve());
-  // The status shows a refused save; the next edit makes the draft saveable again.
+  // The status shows a failed save, until the next edit or save.
   const refusedRef = useRef(false);
 
   useEffect(() => {
@@ -316,6 +318,7 @@ export function useEditorBuffer({
     loaded: buffer?.loaded ?? false,
     loading: buffer?.loading ?? false,
     externalChanged: buffer?.externalChanged ?? false,
+    saveFailed: status === "error" && refusedRef.current,
     viewState: buffer?.viewState ?? null,
     setContent,
     setViewState,
