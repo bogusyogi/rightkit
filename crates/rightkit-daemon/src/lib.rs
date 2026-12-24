@@ -60,6 +60,7 @@ mod fail_limit;
 pub mod hang_dump;
 pub mod heartbeat;
 mod host_call;
+pub mod host_link;
 mod host_identity;
 mod incumbent;
 pub mod inflight;
