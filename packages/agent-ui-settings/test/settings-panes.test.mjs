@@ -17,6 +17,13 @@ import { proposalFacts, skillState } from "../dist/components/settings/tabs/skil
 import { canSaveLspServers, serversAwaitingApproval } from "../dist/components/settings/lsp/lspServers.js";
 import { launchAtLoginState } from "../dist/hooks/useLaunchAtLogin.js";
 import { canGrantBrowserConsent } from "../dist/hooks/useBrowserConsent.js";
+import { registryHealthState } from "../dist/components/settings/marketplace/registryHealth.js";
+import { skillRowState } from "../dist/components/settings/marketplace/skillInstall.js";
+import { mcpRowState } from "../dist/components/settings/marketplace/mcpDiscover.js";
+import { isToolsetDeleting, toolsetDeleteKey } from "../dist/components/settings/tools/toolsetDraft.js";
+import { skillInvocationLabel, verdictOutcome } from "../dist/components/settings/tabs/skills/skillViews.js";
+import { consentDomains } from "../dist/hooks/browserConsentStatus.js";
+import { chatSmokeResultMessage, probeResultMessage } from "../dist/components/settings/tabs/models/smokeCandidate.js";
 const render = (component, props) => renderToStaticMarkup(h(component, props));
 const has = (html, ...texts) => texts.forEach((text) => assert.ok(html.includes(text), text));
 function withStorage(entries, run) {
@@ -204,4 +211,54 @@ test("Telegram without a token is blocked, and bindings follow the store rather 
   assert.deepEqual([readiness.bot, readiness.bindings, readiness.activeChats], ["block", "pass", "warn"]);
   assert.equal(telegramReadiness({ ...status, tokenConfigured: true }).bot, "warn");
   assert.equal(telegramReadiness({ ...status, tokenConfigured: true, allowedUserCount: 1 }).bot, "pass");
+});
+
+test("a registry is unknown until it answers", () => {
+  assert.equal(registryHealthState(null), "unknown");
+  assert.equal(registryHealthState(undefined), "unknown");
+  assert.equal(registryHealthState({ available: true }), "available");
+  assert.equal(registryHealthState({ available: false }), "unavailable");
+});
+
+test("only a safe, new, idle skill or server can be installed", () => {
+  const skill = { id: "a/b/review", skillId: "review" };
+  assert.equal(skillRowState(skill, [], null).canInstall, true);
+  assert.equal(skillRowState(skill, ["review"], null).canInstall, false);
+  assert.equal(skillRowState(skill, [], skill.id).canInstall, false);
+  const server = { name: "files", remotes: [], packages: [{ identifier: "@x/files" }] };
+  assert.equal(mcpRowState(server, [], "claude", null).canInstall, true);
+  assert.equal(mcpRowState(server, [{ args: ["@x/files"] }], "claude", null).canInstall, false);
+  assert.equal(mcpRowState(server, [], "claude", "files").canInstall, false);
+});
+
+test("the toolset being deleted is the one its key names", () => {
+  assert.equal(isToolsetDeleting(toolsetDeleteKey("core"), "core"), true);
+  assert.equal(isToolsetDeleting(toolsetDeleteKey("core"), "other"), false);
+  assert.equal(isToolsetDeleting(null, "core"), false);
+});
+
+test("a skill is named by who may start it, and a proposal by its verdict", () => {
+  const labels = { userOnly: "user", model: "model" };
+  assert.equal(skillInvocationLabel({ disableModelInvocation: true, trigger: "/x" }, labels), "user");
+  assert.equal(skillInvocationLabel({ trigger: "/x" }, labels), "/x");
+  assert.equal(skillInvocationLabel({ trigger: "" }, labels), "model");
+  assert.equal(verdictOutcome(null), "none");
+  assert.equal(verdictOutcome({ passed: true }), "passed");
+  assert.equal(verdictOutcome({ passed: false }), "failed");
+});
+
+test("a consent without domains covers them all", () => {
+  assert.equal(consentDomains({ domains: null }, "all"), "all");
+  assert.equal(consentDomains({ domains: ["a.com", "b.com"] }, "all"), "a.com, b.com");
+});
+
+test("a probe and a chat smoke say what answered, or why not", () => {
+  const probe = { passed: (count, models) => `${count}: ${models}`, noModels: "none", failed: "failed" };
+  assert.equal(probeResultMessage({ ok: true, modelCount: 1, models: ["a"] }, probe), "1: a");
+  assert.equal(probeResultMessage({ ok: true, modelCount: 0, models: [] }, probe), "0: none");
+  assert.equal(probeResultMessage({ ok: false, modelCount: 0, models: [], error: "refused" }, probe), "refused");
+  assert.equal(probeResultMessage({ ok: false, modelCount: 0, models: [] }, probe), "failed");
+  const chat = { passed: (model, reply) => `${model}: ${reply}`, emptyReply: "empty", failed: "failed" };
+  assert.equal(chatSmokeResultMessage({ ok: true, model: "m", responsePreview: "" }, chat), "m: empty");
+  assert.equal(chatSmokeResultMessage({ ok: false, model: "m", error: null }, chat), "failed");
 });

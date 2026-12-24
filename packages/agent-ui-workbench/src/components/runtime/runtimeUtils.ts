@@ -274,3 +274,8 @@ export function rolloutStageTone(stage: string | null | undefined): "warn" | "go
   if (key === "partial" || key === "full") return "good";
   return key === "rolledback" ? "danger" : "neutral";
 }
+
+/** Who a message went to: a message with no target went to every session. */
+export function messageTargetText(message: { targetSessionId?: string | null }, broadcast: string): string {
+  return message.targetSessionId || broadcast;
+}

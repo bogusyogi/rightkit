@@ -10,6 +10,10 @@ import { FINDING_GROUPS, isCouncilJoinLink, isTerminalFinding, receiptAnchor } f
 import { mopRateTier, scoreTier } from "../dist/components/runtime/scoreTier.js";
 import { benchmarkRepeatsAllowed } from "../dist/components/runtime/useBenchmarkForm.js";
 import { workspaceFileActions } from "../dist/components/runtime/useWorkspaceFileViewer.js";
+import { runtimeLabel } from "../dist/components/runtime/runtimeTabs.js";
+import { messageTargetText } from "../dist/components/runtime/runtimeUtils.js";
+import { canOpenRunArtifact } from "../dist/components/runtime/recipeRules.js";
+import { canBindSessionSpec } from "../dist/components/runtime/specs/derivations.js";
 const pick = (actual, expected) => assert.deepEqual(Object.fromEntries(Object.keys(expected).map((key) => [key, actual[key]])), expected);
 test("a unified diff tracks old and new line numbers", () => {
   const rows = parseDiffRows(["@@ -10,2 +10,3 @@", " context", "-old line", "+new line", "+extra line"].join("\n"));
@@ -147,4 +151,22 @@ test("only a ready, changed and settled buffer can be saved", () => {
   assert.deepEqual(workspaceFileActions({ ...buffer, status: "error", saveFailed: true }), { canRevert: true, canSave: true });
   assert.deepEqual(workspaceFileActions({ ...buffer, dirty: false }), { canRevert: false, canSave: false });
   assert.deepEqual(workspaceFileActions({ ...buffer, loading: true }), { canRevert: false, canSave: false });
+});
+
+test("a host's own view name wins over the shared one", () => {
+  assert.equal(runtimeLabel("room"), "Review Room");
+  assert.equal(runtimeLabel("room", { room: "Room" }), "Room");
+  assert.equal(runtimeLabel("specs", { room: "Room" }), "Specs");
+});
+
+test("a message with no target went to everyone", () => {
+  assert.equal(messageTargetText({ targetSessionId: null }, "all"), "all");
+  assert.equal(messageTargetText({ targetSessionId: "s2" }, "all"), "s2");
+});
+
+test("only a run with an artifact opens one, and a bound spec is not bound again", () => {
+  assert.equal(canOpenRunArtifact({ resultArtifactId: null }), false);
+  assert.equal(canOpenRunArtifact({ resultArtifactId: "a1" }), true);
+  assert.equal(canBindSessionSpec({ selectedIsBound: true }), false);
+  assert.equal(canBindSessionSpec({ selectedIsBound: false }), true);
 });
