@@ -1,7 +1,7 @@
 //! Native transactional container over the existing sealed vault records.
 //!
 //! SQLite never receives unlocked keys or item bodies. Collection and root envelopes remain
-//! in the sealed header, and each sealed item is addressable by its existing opaque id.
+//! in the sealed header, and opaque item ids address their sealed revision rows.
 //! This layer does not add cryptographic guarantees or replace the portable vault format.
 
 use std::collections::BTreeSet;
@@ -17,18 +17,20 @@ use rightkit_db::{DbOptions, DurabilityProfile, JournalSelect};
 use rightkit_fs::AtomicWriter;
 use serde::Serialize;
 
-use super::{validate, validate_item, StoredItem, VaultFile, FILE_FORMAT_V2, MAX_VAULT_BYTES};
+use super::{
+    validate, validate_item, StoredItem, StoredRevision, VaultFile, FILE_FORMAT_V2, MAX_VAULT_BYTES,
+};
 use crate::{Error, Result};
 
 const MAGIC: &[u8; 16] = b"SQLite format 3\0";
 const APP_ID: i64 = 0x52504b52;
-const SCHEMA: i64 = 1;
+const SCHEMA: i64 = 2;
 // Deliberately stricter than the aggregate portable cap: large single records or
 // headers refuse explicitly rather than exceeding a native provider's read budget.
 // They remain restorable by the portable path; do not activate this backend for a
 // vault until its exact staged export has passed.
 const MAX_HEADER_BYTES: usize = 8 * 1024 * 1024;
-const MAX_ITEM_BYTES: usize = 16 * 1024 * 1024;
+const MAX_REVISION_BYTES: usize = 16 * 1024 * 1024;
 
 const TABLES: &str = "
 CREATE TABLE vault_header (
@@ -40,9 +42,17 @@ CREATE TABLE vault_header (
 CREATE TABLE vault_items (
   id TEXT PRIMARY KEY NOT NULL,
   position INTEGER NOT NULL CHECK (position >= 0),
-  envelope BLOB NOT NULL
+  collection TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX vault_items_order ON vault_items (position);
+CREATE TABLE vault_revisions (
+  item_id TEXT NOT NULL REFERENCES vault_items(id) ON DELETE CASCADE,
+  id TEXT NOT NULL,
+  position INTEGER NOT NULL CHECK (position >= 0),
+  envelope BLOB NOT NULL,
+  PRIMARY KEY (item_id, id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX vault_revisions_order ON vault_revisions (item_id, position);
 ";
 
 #[derive(Serialize)]
@@ -82,6 +92,7 @@ fn connect(path: &Path, stage: bool) -> Result<Connection> {
     opts.journal = JournalSelect::Delete;
     opts.durability = DurabilityProfile::Full;
     opts.optimize_on_open = false;
+    opts.foreign_keys = true;
     let connection = if stage {
         opts.open_writer()
     } else {
@@ -171,13 +182,57 @@ fn header(conn: &Connection) -> Result<(VaultFile, Stamp)> {
     ))
 }
 
-fn parse_item(id: &str, envelope: Option<Vec<u8>>) -> Result<StoredItem> {
-    let item: StoredItem =
-        serde_json::from_slice(&envelope.ok_or(Error::Format("record store item too large"))?)
-            .map_err(|_| Error::Format("record store item"))?;
-    if item.id != id {
-        return Err(Error::Format("record store item id"));
+fn read_item(
+    conn: &Connection,
+    id: String,
+    collection: String,
+    size: &mut usize,
+) -> Result<StoredItem> {
+    let mut revisions = Vec::new();
+    let mut statement = conn
+        .prepare_cached(
+            "SELECT id, position, CASE WHEN length(envelope) <= ?2 THEN envelope END
+         FROM vault_revisions WHERE item_id = ?1 ORDER BY position",
+        )
+        .map_err(disk_error)?;
+    let mut rows = statement
+        .query(params![&id, MAX_REVISION_BYTES as i64])
+        .map_err(disk_error)?;
+    *size = size
+        .saturating_add(
+            serde_json::to_vec(&StoredItem {
+                id: id.clone(),
+                collection: collection.clone(),
+                revisions: Vec::new(),
+            })
+            .map_err(disk_error)?
+            .len(),
+        )
+        .saturating_add(1);
+    while let Some(row) = rows.next().map_err(disk_error)? {
+        let revision_id: String = row.get(0).map_err(disk_error)?;
+        let position: i64 = row.get(1).map_err(disk_error)?;
+        let bytes: Option<Vec<u8>> = row.get(2).map_err(disk_error)?;
+        let bytes = bytes.ok_or(Error::Format("record store revision too large"))?;
+        *size = size.saturating_add(bytes.len()).saturating_add(1);
+        if *size > MAX_VAULT_BYTES
+            || position != revisions.len() as i64
+            || revisions.len() >= 4 * super::MAX_REVISIONS_PER_ITEM
+        {
+            return Err(Error::Format("record store revision order or size"));
+        }
+        let revision: StoredRevision =
+            serde_json::from_slice(&bytes).map_err(|_| Error::Format("record store revision"))?;
+        if revision_id != revision.id {
+            return Err(Error::Format("record store revision id"));
+        }
+        revisions.push(revision);
     }
+    let item = StoredItem {
+        id,
+        collection,
+        revisions,
+    };
     validate_item(&item)?;
     Ok(item)
 }
@@ -201,39 +256,36 @@ fn read_connected(mut conn: Connection, id: Option<&str>) -> Result<(VaultFile, 
     }
     let snapshot = conn.transaction().map_err(disk_error)?;
     let (mut file, stamp) = header(&snapshot)?;
+    let mut size = encode_header(&file)?.len();
     if let Some(id) = id {
-        let entry: Option<Option<Vec<u8>>> = snapshot
+        let collection: Option<String> = snapshot
             .query_row(
-                "SELECT CASE WHEN length(envelope) <= ?2 THEN envelope END FROM vault_items WHERE id = ?1",
-                params![id, MAX_ITEM_BYTES as i64],
+                "SELECT collection FROM vault_items WHERE id = ?1",
+                [id],
                 |row| row.get(0),
             )
             .optional()
             .map_err(disk_error)?;
-        let envelope = entry.ok_or(Error::Unknown("item"))?;
-        file.items.push(parse_item(id, envelope)?);
+        file.items.push(read_item(
+            &snapshot,
+            id.into(),
+            collection.ok_or(Error::Unknown("item"))?,
+            &mut size,
+        )?);
     } else {
         let mut statement = snapshot
-            .prepare(
-                "SELECT id, position, CASE WHEN length(envelope) <= ?1 THEN envelope END
-             FROM vault_items ORDER BY position",
-            )
+            .prepare("SELECT id, position, collection FROM vault_items ORDER BY position")
             .map_err(disk_error)?;
-        let mut rows = statement
-            .query([MAX_ITEM_BYTES as i64])
-            .map_err(disk_error)?;
-        let mut size = encode_header(&file)?.len();
+        let mut rows = statement.query([]).map_err(disk_error)?;
         while let Some(row) = rows.next().map_err(disk_error)? {
             let id: String = row.get(0).map_err(disk_error)?;
             let position: i64 = row.get(1).map_err(disk_error)?;
-            let bytes: Option<Vec<u8>> = row.get(2).map_err(disk_error)?;
-            size = size
-                .saturating_add(bytes.as_ref().map_or(0, Vec::len))
-                .saturating_add(1);
-            if size > MAX_VAULT_BYTES || position != file.items.len() as i64 {
-                return Err(Error::Format("record store row order or size"));
+            let collection: String = row.get(2).map_err(disk_error)?;
+            if position != file.items.len() as i64 {
+                return Err(Error::Format("record store item order"));
             }
-            file.items.push(parse_item(&id, bytes)?);
+            file.items
+                .push(read_item(&snapshot, id, collection, &mut size)?);
         }
     }
     validate(&file)?;
@@ -254,18 +306,50 @@ fn update_items(tx: &Transaction<'_>, file: &VaultFile, header_len: usize) -> Re
             .map_err(disk_error)?
     };
     for (position, item) in file.items.iter().enumerate() {
-        let bytes = serde_json::to_vec(item).map_err(|_| Error::Format("record store item"))?;
-        size = size.saturating_add(bytes.len()).saturating_add(1);
-        if bytes.len() > MAX_ITEM_BYTES || size > MAX_VAULT_BYTES {
-            return Err(Error::Format("record store item or vault too large"));
-        }
+        let metadata = StoredItem {
+            id: item.id.clone(),
+            collection: item.collection.clone(),
+            revisions: Vec::new(),
+        };
+        size = size
+            .saturating_add(serde_json::to_vec(&metadata).map_err(disk_error)?.len())
+            .saturating_add(1);
         tx.execute(
-            "INSERT INTO vault_items (id, position, envelope) VALUES (?1, ?2, ?3)
-             ON CONFLICT (id) DO UPDATE SET position = excluded.position, envelope = excluded.envelope
-             WHERE position != excluded.position OR envelope != excluded.envelope",
-            params![&item.id, position as i64, bytes],
-        )
-        .map_err(disk_error)?;
+            "INSERT INTO vault_items (id, position, collection) VALUES (?1, ?2, ?3)
+             ON CONFLICT (id) DO UPDATE SET position = excluded.position, collection = excluded.collection
+             WHERE position != excluded.position OR collection != excluded.collection",
+            params![&item.id, position as i64, &item.collection],
+        ).map_err(disk_error)?;
+        let mut old_revisions = {
+            let mut statement = tx
+                .prepare_cached("SELECT id FROM vault_revisions WHERE item_id = ?1")
+                .map_err(disk_error)?;
+            let rows = statement
+                .query_map([&item.id], |row| row.get::<_, String>(0))
+                .map_err(disk_error)?;
+            rows.collect::<std::result::Result<BTreeSet<_>, _>>()
+                .map_err(disk_error)?
+        };
+        for (position, revision) in item.revisions.iter().enumerate() {
+            let bytes =
+                serde_json::to_vec(revision).map_err(|_| Error::Format("record store revision"))?;
+            size = size.saturating_add(bytes.len()).saturating_add(1);
+            if bytes.len() > MAX_REVISION_BYTES || size > MAX_VAULT_BYTES {
+                return Err(Error::Format("record store revision or vault too large"));
+            }
+            tx.prepare_cached(
+                "INSERT INTO vault_revisions (item_id, id, position, envelope) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (item_id, id) DO UPDATE SET position = excluded.position, envelope = excluded.envelope
+                 WHERE position != excluded.position OR envelope != excluded.envelope",
+            ).map_err(disk_error)?.execute(params![&item.id, &revision.id, position as i64, bytes]).map_err(disk_error)?;
+            old_revisions.remove(&revision.id);
+        }
+        for id in old_revisions {
+            tx.prepare_cached("DELETE FROM vault_revisions WHERE item_id = ?1 AND id = ?2")
+                .map_err(disk_error)?
+                .execute(params![&item.id, id])
+                .map_err(disk_error)?;
+        }
         old_ids.remove(&item.id);
     }
     for id in old_ids {
@@ -556,22 +640,63 @@ mod tests {
             .and_then(|item| item.revisions.first_mut())
             .and_then(|revision| revision.body.as_mut())
             .ok_or(Error::Format("test record"))?;
-        revision.c = "a0".repeat(MAX_ITEM_BYTES / 2);
+        revision.c = "a0".repeat(MAX_REVISION_BYTES / 2);
         let portable = serde_json::to_vec(&too_large).map_err(|_| Error::Format("test record"))?;
         let parsed = Vault::open_from_bytes(&portable)?;
         assert!(matches!(
             parsed.stage_record_store(&candidate),
-            Err(Error::Format("record store item or vault too large"))
+            Err(Error::Format("record store revision or vault too large"))
         ));
         assert!(!candidate.exists());
         let generation = stamp.generation.load(Ordering::Relaxed);
         assert!(matches!(
             persist(&db, &too_large, &stamp),
-            Err(Error::Format("record store item or vault too large"))
+            Err(Error::Format("record store revision or vault too large"))
         ));
         let (_, observed) = read(&db, None)?;
         assert_eq!(observed.generation.load(Ordering::Relaxed), generation);
         assert_eq!(Vault::open(&db)?.to_bytes()?, committed);
+        Ok(())
+    }
+
+    // rk-test: contract
+    #[test]
+    fn editing_one_item_does_not_touch_another_items_rows() -> Result<()> {
+        let f = Fixture::create()?;
+        let db = f.path("native.vault");
+        let (mut vault, _) =
+            Vault::create_record_store(&db, "synthetic fixture", "Personal", KdfParams::minimum())?;
+        let collection = vault.collections()?.remove(0).id;
+        let changed = vault.save(draft(&collection, None, "old"), 1)?;
+        let untouched = vault.save(draft(&collection, None, "untouched"), 2)?;
+        {
+            let conn = connect(&db, false)?;
+            // Install row-effect guards in the synthetic database. A write that merely
+            // reproduces identical bytes still fails, as would delete + reinsert.
+            for (table, column) in [("vault_items", "id"), ("vault_revisions", "item_id")] {
+                for (effect, source) in [("UPDATE", "OLD"), ("DELETE", "OLD"), ("INSERT", "NEW")] {
+                    let sql = format!(
+                        "CREATE TRIGGER fixture_{table}_{effect} AFTER {effect} ON {table}
+                         WHEN {source}.{column} = '{}' BEGIN SELECT RAISE(ABORT, 'unrelated row'); END;",
+                        untouched.id,
+                    );
+                    conn.execute_batch(&sql).map_err(disk_error)?;
+                }
+            }
+        }
+        let changed_id = changed.id.clone();
+        let edited = vault.save(draft(&collection, Some(changed_id.clone()), "new"), 3)?;
+        assert_eq!(edited.id, changed_id);
+        let conn = connect(&db, false)?;
+        let count: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM vault_revisions WHERE item_id = ?1",
+                [&changed_id],
+                |r| r.get(0),
+            )
+            .map_err(disk_error)?;
+        assert_eq!(count, 2);
+        assert_eq!(Vault::open(&db)?.to_bytes()?, vault.to_bytes()?);
         Ok(())
     }
 
@@ -589,7 +714,7 @@ mod tests {
         {
             let db = connect(&db, false)?;
             db.execute(
-                "UPDATE vault_items SET envelope = ?1 WHERE id = ?2",
+                "UPDATE vault_revisions SET envelope = ?1 WHERE item_id = ?2",
                 params![b"fabricated malformed blob".as_slice(), other.id],
             )
             .map_err(disk_error)?;
