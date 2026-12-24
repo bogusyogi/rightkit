@@ -109,6 +109,41 @@ public struct OnDeviceSpeechSession<Model: SpeechRuntimeModelRepresenting>: Send
         }
     }
 
+    /// Decodes a recorded file with the selected model. `vocabulary` is read once the model is known to be installed.
+    public func transcribe(
+        audioURL: URL, vocabulary: () -> [String]
+    ) async throws -> (text: String, model: Model) {
+        let runtime = self.runtime
+        return try await decode { model, directory in
+            try await runtime.transcribe(
+                audioURL: audioURL, model: model, modelDirectory: directory, vocabulary: vocabulary())
+        }
+    }
+
+    /// Decodes mono 16 kHz samples already held in memory.
+    public func transcribe(
+        samples: [Float], vocabulary: () -> [String]
+    ) async throws -> (text: String, model: Model) {
+        let runtime = self.runtime
+        return try await decode { model, directory in
+            try await runtime.transcribe(
+                samples: samples, model: model, modelDirectory: directory, vocabulary: vocabulary())
+        }
+    }
+
+    /// Decodes one disjoint capture window.
+    public func transcribeStaticWindow(
+        samples: [Float], alreadyConditioned: Bool = false, generation: UInt64? = nil,
+        vocabulary: () -> [String]
+    ) async throws -> (text: String, model: Model) {
+        let runtime = self.runtime
+        return try await decode { model, directory in
+            try await runtime.transcribeStaticWindow(
+                samples: samples, model: model, modelDirectory: directory, vocabulary: vocabulary(),
+                alreadyConditioned: alreadyConditioned, generation: generation)
+        }
+    }
+
     /// Starts warming in the background; `observing` brackets the warm for the host.
     public func triggerWarm(
         source: String,

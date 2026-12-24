@@ -124,6 +124,18 @@ public struct ModelDownloadConfig: Sendable, Equatable {
         self.workerBase = workerBase
     }
 
+    /// ``fromValues(urlString:shaString:workerBaseString:route:)`` with the build values read from
+    /// `bundle`'s Info.plist keys.
+    public static func fromBundle(
+        _ bundle: Bundle = .main, urlKey: String, sha256Key: String, workerBaseKey: String, route: String?
+    ) -> ModelDownloadConfig {
+        fromValues(
+            urlString: bundle.object(forInfoDictionaryKey: urlKey) as? String,
+            shaString: bundle.object(forInfoDictionaryKey: sha256Key) as? String,
+            workerBaseString: bundle.object(forInfoDictionaryKey: workerBaseKey) as? String,
+            route: route)
+    }
+
     /// Resolves raw build values. Unexpanded `$(...)` placeholders and bare `http:`/`https:` count as unset.
     public static func fromValues(
         urlString: String?,
