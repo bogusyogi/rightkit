@@ -782,11 +782,30 @@ fn templates() -> Vec<Value> {
 // against credential status + the model catalog, and unsupported routes stay
 // flagged. Nothing here submits or spends.
 
+/// Single pass over the template: a value inserted for one placeholder is
+/// never scanned for another, so the result does not depend on map order.
 fn fill(template: &str, vars: &HashMap<String, String>) -> String {
-    let mut out = template.to_string();
-    for (k, v) in vars {
-        out = out.replace(&format!("{{{k}}}"), v);
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        match vars.get(&after[..close]) {
+            Some(value) => {
+                out.push_str(value);
+                rest = &after[close + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
     }
+    out.push_str(rest);
     out
 }
 
@@ -3295,7 +3314,23 @@ fn run_recover(ctx: &Context, input: &Value) -> GenResult<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::srt_text;
+    use super::{fill, srt_text};
+    use std::collections::HashMap;
+
+    /// A value that contains another placeholder must not be filled again.
+    /// HashMap order is random per map, so each map is built afresh.
+    #[test]
+    fn fill_never_rescans_inserted_values() {
+        for _ in 0..32 {
+            let mut vars = HashMap::new();
+            vars.insert("script".to_string(), "say {aspect}".to_string());
+            vars.insert("aspect".to_string(), "wide".to_string());
+            assert_eq!(
+                fill("{script} / {aspect} / {missing}", &vars),
+                "say {aspect} / wide / {missing}"
+            );
+        }
+    }
 
     /// Golden SRT: a cue over an hour, a cue with fractional milliseconds
     /// (4000.4 ms and 6001.6 ms round to whole milliseconds), and a plain cue.

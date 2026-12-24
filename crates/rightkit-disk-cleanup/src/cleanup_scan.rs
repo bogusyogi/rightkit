@@ -2609,7 +2609,7 @@ fn revalidate(
     request: &Request,
     pack: &CleanupPack,
     home: &Path,
-    running: &[String],
+    running: &mut RunningProvider<'_>,
 ) -> Result<(PathBuf, u64, (u64, u64)), String> {
     let wanted: (u64, u64) = match (request.dev.parse(), request.ino.parse()) {
         (Ok(dev), Ok(ino)) => (dev, ino),
@@ -2658,20 +2658,23 @@ fn revalidate(
             _ => return Err("Modified since the scan".into()),
         }
     }
-    match in_use(rule, &display_name(&path), running)? {
+    // The measure walks the whole item, so it runs before the liveness checks;
+    // a program that starts during it is then seen by them, not missed.
+    let bytes = match rule.measurement {
+        Measurement::Allocated => measure(&path).0,
+        Measurement::CloneAware => {
+            let mut budget = CLONE_AWARE_BUDGET;
+            measure_clone_aware(&path, &mut budget).1.unwrap_or(0)
+        }
+    };
+    let live = running().map_err(|why| format!("Can't tell which programs are running: {why}"))?;
+    match in_use(rule, &display_name(&path), &live)? {
         Some(process) => Err(format!("In use: {process} is running")),
         None => {
             proven_idle(rule, &path, &md)?;
             if let Some(why) = held_open(&path) {
                 return Err(why);
             }
-            let bytes = match rule.measurement {
-                Measurement::Allocated => measure(&path).0,
-                Measurement::CloneAware => {
-                    let mut budget = CLONE_AWARE_BUDGET;
-                    measure_clone_aware(&path, &mut budget).1.unwrap_or(0)
-                }
-            };
             Ok((path, bytes, wanted))
         }
     }
@@ -2770,17 +2773,7 @@ pub fn apply_run_with_rules(
     // re-checked: a program started during review or mid-run is seen. A list that
     // cannot be had is unknown liveness, so that item is skipped.
     for request in requests {
-        let live = match running() {
-            Ok(live) => live,
-            Err(why) => {
-                result.skipped.push(Skipped {
-                    path: request.path.clone(),
-                    reason: format!("Can't tell which programs are running: {why}"),
-                });
-                continue;
-            }
-        };
-        let (path, bytes, wanted) = match revalidate(request, &pack, home, &live) {
+        let (path, bytes, wanted) = match revalidate(request, &pack, home, running) {
             Ok(ok) => ok,
             Err(reason) => {
                 result.skipped.push(Skipped {

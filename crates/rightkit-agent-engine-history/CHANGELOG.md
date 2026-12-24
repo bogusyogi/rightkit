@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.7
+
+- Add `HistoryStore::change_is_recorded`, so a change is not given a second restore point. Additive. Not compiled.
+- Data loss fixed: the next rewind or redo deleted the only copy of what a rewind had removed or replaced, and so did a refused redo. That copy now moves to `history/%kept/<session>/` (new `HistoryStore::kept_dir`), kept for 30 days and 5 GiB per workspace, never removing the newest; if it cannot be moved, nothing is restored. Deleting a session still removes its snapshots and redo stash, but not this folder. Not compiled.
+
 ## 0.1.6
 
 `snapshot_targets` and `record_after_targets` are byte-exact, as the rest of the store has been since 0.1.3. No public item is added, renamed or removed; a patch in this 0.x crate.

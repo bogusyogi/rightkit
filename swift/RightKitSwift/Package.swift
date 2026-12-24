@@ -279,6 +279,7 @@ let package = Package(
         .target(name: "RightKitCloudProviders", dependencies: ["RightKitCredentials", "RightKitOAuth"]),
         // GitHub account, device-code sign-in and pull request client.
         .target(name: "RightKitGitHub", dependencies: ["RightKitCredentials", "RightKitOAuth"]),
+        .testTarget(name: "RightKitGitHubTests", dependencies: ["RightKitGitHub"]),
         // On-device agent services over a host-supplied engine; the runtime client, session journal, deferred inbox, team fleet and git service.
         .target(name: "RightKitAgentMobile", dependencies: ["RightKitAgentClient", "RightKitAppleCredentials", "RightKitCloudProviders", "RightKitCredentials", "RightKitFS", "RightKitGitHub", "RightKitIntents", "RightKitLLM", "RightKitStore", "RightKitTranscriptContent"]),
         .testTarget(name: "RightKitAgentMobileTests", dependencies: ["RightKitAgentClient", "RightKitAgentMobile", "RightKitFS", "RightKitGitHub"]),

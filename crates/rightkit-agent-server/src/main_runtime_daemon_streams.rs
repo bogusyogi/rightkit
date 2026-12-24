@@ -48,7 +48,8 @@ async fn daemon_logs(session_id: &str) -> i32 {
 // (no duplicate, no gap) and reconnects with capped exponential backoff. The host keeps two
 // rules on top: a clean end of the stream means the daemon closed the tail (the session
 // finished) and returns success, and reconnects are bounded so a dead daemon fails loudly (1)
-// instead of retrying forever.
+// instead of retrying forever. A close that follows `streamResyncRequired` is not that end: the
+// missed events are read from the daemon's log and the tail reconnects after them.
 const STREAM_RECONNECT_MAX_ATTEMPTS: u32 = 6;
 
 /// What RightKit's replay stream reports when the daemon closed the stream itself.
@@ -64,6 +65,28 @@ async fn stream_events_with_reconnect(
     start_after_seq: i64,
     print_status: bool,
 ) -> i32 {
+    tail_session_events(
+        base_url,
+        token,
+        session_id,
+        start_after_seq,
+        print_status,
+        |frame| {
+            print!("{frame}");
+            let _ = std::io::stdout().flush();
+        },
+    )
+    .await
+}
+
+async fn tail_session_events(
+    base_url: &str,
+    token: &str,
+    session_id: &str,
+    start_after_seq: i64,
+    print_status: bool,
+    mut emit: impl FnMut(&str) + Send + 'static,
+) -> i32 {
     let Some(port) = base_url
         .trim_end_matches('/')
         .rsplit(':')
@@ -78,15 +101,27 @@ async fn stream_events_with_reconnect(
         backoff_initial: std::time::Duration::from_millis(200),
         backoff_max: std::time::Duration::from_secs(5),
         ..rightkit_daemon::loopback::ReplayConfig::new(port, token, path)
-    }
-    .cursor(u64::try_from(start_after_seq).ok());
+    };
+    // This daemon names a resync in the data, with no event name and no id, then closes.
+    let wire = rightkit_daemon::loopback::ReplayWire::default()
+        .resync(rightkit_daemon::loopback::ResyncMarker::JsonKind {
+            field: "$kind".into(),
+            value: "streamResyncRequired".into(),
+        })
+        .end_pass_on_resync(true);
+    let cursor = rightkit_daemon::loopback::CursorHandle::new(
+        rightkit_daemon::loopback::EpochCursor::new(u64::try_from(start_after_seq).ok(), None),
+    );
+    let client = DaemonSessionClient::new(base_url.to_string(), token.to_string());
+    let runtime = tokio::runtime::Handle::current();
     let session_id = session_id.to_string();
     let stop = rightkit_daemon::stop::StopSource::new();
     let token = stop.token();
     let outcome = tokio::task::spawn_blocking(move || {
         let mut failures = 0u32;
         let mut code = 0;
-        rightkit_daemon::loopback::run_replay_stream(&config, &token, |event| match event {
+        let mut resynced = false;
+        rightkit_daemon::loopback::run_replay_stream_with(&config, &wire, &cursor, &token, |event| match event {
             rightkit_daemon::loopback::ReplayEvent::Event { seq, topic, data } => {
                 failures = 0; // live data resets the reconnect budget
                 let mut frame = format!("id: {seq}\n");
@@ -94,10 +129,48 @@ async fn stream_events_with_reconnect(
                     frame.push_str(&format!("event: {topic}\n"));
                 }
                 frame.push_str(&format!("data: {data}\n\n"));
-                print!("{frame}");
-                let _ = std::io::stdout().flush();
+                emit(&frame);
+            }
+            rightkit_daemon::loopback::ReplayEvent::Resync { .. } => {
+                resynced = true;
+                let after = cursor.last().unwrap_or(0);
+                let replay = runtime.block_on(client.replay_after(
+                    &session_id,
+                    i64::try_from(after).unwrap_or(i64::MAX),
+                ));
+                let problem = match replay {
+                    Ok((events, next)) => {
+                        for event in &events {
+                            let seq = event.get("seq").and_then(Value::as_u64);
+                            if let Some(seq) = seq.filter(|seq| cursor.advance(*seq)) {
+                                emit(&format!("id: {seq}\ndata: {event}\n\n"));
+                            }
+                        }
+                        cursor.advance(u64::try_from(next).unwrap_or(0));
+                        if cursor.last().unwrap_or(0) > after {
+                            failures = 0;
+                            return;
+                        }
+                        format!("the daemon asked for a resync but logged nothing after {after}")
+                    }
+                    Err(error) => error,
+                };
+                // A resync that gets nowhere would repeat for ever: it uses the reconnect budget.
+                failures += 1;
+                if failures > STREAM_RECONNECT_MAX_ATTEMPTS {
+                    eprintln!(
+                        "Stream error: {problem} (giving up after {STREAM_RECONNECT_MAX_ATTEMPTS} reconnect attempts)"
+                    );
+                    code = 1;
+                    stop.trigger(rightkit_daemon::stop::StopCause::Requested);
+                } else if print_status {
+                    eprintln!("Stream error: {problem}");
+                }
             }
             rightkit_daemon::loopback::ReplayEvent::Disconnected { error, retry_in } => {
+                if error == STREAM_ENDED && std::mem::take(&mut resynced) {
+                    return;
+                }
                 if error == STREAM_ENDED {
                     stop.trigger(rightkit_daemon::stop::StopCause::Requested);
                     return;
@@ -512,4 +585,64 @@ pub async fn fetch_full_scrollback(
         all.extend(page);
     }
     Ok(all)
+}
+
+#[cfg(test)]
+mod stream_tail_tests {
+    use super::*;
+
+    /// Answer one request with `body`, closing after it; returns the request head.
+    fn answer(listener: &std::net::TcpListener, content_type: &str, body: &str) -> String {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n")
+            && std::io::Read::read(&mut socket, &mut byte).unwrap() == 1
+        {
+            head.push(byte[0]);
+        }
+        let length = if content_type == "application/json" {
+            format!("Content-Length: {}\r\n", body.len())
+        } else {
+            String::new()
+        };
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\n{length}Connection: close\r\n\r\n{body}"
+        )
+        .unwrap();
+        String::from_utf8(head).unwrap().to_ascii_lowercase()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_resync_reads_the_missed_events_and_keeps_tailing() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let sse = "text/event-stream";
+            let resync = "data: {\"$kind\":\"streamResyncRequired\",\"seq\":2}\n\n";
+            let page = r#"{"events":[{"seq":1},{"seq":2}],"next":2,"complete":true}"#;
+            [
+                answer(&listener, sse, resync),
+                answer(&listener, "application/json", page),
+                answer(&listener, sse, "id: 3\ndata: {\"seq\":3}\n\n"),
+            ]
+        });
+        let printed = Arc::new(std::sync::Mutex::new(String::new()));
+        let sink = Arc::clone(&printed);
+
+        let code = tail_session_events(&base_url, "t", "s1", 0, false, move |frame| {
+            sink.lock().unwrap().push_str(frame);
+        })
+        .await;
+
+        assert_eq!(code, 0);
+        assert_eq!(
+            *printed.lock().unwrap(),
+            "id: 1\ndata: {\"seq\":1}\n\nid: 2\ndata: {\"seq\":2}\n\nid: 3\ndata: {\"seq\":3}\n\n"
+        );
+        let [_, replay, reconnect] = server.join().unwrap();
+        assert!(replay.starts_with("get /sessions/s1/events/replay?after=0 "));
+        assert!(reconnect.contains("last-event-id: 2\r\n"));
+    }
 }

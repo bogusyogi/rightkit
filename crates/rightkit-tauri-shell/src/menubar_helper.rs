@@ -733,10 +733,11 @@ fn write_line(writer: &mut dyn Write, line: &str) -> std::io::Result<()> {
 /// listens on this channel may treat it as a command.
 pub fn publish_state(state_channel: &str, state: &str) {
     use objc2_foundation::{NSDistributedNotificationCenter, NSString};
-    unsafe {
+    // Hosts call this from their own long-lived threads, which have no autorelease pool.
+    objc2::rc::autoreleasepool(|_| unsafe {
         let center = NSDistributedNotificationCenter::defaultCenter();
         let name = NSString::from_str(state_channel);
         let value = NSString::from_str(state);
         center.postNotificationName_object(&name, Some(&value));
-    }
+    })
 }

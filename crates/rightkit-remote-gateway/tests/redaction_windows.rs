@@ -366,3 +366,20 @@ fn a_file_with_a_secret_gets_no_hash() {
     let answer = info(&folder.file("long.txt", long.as_bytes()));
     assert_eq!(answer["sha256"].as_str().map(str::len), Some(64));
 }
+
+#[test]
+fn a_line_range_past_the_scan_limit_is_refused_not_called_the_end() {
+    let folder = Folder::new();
+    let line = format!("{}\n", "a".repeat(1024 * 1024 - 1));
+    let path = folder.file("big.log", line.repeat(65).as_bytes());
+    let settings = approve(&folder.0);
+    // Past the 64th MiB, and a range that runs into it.
+    for args in [
+        json!({"startLine": 65}),
+        json!({"startLine": 64, "endLine": 65}),
+    ] {
+        let refusal = files::read_more(&settings, Some(&path), &args, None, None, true)
+            .expect_err("the file goes on past what is read");
+        assert_eq!(refusal.code, "too_large", "{args}");
+    }
+}

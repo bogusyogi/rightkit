@@ -2617,11 +2617,12 @@ fn inbox(p: &Parsed, machine: bool) -> Result<(), String> {
 /// chat's own inbox and, without `--ack`, changes nothing.
 fn inbox_by_id(id: &str, acked: bool, machine: bool) -> Result<(), String> {
     let store = Store::open_default().map_err(|e| e.to_string())?;
-    let session = caller(&store, None)?.id;
+    let caller = caller(&store, None)?;
+    let session = caller.id;
     if session == chat::CLI_CALLER_ID {
         return Err("--id reads the inbox of the chat it runs in; run it inside that chat".into());
     }
-    let body = chat::codex_hook::kept_body(&session, id)
+    let body = chat::codex_hook::kept_body(&session, id, caller.detected)
         .ok_or_else(|| "no kept message with that id in this chat".to_string())?;
     if acked {
         chat::codex_hook::retrieved(&session, id);

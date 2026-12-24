@@ -38,3 +38,19 @@ fn commands_refuse_a_network_path_before_the_disk() {
         }
     }
 }
+
+#[test]
+fn a_content_root_from_the_environment_is_refused_when_it_is_a_network_path() {
+    // The default host variable; this test binary runs no other test that reads it.
+    std::env::set_var("RIGHTKIT_CONTENT_ROOT", r"\\server\share\content");
+    let ctx = Context::new(std::env::temp_dir().join("rk-recipes-env-root-unused"));
+    let refused = dispatch(
+        &ctx,
+        "studio.video_templates.templates",
+        &json!({"venture": "na"}),
+    )
+    .expect("a command of this crate")
+    .unwrap_err();
+    assert_eq!(refused.message, REFUSED);
+    std::env::remove_var("RIGHTKIT_CONTENT_ROOT");
+}

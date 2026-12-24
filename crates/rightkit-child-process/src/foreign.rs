@@ -638,7 +638,8 @@ pub(crate) fn session_groups(sid: NonZeroU32) -> io::Result<Vec<libc::pid_t>> {
 }
 
 /// Sends `signal` to every process group in session `sid` (see `session_groups`). Returns
-/// `true` when at least one group was found and reached. Unix only. Best effort: the groups are
+/// `true` when at least one group was found and reached. A group that refuses the signal (`sudo`
+/// in front) does not stop the others; its error is returned only when none was reached. Unix only. Best effort: the groups are
 /// found by a process-table scan and signalled by group id, so a group that exits and whose id
 /// is reused between the scan and the signal can be hit. Use it for a session the caller
 /// created (a pseudo-terminal leader), not for an arbitrary session.
@@ -664,19 +665,37 @@ pub fn resume_session(sid: NonZeroU32) -> io::Result<bool> {
 #[cfg(unix)]
 fn signal_session_with(sid: NonZeroU32, delivery: Delivery) -> io::Result<bool> {
     let number = unix_signal_number(delivery);
-    let mut reached = false;
-    for group in session_groups(sid)? {
+    signal_groups(session_groups(sid)?, |group| {
         // SAFETY: kill takes two integers; a negative pid names a process group.
         if unsafe { libc::kill(-group, number) } == 0 {
-            reached = true;
-            continue;
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
         }
-        let error = io::Error::last_os_error();
-        if error.raw_os_error() != Some(libc::ESRCH) {
-            return Err(error);
+    })
+}
+
+/// Sends to every group whatever the earlier ones answered.
+#[cfg(unix)]
+fn signal_groups(
+    groups: Vec<libc::pid_t>,
+    mut send: impl FnMut(libc::pid_t) -> io::Result<()>,
+) -> io::Result<bool> {
+    let mut reached = false;
+    let mut refused = None;
+    for group in groups {
+        match send(group) {
+            Ok(()) => reached = true,
+            Err(error) if error.raw_os_error() == Some(libc::ESRCH) => {}
+            Err(error) => {
+                refused.get_or_insert(error);
+            }
         }
     }
-    Ok(reached)
+    match refused {
+        Some(error) if !reached => Err(error),
+        _ => Ok(reached),
+    }
 }
 
 /// Waits until `deadline` for each pending target to stop being the remembered process; those

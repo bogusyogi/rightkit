@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix `owner` on Windows: an app launched with `DieWithRunner` kept running after the runner crashed. It and everything it starts are now in a job that ends with the runner or when the app is stopped; an app in that job cannot start a program with `CREATE_BREAKAWAY_FROM_JOB`. macOS still ignores `DieWithRunner`: the app keeps running. `proc` adds `StartKilledWithParent`. Not compiled.
 - Add to `rightctl`: `Config.Never`, what no order or command of a journey may name, refused before it is sent.
 - Add `programs`: tests of a crate's own built program, run by that crate's gate workspace.
 - Add `desktopinput` and the command `cmd/paste-target` (Windows and macOS, amd64 and arm64): focus-guarded keys, an own window that takes a paste, speaker playback, pointer parking, the desktop focused, user idle time and screen frames of a region.

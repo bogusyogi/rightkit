@@ -10,7 +10,8 @@ import { createStore, pageHost, startVisiblePoll, useController, type PollHost }
 /** The commands of the owner client. */
 export type OwnerCommand = "vault.owner.decide" | "vault.owner.pending";
 
-export type OwnerAction = "read" | "run" | "inject" | "fill";
+/** `inject-file` writes the values to `target`: a window that does not name it must not offer to allow it. */
+export type OwnerAction = "read" | "run" | "inject" | "inject-file" | "fill";
 
 export interface OwnerWanted {
   item: string;
@@ -31,12 +32,16 @@ export interface OwnerRequest {
   /** Set for `fill` only: the page the fill is for. */
   origin: string | null;
   wanted: OwnerWanted[];
+  /** Set for `inject-file` only: the absolute path the caller says it will write. */
+  target?: string;
+  /** Set with `target`: whether a file already there is overwritten. */
+  overwrite?: boolean;
   /** Seconds left before the request lapses. */
   expires_in: number;
 }
 
 interface RawPending {
-  requests: { request: string; action: string; program: string | null; args: string[]; origin: string | null; wanted: OwnerWanted[]; expires_in: number }[];
+  requests: { request: string; action: string; program: string | null; args: string[]; origin: string | null; wanted: OwnerWanted[]; target?: string | null; overwrite?: boolean | null; expires_in: number }[];
 }
 
 export function createOwnerClient(call: EngineCall<OwnerCommand>) {
@@ -52,6 +57,7 @@ export function createOwnerClient(call: EngineCall<OwnerCommand>) {
         origin: r.origin,
         wanted: r.wanted,
         expires_in: r.expires_in,
+        ...(r.target != null ? { target: r.target, overwrite: r.overwrite === true } : {}),
       }));
     },
     /** Answers one waiting request. `approve: false` refuses it. */
@@ -64,7 +70,7 @@ export type OwnerClient = ReturnType<typeof createOwnerClient>;
 /** How often the waiting requests are read while the window is visible. Requests lapse after about two minutes. */
 export const OWNER_POLL_MS = 2_000;
 
-const OWNER_ACTIONS: ReadonlySet<string> = new Set<OwnerAction>(["read", "run", "inject", "fill"]);
+const OWNER_ACTIONS: ReadonlySet<string> = new Set<OwnerAction>(["read", "run", "inject", "inject-file", "fill"]);
 
 /** True for an action this client knows. An unknown one can only be refused: the person cannot be told what it does. */
 export const isKnownOwnerAction = (action: string): action is OwnerAction => OWNER_ACTIONS.has(action);

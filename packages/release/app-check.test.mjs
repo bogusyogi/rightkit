@@ -1751,7 +1751,7 @@ test("scripts/preflight.mjs runs the same app rules: its rule list is these rule
   assert.deepEqual(ids.filter((id) => appIds.includes(id)).sort(), [...appIds].sort(), "every app rule, once");
   assert.deepEqual(ids.filter((id) => appIds.includes(id) && !early.includes(id)), appIds.filter((id) => !early.includes(id)), "the rest in app-check's order");
   assert.deepEqual(ids.filter((id) => !appIds.includes(id)).sort(), [
-    "breaking-version", "build-script-scope", "class-a-coverage", "consumer-copies", "consumer-locks", "consumer-recipe", "eol-pinned", "feed-legacy", "gate-table-twice", "generated-docs", "npm-recipe", "npm-surface",
+    "breaking-version", "build-script-scope", "class-a-coverage", "consumer-copies", "consumer-locks", "consumer-recipe", "eol-pinned", "feed-legacy", "gate-table-twice", "generated-docs", "mandatory-floors", "npm-recipe", "npm-surface",
     "npm-surface-self-check", "publish-route-contract", "published-contents-frozen", "published-manifest-frozen", "release-switch-reads", "shared-behavior-presentation", "tmpdir-realpath", "version-pins",
   ]);
   for (const id of RULES.map((r) => r.id)) assert.equal(preflightModule.RULES.find((r) => r.id === id), RULES.find((r) => r.id === id), `${id} is the same rule object`);

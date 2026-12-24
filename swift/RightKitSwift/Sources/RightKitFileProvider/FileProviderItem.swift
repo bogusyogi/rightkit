@@ -45,7 +45,7 @@ public final class FileProviderItem: NSObject, NSFileProviderItem {
     public var capabilities: NSFileProviderItemCapabilities {
         relativePath.isEmpty
             ? [.allowsReading, .allowsContentEnumerating]
-            : [.allowsReading, .allowsWriting, .allowsDeleting, .allowsRenaming, .allowsContentEnumerating, .allowsReparenting]
+            : [.allowsReading, .allowsWriting, .allowsContentEnumerating]
     }
 
     public var documentSize: NSNumber? { fileSize.map { NSNumber(value: $0) } }

@@ -425,6 +425,12 @@ mod tests {
 
     const UP: u32 = KEYEVENTF_KEYUP.0;
     const EXT: u32 = KEYEVENTF_EXTENDEDKEY.0;
+    // Hardware scan codes the virtual keys are filled in with; V by its place on a QWERTY layout.
+    const ENTER: u16 = 0x1C;
+    const CTRL: u16 = 0x1D;
+    const SHIFT: u16 = 0x2A;
+    const V: u16 = 0x2F;
+    const ALT: u16 = 0x38;
 
     #[test]
     fn alt_to_ctrl_remap_batch_matches_the_proven_sequence() {
@@ -445,12 +451,12 @@ mod tests {
             vec![
                 (0xE8, 0, 0, TAG),
                 (0xE8, 0, UP, TAG),
-                (0xA5, 0, UP | EXT, TAG), // right Alt: extended
-                (0xA2, 0, 0, TAG),        // left Ctrl: not extended
-                (0x56, 0, 0, TAG),
-                (0x56, 0, UP, TAG),
-                (0xA2, 0, UP, TAG),
-                (0xA5, 0, EXT, TAG),
+                (0xA5, ALT, UP | EXT, TAG), // right Alt: extended
+                (0xA2, CTRL, 0, TAG),       // left Ctrl: not extended
+                (0x56, V, 0, TAG),
+                (0x56, V, UP, TAG),
+                (0xA2, CTRL, UP, TAG),
+                (0xA5, ALT, EXT, TAG),
                 (0xE8, 0, 0, TAG),
                 (0xE8, 0, UP, TAG),
             ]
@@ -502,10 +508,10 @@ mod tests {
         }
         let numpad_enter = RawInput::key_down(0x0D).with_extended(true);
         let i = build_inputs(&[numpad_enter], &SendOptions::default());
-        assert_eq!(key_summary(&i[0]), (0x0D, 0, EXT, 0));
+        assert_eq!(key_summary(&i[0]), (0x0D, ENTER, EXT, 0));
         let plain_right_alt = RawInput::key_down(vk::RMENU).with_extended(false);
         let i = build_inputs(&[plain_right_alt], &SendOptions::default());
-        assert_eq!(key_summary(&i[0]), (0xA5, 0, 0, 0));
+        assert_eq!(key_summary(&i[0]), (0xA5, ALT, 0, 0));
         // with_extended leaves non-keyboard items alone.
         assert_eq!(
             RawInput::unicode_down(65).with_extended(true),
@@ -642,12 +648,12 @@ mod tests {
         let down = build_inputs(&s.restore_inputs(), &SendOptions::tagged(TAG));
         assert_eq!(
             down.iter().map(key_summary).collect::<Vec<_>>(),
-            vec![(0xA0, 0, 0, TAG), (0xA5, 0, EXT, TAG)]
+            vec![(0xA0, SHIFT, 0, TAG), (0xA5, ALT, EXT, TAG)]
         );
         let up = build_inputs(&s.release_inputs(), &SendOptions::default());
         assert_eq!(
             up.iter().map(key_summary).collect::<Vec<_>>(),
-            vec![(0xA5, 0, UP | EXT, 0), (0xA0, 0, UP, 0)]
+            vec![(0xA5, ALT, UP | EXT, 0), (0xA0, SHIFT, UP, 0)]
         );
     }
 

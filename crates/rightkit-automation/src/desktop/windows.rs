@@ -995,6 +995,18 @@ fn write_clipboard_text_guarded(
     }
 }
 
+/// The text of a locked `CF_UNICODETEXT` allocation of `bytes` bytes: the units before the first
+/// NUL, or all whole units when there is none.
+///
+/// # Safety
+/// `locked` must be non-null, aligned for `u16`, and readable for `bytes / 2` units that stay
+/// unchanged for as long as the result is used.
+unsafe fn locked_text<'a>(locked: *const u16, bytes: usize) -> &'a [u16] {
+    let units = std::slice::from_raw_parts(locked, bytes / 2);
+    let len = units.iter().position(|&u| u == 0).unwrap_or(units.len());
+    &units[..len]
+}
+
 /// Read current Unicode text when present. Delivery preservation uses
 /// `snapshot_general_clipboard`; this helper is only for reading copied text.
 pub fn read_clipboard_text() -> Option<String> {
@@ -1015,13 +1027,9 @@ pub fn read_clipboard_text() -> Option<String> {
             return None;
         }
 
-        // CF_UNICODETEXT is a NUL-terminated UTF-16 buffer; find the NUL.
-        let mut len = 0usize;
-        while *locked.add(len) != 0 {
-            len += 1;
-        }
-        let slice = std::slice::from_raw_parts(locked, len);
-        let text = String::from_utf16_lossy(slice);
+        // CF_UNICODETEXT should end in a NUL, but another app owns the buffer: never read past
+        // the allocation.
+        let text = String::from_utf16_lossy(locked_text(locked, GlobalSize(handle)));
 
         GlobalUnlock(handle);
         CloseClipboard();
@@ -1613,3 +1621,25 @@ mod synthesized_formats {
 
 #[cfg(test)]
 mod app_restored_tests;
+
+#[cfg(test)]
+mod clipboard_text_bounds {
+    use super::locked_text;
+
+    #[test]
+    fn a_text_scan_stops_at_the_nul_or_the_end_of_the_allocation() {
+        // The claimed allocation is smaller than the array, so a scan that ignores the size runs
+        // on to the NUL and fails here without leaving the array.
+        let units: [u16; 5] = [65, 66, 67, 68, 0];
+        // SAFETY: every size below is within the five units of `units`, which outlives the reads.
+        let read = |bytes| unsafe { locked_text(units.as_ptr(), bytes) };
+        assert_eq!(read(4), &[65, 66]);
+        assert_eq!(read(5), &[65, 66]);
+        assert!(read(0).is_empty());
+        assert_eq!(read(10), &[65, 66, 67, 68]);
+
+        let terminated: [u16; 3] = [65, 0, 66];
+        // SAFETY: six bytes are exactly the three units of `terminated`.
+        assert_eq!(unsafe { locked_text(terminated.as_ptr(), 6) }, &[65]);
+    }
+}
