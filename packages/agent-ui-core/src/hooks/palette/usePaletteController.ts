@@ -10,7 +10,29 @@ import {
 } from "../../state/paletteStore.js";
 import type { CommandInfo } from "../../lib/daemon.js";
 
-const keepStoreOrder = (commands: readonly ShellCommand[]) => commands;
+/** The palette lists commands in the order the store put them. */
+export const keepStoreOrder = (commands: readonly ShellCommand[]) => commands;
+
+/** The rows the shell palette draws, one per item, in the order given. */
+export function paletteShellCommands(
+  items: readonly PaletteItem[],
+  renderIcon: (icon: PaletteItem["icon"]) => ReactNode,
+): ShellCommand[] {
+  return items.map((item) => ({
+    id: item.key,
+    label: item.label,
+    group: item.group,
+    kind: item.type ?? item.kind,
+    sublabel: item.sub,
+    icon: renderIcon(item.icon),
+    run: item.run,
+  }));
+}
+
+/** Runs the item behind the chosen row, and only that one. */
+export function runPaletteItem(items: readonly PaletteItem[], id: string): void {
+  items.find((item) => item.key === id)?.run();
+}
 
 export interface PaletteControllerOptions<Pane extends string> {
   open: boolean;
@@ -72,19 +94,7 @@ export function usePaletteController<Pane extends string>({
 
   usePaletteOpenState(open, onSearchSessions);
 
-  const shellCommands = useMemo<ShellCommand[]>(
-    () =>
-      visibleItems.map((item) => ({
-        id: item.key,
-        label: item.label,
-        group: item.group,
-        kind: item.type ?? item.kind,
-        sublabel: item.sub,
-        icon: renderIcon(item.icon),
-        run: item.run,
-      })),
-    [visibleItems, renderIcon],
-  );
+  const shellCommands = useMemo(() => paletteShellCommands(visibleItems, renderIcon), [visibleItems, renderIcon]);
 
   return {
     paletteProps: {
@@ -97,7 +107,7 @@ export function usePaletteController<Pane extends string>({
       onQueryChange: setQuery,
       activeIndex,
       onActiveChange: setActiveIndex,
-      onRun: (command: { id: string }) => visibleItems.find((item) => item.key === command.id)?.run(),
+      onRun: (command: { id: string }) => runPaletteItem(visibleItems, command.id),
     },
   };
 }

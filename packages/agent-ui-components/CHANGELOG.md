@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
-- Added `runMenuAction` to `useSessionDialogs`, `useOpenDiagnostics`, `useWorkspaceFileReveal`, `startSessionInWorkspace`, `accountPickerGroups`, `isConductorModelSelected`, `dismissModelMenu` and `reportUndoRunFiles`. Moved from the desktop app. Not compiled.
+- Added `runMenuAction` to `useSessionDialogs`, `useOpenDiagnostics`, `useWorkspaceFileReveal`, `startSessionInWorkspace`, `isConductorModelSelected`, `dismissModelMenu` and `reportUndoRunFiles`. Moved from the desktop app. Not compiled.
 - New `hooks/app/useAppSessionEvents` (which stores each session event reaches), `hooks/app/useSessionViewState` (edits are asked for by default), `useSettingsModal` in `hooks/useShellUiState` and `useConnectionRecovery` in `hooks/useRecoveryScreen`. Moved from the desktop app. Not compiled.
 - `useDockSurfaces` returns `activeToolPanel`, `agentsPanelOpen`, `railShown` and `toggleMaximized`; `lib/shellLayout` adds `dockPresentation`, `headerToolsShown` and `maximizeToggled`; `EMPTY_PLUGIN_INSTALL_DRAFT` is exported; `useReviewPane` clears a pending undo on undo and on picking a file; `useBrowserPane` returns `cancelProfileShare` in place of the two confirm setters. Not compiled.
 - Added `groupMatchCount`, `searchHitRow`, `sessionRowTags` and `modelOptionState`; `useAttentionPanel` returns `snoozeControl`. Moved from the desktop app. Not compiled.

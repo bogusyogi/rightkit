@@ -23,6 +23,31 @@ export interface SessionMenuHost {
   onExportSessionJson: () => void;
 }
 
+/** Renames the session the prompt was opened for, then closes it. With no target it only closes. */
+export function submitSessionRename(
+  target: { id: string } | null,
+  title: string,
+  actions: Pick<SessionDialogActions, "renameSession">,
+  close: () => void,
+) {
+  if (target) actions.renameSession(target.id, title);
+  close();
+}
+
+/** Carries out the confirmed archive or delete on the session that was asked about, then closes. */
+export function runSessionConfirm(
+  pending: { action: "archive" | "delete"; id: string; title: string } | null,
+  actions: Pick<SessionDialogActions, "archiveSession" | "deleteSelectedSession">,
+  close: () => void,
+) {
+  if (pending?.action === "delete") {
+    actions.deleteSelectedSession(pending.id);
+  } else if (pending?.action === "archive") {
+    actions.archiveSession(pending.id, pending.title);
+  }
+  close();
+}
+
 /** The rename and archive/delete confirmations for the selected session. The host draws them. */
 export function useSessionDialogs(
   selected: { id: string; title: string } | null | undefined,
@@ -69,18 +94,8 @@ export function useSessionDialogs(
       }
     },
     cancelRename: () => setRenameTarget(null),
-    submitRename: (title: string) => {
-      if (renameTarget) actions.renameSession(renameTarget.id, title);
-      setRenameTarget(null);
-    },
+    submitRename: (title: string) => submitSessionRename(renameTarget, title, actions, () => setRenameTarget(null)),
     cancelConfirm: () => setSessionConfirm(null),
-    confirm: () => {
-      if (sessionConfirm?.action === "delete") {
-        actions.deleteSelectedSession(sessionConfirm.id);
-      } else if (sessionConfirm?.action === "archive") {
-        actions.archiveSession(sessionConfirm.id, sessionConfirm.title);
-      }
-      setSessionConfirm(null);
-    },
+    confirm: () => runSessionConfirm(sessionConfirm, actions, () => setSessionConfirm(null)),
   };
 }

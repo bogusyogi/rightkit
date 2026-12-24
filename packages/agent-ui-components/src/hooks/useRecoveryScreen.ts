@@ -22,19 +22,7 @@ export interface UseRecoveryScreenOptions<Config> {
   restart: () => Promise<Config>;
 }
 
-/**
- * What a shell shows about its engine connection: whether the engine is ready, and, while a failed connection has
- * nothing healthy to show, what its recovery screen is given. The remote form closes once it is used.
- */
-export function useConnectionRecovery<Config extends { url: string }>({
-  config,
-  health,
-  projection,
-  retryConnection,
-  connectToLaunched,
-  launchDaemon,
-  connectTo,
-}: {
+export interface ConnectionRecoveryOptions<Config> {
   config: Config | null;
   health: unknown | null;
   projection: { recoveryVariant?: RecoveryVariant | null; detail?: string } | null | undefined;
@@ -42,8 +30,23 @@ export function useConnectionRecovery<Config extends { url: string }>({
   connectToLaunched: (next: Config) => void;
   launchDaemon: () => unknown;
   connectTo: (config: { url: string; token: string }) => unknown;
-}) {
-  const [showRemoteForm, setShowRemoteForm] = useState(false);
+}
+
+/**
+ * What a shell shows about its engine connection: whether the engine is ready, and, while a failed connection has
+ * nothing healthy to show, what its recovery screen is given. The remote form closes once it is used.
+ */
+export function connectionRecovery<Config extends { url: string }>({
+  config,
+  health,
+  projection,
+  retryConnection,
+  connectToLaunched,
+  launchDaemon,
+  connectTo,
+  showRemoteForm,
+  setShowRemoteForm,
+}: ConnectionRecoveryOptions<Config> & { showRemoteForm: boolean; setShowRemoteForm: (open: boolean) => void }) {
   const recovery =
     projection && health === null
       ? {
@@ -67,6 +70,12 @@ export function useConnectionRecovery<Config extends { url: string }>({
         }
       : null;
   return { engineReady: Boolean(config && health), recovery };
+}
+
+/** `connectionRecovery` with the remote form's open state kept for the shell. */
+export function useConnectionRecovery<Config extends { url: string }>(options: ConnectionRecoveryOptions<Config>) {
+  const [showRemoteForm, setShowRemoteForm] = useState(false);
+  return connectionRecovery({ ...options, showRemoteForm, setShowRemoteForm });
 }
 
 /** Retry, local restart and remote-form behaviour of a connection recovery screen. */

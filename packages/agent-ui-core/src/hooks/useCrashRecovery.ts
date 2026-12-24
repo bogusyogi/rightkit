@@ -1,6 +1,18 @@
 import { useCallback, useState, type ErrorInfo } from "react";
 import { extractComponentName } from "../lib/crashSubsystem.js";
 
+/** Reloading a pane gives its children a new key first, then clears the boundary, so they mount fresh. */
+export function reloadPane(setRemountKey: (next: (key: number) => number) => void, reset: () => void): void {
+  setRemountKey((key) => key + 1);
+  reset();
+}
+
+/** Carrying on forgets what crashed before the boundary clears, so a second crash is named afresh. */
+export function resumeAfterCrash(forget: () => void, reset: () => void): void {
+  forget();
+  reset();
+}
+
 /** A pane that can be reloaded after a crash: reloading remounts its children under a new key. */
 export function usePaneRecovery(logMessage: string) {
   const [remountKey, setRemountKey] = useState(0);
@@ -13,10 +25,7 @@ export function usePaneRecovery(logMessage: string) {
   return {
     remountKey,
     onError,
-    reload: (reset: () => void) => {
-      setRemountKey((key) => key + 1);
-      reset();
-    },
+    reload: (reset: () => void) => reloadPane(setRemountKey, reset),
   };
 }
 
@@ -30,9 +39,6 @@ export function useRootRecovery(logMessage: string) {
       setSubsystem(extractComponentName(info.componentStack));
     },
     reload: () => window.location.reload(),
-    resume: (reset: () => void) => {
-      setSubsystem(null);
-      reset();
-    },
+    resume: (reset: () => void) => resumeAfterCrash(() => setSubsystem(null), reset),
   };
 }

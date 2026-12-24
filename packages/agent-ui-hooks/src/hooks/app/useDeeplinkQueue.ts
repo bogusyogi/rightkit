@@ -31,7 +31,9 @@ export function openIncomingDeeplinks(
   },
 ) {
   const { recipeUrls, sessionId } = splitDeeplinkUrls(urls, target.recipePrefix, target.sessionProtocol);
-  if (sessionId) target.openSession(sessionId);
+  if (sessionId) {
+    target.openSession(sessionId);
+  }
   queueDeeplinks(target.queue, target.setSignal, recipeUrls);
 }
 
@@ -64,4 +66,20 @@ export function useIncomingDeeplinks({
     [recipeDeeplinkQueue, recipePrefix, sessionProtocol, setPane, setRecipeDeeplinkSignal, setSelectedId],
   );
   return { enqueueRecipeDeeplinks, setRecipeDeeplinkSignal, recipeDeeplinkQueue, recipeDeeplinkProcessing };
+}
+
+/**
+ * Opens the queued links one at a time, in the order they arrived. A link leaves the queue before it is opened, so it
+ * is opened once; stopping keeps the rest queued.
+ */
+export async function drainDeeplinkQueue(
+  queue: MutableRefObject<string[]>,
+  open: (url: string) => Promise<void>,
+  cancelled: () => boolean,
+) {
+  while (!cancelled()) {
+    const url = queue.current.shift();
+    if (!url) break;
+    await open(url);
+  }
 }

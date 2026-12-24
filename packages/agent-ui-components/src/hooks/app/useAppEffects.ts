@@ -2,6 +2,7 @@ import { listen } from "@rightkit/agent-ui-core/host/tauriHost";
 import { invoke } from "@rightkit/agent-ui-core/host/tauriHost";
 import { useDismiss } from "@rightkit/platform-ui/headless";
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { drainDeeplinkQueue } from "@rightkit/agent-ui-hooks/hooks/app/useDeeplinkQueue";
 import { registerShortcut } from "@rightkit/agent-ui-core/lib/shortcuts/dispatcher";
 import { useEscapeOwner } from "@rightkit/react-shell/react";
 import {
@@ -208,15 +209,15 @@ export function useAppEffects(params: {
     if (recipeDeeplinkQueue.current.length === 0) return;
     let cancelled = false;
     recipeDeeplinkProcessing.current = true;
-    void (async () => {
-      while (!cancelled) {
-        const url = recipeDeeplinkQueue.current.shift();
-        if (!url) break;
+    void drainDeeplinkQueue(
+      recipeDeeplinkQueue,
+      async (url) => {
         setPane("runtime");
         setRuntimeTab("recipes");
         await openRecipeDeeplink(url);
-      }
-    })().finally(() => {
+      },
+      () => cancelled,
+    ).finally(() => {
       recipeDeeplinkProcessing.current = false;
       if (!cancelled && recipeDeeplinkQueue.current.length > 0) {
         setRecipeDeeplinkSignal((value) => value + 1);
