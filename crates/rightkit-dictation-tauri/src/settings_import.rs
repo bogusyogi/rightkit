@@ -8,9 +8,11 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use rightkit_app_settings::StoreHandle;
-use rightkit_dictation_core::settings::{migrate, SettingsBlob, CURRENT_SCHEMA_VERSION};
-use rightkit_text_polish::vocabulary::VocabularyStore;
+use rightkit_app_settings::{StoreHandle, REVISION_CONFLICT_PREFIX};
+use rightkit_dictation_core::settings::{
+    apply_patch_to, migrate, SettingsBlob, CURRENT_SCHEMA_VERSION,
+};
+use rightkit_text_polish::vocabulary::{VocabularyEntry, VocabularyStore};
 use rightkit_text_polish::vocabulary_limits as limits;
 use rightkit_text_polish::vocabulary_store::PersistedVocabulary;
 use rightkit_transcript_library::file_store::AtomicWrite;
@@ -42,8 +44,8 @@ pub struct ImportSpec {
     pub keys: &'static [&'static str],
     /// The settings offered entry by entry.
     pub maps: &'static [&'static str],
-    /// A key with this prefix is a shortcut: it is saved alone, and a refused one is reported
-    /// instead of failing the import.
+    /// A key with this prefix is a shortcut: shortcuts are saved together, or each alone when
+    /// that is refused, and a refused one is reported instead of failing the import or the undo.
     pub shortcut_prefix: &'static str,
     pub limits: limits::Limits,
     pub store: fn() -> &'static StoreHandle<SettingsBlob>,
@@ -55,8 +57,9 @@ pub struct ImportSpec {
     pub text: ImportText,
 }
 
-/// Saves one settings patch with its effects, as the application's settings command does.
-pub type CommitPatch<'a> = dyn Fn(Value) -> Result<(), String> + 'a;
+/// Saves one settings patch with its effects, as the application's settings command does. With a
+/// revision it saves only over the settings of that revision, and passes on the store's refusal.
+pub type CommitPatch<'a> = dyn Fn(Value, Option<u64>) -> Result<(), String> + 'a;
 
 #[derive(Serialize)]
 pub struct ImportItem {
@@ -94,8 +97,9 @@ pub struct ImportResult {
 
 #[derive(Serialize, Default)]
 pub struct UndoResult {
-    /// What the undo left as it is: settings changed since the import, and a history retention
-    /// that going back would shorten. Named as the preview's item ids are.
+    /// What the undo left as it is: settings and terms changed since the import, shortcuts that
+    /// were refused, and a history retention that going back would shorten. Settings are named as
+    /// the preview's item ids are, terms as `vocabulary:<term>`.
     kept: Vec<String>,
 }
 
@@ -114,14 +118,65 @@ struct Journal {
     #[serde(default)]
     imported: BTreeMap<String, Value>,
     entries: Vec<JournalEntry>,
-    terms: Vec<String>,
+    terms: Vec<JournalTerm>,
+}
+
+/// A term the import added, or is about to add.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+enum JournalTerm {
+    /// An older record names the term only.
+    Named(String),
+    Entry {
+        /// None until the term is added.
+        id: Option<u64>,
+        term: String,
+        sounds_like: Vec<String>,
+    },
+}
+
+impl JournalTerm {
+    fn added(entry: VocabularyEntry) -> Self {
+        Self::Entry {
+            id: Some(entry.id),
+            term: entry.term,
+            sounds_like: entry.sounds_like,
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::Named(term) | Self::Entry { term, .. } => term,
+        }
+    }
+
+    /// Whether `held` is still what the import added. An older record cannot tell imported
+    /// aliases from the user's, so an entry with any is not taken for its own.
+    fn is(&self, held: &VocabularyEntry) -> bool {
+        match self {
+            Self::Named(term) => held.term == *term && held.sounds_like.is_empty(),
+            Self::Entry {
+                id,
+                term,
+                sounds_like,
+            } => {
+                id.is_none_or(|id| id == held.id)
+                    && held.term == *term
+                    && held.sounds_like == *sounds_like
+            }
+        }
+    }
 }
 
 impl Journal {
-    /// Add a later run: the first `before` of a key stays, an entry takes the newer import.
+    /// Add a later run. The first `before` of a setting stays, unless the user changed the
+    /// setting since it was imported: then this run's `before` is the one to go back to.
     fn absorb(&mut self, run: &Journal) {
         for (key, value) in &run.before {
-            self.before.entry(key.clone()).or_insert(value.clone());
+            let changed = self.imported.get(key).is_some_and(|held| held != value);
+            if changed || !self.before.contains_key(key) {
+                self.before.insert(key.clone(), value.clone());
+            }
         }
         self.imported.extend(run.imported.clone());
         for added in &run.entries {
@@ -130,7 +185,12 @@ impl Journal {
                 .iter_mut()
                 .find(|held| held.key == added.key && held.entry == added.entry)
             {
-                Some(held) => held.imported = added.imported.clone(),
+                Some(held) => {
+                    if added.before != held.imported {
+                        held.before = added.before.clone();
+                    }
+                    held.imported = added.imported.clone();
+                }
                 None => self.entries.push(added.clone()),
             }
         }
@@ -143,14 +203,19 @@ impl Journal {
         self.imported.remove(key);
     }
 
-    /// Take the imported values from what is stored, which a saved patch may have normalized.
-    fn read_back(&mut self, stored: &Map<String, Value>) {
+    /// Take the imported values of the keys in `patch` from `saved`, the settings as the patch
+    /// stores them, which may normalize what was sent.
+    fn take_stored(&mut self, saved: &Map<String, Value>, patch: &Value) {
         for (key, value) in &mut self.imported {
-            *value = stored.get(key).cloned().unwrap_or(Value::Null);
+            if patch.get(key).is_some() {
+                *value = saved.get(key).cloned().unwrap_or(Value::Null);
+            }
         }
         for added in &mut self.entries {
-            let held = stored.get(&added.key).and_then(|map| map.get(&added.entry));
-            added.imported = held.cloned().unwrap_or(Value::Null);
+            if patch.get(&added.key).is_some() {
+                let held = saved.get(&added.key).and_then(|map| map.get(&added.entry));
+                added.imported = held.cloned().unwrap_or(Value::Null);
+            }
         }
     }
 }
@@ -158,6 +223,33 @@ impl Journal {
 struct Plan {
     items: Vec<ImportItem>,
     terms: Vec<(String, Vec<String>)>,
+    /// `terms` as the vocabulary will hold them.
+    planned: Vec<JournalTerm>,
+}
+
+/// Save shortcuts in one patch, so that two can trade chords. When that is refused, save each
+/// alone, again while one more goes through. Answers with the refused keys and why.
+fn commit_shortcuts(
+    mut left: Map<String, Value>,
+    commit: &CommitPatch<'_>,
+) -> Vec<(String, String)> {
+    if left.is_empty() || commit(Value::Object(left.clone()), None).is_ok() {
+        return Vec::new();
+    }
+    loop {
+        let tried = left.len();
+        let mut refused = Vec::new();
+        for (key, value) in std::mem::take(&mut left) {
+            let one = Map::from_iter([(key.clone(), value.clone())]);
+            if let Err(reason) = commit(Value::Object(one), None) {
+                refused.push((key.clone(), reason));
+                left.insert(key, value);
+            }
+        }
+        if left.is_empty() || left.len() == tried {
+            return refused;
+        }
+    }
 }
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
@@ -435,7 +527,7 @@ impl SettingsImport {
         let Some(source) = read_json::<VocabularyStore>(&dir.join("vocabulary.json"))? else {
             return Ok(Vec::new());
         };
-        self.check_vocabulary()?;
+        self.spec.vocabulary.check_loaded()?;
         let mut held: HashSet<String> = self
             .spec
             .vocabulary
@@ -491,21 +583,36 @@ impl SettingsImport {
                 self.setting_items(&dir)?
             },
             terms: Vec::new(),
+            planned: Vec::new(),
         };
         plan.items.retain(|item| selection.items.contains(&item.id));
         if selection.vocabulary {
+            // A store of its own, to learn the form each term and its aliases are held in.
+            let mut form = VocabularyStore::default();
             for (term, aliases) in self.new_terms(&dir)? {
-                if limits::validate_term(&term, &self.spec.limits).is_ok()
-                    && limits::validate_aliases(&aliases, &self.spec.limits).is_ok()
-                {
-                    plan.terms.push((term, aliases));
-                } else {
-                    result.rejected_terms.push(term);
+                if limits::validate_term(&term, &self.spec.limits).is_ok() {
+                    if let Ok(trimmed) = limits::validate_aliases(&aliases, &self.spec.limits) {
+                        if let Ok(entry) = form.add_with_aliases(&term, trimmed, 0) {
+                            plan.planned.push(JournalTerm::Entry {
+                                id: None,
+                                term: entry.term,
+                                sounds_like: entry.sounds_like,
+                            });
+                        }
+                        plan.terms.push((term, aliases));
+                        continue;
+                    }
                 }
+                result.rejected_terms.push(term);
+            }
+            if !plan.terms.is_empty() {
+                self.check_vocabulary()?;
             }
         }
 
-        let current = object(&self.settings()?)?;
+        // One read for what the undo goes back to and for the revision the save must still find.
+        let (held, revision) = (self.spec.store)().snapshot_with_revision()?;
+        let current = object(&held)?;
         let settings = || plan.items.iter().filter(|item| item.entry.is_none());
         let mut done = Journal {
             before: settings()
@@ -524,37 +631,44 @@ impl SettingsImport {
                     item.entry.as_ref().map(|entry| JournalEntry {
                         key: item.key.to_string(),
                         entry: entry.clone(),
-                        before: item.current.clone(),
+                        before: current
+                            .get(item.key)
+                            .and_then(|map| map.get(entry))
+                            .cloned()
+                            .unwrap_or(Value::Null),
                         imported: item.value.clone(),
                     })
                 })
                 .collect(),
-            // A term enters the record once it is added: the undo removes what the record names.
             terms: Vec::new(),
         };
-        let planned: Vec<String> = plan.terms.iter().map(|(term, _)| term.clone()).collect();
         let previous = read_json::<Journal>(&(self.spec.journal_path)())?;
         let record = |run: &Journal| {
             let mut all = previous.clone().unwrap_or_default();
             all.absorb(run);
             all
         };
-        self.save_journal(&record(&done))?;
+        // Saved with the planned terms first, so that an undo after a crash still finds them.
+        let mut intended = done.clone();
+        intended.terms = plan.planned.clone();
+        self.save_journal(&record(&intended))?;
 
-        let written = self.write(plan, &mut result, &mut done, commit);
-        if let Ok(stored) = self.settings().and_then(|settings| object(&settings)) {
-            done.read_back(&stored);
-        }
+        let mut tried = Vec::new();
+        let base = (held, revision);
+        let written = self.write(plan, base, &mut result, &mut done, &mut tried, commit);
         if let Err(reason) = written.and_then(|()| self.save_journal(&record(&done))) {
             // A term whose save failed is still in the list in memory.
             let mut attempted = done.clone();
-            attempted.terms = planned;
-            if let Err(undo_reason) = self.undo(&attempted, commit, true) {
+            attempted.terms.extend(tried);
+            let not_undone = match self.undo(&attempted, commit, true) {
+                Ok(kept) if kept.is_empty() => None,
+                Ok(kept) => Some(format!("Not undone: {}", kept.join(", "))),
+                Err(error) => Some(format!("Undoing the partial import also failed: {error}")),
+            };
+            if let Some(not_undone) = not_undone {
                 // Best effort: the record saved before the write is still there.
                 let _ = self.save_journal(&record(&done));
-                return Err(format!(
-                    "{reason}. Undoing the partial import also failed: {undo_reason}"
-                ));
+                return Err(format!("{reason}. {not_undone}"));
             }
             match &previous {
                 Some(journal) => self.save_journal(journal)?,
@@ -568,13 +682,15 @@ impl SettingsImport {
     fn write(
         &self,
         plan: Plan,
+        (held, revision): (SettingsBlob, u64),
         result: &mut ImportResult,
         done: &mut Journal,
+        tried: &mut Vec<JournalTerm>,
         commit: &CommitPatch<'_>,
     ) -> Result<(), String> {
-        let current = object(&self.settings()?)?;
+        let current = object(&held)?;
         let mut patch = Map::new();
-        let mut shortcuts = Vec::new();
+        let mut shortcuts = Map::new();
         for item in plan.items {
             if item.key == "asr_backend" {
                 if let Some(backend) = item.value.as_str() {
@@ -588,7 +704,7 @@ impl SettingsImport {
                 }
             }
             if item.key.starts_with(self.spec.shortcut_prefix) {
-                shortcuts.push(item);
+                shortcuts.insert(item.key.to_string(), item.value);
             } else if let Some(entry) = item.entry {
                 let map = patch.entry(item.key).or_insert_with(|| {
                     current
@@ -607,19 +723,28 @@ impl SettingsImport {
             }
         }
         if !patch.is_empty() {
-            commit(Value::Object(patch))?;
-        }
-        for item in shortcuts {
-            let mut one = Map::new();
-            one.insert(item.key.to_string(), item.value);
-            match commit(Value::Object(one)) {
-                Ok(()) => result.settings += 1,
-                Err(reason) => {
-                    done.forget(item.key);
-                    result.not_imported.push(format!("{}: {reason}", item.key));
+            let patch = Value::Object(patch);
+            let mut saved = held;
+            if apply_patch_to(&mut saved, &patch).is_ok() {
+                done.take_stored(&object(&saved)?, &patch);
+            }
+            if let Err(reason) = commit(patch, Some(revision)) {
+                // The settings changed since they were read: nothing was saved, and what they
+                // hold now is the user's.
+                if reason.starts_with(REVISION_CONFLICT_PREFIX) {
+                    *done = Journal::default();
                 }
+                return Err(reason);
             }
         }
+        let count = shortcuts.len();
+        let refused = commit_shortcuts(shortcuts, commit);
+        result.settings += count - refused.len();
+        for (key, reason) in refused {
+            done.forget(&key);
+            result.not_imported.push(format!("{key}: {reason}"));
+        }
+        *tried = plan.planned;
         let vocabulary = self.spec.vocabulary;
         let mut plain = Vec::new();
         for (term, aliases) in plan.terms {
@@ -627,14 +752,14 @@ impl SettingsImport {
                 plain.push(term);
             } else {
                 let added = add_vocabulary(vocabulary, &self.spec.limits, &term, Some(aliases))?;
-                done.terms.push(added.term);
+                done.terms.push(JournalTerm::added(added));
                 result.terms += 1;
             }
         }
         if !plain.is_empty() {
             let added = import_vocabulary(vocabulary, &self.spec.limits, plain)?;
             result.terms += added.len();
-            done.terms.extend(added.into_iter().map(|entry| entry.term));
+            done.terms.extend(added.into_iter().map(JournalTerm::added));
         }
         Ok(())
     }
@@ -649,40 +774,48 @@ impl SettingsImport {
         let prefix = self.spec.shortcut_prefix;
         let mut kept = Vec::new();
         let current = object(&self.settings()?)?;
-        // All shortcuts in one patch: one at a time, an earlier value may still be another's.
+        // A refused shortcut stays as it is; the settings and terms still go back.
         let shortcut = |key: &str| key.starts_with(prefix);
         let shortcuts = keys_to_put_back(journal, &current, shortcut, &mut kept);
-        if !shortcuts.is_empty() {
-            commit(Value::Object(shortcuts.into_iter().collect()))?;
-        }
+        let refused = commit_shortcuts(shortcuts.into_iter().collect(), commit);
+        kept.extend(refused.into_iter().map(|(key, _)| key));
         // Compared and restored in one transaction, so a change made meanwhile is seen.
         let rest = (self.spec.store)()
             .transact(|settings| put_back(settings, journal, prefix, may_shorten, &mut kept))?;
         if !rest.is_empty() {
             self.spec.surfaces.after_restore(&rest, "migration_undo");
         }
-        self.remove_terms(&journal.terms)?;
+        kept.extend(self.remove_terms(&journal.terms)?);
         Ok(kept)
     }
 
-    /// Remove the named terms. Fails when the vocabulary could not be read at load, where its
+    /// Remove the terms that are still what the import added, and answer with those that share a
+    /// name with one but are not. Fails when the vocabulary could not be read at load, where its
     /// list does not show them.
-    fn remove_terms(&self, terms: &[String]) -> Result<(), String> {
+    fn remove_terms(&self, terms: &[JournalTerm]) -> Result<Vec<String>, String> {
+        let mut kept = Vec::new();
         if terms.is_empty() {
-            return Ok(());
+            return Ok(kept);
         }
-        let named: HashSet<String> = terms.iter().map(|term| term.to_lowercase()).collect();
         let mut failure = None;
-        for entry in self.spec.vocabulary.list() {
-            if named.contains(&entry.term.to_lowercase()) {
-                if let Err(reason) = remove_vocabulary(self.spec.vocabulary, entry.id) {
-                    failure.get_or_insert(reason);
-                }
+        for held in self.spec.vocabulary.list() {
+            let name = held.term.to_lowercase();
+            let mut named = terms
+                .iter()
+                .filter(|term| term.name().to_lowercase() == name)
+                .peekable();
+            if named.peek().is_none() {
+                continue;
+            }
+            if !named.any(|term| term.is(&held)) {
+                kept.push(format!("vocabulary:{}", held.term));
+            } else if let Err(reason) = remove_vocabulary(self.spec.vocabulary, held.id) {
+                failure.get_or_insert(reason);
             }
         }
         match failure {
             Some(reason) => Err(reason),
-            None => self.check_vocabulary(),
+            None => self.check_vocabulary().map(|()| kept),
         }
     }
 }
@@ -691,7 +824,6 @@ impl SettingsImport {
 mod tests {
     use super::*;
     use rightkit_app_settings::{FileFormat, HandleConfig, Schema, StoreOptions};
-    use rightkit_dictation_core::settings::apply_patch_to;
     use rightkit_text_polish::vocabulary_store::VocabularyHost;
     use rightkit_transcript_library::history::HistoryRetention;
     use serde_json::json;
@@ -762,8 +894,39 @@ mod tests {
         }};
     }
 
-    fn save(store: &StoreHandle<SettingsBlob>, patch: Value) -> Result<(), String> {
-        store.transact(|blob| apply_patch_to(blob, &patch))
+    /// The application's commit: one patch, over the given revision when there is one.
+    fn save(
+        store: &StoreHandle<SettingsBlob>,
+        patch: Value,
+        expected: Option<u64>,
+    ) -> Result<(), String> {
+        store
+            .transact_at(expected, |blob| apply_patch_to(blob, &patch))
+            .map(|_| ())
+    }
+
+    /// The same commit for an application that refuses one chord for two actions.
+    fn save_chords(
+        store: &StoreHandle<SettingsBlob>,
+        patch: Value,
+        expected: Option<u64>,
+    ) -> Result<(), String> {
+        store
+            .transact_at(expected, |blob| {
+                apply_patch_to(blob, &patch)?;
+                let chords = [
+                    &blob.hotkey_toggle,
+                    &blob.hotkey_cancel,
+                    &blob.hotkey_open_hub,
+                ];
+                let mut used = HashSet::new();
+                if chords.into_iter().flatten().all(|chord| used.insert(chord)) {
+                    Ok(())
+                } else {
+                    Err("taken".to_string())
+                }
+            })
+            .map(|_| ())
     }
 
     fn pick(items: &[&str], vocabulary: bool) -> ImportSelection {
@@ -785,7 +948,7 @@ mod tests {
         std::fs::remove_dir(root.join("settings.json")).unwrap();
         let mine = json!({ "snippets": { "mine": "kept" } });
         std::fs::write(root.join("settings.json"), mine.to_string()).unwrap();
-        let commit = |patch: Value| save(store(), patch);
+        let commit = |patch: Value, expected: Option<u64>| save(store(), patch, expected);
         import
             .apply(pick(&["snippets:theirs"], false), &commit)
             .unwrap();
@@ -799,15 +962,15 @@ mod tests {
     #[test]
     fn undo_neither_replaces_a_later_choice_nor_shortens_history() {
         let (import, store, root) = import_in!("retention", &["history_retention"], &[]);
-        let commit = |patch: Value| save(store(), patch);
+        let commit = |patch: Value, expected: Option<u64>| save(store(), patch, expected);
         let held = || store().snapshot().history_retention;
         let theirs = json!({ "history_retention": "30_days" });
         std::fs::write(root.join("source/settings.json"), theirs.to_string()).unwrap();
-        commit(json!({ "history_retention": "7_days" })).unwrap();
+        commit(json!({ "history_retention": "7_days" }), None).unwrap();
         import
             .apply(pick(&["history_retention"], false), &commit)
             .unwrap();
-        commit(json!({ "history_retention": "forever" })).unwrap();
+        commit(json!({ "history_retention": "forever" }), None).unwrap();
 
         let undone = import.rollback(&commit).unwrap();
         assert_eq!(undone.kept, ["history_retention"]);
@@ -825,7 +988,7 @@ mod tests {
     #[test]
     fn an_unreadable_vocabulary_is_neither_imported_into_nor_forgotten_by_undo() {
         let (import, store, root) = import_in!("vocabulary", &[], &[]);
-        let commit = |patch: Value| save(store(), patch);
+        let commit = |patch: Value, expected: Option<u64>| save(store(), patch, expected);
         let theirs = json!({
             "entries": [{ "id": 1, "term": "Kubernetes", "created_at_ms": 0 }],
             "next_id": 2
@@ -846,19 +1009,10 @@ mod tests {
     fn undo_puts_shortcuts_back_in_one_patch() {
         let (import, store, root) =
             import_in!("shortcuts", &["hotkey_cancel", "hotkey_open_hub"], &[]);
-        // The application's commit refuses one chord for two actions.
-        let commit = |patch: Value| {
-            store().transact(|blob| {
-                apply_patch_to(blob, &patch)?;
-                match (&blob.hotkey_cancel, &blob.hotkey_open_hub) {
-                    (Some(cancel), Some(hub)) if cancel == hub => Err("taken".to_string()),
-                    _ => Ok(()),
-                }
-            })
-        };
+        let commit = |patch: Value, expected: Option<u64>| save_chords(store(), patch, expected);
         let theirs = json!({ "hotkey_cancel": "Alt+Y", "hotkey_open_hub": "Alt+X" });
         std::fs::write(root.join("source/settings.json"), theirs.to_string()).unwrap();
-        commit(json!({ "hotkey_cancel": "Alt+X" })).unwrap();
+        commit(json!({ "hotkey_cancel": "Alt+X" }), None).unwrap();
         let picked = pick(&["hotkey_cancel", "hotkey_open_hub"], false);
         import.apply(picked, &commit).unwrap();
         assert_eq!(store().snapshot().hotkey_open_hub.as_deref(), Some("Alt+X"));
@@ -870,25 +1024,163 @@ mod tests {
     }
 
     #[test]
-    fn a_second_import_keeps_the_first_values_to_go_back_to() {
+    fn a_later_import_goes_back_to_what_the_user_had_set_in_between() {
         let run = |before: &str, imported: &str, term: &str| Journal {
             before: BTreeMap::from([("push_to_talk_key".to_string(), before.into())]),
             imported: BTreeMap::from([("push_to_talk_key".to_string(), imported.into())]),
             entries: vec![JournalEntry {
                 key: "snippets".into(),
                 entry: "sig".into(),
-                before: Value::Null,
+                before: before.into(),
                 imported: imported.into(),
             }],
-            terms: vec![term.to_string()],
+            terms: vec![JournalTerm::Named(term.to_string())],
         };
-        let mut saved = run("ralt", "one", "alpha");
-        saved.absorb(&run("rctrl", "two", "beta"));
-        assert_eq!(saved.before["push_to_talk_key"], Value::from("ralt"));
-        assert_eq!(saved.imported["push_to_talk_key"], Value::from("two"));
+        let mut saved = run("first", "one", "alpha");
+        // Nothing changed in between: the first values stay.
+        saved.absorb(&run("one", "two", "beta"));
+        assert_eq!(saved.before["push_to_talk_key"], Value::from("first"));
+        assert_eq!(saved.entries[0].before, Value::from("first"));
+        // The user set their own in between: that is what an undo goes back to.
+        saved.absorb(&run("mine", "three", "gamma"));
+        assert_eq!(saved.before["push_to_talk_key"], Value::from("mine"));
+        assert_eq!(saved.imported["push_to_talk_key"], Value::from("three"));
         assert_eq!(saved.entries.len(), 1);
-        assert_eq!(saved.entries[0].imported, Value::from("two"));
-        assert_eq!(saved.terms, ["alpha", "beta"]);
+        assert_eq!(saved.entries[0].before, Value::from("mine"));
+        assert_eq!(saved.entries[0].imported, Value::from("three"));
+        let names: Vec<&str> = saved.terms.iter().map(JournalTerm::name).collect();
+        assert_eq!(names, ["alpha", "beta", "gamma"]);
+    }
+
+    #[test]
+    fn undo_keeps_a_term_the_user_added_again() {
+        let (import, store, root) = import_in!("readded", &[], &[]);
+        let commit = |patch: Value, expected: Option<u64>| save(store(), patch, expected);
+        let vocabulary = import.spec.vocabulary;
+        let imported = vocabulary.add("Kubernetes").unwrap();
+        let record = json!({ "before": {}, "entries": [], "terms": [
+            { "id": imported.id, "term": "Kubernetes", "sounds_like": [] },
+            "Parakeet"
+        ]});
+        std::fs::write(root.join("undo.json"), record.to_string()).unwrap();
+        assert!(JournalTerm::added(imported.clone()).is(&imported));
+
+        vocabulary.remove(imported.id).unwrap();
+        let aliases = vec!["cube net ease".to_string()];
+        vocabulary
+            .add_with_aliases("Kubernetes", aliases.clone())
+            .unwrap();
+        // The older record names this one only, so its aliases may be the user's.
+        vocabulary.add_with_aliases("Parakeet", aliases).unwrap();
+
+        let undone = import.rollback(&commit).unwrap();
+        assert_eq!(
+            undone.kept,
+            ["vocabulary:Kubernetes", "vocabulary:Parakeet"]
+        );
+        assert_eq!(vocabulary.list().len(), 2);
+    }
+
+    #[test]
+    fn an_imported_swap_of_shortcuts_is_not_lost() {
+        let (import, store, root) = import_in!("swap", &["hotkey_cancel", "hotkey_open_hub"], &[]);
+        let commit = |patch: Value, expected: Option<u64>| save_chords(store(), patch, expected);
+        let held = json!({ "hotkey_cancel": "Alt+X", "hotkey_open_hub": "Alt+Y" });
+        commit(held, None).unwrap();
+        let theirs = json!({ "hotkey_cancel": "Alt+Y", "hotkey_open_hub": "Alt+X" });
+        std::fs::write(root.join("source/settings.json"), theirs.to_string()).unwrap();
+        let picked = pick(&["hotkey_cancel", "hotkey_open_hub"], false);
+        let result = import.apply(picked, &commit).unwrap();
+
+        assert!(result.not_imported.is_empty());
+        assert_eq!(store().snapshot().hotkey_cancel.as_deref(), Some("Alt+Y"));
+        assert_eq!(store().snapshot().hotkey_open_hub.as_deref(), Some("Alt+X"));
+    }
+
+    #[test]
+    fn a_refused_shortcut_is_kept_and_the_undo_goes_on() {
+        const KEYS: &[&str] = &["hotkey_cancel", "hotkey_open_hub", "history_retention"];
+        let (import, store, root) = import_in!("taken", KEYS, &[]);
+        let commit = |patch: Value, expected: Option<u64>| save_chords(store(), patch, expected);
+        let held = json!({
+            "hotkey_cancel": "Alt+X",
+            "hotkey_open_hub": "Alt+H",
+            "history_retention": "30_days"
+        });
+        commit(held, None).unwrap();
+        let theirs = json!({
+            "hotkey_cancel": "Alt+Y",
+            "hotkey_open_hub": "Alt+I",
+            "history_retention": "forever"
+        });
+        std::fs::write(root.join("source/settings.json"), theirs.to_string()).unwrap();
+        import.apply(pick(KEYS, false), &commit).unwrap();
+        commit(json!({ "hotkey_toggle": "Alt+X" }), None).unwrap();
+
+        let undone = import.rollback(&commit).unwrap();
+        // The retention in the answer shows that the settings step still ran.
+        assert_eq!(undone.kept, ["hotkey_cancel", "history_retention"]);
+        assert_eq!(store().snapshot().hotkey_cancel.as_deref(), Some("Alt+Y"));
+        assert_eq!(store().snapshot().hotkey_open_hub.as_deref(), Some("Alt+H"));
+    }
+
+    #[test]
+    fn the_planned_terms_are_on_record_before_anything_is_saved() {
+        let (import, _, root) = import_in!("planned", &["history_retention"], &[]);
+        let theirs = json!({ "history_retention": "30_days" });
+        std::fs::write(root.join("source/settings.json"), theirs.to_string()).unwrap();
+        let words = json!({
+            "entries": [{ "id": 1, "term": "Kubernetes", "created_at_ms": 0 }],
+            "next_id": 2
+        });
+        std::fs::write(root.join("source/vocabulary.json"), words.to_string()).unwrap();
+        // What a crash during the first save would leave behind.
+        let left = std::cell::RefCell::new(String::new());
+        let commit = |_: Value, _: Option<u64>| -> Result<(), String> {
+            *left.borrow_mut() = std::fs::read_to_string(root.join("undo.json")).unwrap();
+            Err("stopped".to_string())
+        };
+
+        assert!(import
+            .apply(pick(&["history_retention"], true), &commit)
+            .is_err());
+        assert!(left.borrow().contains("Kubernetes"));
+        assert!(!root.join("undo.json").exists());
+    }
+
+    #[test]
+    fn an_entry_edited_during_an_import_is_not_overwritten() {
+        let (import, store, root) = import_in!("stale", &[], &["snippets"]);
+        let theirs = json!({ "snippets": { "sig": "theirs" } });
+        std::fs::write(root.join("source/settings.json"), theirs.to_string()).unwrap();
+        save(store(), json!({ "snippets": { "mine": "kept" } }), None).unwrap();
+        // The user saves an edit between the import's read and its save.
+        let commit = |patch: Value, expected: Option<u64>| {
+            save(store(), json!({ "snippets": { "mine": "edited" } }), None)?;
+            save(store(), patch, expected)
+        };
+
+        assert!(import
+            .apply(pick(&["snippets:sig"], false), &commit)
+            .is_err());
+        assert_eq!(
+            serde_json::to_value(store().snapshot().snippets).unwrap(),
+            json!({ "mine": "edited" })
+        );
+        assert!(!root.join("undo.json").exists());
+    }
+
+    #[test]
+    fn a_preview_leaves_the_vocabulary_file_alone() {
+        let (import, _, root) = import_in!("preview", &[], &[]);
+        let theirs = json!({
+            "entries": [{ "id": 1, "term": "Kubernetes", "created_at_ms": 0 }],
+            "next_id": 2
+        });
+        std::fs::write(root.join("source/vocabulary.json"), theirs.to_string()).unwrap();
+
+        assert_eq!(import.preview().unwrap().vocabulary, ["Kubernetes"]);
+        assert!(!root.join("vocabulary.json").exists());
     }
 
     #[test]

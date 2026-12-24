@@ -2,7 +2,7 @@
 
 ## 0.5.0
 
-- `settings_import` fixes: a refused settings open or an unreadable vocabulary fails the call, undo keeps later choices and never shortens history, puts shortcuts back in one patch, and `rollback` returns `UndoResult { kept }`. Written, not compiled.
+- `settings_import` fixes: a refused settings open or an unreadable vocabulary fails the call, undo keeps later choices and never shortens history, shortcuts are saved together or else singly, `rollback` returns `UndoResult { kept }`, and `CommitPatch` takes the expected revision. Uses `PersistedVocabulary::check_loaded`. Written, not compiled.
 
 - `user_hotkeys`, `launch_notices`, `settings_import`, `app_host::standard::HostSurface`, `engine_events::spawn_voice_start`, `asr_compat::Thresholds::STANDARD`, `asr_compat_report::run_in_folders`, `mic_meter::channel_payload`, `dictation_control::repaste_after_focus_returns` and `DictationSurfaces::after_restore`: a shortcut set the user can change, a host without a pill, and taking over a sibling app's settings. Moved from a host app. Additive. Written, not compiled.
 - **Breaking**, fix: `dictation_control::set_history_retention` takes the number of rows the user agreed to lose and returns `RetentionChange`. A shorter period deleted older dictations and their cloud copies at once; it now answers `needsConfirm` with the number and changes nothing. Not compiled.
