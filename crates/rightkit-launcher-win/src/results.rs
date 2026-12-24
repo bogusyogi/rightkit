@@ -13,6 +13,7 @@ use rightkit_launcher::input::{self, Target};
 use rightkit_launcher::picks::{self, Age};
 use rightkit_launcher::rank::{keyword_argument, score};
 use rightkit_launcher::{dictionary, notes};
+use rightkit_win_ui::glyphs::RowGlyph;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -56,6 +57,34 @@ pub enum Action {
 }
 
 type Item = Row<Action>;
+
+/// The mark a row shows where it has no file icon, from its section and what choosing it does.
+/// `own_section` is the application's section, whose rows open its pages: `pages` gives the
+/// marks of those, and any other page of it shows the drive.
+pub fn row_glyph(row: &Row<Action>, own_section: &str, pages: &[(&str, RowGlyph)]) -> RowGlyph {
+    match (row.section, &row.action) {
+        ("answer", _) => RowGlyph::Calc,
+        ("open", Action::Open(target)) if target.starts_with("http") => RowGlyph::Globe,
+        ("open", _) => RowGlyph::Folder,
+        ("quicklinks", _) => RowGlyph::Link,
+        ("clipboard" | "files", _) => RowGlyph::Doc,
+        ("snippets", _) => RowGlyph::Quote,
+        ("commands", _) => RowGlyph::Terminal,
+        ("notes", Action::NoteNew(_)) => RowGlyph::Compose,
+        ("notes" | "dictionary", _) => RowGlyph::Note,
+        ("actions", Action::AskChatGpt(_)) => RowGlyph::Bubble,
+        ("actions", Action::AiAsk(_)) => RowGlyph::Sparkles,
+        ("chat", _) => RowGlyph::Bubble,
+        ("actions", _) => RowGlyph::Magnifier,
+        ("hotkey", _) => RowGlyph::Sliders,
+        (section, action) if section == own_section => pages
+            .iter()
+            .find(|(id, _)| matches!(action, Action::Page(page) if page == id))
+            .map_or(RowGlyph::Drive, |&(_, glyph)| glyph),
+        ("running", Action::QuitAll) => RowGlyph::Power,
+        _ => RowGlyph::App,
+    }
+}
 
 /// Where a typed question goes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1113,5 +1142,32 @@ fn ask<H: ResultHost>(host: H, question: String) -> Activation<Action> {
             }
             answer
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mark(section: &'static str, action: Action) -> RowGlyph {
+        let row = Item::new(section, String::new(), String::new(), action);
+        let pages = [("cleanup", RowGlyph::Sparkles)];
+        row_glyph(&row, "own", &pages)
+    }
+
+    #[test]
+    fn a_row_is_marked_by_its_section_and_action() {
+        let address = Action::Open("http://a".to_string());
+        assert_eq!(mark("open", address), RowGlyph::Globe);
+        let folder = Action::Open("C:\\a".to_string());
+        assert_eq!(mark("open", folder), RowGlyph::Folder);
+        let note = Action::NoteNew(String::new());
+        assert_eq!(mark("notes", note), RowGlyph::Compose);
+        let saved = Action::NoteEdit(String::new());
+        assert_eq!(mark("notes", saved), RowGlyph::Note);
+        assert_eq!(mark("own", Action::Page("cleanup")), RowGlyph::Sparkles);
+        assert_eq!(mark("own", Action::Page("storage")), RowGlyph::Drive);
+        assert_eq!(mark("running", Action::QuitAll), RowGlyph::Power);
+        assert_eq!(mark("running", Action::Focus(1)), RowGlyph::App);
     }
 }
