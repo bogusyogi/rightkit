@@ -2010,7 +2010,11 @@ impl DaemonState {
                         },
                     );
                     record_subagent_transcript_artifact(&state, &fork, false);
-                    return Err::<String, String>("no engine for sub-agent".into());
+                    return Err::<String, String>(
+                        live.isolation_refusal
+                            .clone()
+                            .unwrap_or_else(|| "no engine for sub-agent".into()),
+                    );
                 }
 
                 // Wait for the sub-agent to complete by listening to its conduit.
