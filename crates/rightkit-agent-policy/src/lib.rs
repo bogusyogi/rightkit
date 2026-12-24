@@ -30,6 +30,7 @@ pub mod engine;
 pub mod hard_to_undo;
 pub mod net_guard;
 pub mod owning_process;
+mod path_names;
 pub mod pdp;
 pub mod provenance;
 pub mod remote_path;
@@ -74,6 +75,7 @@ pub use owning_process::{
     set_protected_process_name, OwningProcess, DEFAULT_HOST_PRODUCT_NAME,
     DEFAULT_PROTECTED_PROCESS_NAME,
 };
+pub use path_names::{keep_closing_slash, PathNames};
 pub use pdp::{
     fail_closed_hint, set_fail_closed_hint, Attribute, CondOp, Condition, PolicyDecisionPoint,
     PolicyRequest, PolicyRule, POLICY_INVALID_RULE_PREFIX,

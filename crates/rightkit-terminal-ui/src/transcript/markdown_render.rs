@@ -1961,10 +1961,10 @@ impl<'a, 'policy> Writer<'a, 'policy> {
     /// "spillover" rows are extracted and rendered as plain text after the table
     /// grid so they don't appear as malformed table content.
     ///
-    /// Heuristic: a row is spillover if its only non-empty cell is the first one
-    /// AND (a single-cell row lacked table pipe syntax, the content looks like
-    /// HTML, it's a label line followed by HTML content, or a trailing
-    /// HTML-intro label line).
+    /// Heuristic: a row is spillover if it lacks table pipe syntax and its only
+    /// non-empty cell is the first one AND (it is a single-cell row, the content
+    /// looks like HTML, it's a label line followed by HTML content, or a
+    /// trailing HTML-intro label line).
     fn is_spillover_row(row: &TableBodyRow, next_row: Option<&TableBodyRow>) -> bool {
         let Some(first_text) = Self::first_non_empty_only_text(&row.cells) else {
             return false;
@@ -1972,6 +1972,11 @@ impl<'a, 'policy> Writer<'a, 'policy> {
 
         if row.cells.len() == 1 && !row.has_table_pipe_syntax {
             return true;
+        }
+
+        // A row with explicit table pipes is a real table row, whatever its text looks like.
+        if row.has_table_pipe_syntax {
+            return false;
         }
 
         if Self::looks_like_html_content(&first_text) {
@@ -2794,6 +2799,20 @@ mod tests {
             /*has_table_pipe_syntax*/ false,
         );
         assert!(W::is_spillover_row(&row, Some(&next)));
+    }
+
+    #[test]
+    fn spillover_keeps_html_labels_with_table_pipe_syntax() {
+        let label = make_body_row(
+            vec![make_cell("Raw HTML:"), make_cell("")],
+            /*has_table_pipe_syntax*/ true,
+        );
+        assert!(!W::is_spillover_row(&label, /*next_row*/ None));
+        let next = make_body_row(
+            vec![make_cell("<div>x</div>"), make_cell("")],
+            /*has_table_pipe_syntax*/ true,
+        );
+        assert!(!W::is_spillover_row(&label, Some(&next)));
     }
 
     #[test]

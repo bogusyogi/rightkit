@@ -1,4 +1,4 @@
-use axum::{response::Json, routing::get, Router};
+use axum::{extract::State, response::Json, routing::get, Router};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -28,16 +28,18 @@ struct ApiContract {
     endpoints: &'static [ApiEndpoint],
 }
 
-async fn get_api_contract_handler() -> Json<ApiContract> {
+async fn get_api_contract_handler(State(state): State<DaemonState>) -> Json<ApiContract> {
     Json(ApiContract {
         name: crate::host_identity::interned(crate::host_identity::prefixed("daemon")),
         version: 1,
-        endpoints: daemon_api_endpoints(),
+        endpoints: mounted_api_endpoints(mounts_workflows(&state)),
     })
 }
 
-async fn get_openapi_handler() -> Json<Value> {
-    Json(openapi_document())
+async fn get_openapi_handler(State(state): State<DaemonState>) -> Json<Value> {
+    Json(openapi_document(mounted_api_endpoints(mounts_workflows(
+        &state,
+    ))))
 }
 
 include!("api_contract/components.rs");

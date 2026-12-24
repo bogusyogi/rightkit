@@ -1,6 +1,14 @@
 # Changelog
 
 ## 0.2.0
+- Fix: a file fetched with `lfsFetch` showed as modified, blocked pull, switch, merge and rebase, and could be committed as raw bytes. It now counts as unchanged, keeps its content unless the operation changes that file, and staging an edited LFS file is refused. Not compiled.
+- Fix: `push` and `tagPush` sent the pointer of a file added with `lfsTrack` without its content. A push adding an LFS file that origin never had is now refused with the file named, because upload is not supported. Not compiled.
+- Fix: a save made to a fetched LFS file while pull, switch or merge was swapping it, or while it was being filled, could be overwritten. The file is now read again right before each write, and a changed one is left alone. Not compiled.
+- Fix: staging a hunk of an edited text LFS file committed raw text over its pointer. `stageHunk` now refuses it, as `stage` does. Not compiled.
+- Fix: pull, switch, merge and revert silently replaced a file Git ignores when the incoming change added that path. They now stop and name the file, unless it already holds the same content. Not compiled.
+- Fix: an app closed while `pull` was downloading left fetched LFS files as pointers. They are swapped only after the download. Not compiled.
+- Fix: `stage` could add raw bytes over an LFS pointer while the file was conflicted. It now refuses. Not compiled.
+- Fix: the refused push of a new LFS file did not say that reverting it changes nothing. It does now. Not compiled.
 
 - Fix: pull and branch switch update the files. They moved the branch and left the old files, so the next commit undid the pulled changes. Pull takes the current branch's own branch on origin, never another one, and says so when there is none. `diff` shows the changes against the last commit instead of every file, and stops at 512 KiB instead of failing. Not compiled.
 - **Security:** the Responses route masks secrets in its request, as the other two routes now do in `rightkit-llm`. Not compiled.

@@ -2,8 +2,8 @@ import Foundation
 
 /// A line diff with "- ", "+ " and two-space prefixes.
 public func makeSimpleDiff(oldText: String, newText: String) -> String {
-    let oldLines = oldText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-    let newLines = newText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    let oldLines = SourceLines.lines(oldText)
+    let newLines = SourceLines.lines(newText)
     var removed = Set<Int>()
     var inserted = Set<Int>()
     for change in newLines.difference(from: oldLines) {

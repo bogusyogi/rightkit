@@ -1047,6 +1047,14 @@ fn redact(value: &str) -> String {
     static PATTERNS: OnceLock<Vec<(Regex, bool)>> = OnceLock::new();
     let patterns = PATTERNS.get_or_init(|| {
         vec![
+            // First: a later rule that took `-----BEGIN` would leave the key body.
+            (
+                Regex::new(
+                    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
+                )
+                .unwrap(),
+                true,
+            ),
             (Regex::new(r"\bsk-[A-Za-z0-9_-]{16,}\b").unwrap(), false),
             (
                 Regex::new(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b").unwrap(),
@@ -1070,17 +1078,48 @@ fn redact(value: &str) -> String {
                     .unwrap(),
                 false,
             ),
+            // A quoted value goes whole, spaces and all, before the next rule can cut it
+            // at its first space. What adjoins it goes too, and runs on across `:` or `=`,
+            // so that no name is taken while its value stays.
+            (
+                Regex::new(concat!(
+                    r"(?i)\b(password|passphrase|api[_-]?key|secret|token)\s*[:=]\s*",
+                    r#"(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}')"#,
+                    r#"(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}'"#,
+                    r"|\s*[:=]\s*|[^\s:=])*",
+                ))
+                .unwrap(),
+                false,
+            ),
+            // A secret under a name that stands alone. Keep this rule as it is: the wider
+            // one below only adds to what it removes.
             (
                 Regex::new(r"(?i)\b(password|passphrase|api[_-]?key|secret|token)\s*[:=]\s*\S{6,}")
                     .unwrap(),
                 false,
             ),
+            // Joined and quoted names. The value takes any child names before it
+            // (`db_secret: password: x`). After a quoted name (JSON) a bare value ends at a
+            // comma or brace. After a bare name it runs through adjoining quoted parts to
+            // whitespace or a closing string (`",`, `"}`); it keeps a password's commas.
             (
-                Regex::new(
-                    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
-                )
+                Regex::new(concat!(
+                    r"(?i)(?:password|passwd|passphrase|api[_-]?key|secret|token)",
+                    r"(?:[_-]?(?:access[_-]?)?key(?:[_-]?base)?)?",
+                    r"(?:[_-](?:prod|production|stage|staging|dev|test|live))?",
+                    // After a quoted name.
+                    r#"(?:\\*["']\s*[:=]\s*"#,
+                    r#"(?:(?:[{\[]\s*)*(?:\\*"[\w.-]+\\*"|\\*'[\w.-]+\\*'|[\w.-]+)\s*[:=]\s*)*"#,
+                    r#"(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}'|[^\s,}]{6,})"#,
+                    // After a bare name.
+                    r"|\s*[:=]\s*",
+                    r#"(?:(?:[{\[]\s*)*(?:\\*"[\w.-]+\\*"|\\*'[\w.-]+\\*'|[\w.-]+)\s*[:=]\s*)*"#,
+                    r#"(?:(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}')"#,
+                    r#"(?:(?:[^\s",}\]]|"[^\s,}\]])(?:[^\s"]|"[^\s,}\]])*)?"#,
+                    r#"|(?:[^\s"]|"[^\s,}\]]){6,}))"#,
+                ))
                 .unwrap(),
-                true,
+                false,
             ),
         ]
     });

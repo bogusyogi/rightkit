@@ -16,10 +16,18 @@ export interface UseWorkspaceFileViewerOptions {
   onResolvedConflict?: (choice: "re-read" | "kept-local") => void;
 }
 
-/** Only a ready buffer may be saved: a stale or failed one would overwrite the file with old text. */
-export function workspaceFileActions(buffer: { status: EditorBufferStatus; dirty: boolean; loading: boolean }) {
+/**
+ * A ready buffer may be saved, and one whose save failed may be saved again. A stale one, or one whose
+ * read failed, would overwrite the file with old text.
+ */
+export function workspaceFileActions(buffer: {
+  status: EditorBufferStatus;
+  dirty: boolean;
+  loading: boolean;
+  saveFailed?: boolean;
+}) {
   const canRevert = buffer.dirty && !buffer.loading;
-  return { canRevert, canSave: canRevert && buffer.status === "ready" };
+  return { canRevert, canSave: canRevert && (buffer.status === "ready" || buffer.saveFailed === true) };
 }
 
 /** The editor buffer and the explicit conflict choices behind a workspace file viewer. */
@@ -40,6 +48,7 @@ export function useWorkspaceFileViewer({
     content,
     dirty,
     loading,
+    saveFailed,
     setContent,
     save,
     revert,
@@ -58,7 +67,7 @@ export function useWorkspaceFileViewer({
     [setContent],
   );
 
-  const { canRevert, canSave } = workspaceFileActions({ status, dirty, loading });
+  const { canRevert, canSave } = workspaceFileActions({ status, dirty, loading, saveFailed });
 
   const handleSave = useCallback(async () => {
     if (!canSave) return;

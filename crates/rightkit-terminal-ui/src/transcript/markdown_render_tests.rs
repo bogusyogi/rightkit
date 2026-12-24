@@ -1157,6 +1157,22 @@ fn table_renders_header_separator_and_rows() {
 }
 
 #[test]
+fn table_row_with_pipes_stays_in_table_when_its_text_looks_like_html() {
+    let md = "| Type | Example |\n|---|---|\n| `Vec<String>` | |\n| Other | x |\n";
+    let text = render_markdown_text(md);
+    let lines: Vec<String> = text
+        .lines
+        .iter()
+        .map(|line| line.spans.iter().map(|span| span.content.clone()).collect())
+        .collect();
+
+    let sparse = lines.iter().position(|line| line.contains("Vec<String>"));
+    let next = lines.iter().position(|line| line.contains("Other"));
+    assert!(sparse.is_some() && next.is_some(), "{lines:?}");
+    assert!(sparse < next, "row was moved below its table: {lines:?}");
+}
+
+#[test]
 fn table_alignment_respects_markers() {
     let md = "| Left | Center | Right |\n|:-----|:------:|------:|\n| a | b | c |\n";
     let text = render_markdown_text(md);
