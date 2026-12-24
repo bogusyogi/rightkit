@@ -47,7 +47,9 @@ pub(crate) struct RecordingSession {
     pub(crate) speech: SpeechTracker,
     pub(crate) previous_capture_block: Option<CapturePcmHistory>,
     pub(crate) capture_zero_guard: CaptureZeroGuard,
-    pub(crate) capture_zero_failure: Option<String>,
+    /// Why the microphone was lost. The words captured before go to History
+    /// with this as their warning.
+    pub(crate) capture_failure: Option<String>,
     pub(crate) scheduled_submitted_samples: usize,
     pub(crate) voice_ema: f32,
     pub(crate) last_level_emit: Instant,
@@ -86,7 +88,7 @@ impl RecordingSession {
             speech: SpeechTracker::new(now),
             previous_capture_block: None,
             capture_zero_guard: CaptureZeroGuard::default(),
-            capture_zero_failure: None,
+            capture_failure: None,
             scheduled_submitted_samples: 0,
             voice_ema: 0.0,
             last_level_emit: Instant::now() - Duration::from_millis(120),
@@ -142,5 +144,26 @@ impl RecordingSession {
                 ) == SilenceDecision::StopAfterPostSpeechSilence
             }
         }
+    }
+}
+
+/// Whether a recording whose microphone was lost holds anything to transcribe.
+/// A dead stream delivers exact zeros; any other sample may be speech.
+pub(crate) fn has_captured_sound(buffer: &[f32]) -> bool {
+    buffer.iter().any(|sample| *sample != 0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lost_microphone_keeps_a_recording_with_any_sound() {
+        let mut dictated = vec![0.0; 1600];
+        dictated.extend([0.02, -0.03, 0.01]);
+        dictated.extend(vec![0.0; 1600]);
+        assert!(has_captured_sound(&dictated));
+        assert!(!has_captured_sound(&[]));
+        assert!(!has_captured_sound(&[0.0; 1600]));
     }
 }

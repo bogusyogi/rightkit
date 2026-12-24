@@ -330,6 +330,12 @@ pub(crate) fn emit_finalized(
         (Ok(FinalizeOutcome::ResetToArmed | FinalizeOutcome::NoOp), Some(message)) => {
             Err(message.clone())
         }
+        // Nothing was understood: say why the recording ended, not "empty".
+        (Ok(FinalizeOutcome::Delivery { record, .. }), Some(message))
+            if record.transcript.trim().is_empty() =>
+        {
+            Err(message.clone())
+        }
         (outcome, _) => outcome,
     };
     publish_finalized(&session_id, &finalized);
