@@ -195,8 +195,12 @@ public enum DictationFinalizer {
             let decodeMS = max(0, Int((CFAbsoluteTimeGetCurrent() - decodeStartedAt) * 1_000) - modelWaitMS)
             var commandResult = parser.parse(text)
             if let forcedAction {
+                // The spoken command already chose the action, so words the parser read as a
+                // second command without a wake word are dictation.
+                let tookDictation = commandResult.action != nil && commandResult.transcriptText.isEmpty
+                    && !parser.isWakeCommand(text)
                 commandResult = IOSVoiceCommandResult(
-                    transcriptText: commandResult.transcriptText,
+                    transcriptText: tookDictation ? text : commandResult.transcriptText,
                     action: forcedAction
                 )
             }
@@ -216,6 +220,12 @@ public enum DictationFinalizer {
             if let action = commandResult.action,
                commandResult.transcriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                isExternalLaunch(action) {
+                try requireOwnership()
+                // The words may have been dictation: keep them before the audio goes.
+                guard services.save(text, text, result.engine) else {
+                    throw TranscriptPersistenceFailed(message: services.saveFailedMessage)
+                }
+                services.didSave()
                 try requireOwnership()
                 removeCapture()
                 await services.endSurface(.commandReady)
