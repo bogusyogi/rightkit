@@ -2,6 +2,7 @@
 
 ## 0.3.3
 
+- Added: `@rightkit/pdf-ui/worker`, pdf.js's worker with the macOS image-mask memory fix a host had patched into its own install; the default worker is now this one, and `pdfjs-dist` is pinned to 6.4.299. Not built or run.
 - `@rightkit/pdf-ui/vite`: `pdfjsWasmAssets({ wasmDir })` serves the pdf.js decoders under their exact names.
 
 ## 0.3.2

@@ -47,7 +47,7 @@ func (s *Session) Dom(selector string, styles ...string) []Match {
 	}
 	s.order("dom", params, &reply)
 	if reply.Matches == nil {
-		s.t.Fatalf("dom %s: the answer names no matches", selector)
+		s.t.Fatalf("dom %s: the answer names no matches", s.named(selector))
 		return nil
 	}
 	return *reply.Matches

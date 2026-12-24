@@ -126,13 +126,56 @@ pub struct HostSync {
     pub notify_runtime_idle: fn(),
 }
 
+/// The Windows input hooks of a dictation app and the stored choices they read.
+#[cfg(target_os = "windows")]
+#[derive(Clone, Copy)]
+pub struct HostWindowsInput {
+    /// The push-to-talk state, built by the application with its timings and sink.
+    pub keyboard: &'static rightkit_hotkeys::windows::ptt_hook::KeyboardState,
+    /// The middle-click state, built by the application with its re-injection signature.
+    pub mouse: &'static rightkit_hotkeys::windows::mouse_hook::MiddleClickState,
+    /// Name of the thread that installs the hooks.
+    pub thread_name: &'static str,
+    pub push_to_talk: fn() -> bool,
+    pub push_to_talk_key: fn() -> String,
+    pub middle_mouse_recording: fn() -> bool,
+}
+
+#[cfg(target_os = "windows")]
+impl HostWindowsInput {
+    /// Install the hooks, give them the stored push-to-talk and middle-click choices and wire the
+    /// click. `on_main` schedules a job on the main thread, so the mouse hook returns at once.
+    pub fn start(
+        self,
+        shell: crate::shell::Shell,
+        on_main: impl Fn(Box<dyn FnOnce() + Send>) -> Result<(), String> + Send + Sync + 'static,
+    ) {
+        crate::hotkey_wiring::windows::install_input_hooks_exact(
+            shell.clone(),
+            crate::hotkey_wiring::windows::HookSetup {
+                keyboard: self.keyboard,
+                mouse: self.mouse,
+                thread_name: self.thread_name,
+                event_sink: crate::telemetry::log_message,
+            },
+        );
+        self.keyboard.set_ptt_key(&(self.push_to_talk_key)());
+        self.keyboard.set_ptt_enabled((self.push_to_talk)());
+        let enabled = self.middle_mouse_recording;
+        self.mouse.set_toggle_callback(std::sync::Arc::new(move || {
+            crate::hotkey_wiring::on_middle_click(&shell, enabled(), |job| on_main(job));
+        }));
+        self.mouse.set_enabled(enabled());
+    }
+}
+
 /// The macOS input taps and permission reads.
 #[cfg(target_os = "macos")]
 #[derive(Clone, Copy)]
 pub struct HostMacInput {
     pub accessibility_trusted: fn() -> bool,
-    pub focus_coverage_start_begin: fn(),
-    pub focus_coverage_start_finish: fn(Option<&AppState>),
+    /// Write the dictation state name to the menu bar helper.
+    pub menubar_state: fn(&str),
     pub fn_hotkey: &'static rightkit_hotkeys::macos::holders::FnHotkeyHolder,
     pub middle_mouse: &'static rightkit_hotkeys::macos::holders::MiddleMouseHolder,
     pub push_to_talk: fn() -> bool,
@@ -442,12 +485,22 @@ impl<P: HostSurface> DictationHost for StandardHost<P> {
 
     #[cfg(target_os = "macos")]
     fn focus_coverage_start_begin(&self) {
-        (self.mac.focus_coverage_start_begin)();
+        crate::focus_coverage::start_begin();
     }
 
     #[cfg(target_os = "macos")]
     fn focus_coverage_start_finish(&self, outcome: Option<&AppState>) {
-        (self.mac.focus_coverage_start_finish)(outcome);
+        crate::focus_coverage::start_finish(outcome);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn fn_hotkey_set_dictation_active(&self, active: bool) {
+        self.mac.fn_hotkey.set_dictation_active(active);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn publish_menubar_state(&self, state: &str) {
+        (self.mac.menubar_state)(state);
     }
 
     #[cfg(target_os = "macos")]
@@ -681,8 +734,7 @@ mod tests {
             #[cfg(target_os = "macos")]
             mac: HostMacInput {
                 accessibility_trusted: || false,
-                focus_coverage_start_begin: || {},
-                focus_coverage_start_finish: |_| {},
+                menubar_state: |_| {},
                 fn_hotkey: &FN_HOTKEY,
                 middle_mouse: &MIDDLE_MOUSE,
                 push_to_talk: || false,

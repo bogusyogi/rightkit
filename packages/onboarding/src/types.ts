@@ -237,6 +237,11 @@ export interface OnboardingStep {
    */
   blockedHint?: string | ((context: OnboardingStepContext) => string | undefined);
   /**
+   * Finishing setup is refused with this message until this step has reported ready (`context.setReady(true)`), so a
+   * resumed run that starts past the step cannot complete without it.
+   */
+  finishRefusal?: string;
+  /**
    * Primary button text for this step (e.g. "Open CodeRight"). Overrides Continue and Finish setup. A function gets the
    * step context; `undefined` keeps the default label.
    */

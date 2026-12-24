@@ -2,6 +2,7 @@
 
 ## 0.1.2
 
+- `KeyVault::eligible`: `status` also answers `eligible_saved` for the one provider the product routes to. Additive. Written, not compiled.
 - `GROQ`, `OPENROUTER`, `NVIDIA` and `open_keyring_store`: three providers and the store whose Windows entries keep the `keyring` crate's names. Moved from a host app. Additive. Written, not compiled.
 
 ## 0.1.1

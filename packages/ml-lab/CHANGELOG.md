@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add `coreml/pico_eval.py` (Parakeet CoreML decode, context bias, long audio and the canonical `norm()`)
+  and `wer/score-canonical-eval.py` (scores a canonical-eval corpus with that `norm()`), moved from
+  HeardRight with their results unchanged. The scorer takes `--report-corpus`, the corpus name its report
+  states. `wer/score-asr-wer.mjs` is unchanged.
 - BREAKING: the Parakeet converter no longer has the retired `unified` model, its checkpoint-config
   override or `--self-test`. No encoder config key is edited before a checkpoint loads.
 - The Parakeet converter refuses anything but nemo-toolkit 2.7.3 and coremltools 9.0, and each wrapper

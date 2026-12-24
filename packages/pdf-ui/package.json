@@ -15,7 +15,8 @@
       "types": "./dist/vite.d.ts",
       "import": "./dist/vite.js"
     },
-    "./styles.css": "./styles.css"
+    "./styles.css": "./styles.css",
+    "./worker": "./dist/pdf.worker.min.mjs"
   },
   "files": [
     "dist",
@@ -32,7 +33,7 @@
     "react": ">=18 <21"
   },
   "dependencies": {
-    "pdfjs-dist": "^6.4.299"
+    "pdfjs-dist": "6.4.299"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
@@ -43,7 +44,7 @@
     "vitest": "^4.1.10"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/copy-styles.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/copy-styles.mjs && node scripts/build-worker.mjs",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
     "test": "pnpm run build && node --test test/*.test.mjs && vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"

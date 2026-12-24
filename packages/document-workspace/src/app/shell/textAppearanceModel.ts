@@ -1,3 +1,4 @@
+import { SOURCE_FONT_ZOOM } from "@rightkit/document-core/settings/readingLimits";
 import type { KeyboardEvent } from "react";
 import type { LoadedDocument, ViewMode } from "@rightkit/document-core/documents/types";
 import { bundledFonts } from "@rightkit/document-core/settings/appearance";
@@ -41,7 +42,7 @@ export function appearanceSurface(
 } {
   const sourceSurface =
     doc.format === "html" || (isMarkdownFormat(doc.format) && view === "source");
-  if (sourceSurface) return { sourceSurface, zoomKey: "sourceFontSizePx", base: 12, min: 10, max: 24 };
+  if (sourceSurface) return { sourceSurface, zoomKey: "sourceFontSizePx", ...SOURCE_FONT_ZOOM };
   return { sourceSurface, zoomKey: "fontSizePx", base: 16, min: 12, max: 28 };
 }
 

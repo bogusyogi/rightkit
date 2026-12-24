@@ -2,6 +2,7 @@
 
 ## 0.4.1
 
+- Added: `./settings/readingLimits` (`READING_LINE_HEIGHT`, `SOURCE_FONT_SIZES`), and a stored line height or source size outside them is now held to them. Moved from a host app. Not compiled or run.
 - `bootScript` no longer shows the window on the first frame, before `useReadyShow` has run `beforeShow`: it shows it only if the bundle has not after `BOOT_SHOW_FALLBACK_MS` (4 s). Not compiled, not run.
 - Added: `@rightkit/document-core/settings/bootScript`: `bootScript({ backgroundVar, windowLabel? })`, the pre-bundle script that paints the last theme's ink and shows the hidden window early, beside the provider that stores the ink. Moved from a host app.
 - Added: `effectiveMarkdownReading` and `globalReadingWidthPx` (`./settings/markdownReading`): what an unset Markdown width, size or spacing currently is. Moved from a host app.

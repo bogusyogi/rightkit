@@ -4,7 +4,7 @@ import { useAppStore } from "../store/index.js";
 import { imagesShownFor } from "../lib/imageTrust.js";
 import { useThreadView } from "../hooks/useThreadView.js";
 import { computeListSource, userLabelsOf } from "../lib/mail.js";
-import { actionScope, getReaderActions, isDraftThread, type ThreadAction } from "../lib/folderActions.js";
+import { actionScope, getReaderActions, isDangerAction, isDraftThread, type ThreadAction } from "../lib/folderActions.js";
 import { deleteDrafts, bulkAction } from "../lib/ipc.js";
 import { clickTrace } from "../lib/telemetry.js";
 
@@ -102,6 +102,7 @@ export function useReaderToolbar() {
       .filter((id) => id !== "mute")
       .map((id) => ({
         id,
+        danger: isDangerAction(id),
         pressed: id === "important" ? openLabels.includes("IMPORTANT") : undefined,
         run() {
           clickTrace(`reader.${id}`, { surface: "reader", folder, slot: id });

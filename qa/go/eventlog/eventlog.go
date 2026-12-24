@@ -55,6 +55,26 @@ func Since(path string, offset int64) (text string, err error) {
 	return strings.ToValidUTF8(string(bytes), "\uFFFD"), nil
 }
 
+// Mark is Len inside a test: what is appended from here on starts at it. It fails the test.
+func Mark(t owner.TB, path string) int64 {
+	t.Helper()
+	mark, err := Len(path)
+	if err != nil {
+		t.Fatalf("the app's event log: %v", err)
+	}
+	return mark
+}
+
+// From is Since inside a test. It fails the test.
+func From(t owner.TB, path string, offset int64) string {
+	t.Helper()
+	text, err := Since(path, offset)
+	if err != nil {
+		t.Fatalf("the app's event log: %v", err)
+	}
+	return text
+}
+
 // WaitForAny waits until the text after offset holds any of needles and returns it; it fails the test
 // with what otherwise.
 func WaitForAny(t owner.TB, path, what string, timeout time.Duration, offset int64, needles ...string) string {

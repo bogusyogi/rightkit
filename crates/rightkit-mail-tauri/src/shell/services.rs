@@ -17,32 +17,17 @@ use super::{desktop, legal, settings, ShellConfig};
 /// Whole-download deadline of the native updater (it is also the check's timeout).
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-/// Where updates are checked and downloaded. A check host and an artifact host MUST differ: the
-/// provider reads a host in both lists as a check and would send the activation token to the
-/// artifact.
+/// Which app updates. The check hosts, the artifact hosts and the app's path on them come from the
+/// suite API contract (`rightkit_license::suite_api`), so no app pastes a host.
 pub struct UpdateConfig {
-    /// The product key of the RightKit update policy.
+    /// The product key of the RightKit update policy and of the suite API contract.
     pub product: &'static str,
-    /// Where the update manifest is checked. The check carries the activation token for a licensed
-    /// install.
-    pub check_hosts: &'static [&'static str],
-    /// Where artifacts are served from.
-    pub artifact_hosts: &'static [&'static str],
-    /// The app's path on the artifact hosts.
-    pub artifact_prefix: &'static str,
 }
 
-/// Fixed hosts, exact Pro for any request that carries a credential. A patch takes the public
-/// route and needs no licence.
+/// The suite contract's hosts for this product, exact Pro for any request that carries a
+/// credential. A patch takes the public route and needs no licence.
 fn update_auth_config(updates: &UpdateConfig) -> Result<UpdateAuthConfig, UpdateAuthError> {
-    let owned =
-        |hosts: &[&str]| -> Vec<String> { hosts.iter().map(|host| (*host).to_string()).collect() };
-    Ok(UpdateAuthConfig::new(
-        owned(updates.check_hosts),
-        owned(updates.artifact_hosts),
-        updates.artifact_prefix,
-    )?
-    .with_requirement(LicenseRequirement::pro()))
+    Ok(UpdateAuthConfig::right_suite(updates.product)?.with_requirement(LicenseRequirement::pro()))
 }
 
 /// Where the native updater reads its endpoint and verification key: the one `plugins.updater` block
@@ -95,14 +80,18 @@ fn update_host(
     .map_err(|e| e.to_string())
 }
 
-/// The renderer log runtime (`rightkit_logs_*`): the log file, its size cap and the extra key
-/// fragments redacted on top of the suite's (`path`, `root`, `url`, `query`, `text`, `output`).
+/// Fields of mail data, never written to a log.
+const MAIL_FIELDS: [&str; 4] = ["account", "email", "label", "subject"];
+
+/// The renderer log runtime (`rightkit_logs_*`): the log file, its size cap and the key fragments
+/// redacted on top of the suite's (`path`, `root`, `url`, `query`, `text`, `output`): the mail fields
+/// and the app's own.
 fn logs_config(path: std::path::PathBuf, build: &str) -> LogsConfig {
     let host = rightkit_mail_engine::host::host();
     let mut config = LogsConfig::new(host.identity.product_name, host.identity.app_version, path);
     config.build = build.to_string();
     config.max_file_bytes = rightkit_mail_engine::logs::MAX_TELEMETRY_BYTES;
-    for fragment in host.extra_redacted_keys {
+    for fragment in MAIL_FIELDS.iter().chain(host.extra_redacted_keys) {
         config
             .redaction
             .additional_key_fragments

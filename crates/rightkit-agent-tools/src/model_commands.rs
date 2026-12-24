@@ -75,11 +75,23 @@ impl ModelCommands {
 
 /// Holds the hosted command service for as long as the app keeps it.
 #[derive(Clone, Default)]
-pub struct CommandHostSlot(Arc<Mutex<Option<Hosted>>>);
+pub struct CommandHostSlot {
+    hosted: Arc<Mutex<Option<Hosted>>>,
+    owner_session: bool,
+}
 
 impl CommandHostSlot {
+    /// The slot of this process. A session its owner drives (`owner_session`) must not answer for
+    /// the installed app, so its slot serves nothing.
+    pub fn for_session(owner_session: bool) -> Self {
+        Self {
+            owner_session,
+            ..Self::default()
+        }
+    }
+
     /// [`serve_commands`] on a new thread, keeping the host in this slot. A failure goes to
-    /// `on_error`.
+    /// `on_error`. Nothing is served from the slot of an owner session.
     pub fn serve_in_background<F>(
         &self,
         profile: AppProfile,
@@ -91,7 +103,10 @@ impl CommandHostSlot {
     ) where
         F: Fn(&CallContext, &str, &str) -> Result<Value, ServiceError> + Send + Sync + 'static,
     {
-        let slot = self.0.clone();
+        if self.owner_session {
+            return;
+        }
+        let slot = self.hosted.clone();
         std::thread::spawn(move || {
             let started = Suite::resolve()
                 .map_err(|e| e.to_string())

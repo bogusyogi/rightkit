@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.5.0
+- Written, not compiled. `app_host::standard::HostWindowsInput` installs the Windows hooks, applies the stored push-to-talk and middle-click choices and wires the click; `engine_boot::boot_engine_at_startup` gates the launch boot, reclaims the retired model store first and falls back when the spawn fails; `state_emission::arm_for_state` arms what a committed state arms; `SplashPresses` gains `retry_or`, `copied_diagnostics` and `revealed_diagnostics`. `HostMacInput` takes `menubar_state`; its two focus coverage fields are gone, the runtime owns the coverage.
+- Additive, moved from a host, not compiled: `splash::SplashButton::{ALL, region, from_region}` and `setup_calibration::stop_capture_when_hidden`.
 - `app_host::pill_actions::PillPress::for_control`, `splash::SplashPresses`, `renderer_events::forward_native_event`, `settings_policy::BackendPolicy::retire_stored`, and `legal_receipt` behind the new feature `host-services`. Moved from a host app. Additive. Not compiled.
 - Fix: turning AI polish off or removing a key while a file was being transcribed waited for the file to end, so the next dictation could still go to the cloud. The change now reaches the engine at once; only the engine restart waits. Not compiled.
 - Fix: a file timed out and its text was lost when the user dictated while it ran. `runtime::transcribe_file` now waits up to 900 s for any file size. Not compiled.

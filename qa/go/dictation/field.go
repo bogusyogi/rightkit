@@ -39,20 +39,12 @@ type App struct {
 
 func (a App) since(t owner.TB, mark int64) string {
 	t.Helper()
-	text, err := eventlog.Since(a.Log, mark)
-	if err != nil {
-		t.Fatalf("the app's event log: %v", err)
-	}
-	return text
+	return eventlog.From(t, a.Log, mark)
 }
 
 func (a App) mark(t owner.TB) int64 {
 	t.Helper()
-	mark, err := eventlog.Len(a.Log)
-	if err != nil {
-		t.Fatalf("the app's event log: %v", err)
-	}
-	return mark
+	return eventlog.Mark(t, a.Log)
 }
 
 // abort cancels what may still be recording, takes its history row and restarts the app.

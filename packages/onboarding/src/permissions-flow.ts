@@ -3,6 +3,7 @@
 // port and every sentence is `copy`; the rows that render this are the host's. Imports only `react`.
 import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef, useState } from "react";
 import type { PermissionState } from "./types.js";
+import type { SetupDeviceStep } from "./setup-flow.js";
 
 export type PermissionBusy = "accessibility" | "keychain" | "mic" | null;
 
@@ -130,10 +131,12 @@ export interface PermissionsCopy {
 
 export interface UseOnboardingPermissionsArgs {
   mac: boolean;
+  /** The id of the device step showing; answers `onMicStep` and `onShortcutsStep` when they are not passed. */
+  step?: SetupDeviceStep;
   /** The microphone step is showing. */
-  onMicStep: boolean;
+  onMicStep?: boolean;
   /** The shortcuts step is showing. */
-  onShortcutsStep: boolean;
+  onShortcutsStep?: boolean;
   setError: Dispatch<SetStateAction<string>>;
 }
 
@@ -143,7 +146,13 @@ const POLL_MS = 1500;
 export function useOnboardingPermissions(
   port: PermissionsPort,
   copy: PermissionsCopy,
-  { mac, onMicStep, onShortcutsStep, setError }: UseOnboardingPermissionsArgs,
+  {
+    mac,
+    step,
+    onMicStep = step === "hardware",
+    onShortcutsStep = step === "controls",
+    setError,
+  }: UseOnboardingPermissionsArgs,
 ) {
   const portRef = useRef(port);
   portRef.current = port;

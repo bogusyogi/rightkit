@@ -23,6 +23,8 @@ pub mod command_outcome;
 pub mod dictation_hotkeys;
 #[cfg(all(feature = "tray", not(any(target_os = "ios", target_os = "android"))))]
 pub mod dictation_tray;
+#[cfg(any(feature = "tray", feature = "host-services"))]
+pub mod engine_boot;
 pub mod engine_cache;
 pub mod file_transcribe;
 pub mod hotkey_gates;

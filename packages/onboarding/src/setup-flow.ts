@@ -117,9 +117,12 @@ export function showsMicSetupStatus(kind: SetupStatusKind, micSignalSeen: boolea
   return kind !== "none" && kind !== "micReady" && !(micSignalSeen && kind === "audioDetected");
 }
 
+/** The ids of the setup steps that grant device access: the microphone step and the shortcuts step. */
+export type SetupDeviceStep = "hardware" | "controls";
+
 /** Whether Continue is open on a setup step that grants device access. */
 export function setupDeviceStepReady(
-  step: "hardware" | "controls",
+  step: SetupDeviceStep,
   input: Parameters<typeof setupHardwareReady>[0] & Parameters<typeof setupControlsReady>[0],
 ): boolean {
   return step === "hardware" ? setupHardwareReady(input) : setupControlsReady(input);

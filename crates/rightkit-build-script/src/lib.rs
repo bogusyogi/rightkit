@@ -6,6 +6,7 @@
 //! library; feature `windows-resources` embeds an app's manifest and icon. Without features the crate
 //! has no dependencies.
 
+pub mod acl;
 pub mod env;
 #[cfg(feature = "swift")]
 pub mod swift;

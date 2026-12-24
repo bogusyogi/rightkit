@@ -231,6 +231,8 @@ export function useAttachmentPreview(preview: AttachmentPreviewPayload) {
     sheetStatus,
     sheetLoading: spreadsheetPreview && !currentSheetResult,
     sheetError: currentSheetResult?.error ?? null,
+    /** The spreadsheet failed with a reason: offer the download in place of the preview. */
+    offerDownload: !!currentSheetResult?.error,
     /** Set when the sheet shows less than the file holds; `columnLimit` when columns were cut. */
     sheetCut,
     /** The sheet's note for `sheetCut`, in the host's words; null when the sheet is shown whole. */

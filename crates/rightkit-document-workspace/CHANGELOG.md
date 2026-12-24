@@ -1,6 +1,9 @@
 # Changelog
 ## 0.4.1
 
+- Additive, moved from a host, not compiled: `tauri_host::document_stream` (the ranged document stream under the size limits opening uses), `tauri_host::open_service` (the app's local `open` service, not started by a hidden launch) and `tauri_host::menu` (ids, key equivalents, click routing and `set_native_menu_state` of the macOS menu bar). Feature `tauri-host` now brings `rightkit-agent-tools` and `rightkit-daemon`.
+- Additive: the package has a `links` key and publishes its command names to a dependent's build script, for `rightkit_build_script::acl`.
+- **Breaking** (`tauri-host`): `DocumentHost` no longer takes `home_isolated` (a `home` of `None` is isolated) or `asset_policy` (the package owns it).
 - Additive, moved from a host, not compiled: `settings::BRIDGE_KEYS` and `settings::BRIDGE_SCHEMA_VERSION`, the schema of the native settings document, beside the `@rightkit/document-core` renderer defaults it must match.
 
 ## 0.4.0

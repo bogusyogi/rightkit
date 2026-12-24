@@ -90,6 +90,8 @@ pub mod policy;
 pub mod pro_bridge;
 #[cfg(feature = "pro-bridge")]
 pub mod pro_bridge_wiring;
+#[cfg(feature = "license")]
+mod pro_gate;
 pub mod secrets;
 pub mod settings;
 /// The first-run completion flag over one app-settings document.

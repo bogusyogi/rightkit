@@ -2,6 +2,8 @@
 
 ## 0.4.12
 
+- Additive, moved from a host, not compiled: `CommandHostSlot::for_session`; the slot of an owner session serves nothing.
+- Additive, moved from a host, not compiled: `FileCommands::run_cli` and `dispatcher` with `CliNames`, a desktop app's whole command line, exit codes included.
 - Additive, security: `exposure::refuse_fields` refuses tool arguments that carry a named field at any depth, for hosts that looked at the top level only. The refusal code is `tool_not_allowed`: a host that answered `not_allowed` maps it. Written, not compiled.
 - Additive, moved from a host, not compiled: `file_open::OpenService`, the app's local service for the open command (caller list, gate, path check, delivery).
 - Additive, moved from a host, not compiled: feature `file-commands` with `file_commands::FileCommands`, the `info` and `open` command set of an app's command line.

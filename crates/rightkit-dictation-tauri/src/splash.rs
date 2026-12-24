@@ -100,6 +100,25 @@ pub enum SplashButton {
     RevealDiagnostics,
 }
 
+impl SplashButton {
+    /// The card's buttons, left to right.
+    pub const ALL: [SplashButton; 4] = [
+        SplashButton::Retry,
+        SplashButton::Quit,
+        SplashButton::CopyDiagnostics,
+        SplashButton::RevealDiagnostics,
+    ];
+
+    /// The id of the button's hit region on a natively painted card.
+    pub fn region(self) -> u32 {
+        self as u32 + 1
+    }
+
+    pub fn from_region(id: u32) -> Option<SplashButton> {
+        SplashButton::ALL.into_iter().find(|b| b.region() == id)
+    }
+}
+
 /// The application's words for the splash card: what it says once a press worked, and the advice
 /// when Retry could not relaunch.
 #[derive(Clone, Copy, Debug)]
@@ -127,6 +146,28 @@ pub struct SplashPresses<R: tauri::Runtime> {
 
 #[cfg(feature = "tauri")]
 impl<R: tauri::Runtime> SplashPresses<R> {
+    /// Retry for a splash with no card to write on. `failed` tells the user, and runs only when
+    /// the application could not relaunch and is still open.
+    pub fn retry_or(&self, failed: impl FnOnce(&tauri::AppHandle<R>)) {
+        if let Some(app) = (self.app)() {
+            if retry(&(self.shell)(&app)).is_err() {
+                failed(&app);
+            }
+        }
+    }
+
+    /// Read the diagnostics report and copy it. Whether it reached the clipboard.
+    pub fn copied_diagnostics(&self) -> bool {
+        (self.read_diagnostics)()
+            .and_then(control::copy_text_to_clipboard_inner)
+            .is_ok()
+    }
+
+    /// Reveal the diagnostics report. Whether it worked.
+    pub fn revealed_diagnostics(&self) -> bool {
+        (self.reveal_diagnostics)().is_ok()
+    }
+
     /// Run `button`. `note` runs the work off the calling thread and writes the given words, or
     /// the failure, on the card. Quit runs on the main thread and writes nothing;
     /// `not_scheduled` is called when it could not be scheduled.

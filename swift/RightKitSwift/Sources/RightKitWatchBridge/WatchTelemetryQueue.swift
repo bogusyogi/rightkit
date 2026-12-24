@@ -126,6 +126,17 @@ public final class WatchSessionMarker: @unchecked Sendable {
         if previousSessionWasActive { previousSessionTerminated() }
     }
 
+    /// ``register(previousSessionTerminated:)`` for a host that reports the kill. watchOS gives no reason,
+    /// so the class is unknown and memory pressure cannot be ruled out.
+    public func registerReportingTermination(record: (_ event: String, _ fields: [String: Any]) -> Void) {
+        register {
+            record("watch_previous_session_terminated", [
+                "termination_class": "unknown",
+                "possible_memory_pressure": true,
+            ])
+        }
+    }
+
     public func setActive(_ isActive: Bool) {
         lock.lock()
         defaults.set(isActive, forKey: key)

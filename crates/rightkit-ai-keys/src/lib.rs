@@ -214,6 +214,7 @@ pub struct SetOutcome {
 pub struct KeyVault<O> {
     open_store: O,
     providers: &'static [Provider],
+    eligible: Option<&'static str>,
 }
 
 impl<O> KeyVault<O>
@@ -228,7 +229,15 @@ where
         Self {
             open_store,
             providers,
+            eligible: None,
         }
+    }
+
+    /// Name the one provider the product routes to. [`Self::status`] then also answers
+    /// `eligible_saved`, so a renderer does not repeat the choice.
+    pub fn eligible(mut self, id: &'static str) -> Self {
+        self.eligible = Some(id);
+        self
     }
 
     pub fn providers(&self) -> &'static [Provider] {

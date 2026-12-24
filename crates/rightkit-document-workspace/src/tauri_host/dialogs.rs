@@ -130,7 +130,7 @@ pub async fn open_linked_document(
     let policy = LinkedDocumentPolicy {
         app_name: host.app_name,
         is_openable: &|path: &Path| {
-            html_assets::is_safe_relative_document_link(&host.asset_policy, path)
+            html_assets::is_safe_relative_document_link(html_assets::asset_policy(), path)
         },
         site_root: &|doc: &Path| {
             html_assets::infer_site_root(&host.site_policy, doc).map(|(root, _)| root)
