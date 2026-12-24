@@ -14,7 +14,8 @@ use crate::Fail;
 /// published one is not. Refused:
 /// - `content_withdrawn` when the record is withdrawn (withdrawal also cancels its planned occurrences);
 /// - `content_expired` when the clock is strictly after the record's expiry;
-/// - `occurrence_cancelled` when the occurrence was cancelled.
+/// - `occurrence_cancelled` when every occurrence of the entry was cancelled (a cancelled one that was
+///   planned again does not count).
 pub fn may_publish(
     store: &dyn ContentStore,
     scope: &Scope,
@@ -23,8 +24,10 @@ pub fn may_publish(
 ) -> Result<(), Fail> {
     non_empty(calendar_entry_id, "calendar_entry_id")?;
     let now_secs = time::now_secs(now)?;
-    for occurrence in store.occurrences_for_entry(scope, calendar_entry_id)? {
-        if occurrence.state == "published" {
+    let occurrences = store.occurrences_for_entry(scope, calendar_entry_id)?;
+    let replaced = occurrences.iter().any(|o| o.state != "cancelled");
+    for occurrence in occurrences {
+        if !speaks_for_entry(&occurrence.state, replaced) {
             continue;
         }
         let record = record_or_missing(store, scope, &occurrence.content_id, now_secs)?;
@@ -60,4 +63,22 @@ pub fn may_publish(
         }
     }
     Ok(())
+}
+
+/// A published occurrence needs no check; a cancelled one is skipped once another took its place.
+fn speaks_for_entry(state: &str, replaced: bool) -> bool {
+    state != "published" && !(state == "cancelled" && replaced)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::speaks_for_entry;
+
+    #[test]
+    fn a_replanned_entry_is_not_blocked_by_its_cancelled_occurrence() {
+        assert!(!speaks_for_entry("cancelled", true));
+        assert!(speaks_for_entry("cancelled", false));
+        assert!(speaks_for_entry("planned", true));
+        assert!(!speaks_for_entry("published", true));
+    }
 }
