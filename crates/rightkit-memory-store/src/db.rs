@@ -202,7 +202,7 @@ pub fn seal_plaintext_store(store: &Path, key: &[u8; 32]) -> Result<SealReport, 
         .map_err(|error| format!("swap in the encrypted store: {error}"))?;
     #[cfg(not(windows))]
     {
-        std::thread::sleep(Duration::from_millis(rightkit_db::BUSY_TIMEOUT_MS + 1_000));
+        std::thread::sleep(DbOptions::new(store).busy_timeout + Duration::from_secs(1));
         drop(plain);
     }
     settle_interrupted_seal(store, Some(key))?;
