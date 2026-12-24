@@ -1,7 +1,8 @@
 # Changelog
 
 ## 0.11.0
-- Breaking: removed `capture_journey`, `desktop_delivery`, `event_log`, `frametrace`, `journey`, `onboarding_qa`, `page_audit`, `proof`, `soak` and `tart`. No app used them; QA is written in Go (`qa/go`). The unused script `qa/go/measure/channel_priority.py` went with them.
+- Removed before any release: the `clipboard` module. Use the Go package `qa/go/clipboard`, which also refuses a clipboard it could not put back.
+- Breaking: removed `capture_journey`, `desktop_delivery`, `event_log`, `frametrace`, `journey`, `onboarding_qa`, `page_audit`, `proof`, `soak`, `tart`, `desktop_mac::read_clipboard` and `desktop_mac::copy_clipboard`. No app used them; QA is written in Go (`qa/go`). The unused script `qa/go/measure/channel_priority.py` went with them.
 - `Scenario::load` refuses a step with `always` or `when` and names the file and the step. Both were ignored: a restore step marked `always` did not run after a failure, and a `when` step ran every time (bogusyogi/prana#774).
 - More journey pieces moved out of an app, additive. Names, selectors and words come from the caller:
   - `app_driver::dom`: reads, presses, waits, page-text checks, ticking a drawn control, screenshots, pointer, palette command, control-layout and tooltip asserts, native window frames. `AppDriver::press` and `count` use it.
@@ -17,7 +18,6 @@
   - `app_driver`: `AppDriver` over an owner-door app (reads, press, type, waits, health, checked stop, first-run legal gate; page text stays out of errors unless asked for), `Step`, `must`, `check` and a `wait_until` that returns the error.
   - `vault_screen::VaultScreen`: create, lock, save a login and import a file.
   - `canary`: run-time secret canaries and fail-closed file, surface (UTF-8 and UTF-16LE) and window leak searches.
-  - `clipboard`: pasteboard probe and restore (`BLOCKED` off macOS).
   - `disposable`: a freshly created data folder, trusted only after the engine reports the tester identity inside it.
   - `fixtures`: synthetic logins and their Chrome export CSV.
   - `a11y::unnamed_controls` and `AppDriver::assert_controls_named`: every control on screen has an accessible name; a truncated tree fails.

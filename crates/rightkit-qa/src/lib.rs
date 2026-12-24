@@ -51,15 +51,13 @@ pub mod canary;
 pub mod check;
 /// `rightkit-qa install`, `exec` and `proc`: the commands consumer scripts call (rightkit#430).
 pub mod cli_tools;
-/// Pasteboard probe and restore for leak journeys (macOS; `BLOCKED` elsewhere).
-pub mod clipboard;
 pub mod config;
 pub mod control;
 #[cfg(feature = "credential-owner")]
 pub mod credential_owner;
 /// Native-surface capture for visual journeys: window discovery, stills, frame sequences, pointer guard and PNG statistics.
 pub mod desktop_capture;
-/// macOS desktop facts and input (`osascript`, pasteboard, AX reads) for journeys that deliver into other apps.
+/// macOS desktop facts and input (`osascript`, AX reads) for journeys that deliver into other apps.
 #[cfg(target_os = "macos")]
 pub mod desktop_mac;
 /// Windows desktop input and a full top-level window listing (tool windows included).
