@@ -212,6 +212,7 @@ impl Mpv {
     }
 
     /// Starts a new session with `source`, optionally at `start_at` seconds. The previous file, if any, is replaced.
+    /// Never calls `on_state` on the caller's thread, so a caller may hold its own lock; read `state()` for the result.
     pub fn load(&self, source: &Source, start_at: Option<f64>) -> Result<(), MpvError> {
         let target = validate_source(source)?;
         let start = match start_at {
@@ -219,7 +220,6 @@ impl Mpv {
             _ => "none".to_owned(),
         };
         lock(&self.shared.reducer).begin();
-        self.shared.publish();
         // `start` applies to the next file loaded; it is reset on every load.
         let sent = self
             .send(ipc::set_property("start", json!(start)))
@@ -228,7 +228,6 @@ impl Mpv {
         if sent.is_err() {
             // The helper is gone, so nothing will ever end the loading state.
             lock(&self.shared.reducer).fail("helper_exited");
-            self.shared.publish();
         }
         sent
     }
@@ -531,8 +530,10 @@ async fn read_loop<R: AsyncBufRead + Unpin>(mut reader: R, shared: &Shared) {
                     shared.publish();
                 }
             }
-            // A line that is not JSON, or one over the limit, is skipped; the reader is at the next line.
-            Err(FrameError::Json(_) | FrameError::TooLarge { .. }) => {}
+            // A line that is not JSON or not UTF-8, or one over the limit, is skipped; the reader is at the next line.
+            Err(
+                FrameError::Json(_) | FrameError::TooLarge { .. } | FrameError::InvalidUtf8 { .. },
+            ) => {}
             // The helper closed the channel: it quit or crashed.
             Ok(None) | Err(_) => {
                 lock(&shared.reducer).fail("helper_exited");

@@ -39,6 +39,6 @@ continuous = "held-resource"
 [[package.metadata.rightkit.resources]]
 api = "Mpv::start"
 file = "src/lib.rs"
-holds = ["child", "thread"]
+holds = ["child", "thread", "task"]
 scale = "one mpv child process and one IO thread with a current-thread runtime per Mpv"
 release = "Mpv::stop or Drop"
