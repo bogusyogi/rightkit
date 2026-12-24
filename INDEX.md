@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (274)
+## Rust crates (276)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -229,6 +229,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-qa` | crates.io | 0.11.0 | 0.10.30 | 0.11.0 | staged, not yet published | desktop-qa | Rust QA harness for Right Suite apps: engine black-box scenarios, hidden native UI driving (the in-app control server is the dev-only `control` feature), Rust-test scenario wrapper, dynamic paid-provider mocks, loudness/WAV/PNG/frame validators, run lock, orphan sweep, hashed evidence. |
 | `rightkit-qa-host` | crates.io | 0.1.1 | 0.1.0 | 0.1.1 | staged, not yet published | qa-dev-entry | Dev-only: the session of an app's private dev entry point. Protects the owner's data, admits one agent session, and moves the original data back. |
 | `rightkit-record` | crates.io | 0.4.2 | 0.4.1 | 0.4.2 | staged, not yet published | screen-recording | Per-window screen capture for any app, chosen by window id and pid: ScreenCaptureKit on macOS, Windows.Graphics.Capture on Windows. Record lifecycle, session bundles, redaction, verification and frame reader. Never sends input; needs Screen Recording permission. |
+| `rightkit-reddit-reader` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | reddit-reader | Reddit thread reader: one anonymous GET of a subreddit listing, checked and stored per channel scope over a host-implemented store port. The host owns the on/off gate, the role gate and the store. |
 | `rightkit-reframe` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | video-reframe | Tracked 9:16 reframe for Right Suite video apps: ONNX face detection (YuNet; CoreML, DirectML or CPU), subject tracking, a smoothed crop path, and approval-gated crop plans. |
 | `rightkit-remote-compute` | crates.io | 0.3.0 | 0.2.2 | 0.3.0 | staged, not yet published | remote-compute | Rented GPU workers: SSH and Vast.ai drivers, register/stage/run/teardown lifecycle, a host-replaceable worker store, and the time-billed spend bracket with duration, budget and idle enforcement |
 | `rightkit-remote-gateway` | crates.io | 0.2.0 | 0.1.11 | 0.2.0 | staged, not yet published | remote-agent-gateway | Remote tools for agents on this computer: files, documents, terminals, processes, screen, app launch, media, clipboard, chat read and start, saved logins and payments; folder confinement, per-chat unlock, local approvals, owner settings and the activity trail. |
@@ -236,6 +237,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-repo-graph` | crates.io | 0.5.0 | 0.4.4 | 0.5.0 | staged, not yet published | repo-graph | Repository code graph: tree-sitter extraction across 30+ languages, symbol/reference graph store, freshness tracking, watch and query. |
 | `rightkit-repo-graph-grammars` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | repo-graph-grammars | Vendored tree-sitter grammars (ql, systemrdl, vue) for the repository graph, with no crates.io equivalent for tree-sitter-language 0.1. |
 | `rightkit-research` | crates.io | 0.1.3 | 0.1.2 | 0.1.3 | staged, not yet published | research | Research pipeline: sources, claims and evidence with provenance |
+| `rightkit-research-digest` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | research-digest | Research digests: dated findings the caller supplies, planned onto free posting slots and applied as draft calendar entries over a host-implemented store port. Fetches nothing. |
 | `rightkit-review` | crates.io | 0.6.1 | 0.6.1 | 0.6.1 | ok | content-review | Shared review capability for the content pipeline: deterministic checks over a media or text description, declared holds, a capped repair loop, an advisory judge interface, and versioned verdict records. |
 | `rightkit-roots` | crates.io | 0.3.5 | 0.3.4 | 0.3.5 | staged, not yet published | app-data-roots | Where a Right Suite app keeps its data: the one run-mode decision, the per-user suite root, app roots with their migration, and the crash-safe root cutover. |
 | `rightkit-sandbox` | crates.io | 0.7.1 | 0.7.0 | 0.7.1 | staged, not yet published | os-sandbox | Shared OS sandbox, PTY lease, process-tree, and reserve-before-spawn resource authority for Right Suite apps. |

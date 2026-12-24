@@ -13720,6 +13720,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-reddit-reader"
+version = "0.1.0"
+dependencies = [
+ "rightkit-http",
+ "rightkit-social-publish",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-reframe"
 version = "0.2.1"
 dependencies = [
@@ -13885,6 +13895,17 @@ dependencies = [
  "serde_yaml",
  "sha2 0.11.1",
  "zip",
+]
+
+[[package]]
+name = "rightkit-research-digest"
+version = "0.1.0"
+dependencies = [
+ "rightkit-content-plan",
+ "rightkit-social-publish",
+ "rightkit-time",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

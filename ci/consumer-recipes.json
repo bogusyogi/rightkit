@@ -5203,6 +5203,24 @@
         "README.md": "dc58e116c0bbae8481e3866ede790db147cd20aa4155619cfe42872ea9f3531d",
         "src/main.rs": "27437b51c3ea9627018c9194fce3739e1dfe28d1b782b282b2fdb4c8b3bb2fa5"
       }
+    },
+    "rightkit-reddit-reader": {
+      "pkId": "PK302",
+      "id": "ci/consumers/rightkit-reddit-reader/src/main.rs",
+      "files": {
+        "Cargo.toml": "ca4bbc4613eecebbd27adad153a0a23c015c3b6b98cec8cc5ba7d120f178af15",
+        "README.md": "438795449bbd0935e7f1d41b08a86b06bbaafe8fa82b2c8dff2f11323e7d1751",
+        "src/main.rs": "c18dd6b86c65cb06234a7e11392142eeacad3214f90aa63643662517c3a8feef"
+      }
+    },
+    "rightkit-research-digest": {
+      "pkId": "PK303",
+      "id": "ci/consumers/rightkit-research-digest/src/main.rs",
+      "files": {
+        "Cargo.toml": "728cba5fa009f657526654e79bcbb88ec1012d856481d939c6e601decec2f2b5",
+        "README.md": "8fdbdfc0922190e373ece7eac80c9164949d2648913a480bde691f0d8cd1810c",
+        "src/main.rs": "3c27d0d3b2f35034dabe78ce8fd2b72592992a31a8e9df0c3ec0e136b49d459a"
+      }
     }
   }
 }
