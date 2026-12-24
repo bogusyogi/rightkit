@@ -81,8 +81,9 @@ const prerelease = (value) => String(value).match(/^[^-+]*-([^+]*)/)?.[1] ?? "";
 // The three numbers first; then a release is above its own pre-releases, and those order by their numbers (rc.5 < rc.37).
 const newer = (candidate, current) => {
   const a = numeric(candidate); const b = numeric(current);
-  for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return a[i] > b[i];
   const x = prerelease(candidate); const y = prerelease(current);
+  if (x && !y) return false;
+  for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return a[i] > b[i];
   if (x === y) return false;
   return !x || (y !== "" && x.localeCompare(y, "en", { numeric: true }) > 0);
 };

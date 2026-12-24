@@ -121,7 +121,7 @@ test("a pre-release pin is read whole, ordered by its number, and written back w
 
 test("a pre-release is never offered over its own release, and a release pin does not rewrite a pre-release one", () => {
   const dir = appWith('[dependencies]\nrightkit-x = "1.0.1"\n');
-  assert.deepEqual(rightkitDrift(dir, { cargo: { "rightkit-x": "1.0.1-rc.3" } }), []);
+  for (const latest of ["1.0.1-rc.3", "1.0.2-rc.1"]) assert.deepEqual(rightkitDrift(dir, { cargo: { "rightkit-x": latest } }), []);
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ dependencies: { "@rightkit/logs": "0.1.3" }, devDependencies: { "@rightkit/logs": "0.1.3-rc.1" } }));
   applyRightkitAdoption(dir, { npm: { "@rightkit/logs": "0.1.4" }, cargo: {} }, { refreshLocks: false });
   const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
