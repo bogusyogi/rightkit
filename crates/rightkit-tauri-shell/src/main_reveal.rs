@@ -35,6 +35,41 @@ pub enum FirstWindowEvent {
     SetupDeferred,
 }
 
+#[cfg(feature = "logs")]
+impl FirstWindowEvent {
+    /// The log level, event name and fields that record this outcome. `main` and `setup` are the
+    /// host's two window labels.
+    pub fn log_entry(
+        self,
+        main: &'static str,
+        setup: &'static str,
+    ) -> (
+        rightkit_logs::Level,
+        &'static str,
+        Vec<(&'static str, &'static str)>,
+    ) {
+        use rightkit_logs::Level;
+        match self {
+            Self::MainRevealed(reason) => (
+                Level::Info,
+                "window_created",
+                vec![("window", main), ("reason", reason)],
+            ),
+            Self::SetupOpened => (Level::Info, "window_created", vec![("window", setup)]),
+            Self::SetupFailed => (
+                Level::Error,
+                "window_create_failed",
+                vec![("window", setup), ("code", "build_failed")],
+            ),
+            Self::SetupDeferred => (
+                Level::Info,
+                "onboarding_outcome",
+                vec![("outcome", "deferred")],
+            ),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum FirstSurface {
     HiddenMain,
@@ -237,5 +272,39 @@ mod tests {
         assert_eq!(reveal.first_surface(false, || true), FirstSurface::Main);
         reveal.resume_setup();
         assert_eq!(reveal.first_surface(false, || true), FirstSurface::Setup);
+    }
+
+    #[cfg(feature = "logs")]
+    #[test]
+    fn each_first_window_outcome_has_its_log_entry() {
+        use rightkit_logs::Level;
+        assert_eq!(
+            FirstWindowEvent::MainRevealed("fallback").log_entry("main", "setup"),
+            (
+                Level::Info,
+                "window_created",
+                vec![("window", "main"), ("reason", "fallback")]
+            )
+        );
+        assert_eq!(
+            FirstWindowEvent::SetupOpened.log_entry("main", "setup"),
+            (Level::Info, "window_created", vec![("window", "setup")])
+        );
+        assert_eq!(
+            FirstWindowEvent::SetupFailed.log_entry("main", "setup"),
+            (
+                Level::Error,
+                "window_create_failed",
+                vec![("window", "setup"), ("code", "build_failed")]
+            )
+        );
+        assert_eq!(
+            FirstWindowEvent::SetupDeferred.log_entry("main", "setup"),
+            (
+                Level::Info,
+                "onboarding_outcome",
+                vec![("outcome", "deferred")]
+            )
+        );
     }
 }
