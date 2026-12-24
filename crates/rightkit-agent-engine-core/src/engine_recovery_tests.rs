@@ -1470,7 +1470,11 @@ async fn a_stop_runs_no_further_call(name: &str, reply: Reply) -> String {
     assert!(root.join("one.txt").exists(), "the first call ran");
     assert!(!root.join("two.txt").exists(), "the second call never ran");
     assert_eq!(results(&engine, "two").len(), 1, "it is still answered");
+    // No verifier applies to a text file here, so none is reported as skipped.
+    assert!(!said(&engine).contains(NOT_VERIFIED));
     let ran = ran.lock().unwrap().join(" ");
+    // Hooks are processes: the ones that follow a reply do not start either.
+    assert!(!ran.contains("batch") && !ran.contains("changed"), "{ran}");
     ran
 }
 
@@ -1503,12 +1507,157 @@ async fn a_stop_runs_no_further_call_of_a_streamed_reply() {
     a_stop_runs_no_further_call("stop-streamed", streamed(two_writes())).await;
 }
 
-/// The call that finished before the stop keeps what follows a reply: format-on-edit and batch hooks.
 #[tokio::test]
 async fn a_stop_runs_no_further_call_of_a_completed_reply() {
-    let ran = a_stop_runs_no_further_call("stop-completed", completed(two_writes())).await;
-    assert!(ran.contains("batch"), "{ran}");
-    assert!(ran.contains("changed"), "{ran}");
+    a_stop_runs_no_further_call("stop-completed", completed(two_writes())).await;
+}
+
+const NOT_VERIFIED: &str = "not verified, the turn was stopped";
+
+fn said(engine: &SessionEngine) -> String {
+    serde_json::to_string(engine.transcript().messages()).expect("transcript")
+}
+
+fn observed(engine: &SessionEngine) -> String {
+    serde_json::to_string(&engine.conduit.events_after(-1)).expect("events")
+}
+
+/// Trusts the workspace and gives it a verification command of its own, which leaves the returned folder
+/// behind when it starts.
+fn with_project_verifier(engine: &mut SessionEngine) -> std::path::PathBuf {
+    let state = engine
+        .workspace_root
+        .join(rightkit_agent_config::state_dir_name());
+    std::fs::create_dir_all(&state).expect("state folder");
+    std::fs::write(
+        state.join("verification.json"),
+        r#"{"version":1,"commands":[{"id":"marker","category":"lint","argv":["git","init","--quiet","ran"]}]}"#,
+    )
+    .expect("verification config");
+    engine.workspace_trust = rightkit_agent_policy::WorkspaceTrust::Trusted;
+    engine.workspace_root.join("ran")
+}
+
+/// The control for the test below. It needs `git` and a working process sandbox.
+#[tokio::test]
+async fn a_project_verifier_starts_after_an_edit() {
+    let mut engine = engine(
+        "verifier-runs",
+        vec![
+            completed(vec![two_writes().remove(0)]),
+            streamed_text("done"),
+        ],
+    );
+    let ran = with_project_verifier(&mut engine);
+    engine.submit_user_message("go").await.expect("turn");
+    assert!(ran.exists(), "{}", observed(&engine));
+}
+
+/// A stop, and a revoke, which reaches a running engine as a stop while it is still trusted: here the
+/// question a second call asks is what stops the turn, after the first call edited a file.
+#[tokio::test]
+async fn a_stopped_turn_starts_no_project_verifier_and_says_the_edit_is_unverified() {
+    let ask = ToolCall {
+        id: "ask".into(),
+        name: "ask_user".into(),
+        arguments_json: r#"{"questions":[{"question":"Go?","header":"Go","options":[{"label":"Yes","description":"y"},{"label":"No","description":"n"}]}]}"#.into(),
+    };
+    for (name, reply) in [
+        (
+            "skip-streamed",
+            streamed(vec![two_writes().remove(0), ask.clone()]),
+        ),
+        (
+            "skip-completed",
+            completed(vec![two_writes().remove(0), ask.clone()]),
+        ),
+    ] {
+        let mut engine = engine(name, vec![reply]);
+        let ran = with_project_verifier(&mut engine);
+        let mut tools = ToolRegistry::new();
+        tools.register(Box::new(
+            rightkit_agent_coding_tools::write_file::WriteFileTool,
+        ));
+        tools.register(Box::new(rightkit_agent_coding_tools::ask_user::AskUserTool));
+        engine.tools = Arc::new(tools);
+        let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
+        engine.permission_mode = PermissionMode::Bypass;
+        engine.set_interrupt_receiver(interrupt_rx);
+        engine.set_questioner(Arc::new(StopsInstead(Arc::new(interrupt_tx))));
+        let outcome = engine.submit_user_message("go").await;
+        assert!(matches!(outcome, Err(EngineError::Interrupted)), "{name}");
+        assert!(!ran.exists(), "{name}: the project's command started");
+        // The note the model reads next names the file.
+        assert!(
+            engine
+                .transcript()
+                .messages()
+                .iter()
+                .any(|message| matches!(
+                    message,
+                    TranscriptMessage::User { content, .. }
+                        if content.contains(NOT_VERIFIED) && content.contains("one.txt")
+                )),
+            "{name}"
+        );
+        assert!(observed(&engine).contains("pvf-stopped-"), "{name}");
+    }
+}
+
+/// The stall guardrail still sees the result of the call that finished before a stop.
+#[tokio::test]
+async fn a_stopped_turn_still_shows_its_results_to_the_stall_guardrail() {
+    for (name, reply) in [
+        ("stall-streamed", streamed(vec![two_writes().remove(0)])),
+        ("stall-completed", completed(vec![two_writes().remove(0)])),
+    ] {
+        let mut engine = engine(name, vec![reply]);
+        let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
+        engine.set_interrupt_receiver(interrupt_rx);
+        let bus = rightkit_hooks::agent_hooks::HookBus::with_process_launcher(
+            8,
+            Arc::new(StoppingHook(interrupt_tx, Default::default())),
+            rightkit_sandbox::execution::ProcessLaunchContext {
+                workspace_root: std::env::temp_dir().display().to_string(),
+                sandbox_profile: None,
+                sandbox_required: false,
+                network_required: false,
+            },
+        );
+        bus.set_configured_hooks(rightkit_hooks::agent_hooks::chain::ConfiguredHooks::new(
+            Some(serde_json::json!({ "PostToolUse": [{ "command": "halt-turn" }] })),
+            None,
+        ));
+        engine.set_hook_bus(bus);
+        assert!(engine.submit_user_message("go").await.is_err(), "{name}");
+
+        // Only a result seen before makes a different one start the run again.
+        let edit = two_writes().remove(0);
+        engine.stall_guardrail.record_call(&edit);
+        engine.stall_guardrail.record_call(&edit);
+        engine
+            .stall_guardrail
+            .observe_result(&edit, "another output");
+        assert_eq!(engine.stall_guardrail.run_length(), 1, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn unless_stopped_drops_work_under_way_and_never_starts_it_after_a_stop() {
+    use crate::engine::session_controls::unless_stopped;
+    let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
+    let under_way = unless_stopped(Some(interrupt_rx.clone()), async {
+        interrupt_tx.send(true).expect("the receiver listens");
+        std::future::pending::<()>().await
+    })
+    .await;
+    assert!(under_way.is_none());
+
+    let mut started = false;
+    assert!(unless_stopped(Some(interrupt_rx), async { started = true })
+        .await
+        .is_none());
+    assert!(!started);
 }
 
 /// A person who never answers: the stop arrives while the answer is awaited. It does not watch the stop
@@ -1633,7 +1782,10 @@ async fn a_stop_ends_the_wait(
         .unwrap_or_else(|_| panic!("{path}: the stop ends the wait"));
         assert!(matches!(outcome, Err(EngineError::Interrupted)), "{path}");
         assert_eq!(results(&engine, "waits").len(), 1, "{path}");
-        assert!(engine.list_pending_credential_requests().is_empty(), "{path}");
+        assert!(
+            engine.list_pending_credential_requests().is_empty(),
+            "{path}"
+        );
     }
 }
 

@@ -116,21 +116,17 @@ impl SessionEngine {
             return Some(AssistantCompletionOutcome::Finished(warning));
         }
         let receipts = self.assurance_mutation_receipts();
-        let report = crate::verify_fanout::run_verify_fanout(crate::verify_fanout::FanoutRequest {
-            session_id: &self.session_id,
-            workspace_root: &self.workspace_root,
-            permission_mode: self.permission_mode,
-            workspace_trust: self.workspace_trust,
-            turn_results: pending_verify.results(),
-            receipt_binding: crate::verify_fanout::ReceiptBinding::Enforced {
-                receipts: &receipts,
-            },
-            command_verifiers: crate::verify_fanout::default_command_verifiers(
-                &self.workspace_root,
-            ),
-            budgets: crate::verify_fanout::VerifyBudgets::default(),
-        })
-        .await;
+        let run = crate::verify_fanout::run_verify_fanout(
+            self.fan_out_request(pending_verify.results(), &receipts),
+        );
+        let Some(report) =
+            crate::engine::session_controls::unless_stopped(self.interrupt_rx.clone(), run).await
+        else {
+            // The turn loop ends the stopped turn on its next pass.
+            let iteration = pending_verify.rechecks();
+            self.record_edits_not_verified(pending_verify.results(), &receipts, iteration, sid);
+            return Some(AssistantCompletionOutcome::Continue);
+        };
         let required_gap = crate::verify_fanout::has_required_gap(&report);
         let mut fields = crate::verify_fanout::observation_fields(&report);
         fields.insert("recheck".into(), pending_verify.rechecks().to_string());

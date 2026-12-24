@@ -2371,3 +2371,19 @@ impl rightkit_agent_coding_tools::PlanExit for StoppablePlanExit {
         self.inner.context_reset_pending()
     }
 }
+
+/// `work`, unless the turn is stopped first: then it is dropped, and never polled when the stop was
+/// already there, so it starts nothing.
+pub(in crate::engine) async fn unless_stopped<F: std::future::Future>(
+    interrupt: Option<tokio::sync::watch::Receiver<bool>>,
+    work: F,
+) -> Option<F::Output> {
+    let Some(rx) = interrupt else {
+        return Some(work.await);
+    };
+    tokio::select! {
+        biased;
+        () = crate::engine::engine_loop::wait_for_interrupt_signal(rx) => None,
+        output = work => Some(output),
+    }
+}

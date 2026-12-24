@@ -2370,6 +2370,12 @@ impl SessionEngine {
                     &mut turn_results,
                 );
                 self.account_stopped_reply(sid, &response, &stream_persistence, metadata);
+                self.settle_stopped_reply_edits(
+                    &response.tool_calls,
+                    &turn_results,
+                    iteration,
+                    sid,
+                );
                 return Err(EngineError::Interrupted);
             }
             // A steer or cancel that arrives while earlier calls ran is read before the next
@@ -2438,6 +2444,12 @@ impl SessionEngine {
                                 &stream_persistence,
                                 metadata,
                             );
+                            self.settle_stopped_reply_edits(
+                                &response.tool_calls,
+                                &turn_results,
+                                iteration,
+                                sid,
+                            );
                             return Err(EngineError::Interrupted);
                         }
                         _ = overlapped => {}
@@ -2477,6 +2489,12 @@ impl SessionEngine {
                             &mut turn_results,
                         );
                         self.account_stopped_reply(sid, &response, &stream_persistence, metadata);
+                        self.settle_stopped_reply_edits(
+                            &response.tool_calls,
+                            &turn_results,
+                            iteration,
+                            sid,
+                        );
                         return Err(EngineError::Interrupted);
                     }
                     _ = serial => {}
