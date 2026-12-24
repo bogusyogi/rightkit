@@ -13,8 +13,8 @@
 //! * [`engine_readings`] and [`engine_merge`]: the readings another process saved with
 //!   [`crate::drive_health::refresh`] (`drive-health-history.json`, unelevated NVMe log page,
 //!   storage counters, temperature). A reading is attached to a drive only when the model name
-//!   matches exactly on both sides and one engine disk has that model ([`model_key`]): neither
-//!   source records a serial, so two drives of one model are never conflated (Codex review of
+//!   matches exactly on both sides and one disk on each side has that model ([`model_key`]): the
+//!   history records no serial, so two drives of one model are never conflated (Codex review of
 //!   Pulse e946ff28 and 4427d8ad). A drive smartctl reached keeps its own reading; the saved one
 //!   replaces a stale one only when it is as new or newer; a reading older than one sampling
 //!   interval is kept with its date but is not current ([`engine_fresh`]).
@@ -128,6 +128,15 @@ pub struct DeviceRead {
 
 /// Reads one scanned device at Unix time `at`.
 pub fn read_device(tool: &Path, device: &Device, at: u64) -> DeviceRead {
+    read_device_and_serial(tool, device, at).0
+}
+
+/// [`read_device`] with the serial number of the drive, when it gives one.
+pub(crate) fn read_device_and_serial(
+    tool: &Path,
+    device: &Device,
+    at: u64,
+) -> (DeviceRead, Option<String>) {
     let db = drivedb_for(tool);
     let db = db.as_deref();
     let mut args = tool_args(db, &["-a", "-j"]);
@@ -162,7 +171,14 @@ pub fn read_device(tool: &Path, device: &Device, at: u64) -> DeviceRead {
         .and_then(|j| j.get("model_name"))
         .and_then(serde_json::Value::as_str)
         .map_or_else(|| device.name.clone(), str::to_string);
-    DeviceRead { name, reading }
+    let serial = json.as_ref().and_then(serial_number);
+    (DeviceRead { name, reading }, serial)
+}
+
+/// The drive's own serial number; `None` for a blank or all-zero one, which names no drive.
+fn serial_number(json: &serde_json::Value) -> Option<String> {
+    let serial = json.get("serial_number")?.as_str()?.trim();
+    (!serial.trim_matches('0').is_empty()).then(|| serial.to_string())
 }
 
 /// A model name compared case- and spacing-insensitively; never by containment, so "SSD 1" is not
