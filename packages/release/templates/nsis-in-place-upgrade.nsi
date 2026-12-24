@@ -884,12 +884,16 @@ Function RkRestore
   Pop $R0
 FunctionEnd
 
-; NSIS raises some failures itself (a damaged payload, a full disk), and a user can cancel.
+; NSIS raises some failures itself (a damaged payload, a full disk), and a user can cancel. An app that has something to do then, such as
+; starting itself again, defines NSIS_HOOK_INSTALLFAILED: by then the previous files are back. It keeps no backup of its own.
 Function .onInstFailed
   ${If} $RkArmed = 1
     Call RkRestore
     StrCpy $RkArmed 0
   ${EndIf}
+  !ifmacrodef NSIS_HOOK_INSTALLFAILED
+    !insertmacro NSIS_HOOK_INSTALLFAILED
+  !endif
   SetErrorLevel 2
 FunctionEnd
 Function RkOnUserAbort
@@ -897,6 +901,9 @@ Function RkOnUserAbort
     Call RkRestore
     StrCpy $RkArmed 0
   ${EndIf}
+  !ifmacrodef NSIS_HOOK_INSTALLFAILED
+    !insertmacro NSIS_HOOK_INSTALLFAILED
+  !endif
 FunctionEnd
 ; <<< rk-rollback-functions
 

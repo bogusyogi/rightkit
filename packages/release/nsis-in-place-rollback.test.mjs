@@ -38,6 +38,8 @@ function build(root, version, files) {
     `OutFile "${installer}"`, "Name \"Demo\"",
     "!define PRODUCTNAME \"Demo\"", "!define MAINBINARYNAME \"demo\"", `!define MAINBINARYSRCPATH "${source("demo.exe")}"`,
     "!macro CheckIfAppIsRunning A B", "!macroend",
+    // An app's own step after a failure: it copies the main program it finds beside the folder.
+    "!macro NSIS_HOOK_INSTALLFAILED", "CopyFiles /SILENT \"$INSTDIR\\demo.exe\" \"$INSTDIR\\..\\seen-by-the-app\"", "!macroend",
     render(block("rk-rollback-functions"), values),
     "Section Install", "SetOutPath $INSTDIR", render(block("rk-install-files"), values),
     // Stands for the registry and uninstall data, which the template writes after this point.
@@ -94,6 +96,7 @@ test("a file that cannot be written puts every previous file back and removes th
   assert.equal(install(second, target), 2);
   assert.deepEqual(read(target), { ...before, added: "not a folder" });
   assert.equal(fs.existsSync(path.join(target, ".rk-install-backup")), false);
+  assert.equal(fs.readFileSync(path.join(target, "..", "seen-by-the-app"), "utf8"), "demo 1", "the app's own step runs after the previous files are back");
 }));
 
 test("what a killed installer left aside is put back before the next run does anything", { skip }, scene(({ target, second }) => {
