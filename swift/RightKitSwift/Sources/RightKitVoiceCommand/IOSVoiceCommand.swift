@@ -204,7 +204,10 @@ public struct IOSVoiceCommandParser: Sendable {
             (target, names + (additionalAliases[target] ?? []))
         }
         // Exact only: these need no wake word, so a near miss ("start test") is dictation.
-        return configuredAliases.first(where: { $0.1.contains(name) })?.0
+        // Blanks and capitals may differ: the host's own name is heard as two words.
+        func joined(_ text: String) -> String { text.lowercased().filter { !$0.isWhitespace } }
+        let wanted = joined(name)
+        return configuredAliases.first(where: { $0.1.contains { joined($0) == wanted } })?.0
     }
 
     private func shortcutName(in normalized: String) -> String? {

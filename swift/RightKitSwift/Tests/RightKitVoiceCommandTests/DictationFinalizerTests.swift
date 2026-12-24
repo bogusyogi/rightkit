@@ -81,6 +81,8 @@ final class DictationFinalizerTests: XCTestCase {
             XCTAssertEqual(parser.parse(text), IOSVoiceCommandResult(transcriptText: text, action: nil))
         }
         XCTAssertEqual(parser.parse("open messages").action, .openApp(.messages))
+        let named = IOSVoiceCommandParser(wakeVariants: [], additionalAliases: [.settings: ["heardright settings"]])
+        XCTAssertEqual(named.parse("open Heard Right settings").action, .openApp(.settings))
         XCTAssertEqual(parser.parse("shortcut evening notes").action, .runShortcut("evening notes"))
 
         let launch = FakeServices()

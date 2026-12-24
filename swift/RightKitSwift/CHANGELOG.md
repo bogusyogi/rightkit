@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Fixed, not compiled: a launch target matches when only blanks or capitals differ ("open heard right settings").
 - Fixed, not compiled: words the parser reads as nothing, such as "Okay.", were lost when a spoken stop ended the recording.
 - Fixed, not compiled: a script or meta refresh could take `SandboxedHTMLView` to a remote page inside the app. It now navigates only to `about:blank` and `about:srcdoc`. Images, scripts, styles and fetches inside the page still load.
 - Fixed, not compiled: `MessageLinkNormalizer` turned URLs and paths inside inline code, `~~~` fences and unclosed (still streaming) fences into Markdown links. Code now passes through as written; a code span that is wholly a path or URL still becomes a link.
