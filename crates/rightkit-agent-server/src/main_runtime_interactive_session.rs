@@ -4577,13 +4577,22 @@ mod interactive_session {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .take();
-            if let Some(agent) = agent {
-                agent.cancel_and_wait().await?;
-            }
-            match control {
-                Some(control) => control.cancel_and_wait().await,
-                None => Ok(()),
-            }
+            // Both are stopped whatever the other answers.
+            let (agent, chat) = tokio::join!(
+                async {
+                    match agent {
+                        Some(agent) => agent.cancel_and_wait().await,
+                        None => Ok(()),
+                    }
+                },
+                async {
+                    match control {
+                        Some(control) => control.cancel_and_wait().await,
+                        None => Ok(()),
+                    }
+                },
+            );
+            agent.and(chat)
         }
 
         async fn resolve_approval(
@@ -7140,6 +7149,8 @@ mod interactive_session {
                     Ok(code) => code,
                     Err(error) => {
                         tracing::warn!(%error, "live agent chat failed");
+                        // No engine turn ran, so there is nothing for Stop to wait for.
+                        control.settled();
                         1
                     }
                 }
@@ -8498,6 +8509,21 @@ mod interactive_session {
             assert!(row_is_in_workspace(&row, there.path().to_str().unwrap()));
         }
 
+        #[tokio::test]
+        async fn stop_cancels_the_chat_turn_when_the_sub_agent_turn_did_not_settle() {
+            let host = EngineTurnHost::new("s".into(), "p".into(), true, true);
+            let agent = super::super::RunCancellation::new();
+            agent
+                .completion
+                .send_replace(Some(Err("feed ended".into())));
+            let chat = super::super::RunCancellation::new();
+            chat.settled();
+            *host.agent_turn.lock().unwrap() = Some(agent);
+            *host.turn_cancellation.lock().unwrap() = Some(chat.clone());
+            let stopped = crate::tui_host::TurnHost::cancel_turn(&host).await;
+            assert!(stopped.is_err());
+            assert!(chat.requested.is_cancelled());
+        }
         #[test]
         fn a_delta_of_another_chat_is_not_shown_in_this_one() {
             let now = std::time::Instant::now();
