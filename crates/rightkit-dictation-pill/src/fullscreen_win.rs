@@ -28,6 +28,22 @@ pub struct Probe<'a> {
     pub extra_ignore_classes: &'a [&'a str],
 }
 
+impl Probe<'static> {
+    /// What a dictation pill counts as full screen: a borderless window within two pixels of the
+    /// monitor's edges, or what the shell reports as exclusive full screen. The task switcher and
+    /// core windows never count.
+    pub const DICTATION_PILL: Self = Self {
+        require_borderless: true,
+        use_shell_notification_state: true,
+        edge_tolerance_px: 2,
+        extra_ignore_classes: &[
+            "TaskSwitcherWnd",
+            "TaskSwitcherOverlayWnd",
+            "Windows.UI.Core.CoreWindow",
+        ],
+    };
+}
+
 /// Whether the foreground window is full screen on `monitor`, the physical-pixel
 /// `[left, top, right, bottom]` of the monitor the pill sits on (`None` when it cannot be
 /// resolved: not full screen).
@@ -56,4 +72,29 @@ pub fn frontmost_is_fullscreen(monitor: Option<[f64; 4]>, probe: &Probe<'_>) -> 
         },
         &native,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dictation_pill_probe_wants_a_borderless_cover_and_skips_system_chrome() {
+        let probe = Probe::DICTATION_PILL;
+        assert!(probe.require_borderless && probe.use_shell_notification_state);
+        assert_eq!(probe.edge_tolerance_px, 2);
+        assert_eq!(
+            probe.extra_ignore_classes,
+            [
+                "TaskSwitcherWnd",
+                "TaskSwitcherOverlayWnd",
+                "Windows.UI.Core.CoreWindow"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unresolved_monitor_is_never_full_screen() {
+        assert!(!frontmost_is_fullscreen(None, &Probe::DICTATION_PILL));
+    }
 }

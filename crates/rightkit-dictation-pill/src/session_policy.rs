@@ -777,3 +777,58 @@ mod splash_close_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod app_ready_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    static SCHEDULED: AtomicUsize = AtomicUsize::new(0);
+
+    fn yes() -> bool {
+        true
+    }
+    fn no() -> bool {
+        false
+    }
+    fn log(_: &str, _: &str) {}
+    fn schedule(_: &'static str, _: bool) {
+        SCHEDULED.fetch_add(1, Ordering::SeqCst);
+    }
+    fn visibility(_: Visibility) {}
+    fn apply(_: &PillEvent, _: Visibility) {}
+    fn nothing() {}
+    fn reveal(_: bool) {}
+
+    static FLAGS: SessionFlags = SessionFlags::new();
+    static OVERLAY: Overlay = Overlay {
+        apply_event: apply,
+        set_visibility: visibility,
+        is_visible: no,
+        reassert_topmost: nothing,
+        reveal,
+        reveal_if_shown: reveal,
+    };
+
+    fn policy(app_ready: fn() -> bool) -> Policy {
+        Policy {
+            flags: &FLAGS,
+            facts: Facts {
+                always_show_resting: yes,
+                onboarding_complete: yes,
+                splash_present: yes,
+                app_ready,
+            },
+            log,
+            schedule_reveal_after_splash: schedule,
+        }
+    }
+
+    #[test]
+    fn a_reveal_behind_the_splash_is_scheduled_only_once_the_app_exists() {
+        reveal_preserving_active_overlay(&policy(no), &OVERLAY);
+        assert_eq!(SCHEDULED.load(Ordering::SeqCst), 0);
+        reveal_preserving_active_overlay(&policy(yes), &OVERLAY);
+        assert_eq!(SCHEDULED.load(Ordering::SeqCst), 1);
+    }
+}

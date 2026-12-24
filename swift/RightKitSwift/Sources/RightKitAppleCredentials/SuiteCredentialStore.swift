@@ -36,11 +36,18 @@ public struct SuiteCredentialStore {
     private let keychainFallback: @Sendable (OSStatus) -> String
 
     public init(configuration: SuiteCredentialStoreConfiguration, defaults: UserDefaults = .standard) {
+        self.init(configuration: configuration, defaults: defaults, backend: nil)
+    }
+
+    /// `backend` nil means the Keychain; tests pass an in-memory one.
+    init(configuration: SuiteCredentialStoreConfiguration, defaults: UserDefaults, backend: AppleCredentialBackend?) {
         reconciler = SyncedCredentialReconciler(
-            store: AppleCredentialStore(service: configuration.service, accessGroup: configuration.accessGroup),
+            store: AppleCredentialStore(
+                service: configuration.service, accessGroup: configuration.accessGroup, backend: backend),
             defaults: defaults,
             enabledDefaultsKey: configuration.syncEnabledDefaultsKey,
-            consent: (account: SuiteCredentialAccount.syncConsent.rawValue, marker: configuration.syncConsentMarker)
+            consent: (account: SuiteCredentialAccount.syncConsent.rawValue, marker: configuration.syncConsentMarker),
+            deletionRecordBackend: backend
         )
         migrationMarker = CredentialMigrationMarker(defaults: defaults, key: configuration.migrationDefaultsKey)
         keychainFallback = configuration.keychainFallback

@@ -19,6 +19,7 @@
     "./command-resolve.mjs": "./command-resolve.mjs",
     "./config-inspect.mjs": "./config-inspect.mjs",
     "./cross-targets.mjs": "./cross-targets.mjs",
+    "./development-signing.mjs": "./development-signing.mjs",
     "./direct-bootstrap.mjs": "./direct-bootstrap.mjs",
     "./disk-policy.mjs": "./disk-policy.mjs",
     "./dmg-build.mjs": "./dmg-build.mjs",

@@ -380,3 +380,28 @@ export function assertStableDesignatedRequirement({ root, installed, expected, e
   if (current !== expected) throw new MacosDevelopmentSigningError("DEV_MAC_SIGNING_REQUIREMENT_CHANGED", `Installed ${installed} has designated requirement ${JSON.stringify(current)} but this dev build is signed with ${JSON.stringify(expected)}. Installing it would reset the app's macOS privacy grants. Sign with the same identity as the installed copy (the one stable Developer ID) or remove the installed app deliberately.`, { designatedRequirement: expected, installedRequirement: current });
   return current;
 }
+
+/**
+ * Sign a built helper app bundle for a run by hand with an Apple Development identity: embed its development
+ * provisioning profile, then sign the bundle once with its entitlements and identifier (no hardened runtime, no
+ * timestamp). This is not the dev-install route above, which signs with Developer ID only. `profile` and
+ * `entitlements` are relative to `appRoot`; `identity` is the value of the app's `identityEnv` variable.
+ * Returns the exit code.
+ */
+export function signDevelopmentHelper({ label, appRoot, bundle, bundleName, identity, identityEnv, profile, entitlements, identifier }, {
+  exists = existsSync, copy = copyFileSync, codesign = runMacCodesignCommands, error = console.error, stderr = process.stderr,
+} = {}) {
+  const refuse = (message) => { error(`${label}: ${message}`); return 1; };
+  const target = bundle ? path.resolve(bundle) : null;
+  if (!target?.endsWith(bundleName) || !exists(target)) return refuse(`pass the path to an existing ${bundleName}`);
+  if (!identity || identity === "-" || /Developer ID/.test(identity)) return refuse(`set ${identityEnv} to an Apple Development identity`);
+  const provisioning = path.join(appRoot, profile);
+  if (!exists(provisioning)) return refuse(`missing development profile ${provisioning}`);
+  copy(provisioning, path.join(target, "Contents/embedded.provisionprofile"));
+  const [result] = codesign([[
+    "--force", "--sign", identity, "--identifier", identifier,
+    "--entitlements", path.join(appRoot, entitlements), target,
+  ]]);
+  if (result?.stderr) stderr.write(result.stderr);
+  return result?.error ? 1 : (result?.status ?? 1);
+}
