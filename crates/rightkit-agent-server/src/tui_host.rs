@@ -2569,12 +2569,12 @@ impl SessionState {
         self.approval_input_safe = false;
     }
 
-    /// Add assistant text to the open answer, opening one first when the last live message is not
-    /// that. Mirrors `Transcript::append_stream`'s own contract: a delta can only extend an open
-    /// assistant message.
+    /// Add assistant text to the open answer, opening one first when this turn has none. A notice
+    /// that lands mid-answer does not end it, as in `Transcript::append_stream`.
     fn apply_assistant_text(&mut self, transcript: &mut Transcript, text: &str) {
         let needs_open = transcript
             .live_messages()
+            .filter(|m| m.speaker != Speaker::System)
             .last()
             .map(|m| m.speaker != Speaker::Assistant || m.finalized)
             .unwrap_or(true);
@@ -12193,5 +12193,43 @@ mod approval_card_tests {
             ]
         );
         assert!(approval_facts(&json!({})).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod streamed_answer_tests {
+    use super::{DaemonEvent, SessionState, Speaker, Transcript};
+
+    #[test]
+    fn a_notice_or_a_thought_mid_answer_does_not_split_or_cut_it() {
+        for between in [
+            DaemonEvent::System {
+                text: "Prompt cache miss".to_string(),
+            },
+            DaemonEvent::ReasoningDelta {
+                token: "thinking".to_string(),
+            },
+        ] {
+            let mut session = SessionState::new("s");
+            let mut transcript = Transcript::new();
+            for event in [
+                DaemonEvent::AssistantDelta {
+                    token: "first ".to_string(),
+                },
+                between,
+                DaemonEvent::AssistantDelta {
+                    token: "second".to_string(),
+                },
+                DaemonEvent::AssistantSettled,
+            ] {
+                session.record(&mut transcript, event);
+            }
+            let answers: Vec<(&str, bool)> = transcript
+                .live_messages()
+                .filter(|m| m.speaker == Speaker::Assistant)
+                .map(|m| (m.content.as_str(), m.finalized))
+                .collect();
+            assert_eq!(answers, [("first second", true)]);
+        }
     }
 }
