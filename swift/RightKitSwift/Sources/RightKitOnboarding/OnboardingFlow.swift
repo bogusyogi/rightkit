@@ -1,4 +1,5 @@
 #if !os(watchOS) // RightKitSpeech is iOS/macOS
+import Foundation
 import RightKitAudio
 import RightKitSpeech
 import RightKitStore
@@ -91,5 +92,11 @@ public struct OnboardingFlow: Equatable, Sendable {
     }
 
     public func previous(of step: Int) -> Int { max(0, step - 1) }
+
+    /// Sends the user back through the flow from its first page, for a release that removed their model.
+    public static func restart(completedKey: String, stepKey: String, in defaults: UserDefaults = .standard) {
+        defaults.set(false, forKey: completedKey)
+        defaults.set(0, forKey: stepKey)
+    }
 }
 #endif
