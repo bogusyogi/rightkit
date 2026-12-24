@@ -69,6 +69,8 @@ public struct AssistantActivity: Sendable {
 /// Reads what the assistant is doing from the engine: open requests, the voice card and the last tasks.
 public actor AssistantActivityReader {
     public struct Message: Sendable {
+        /// Its place among the messages read, counting those left out for having no body.
+        public let index: Int
         public let fromOwner: Bool
         public let body: String
     }
@@ -156,11 +158,11 @@ public actor AssistantActivityReader {
               let last = EngineWire.number(head["last_order"]), last > 0,
               let reply = await call("thread.read", ["after": max(last - 2, 0), "limit": 2]),
               let messages = reply["messages"] as? [[String: Any]] else { return [] }
-        return messages.compactMap { message in
+        return messages.enumerated().compactMap { index, message in
             guard let body = message["body"] as? String else { return nil }
             let author = message["author"]
             let kind = (author as? [String: Any])?["kind"] as? String ?? author as? String ?? ""
-            return Message(fromOwner: ["person", "user", "owner"].contains(kind), body: body)
+            return Message(index: index, fromOwner: ["person", "user", "owner"].contains(kind), body: body)
         }
     }
 

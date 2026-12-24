@@ -140,7 +140,7 @@ private struct Key {
 
 /// Signs the owner's answers with Touch ID: approvals, chat unlocks, device admissions, settings
 /// changes, browser sign-ins and PIN recovery. The host adopts it once with its ``OwnerApprovalSetup``.
-public protocol OwnerApprovalSigning {
+public protocol OwnerApprovalSigning: Sendable {
     static var setup: OwnerApprovalSetup { get }
 }
 

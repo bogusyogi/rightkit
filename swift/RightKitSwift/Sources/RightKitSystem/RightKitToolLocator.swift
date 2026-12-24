@@ -45,7 +45,7 @@ public enum RightKitToolLocator {
         let result = RightKitBoundedProcess.run(
             executable: URL(fileURLWithPath: "/bin/zsh"),
             arguments: ["-lc", "command -v \(binary) >/dev/null 2>&1"],
-            timeout: 3, drainWait: 0, killAfter: nil)
+            timeout: 3, drainWait: 0, killAfter: 0.1)
         return !result.timedOut && result.status == 0
     }
 }

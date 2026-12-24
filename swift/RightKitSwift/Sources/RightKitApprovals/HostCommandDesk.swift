@@ -4,14 +4,61 @@ import RightKitCredentials
 import RightKitEngineClient
 import RightKitSystem
 
+/// Which commands and settings only the owner may change. The names are the host's.
+public struct HostCommandRules: Sendable {
+    private let ownerCommands: Set<String>
+    private let ownerTargets: [String: Set<String>]
+    private let protectedKeys: Set<String>
+    private let protectedPrefixes: [String]
+    private let userSettable: Set<String>
+    private let userSettablePrefixes: [String]
+
+    /// A command in `ownerTargets` is the owner's only for the ids listed for it. A signed envelope is
+    /// needed to `set` a key outside `userSettable` and `userSettablePrefixes`; a protected key is never
+    /// `set` by a command.
+    public init(
+        ownerCommands: Set<String>, ownerTargets: [String: Set<String>], protectedKeys: Set<String>,
+        protectedPrefixes: [String], userSettable: Set<String>, userSettablePrefixes: [String]
+    ) {
+        self.ownerCommands = ownerCommands
+        self.ownerTargets = ownerTargets
+        self.protectedKeys = protectedKeys
+        self.protectedPrefixes = protectedPrefixes
+        self.userSettable = userSettable
+        self.userSettablePrefixes = userSettablePrefixes
+    }
+
+    public func needsOwner(_ command: [String: Any]) -> Bool {
+        guard let name = command["command"] as? String else { return false }
+        if let ids = ownerTargets[name] { return (command["id"] as? String).map(ids.contains) ?? false }
+        return ownerCommands.contains(name)
+    }
+
+    public func isProtected(_ key: String) -> Bool {
+        protectedKeys.contains(key) || protectedPrefixes.contains { key.hasPrefix($0) }
+    }
+
+    /// Why the command may not run, or nil.
+    public func refusal(_ command: [String: Any], verified: Bool) -> [String: String]? {
+        if !verified, needsOwner(command) { return ["status": "rejected", "reason": "owner_channel_required"] }
+        guard command["command"] as? String == "set" else { return nil }
+        guard let key = command["key"] as? String else { return ["status": "rejected", "reason": "invalid"] }
+        if isProtected(key) { return ["status": "rejected", "reason": "protected_setting"] }
+        if !verified, !userSettable.contains(key), !userSettablePrefixes.contains(where: { key.hasPrefix($0) }) {
+            return ["status": "rejected", "reason": "protected_setting"]
+        }
+        return nil
+    }
+}
+
 /// What a host decides about the commands its ``HostCommandDesk`` brings. A result is `{"status": …}`, with
 /// a `reason` when rejected.
 @MainActor
 public protocol HostCommandHandler: AnyObject {
     /// The command inside a signed envelope, or nil when the signature does not hold.
     func opened(_ envelope: [String: Any]) -> [String: Any]?
-    func needsOwner(_ command: [String: Any]) -> Bool
-    /// `verified` is true for an owner command that came signed.
+    /// Runs a command the desk's ``HostCommandRules`` let through. `verified` is true for an owner command
+    /// that came signed.
     func apply(_ command: [String: Any], verified: Bool) -> [String: String]
     func sign(_ command: [String: Any]) async -> [String: String]
     /// Writes a protected setting the engine already had confirmed.
@@ -32,6 +79,7 @@ public final class HostCommandDesk {
     private let engine: HostEngineLink
     private let signCommand: String
     private let commandPrefix: String
+    private let rules: HostCommandRules
     private weak var handler: (any HostCommandHandler)?
     private var taking = false
     private var takeAgain = false
@@ -40,12 +88,13 @@ public final class HostCommandDesk {
     /// key starts with `commandPrefix` is an owner command under the id that follows.
     public init(
         queue: RightKitCommandFileQueue, engine: HostEngineLink, signCommand: String, commandPrefix: String,
-        handler: any HostCommandHandler
+        rules: HostCommandRules, handler: any HostCommandHandler
     ) {
         self.queue = queue
         self.engine = engine
         self.signCommand = signCommand
         self.commandPrefix = commandPrefix
+        self.rules = rules
         self.handler = handler
     }
 
@@ -62,7 +111,7 @@ public final class HostCommandDesk {
                         try? FileManager.default.removeItem(at: file)
                         continue
                     }
-                    result = handler.apply(inner, verified: handler.needsOwner(inner))
+                    result = run(inner, verified: rules.needsOwner(inner), handler)
                 } else {
                     result = ["status": "rejected", "reason": "owner_channel_required"]
                 }
@@ -106,7 +155,9 @@ public final class HostCommandDesk {
 
     private func change(key: String, value: Any) {
         guard key.hasPrefix(commandPrefix) else {
+            guard rules.isProtected(key) else { return }
             handler?.applyProtected(key: key, value: value)
+            handler?.republish(urgent: true)
             return
         }
         runOwnerCommand(id: String(key.dropFirst(commandPrefix.count)), text: value as? String)
@@ -121,12 +172,12 @@ public final class HostCommandDesk {
         if let stamp = Double(id), abs(Date().timeIntervalSince1970 - stamp / 1e9) <= 60,
            let data = text?.data(using: .utf8),
            let command = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           handler.needsOwner(command) {
+           rules.needsOwner(command) {
             if command["command"] as? String == signCommand {
                 sign(command, resultFile: file)
                 return
             }
-            result = handler.apply(command, verified: true)
+            result = run(command, verified: true, handler)
         } else {
             result = ["status": "rejected", "reason": "expired_or_invalid"]
         }
@@ -150,7 +201,7 @@ public final class HostCommandDesk {
               RightKitSettingChange.loosens(
                 wanted: command["value"], current: current, order: rule["order"] as? [Any] ?? [])
         else {
-            answerEngine(id, command, handler.apply(command, verified: false))
+            answerEngine(id, command, run(command, verified: false, handler))
             return
         }
         let reason = handler.loosenReason(
@@ -159,8 +210,12 @@ public final class HostCommandDesk {
             let refusal = await Self.confirmOwner(reason: reason)
             guard let self, let handler = self.handler else { return }
             self.answerEngine(id, command, refusal.map { ["status": "rejected", "reason": $0] }
-                ?? handler.apply(command, verified: false))
+                ?? self.run(command, verified: false, handler))
         }
+    }
+
+    private func run(_ command: [String: Any], verified: Bool, _ handler: any HostCommandHandler) -> [String: String] {
+        rules.refusal(command, verified: verified) ?? handler.apply(command, verified: verified)
     }
 
     private func answerEngine(_ id: NSNumber, _ command: [String: Any], _ result: [String: String]) {

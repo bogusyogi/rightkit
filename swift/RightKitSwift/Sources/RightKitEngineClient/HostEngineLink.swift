@@ -64,7 +64,7 @@ public final class HostEngineLink {
     }
 
     /// The answer as a JSON object; anything else throws the `protocol` error.
-    public nonisolated func object(_ method: String, _ params: [String: Any] = [:]) async throws -> [String: Any] {
+    public nonisolated func object(_ method: String, _ params: [String: Any] = [:]) async throws -> sending [String: Any] {
         let body = try JSONSerialization.data(withJSONObject: params)
         let data = try await call(method, params: body)
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -74,14 +74,14 @@ public final class HostEngineLink {
     }
 
     /// The answer as any JSON value, or nil when the call failed.
-    public nonisolated func value(_ method: String, _ params: [String: Any] = [:]) async -> Any? {
+    public nonisolated func value(_ method: String, _ params: [String: Any] = [:]) async -> sending Any? {
         guard let body = try? JSONSerialization.data(withJSONObject: params),
               let data = try? await call(method, params: body) else { return nil }
         return try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
     }
 
     /// The answer as a JSON object, or nil when the call failed or answered something else.
-    public nonisolated func reply(_ method: String, _ params: [String: Any] = [:]) async -> [String: Any]? {
+    public nonisolated func reply(_ method: String, _ params: [String: Any] = [:]) async -> sending [String: Any]? {
         await value(method, params) as? [String: Any]
     }
 
