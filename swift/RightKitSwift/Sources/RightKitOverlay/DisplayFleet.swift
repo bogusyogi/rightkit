@@ -9,6 +9,7 @@ public final class RightKitDisplayFleet<Surface: AnyObject> {
     private let make: (NSScreen) -> Surface
     private let move: (Surface, NSScreen) -> Void
     private let retire: (Surface) -> Void
+    private var reportedHidden = false
 
     public init(make: @escaping (NSScreen) -> Surface, move: @escaping (Surface, NSScreen) -> Void,
                 retire: @escaping (Surface) -> Void) {
@@ -40,6 +41,26 @@ public final class RightKitDisplayFleet<Surface: AnyObject> {
             surfaces[id] = make(screen)
         }
         return true
+    }
+
+    /// Keeps a surface on every screen, or on the preferred one alone.
+    @discardableResult
+    public func reconcile(screens: [NSScreen], single: Bool, preferred: () -> NSScreen?) -> Bool {
+        let desired = single ? preferred().map { [$0] } ?? [] : screens
+        return reconcile(desired: desired, single: single, fallback: preferred)
+    }
+
+    /// The surface whose screen holds `point`.
+    public func surface(at point: NSPoint, screen: (Surface) -> NSScreen?) -> Surface? {
+        surfaces.values.first { screen($0)?.frame.contains(point) == true }
+    }
+
+    /// Hidden by choice, or every surface has given way. Answers only when that changed.
+    public func hiddenChange(chosen: Bool, givenWay: (Surface) -> Bool) -> Bool? {
+        let hidden = chosen || allSatisfy(givenWay)
+        guard hidden != reportedHidden else { return nil }
+        reportedHidden = hidden
+        return hidden
     }
 
     public func removeAll() {

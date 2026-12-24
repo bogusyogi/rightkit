@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import Combine
 
 /// Which screen a point is on, in AppKit's screen order. Panels that open where the pointer is
 /// (a launcher, a strip, a wheel, a card) all ask the same question; the host keeps its own
@@ -18,6 +19,13 @@ public enum RightKitDisplayLookup {
     @MainActor
     public static func attached(_ screen: NSScreen?) -> NSScreen? {
         NSScreen.screens.first { $0 === screen }
+    }
+
+    /// Calls `action` when displays come, go or change, for as long as the answer is kept.
+    @MainActor
+    public static func onChange(_ action: @escaping @MainActor () -> Void) -> AnyCancellable {
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .sink { _ in MainActor.assumeIsolated { action() } }
     }
 
     /// The first screen, in `NSScreen.screens` order, whose frame holds the point; nil when none
