@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.14 (unreleased)
+- Documentation in `src/backup.rs` only, no code change: it no longer says that a temp or staging file left by a crash is reclaimed by `rightkit_fs::sweep_stale_temps`; nothing removes it automatically. Not compiled.
+
 ## 0.5.13
 
 - The Windows test build links SQLCipher itself, so it links on a host with no system SQLite and compiles the encrypted store.

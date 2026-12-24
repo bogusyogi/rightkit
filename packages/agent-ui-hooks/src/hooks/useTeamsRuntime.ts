@@ -1,5 +1,11 @@
 import { useCallback, useState } from "react";
-import { deleteTeam, listTeams, orchestrate, setGoal } from "@rightkit/agent-ui-core/lib/daemon";
+import {
+  deleteTeam,
+  listTeams,
+  orchestrate,
+  permissionModeSettled,
+  setGoal,
+} from "@rightkit/agent-ui-core/lib/daemon";
 import type { DaemonConfig, TeamDefinition, TeamListResponse } from "@rightkit/agent-ui-core/lib/types";
 
 interface UseTeamsRuntimeOptions {
@@ -63,6 +69,8 @@ export function useTeamsRuntime({
       const scopedGoal = `Use ${name} team for this goal:\n${goal.trim()}`;
       setTeamRunPendingName(name);
       try {
+        // Before the goal is stored: a failed pick must leave none behind.
+        await permissionModeSettled(sessionId);
         await setGoal(config, sessionId, scopedGoal);
         await orchestrate(config, sessionId, scopedGoal);
         await onGoalCommitted();

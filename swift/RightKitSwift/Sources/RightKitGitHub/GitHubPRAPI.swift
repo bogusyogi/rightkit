@@ -102,6 +102,7 @@ public enum GitHubPRAPI {
             throw Failure(message: "Invalid GitHub request.")
         }
         var urlRequest = URLRequest(url: url)
+        urlRequest.cachePolicy = .reloadIgnoringLocalCacheData
         urlRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         urlRequest.setValue("application/vnd.github.v3.diff", forHTTPHeaderField: "Accept")
         urlRequest.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
@@ -218,6 +219,8 @@ public enum GitHubPRAPI {
             throw Failure(message: "Invalid GitHub request.")
         }
         var urlRequest = URLRequest(url: url)
+        // A cached GET can show a merged pull request as still open.
+        urlRequest.cachePolicy = .reloadIgnoringLocalCacheData
         urlRequest.httpMethod = method
         urlRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         urlRequest.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")

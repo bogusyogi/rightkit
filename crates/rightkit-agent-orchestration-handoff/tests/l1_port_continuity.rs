@@ -160,6 +160,171 @@ fn user_request_preserves_whitespace_while_redacting() {
 }
 
 #[test]
+fn secrets_under_joined_or_quoted_names_are_redacted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session-1.jsonl");
+    // One row per name, so no match can cover for another.
+    for (content, value) in [
+        ("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI", "wJalrXUtnFEMI"),
+        ("GITHUB_TOKEN=ghvalue123456", "ghvalue123456"),
+        ("DB_PASSWORD=dbvalue123456", "dbvalue123456"),
+        (r#"{"token": "jsonvalue123456"}"#, "jsonvalue123456"),
+        (r#"{\"token\": \"escvalue123456\"}"#, "escvalue123456"),
+        ("SECRET_KEY_BASE=basevalue123456", "basevalue123456"),
+        ("API_KEY_PROD=prodvalue123456", "prodvalue123456"),
+        ("DB_PASSWD=pwdvalue123456", "pwdvalue123456"),
+        ("DB_PASSWORD=ab,commatail123", "commatail123"),
+        (
+            "JWT_SECRET=\"-----BEGIN PRIVATE KEY-----\nMIIEfakebody\n-----END PRIVATE KEY-----\"",
+            "MIIEfakebody",
+        ),
+        (
+            "\"secret\": \"-----BEGIN PRIVATE KEY-----\nMIIEfakebody\n-----END PRIVATE KEY-----\"",
+            "MIIEfakebody",
+        ),
+    ] {
+        let row = serde_json::json!({
+            "type": "user",
+            "sessionId": "session-1",
+            "cwd": "/repo",
+            "message": {"content": content},
+        })
+        .to_string();
+        let (cutoff, digest) = write_rows(&path, &[row.as_str()], &[]);
+        let context = normalize(&input(&path, Platform::Claude, cutoff, &digest)).unwrap();
+        let text = &context.user_requests[0].text;
+        assert!(!text.contains(value), "{content}: {text}");
+    }
+}
+
+/// The rule this crate had first. Nothing it removes may show now.
+#[test]
+fn nothing_the_first_rule_removes_gets_through() {
+    let first =
+        regex::Regex::new(r"(?i)\b(password|passphrase|api[_-]?key|secret|token)\s*[:=]\s*\S{6,}")
+            .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session-1.jsonl");
+    for content in [
+        "db_secret:\n  password: hunter2secret",
+        "access_token: password: hunter2secret",
+        r#"password="$PREFIX"hunter2secret"#,
+        r#"PASSWORD='abcde'"'"'fghijk99'"#,
+        r#"token:\"abcd\\\"efgh1234\""#,
+        "password: SuperSecretKey!2024",
+        r#"password="abc","#,
+        r#"{"cmd":"export TOKEN=abcdef123456","path":"/a"}"#,
+        "DB_PASSWORD=ab,commatail123",
+        "secret: abc:defghij klmnop",
+        r#"password="correct horse",token: hunter2secret"#,
+        r#"password="correct horse",token : hunter2secret"#,
+    ] {
+        let row = serde_json::json!({
+            "type": "user",
+            "sessionId": "session-1",
+            "cwd": "/repo",
+            "message": {"content": content},
+        })
+        .to_string();
+        let (cutoff, digest) = write_rows(&path, &[row.as_str()], &[]);
+        let context = normalize(&input(&path, Platform::Claude, cutoff, &digest)).unwrap();
+        let text = &context.user_requests[0].text;
+        let allowed = first.replace_all(content, "[REDACTED]");
+        for run in text
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|run| run.len() >= 4)
+        {
+            assert!(
+                run == "REDACTED" || allowed.contains(run),
+                "{content}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_child_name_or_a_joined_part_never_hides_the_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session-1.jsonl");
+    for content in [
+        "db_secret:\n  DB_PASSWORD: hunter2secret",
+        "access_token: DB_PASSWORD: hunter2secret",
+        r#"{"db_token": {"password": "hunter2secret"}}"#,
+        r#"{\"db_token\":{\"value\":\"hunter2secret\"}}"#,
+        r#"DB_PASSWORD="$PREFIX"hunter2secret"#,
+        r#"DB_PASSWORD='abcde'"'"'hunter2secret'"#,
+        r#"DB_TOKEN:\"abcd\\\"hunter2secret\""#,
+        r#"{"db_token": "abc:defghijk hunter2secret"}"#,
+    ] {
+        let row = serde_json::json!({
+            "type": "user",
+            "sessionId": "session-1",
+            "cwd": "/repo",
+            "message": {"content": content},
+        })
+        .to_string();
+        let (cutoff, digest) = write_rows(&path, &[row.as_str()], &[]);
+        let context = normalize(&input(&path, Platform::Claude, cutoff, &digest)).unwrap();
+        let text = &context.user_requests[0].text;
+        assert!(!text.contains("hunter2secret"), "{content}: {text}");
+    }
+}
+
+#[test]
+fn a_quoted_value_with_spaces_goes_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session-1.jsonl");
+    for content in [
+        r#"password="correct horse battery staple""#,
+        "password: 'correct horse battery'",
+        r#"token: \"correct horse battery\""#,
+        r#"password="abcdef",token: "correct horse battery""#,
+    ] {
+        let row = serde_json::json!({
+            "type": "user",
+            "sessionId": "session-1",
+            "cwd": "/repo",
+            "message": {"content": content},
+        })
+        .to_string();
+        let (cutoff, digest) = write_rows(&path, &[row.as_str()], &[]);
+        let context = normalize(&input(&path, Platform::Claude, cutoff, &digest)).unwrap();
+        assert_eq!(context.user_requests[0].text, "[REDACTED]", "{content}");
+    }
+}
+
+#[test]
+fn redaction_leaves_the_rest_of_compact_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session-1.jsonl");
+    for (content, expected) in [
+        (
+            r#"{"next_token":null,"path":"/a/b","cmd":"ls x"}"#,
+            r#"{"next_token":null,"path":"/a/b","cmd":"ls x"}"#,
+        ),
+        (
+            r#"{"next_token":"abcdef123456","cmd":"ls x"}"#,
+            r#"{"next_[REDACTED],"cmd":"ls x"}"#,
+        ),
+        (
+            r#"{"cmd":"export DB_TOKEN=abcdef123456","path":"/a"}"#,
+            r#"{"cmd":"export DB_[REDACTED]","path":"/a"}"#,
+        ),
+    ] {
+        let row = serde_json::json!({
+            "type": "user",
+            "sessionId": "session-1",
+            "cwd": "/repo",
+            "message": {"content": content},
+        })
+        .to_string();
+        let (cutoff, digest) = write_rows(&path, &[row.as_str()], &[]);
+        let context = normalize(&input(&path, Platform::Claude, cutoff, &digest)).unwrap();
+        assert_eq!(context.user_requests[0].text, expected);
+    }
+}
+
+#[test]
 fn codex_string_user_request_preserves_whitespace_and_omits_notifications() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session-1.jsonl");

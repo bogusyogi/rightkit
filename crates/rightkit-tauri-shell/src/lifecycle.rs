@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, RunEvent, Runtime, WindowEvent, Wry};
 
-use crate::quit::QuitStep;
+use crate::quit::{ExitStep, QuitAction, QuitStep};
 use crate::{ShellState, EVENT_DEEP_LINK, EVENT_MENU, EVENT_QUIT_REQUESTED, EVENT_SECOND_INSTANCE};
 
 /// True when this launch asked to stay in the tray (`--background`). A restart after an update repeats the first
@@ -428,6 +428,10 @@ fn apply_activation(_app: &AppHandle<Wry>, _change: Activation) {}
 pub(crate) fn request_quit(app: &AppHandle<Wry>, source: &'static str) {
     let state = app.state::<ShellState>();
     let alive = !app.webview_windows().is_empty();
+    // Tray and menu Quit are the user's; "exit-requested" is a restart asking to leave.
+    if source != "exit-requested" {
+        state.quit.user_quit();
+    }
     match state.quit.request(&state.exiting, alive) {
         QuitStep::ExitNow => quit(app),
         QuitStep::AlreadyDraining => {}
@@ -465,10 +469,44 @@ pub(crate) fn finish_quit(app: &AppHandle<Wry>) {
 }
 
 pub fn quit(app: &AppHandle<Wry>) {
-    app.state::<ShellState>()
-        .exiting
-        .store(true, Ordering::SeqCst);
-    app.exit(0);
+    let state = app.state::<ShellState>();
+    state.exiting.store(true, Ordering::SeqCst);
+    match state.quit.quit_action() {
+        QuitAction::Restart => restart_now(app),
+        QuitAction::Exit => app.exit(0),
+        QuitAction::Nothing => {}
+    }
+}
+
+/// Restart the app, through the quit drain when the host opted in: the restart happens when the
+/// renderer finishes or the drain bound passes. Tauri cannot hold a restart once it is requested,
+/// so the drain has to run before it.
+#[cfg(feature = "update")]
+pub(crate) fn request_restart(app: &AppHandle<Wry>) {
+    match app.try_state::<ShellState>() {
+        Some(state) => {
+            state.quit.restart_on_quit();
+            request_quit(app, "exit-requested");
+        }
+        None => restart_now(app),
+    }
+}
+
+/// Free the single-instance claims, then restart. On the main thread: a release hook may need it,
+/// and the drain bound expires on its own thread.
+fn restart_now(app: &AppHandle<Wry>) {
+    // This restart launches the new copy itself: a waiting helper relaunch would add a second.
+    if let Some(state) = app.try_state::<ShellState>() {
+        state.quit.cancel_relaunch();
+    }
+    let handle = app.clone();
+    let restart = move || {
+        crate::single_instance::SingleInstance::destroy();
+        handle.request_restart();
+    };
+    if app.run_on_main_thread(restart).is_err() {
+        app.request_restart();
+    }
 }
 
 pub(crate) fn deliver_links<'a>(app: &AppHandle<Wry>, raw: impl IntoIterator<Item = &'a str>) {
@@ -479,13 +517,72 @@ pub(crate) fn deliver_links<'a>(app: &AppHandle<Wry>, raw: impl IntoIterator<Ite
     flush_links(app);
 }
 
-pub(crate) fn flush_links(app: &AppHandle<Wry>) {
-    let state = app.state::<ShellState>();
-    if !state.frontend_ready.load(Ordering::SeqCst) {
+/// The page of the main webview is gone (reloaded, navigated or destroyed): links and paths wait
+/// until the next one says it listens.
+pub(crate) fn renderer_gone(app: &AppHandle<Wry>, label: &str) {
+    let Some(state) = app.try_state::<ShellState>() else {
+        return;
+    };
+    let pending = app.try_state::<crate::open_paths::PendingOpenPaths>();
+    forget_ready(
+        label,
+        &state.main_label,
+        &state.frontend_ready,
+        pending.as_deref(),
+    );
+}
+
+/// What [`renderer_gone`] forgets: only the main page's loss resets readiness.
+fn forget_ready(
+    label: &str,
+    main_label: &str,
+    frontend_ready: &AtomicBool,
+    pending: Option<&crate::open_paths::PendingOpenPaths>,
+) {
+    if label != main_label {
         return;
     }
-    for link in state.deep.drain() {
-        let _ = app.emit(EVENT_DEEP_LINK, link);
+    frontend_ready.store(false, Ordering::SeqCst);
+    if let Some(pending) = pending {
+        pending.reset_ready();
+    }
+}
+
+/// `rk_shell_ready`: only the main webview's call says that links may be sent.
+pub(crate) fn mark_links_ready(caller: &str, main_label: &str, frontend_ready: &AtomicBool) {
+    if caller == main_label {
+        frontend_ready.store(true, Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn flush_links(app: &AppHandle<Wry>) {
+    let state = app.state::<ShellState>();
+    send_queued_links(&state.frontend_ready, &state.deep, &state.schemes, |link| {
+        app.emit(EVENT_DEEP_LINK, link).is_ok()
+    });
+}
+
+/// Send the queued links once the page listens. A link that cannot be sent, and everything after
+/// it, goes back in the queue in order.
+fn send_queued_links(
+    frontend_ready: &AtomicBool,
+    queue: &crate::deep_link::DeepLinkQueue,
+    schemes: &[String],
+    mut send: impl FnMut(&crate::deep_link::DeepLink) -> bool,
+) {
+    if !frontend_ready.load(Ordering::SeqCst) {
+        return;
+    }
+    let mut links = queue.drain().into_iter();
+    while let Some(link) = links.next() {
+        if !send(&link) {
+            let kept: Vec<_> = std::iter::once(link)
+                .chain(links)
+                .chain(queue.drain())
+                .collect();
+            queue.push_all(kept.iter().map(|l| l.raw.as_str()), schemes);
+            return;
+        }
     }
 }
 
@@ -797,6 +894,7 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
                 );
             }
             WindowEvent::Destroyed => {
+                renderer_gone(app, label);
                 forget_close_approval(&state, label);
                 crate::windows::release_modal(app, label);
                 #[cfg(feature = "viewer")]
@@ -820,24 +918,28 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
             }
             // Opt-in drain: ask the renderer to flush first. `exiting` set by finish/force/bound
             // makes this return ExitNow, so the exit that follows never prompts twice.
+            let restart_exit = *code == Some(tauri::RESTART_EXIT_CODE);
+            let step = state.quit.request_exit(
+                restart_exit,
+                &state.exiting,
+                !app.webview_windows().is_empty(),
+            );
+            let drain_started = step == QuitStep::Drain && start_drain(app, "exit-requested");
             match state
                 .quit
-                .request(&state.exiting, !app.webview_windows().is_empty())
+                .exit_step(step, drain_started, restart_exit, &state.exiting)
             {
-                QuitStep::AlreadyDraining => {
+                ExitStep::KeepForDrain | ExitStep::AlreadyDraining => {
                     api.prevent_exit();
                     return;
                 }
-                QuitStep::Drain => {
-                    if start_drain(app, "exit-requested") {
-                        api.prevent_exit();
-                        return;
-                    }
-                    state.quit.finish();
+                ExitStep::HoldAndRestart => {
+                    api.prevent_exit();
+                    restart_now(app);
+                    return;
                 }
-                QuitStep::ExitNow => {}
+                ExitStep::Proceed => {}
             }
-            state.exiting.store(true, Ordering::SeqCst);
             if let Some(surfaces) = app.try_state::<crate::surface::SurfaceRegistry>() {
                 surfaces.cancel_fallbacks();
             }
@@ -875,6 +977,8 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
 fn shutdown(app: &AppHandle<Wry>) {
     let state = app.state::<ShellState>();
     state.exiting.store(true, Ordering::SeqCst);
+    // Taken first: the ordered shutdown below must not count against its time limit.
+    let relaunch = state.quit.take_relaunch(std::time::Instant::now());
     // The watchdog first: a slow ordered exit is not a UI stall, and its threads must not outlive
     // the app. Bounded by `WatchdogConfig::shutdown_bound`.
     let _ = crate::watchdog::shutdown();
@@ -888,6 +992,10 @@ fn shutdown(app: &AppHandle<Wry>) {
     }
     if state.tray.is_some() {
         let _ = app.remove_tray_by_id(crate::tray::TRAY_ID);
+    }
+    // A relaunch that waited for the quit drain lets its helper go on and releases the claim here.
+    if let Some(relaunch) = relaunch {
+        relaunch();
     }
     // Releasing the claims frees the single-instance record.
     crate::single_instance::release_all();
@@ -923,6 +1031,54 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         assert!(!take_reopen_note(&state, Duration::from_millis(1)));
         assert!(!state.join(REOPEN_FILE).exists(), "an old note goes too");
+    }
+
+    #[test]
+    fn links_and_paths_wait_again_once_the_main_page_is_gone() {
+        let links = AtomicBool::new(true);
+        let paths = crate::open_paths::PendingOpenPaths::new();
+        assert!(paths.mark_ready_and_drain().is_empty());
+
+        forget_ready("settings", "main", &links, Some(&paths));
+        assert!(links.load(Ordering::SeqCst));
+        assert!(paths.is_ready());
+
+        forget_ready("main", "main", &links, Some(&paths));
+        assert!(!links.load(Ordering::SeqCst));
+        let path = std::path::PathBuf::from("/later/one.md");
+        assert!(paths.queue_or_take(vec![path.clone()]).is_empty());
+        assert_eq!(paths.mark_ready_and_drain(), vec![path]);
+    }
+
+    #[test]
+    fn only_the_main_page_makes_links_ready() {
+        let ready = AtomicBool::new(false);
+        mark_links_ready("settings", "main", &ready);
+        assert!(!ready.load(Ordering::SeqCst));
+        mark_links_ready("main", "main", &ready);
+        assert!(ready.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn links_that_cannot_be_sent_stay_queued_in_order() {
+        let schemes = vec!["app".to_string()];
+        let queue = crate::deep_link::DeepLinkQueue::default();
+        queue.push_all(["app://one", "app://two", "app://three"], &schemes);
+        let ready = AtomicBool::new(true);
+        let mut sent = Vec::new();
+        send_queued_links(&ready, &queue, &schemes, |link| {
+            let ok = link.host != "two";
+            if ok {
+                sent.push(link.raw.clone());
+            }
+            ok
+        });
+        assert_eq!(sent, ["app://one"]);
+        send_queued_links(&ready, &queue, &schemes, |link| {
+            sent.push(link.raw.clone());
+            true
+        });
+        assert_eq!(sent, ["app://one", "app://two", "app://three"]);
     }
 
     #[test]

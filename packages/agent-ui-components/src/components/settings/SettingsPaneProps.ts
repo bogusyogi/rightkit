@@ -126,7 +126,7 @@ export interface SettingsPaneProps<PaneTab extends RuntimeTab = RuntimeTab> {
   lspActionPending: string | null;
   lspError: string | null;
   selectedSession: SessionRow | null;
-  permissionMode: PermissionMode;
+  permissionMode: PermissionMode | null;
   permissionRules: PermissionRuleRow[];
   permissionRuleDraft: PermissionRuleDraft;
   permissionRuleActionPending: string | null;

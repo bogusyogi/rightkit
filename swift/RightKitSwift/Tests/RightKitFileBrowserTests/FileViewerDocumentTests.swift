@@ -42,6 +42,31 @@ final class FileViewerDocumentTests: XCTestCase {
         XCTAssertEqual(document.etag, "e3")
     }
 
+    func testAnEmptiedFileDoesNotFillWithAnOlderRevision() {
+        var document = Document()
+        document.content = ""
+        document.originalContent = ""
+        document.etag = "e-empty"
+        let older = CachedFileRevision(path: document.filePath, etag: "e-old", content: "old text", fetchedAtMs: 2)
+        let empty = CachedFileRevision(path: document.filePath, etag: "e-empty", content: "", fetchedAtMs: 1)
+        document.received(revisions: [older, empty])
+        XCTAssertEqual(document.content, "")
+        XCTAssertEqual(document.etag, "e-empty")
+    }
+
+    func testTextTypedWhileASaveRunsStaysUnsavedAndKeepsEditing() {
+        var document = Document()
+        document.content = "b"
+        let request = document.beginSave(andExit: true)
+        XCTAssertEqual(request?.content, "b")
+        document.content = "bc"
+        document.saved(etag: "e2", content: request?.content ?? "")
+        XCTAssertEqual(document.originalContent, "b")
+        XCTAssertTrue(document.isDirty)
+        XCTAssertTrue(document.isEditing)
+        XCTAssertEqual(document.etag, "e2")
+    }
+
     func testTextTypedWhileSavingStaysUnsaved() {
         var document = Document()
         document.content = "b"
@@ -51,7 +76,7 @@ final class FileViewerDocumentTests: XCTestCase {
         let response = FileWriteResponse(
             data: FileWritePayload(path: "/w/notes.md", size: 1, modifiedAt: "", etag: "e2"))
         let after = document.handle(
-            .written(.success(response), sent: request.content), rootPath: "/w", keptCache: { $0 })
+            .writtenContent(sent: request.content, .success(response)), rootPath: "/w", keptCache: { $0 })
         XCTAssertEqual(document.originalContent, "b")
         XCTAssertTrue(document.isDirty)
         XCTAssertTrue(document.isEditing)

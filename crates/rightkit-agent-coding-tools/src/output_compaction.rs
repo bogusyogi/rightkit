@@ -908,7 +908,8 @@ fn mask_auth_headers(line: &str) -> String {
 }
 
 /// `key`/`token`/`secret`/`password`/`api_key`-style assignments with an
-/// opaque-looking value (`name = value`, `name: value`, `name=value`).
+/// opaque-looking value (`name = value`, `name: value`, `name=value`). Every such
+/// assignment on the line is masked, in one forward pass per name.
 fn mask_kv_secrets(line: &str) -> String {
     const SENSITIVE_NAMES: &[&str] = &[
         "key",
@@ -921,18 +922,21 @@ fn mask_kv_secrets(line: &str) -> String {
         "access_key",
         "private_key",
     ];
-    let lower = line.to_ascii_lowercase();
+    const QUOTES: [char; 2] = ['"', '\''];
+    let mut line = line.to_string();
+    let mut lower = line.to_ascii_lowercase();
     for name in SENSITIVE_NAMES {
+        // Only ever moves forward, and the mask holds no name, so this ends.
         let mut search_from = 0;
         while let Some(rel) = lower[search_from..].find(name) {
             let name_start = search_from + rel;
             let name_end = name_start + name.len();
             search_from = name_end;
-            // Name must be a standalone identifier, not part of a longer word.
+            // The name must not sit inside a longer word. `_` before it is a prefix (`DB_PASSWORD`).
             let name_boundary_ok = line
                 .as_bytes()
                 .get(name_start.wrapping_sub(1))
-                .is_none_or(|b| !(b.is_ascii_alphanumeric() || *b == b'_'))
+                .is_none_or(|b| !b.is_ascii_alphanumeric())
                 && line
                     .as_bytes()
                     .get(name_end)
@@ -940,36 +944,68 @@ fn mask_kv_secrets(line: &str) -> String {
             if !name_boundary_ok {
                 continue;
             }
-            let after = line[name_end..].trim_start();
+            // A quoted bare `key` is an object key such as `"key": "PROJ-1234"`, not a secret's name.
+            let quoted_name = matches!(
+                line.as_bytes().get(name_start.wrapping_sub(1)),
+                Some(b'"' | b'\'')
+            ) && matches!(line.as_bytes().get(name_end), Some(b'"' | b'\''));
+            if *name == "key" && quoted_name {
+                continue;
+            }
+            // A quoted key (`"api_key": "..."`) closes its quote before the separator.
+            let after = line[name_end..].trim_start_matches(QUOTES).trim_start();
             let Some(after_sep) = after.strip_prefix([':', '=']) else {
                 continue;
             };
             let value_region = after_sep.trim_start();
-            let value_start_in_line = line.len() - value_region.len();
-            let mut value_end = value_start_in_line;
-            let value_bytes = line.as_bytes();
-            while value_end < value_bytes.len() && !value_bytes[value_end].is_ascii_whitespace() {
-                value_end += 1;
+            let raw = value_region
+                .split(|c: char| c.is_ascii_whitespace())
+                .next()
+                .unwrap_or_default();
+            // The closing quote, comma and brackets of a JSON pair are not part of the value.
+            let punctuation = |c: char| matches!(c, '"' | '\'' | ',' | '}' | ']');
+            // Skip only a whole mask: text left behind it is still the secret.
+            let masked = raw.trim_start_matches(QUOTES).strip_prefix(SECRET_MASK);
+            if masked.is_some_and(|rest| rest.trim_matches(punctuation).is_empty()) {
+                continue;
             }
-            let value = &line[value_start_in_line..value_end];
-            let value = value.trim_matches(|c| c == '"' || c == '\'' || c == ',');
-            if value.len() >= 8 {
-                let value_pos = line.find(value).unwrap_or(value_start_in_line);
-                return format!(
-                    "{}{}{}",
-                    &line[..value_pos],
-                    SECRET_MASK,
-                    &line[value_pos + value.len()..]
-                );
+            let value = raw.trim_matches(punctuation);
+            // A closing bracket counts toward the length, so a 7-byte secret before `}` is masked.
+            if !value.is_empty() && raw.trim_matches(['"', '\'', ',']).len() >= 8 {
+                let start = line.len() - value_region.len()
+                    + (raw.len() - raw.trim_start_matches(punctuation).len());
+                let end = start + value.len();
+                line.replace_range(start..end, SECRET_MASK);
+                lower.replace_range(start..end, SECRET_MASK);
             }
         }
     }
-    line.to_string()
+    line
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_masked_value_is_not_masked_again() {
+        assert_eq!(
+            mask_secrets(r#"{"password": "hunter2value"}"#),
+            r#"{"password": "[REDACTED]"}"#
+        );
+        assert_eq!(
+            mask_secrets("token=[REDACTED] password=REDACTED"),
+            "token=[REDACTED] password=[REDACTED]"
+        );
+        assert_eq!(
+            mask_secrets("secret=[REDACTED]:wJalrXUtnFEMI"),
+            "secret=[REDACTED]"
+        );
+        assert_eq!(
+            mask_secrets("{user=bob, password=hunter2}"),
+            "{user=bob, password=[REDACTED]}"
+        );
+    }
 
     #[test]
     fn url_userinfo_is_masked() {
@@ -1090,6 +1126,53 @@ mod tests {
         assert!(masked.starts_with("Authorization: Bearer "));
         assert!(masked.ends_with(SECRET_MASK));
         assert!(!masked.contains("abcdefghijklmnop"));
+    }
+
+    #[test]
+    fn quoted_json_keys_and_prefixed_names_are_masked() {
+        let json = concat!("{\"api_key\": \"hunter2", "value\"}");
+        let masked = mask_secrets(json);
+        assert!(
+            !masked.contains(concat!("hunter2", "value")),
+            "got: {masked}"
+        );
+        assert!(masked.contains(SECRET_MASK), "got: {masked}");
+        let env = concat!("DB_PASSWORD=hunter2", "value");
+        let masked = mask_secrets(env);
+        assert!(
+            !masked.contains(concat!("hunter2", "value")),
+            "got: {masked}"
+        );
+    }
+
+    #[test]
+    fn every_secret_on_a_line_is_masked() {
+        let raw = concat!(
+            "{\"password\": \"hunter2",
+            "value\", \"token\": \"abcd1234",
+            "efgh\"}"
+        );
+        let masked = mask_secrets(raw);
+        assert!(
+            !masked.contains(concat!("hunter2", "value")),
+            "got: {masked}"
+        );
+        assert!(
+            !masked.contains(concat!("abcd1234", "efgh")),
+            "got: {masked}"
+        );
+    }
+
+    #[test]
+    fn a_quoted_object_key_with_an_issue_id_is_kept() {
+        let raw = "{\"key\": \"PROJ-1234\", \"name\": \"ordinary\"}";
+        assert_eq!(mask_secrets(raw), raw);
+    }
+
+    #[test]
+    fn prose_with_key_and_password_words_is_not_masked() {
+        let raw = "Hit the key to continue; the password policy changed";
+        assert_eq!(mask_secrets(raw), raw);
     }
 
     #[test]

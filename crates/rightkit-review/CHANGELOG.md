@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.2 (unreleased)
+- Extracting a thumbnail no longer calls `rightkit_fs::sweep_stale_temps` on the output folder: that call removes nothing, so behaviour is unchanged. Not compiled.
+
 ## 0.6.1
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.6.0 requires 0.4.9. The 0.6.0 manifest on crates.io stays as published; this version carries the new requirements.

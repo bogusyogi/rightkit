@@ -269,6 +269,8 @@ public final class GitHubAccountStore {
             throw GitHubFailure("Invalid GitHub request.")
         }
         var request = URLRequest(url: url)
+        // A cached GET can show a pull request as it was a minute ago.
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -310,14 +312,8 @@ public final class GitHubAccountStore {
     }
 
     private static func repositoryIdentity(_ remoteURL: String) -> (owner: String, repository: String)? {
-        guard let url = URL(string: remoteURL),
-              url.scheme == "https",
-              url.host == "github.com" else { return nil }
-        let parts = url.path.split(separator: "/")
-        guard parts.count == 2 else { return nil }
-        let repository = String(parts[1]).replacingOccurrences(of: ".git", with: "")
-        guard !repository.isEmpty else { return nil }
-        return (String(parts[0]), repository)
+        guard let identity = GitHubRepositoryIdentity.parse(remoteURL: remoteURL) else { return nil }
+        return (identity.owner, identity.repository)
     }
 }
 

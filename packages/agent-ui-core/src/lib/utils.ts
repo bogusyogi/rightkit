@@ -78,7 +78,8 @@ const PERMISSION_LABELS: Record<string, string> = {
   bypass: "Full access",
 };
 
-export function permissionLabel(mode: PermissionMode): string {
+export function permissionLabel(mode: PermissionMode | null): string {
+  if (mode === null) return "";
   return PERMISSION_LABELS[mode] ?? "Ask first";
 }
 

@@ -221,7 +221,8 @@ impl DaemonState {
             root_decision: root_mechanism,
         });
         let max_attempts = budget_cfg.max_retries_per_role + 1;
-        let stall_timeout = Duration::from_secs(300);
+        // The limit covers a whole attempt, working or not, so it is the configured one (rule 43).
+        let stall_timeout = crate::daemon_state::subagent_wall_clock_ceiling(self);
         let recovery_conduit = conduit.clone();
         let recovery_sid = session_id.to_string();
         let worker = Arc::new(

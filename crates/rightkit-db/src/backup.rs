@@ -5,7 +5,7 @@
 //! The copy lands in a sibling temp file, is checked with `PRAGMA quick_check` (re-opened
 //! with the same key for SQLCipher), narrowed to owner-only, `fsync`ed, and only then renamed
 //! onto the target: a crash leaves the previous target untouched and at worst an orphan temp
-//! file that `rightkit_fs::sweep_stale_temps` reclaims. Donor: CodeRight `private_fs::backup`.
+//! file, which nothing removes automatically. Donor: CodeRight `private_fs::backup`.
 
 use crate::{apply_key_first, DbError, DbOptions, Result};
 use rusqlite::backup::{Backup, StepResult};
@@ -484,9 +484,9 @@ impl StoreLock {
 ///
 /// A failure in step 1 or 2 leaves the live database untouched and removes the staging file. The
 /// only crash window is between removing the sidecars and the rename in step 3: the old main
-/// file is then still in place without its uncheckpointed log, and the staging file remains
-/// (reclaimed by `rightkit_fs::sweep_stale_temps`). The replacement keeps the options' key, so
-/// it must be encrypted with the same key.
+/// file is then still in place without its uncheckpointed log, and the staging file remains (a
+/// full copy of the database, which nothing removes automatically). The replacement keeps the
+/// options' key, so it must be encrypted with the same key.
 ///
 /// Every connection to the live database, in this process and in any other, must be closed
 /// before the call: other processes by holding only [`StoreLock::shared`] guards (the exclusive

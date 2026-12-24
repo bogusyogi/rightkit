@@ -343,6 +343,7 @@ pub(crate) fn session_runtime_options_from_config(config_json: &str) -> SessionR
         allowed_tools: string_list("allowedTools"),
         disallowed_tools: string_list("disallowedTools"),
         toolset: string_field("toolset"),
+        own_toolset: string_field("ownToolset"),
         active_skills: string_list("activeSkills"),
         execution_backend: string_field("executionBackend"),
         execution_workspace_id: string_field("executionWorkspaceId"),

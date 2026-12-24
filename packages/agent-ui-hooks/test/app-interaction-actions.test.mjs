@@ -6,11 +6,14 @@ import { useAppInteractionActions } from "@rightkit/agent-ui-hooks/hooks/app/use
 import { useComposerStore } from "@rightkit/agent-ui-core/state/composerStore";
 import { useReferenceStore } from "@rightkit/agent-ui-core/state/referenceStore";
 import { restoreQueuedMessage } from "@rightkit/agent-ui-hooks/hooks/app/restoreQueuedMessage";
+import { setPermissionMode } from "@rightkit/agent-ui-core/lib/daemon";
 
 const config = { url: "http://127.0.0.1:9171", token: "fake-token" };
 const real = {};
 let calls;
 let commandResult;
+let holdModeWrite;
+let answerModeWrite;
 
 beforeEach(() => {
   for (const name of ["fetch", "window", "localStorage"]) real[name] = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -26,6 +29,7 @@ beforeEach(() => {
   Object.defineProperty(globalThis, "window", { configurable: true, writable: true, value: { setTimeout: () => 0 } });
   calls = [];
   commandResult = { action: "none", output: "", success: true };
+  holdModeWrite = false;
   Object.defineProperty(globalThis, "fetch", {
     configurable: true,
     writable: true,
@@ -34,6 +38,11 @@ beforeEach(() => {
       const text = await request.text();
       const path = new URL(request.url).pathname;
       calls.push({ method: request.method, path, body: text ? JSON.parse(text) : undefined });
+      if (holdModeWrite && path.endsWith("/permission-mode")) {
+        return new Promise((resolve) => {
+          answerModeWrite = (status) => resolve(Response.json({}, { status }));
+        });
+      }
       return Response.json(path === "/commands/execute" ? commandResult : {});
     },
   });
@@ -99,6 +108,36 @@ function mount(overrides = {}) {
 }
 
 const named = (seen, name) => seen.log.filter((entry) => entry[0] === name);
+
+test("writing to a reopened plan session leaves its permission mode alone", async () => {
+  const { actions } = mount();
+  await actions.sendSessionMessage("look around");
+  assert.equal(calls.filter((call) => call.path === "/sessions/s1/messages").length, 1);
+  assert.deepEqual(calls.filter((call) => call.path.includes("permission")), []);
+});
+
+async function pickThenSend(status) {
+  holdModeWrite = true;
+  const mounted = mount();
+  const picked = setPermissionMode(config, "s1", "plan").then(() => "written", () => "refused");
+  const sent = mounted.actions.sendSessionMessage("go");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(calls.map((call) => call.path), ["/sessions/s1/permission-mode"]);
+  answerModeWrite(status);
+  await Promise.all([picked, sent]);
+  return mounted.seen;
+}
+
+test("a message sent right after a mode pick goes out once the daemon has the mode", async () => {
+  await pickThenSend(200);
+  assert.deepEqual(calls.map((call) => call.path), ["/sessions/s1/permission-mode", "/sessions/s1/messages"]);
+});
+
+test("a message is not sent when the mode pick before it fails", async () => {
+  const seen = await pickThenSend(500);
+  assert.deepEqual(calls.map((call) => call.path), ["/sessions/s1/permission-mode"]);
+  assert.deepEqual(seen.rows, []);
+});
 
 test("the typed command is echoed into the transcript", async () => {
   const { actions, seen } = mount();

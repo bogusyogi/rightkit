@@ -171,7 +171,7 @@ public actor LocalFilePreviewFileSystem: FilePreviewFileSystem {
     public func saveRevision(path: String, etag: String, content: String) async throws {
         loadPersistenceIfNeeded()
         var values = revisions[path, default: []]
-        guard !values.contains(where: { $0.etag == etag }) else { return }
+        values.removeAll { $0.etag == etag }
         values.insert(
             CachedFileRevision(
                 path: path,

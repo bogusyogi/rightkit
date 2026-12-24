@@ -36,6 +36,8 @@ pub mod composition;
 pub mod encoder;
 #[cfg(feature = "encode")]
 pub mod frame;
+#[cfg(feature = "project")]
+pub mod project;
 #[cfg(feature = "server")]
 pub mod project_server;
 #[cfg(feature = "encode")]
