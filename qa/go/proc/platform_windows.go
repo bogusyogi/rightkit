@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"syscall"
 	"time"
 	"unsafe"
@@ -164,6 +165,27 @@ func (c *Child) afterStart(killOnParentExit bool) error {
 		return fmt.Errorf("NtResumeProcess: NTSTATUS 0x%08x", uint32(status))
 	}
 	return nil
+}
+
+// StartKilledWithParent starts cmd in a job that ends it, and every process it starts, when this
+// process ends however it ends. The caller keeps cmd to wait on it, and calls release, which also
+// ends what is left in the job, when it has stopped the program itself.
+func StartKilledWithParent(cmd *exec.Cmd) (release func(), err error) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	// Suspended until it is in the job, so nothing it starts is left outside.
+	cmd.SysProcAttr.CreationFlags |= createSuspended
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	c := &Child{cmd: cmd, pid: uint32(cmd.Process.Pid)}
+	if err := c.afterStart(true); err != nil {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+		return nil, fmt.Errorf("contain pid %d: %w", c.pid, err)
+	}
+	return c.platformRelease, nil
 }
 
 func (c *Child) platformWaitExited(limit time.Duration) (bool, error) {

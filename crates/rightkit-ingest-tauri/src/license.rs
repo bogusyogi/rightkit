@@ -99,10 +99,15 @@ fn licensing() -> Option<&'static Licensing> {
         .as_ref()
 }
 
+/// Owner-only: an existing directory is tightened too, and a link in its place is refused.
+fn ensure_license_dir(dir: &std::path::Path) -> Result<(), String> {
+    rightkit_fs::private::ensure_private_dir(dir)
+        .map_err(|error| format!("could not create the licence directory: {error}"))
+}
+
 fn build() -> Result<Licensing, String> {
     let dir = license_dir();
-    std::fs::create_dir_all(&dir)
-        .map_err(|error| format!("could not create the licence directory: {error}"))?;
+    ensure_license_dir(&dir)?;
     let device = Arc::new(InstallDevice::open(&dir)?);
     let config = LicenseClientConfig::new(
         host().licence.app_key,
@@ -443,28 +448,39 @@ pub struct NativeUpdateInfo {
     pub check_id: String,
 }
 
-/// Check for an update with the manifest Bearer headers attached natively.
-#[tauri::command]
-pub async fn update_native_check(
-    app: tauri::AppHandle,
-) -> Result<Option<NativeUpdateInfo>, String> {
+/// The manifest request, under the client policy of the shell's updater (https only, no
+/// redirect). The download keeps the policy through the `Update` this returns.
+async fn check_for_update<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    headers: Vec<(String, String)>,
+) -> Result<Option<tauri_plugin_updater::Update>, String> {
     use tauri_plugin_updater::UpdaterExt;
-    // The licence reads block on the credential store and the licence lock: off the async thread.
-    let headers = tauri::async_runtime::spawn_blocking(manifest_headers)
-        .await
-        .map_err(|error| format!("update authorization task failed: {error}"))?;
-    let mut builder = app.updater_builder();
+    let mut builder = app
+        .updater_builder()
+        .configure_client(rightkit_tauri_shell::update::client_policy);
     for (name, value) in headers {
         builder = builder
             .header(name, value)
             .map_err(|error| error.to_string())?;
     }
-    let update = builder
+    builder
         .build()
         .map_err(|error| error.to_string())?
         .check()
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())
+}
+
+/// Check for an update with the manifest Bearer headers attached natively.
+#[tauri::command]
+pub async fn update_native_check(
+    app: tauri::AppHandle,
+) -> Result<Option<NativeUpdateInfo>, String> {
+    // The licence reads block on the credential store and the licence lock: off the async thread.
+    let headers = tauri::async_runtime::spawn_blocking(manifest_headers)
+        .await
+        .map_err(|error| format!("update authorization task failed: {error}"))?;
+    let update = check_for_update(&app, headers).await?;
     let check_id = rightkit_logs::identity::random_uuid();
     let info = update.as_ref().map(|update| NativeUpdateInfo {
         version: update.version.clone(),
@@ -620,6 +636,52 @@ mod tests {
         );
         assert!(artifact_authorization("update", None).is_err());
         assert!(artifact_authorization("other", secret()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_licence_directory_is_made_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("license");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ensure_license_dir(&dir).unwrap();
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+    }
+
+    /// The updater plugin alone would ask this feed and take its "no update".
+    #[test]
+    fn the_update_check_refuses_a_plain_http_feed() {
+        use std::io::{Read, Write};
+        use tauri_plugin_updater::UpdaterExt;
+        let feed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = feed.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = feed.accept() {
+                let _ = stream.read(&mut [0u8; 4096]);
+                let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+            }
+        });
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().plugins.0.insert(
+            "updater".to_string(),
+            serde_json::json!({
+                "pubkey": "test",
+                "dangerousInsecureTransportProtocol": true,
+                "endpoints": [format!("http://{address}/latest.json")],
+            }),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .build(context)
+            .unwrap();
+        // So that a refusal below is not just an updater that could not be built.
+        assert!(app.handle().updater_builder().build().is_ok());
+        let headers = vec![("x-device-id".to_string(), "device".to_string())];
+        let checked = tauri::async_runtime::block_on(check_for_update(app.handle(), headers));
+        assert!(checked.is_err(), "the plain HTTP feed was asked");
     }
 
     #[test]
