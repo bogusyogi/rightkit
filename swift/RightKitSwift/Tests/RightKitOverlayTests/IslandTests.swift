@@ -116,9 +116,9 @@ final class IslandTests: XCTestCase {
             Choice.pick(isOpen: isOpen, update: update, install: nil, notice: notice, isHovering: isHovering) { 4 }
         }
         XCTAssertNil(pick(isOpen: false, update: 1))
-        if case .update = pick(update: 1, notice: 3) {} else { XCTFail() }
-        if case .notice = pick(notice: 3) {} else { XCTFail() }
-        if case .hover = pick(notice: 3, isHovering: true) {} else { XCTFail() }
+        if case .update(_)? = pick(update: 1, notice: 3) {} else { XCTFail() }
+        if case .notice(_)? = pick(notice: 3) {} else { XCTFail() }
+        if case .hover(_)? = pick(notice: 3, isHovering: true) {} else { XCTFail() }
     }
 
     private func card(_ presence: RightKitOfferedCard<Int>.Presence, _ island: Island,

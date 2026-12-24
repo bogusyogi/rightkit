@@ -28,11 +28,11 @@ final class RightKitFleetNoticesTests: XCTestCase {
         let surfaces = [Surface(), Surface()]
         let fleet = notices(surfaces)
         XCTAssertTrue(fleet.offer("a", for: 1))
-        XCTAssertEqual(surfaces.map(\.noticeKey), ["a", "a"])
+        XCTAssertEqual(surfaces.map { $0.noticeKey }, ["a", "a"])
         fleet.withdraw("b")
-        XCTAssertEqual(surfaces.map(\.removed), [0, 0])
+        XCTAssertEqual(surfaces.map { $0.removed }, [0, 0])
         fleet.withdraw("a")
-        XCTAssertEqual(surfaces.map(\.removed), [1, 1])
+        XCTAssertEqual(surfaces.map { $0.removed }, [1, 1])
     }
 
     func testAWaitingCardHoldsThePlaceUnlessTheSurfacesAreHidden() {
