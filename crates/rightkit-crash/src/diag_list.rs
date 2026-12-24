@@ -5,10 +5,10 @@
 use std::path::{Path, PathBuf};
 
 use rightkit_time::unix_millis_now;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::hook::parse_report_name;
-use crate::os_reports::{self, code, OsReport};
+use crate::os_reports::{self, OsReport, code};
 
 const FIRST_RUN_DAYS: i64 = 7;
 const FIRST_RUN_MAX: usize = 5;
@@ -48,6 +48,25 @@ pub struct Listing<'a> {
     /// Sources named but never read, each with why.
     pub withheld: &'a [(&'a str, &'a str)],
     pub words: &'a Words,
+}
+
+/// The folder that may be opened for a source [`list`] names; `log_dir` holds the host's log and the
+/// withheld logs beside it.
+pub fn source_folder(
+    listing: &Listing,
+    source: &str,
+    log_dir: impl FnOnce() -> PathBuf,
+) -> Option<PathBuf> {
+    match source {
+        "rust-report" => listing.crash_dir.clone(),
+        "os-report" => os_report_folder(&listing.home),
+        _ if source == listing.log_source
+            || listing.withheld.iter().any(|(name, _)| *name == source) =>
+        {
+            Some(log_dir())
+        }
+        _ => None,
+    }
 }
 
 /// One pass over the OS report folders. `previous` is what the last pass returned; `found` is told
@@ -443,5 +462,49 @@ pub fn watch(
             pass();
         }
         pause(SCAN_EVERY);
+    }
+}
+
+#[cfg(test)]
+mod source_folder_tests {
+    use super::*;
+
+    #[test]
+    fn each_source_opens_its_own_folder_only() {
+        let words = Words {
+            no_state_folder: "",
+            folder_unreadable: "",
+            unsupported: "",
+            folders_unreadable: "",
+            folder_partly_unreadable: "",
+            log_unreadable: "",
+            report_unreadable: |_| String::new(),
+            report_summary: |_, _, _| String::new(),
+            at: |_| String::new(),
+        };
+        let listing = Listing {
+            crash_dir: Some(PathBuf::from("crash")),
+            home: PathBuf::from("home"),
+            prefixes: &[],
+            log_source: "main-log",
+            log_process: "main",
+            log_tail: |_| Ok(String::new()),
+            withheld: &[("other-log", "free text")],
+            words: &words,
+        };
+        let logs = || PathBuf::from("logs");
+        assert_eq!(
+            source_folder(&listing, "rust-report", logs),
+            Some("crash".into())
+        );
+        assert_eq!(
+            source_folder(&listing, "main-log", logs),
+            Some("logs".into())
+        );
+        assert_eq!(
+            source_folder(&listing, "other-log", logs),
+            Some("logs".into())
+        );
+        assert_eq!(source_folder(&listing, "unknown", logs), None);
     }
 }

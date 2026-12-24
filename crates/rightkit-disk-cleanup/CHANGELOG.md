@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.9
+
+- Additive, moved from a host, not compiled: `MountedDisk` from the system monitor's `DiskStatus`.
+
 ## 0.2.8
 - Additive, moved from a host, not compiled: `cleanup_runs::background_scan_and_save`, `duplicates::scan_folder_when`, `folder_growth::{history_copy, BackgroundSaves::save_history}` and `storage_index::Host::home_scanned`, which `Host::scanned` now calls for a scan of the home folder. Adds `rightkit-sys` and, on macOS, `rightkit-sysmem`.
 - Additive, from a host, written, not compiled: `item_actions::{PREVIEW_REPLY_BYTES, fits_reply}`, the preview size one engine reply carries; the host words the refusal.

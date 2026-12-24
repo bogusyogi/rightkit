@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.9
+
+- Additive, moved from a host, not compiled: `policy::bare_scope`.
+
 ## 0.6.8
 - Additive, written, not compiled: `supervisor::{LimitKeys, Limits::from_settings}`.
 - Fixed: a name search ignores case in letters beyond ASCII too ("für" finds "FÜR.pdf"), and composed and decomposed accents match (a decomposed "Für.pdf" too). Not compiled.

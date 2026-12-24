@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-disk-cleanup"
-version = "0.2.8"
+version = "0.2.9"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Disk usage scanning and safe cleanup: symlink-safe bounded scan, cleanup rules with evidence, duplicates, folder growth, crash-safe snapshot store and an undoable cleanup journal."
@@ -36,6 +36,9 @@ rightkit-sys = { version = "0.1.0", path = "../rightkit-sys" }
 [target.'cfg(target_os = "macos")'.dependencies]
 rightkit-fsindex = { version = "0.6.6", default-features = false, path = "../rightkit-fsindex" }
 rightkit-sysmem = { version = "0.1.0", path = "../rightkit-sysmem" }
+
+[target.'cfg(any(unix, windows))'.dependencies]
+rightkit-system-monitor = { version = "0.3.6", path = "../rightkit-system-monitor" }
 
 [target.'cfg(windows)'.dependencies]
 # Win32_Storage_IndexServer, Win32_System_Search and Win32_System_Services are not called from this crate. They are the part of

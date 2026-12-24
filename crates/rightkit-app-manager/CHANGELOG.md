@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Additive, moved from a host, not compiled: `set_privileged_helper_published_state`.
+
 ## 0.3.0
 - Additive, moved from a host: `apps_windows::installer_flow::Prompt::acts_unverified`, which buttons are worded as acting on an unverified package. Tests for Cancel and for each refusal of an unasked install. Not compiled or run.
 - Additive, moved from a host, not compiled: `apps::startup_items::read_system_startup_items` (this system's own sources) and `apps_windows::pages::leftover_parts`.

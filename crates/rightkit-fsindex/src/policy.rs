@@ -194,6 +194,11 @@ pub fn scope_label(
     )
 }
 
+/// A [`scope_label`] line without its leading `Indexing: `; other text is returned as given.
+pub fn bare_scope(label: &str) -> &str {
+    label.strip_prefix("Indexing: ").unwrap_or(label)
+}
+
 /// Longest pause a [`TripLadder`] sets, in minutes.
 pub const TRIP_PAUSE_MAX_MINUTES: u64 = 24 * 60;
 
@@ -273,5 +278,17 @@ mod trip_ladder_tests {
             ladder.trip("cpu", 100, 60, 0);
         }
         assert_eq!(ladder.pause_minutes, TRIP_PAUSE_MAX_MINUTES);
+    }
+}
+
+#[cfg(test)]
+mod bare_scope_tests {
+    use super::*;
+
+    #[test]
+    fn the_label_prefix_is_dropped() {
+        let label = scope_label(&[], 0, true, &|_| false);
+        assert_eq!(bare_scope(&label), "whole disk; excluding 0 patterns");
+        assert_eq!(bare_scope("home"), "home");
     }
 }

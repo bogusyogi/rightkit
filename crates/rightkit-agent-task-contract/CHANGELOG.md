@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7
+
+- `engine_source::sealed_body` takes the device id as a `Result` and refuses a missing one `no_device_id`. Not compiled.
+
 ## 0.1.6
 
 - Additive, moved from an app, not compiled: `task_cli::tool_name` and `TaskHost::admit`, asked before a command runs.

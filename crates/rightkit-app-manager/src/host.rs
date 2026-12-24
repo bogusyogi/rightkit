@@ -59,6 +59,18 @@ pub fn set_privileged_helper_probe(probe: impl Fn() -> bool + Send + Sync + 'sta
     HELPER_PROBE.set(Box::new(probe)).is_ok()
 }
 
+/// [`set_privileged_helper_probe`] over the state the host app's UI publishes: the helper is approved only
+/// while the object's `helper` field is `"enabled"`.
+pub fn set_privileged_helper_published_state(
+    published: impl Fn() -> Option<serde_json::Value> + Send + Sync + 'static,
+) -> bool {
+    set_privileged_helper_probe(move || helper_published_enabled(published()))
+}
+
+fn helper_published_enabled(state: Option<serde_json::Value>) -> bool {
+    state.is_some_and(|state| state["helper"] == "enabled")
+}
+
 #[cfg(unix)]
 pub(crate) fn state_directory() -> Option<PathBuf> {
     match STATE_DIRECTORY_RESOLVER.get() {
@@ -165,4 +177,20 @@ fn passwd_home() -> Option<PathBuf> {
     let dir = unsafe { std::ffi::CStr::from_ptr(entry.pw_dir) };
     use std::os::unix::ffi::OsStrExt;
     Some(PathBuf::from(std::ffi::OsStr::from_bytes(dir.to_bytes())))
+}
+
+#[cfg(test)]
+mod published_helper_tests {
+    use super::helper_published_enabled;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_published_enabled_helper_counts() {
+        assert!(helper_published_enabled(Some(json!({"helper": "enabled"}))));
+        assert!(!helper_published_enabled(Some(
+            json!({"helper": "requiresApproval"})
+        )));
+        assert!(!helper_published_enabled(Some(json!({}))));
+        assert!(!helper_published_enabled(None));
+    }
 }

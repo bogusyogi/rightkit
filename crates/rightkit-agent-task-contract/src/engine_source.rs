@@ -251,15 +251,17 @@ pub fn build_params(envelope: &TaskEnvelope, recipe: &str, seal: &str) -> Accept
 }
 
 /// [`build_envelope`] for this computer, sealed by the host (`seal` answers its MAC over [`seal_text`]).
+/// A computer with no device id is refused `no_device_id` with the host's wording in `device_id`.
 pub fn sealed_body(
     trigger: EngineTrigger,
     rule_id: &str,
     revision: u64,
     occurrence: &str,
     recipe: &str,
-    device_id: String,
+    device_id: Result<String, &str>,
     seal: impl FnOnce(&str) -> AcceptResult<String>,
 ) -> AcceptResult<Value> {
+    let device_id = device_id.map_err(|message| AcceptError::new("no_device_id", message))?;
     let envelope = build_envelope(
         trigger,
         rule_id,
@@ -333,4 +335,25 @@ pub fn parse_brief_cards(text: &str) -> Result<Vec<BriefCard>, ()> {
         cards.push(BriefCard { index, finding });
     }
     Ok(cards)
+}
+
+#[cfg(test)]
+mod sealed_body_tests {
+    use super::*;
+
+    #[test]
+    fn no_device_id_is_refused_before_anything_is_sealed() {
+        let error = sealed_body(
+            EngineTrigger::Schedule,
+            "rule",
+            1,
+            "occurrence",
+            "brief",
+            Err("no id here"),
+            |_| panic!("sealed"),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "no_device_id");
+        assert_eq!(error.message, "no id here");
+    }
 }

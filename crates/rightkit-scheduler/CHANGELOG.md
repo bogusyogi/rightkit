@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Additive, moved from a host, not compiled: `service::job_error` (feature `jobs`).
+
 ## 0.4.0
 - A schedule added for Tokyo, Berlin, Chicago and most other listed zones never ran, and London and New York stopped after 2027. The runner now uses the same zone rules as `add`, so every accepted zone runs. Not compiled.
 - Adding an "every N" schedule always failed. It now starts from the time it is added. Not compiled.

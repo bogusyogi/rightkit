@@ -420,7 +420,7 @@ features = "engine"
 features = "broker"
 
 [workspace.rightkit-scheduler]
-features = "sync"
+features = "sync,jobs"
 
 [workspace.rightkit-sync]
 # history-recovery leaves the SQLCipher provider to the host; the build here picks the one the tests link.
