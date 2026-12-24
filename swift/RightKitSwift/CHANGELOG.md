@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## Unreleased
+- Added, not compiled: `RightKitLoginItem(kind:requiredInstallPath:followsInstallPathLinks:)` and `isInstalled(bundleURL:at:followingLinks:)` (`RightKitSystem`): a host can require the install path as written, so a link there does not admit the copy it points to. The default still follows links.
 - Added, not compiled: `RightKitHostStats.CPUMeter`, `RightKitPublishingSampler` and `RightKitPermissionList.requestEngineGrants(whenTurnedOn:)` (`RightKitSystem`); `RightKitHostStats.Pressure.band`, `UsageSnapshot.leading(base:preferred:)`, `RightKitVolumeRoles.drives` and `.windows(id:reclaimID:temperatures:detail:reclaimDetail:)` (`RightKitAIUsage`): system reading rules a notch host held itself.
 - Added, not compiled: `RightKitHubSupervisor` and `RightKitHubSupervisorEvent` (`RightKitEngineClient`, macOS): a host's supervision of its hub app, with the owner channel, crash latch, spawn-failure fallback and stall restarts. `RightKitEngineClient` now depends on `RightKitSystem` on macOS.
 - Added, not compiled: `RightKitViewerWatch`, `RightKitLoginItemMonitor` and `RightKitSettingAccess.idOr(_:get:set:)` (`RightKitSystem`), `UsageStore.publishedChanges` (`RightKitAIUsage`), and `RightKitMiddleButtonConflict.Choice` is `CaseIterable` (`RightKitHotkeys`): state publishing rules a notch host held itself.

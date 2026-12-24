@@ -271,6 +271,25 @@ final class RightKitSystemTests: XCTestCase {
         XCTAssertThrowsError(try RightKitLoginItem(requiredInstallPath: "/Applications/Nope.app").setEnabled(true))
     }
 
+    func testAnExactInstallPathIsNotSatisfiedByALinkToTheRunningBundle() throws {
+        let dir = try scratch().resolvingSymlinksInPath()
+        let real = dir.appendingPathComponent("Real.app")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        let installed = dir.appendingPathComponent("Installed.app")
+        try FileManager.default.createSymbolicLink(at: installed, withDestinationURL: real)
+        let exactly = { RightKitLoginItem.isInstalled(bundleURL: $0, at: $1, followingLinks: false) }
+        XCTAssertTrue(exactly(real, real.resolvingSymlinksInPath().path))
+        XCTAssertFalse(exactly(real, installed.path))
+        XCTAssertFalse(exactly(installed, installed.path))
+
+        let running = dir.appendingPathComponent("Running.app")
+        try FileManager.default.createSymbolicLink(at: running, withDestinationURL: Bundle.main.bundleURL)
+        XCTAssertTrue(RightKitLoginItem(requiredInstallPath: running.path).isAtRequiredInstallPath)
+        let exact = RightKitLoginItem(requiredInstallPath: running.path, followsInstallPathLinks: false)
+        XCTAssertFalse(exact.isAtRequiredInstallPath)
+        XCTAssertThrowsError(try exact.setEnabled(true))
+    }
+
     // MARK: Permissions
 
     func testClassifyErrno() {
