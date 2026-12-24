@@ -10,6 +10,14 @@ use rightkit_ffmpeg as rk;
 
 use crate::error::ProjectError;
 
+/// Bundled title font, relative to the engine's resource folder.
+pub const TITLE_FONT_RELATIVE_PATH: &str = "runtime/fonts/JetBrainsMono-Regular.ttf";
+
+/// The title font under `resource_dir`, when it is there.
+pub fn bundled_title_font(resource_dir: &Path) -> Option<PathBuf> {
+    Some(resource_dir.join(TITLE_FONT_RELATIVE_PATH)).filter(|p| p.is_file())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaTools {
     pub ffmpeg: PathBuf,

@@ -1,0 +1,94 @@
+//! Process-wide playback state: one session at a time, and the rebuild that replaces it.
+
+use std::sync::{Mutex, MutexGuard};
+use std::time::Instant;
+
+use rightkit_compose::native::OutputSpec;
+use serde_json::Value;
+
+use crate::error::{bad, internal, PreviewError};
+use crate::session::Session;
+
+#[derive(Default)]
+pub struct Playback {
+    session: Mutex<Option<Session>>,
+    /// Serialises [`Playback::refresh`] rebuilds.
+    refreshing: Mutex<()>,
+}
+
+impl Playback {
+    fn lock(&self) -> Result<MutexGuard<'_, Option<Session>>, PreviewError> {
+        self.session.lock().map_err(internal)
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&mut Session) -> R) -> Result<R, PreviewError> {
+        let mut guard = self.lock()?;
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| bad("no playback session is open"))?;
+        Ok(f(session))
+    }
+
+    /// Makes `session` the open one and returns its status.
+    pub fn open(&self, session: Session) -> Result<Value, PreviewError> {
+        let meta = session.status(Instant::now());
+        *self.lock()? = Some(session);
+        Ok(meta)
+    }
+
+    pub fn close(&self) -> Result<(), PreviewError> {
+        *self.lock()? = None;
+        Ok(())
+    }
+
+    pub fn status(&self) -> Result<Value, PreviewError> {
+        self.with(|s| s.status(Instant::now()))
+    }
+
+    pub fn control(&self, cmd: &str, value: f64, value2: f64) -> Result<Value, PreviewError> {
+        self.with(|s| s.control(cmd, value, value2))?
+    }
+
+    /// [`Session::due_frame`] of the open session.
+    pub fn frame(&self) -> Result<Vec<u8>, PreviewError> {
+        self.with(Session::due_frame)?
+    }
+
+    /// Replaces the open timeline session with the one `rebuild` makes at the same output size,
+    /// and puts the playhead, loop, speed and play state back. For changes that do not move the
+    /// timeline revision, such as a grade. Returns the new status, or `null` when no timeline
+    /// session is open (or it was closed meanwhile): there is nothing to refresh.
+    pub fn refresh(
+        &self,
+        rebuild: impl FnOnce(OutputSpec) -> Result<Session, PreviewError>,
+    ) -> Result<Value, PreviewError> {
+        // Refreshes run one at a time in call order, so the last change always wins:
+        // an earlier, slower rebuild can never replace a newer one.
+        let _serial = self.refreshing.lock().map_err(internal)?;
+        let Some(resume) = self.lock()?.as_ref().and_then(Session::resume) else {
+            return Ok(Value::Null);
+        };
+        let mut session = rebuild(resume.output)?;
+        session.control("seek", resume.position_ms, 0.0)?;
+        if let Some((start, end)) = resume.loop_ms {
+            session.control("loop", start, end)?;
+        }
+        if (resume.speed - 1.0).abs() > f64::EPSILON {
+            session.control("speed", resume.speed, 0.0)?;
+        }
+        let mut guard = self.lock()?;
+        if guard.is_none() {
+            // Closed while the replacement was building; do not resurrect it.
+            return Ok(Value::Null);
+        }
+        // Replacing drops the old session (and its audio) before the new one starts playing.
+        *guard = Some(session);
+        let Some(session) = guard.as_mut() else {
+            return Ok(Value::Null);
+        };
+        if resume.playing {
+            session.control("play", 0.0, 0.0)?;
+        }
+        Ok(session.status(Instant::now()))
+    }
+}

@@ -7489,6 +7489,17 @@
         "Package contract retained; dependency declarations do not verify integration.",
         "Fingerprints identify review candidates (competing dependencies and distinctive implementation code); published two-host replacement qualification is not recorded."
       ]
+    },
+    {
+      "package": "rightkit-preview",
+      "capability": "preview-player",
+      "summary": "Embedded preview player for video projects: decoded, composited frames and audio under one clock, its Tauri commands, and the check on which files the page may be given.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
     }
   ],
   "internalOwners": [
