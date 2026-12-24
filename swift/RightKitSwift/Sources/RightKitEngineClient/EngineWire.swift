@@ -18,6 +18,11 @@ public enum EngineWire {
     }
 
     /// The message of an engine failure, or the error's own description for any other error.
+    /// A reply that does not decode is an engine fault; the host words it from the decoding detail.
+    public static func describe(_ error: any Error, unexpectedReply: (String) -> String) -> String {
+        error is DecodingError ? unexpectedReply("\(error)") : describe(error)
+    }
+
     public static func describe(_ error: any Error) -> String {
         (error as? EngineError)?.message ?? String(describing: error)
     }
