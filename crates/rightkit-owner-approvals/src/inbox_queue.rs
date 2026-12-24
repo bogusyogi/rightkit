@@ -481,6 +481,12 @@ fn spawn_call(
 mod tests {
     use super::*;
     use crate::worker::scripted::Scripted;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// The `narrow` of the approval card this test's thread was last shown.
+        static NARROW: Cell<Option<bool>> = const { Cell::new(None) };
+    }
 
     impl InboxHost for Scripted {
         fn enabled(&self) -> bool {
@@ -493,7 +499,10 @@ mod tests {
             Err("no key".to_string())
         }
         fn log_error(&self, _: &str, _: &[(&str, &str)]) {}
-        fn show(&self, of: &CardRef, _: &InboxCard<'_>) {
+        fn show(&self, of: &CardRef, card: &InboxCard<'_>) {
+            if let InboxCard::Approval { narrow, .. } = *card {
+                NARROW.set(Some(narrow));
+            }
             self.draw(of);
         }
         fn close(&self) {
@@ -505,7 +514,36 @@ mod tests {
     #[test]
     fn a_narrow_approval_is_once_or_not_at_all() {
         assert_eq!(approval_grants(true), [Grant::Once, Grant::Deny]);
-        assert_eq!(approval_grants(false).len(), 4);
+        assert_eq!(
+            approval_grants(false),
+            [
+                Grant::Once,
+                Grant::Conversation,
+                Grant::AlwaysHere,
+                Grant::Deny,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_request_without_a_lasting_answer_never_offers_a_lasting_choice() {
+        for (answers, lasting) in [
+            (Value::Null, false),
+            (json!([]), false),
+            (json!(["once", "deny"]), false),
+            (json!(["once", "conversation", "deny"]), true),
+        ] {
+            let queue: &'static InboxQueue = Box::leak(Box::default());
+            let host = Scripted::new();
+            let row = json!({"approvals": [{"id": "a", "digest": "d", "answers": answers}]});
+            host.reply("approval.list", row);
+            assert!(queue.poll_approval(host));
+            let narrow = NARROW.take().expect("an approval card");
+            let offered = approval_grants(narrow)
+                .iter()
+                .any(|grant| matches!(grant, Grant::Conversation | Grant::AlwaysHere));
+            assert_eq!(offered, lasting, "{answers}");
+        }
     }
 
     #[test]
