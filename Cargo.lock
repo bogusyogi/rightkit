@@ -12263,6 +12263,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-edit-plan"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rightkit-fs",
+ "rightkit-timeline",
+ "rightkit-video-project",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rightkit-elevated-service"
 version = "0.1.0"
 dependencies = [
