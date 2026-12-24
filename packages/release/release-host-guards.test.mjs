@@ -15,11 +15,10 @@ test("admission refuses a package run on a machine without the leak scan's priva
   assert.ok(row("host-hardening-blocklist").run({ env: { RK_ADMISSION_STAGE: "compile" } }).notRun, "not asked at compile");
 });
 
-test("build-app is not asked for the Windows signing host or the blocklist, but is asked for Mac signing; package and doctor ask all", () => {
+test("build-app, which stops before signing and the leak scan, is not asked for signing hosts or the blocklist; package and doctor still are", () => {
   const build = { RK_ADMISSION_STAGE: "build" };
   assert.ok(row("host-hardening-blocklist").run({ env: build }).notRun, "blocklist not asked at build-app");
-  const unsigned = row("host-signing-mac").run({ platform: "mac", hostPlatform: "darwin", env: build, target: {}, detectMacSigningSession: () => ({ guiRunner: false }), spawn: () => ({ status: 0, stdout: "0 valid identities found" }) });
-  assert.match(unsigned?.[0] ?? "", /no Developer ID Application/, "mac signing is asked at build-app: a release that cannot be signed is refused before the build");
+  assert.ok(row("host-signing-mac").run({ platform: "mac", hostPlatform: "darwin", env: build, target: {} })?.notRun, "mac signing host not asked at build-app");
   assert.ok(row("host-signing-win").run({ platform: "win", hostPlatform: "win32", env: build, target: { signingContract: "windows-raw-exe-authenticode-before-nsis-v1" } })?.notRun, "win signing host not asked at build-app");
   const sign = row("host-hardening-blocklist").run({ env: { RK_ADMISSION_STAGE: "sign" }, hardeningBlocklistPath: "/nonexistent/hardening-blocklist.json" });
   assert.ok(Array.isArray(sign), "the sign half still enforces the blocklist");

@@ -459,6 +459,13 @@ test("host-signing-mac: one Developer ID identity and a notary profile the Keych
   assert.deepEqual((await unit("host-signing-mac", { platform: "mac", target: updater, ...keyed })).details, []);
   assert.ok(seen.some((call) => call.includes("rightsuite-updater-key")));
   assert.ok(seen.every((call) => !call.includes("-w")));
+  // before-compile asks all of it, so nothing is caught later than it was: the pin, Apple and the updater key
+  seen.length = 0;
+  const early = await unit("host-signing-mac", { platform: "mac", target: { ...updater, signingIdentity: pinned }, ...keyed, env: { PATH: "/bin", RK_ADMISSION_STAGE: "before-compile" } });
+  assert.match(early.details[0], /is not a valid identity in the Keychain/);
+  assert.ok(seen.some((call) => call[1] === "find-identity"), "the pin is asked");
+  assert.ok(seen.some((call) => call[0] === "xcrun" && call[2] === "history"), "Apple is asked");
+  assert.ok(seen.some((call) => call.includes("rightsuite-updater-key")), "the updater key is asked");
   // a named profile is the one probed; API variables alone are the notary-auth.mjs rule
   const named = mac({ "security find-identity": ok(identity), "security find-generic-password": ok("") });
   assert.deepEqual((await unit("host-signing-mac", { platform: "mac", target: { notarize: { file: "a.dmg", profile: "team" } }, ...named })).details, []);

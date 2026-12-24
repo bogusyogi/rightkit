@@ -385,8 +385,8 @@ export const HOST_ROWS = Object.freeze([
     run(ctx) {
       const { platform, target, env } = ctx;
       if (platform !== "mac") return { na: "not a macOS target" };
-      // Asked at build-app too: a release that cannot be signed or notarized is refused before the long build.
-      if (atCompileStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
+      // build-app reads no credential and signs nothing (rightkit#2453); before-compile asks this row before any compile.
+      if (atCompileStage(ctx) || atBuildStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
       const found = [];
       const pinned = target?.signingIdentity;
       if (pinned !== undefined && (typeof pinned !== "string" || !pinned.startsWith("Developer ID Application: "))) found.push("targets.mac.signingIdentity must be the full certificate name, \"Developer ID Application: <name> (<team>)\"");

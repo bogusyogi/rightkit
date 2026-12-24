@@ -1,6 +1,6 @@
 # Changelog
 ## 0.6.120-rc.38
-- Stricter for every Mac release (`host-signing-mac`): Apple is asked (`notarytool history`) even when the Keychain holds the profile, and refusal or no answer refuses the release; the check now runs at `build-app` too; a target that signs updater artifacts needs `rightsuite-updater-key` in the Keychain; new `targets.mac.signingIdentity` pins the certificate. The signing agent's probe changed: reinstall it once from each Mac desktop with `right-release signing-agent install`.
+- Stricter for every Mac release (`host-signing-mac`): Apple is asked (`notarytool history`) even when the Keychain holds the profile, and refusal or no answer refuses the release; `before-compile` asks all of it, and `build-app` still reads no credential; a target that signs updater artifacts needs `rightsuite-updater-key` in the Keychain; new `targets.mac.signingIdentity` pins the certificate. The signing agent's probe changed: reinstall it once from each Mac desktop with `right-release signing-agent install`.
 - `runtimeStage.binaries.<name>.<platform>.ffmpegLgpl: true` holds a vendored ffmpeg to the same LGPL rule as an ffmpeg `sidecars` entry (`ffmpeg-license.mjs`).
 - The switch registry refuses the test switches of the ingest stack in every release binary, each with the source file that reads it.
 - Additive, moved from an app: `clear-staged-dir.mjs` empties a folder a build stages into and writes the marker a `command` sidecar produces. Not run.
