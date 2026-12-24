@@ -5203,6 +5203,15 @@
         "README.md": "dc58e116c0bbae8481e3866ede790db147cd20aa4155619cfe42872ea9f3531d",
         "src/main.rs": "27437b51c3ea9627018c9194fce3739e1dfe28d1b782b282b2fdb4c8b3bb2fa5"
       }
+    },
+    "rightkit-mpv": {
+      "pkId": "PK300",
+      "id": "ci/consumers/rightkit-mpv/src/main.rs",
+      "files": {
+        "Cargo.toml": "549b9fa031b98936ff1ba71b0a472403e0c1d8d9590f193916c657f683b6b755",
+        "README.md": "913bd6889998fb309d3a2c22e46c59bb179680b3515219a372a07d692c5b88b3",
+        "src/main.rs": "3d1bddfc6e4766eea7fed2c2317696a8cfb8ea5fe6942b85842f7e6407af42f1"
+      }
     }
   }
 }
