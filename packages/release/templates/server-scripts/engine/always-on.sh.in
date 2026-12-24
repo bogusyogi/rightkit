@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROUTE="${ROUTE:-}"
+CRED_NAME="${CRED_NAME:-@NAME@-agent-api-key}"
+CRED_FILE="${CRED_FILE:-}"
+UNIT=@NAME@-engine.service
+DROPIN_DIR=/etc/systemd/system/$UNIT.d
+DROPIN="$DROPIN_DIR/30-always-on.conf"
+die() { echo "ERROR: $*" >&2; exit 1; }
+as_@NAME@() { runuser -u @NAME@ -- env HOME=/var/lib/@NAME@ "$@"; }
+
+[[ $EUID -eq 0 ]] || die "run as root"
+id @NAME@ >/dev/null 2>&1 || die "no user @NAME@: run @NAME@-user.sh first"
+systemctl cat "$UNIT" >/dev/null 2>&1 || die "$UNIT is not installed: run @NAME@-user.sh first"
+[[ "$CRED_NAME" =~ ^[a-z0-9._-]+$ ]] || die "CRED_NAME is a plain name"
+
+case "$ROUTE" in
+  "") ROUTE_LINE="" ;;
+  plan) ROUTE_LINE="" ;;
+  api-key)
+    [[ -n "$CRED_FILE" && -f "$CRED_FILE" ]] || die "ROUTE=api-key needs CRED_FILE, a root-only file holding the key (read once, never printed)"
+    [[ "$(stat -c %a "$CRED_FILE")" =~ ^[46]00$ ]] || die "CRED_FILE must be mode 400 or 600"
+    ROUTE_LINE="LoadCredentialEncrypted=$CRED_NAME:/etc/@NAME@/credentials/$CRED_NAME.cred"
+    install -d -m 0700 -o root -g root /etc/@NAME@/credentials
+    systemd-creds encrypt --name="$CRED_NAME" "$CRED_FILE" "/etc/@NAME@/credentials/$CRED_NAME.cred"
+    chmod 0600 "/etc/@NAME@/credentials/$CRED_NAME.cred"
+    ;;
+  local) ROUTE_LINE="" ;;
+  *) die "ROUTE is plan, api-key or local" ;;
+esac
+
+install -d -m 0755 "$DROPIN_DIR"
+{
+  echo "[Service]"
+  echo "Environment=@NAME_UPPER@_ALWAYS_ON=1"
+  [[ -z "$ROUTE_LINE" ]] || echo "$ROUTE_LINE"
+} >"$DROPIN"
+chmod 0644 "$DROPIN"
+
+systemctl daemon-reload
+systemctl restart "$UNIT"
+sleep 8
+
+echo "--- unit"
+systemctl is-active "$UNIT"
+echo "--- engine answers as @NAME@"
+as_@NAME@ /usr/local/bin/@NAME@ chat status || echo "FAILED: engine not answering as @NAME@"
+echo "--- always-on flag in the resident record (expect alwaysOn true)"
+python3 - <<'PY' || echo "record not readable"
+import json, pathlib
+p = pathlib.Path("/var/lib/@NAME@/.local/share/@VENDOR@/@PRODUCT@")
+for f in sorted(p.glob("resident*.json")):
+    d = json.loads(f.read_text())
+    print(f.name, "alwaysOn", d.get("alwaysOn"), "phase", d.get("phase"))
+PY
+echo "--- route ($ROUTE): sign in or point at a local model as @NAME@; nothing is copied from another account"

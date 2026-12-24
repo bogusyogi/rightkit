@@ -45,6 +45,7 @@
     "./release-dependencies.mjs": "./release-dependencies.mjs",
     "./release-truth.mjs": "./release-truth.mjs",
     "./required-files.mjs": "./required-files.mjs",
+    "./server-scripts.mjs": "./server-scripts.mjs",
     "./sign-windows.mjs": "./sign-windows.mjs",
     "./signing-agent-client.mjs": "./signing-agent-client.mjs",
     "./stage-binary.mjs": "./stage-binary.mjs",

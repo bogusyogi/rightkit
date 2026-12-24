@@ -48,6 +48,7 @@ Plan item 2.10 (gaps C4-16, C4-17). `@rightkit/release` had no `exports` map, so
 | `./release-dependencies.mjs` | sdk | README (SDK usage): `assertReleaseDependencies` and `forbiddenCrateFindings` |
 | `./release-truth.mjs` | app-import | imported by viewright |
 | `./required-files.mjs` | app-import | imported by heardright |
+| `./server-scripts.mjs` | sdk | README (Server scripts): run as a program to write the relay and engine host scripts |
 | `./sign-windows.mjs` | app-import | imported by coderight, heardright |
 | `./signing-agent-client.mjs` | app-import | imported by heardright |
 | `./stage-binary.mjs` | app-import | pulse loads it with a dynamic import of a file URL built from node_modules (`scripts/release/windows-payload.mjs:219`, see Path accesses) |

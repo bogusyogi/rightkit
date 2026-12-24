@@ -479,6 +479,7 @@
         "./release-dependencies.mjs",
         "./release-truth.mjs",
         "./required-files.mjs",
+        "./server-scripts.mjs",
         "./sign-windows.mjs",
         "./signing-agent-client.mjs",
         "./stage-binary.mjs",
