@@ -176,17 +176,10 @@ fn is_network_volume(path: &Path) -> bool {
     mount_is_network(&format!("/Volumes/{name}"))
 }
 
-/// Whether `mount` lists `mount_point` as served by a network file system.
+/// Whether `mount` lists `mount_point` as served by a network file system. The query is
+/// bounded to 10 seconds; no answer counts as not a network volume.
 #[cfg(unix)]
 fn mount_is_network(mount_point: &str) -> bool {
-    mount_listing()
-        .lines()
-        .any(|line| mount_line_is_network(line, mount_point))
-}
-
-/// The output of `mount`. The query is bounded to 10 seconds; no answer counts as no mounts.
-#[cfg(unix)]
-fn mount_listing() -> String {
     let (tx, rx) = std::sync::mpsc::channel();
     let spawned = std::thread::Builder::new()
         .name("rightkit-volume-query".into())
@@ -194,43 +187,56 @@ fn mount_listing() -> String {
             let _ = tx.send(std::process::Command::new("/sbin/mount").output());
         });
     if spawned.is_err() {
-        return String::new();
+        return false;
     }
     let Ok(Ok(output)) = rx.recv_timeout(Duration::from_secs(10)) else {
-        return String::new();
+        return false;
     };
-    String::from_utf8_lossy(&output.stdout).into_owned()
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(|line| mount_line_is_network(line, mount_point))
 }
 
 /// One line of `mount`: `//user@nas/Media on /Volumes/Media (smbfs, nodev, nosuid)`.
 #[cfg(unix)]
 fn mount_line_is_network(line: &str, mount_point: &str) -> bool {
-    network_mount_point(line) == Some(mount_point)
+    let Some((_, rest)) = line.split_once(" on ") else {
+        return false;
+    };
+    let Some((target, options)) = rest.rsplit_once(" (") else {
+        return false;
+    };
+    if target != mount_point {
+        return false;
+    }
+    options
+        .trim_end_matches(')')
+        .split(',')
+        .next()
+        .is_some_and(|kind| NETWORK_FS_TYPES.contains(&kind.trim()))
 }
 
-/// Where the line's file system is mounted, when a server serves it.
-#[cfg(unix)]
-fn network_mount_point(line: &str) -> Option<&str> {
-    let (_, rest) = line.split_once(" on ")?;
-    let (target, options) = rest.rsplit_once(" (")?;
-    let kind = options.trim_end_matches(')').split(',').next()?;
-    NETWORK_FS_TYPES.contains(&kind.trim()).then_some(target)
-}
-
-#[cfg(unix)]
-fn network_mounts() -> Vec<PathBuf> {
-    mount_listing()
-        .lines()
-        .filter_map(network_mount_point)
-        .map(PathBuf::from)
-        .collect()
+/// Whether the file system holding `path` is served from elsewhere. It asks the system about the
+/// path itself, so every spelling of a mount answers alike.
+#[cfg(target_os = "macos")]
+fn on_remote_filesystem(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(name) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: `name` is NUL-terminated and `stat` is read only after the call filled it.
+    if unsafe { libc::statfs(name.as_ptr(), stat.as_mut_ptr()) } != 0 {
+        return false;
+    }
+    unsafe { stat.assume_init() }.f_flags & libc::MNT_LOCAL as u32 == 0
 }
 
 /// Windows reaches a share through a UNC path or a mapped letter (refused at the root) or a link
-/// (never followed), so no folder below a local root is a network mount.
-#[cfg(not(unix))]
-fn network_mounts() -> Vec<PathBuf> {
-    Vec::new()
+/// (never followed).
+#[cfg(not(target_os = "macos"))]
+fn on_remote_filesystem(_path: &Path) -> bool {
+    false
 }
 
 #[cfg(not(any(windows, unix)))]
@@ -245,22 +251,21 @@ pub fn find_duplicates_with_reader<R: ContentReader>(
     options: &DuplicateOptions,
     reader: &R,
 ) -> DuplicateReport {
-    find_below_mounts(paths, options, reader, None)
+    find_on_local_filesystems(paths, options, reader, &on_remote_filesystem)
 }
 
-/// `mounts` are the network mount points; `None` asks the system at the first folder met.
-fn find_below_mounts<R: ContentReader>(
+fn find_on_local_filesystems<R: ContentReader>(
     paths: &[PathBuf],
     options: &DuplicateOptions,
     reader: &R,
-    mounts: Option<Vec<PathBuf>>,
+    is_remote: &dyn Fn(&Path) -> bool,
 ) -> DuplicateReport {
     let started = Instant::now();
     let mut state = OperationState {
         started,
         options,
         reader,
-        mounts,
+        is_remote,
         report: DuplicateReport::default(),
     };
     let mut candidates = Vec::new();
@@ -272,7 +277,12 @@ fn find_below_mounts<R: ContentReader>(
             state.truncated();
             break;
         }
-        if is_network_path(&root) {
+        // A file can be a root itself, so the walk's own checks would not see its folders.
+        if in_trash(&root) {
+            state.report.skip(root.clone(), "Trash folder left out");
+            continue;
+        }
+        if is_network_path(&root) || (state.is_remote)(&root) {
             state.report.skip(
                 root.clone(),
                 "network volume refused: duplicate scans never hash file content across the network",
@@ -383,7 +393,7 @@ struct OperationState<'a, R> {
     started: Instant,
     options: &'a DuplicateOptions,
     reader: &'a R,
-    mounts: Option<Vec<PathBuf>>,
+    is_remote: &'a dyn Fn(&Path) -> bool,
     report: DuplicateReport,
 }
 
@@ -639,12 +649,7 @@ fn collect_candidates<R: ContentReader>(
         state.report.skip(path, "Trash folder left out");
         return;
     }
-    if state
-        .mounts
-        .get_or_insert_with(network_mounts)
-        .iter()
-        .any(|mount| mount == path)
-    {
+    if (state.is_remote)(path) {
         state.report.skip(
             path,
             "network volume refused: duplicate scans never hash file content across the network",
@@ -683,15 +688,22 @@ fn collect_candidates<R: ContentReader>(
     }
 }
 
-/// A Mac, Linux or Windows Trash folder, by its name.
+/// A Mac, Linux or Windows Trash folder, by its name in any case.
 fn is_trash_folder(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
-    name == ".Trash"
-        || name == ".Trashes"
-        || name.eq_ignore_ascii_case("$Recycle.Bin")
-        || (name == "Trash" && path.parent().is_some_and(|p| p.ends_with(".local/share")))
+    [".Trash", ".Trashes", "$Recycle.Bin"]
+        .iter()
+        .any(|trash| name.eq_ignore_ascii_case(trash))
+        || (name.eq_ignore_ascii_case("Trash")
+            && path.parent().is_some_and(|p| p.ends_with(".local/share")))
+}
+
+/// Whether `path` is in a Trash folder, as it is spelled or where its links lead.
+fn in_trash(path: &Path) -> bool {
+    path.ancestors().any(is_trash_folder)
+        || fs::canonicalize(path).is_ok_and(|real| real.ancestors().any(is_trash_folder))
 }
 
 #[cfg(unix)]
@@ -1120,7 +1132,7 @@ fn verify_extra_comparing(
     if kept == extra {
         return Err("That is the copy being kept.".into());
     }
-    if kept.ancestors().any(is_trash_folder) {
+    if in_trash(kept) {
         return Err("The copy to keep is in the Trash.".into());
     }
     let extra_metadata = regular_file(extra)?;
@@ -1348,6 +1360,36 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn a_file_in_the_trash_given_as_a_root_is_not_the_copy_to_keep() {
+        let root = fixture();
+        fs::create_dir(root.join(".Trash")).unwrap();
+        fs::write(root.join(".Trash/x"), b"same").unwrap();
+        fs::write(root.join("x"), b"same").unwrap();
+        let report = find_duplicates(&[root.join(".Trash/x"), root.join("x")], &options());
+        assert!(report.groups.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_copy_in_the_trash_is_refused_under_another_spelling() {
+        let root = fixture();
+        fs::create_dir(root.join(".Trash")).unwrap();
+        fs::create_dir(root.join(".trash-lower")).unwrap();
+        fs::write(root.join(".Trash/x"), b"same").unwrap();
+        fs::write(root.join("x"), b"same").unwrap();
+        std::os::unix::fs::symlink(root.join(".Trash"), root.join("alias")).unwrap();
+        let item = TrashItem {
+            kept: root.join("alias/x").to_string_lossy().into_owned(),
+            path: root.join("x").to_string_lossy().into_owned(),
+        };
+        assert!(verify_extra(&item).unwrap_err().contains("Trash"));
+        assert!(is_trash_folder(&root.join(".trash")));
+        assert!(!is_trash_folder(&root.join(".trash-lower")));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_network_mount_below_the_chosen_folder_is_not_read() {
@@ -1355,11 +1397,11 @@ mod tests {
         fs::create_dir(root.join("nas")).unwrap();
         fs::write(root.join("nas/copy"), b"same").unwrap();
         fs::write(root.join("local"), b"same").unwrap();
-        let report = find_below_mounts(
+        let report = find_on_local_filesystems(
             std::slice::from_ref(&root),
             &options(),
             &UnixContentReader,
-            Some(vec![root.join("nas")]),
+            &|path| path.ends_with("nas"),
         );
         assert!(report.groups.is_empty());
         assert!(
@@ -1368,6 +1410,14 @@ mod tests {
                 .iter()
                 .any(|skip| skip.reason.contains("network volume"))
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_on_this_computer_is_not_taken_for_a_network_one() {
+        let root = fixture();
+        assert!(!on_remote_filesystem(&root));
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -377,9 +377,10 @@ fn rename_no_replace(from: &Path, to: &Path) -> Result<(), String> {
     }
 }
 
-/// Copy the item to `target` (which must not exist), then move the original to the Trash. A partly
-/// copied folder is taken back out to the Trash and the original is left as it was. If the original
-/// cannot be trashed, both copies stay and the message says where the copy is.
+/// Copy the item to `target` (which must not exist), then move the original to the Trash. After a
+/// failed copy nothing is trashed: others can write into `target` while it fills, so what is there
+/// stays and the message names it. If the original cannot be trashed, both copies stay and the
+/// message says where the copy is.
 fn copy_then_trash(
     path: &Path,
     dev: u64,
@@ -392,19 +393,6 @@ fn copy_then_trash(
     copy_then_trash_using(path, dev, ino, target, trash, &|from, to| {
         rightkit_fs::copy_tree(from, to, rightkit_fs::CopyOptions::new(true, true))
     })
-}
-
-/// Whether a failed copy had already made the folder at `target`: only a failure on something
-/// inside it proves that. Anything else at `target` may be somebody else's, and stays.
-fn made_the_target(error: &FsError, path: &Path, target: &Path) -> bool {
-    let failed = match error {
-        FsError::Io { path, .. }
-        | FsError::AlreadyExists(path)
-        | FsError::NotAFile(path)
-        | FsError::Symlink(path) => path,
-        _ => return false,
-    };
-    failed != path && failed != target && (failed.starts_with(path) || failed.starts_with(target))
 }
 
 /// Size and modification time of every file under `root`; a folder is only its name.
@@ -440,10 +428,14 @@ fn copy_then_trash_using(
         |error: &dyn std::fmt::Display| format!("Copy failed; the original is unchanged: {error}");
     let before = contents(path).map_err(|error| failed(&error))?;
     if let Err(error) = copy(path, target) {
-        if made_the_target(&error, path, target) {
-            let _ = trash(target);
+        let mut message = failed(&error);
+        if std::fs::symlink_metadata(target).is_ok() {
+            message.push_str(&format!(
+                ". {} was not removed; check it before you move again.",
+                target.display()
+            ));
         }
-        return Err(failed(&error));
+        return Err(message);
     }
     // A file still being written (a download, a log) would leave its later bytes in the Trash.
     if contents(path).ok().as_ref() != Some(&before) {
@@ -591,6 +583,33 @@ mod tests {
         });
         assert!(result.is_err());
         assert!(trashed.borrow().is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_fails_part_way_keeps_what_others_put_in_it() {
+        let root = fixture("partial");
+        let (source, target) = (root.join("source"), root.join("target"));
+        let (dev, ino) = ids(&source, &stat(&source).unwrap()).unwrap();
+        let trashed = RefCell::new(Vec::new());
+        let result = copy_then_trash_using(
+            &source,
+            dev,
+            ino,
+            &target,
+            &|path| {
+                trashed.borrow_mut().push(path.to_path_buf());
+                Ok(())
+            },
+            &|_, to| {
+                std::fs::create_dir(to).unwrap();
+                std::fs::write(to.join("log"), b"theirs").unwrap();
+                Err(FsError::AlreadyExists(to.join("log")))
+            },
+        );
+        assert!(result.err().unwrap().contains("was not removed"));
+        assert!(trashed.borrow().is_empty());
+        assert_eq!(std::fs::read(target.join("log")).unwrap(), b"theirs");
         std::fs::remove_dir_all(root).unwrap();
     }
 

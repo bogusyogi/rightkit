@@ -11,7 +11,7 @@
 - A duplicate scan offered a copy in the Trash as the one to keep; Trash folders are now left out, and such a copy is refused as the kept one. Not compiled.
 - A duplicate extra changed or replaced while it was being compared was still moved to the Trash; it now stays. Not compiled.
 - A duplicate scan of `/` read files on network drives mounted below it; those folders are now skipped. Not compiled.
-- A failed copy to another drive could move to the Trash something that had appeared at the destination; only a folder the copy made itself goes there. Not compiled.
+- A failed copy to another drive moved the destination to the Trash, with anything others had put there; it now stays, and the message names it. Not compiled.
 - A file written while its folder was copied to another drive lost the later bytes to the Trash; the original now stays and the message says where the copy is. Not compiled.
 - The storage summary said it was kept up to date after a restart, a stopped scan or a lost watch; it now says so only while a watch runs. Not compiled.
 
