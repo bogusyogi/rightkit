@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- After a failed save the file viewer's Save stayed disabled until another edit; it can be pressed again. Not compiled.
 - Added foldTranscriptEvents, previewToolArguments with the tool output limits, referencePresentation, scoreTier and mopRateTier.
 - Fixed: a benchmark runs only with 1 to 20 repeats; the file viewer saves only a ready, changed buffer and returns canSave and canRevert; useCopyState clears the opposite flag.
 - **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.

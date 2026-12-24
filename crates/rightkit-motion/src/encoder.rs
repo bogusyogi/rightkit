@@ -398,7 +398,8 @@ pub fn build_command(spec: &EncodeSpec) -> Result<FfmpegCommand, RenderError> {
     }
 
     let mut graph = vec![format!(
-        "[0:v]scale={w}:{h}:flags=lanczos,format={pix_fmt}[v]"
+        "[0:v]scale={w}:{h}:flags=lanczos:out_color_matrix=bt709:out_range=tv,format={pix_fmt},\
+         setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v]"
     )];
     if !spec.audio.is_empty() {
         let mut mix = String::new();
@@ -477,6 +478,9 @@ pub fn build_command(spec: &EncodeSpec) -> Result<FfmpegCommand, RenderError> {
             ]);
         }
     }
+    // Players read untagged HD video as BT.709, so convert with it and say so.
+    c.texts(["-color_primaries", "bt709", "-color_trc", "bt709"]);
+    c.texts(["-colorspace", "bt709", "-color_range", "tv"]);
     c.texts(["-r", fps.as_str()]);
     if matches!(kind, EncoderKind::H264 | EncoderKind::Mpeg4) {
         c.texts(["-movflags", "+faststart"]);
@@ -691,7 +695,9 @@ mod tests {
             "{a}"
         );
         assert!(
-            a.contains("scale=1280:720:flags=lanczos,format=yuv420p[v]"),
+            a.contains(
+                "scale=1280:720:flags=lanczos:out_color_matrix=bt709:out_range=tv,format=yuv420p,"
+            ),
             "{a}"
         );
         assert!(
@@ -707,6 +713,31 @@ mod tests {
             mf.contains("-c:v h264_mf -b:v 1658880") && !mf.contains("allow_sw"),
             "{mf}"
         );
+    }
+
+    #[test]
+    fn every_output_is_converted_with_bt709_and_tagged_as_it() {
+        for encoder in [
+            Encoder::h264("h264_videotoolbox"),
+            Encoder::mpeg4_fallback(),
+            Encoder::prores_4444(),
+            Encoder::vp9_alpha(),
+        ] {
+            let a = joined(&spec(encoder, vec![], "out"));
+            assert!(a.contains("out_color_matrix=bt709:out_range=tv,"), "{a}");
+            assert!(
+                a.contains(
+                    "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv[v]"
+                ),
+                "{a}"
+            );
+            assert!(
+                a.contains(
+                    "-color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -r 30"
+                ),
+                "{a}"
+            );
+        }
     }
 
     #[test]
@@ -726,7 +757,9 @@ mod tests {
         assert!(a.contains("-c:v pam -i -"), "{a}");
         // ProRes keeps the exact size.
         assert!(
-            a.contains("scale=1281:721:flags=lanczos,format=yuva444p10le[v]"),
+            a.contains(
+                "scale=1281:721:flags=lanczos:out_color_matrix=bt709:out_range=tv,format=yuva444p10le,"
+            ),
             "{a}"
         );
         assert!(
@@ -745,7 +778,9 @@ mod tests {
         let a = joined(&s);
         assert!(a.contains("-c:v pam -i -"), "{a}");
         assert!(
-            a.contains("scale=1280:720:flags=lanczos,format=yuva420p[v]"),
+            a.contains(
+                "scale=1280:720:flags=lanczos:out_color_matrix=bt709:out_range=tv,format=yuva420p,"
+            ),
             "{a}"
         );
         assert!(
