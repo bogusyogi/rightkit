@@ -227,11 +227,33 @@ impl SandboxConfig {
     }
 }
 
+/// Character devices a confined child may open for writing. Each is a device node, so a write grant
+/// reaches no file. `/dev/tty` is deliberately absent: confined shells run in their own session
+/// with no controlling terminal, and a terminal grant would let a child write escape sequences
+/// to the operator's terminal.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_WRITE_DEVICES: &[&str] = &["/dev/null", "/dev/zero", "/dev/full"];
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_READ_DEVICES: &[&str] = &["/dev/urandom", "/dev/random"];
+/// System files a confined child may read. Specific files only: `/etc`, `/proc` and `/sys` stay closed.
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_SYSTEM_READ_FILES: &[&str] = &[
+    "/etc/gitconfig",
+    "/etc/alternatives",
+    "/etc/ld.so.cache",
+    "/etc/passwd",
+    "/etc/group",
+    "/etc/nsswitch.conf",
+    "/etc/hosts",
+    "/etc/resolv.conf",
+    "/etc/localtime",
+];
 /// Confine a vendor-driver `command` to its `executable`, `cwd` and managed `home`.
 /// Egress stays allowed: vendor CLIs talk to their own provider.
 ///
-/// - Linux: Landlock reads `executable`, `cwd` and the system roots; `home` is writable, and
-///   `cwd` too when `cwd_writable`.
+/// - Linux: Landlock reads `executable`, `cwd`, the system roots and the shell's device and
+///   system files (name lookup, `/dev/null`); `home` and `/dev/null`-like devices are writable,
+///   and `cwd` too when `cwd_writable`.
 /// - macOS: deny-default Seatbelt, execute `executable`, read `cwd`, write `home` plus
 ///   temp. `exec_any` is deliberately NOT set: execution stays limited to the system
 ///   directories plus `executable` (the behaviour before this port); enabling it is a product
@@ -289,6 +311,12 @@ pub fn confine_driver_command(
             .allow_exec("/lib")
             .allow_exec("/lib64")
             .allow_read("/etc/ssl");
+        for device in LINUX_WRITE_DEVICES {
+            config = config.allow_write(*device);
+        }
+        for file in LINUX_READ_DEVICES.iter().chain(LINUX_SYSTEM_READ_FILES) {
+            config = config.allow_read(*file);
+        }
         // The driver's MCP config launches the host app's own executable (the session gateway).
         if let Ok(own) = std::env::current_exe() {
             config = config.allow_exec(own);
@@ -312,6 +340,26 @@ pub fn confine_driver_command(
 mod config_tests {
     use super::*;
     use rightkit_sandbox::{LandlockMode, NetworkPolicy, SeccompMode};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_confined_driver_can_open_dev_null_and_the_name_lookup_files() {
+        let cwd = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let mut command = rightkit_child_process::command_std("/bin/sh");
+        command
+            .args(["-c", "cat /etc/hosts > /dev/null"])
+            .current_dir(cwd.path());
+        confine_driver_command(
+            &mut command,
+            std::path::Path::new("/bin/sh"),
+            cwd.path(),
+            false,
+            home.path(),
+        )
+        .unwrap();
+        assert!(command.status().unwrap().success());
+    }
 
     #[test]
     fn deny_network_builder_sets_flag() {
