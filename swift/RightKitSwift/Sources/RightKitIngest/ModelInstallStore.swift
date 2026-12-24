@@ -1,7 +1,6 @@
 #if !os(watchOS)
 import Combine
 import Foundation
-import RightKitArtifacts
 import RightKitSpeech
 
 /// The shared-model convention: apps that install the locked ASR model make it
@@ -26,17 +25,14 @@ struct SharedModelConvention {
     }
 }
 
-/// Locates and installs the one locked ASR model. Resolution order:
-/// 1. the shared container (free if a sibling app already
-///    downloaded it), 2. this app's own container. New installs land in the
-/// shared root when the entitlement grants it, so the sharing is symmetric.
+/// Locates the installed ASR model: the shared container first (free if a sibling app already
+/// downloaded it), then this app's own folder. RightKitSpeech's `ModelSetupController` downloads and
+/// installs it; call `refresh()` when its phase changes.
 @MainActor
 public final class ModelInstallStore: ObservableObject {
     public enum Source: Equatable, Sendable { case shared, local }
 
     @Published public private(set) var installedSource: Source?
-    @Published public private(set) var lastError: String?
-    @Published public private(set) var isInstalling = false
 
     private let sharedRoot: URL?
     private let localRoot: URL
@@ -48,7 +44,6 @@ public final class ModelInstallStore: ObservableObject {
         self.configuration = configuration
         self.sharedRoot = SharedModelConvention(configuration: configuration).sharedASRRoot()
         self.localRoot = configuration.localModelRoot
-        try? FileManager.default.createDirectory(at: self.localRoot, withIntermediateDirectories: true)
         refresh()
     }
 
@@ -78,50 +73,6 @@ public final class ModelInstallStore: ObservableObject {
         let directory = root.appendingPathComponent(configuration.modelDirectoryName, isDirectory: true)
         return convention.isModelPresent(at: directory)
             && ParakeetEngine.isReady(modelDirectory: directory)
-    }
-
-    /// Files-app import. The archive was hand-picked by the user, so there
-    /// is no pinned checksum; the installer still enforces the single
-    /// top-level directory and safe archive members. Install alone isn't
-    /// enough — every Core ML stage must load before the model is marked
-    /// ready, so a bad archive fails here rather than mid-transcription.
-    public func importArchive(at url: URL) async {
-        lastError = nil
-        isInstalling = true
-        defer { isInstalling = false }
-
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let destinationRoot = sharedRoot ?? localRoot
-        do {
-            try FileManager.default.createDirectory(at: destinationRoot, withIntermediateDirectories: true)
-            let descriptor = ArtifactDescriptor(
-                topLevelDirectory: configuration.modelDirectoryName,
-                expectedSHA256: nil
-            )
-            // No pinned checksum exists for a hand-picked archive, so the
-            // unverified install is an explicit opt-in. Validation runs on
-            // the activated directory; a throw restores the previous model.
-            try await ArtifactInstaller.install(
-                archive: url,
-                descriptor: descriptor,
-                destinationRoot: destinationRoot,
-                options: InstallOptions(
-                    allowUnverified: true,
-                    postActivationValidation: { installed in
-                        _ = try await Task.detached(priority: .userInitiated) {
-                            try ParakeetEngine.validate(modelDirectory: installed)
-                        }.value
-                    }
-                )
-            )
-            LoadedParakeet.shared.invalidate()
-            configuration.record("asr_model_installed", [:])
-        } catch {
-            lastError = configuration.text(.modelInstallFailed(error.localizedDescription))
-            configuration.record("asr_model_install_failed", [:])
-        }
-        refresh()
     }
 }
 #endif

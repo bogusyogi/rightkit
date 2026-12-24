@@ -61,6 +61,8 @@ pub trait PeerTrust: Debug + Send + Sync + 'static {
     fn peer_by_device(&self, device_id: &str) -> Option<PeerInfo>;
 
     /// Every active paired device.
+    /// Also empty when the registry cannot be read, so never delete anything because a device is
+    /// missing here: a deletion needs the revoked record itself.
     fn members(&self) -> Vec<PeerInfo>;
 
     /// Add a device a circle member introduced (D4): active, NO grants. `from` is the verified

@@ -191,7 +191,7 @@ let package = Package(
         .target(name: "RightKitDB", linkerSettings: [.linkedLibrary("sqlite3")]),
         .testTarget(name: "RightKitDBTests", dependencies: ["RightKitDB"]),
         // Content ingestion: extractors, job queue, library and model store (iOS; the portable parts also build on macOS).
-        .target(name: "RightKitIngest", dependencies: ["RightKitArtifacts", "RightKitFS", "RightKitSpeech"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .target(name: "RightKitIngest", dependencies: ["RightKitFS", "RightKitSpeech"], swiftSettings: [.swiftLanguageMode(.v5)]),
         // Data root (Orthic Labs/<App>), escape-safe dataDir, atomic write, verified copy, append. Foundation/CryptoKit only.
         .target(name: "RightKitFS"),
         .testTarget(name: "RightKitFSTests", dependencies: ["RightKitFS"]),

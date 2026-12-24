@@ -9,8 +9,7 @@ public struct Artifact: Identifiable, Codable, Sendable, Equatable {
     public var sourceInput: String
     public var createdAt: Date
     /// Which ASR engine produced this transcript, when one did. Nil for OCR /
-    /// PDF / article artifacts. Surfaced as a badge so engine comparisons read
-    /// off the library instead of memory.
+    /// PDF / article artifacts.
     public var asrEngine: ASREngine?
 
     public init(

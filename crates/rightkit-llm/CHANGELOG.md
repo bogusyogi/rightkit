@@ -2,6 +2,7 @@
 
 ## 0.9.0
 - Additive, moved from a host, not compiled: `agent_providers::configured_context_window`, a resolver for `set_context_window_resolver` that reads the `rightkit-agent-config` files. (bogusyogi/coderight#567)
+- **Security:** every agent provider request (chat completions, Codex Responses, Anthropic Messages) is masked for secrets where its body is made final, so a caller with its own client or messages cannot send a key. New `agent_providers::secret_mask::mask_request_secrets`. Text a session already masked, signed thinking blocks, inline images and tool definitions are sent unchanged. Not compiled.
 - **Breaking:** `agent_providers::replay`: the ten files in `fixtures/replay-corpus` say what they are, hand-written scripts, and have no age. Gone: `check_freshness`, `freshness_warning`, `CORPUS_MAX_AGE_DAYS`, `CORPUS_MAX_AGE_SECS`, `CorpusError::Stale` and `CorpusError::UnparseableTimestamp`; `CorpusHeader::recorded_at` is an `Option` that only the recorder sets. The loaders refused the scripts from 8 November on and fell back to the same text in code.
 - #2309: added `model_profile` (bundled, sourced model profiles and `resolve`, which layers safe defaults, family, profile, measured and explicit values under provider and app limits). Additive. Not compiled.
 

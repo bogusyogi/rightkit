@@ -32,14 +32,20 @@ pub use rightkit_media_fetch::extraction::ExtractionError;
 use rightkit_media_fetch::extraction::{
     audio_error_for_job, auth_required_error, carousel_err, carousel_text_gate,
     guard_remote_audio_input, images_route, images_unsupported, is_instagram_job,
-    probe_media_duration_s, reject_images_for_media, remux_for_webview,
+    probe_media_duration_s, publish_staged_media, reject_images_for_media, remux_for_webview,
     should_fall_back_to_article, should_retry_as_slideshow, should_try_instagram_carousel,
     social_error, stage_downloaded_media, trim_wav_to_seconds, wants_images,
-    x_profile_browser_config, ImagesRoute, PersistedMedia, SlideDirGuard, StagedMedia,
+    x_profile_browser_config, ImagesRoute, PersistedMedia, PublishedMedia, StagedMedia,
     WorkDirGuard,
 };
+use rightkit_media_fetch::slide_folder::SlideFolder;
 
 use crate::public_web::EnginePublicWeb;
+
+/// The folder for a post's images could not be made, swapped or put back.
+fn folder_error(error: rightkit_fs::FsError) -> ExtractionError {
+    ExtractionError::other(error.to_string())
+}
 
 /// WS-3 fetch-pool output: media jobs split at the yt-dlp/normalize seam so
 /// N fetch workers feed a single compute worker. `Terminal` covers jobs the

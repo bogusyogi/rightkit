@@ -3,6 +3,7 @@
 ## 0.3.0
 
 - Fix, not compiled: `ocr_onnx` uses tesseract when the operating system has no text recogniser. Before, the missing recogniser was reported as a failed read. (bogusyogi/coderight#567)
+- **Security:** `image_generate` masks secrets in the prompt it sends. Not compiled.
 - `read_file` reads a PDF's text from its page structure through `rightkit-pdf` instead of scanning the raw bytes for text-like tokens. An encrypted PDF is an error that says `unsupported`; pages whose text cannot be decoded or read are named (bogusyogi/coderight#567).
 - **Security:** the Windows loopback code loads `FirewallAPI.dll` from System32 only. The PDF reader in `read_file` no longer panics on a multi-byte character, counts only page dictionaries, and reports a PDF as encrypted only when its trailer or cross-reference stream says so.
 - **Security:** `view_image` compares whole folder names (a workspace `/work/app` no longer admits `/work/app-secret`) and refuses a path outside the workspace, or one with `..`. `worktree_enter` and `worktree_exit` refuse a network path and a path or branch that git would read as an option; on Windows a path needs a drive letter or is relative.

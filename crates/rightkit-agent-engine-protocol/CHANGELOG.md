@@ -2,6 +2,8 @@
 
 ## 0.5.0
 
+- **Security:** `secret_scan` finds a value behind an escaped quote (JSON inside text). A quoted value ends at the quote that opened it. Member names and numbers under a secret name are masked. New `rename_members`, `replace_secrets`, `replace_json_secrets`, `replace_argument_secrets`, `redacted_placeholder`: one walker for the session mask and the mask at the provider boundary. Not compiled.
+- `secret_scan::find_secrets` never returns overlapping spans: `PRIVATE_KEY="-----BEGIN PRIVATE KEY-----..."` gave two, and masking it panicked. New `secret_scan::is_secret_value`. Not compiled.
 - Documented: `retained_turns` of `u32::MAX` marks a plan context clear (bogusyogi/coderight#66).
 - `turnUsage` has an optional `provider` field (bogusyogi/coderight#605). Breaking only for a pattern that names every field of `TurnUsage` without `..`.
 - `toolApprovalRequested` has an optional `details` field (`ApprovalCardDetails`: a vendor CLI's title, display name, description, reason, suggestions and default). Breaks code that builds the variant or names all its fields.

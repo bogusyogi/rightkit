@@ -744,38 +744,6 @@ pub fn reject_images_for_media(job: &JobInfo, text: &FetchText) -> Result<(), Ex
     }
 }
 
-/// Removes a per-job slide folder unless the job finished and kept it. A
-/// cancel, a failure, or a gated (removed or cancelled) write at any point
-/// after the folder exists leaves no folder behind. Used by carousel and
-/// TikTok slideshow extraction, which both create `<output>/<name>` for slides.
-pub struct SlideDirGuard(Option<PathBuf>);
-
-impl SlideDirGuard {
-    pub fn new(dir: PathBuf) -> Self {
-        Self(Some(dir))
-    }
-
-    /// The job completed and its outputs are kept: the folder stays.
-    pub fn keep(mut self) {
-        self.0 = None;
-    }
-}
-
-impl Drop for SlideDirGuard {
-    fn drop(&mut self) {
-        if let Some(dir) = self.0.take() {
-            if let Err(error) = remove_dir_all_retrying(&dir) {
-                tracing::warn!(
-                    target: "rightkit_media_fetch::extraction",
-                    path = %dir.display(),
-                    error = %error,
-                    "slide folder not removed"
-                );
-            }
-        }
-    }
-}
-
 pub fn carousel_text_gate(page: &str, text: &FetchText) -> Option<ExtractionError> {
     let normalized = page.split_whitespace().collect::<Vec<_>>().join(" ");
     let lower = normalized.to_ascii_lowercase();
@@ -1146,38 +1114,6 @@ mod tests {
         let mut plain = job(Kind::YouTube, "https://youtu.be/abc");
         plain.media = None;
         assert!(reject_images_for_media(&plain, &FetchText::FIELD_NAMES).is_ok());
-    }
-
-    fn fresh_slide_dir(name: &str) -> (tempfile::TempDir, PathBuf) {
-        let root = tempfile::tempdir().expect("tempdir");
-        let dir = root.path().join(name);
-        std::fs::create_dir_all(&dir).expect("slide dir");
-        std::fs::write(dir.join("slide_01.png"), b"x").expect("slide file");
-        (root, dir)
-    }
-
-    #[test]
-    fn armed_guard_removes_the_slide_folder_on_drop() {
-        let (_root, dir) = fresh_slide_dir("cancelled-carousel");
-        drop(SlideDirGuard::new(dir.clone()));
-        assert!(!dir.exists(), "cancelled job left its slide folder");
-    }
-
-    #[test]
-    fn kept_guard_leaves_the_slide_folder_in_place() {
-        let (_root, dir) = fresh_slide_dir("finished-carousel");
-        SlideDirGuard::new(dir.clone()).keep();
-        assert!(
-            dir.join("slide_01.png").exists(),
-            "finished job lost its slides"
-        );
-    }
-
-    #[test]
-    fn guard_on_a_folder_that_was_never_created_is_quiet() {
-        let root = tempfile::tempdir().expect("tempdir");
-        drop(SlideDirGuard::new(root.path().join("never-made")));
-        assert!(root.path().exists());
     }
 
     #[test]
