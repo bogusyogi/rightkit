@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- `research_report` renumbered sources when a URL was given twice, so the `[n]` citations in the text named the wrong source. Every source keeps its number; a repeat points to the first. Not compiled.
 - The Python `repl` on Windows read code with the ANSI code page, so non-ASCII text was written wrongly or ended the session. It runs with `-X utf8`. Not compiled.
 - A `repl` session was ended, and its variables lost, when anything other than the helper's reply reached its output: a child process, a raw write, `console.info` or `console.table`. Replies are marked, other output is returned as stdout, and Node's whole console is captured. Not compiled.
 - With lazy loading, a `tool_search` with no query loaded the names in its index and could use up the session's 48 places, so a later search loaded nothing. Only what a query finds is loaded now; core tools are never counted and eager tools take no request slot. Not compiled.
