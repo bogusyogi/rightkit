@@ -6235,6 +6235,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokenizers",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -6431,7 +6432,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-db"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "libc",
  "rightkit-fs",
@@ -6549,7 +6550,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-http"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "bytes",
  "futures-util",
@@ -6877,7 +6878,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-review"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "serde",
  "serde_json",

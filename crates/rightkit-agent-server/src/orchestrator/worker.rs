@@ -215,64 +215,35 @@ pub(crate) fn subagent_error_kind(error: &str) -> SubagentErrorKind {
 /// indicate the agent is looping.
 fn detect_mop_in_output(output: &str) -> bool {
     use rightkit_agent_engine_core::mop::{signature, MopDetector};
-    use rightkit_agent_orchestration::coding::SequenceAnomalyDetector;
 
     // Extract action-like patterns from the transcript: tool calls, bash commands, etc.
     // Each line or action-like unit becomes a signature in the MOP detector.
     let mut detector = MopDetector::new(10, 3); // window of 10, trigger on 3+ repeats
-    let mut sequence = SequenceAnomalyDetector::new(10);
-    sequence.train_sequence(&[
-        "read".to_string(),
-        "edit".to_string(),
-        "shell".to_string(),
-        "verify".to_string(),
-        "finalize".to_string(),
-    ]);
-    let mut recent_actions = Vec::new();
 
     // Simple heuristic: look for lines that look like actions (tool calls, commands).
     // Tool calls typically appear as "Tool: <name>" or similar patterns.
-    let mut found_mop = false;
-    for line in output.lines() {
-        let line_lower = line.to_lowercase();
-        // Detect action patterns: tool calls, bash commands, file operations
-        if line_lower.contains("tool:")
-            || line_lower.contains("calling")
-            || line_lower.contains("executing")
-            || line_lower.contains("running")
-        {
-            let sig = signature(line);
-            let action = action_label(line);
-            if let Some(action) = action {
-                sequence.observe(&action);
-                recent_actions.push(action);
-            }
-            if detector.record(sig) {
-                found_mop = true;
-                break;
-            }
-        }
-    }
-
-    found_mop || sequence.is_anomalous(&recent_actions, 0.75)
+    output
+        .lines()
+        .filter(|line| {
+            // Detect action patterns: tool calls, bash commands, file operations
+            let lower = line.to_lowercase();
+            ["tool:", "calling", "executing", "running"]
+                .iter()
+                .any(|marker| lower.contains(marker))
+        })
+        .any(|line| detector.record(signature(line)))
 }
 
-fn action_label(line: &str) -> Option<String> {
-    let lower = line.to_lowercase();
-    if lower.contains("read_file") || lower.contains("read ") {
-        Some("read".to_string())
-    } else if lower.contains("edit_file")
-        || lower.contains("apply_patch")
-        || lower.contains("write_file")
-        || lower.contains("edit ")
-    {
-        Some("edit".to_string())
-    } else if lower.contains("shell") || lower.contains("running") || lower.contains("executing") {
-        Some("shell".to_string())
-    } else if lower.contains("test") || lower.contains("verify") || lower.contains("cargo") {
-        Some("verify".to_string())
-    } else {
-        None
+#[cfg(test)]
+mod meltdown_tests {
+    use super::detect_mop_in_output;
+
+    #[test]
+    fn only_a_repeated_action_is_a_meltdown() {
+        assert!(!detect_mop_in_output(
+            "running ls\nrunning git status\nrunning git diff"
+        ));
+        assert!(detect_mop_in_output("running ls\nrunning ls\nrunning ls"));
     }
 }
 

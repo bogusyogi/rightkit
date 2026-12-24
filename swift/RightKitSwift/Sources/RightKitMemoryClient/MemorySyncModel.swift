@@ -47,8 +47,27 @@ public struct MemorySyncAsking: Decodable, Sendable {
     public let code: String
 }
 
+/// What became of the revoked computer's copy. The key is rotated in every case.
+public enum MemorySyncRevokeOutcome: Sendable, Equatable {
+    /// The computer answered that it erased its copy.
+    case notified
+    /// It did not answer. An older host, which does not say whether a notice was saved, reports this too.
+    case notAnswered
+    /// It did not answer and no complete erase notice was saved for it, so it was not told to erase.
+    /// `olderKeysMissing`: this computer cannot read every older key, so one that was approved earlier has to revoke it.
+    case notTold(olderKeysMissing: Bool)
+}
+
 public struct MemorySyncRevoked: Decodable, Sendable {
     public let notified: Bool
+    public let published: Bool?
+    public let olderKeysMissing: Bool?
+
+    public var outcome: MemorySyncRevokeOutcome {
+        if notified { return .notified }
+        if published == false { return .notTold(olderKeysMissing: olderKeysMissing == true) }
+        return .notAnswered
+    }
 }
 
 public struct MemorySyncComputer: Decodable, Sendable, Identifiable {
@@ -148,7 +167,11 @@ public final class MemorySyncModel {
 
     public private(set) var status: MemorySyncStatus?
     public private(set) var error: String?
-    public private(set) var note: String?
+    public private(set) var note: String? {
+        didSet { revokeOutcome = nil }
+    }
+    /// The outcome of the last revoke, while `note` is still the one it left.
+    public private(set) var revokeOutcome: MemorySyncRevokeOutcome?
     public private(set) var computers: [MemorySyncComputer] = []
     public private(set) var busy = false
     public private(set) var myCode: String?
@@ -254,6 +277,7 @@ public final class MemorySyncModel {
                 methods.revoke, MemorySyncDeviceParams(device: chosen), as: MemorySyncRevoked.self, timeout: .seconds(90)
             )
             note = done.notified ? notes.revokeNotified : notes.revokeNotAnswered
+            revokeOutcome = done.outcome
             await load()
         }
     }

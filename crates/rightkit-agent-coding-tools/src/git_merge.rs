@@ -379,9 +379,9 @@ fn rebase_abort(repo: &Repository) -> Result<Value, String> {
 
 /// Write a resolved conflict file. The path is checked against the write deny list first. With
 /// host option `edit_read_discipline` on it goes through the FileService (atomic, locked, bound to
-/// the file's revision), the way CodeRight writes it; with the option off it is a plain write, as
-/// before. The caller named this exact conflicted path, so the write is anchored to the file as it
-/// is now.
+/// the file's revision), the way CodeRight writes it; with the option off it replaces the file
+/// whole. Either way a link at the path is replaced, never written through. The caller named this
+/// exact conflicted path, so the write is anchored to the file as it is now.
 fn write_resolved(
     repo: &Repository,
     path: &str,
@@ -407,7 +407,7 @@ fn write_resolved(
             .write_with_receipt_intent_from(kind, &target, bytes, true, observed.as_ref())
             .map_err(|error| format!("Write resolved '{path}': {error}"))?;
     } else {
-        std::fs::write(&target, bytes)
+        rightkit_fs::atomic_write(&target, bytes)
             .map_err(|error| format!("Write resolved '{path}': {error}"))?;
     }
     mutations.push(crate::tool_trait::WorkspaceMutation {
@@ -606,6 +606,46 @@ mod tests {
             )
             .await;
         assert!(!continued.is_error, "{}", continued.content);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_resolution_replaces_a_link_and_writes_nothing_where_it_leads() {
+        let (dir, repo) = init_repo();
+        commit_file(&repo, "a.txt", "base\n", "base");
+        repo.branch(
+            "feature",
+            &repo.head().unwrap().peel_to_commit().unwrap(),
+            false,
+        )
+        .unwrap();
+        commit_file(&repo, "a.txt", "main change\n", "main change");
+        repo.set_head("refs/heads/feature").unwrap();
+        let mut checkout = git2::build::CheckoutBuilder::new();
+        checkout.force();
+        repo.checkout_head(Some(&mut checkout)).unwrap();
+        commit_file(&repo, "a.txt", "feature change\n", "feature change");
+        let ctx = ctx(dir.path(), PermissionMode::Bypass);
+        let started = GitMergeTool
+            .execute(json!({"operation": "merge_start", "source": "main"}), &ctx)
+            .await;
+        assert!(!started.is_error, "{}", started.content);
+
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("new");
+        let conflicted = dir.path().join("a.txt");
+        std::fs::remove_file(&conflicted).unwrap();
+        std::os::unix::fs::symlink(&target, &conflicted).unwrap();
+        let resolved = GitMergeTool
+            .execute(
+                json!({"operation": "resolve_manual", "path": "a.txt", "content": "kept\n"}),
+                &ctx,
+            )
+            .await;
+        assert!(!resolved.is_error, "{}", resolved.content);
+        assert!(!target.exists(), "written through the link");
+        assert!(std::fs::symlink_metadata(&conflicted).unwrap().is_file());
+        assert_eq!(std::fs::read_to_string(&conflicted).unwrap(), "kept\n");
     }
 
     #[tokio::test]

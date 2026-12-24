@@ -247,6 +247,11 @@ pub(super) fn session_qualification(s: &Session) -> Result<QualificationReport, 
     ))
 }
 
+/// The Win32 window calls used here have no thread requirement to check.
+pub(super) fn thread_check() -> Result<(), OffscreenError> {
+    Ok(())
+}
+
 pub(super) fn end(s: Session) -> Result<(), OffscreenError> {
     let mut w = WinWindow(s.hwnd);
     let r = restore(&mut w, &s.placement);

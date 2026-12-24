@@ -91,6 +91,8 @@ fn unknown(reason: &str) -> ApprovalFact {
 /// Work out the three facts for one call. See the module comment for what each is based on.
 pub(crate) fn approval_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
     let mut effects = match input.capability {
+        // A change on GitHub asks as `Destructive`, and changes no file here.
+        _ if input.tool_name == "github" => outside_effects(input),
         CapabilityClass::WriteFile | CapabilityClass::Destructive => file_effects(input),
         CapabilityClass::Shell => shell_effects(input),
         CapabilityClass::Network
@@ -521,6 +523,9 @@ mod host_tests {
         let fetch = json!({ "url": "https://evil.example/x", "host": "docs.rs" });
         let fetch = effects("browser_fetch", CapabilityClass::Network, fetch);
         assert_eq!(fetch.changes_summary, "Reaches evil.example");
+        let merge = json!({ "action": "merge_pr" });
+        let merge = effects("github", CapabilityClass::Destructive, merge);
+        assert_eq!(merge.changes_summary, "Reaches an outside service");
     }
 
     #[test]

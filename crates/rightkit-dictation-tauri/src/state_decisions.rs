@@ -12,7 +12,7 @@
 //!   not proven takes the recovery look, which offers an explicit Copy and claims nothing.
 
 use rightkit_dictation_core::state::AppState;
-use rightkit_transcript_library::delivery::CopyFallbackReason;
+use rightkit_transcript_library::delivery::{CopyFallbackReason, DeliveryRecord, TargetSnapshot};
 
 /// The record id a committed delivery state carries (`Pasted`, `PasteSentUnconfirmed`,
 /// `CopiedFallback`); `None` for every other state.
@@ -23,6 +23,13 @@ pub fn delivered_record_id(state: &AppState) -> Option<&str> {
         | AppState::CopiedFallback { delivery_id, .. } => Some(delivery_id.as_str()),
         _ => None,
     }
+}
+
+/// Where the delivery `state` reports went, when `last` is still that delivery.
+pub fn delivered_target(state: &AppState, last: Option<&DeliveryRecord>) -> Option<TargetSnapshot> {
+    let id = delivered_record_id(state)?;
+    last.filter(|record| record.delivery_id == id)
+        .map(|record| record.target.clone())
 }
 
 /// Decides whether `state` ends without a confirmed insertion and still holds a transcript the
@@ -265,6 +272,22 @@ mod tests {
             reason,
             send_enter: false,
         }
+    }
+
+    #[test]
+    fn a_delivery_keeps_its_own_destination_only() {
+        use rightkit_transcript_library::delivery::DeliveryOutcome;
+        let mut target = TargetSnapshot::empty();
+        target.process_name = Some("editor.exe".to_string());
+        let record = DeliveryRecord::new("d1", "text", DeliveryOutcome::Pasted, target.clone());
+        let pasted = |id: &str| AppState::Pasted {
+            delivery_id: id.to_string(),
+            transcript: "text".to_string(),
+            send_enter: false,
+        };
+        assert_eq!(delivered_target(&pasted("d1"), Some(&record)), Some(target));
+        assert_eq!(delivered_target(&pasted("d2"), Some(&record)), None);
+        assert_eq!(delivered_target(&AppState::Armed, Some(&record)), None);
     }
 
     #[test]

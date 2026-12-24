@@ -66,7 +66,7 @@ impl ClaudeStreamJsonTransport {
         line: &str,
         source_offset: u64,
     ) -> Result<Option<crate::driver_host::NormalizedEvent>, CliRuntimeError> {
-        crate::driver_host::parse_claude_stream_line(line, source_offset)
+        crate::driver_host::claude::parse_claude_single_event(line, source_offset)
             .map_err(cli_runtime_error_from_parse_error)
     }
 }

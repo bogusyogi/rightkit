@@ -10076,6 +10076,7 @@ dependencies = [
  "futures-channel",
  "futures-core",
  "futures-util",
+ "h2",
  "http",
  "http-body",
  "http-body-util",
@@ -10427,7 +10428,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-history"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "rightkit-fs",
  "serde",
@@ -10607,6 +10608,7 @@ dependencies = [
  "async-trait",
  "hex",
  "regex",
+ "rightkit-child-process",
  "rightkit-evidence-contracts",
  "serde",
  "serde_json",
@@ -11082,6 +11084,7 @@ dependencies = [
  "serde_json",
  "tokenizers",
  "tracing",
+ "unicode-normalization",
  "windows-sys 0.61.2",
 ]
 
@@ -11788,7 +11791,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-db"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "cc",
  "libc 0.2.191",
@@ -12593,7 +12596,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-http"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "bytes",
  "futures-util",
@@ -13732,7 +13735,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-reframe"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "chrono",
  "rightkit-ffmpeg",
@@ -13809,6 +13812,7 @@ dependencies = [
  "rightkit-child-process",
  "rightkit-env",
  "rightkit-fs",
+ "rightkit-sandbox",
  "rightkit-time",
  "rightkit-wait",
  "serde_json",
@@ -13900,7 +13904,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-review"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "chrono",
  "hex",
@@ -13944,6 +13948,7 @@ dependencies = [
  "rightkit-pty",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-util",
  "windows 0.62.2",
@@ -14212,6 +14217,7 @@ dependencies = [
  "rightkit-overlay",
  "rightkit-pdf",
  "rightkit-presence",
+ "rightkit-sandbox",
  "rightkit-sidecar",
  "rightkit-signal",
  "rightkit-sys",

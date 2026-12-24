@@ -191,6 +191,36 @@ fn isolated_blank_page_is_empty_not_unavailable_and_garbage_is_a_plain_error() {
     assert!(!is_backend_unavailable(&err.to_string()));
 }
 
+#[test]
+fn a_tall_page_is_read_in_full_with_each_line_once() {
+    // Band reading is Vision's; Windows.Media.Ocr has its own size limit.
+    if rightkit_ocr::native_backend() != Some(OcrBackend::Vision) || !common::native_ready_or_skip()
+    {
+        return;
+    }
+    const COPIES: u32 = 20;
+    let one = image::open(fixture("layout.png")).unwrap().into_rgb8();
+    let tall = image::RgbImage::from_fn(one.width(), one.height() * COPIES, |x, y| {
+        *one.get_pixel(x, y % one.height())
+    });
+    let mut ocr = Ocr::new(
+        OcrOptions::new(BackendPreference::Native).with_isolation(Isolation::Worker(real_worker())),
+    );
+    let result = ocr.recognize(&tall).expect("tall page");
+    for needle in EXPECT {
+        let ys: Vec<f32> = result
+            .lines
+            .iter()
+            .filter(|l| norm(&l.text).contains(needle))
+            .map(|l| l.rect.y)
+            .collect();
+        assert_eq!(ys.len(), COPIES as usize, "{needle}: {ys:?}");
+        for (copy, y) in ys.iter().enumerate() {
+            assert_eq!((y * COPIES as f32) as usize, copy, "{needle}: {ys:?}");
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn worker_deadline_kills_a_hung_child() {

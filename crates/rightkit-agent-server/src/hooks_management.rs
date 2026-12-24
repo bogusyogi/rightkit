@@ -72,15 +72,16 @@ struct HookListResponse {
     hooks: Vec<HookListItem>,
 }
 
-async fn list_hooks_handler() -> Json<HookListResponse> {
+async fn list_hooks_handler() -> Result<Json<HookListResponse>, HooksUnreadable> {
     let registry = shared_registry();
-    let hooks = collect_list_items(&daemon_wide_bus(), &registry, &daemon_cwd_scope());
+    let hooks = collect_list_items(&daemon_wide_bus(), &registry, &daemon_cwd_scope())
+        .map_err(hooks_unreadable)?;
     let configured = hooks
         .iter()
         .filter(|item| item.configured && !item.revoked)
         .count();
     let revoked = hooks.iter().filter(|item| item.revoked).count();
-    Json(HookListResponse {
+    Ok(Json(HookListResponse {
         total: hooks.len(),
         configured,
         revoked,
@@ -89,16 +90,20 @@ async fn list_hooks_handler() -> Json<HookListResponse> {
             .map(|name| name.to_string())
             .collect(),
         hooks,
-    })
+    }))
 }
 
 fn daemon_cwd_scope() -> String {
     workspace_scope(&std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")))
 }
 
-fn collect_list_items(bus: &HookBus, registry: &HookRegistry, scope: &str) -> Vec<HookListItem> {
-    bus.inventory()
-        .unwrap_or_default()
+fn collect_list_items(
+    bus: &HookBus,
+    registry: &HookRegistry,
+    scope: &str,
+) -> Result<Vec<HookListItem>, String> {
+    Ok(bus
+        .inventory()?
         .into_iter()
         .map(|hook| HookListItem {
             revoked: registry.is_revoked(&hook_revocation_key(&hook, scope)),
@@ -109,7 +114,7 @@ fn collect_list_items(bus: &HookBus, registry: &HookRegistry, scope: &str) -> Ve
             source: hook.origin.to_string(),
             configured: true,
         })
-        .collect()
+        .collect())
 }
 
 // ── Test (dry-run) ───────────────────────────────────────────────────────────
@@ -135,7 +140,9 @@ struct HookTestResponse {
     revoked: Vec<String>,
 }
 
-async fn test_hooks_handler(Json(req): Json<HookTestRequest>) -> Json<HookTestResponse> {
+async fn test_hooks_handler(
+    Json(req): Json<HookTestRequest>,
+) -> Result<Json<HookTestResponse>, HooksUnreadable> {
     let matcher = req.matcher.as_deref().filter(|m| !m.is_empty());
     let workspace_root = std::env::current_dir()
         .unwrap_or_else(|_| std::path::PathBuf::from("."))
@@ -150,7 +157,9 @@ async fn test_hooks_handler(Json(req): Json<HookTestRequest>) -> Json<HookTestRe
     // Handler tests use local managed child semantics; daemon production stays
     // bound to native confinement adapter.
     let adapter = rightkit_agent_coding_tools::shell::NativeCommandSandboxAdapter;
-    let hooks = daemon_wide_bus().hooks_for(&req.event).unwrap_or_default();
+    let hooks = daemon_wide_bus()
+        .hooks_for(&req.event)
+        .map_err(hooks_unreadable)?;
     // M4: revocations are stable keys, so revoked hooks are filtered here and reported by
     // their positional id, rather than letting the dry run compare positional ids.
     let (revoked_hooks, hooks) = split_revoked(hooks, &shared_registry(), &context.workspace_root);
@@ -174,7 +183,7 @@ async fn test_hooks_handler(Json(req): Json<HookTestRequest>) -> Json<HookTestRe
         HookOutcome::Deny(msg) => ("Deny", Some(msg)),
         HookOutcome::Error(msg) => ("Error", Some(msg)),
     };
-    Json(HookTestResponse {
+    Ok(Json(HookTestResponse {
         event: req.event,
         matcher: matcher.map(str::to_string),
         ran: report.ran,
@@ -183,7 +192,7 @@ async fn test_hooks_handler(Json(req): Json<HookTestRequest>) -> Json<HookTestRe
         message,
         invoked: report.invoked,
         revoked: report.revoked,
-    })
+    }))
 }
 
 // ── Revoke ───────────────────────────────────────────────────────────────────
@@ -227,7 +236,9 @@ struct HookRevokeResponse {
     snapshot: Vec<String>,
 }
 
-async fn revoke_hook_handler(Json(req): Json<HookRevokeRequest>) -> Json<HookRevokeResponse> {
+async fn revoke_hook_handler(
+    Json(req): Json<HookRevokeRequest>,
+) -> Result<Json<HookRevokeResponse>, HooksUnreadable> {
     let registry = shared_registry();
     let workspace = req
         .workspace
@@ -239,8 +250,12 @@ async fn revoke_hook_handler(Json(req): Json<HookRevokeRequest>) -> Json<HookRev
         });
     let bus = HookBus::new(1);
     configure_session_hooks(&bus, &workspace);
+    // A positional id is looked up in the list, so an unreadable list is not "no such hook".
+    if !req.id.starts_with(HOOK_KEY_PREFIX) {
+        bus.inventory().map_err(hooks_unreadable)?;
+    }
     let key = resolve_revocation_key(&req.id, &bus, &workspace_scope(&workspace));
-    Json(apply_revocation(&registry, req.id, key, req.restore))
+    Ok(Json(apply_revocation(&registry, req.id, key, req.restore)))
 }
 
 /// The stable key `id` names in `bus`'s hook list: a `hook:` key as given, or the key of the
