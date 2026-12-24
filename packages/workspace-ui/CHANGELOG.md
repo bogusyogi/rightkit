@@ -2,6 +2,7 @@
 
 ## 0.5.0
 
+- Written, not compiled. `meetInviteHtml()` builds the invite body from the host's sentences; `useImageFallback()` for a picture that may not load.
 - Written, not compiled. Adds `driveThumbnailLink`, `eventTitle`, `chipTime`, `useCalendarNavModel().checkFor`, `useContactsNavModel().groupRows`, and `showUntil`, `showCount` and a weekday `initial` on the event form model.
 - **Breaking**, data loss: `WorkspaceClient.mergeContacts`. Merging duplicates in Contacts deleted them after carrying over only their addresses and phone numbers, without organisation, notes, postal addresses and labels.
 - **Breaking**, fix: `WorkspaceClient.updateEvent` takes an `EventPatch`, only what the user changed. Editing an event emptied its description and location, reset the guests' answers, and, for a whole series, dropped the events before the one that was open. The form's all-day end is the last day; a one-day event used to be sent without a length.

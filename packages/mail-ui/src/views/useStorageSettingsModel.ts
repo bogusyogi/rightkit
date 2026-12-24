@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { compactDatabase, compactionStatus, type CompactionResult, type CompactionStatus } from "../lib/ipc/system.js";
-import { useAppStore } from "../store/index.js";
 
 // One database per webview: reserve through confirmation, execution and settlement.
 type Phase = "idle" | "confirming" | "working";
@@ -20,14 +19,11 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
 
 /** Storage status and explicitly confirmed compaction; host owns presentation. `onError` must still
  *  show an error after the settings screen has closed, as the store's `setErr` does. */
-export function useStorageSettingsModel({ active: activeOption, confirm, onError }: {
-  /** Defaults to whether the Diagnostics settings tab is open. */
-  active?: boolean;
+export function useStorageSettingsModel({ active, confirm, onError }: {
+  active: boolean;
   confirm: () => Promise<boolean>;
   onError: (message: string) => void;
 }) {
-  const onDiagnosticsTab = useAppStore((s) => s.settingsTab === "diagnostics");
-  const active = activeOption ?? onDiagnosticsTab;
   const current = useSyncExternalStore(subscribe, snapshot, snapshot);
   // The last figures read; they stay while newer ones are on the way or fail to arrive.
   const [status, setStatus] = useState<CompactionStatus | null>(null);

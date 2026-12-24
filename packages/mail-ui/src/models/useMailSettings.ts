@@ -1,4 +1,5 @@
 // Sidebar label visibility, forwarding addresses, the vacation responder and Gmail filters.
+import { useEffect } from "react";
 import { useAppStore } from "../store/index.js";
 import { createFilterFull, deleteFilter, listFilters, replaceFilter, updateVacation } from "../lib/ipc.js";
 import { userLabelsOf } from "../lib/mail.js";
@@ -107,7 +108,10 @@ export function useVacationSettings() {
 export type FilterAction = { kind: "trash" } | { kind: "skip-inbox" } | { kind: "label"; name: string };
 
 /** The filter builder and the account's filters, or null with no account. */
-export function useFilterSettings() {
+export function useFilterSettings({ onEditStart }: {
+  /** Runs when the form is filled to edit a filter, so the host can bring it into view. */
+  onEditStart?: () => void;
+} = {}) {
   const activeAccount = useAppStore((s) => s.activeAccount);
   const fb = useAppStore((s) => s.fb);
   const setFb = useAppStore((s) => s.setFb);
@@ -116,6 +120,10 @@ export function useFilterSettings() {
   const labels = useAppStore((s) => s.labels);
   const setErr = useAppStore((s) => s.setErr);
   const showUndo = useAppStore((s) => s.showUndo);
+  const startedId = activeAccount && fb.editing?.account === activeAccount ? fb.editing.id : null;
+  useEffect(() => {
+    if (startedId) onEditStart?.();
+  }, [startedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!activeAccount) return null;
   const account = activeAccount;
