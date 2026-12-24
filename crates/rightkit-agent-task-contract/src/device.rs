@@ -20,6 +20,17 @@ pub struct DeviceRef {
     pub display_name: Option<String>,
 }
 
+impl DeviceRef {
+    pub(crate) fn unnamed(device_id: String, platform: DevicePlatform) -> DeviceRef {
+        DeviceRef {
+            schema_version: DEVICE_REF_SCHEMA_VERSION,
+            device_id,
+            platform,
+            display_name: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DevicePlatform {
