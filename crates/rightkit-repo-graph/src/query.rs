@@ -33,6 +33,9 @@ type AdjacentResult<'a> = Result<
 >;
 type PathsResult<'a> = Result<(Vec<(Vec<String>, Vec<&'a GraphEdge>)>, Vec<Value>), BlueprintError>;
 
+/// The node ids and edges of one path.
+type Path<'a> = (Vec<String>, Vec<&'a GraphEdge>);
+
 /// What the task-seed index is built from: the generation and which of its
 /// nodes are here. An indexed read holds only the rows its request needs, under
 /// the whole generation's id.
@@ -592,7 +595,7 @@ fn shortest_path<'a>(
     to: &str,
     limits: Limits,
     context: &RequestContext,
-) -> Result<Option<(Vec<String>, Vec<&'a GraphEdge>)>, BlueprintError> {
+) -> Result<Option<Path<'a>>, BlueprintError> {
     let mut reached_by: HashMap<String, &'a GraphEdge> = HashMap::new();
     let mut queue = VecDeque::from([(from.to_owned(), 0usize)]);
     while let Some((node, hops)) = queue.pop_front() {
@@ -613,7 +616,7 @@ fn shortest_path<'a>(
             edges.reverse();
             return Ok(Some((node_ids, edges)));
         }
-        if hops >= limits.path_len || hops + 1 >= limits.nodes {
+        if hops >= limits.path_len || hops + 1 >= limits.nodes || hops >= limits.edges {
             continue;
         }
         let targeted = by_source
