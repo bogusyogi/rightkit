@@ -12,6 +12,7 @@
 - Fixed, not compiled: a CRLF file counted as one line in search, diff and jump-to-line. Lines now split on LF and keep their CR. Not compiled.
 
 ## 0.13.1 - 2026-12-23
+- **Breaking**, fixed, not compiled: RightKitToolHosts `WasmTrap(description:)` decides itself whether a trap is fuel exhaustion; `init(description:isOutOfFuel:)` is gone. `WasmComputeHost` now refuses a module whose section size or memory or table count it cannot read, or that does not fit 32 bits; it used to skip its declaration check and leave the module to the engine.
 - Speech: hesitation removal drops only "uh". "um" is a word in some languages and no language is known there. Not compiled.
 - Added, not compiled: `MemorySyncRevoked` decodes `published` and `olderKeysMissing` (both optional, so an older host stays valid), and `MemorySyncModel.revokeOutcome` says whether the revoked computer erased its copy, did not answer, or was not told to erase. The sentences stay in the host.
 - Fixed: the dictation pill could stay hovered when the pointer left just as its state or hint changed, so the capsule stayed expanded and an error stayed on screen. The hover is now read from the pointer. Not compiled.
