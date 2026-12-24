@@ -629,42 +629,133 @@ fn text_control(control: Option<&Control>) -> bool {
     control.is_some_and(|(role, _)| matches!(role.as_str(), "textfield" | "textarea" | "combobox"))
 }
 
-/// The control an action's keys can press (Space, Return and their chords), judged on `focus`, the
-/// control that has the focus now, never the one of a snapshot: keys land where the focus is,
-/// whatever element the call names. `None`: no key of this action presses anything.
-/// `Some(None)`: it cannot be known what is pressed (the focus was not read, an earlier key of the
-/// same call can move it, or `set_value` names a control that is not a text field), so the owner is
-/// asked.
+/// Roles that carry text or hold other controls: pressing one with no name is not a button
+/// press, so an unnamed one is not "unknown". Matched against the lower-cased role.
 #[cfg(any(target_os = "macos", windows, test))]
-fn pressed<'a>(
+fn inert_role(role: &str) -> bool {
+    let role = role.to_lowercase();
+    [
+        "text", "static", "group", "scroll", "window", "web", "list", "table", "row", "cell",
+        "outline", "split", "tab",
+    ]
+    .iter()
+    .any(|r| role.contains(r))
+}
+
+/// Whether pressing this control needs the owner: a button of the kind that sends, buys or
+/// deletes, or one that cannot be told apart.
+#[cfg(any(target_os = "macos", windows, test))]
+fn control_asks((role, name): &Control) -> bool {
+    use rightkit_automation::{classify_risk, sensitive};
+    if name.is_empty() {
+        return !inert_role(role);
+    }
+    let role = role.to_lowercase();
+    ["button", "menuitem", "link", "checkbox", "radio", "switch"]
+        .iter()
+        .any(|r| role.contains(r))
+        && (sensitive::submit_label(name) || classify_risk(name).is_some())
+}
+
+/// The modifier shortcuts that are not asked about: moving and selecting with the arrows, Home,
+/// End and paging; Control+Tab; and, with Command or Control and without Alt, select all (A), copy
+/// (C), paste (V, also with Shift), find (F, G) and undo and redo (Z). Every other chord with
+/// Command, Control, Alt or the Windows key can send or delete, so it is asked.
+#[cfg(any(target_os = "macos", windows, test))]
+fn safe_chord(chord: &rightkit_automation::keys::Chord) -> bool {
+    use rightkit_automation::keys::{Key, Named};
+    let mods = &chord.mods;
+    if !(mods.ctrl || mods.meta || mods.alt) {
+        return true;
+    }
+    match chord.key {
+        Key::Named(
+            Named::Left
+            | Named::Right
+            | Named::Up
+            | Named::Down
+            | Named::Home
+            | Named::End
+            | Named::PageUp
+            | Named::PageDown,
+        ) => true,
+        Key::Named(Named::Tab) => mods.ctrl && !mods.meta && !mods.alt,
+        Key::Char('a' | 'c' | 'f') => !mods.alt && !mods.shift,
+        Key::Char('v' | 'g' | 'z') => !mods.alt,
+        _ => false,
+    }
+}
+
+/// What `act` and its key gate ask about an action that types.
+#[cfg(any(target_os = "macos", windows, test))]
+struct Keyed<'a> {
+    /// The control the keys can press (Space, Return and their chords). `None`: nothing is
+    /// pressed. `Some(None)`: it cannot be known what is (the focus was not read, an earlier key
+    /// of the same call can move it, or `set_value` names a control that is not a text field).
+    pressed: Option<Option<&'a Control>>,
+    /// That press, or a typed newline, needs the owner.
+    press_asks: bool,
+    /// A shortcut outside [`safe_chord`].
+    shortcut: bool,
+}
+
+/// Judges the keys of an action on `focus`, the control that has the focus now, never the one of a
+/// snapshot: keys land where the focus is, whatever element the call names. `posting` is false
+/// before the act, where text for a named text field is written into it without keys and so presses
+/// nothing, and true at the key gate, just before keys are posted.
+#[cfg(any(target_os = "macos", windows, test))]
+fn judge_keys<'a>(
     action: &rightkit_automation::Action,
     element: Option<&Control>,
     focus: Option<&'a Control>,
-) -> Option<Option<&'a Control>> {
-    use rightkit_automation::{Action, sensitive};
+    posting: bool,
+) -> Keyed<'a> {
+    use rightkit_automation::Action;
+    use rightkit_automation::keys::{Key, Named, parse_sequence};
+    let mut keyed = Keyed {
+        pressed: None,
+        press_asks: false,
+        shortcut: false,
+    };
+    let newline = |text: &str| text.contains(['\n', '\r']);
     // (presses, can move the focus) for each key of the call, in the order sent.
     let keys: Vec<(bool, bool)> = match action {
-        Action::Keys(keys) => keys
-            .split_whitespace()
-            .map(|chord| {
-                let space = chord
-                    .rsplit('+')
-                    .next()
-                    .is_some_and(|k| k.eq_ignore_ascii_case("space"));
-                (
-                    space || sensitive::keys_space(chord) || sensitive::keys_submit(chord),
-                    sensitive::keys_typed(chord).is_empty(),
-                )
-            })
-            .collect(),
-        Action::TypeText(text) | Action::SetValue(text) => text
-            .chars()
-            .map(|c| {
-                let presses = matches!(c, ' ' | '\n' | '\r');
-                (presses, !presses && c.is_control())
-            })
-            .collect(),
-        _ => return None,
+        // Read by the parser that sends them, so modifiers count in any order.
+        Action::Keys(spec) => match parse_sequence(spec, cfg!(target_os = "macos")) {
+            Ok(chords) => {
+                keyed.shortcut = !chords.iter().all(safe_chord);
+                chords
+                    .iter()
+                    .map(|chord| {
+                        let returns = chord.key == Key::Named(Named::Return);
+                        let space = chord.key == Key::Named(Named::Space);
+                        let held = chord.mods.ctrl || chord.mods.meta || chord.mods.alt;
+                        let types = space || matches!(chord.key, Key::Char(_));
+                        keyed.press_asks |= returns;
+                        (returns || space, held || !types)
+                    })
+                    .collect()
+            }
+            Err(_) => {
+                keyed.pressed = Some(None);
+                keyed.press_asks = true;
+                return keyed;
+            }
+        },
+        Action::TypeText(text) | Action::SetValue(text) => {
+            // A typed newline always asks.
+            keyed.press_asks = matches!(action, Action::TypeText(_)) && newline(text);
+            if !posting && text_control(element) {
+                return keyed;
+            }
+            text.chars()
+                .map(|c| {
+                    let presses = matches!(c, ' ' | '\n' | '\r');
+                    (presses, !presses && c.is_control())
+                })
+                .collect()
+        }
+        _ => return keyed,
     };
     let in_text = text_control(focus);
     let (mut any, mut moved, mut unseen) = (false, false, false);
@@ -677,11 +768,18 @@ fn pressed<'a>(
         moved |= moves;
     }
     if !any {
-        return None;
+        return keyed;
     }
-    // `set_value` focuses its element before it types, so a button there gets the keys.
-    unseen |= matches!(action, Action::SetValue(_)) && !text_control(element);
-    Some(focus.filter(|_| !unseen))
+    // Before the act: `set_value` focuses its element before it types, so a button there gets
+    // the keys.
+    unseen |= !posting && matches!(action, Action::SetValue(_)) && !text_control(element);
+    let pressed = focus.filter(|_| !unseen);
+    keyed.pressed = Some(pressed);
+    // A newline in a value is ordinary only in a multi-line field.
+    keyed.press_asks |= pressed.is_none_or(control_asks)
+        || matches!(action, Action::SetValue(text)
+            if newline(text) && pressed.is_some_and(|(role, _)| role != "textarea"));
+    keyed
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -745,8 +843,8 @@ mod imp {
     use rightkit_automation::InputEvent;
     use rightkit_automation::{
         ActOptions, Action, Admission, Admit, Automation, Button, EffectKind, EffectRequest,
-        Error as AutoError, Guard, Limits, NativePlatform, Node, Platform, Policy, Target, Tier,
-        classify_risk, credential_label, looks_secret, native, redact as redact_payload,
+        Error as AutoError, Guard, Limits, NativePlatform, Node, Platform, Policy, RawNode, Target,
+        Tier, classify_risk, credential_label, looks_secret, native, redact as redact_payload,
     };
     use std::collections::{HashMap, HashSet, VecDeque};
     use std::sync::atomic::{AtomicU8, Ordering};
@@ -817,18 +915,6 @@ mod imp {
         Known(&'a str, &'a str),
         /// Nothing could be resolved, or an unlabelled control: the owner is asked.
         Unknown,
-    }
-
-    /// Roles that carry text or hold other controls: pressing one with no name is not a button
-    /// press, so an unnamed one is not "unknown". Matched against the lower-cased role.
-    fn inert_role(role: &str) -> bool {
-        let role = role.to_lowercase();
-        [
-            "text", "static", "group", "scroll", "window", "web", "list", "table", "row", "cell",
-            "outline", "split", "tab",
-        ]
-        .iter()
-        .any(|r| role.contains(r))
     }
 
     /// The element a press or click lands on, from its role and name: unlabelled controls
@@ -960,6 +1046,43 @@ mod imp {
     impl Drop for WatchGuard<'_> {
         fn drop(&mut self) {
             self.auto.set_input_watch(None);
+        }
+    }
+
+    /// Keeps the crate's key gate on the act's own judgement until it is dropped.
+    struct KeyGateGuard<'a> {
+        auto: &'a Auto,
+    }
+
+    impl<'a> KeyGateGuard<'a> {
+        /// Just before keys are posted the focus is read again. It passes when it is still the one
+        /// the owner approved (`covered`), or when posting on it needs no approval.
+        fn set(
+            auto: &'a Auto,
+            action: Action,
+            element: Option<Control>,
+            judged: Option<Control>,
+            covered: bool,
+        ) -> KeyGateGuard<'a> {
+            auto.set_key_gate(Some(Arc::new(
+                move |raw: Option<&RawNode>| -> std::result::Result<(), String> {
+                    let now = raw.map(control_of);
+                    if (covered && now == judged)
+                        || !judge_keys(&action, element.as_ref(), now.as_ref(), true).press_asks
+                    {
+                        Ok(())
+                    } else {
+                        Err("the keys would press a control that needs approval, or the focus cannot be read; nothing was sent, call screen.observe again and focus the field".into())
+                    }
+                },
+            )));
+            KeyGateGuard { auto }
+        }
+    }
+
+    impl Drop for KeyGateGuard<'_> {
+        fn drop(&mut self) {
+            self.auto.set_key_gate(None);
         }
     }
 
@@ -2242,7 +2365,7 @@ mod imp {
         )
         .then(|| focus_now(&state.auto, issued.pid, issued.window))
         .flatten();
-        let press = pressed(&action, node, focus.as_ref());
+        let keyed = judge_keys(&action, node, focus.as_ref(), false);
         let landing: Option<Landing> = match &action {
             Action::Press => Some(landing_of(node)),
             Action::Click {
@@ -2250,7 +2373,7 @@ mod imp {
                 ..
             } => Some(landing_of(element_at(issued, *x, *y))),
             Action::Click { point: None, .. } => Some(landing_of(node)),
-            _ => press.map(landing_of),
+            _ => keyed.pressed.map(landing_of),
         };
         let landed_name: Option<&str> = match &landing {
             Some(Landing::Known(_, name)) => Some(*name),
@@ -2267,29 +2390,10 @@ mod imp {
         // always asks; no grant covers it. So does a press, click or Space whose target is an
         // unlabelled control or cannot be identified.
         let unidentified = matches!(landing, Some(Landing::Unknown));
-        let button_like = |role: &str| {
-            let role = role.to_lowercase();
-            ["button", "menuitem", "link", "checkbox", "radio", "switch"]
-                .iter()
-                .any(|r| role.contains(r))
-        };
         let submits = match (&action, &landing) {
             (Action::MenuPress(path), _) => path.last().is_some_and(|l| sensitive::submit_label(l)),
-            (Action::Keys(k), _) if sensitive::keys_submit(k) => true,
-            (Action::TypeText(t), _) if t.contains(['\n', '\r']) => true,
-            // A value with a newline is ordinary only in a multi-line field.
-            (Action::SetValue(t), Some(Landing::Known(role, _)))
-                if t.contains(['\n', '\r']) && *role != "textarea" =>
-            {
-                true
-            }
-            // Space or text with a space on a focused control that is a button of that kind.
-            (
-                Action::Keys(_) | Action::TypeText(_) | Action::SetValue(_),
-                Some(Landing::Known(role, name)),
-            ) => {
-                button_like(role)
-                    && (sensitive::submit_label(name) || classify_risk(name).is_some())
+            (Action::Keys(_) | Action::TypeText(_) | Action::SetValue(_), _) => {
+                keyed.press_asks || keyed.shortcut
             }
             (_, Some(Landing::Known(_, name))) => sensitive::submit_label(name),
             (_, Some(Landing::Unknown)) => true,
@@ -2302,7 +2406,7 @@ mod imp {
             masked(&window.title)
         );
         // The focused control that the keys press, when the call did not name it.
-        if let Some((role, name)) = press.flatten().filter(|focus| node != Some(*focus)) {
+        if let Some((role, name)) = keyed.pressed.flatten().filter(|c| node != Some(*c)) {
             summary.push_str(&format!(" (the focus is on {role} \"{name}\")"));
         }
         if let Some(class) = risk {
@@ -2357,7 +2461,7 @@ mod imp {
         let window_id = issued.window.to_be_bytes();
         let (role, name) = node.cloned().unwrap_or_default();
         // The approval holds for this focus only.
-        let canonical = format!("{action:?} {press:?}");
+        let canonical = format!("{action:?} {:?}", keyed.pressed);
         let bind = approvals::bind_of(&[
             b"screen.act",
             origin_name.as_bytes(),
@@ -2385,6 +2489,23 @@ mod imp {
             Some(id) => approvals::take_act_held(origin, "screen.act", &bind, id)?,
         }
 
+        // An approval covers the focus it was judged on: the one a press was named for, or the
+        // named element itself.
+        let covered =
+            !unasked && (keyed.pressed.is_some() || (focus.is_some() && node == focus.as_ref()));
+        let key_gate = matches!(
+            action,
+            Action::Keys(_) | Action::TypeText(_) | Action::SetValue(_)
+        )
+        .then(|| {
+            KeyGateGuard::set(
+                &state.auto,
+                action.clone(),
+                node.cloned(),
+                focus.clone(),
+                covered,
+            )
+        });
         // The call's tier ceiling (AG-12): targeted, or foreground while a lease on this app stands.
         let options = |max_tier: Tier| ActOptions {
             min_tier: Tier::Semantic,
@@ -2436,13 +2557,6 @@ mod imp {
             };
             if foreground::request(settings, origin, requester, &wanted)? {
                 foreground::warn()?;
-                // The owner was asked and warned: the focus may no longer be where it was judged.
-                if press.is_some() && focus_now(&state.auto, issued.pid, issued.window) != focus {
-                    return Err(Refusal::new(
-                        "target_changed",
-                        "the focus moved before the keys could be sent; nothing was sent, call screen.observe again",
-                    ));
-                }
                 leased = true;
                 let _ceiling = CeilingGuard::set(Tier::Foreground);
                 let _watch = WatchGuard::start(&state.auto)?;
@@ -2458,6 +2572,8 @@ mod imp {
         if matches!(attempt, Err(AutoError::UserInControl)) {
             let _ = foreground::end();
         }
+        // The read-back below clears a field: that is not the judged action.
+        drop(key_gate);
         let outcome = attempt.map_err(auto_refusal)?;
         // After a foreground action: put the person's front app back, say whether it is, and move
         // the lease's input mark past the agent's own events.
@@ -2527,9 +2643,13 @@ mod imp {
         if platform.window_of(&element) != Some(window) {
             return None;
         }
-        let raw = platform.read(&element)?;
-        let name = raw.name.or(raw.description).or(raw.identifier);
-        Some((raw.role, masked(name.as_deref().unwrap_or(""))))
+        platform.read(&element).map(|raw| control_of(&raw))
+    }
+
+    fn control_of(raw: &RawNode) -> Control {
+        let name = raw.name.as_deref().or(raw.description.as_deref());
+        let name = name.or(raw.identifier.as_deref()).unwrap_or("");
+        (raw.role.clone(), masked(name))
     }
 
     fn find_node<'n>(node: &'n Node, id: &str) -> Option<&'n Node> {
@@ -2698,38 +2818,81 @@ mod tests {
         (role.to_string(), name.to_string())
     }
 
+    fn keys(spec: &str) -> Action {
+        Action::Keys(spec.into())
+    }
+
+    fn text(t: &str) -> Action {
+        Action::TypeText(t.into())
+    }
+
     /// Audit 022-3: Tab moved the focus to Send, and Space was judged on the old text field.
+    /// Modifiers written after the key counted as the key.
     #[test]
     fn a_pressing_key_is_judged_on_the_focus_it_lands_on() {
         let field = control("textfield", "Message");
         let send = control("button", "Send");
-        let keys = |k: &str| Action::Keys(k.into());
-        let text = |t: &str| Action::TypeText(t.into());
         for action in [
             keys("space"),
-            keys("shift+space"),
+            keys("space+shift"),
+            keys("return+shift"),
             keys("ctrl+Space"),
-            keys("return"),
             text(" "),
         ] {
-            assert_eq!(pressed(&action, None, Some(&send)), Some(Some(&send)));
-            assert_eq!(
-                pressed(&action, Some(&field), Some(&send)),
-                Some(Some(&send))
-            );
-            assert_eq!(pressed(&action, Some(&field), None), Some(None));
+            let on_send = judge_keys(&action, None, Some(&send), false);
+            assert_eq!(on_send.pressed, Some(Some(&send)));
+            assert!(on_send.press_asks);
+            assert!(judge_keys(&action, None, None, false).press_asks);
         }
-        // An earlier key of the same call can move the focus off the text field.
         for action in [keys("escape space"), keys("ctrl+tab space"), text("\t ")] {
-            assert_eq!(pressed(&action, None, Some(&field)), Some(None));
+            assert!(judge_keys(&action, None, Some(&field), false).press_asks);
         }
         let set = Action::SetValue(" ".into());
-        assert_eq!(pressed(&set, Some(&send), Some(&field)), Some(None));
-        // Typing into a text field stays typing.
-        for action in [text("see you at 5"), keys("h i space y o u")] {
-            assert_eq!(pressed(&action, None, Some(&field)), Some(Some(&field)));
+        assert!(judge_keys(&set, Some(&send), Some(&field), false).press_asks);
+        assert!(!judge_keys(&keys("tab"), None, Some(&send), false).press_asks);
+    }
+
+    /// Writing into a named text field presses nothing; the focus counts only when keys are posted.
+    #[test]
+    fn typing_into_a_named_text_field_is_not_asked() {
+        let field = control("textfield", "Name");
+        let body = control("group", "");
+        let set = Action::SetValue("John Smith".into());
+        for action in [set, text("John Smith")] {
+            for focus in [Some(&body), None] {
+                assert!(!judge_keys(&action, Some(&field), focus, false).press_asks);
+                assert!(judge_keys(&action, Some(&field), focus, true).press_asks);
+            }
+            assert!(!judge_keys(&action, Some(&field), Some(&field), true).press_asks);
         }
-        assert_eq!(pressed(&keys("tab"), None, Some(&send)), None);
-        assert_eq!(pressed(&text("word"), None, None), None);
+        assert!(!judge_keys(&text("see you at 5"), None, Some(&field), false).press_asks);
+        assert!(!judge_keys(&keys("h i space y o u"), None, Some(&field), false).press_asks);
+    }
+
+    #[test]
+    fn a_modifier_shortcut_outside_the_safe_list_is_asked() {
+        for spec in [
+            "cmd+shift+d",
+            "d+cmd",
+            "ctrl+Return",
+            "cmd+Backspace",
+            "ctrl+s",
+            "alt+f4",
+        ] {
+            let keyed = judge_keys(&keys(spec), None, None, false);
+            assert!(keyed.shortcut || keyed.press_asks, "{spec}");
+        }
+        for spec in [
+            "cmd+a",
+            "ctrl+c",
+            "v+cmd",
+            "cmd+f",
+            "ctrl+z",
+            "cmd+shift+z",
+            "shift+alt+Left",
+        ] {
+            let keyed = judge_keys(&keys(spec), None, None, false);
+            assert!(!keyed.shortcut && !keyed.press_asks, "{spec}");
+        }
     }
 }

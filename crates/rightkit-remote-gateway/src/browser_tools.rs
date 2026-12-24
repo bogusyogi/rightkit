@@ -152,8 +152,8 @@ pub enum Intent<'a> {
     },
     /// A click on a control.
     Click { control: &'a Control<'a> },
-    /// A key press (Enter submits whatever has focus).
-    Press { key: &'a str },
+    /// A key press. Enter submits whatever has focus; Space presses it unless it is a text field.
+    Press { key: &'a str, in_text_field: bool },
     /// Anything else: hover, select, scroll.
     Other,
 }
@@ -195,8 +195,10 @@ pub fn decide(intent: &Intent<'_>, pay_cleared: impl FnOnce() -> bool) -> Decisi
             };
             if asks { Decision::Ask } else { Decision::Go }
         }
-        Intent::Press { key } => {
-            if sensitive::keys_submit(key) {
+        Intent::Press { key, in_text_field } => {
+            // As the browser reads a chord: the last part is the key.
+            let space = matches!(key.rsplit('+').next(), Some(" " | "Space"));
+            if sensitive::keys_submit(key) || (space && !in_text_field) {
                 Decision::Ask
             } else {
                 Decision::Go

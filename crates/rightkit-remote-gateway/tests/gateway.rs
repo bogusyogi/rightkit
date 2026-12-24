@@ -57,3 +57,15 @@ fn unspaced_government_ids_are_not_typed() {
 fn a_meeting_time_is_typed() {
     assert_eq!(typing("Meeting at 10:30 on Friday"), Decision::Go);
 }
+
+/// Audit 022-3: Tab, then Space, pressed Send in the agent's browser with no question.
+#[test]
+fn a_space_outside_a_text_field_asks() {
+    let press = |key, in_text_field| decide(&Intent::Press { key, in_text_field }, || false);
+    for key in [" ", "Space", "Shift+Space", "Control+ "] {
+        assert_eq!(press(key, false), Decision::Ask, "{key}");
+        assert_eq!(press(key, true), Decision::Go, "{key}");
+    }
+    assert_eq!(press("Tab", false), Decision::Go);
+    assert_eq!(press("Enter", true), Decision::Ask);
+}
