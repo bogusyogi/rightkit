@@ -75,7 +75,7 @@ test("uncommitted files are checked as their exact tree without creating a commi
   const range = selectedRange(dir, tree);
   assert.deepEqual(range, { commit: tree, parent: commit });
   assert.deepEqual(selectedRange(dir, tree, commit), range);
-  assert.throws(() => selectedRange(dir, tree, git("HEAD^1")), /HEAD moved/);
+  assert.throws(() => selectedRange(dir, tree, git("rev-parse", "HEAD^1")), /HEAD moved/);
   assert.equal(git("cat-file", "-t", range.commit), "tree");
   assert.deepEqual(commits(), before, "including unreachable commits");
   assert.deepEqual(fs.readFileSync(path.join(dir, ".git", "index")), index);
@@ -122,6 +122,27 @@ test("a dirty source check keeps frozen contents, manifest and waiver guards, wh
   for (const id of ["published-manifest-frozen", "published-contents-frozen", "lint-waiver-added"]) {
     assert.ok(local.find((r) => r.id === id).run(args).length, `dirty tree must still fail ${id}`);
   }
+});
+
+test("G34 freezes packaged non-Rust bytes without needing to read them as source", (t) => {
+  const { dir, git } = history(t);
+  const write = (name, bytes) => { const file = path.join(dir, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes); };
+  write("crates/probe/Cargo.toml", '[package]\nname = "probe"\nversion = "0.1.0"\ninclude = ["src/**"]\n');
+  write("crates/probe/src/lib.rs", "pub fn value() -> u32 { 1 }\n");
+  write("crates/probe/src/logo.bin", Buffer.from([0, 0xff]));
+  write("crates/probe/unshipped.bin", Buffer.from([0, 1]));
+  write("packages/release/rightkit-versions.json", '{"registry":{"cargo":{"probe":"0.1.0"}}}\n');
+  git("add", ".");
+  git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+  const base = git("rev-parse", "HEAD");
+  write("crates/probe/src/logo.bin", Buffer.from([0, 0xfe]));
+  write("crates/probe/unshipped.bin", Buffer.from([0, 2]));
+  git("add", ".");
+  const commit = git("write-tree");
+  const found = sourceRulesFor(base).find((r) => r.id === "published-contents-frozen").run({ root: dir, repo: dir, commit });
+  assert.equal(found.length, 1);
+  assert.match(found[0].problem, /src\/logo\.bin/);
+  assert.doesNotMatch(found[0].problem, /unshipped/);
 });
 
 test("the system function check reads the files it is given, one git does not know yet too", { skip: process.platform !== "darwin" }, (t) => {
