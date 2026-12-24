@@ -3490,7 +3490,7 @@
       "pkId": "PK54",
       "id": "ci/consumers/rightkit-color/src/main.rs",
       "files": {
-        "Cargo.toml": "ffa359321a67d070c6f4176048662e6ffe8953cb686221591fef9564f87cb211",
+        "Cargo.toml": "486f526d54320aa3bcb5a17cb92d3f3a7c7df9fb2f32224a7c33f38301aee293",
         "README.md": "fe188ea0a1a43e8eba739875057cc9f3d8877bd48b1ca29655afcdb9bcec5d67",
         "src/main.rs": "c2ae972ea5b88052596cfd649b823ed3d93b9f7db9ad31207a14763ff2524cc8"
       }
@@ -3508,7 +3508,7 @@
       "pkId": "PK56",
       "id": "ci/consumers/rightkit-video-project/src/main.rs",
       "files": {
-        "Cargo.toml": "00274e979891edb4d1d882874192735f3049d0a9b746bc22671a458f98ac03bd",
+        "Cargo.toml": "053b2d461fd80eca55ea3b0a2a9222a425bba6aa1b5be1c57a4db9c4e630815e",
         "README.md": "091fcdf702be270365d6051dcd003549dc086f625f6f6a9fc288cc8ef1699c2c",
         "src/main.rs": "4e4aa0e429b5619e48c8e8fa98d18259c8e3993f6cf308db86b0394eaf4dacd3"
       }
