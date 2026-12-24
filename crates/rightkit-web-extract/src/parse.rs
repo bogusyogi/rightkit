@@ -294,6 +294,25 @@ mod tests {
         assert!(resolve_redirect(base, "  ").is_err());
     }
 
+    /// The body of a page is one line once its whitespace is collapsed.
+    #[test]
+    fn an_article_that_says_terms_or_share_keeps_its_text() {
+        let body =
+            "The company agreed the terms of the deal and will share a | b | c | d | e. ".repeat(8);
+        let page = article_extract_from_html(
+            "https://example.com/a",
+            "https://example.com/a".to_string(),
+            200,
+            None,
+            0,
+            0,
+            format!("<html><head><title>The deal</title></head><body><article><p>{body}</p></article></body></html>"),
+        )
+        .expect("the page has text");
+        assert!(page.text.contains(body.trim()), "{}", page.text);
+        assert!(page.fit_text.expect("fit text").contains(body.trim()));
+    }
+
     #[test]
     fn readable_text_prefers_the_article_and_keeps_the_title() {
         let body = "Real article sentence that carries the story forward. ".repeat(8);

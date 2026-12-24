@@ -1040,7 +1040,7 @@
     "rightkit-video-project": "0.1.4",
     "rightkit-voice-commands": "0.1.3",
     "rightkit-wait": "0.1.0",
-    "rightkit-web-extract": "0.1.2",
+    "rightkit-web-extract": "0.1.3",
     "rightkit-web-session": "0.2.0",
     "rightkit-win-ui": "0.1.4",
     "rightkit-workflow": "0.2.4"
@@ -2963,6 +2963,9 @@
       "0.2.0",
       "0.3.0",
       "0.3.1"
+    ],
+    "rightkit-web-extract": [
+      "0.1.2"
     ],
     "rightkit-web-session": [
       "0.1.1",
