@@ -11494,7 +11494,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-content-proof"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "rightkit-context"
@@ -14253,6 +14253,19 @@ dependencies = [
  "urlencoding",
  "vt100",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rightkit-text-gate"
+version = "0.1.0"
+dependencies = [
+ "rightkit-content-proof",
+ "rightkit-db",
+ "rightkit-fs",
+ "rightkit-review",
+ "rightkit-social-publish",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

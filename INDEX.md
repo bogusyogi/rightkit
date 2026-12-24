@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (274)
+## Rust crates (275)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -96,7 +96,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-compositor` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | video-compositor | Native wgpu layer compositor for Right Suite video apps: GPU context, layer blending, effect passes and SDF mask feathering, rendering evaluated frame descriptors. Adapted from OpenCut Classic (MIT). |
 | `rightkit-connector-gen` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | workflow-connector-gen | Generate workflow-automation connectors (n8n node, Zapier app, Make app) from an engine contract: one operation per engine method posting its params to the app's HTTP bridge. std only. |
 | `rightkit-content-plan` | crates.io | 0.2.2 | 0.2.2 | 0.2.2 | ok | content-plan | Store-free content planning rules: manual draft approval gate, first-sentence disclosure check and per-platform posted-link host table. |
-| `rightkit-content-proof` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | content-proof | Exact claim-number reading for content proof review: currency, thousands separators, k/m/bn suffixes, percentages and number words as exact decimals, with tokenization. |
+| `rightkit-content-proof` | crates.io | 0.1.2 | 0.1.1 | 0.1.2 | staged, not yet published | content-proof | Exact claim-number reading for content proof review: currency, thousands separators, k/m/bn suffixes, percentages and number words as exact decimals, with tokenization. |
 | `rightkit-context` | crates.io | 0.3.0 | 0.2.2 | 0.3.0 | staged, not yet published | context | Context, memory and repository-graph commands for coding agents: the membrane CLI, hook entry points and the resident a host app supervises. |
 | `rightkit-context-client` | crates.io | 0.2.1 | 0.2.0 | 0.2.1 | staged, not yet published | context-client | Transport-injected client for canonical context v1 operation envelopes. |
 | `rightkit-context-core` | crates.io | 0.2.1 | 0.2.0 | 0.2.1 | staged, not yet published | context-budget | Context budget and lane reconciliation: one cross-provider attention budget whose explicit lanes reconcile every receipt's selected and delivered tokens. |
@@ -257,6 +257,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-system-monitor` | crates.io | 0.3.6 | 0.3.4 | 0.3.6 | staged, not yet published | system-monitor | Live system monitoring: CPU, memory pressure, hang-proof disk listing, per-process footprint/disk I/O/GPU rows, process groups and inspection, network counters, GPU temperature and drive health. |
 | `rightkit-tauri-shell` | crates.io | 0.8.23 | 0.8.20 | 0.8.23 | staged, not yet published | desktop-shell | Shared Tauri desktop shell for Right Suite apps: webview hardening, window state, native menu, tray, single instance, deep links, autostart, rich clipboard, watchdog and engine wiring. |
 | `rightkit-terminal-ui` | crates.io | 0.3.0 | 0.2.1 | 0.3.0 | staged, not yet published | terminal-ui | Terminal UI for agent sessions: ratatui chat transcript, composer, approvals, diffs and status widgets |
+| `rightkit-text-gate` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | text-gate | Text gate over rightkit-review: versioned per-scope policy, claim citation and number rules, stored verdict records and one pass-or-refuse call for publishers. |
 | `rightkit-text-polish` | crates.io | 0.1.5 | 0.1.4 | 0.1.5 | staged, not yet published | text-polish | Transcript polish: deterministic L0 cleanup (numbers, dates, inline edits, formatting, casing), spoken control and AI-transform command parsing, vocabulary replacements and learning. |
 | `rightkit-theme` | crates.io | 0.1.2 | 0.1.2 | 0.1.2 | ok | theme-tokens | Resolved theme tokens for non-web UIs: the @rightkit/theme brand resolver (derived dark accent, WCAG contrast repair) in Rust, emitting per-mode W3C design-token JSON. |
 | `rightkit-time` | crates.io | 0.1.6 | 0.1.5 | 0.1.6 | staged, not yet published | time-civil | Time owner: RFC 3339 parse and format, fixed UTC offsets, civil date math and HTTP-date formatting, std only. |

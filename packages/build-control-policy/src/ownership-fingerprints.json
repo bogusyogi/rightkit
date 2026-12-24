@@ -5222,6 +5222,17 @@
       ]
     },
     {
+      "package": "rightkit-text-gate",
+      "capability": "text-gate",
+      "summary": "The deterministic gate a text passes before it is published: review text rules, claim citation and unannotated-number rules, a versioned per-scope policy and stored verdict records.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-text-polish",
       "capability": "text-polish",
       "summary": "Transcript polish: deterministic L0 cleanup (numbers, dates, inline edits, formatting, casing), spoken control and AI-transform command parsing, vocabulary replacements and learning.; declaration-only detection (no precise implementation fingerprint)",

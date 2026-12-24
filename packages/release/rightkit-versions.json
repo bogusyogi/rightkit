@@ -855,7 +855,7 @@
     "rightkit-compositor": "0.2.1",
     "rightkit-connector-gen": "0.1.0",
     "rightkit-content-plan": "0.2.2",
-    "rightkit-content-proof": "0.1.1",
+    "rightkit-content-proof": "0.1.2",
     "rightkit-context": "0.3.0",
     "rightkit-context-client": "0.2.1",
     "rightkit-context-core": "0.2.1",
@@ -1012,6 +1012,7 @@
     "rightkit-system-monitor": "0.3.6",
     "rightkit-tauri-shell": "0.8.23",
     "rightkit-terminal-ui": "0.3.0",
+    "rightkit-text-gate": "0.1.0",
     "rightkit-text-polish": "0.1.5",
     "rightkit-theme": "0.1.2",
     "rightkit-time": "0.1.6",
@@ -1800,6 +1801,9 @@
     ],
     "rightkit-content-plan": [
       "0.2.1"
+    ],
+    "rightkit-content-proof": [
+      "0.1.1"
     ],
     "rightkit-context": [
       "0.2.0",

@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-text-gate",
+  "capabilities": [
+    {
+      "capability": "text-gate",
+      "summary": "The deterministic gate a text passes before it is published: review text rules, claim citation and unannotated-number rules, a versioned per-scope policy and stored verdict records.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

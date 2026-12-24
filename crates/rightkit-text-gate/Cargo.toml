@@ -14,7 +14,7 @@ name = "rightkit_text_gate"
 path = "src/lib.rs"
 
 [dependencies]
-rightkit-content-proof = { version = "0.1.1", path = "../rightkit-content-proof" }
+rightkit-content-proof = { version = "0.1.2", path = "../rightkit-content-proof" }
 rightkit-db = { version = "0.5.3", features = ["bundled"], path = "../rightkit-db" }
 rightkit-fs = { version = "0.5.0", default-features = false, features = ["digest"], path = "../rightkit-fs" }
 rightkit-review = { version = "0.6.1", path = "../rightkit-review" }

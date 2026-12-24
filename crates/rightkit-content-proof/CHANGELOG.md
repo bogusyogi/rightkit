@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 - New `claims` module, moved from PostRight (postright-engine gate.rs unannotated-number rule, proof.rs span check).
 - Fixed: a span over part of a number no longer states it (`1,240` over `21,240`, `96` over `96 of 120`, `1.2` over `1.2k`, digits after a bare decimal point).
 - Stricter: thousands commas must be groups of three; `tokens` reads any `char::is_numeric` run (no value unless plain ASCII).
