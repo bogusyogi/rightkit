@@ -121,6 +121,25 @@ impl HostSurface for &'static LaunchNotices {
     }
 }
 
+/// The log event and detail of a notice that was not shown; none when it was taken.
+fn notice_failure<'a>(
+    key: &'a str,
+    reply: &'a Result<Value, String>,
+) -> Option<(&'static str, &'a str)> {
+    match reply {
+        Ok(reply) if reply["status"] == "rejected" => Some(("voice_notice_rejected", key)),
+        Ok(_) => None,
+        Err(error) => Some(("voice_notice_failed", error)),
+    }
+}
+
+/// Log what became of a sent notice, from its surface's reply or why it could not be asked.
+pub fn log_notice_reply(key: &str, reply: Result<Value, String>) {
+    if let Some((event, detail)) = notice_failure(key, &reply) {
+        telemetry::log_message(event, detail);
+    }
+}
+
 /// What [`NoticeShell`] needs besides the application handle.
 pub struct NoticeShellSpec<R: Runtime> {
     pub notices: &'static LaunchNotices,
@@ -220,6 +239,22 @@ mod tests {
             std::env::temp_dir().join(format!("rightkit-cancel-hint-{}", std::process::id()))
         },
     });
+
+    #[test]
+    fn a_rejected_or_unsent_notice_is_a_failure() {
+        let rejected = Ok(serde_json::json!({ "status": "rejected" }));
+        assert_eq!(
+            notice_failure("failed", &rejected),
+            Some(("voice_notice_rejected", "failed"))
+        );
+        let unsent = Err("no surface".to_string());
+        assert_eq!(
+            notice_failure("failed", &unsent),
+            Some(("voice_notice_failed", "no surface"))
+        );
+        let taken = Ok(serde_json::json!({ "status": "done" }));
+        assert_eq!(notice_failure("failed", &taken), None);
+    }
 
     #[test]
     fn an_early_shortcut_is_answered_once_and_by_the_launch_state() {

@@ -93,8 +93,8 @@ export type { ImportItem, ImportPreview, ImportClient } from "./import-preview.j
 export { codedError, codedErrorText, hasErrorCode, isMissingCommand } from "./errors.js";
 export { altModelReady, localModelReady, useLocalModelStep, useModelLanes, useSpeechModelReady } from "./speech-models.js";
 export type { AltModelStatus, LocalModelStatusLike, ModelLane, ModelLanesClient } from "./speech-models.js";
-export { DEFAULT_HISTORY_RETENTION, dictationLanguagePick, defaultDictationChords, dictationChoices, polishSwitchBlocked, pushToTalkKeyOf, smartPolishAvailable, transcriptCleanupFor } from "./dictation-settings.js";
-export type { DictationSettingsBlob } from "./dictation-settings.js";
+export { DEFAULT_HISTORY_RETENTION, HISTORY_RETENTIONS, dictationLanguageOptions, dictationLanguagePick, defaultDictationChords, dictationChoices, polishSwitchBlocked, pushToTalkKeyOf, pushToTalkKeys, smartPolishAvailable, transcriptCleanupFor } from "./dictation-settings.js";
+export type { DictationSettingsBlob, PushToTalkKey } from "./dictation-settings.js";
 export { micSelectOptions } from "./mic-device-options.js";
 export type { MicDeviceLike } from "./mic-device-options.js";
 export { searchCommands, useCommandCatalog } from "./command-catalog.js";

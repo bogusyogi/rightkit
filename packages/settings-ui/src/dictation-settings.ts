@@ -2,6 +2,8 @@
 // `crates/rightkit-dictation-core/src/settings/blob.rs`, field by field. The unions are the values
 // `settings/patch.rs` accepts. Change them together. The blob's flattened extras are only typed where a patch names one.
 
+import { languageOptions } from "./languages.js";
+
 export type SyncProvider = "icloud" | "google" | "off";
 
 export interface DictationSettingsBlob {
@@ -70,6 +72,14 @@ export const dictationChoices = (s: DictationSettingsBlob) => ({
 /** How long history is kept while nothing is stored. */
 export const DEFAULT_HISTORY_RETENTION = "forever";
 
+/** The history retentions on offer, in the order a picker lists them. */
+export const HISTORY_RETENTIONS: readonly NonNullable<DictationSettingsBlob["history_retention"]>[] = [
+  "forever", "7_days", "30_days", "90_days", "1_year",
+];
+
+/** The languages dictation offers to lock Whisper to: every Whisper language but `yue`. */
+export const dictationLanguageOptions = () => languageOptions({ exclude: ["yue"] });
+
 /** What the language picker shows: only the multilingual engine takes a choice; the other one detects. */
 export const dictationLanguagePick = (choices: { usesWhisper: boolean; language: string }) => ({
   value: choices.usesWhisper ? choices.language : "auto",
@@ -90,6 +100,12 @@ export const pushToTalkKeyOf = (s: DictationSettingsBlob | null, mac: boolean) =
   mac
     ? { setting: "mac_push_to_talk_key" as const, key: s?.mac_push_to_talk_key ?? "ctrl" }
     : { setting: "push_to_talk_key" as const, key: s?.push_to_talk_key ?? "ralt" };
+
+export type PushToTalkKey = NonNullable<DictationSettingsBlob["push_to_talk_key"] | DictationSettingsBlob["mac_push_to_talk_key"]>;
+
+/** The keys push to talk can be held on, per platform, in the order a picker lists them. */
+export const pushToTalkKeys = (mac: boolean): readonly PushToTalkKey[] =>
+  mac ? ["ctrl", "lalt", "ralt"] : ["lalt", "ralt", "rctrl"];
 
 /** The chord each dictation action has until the person records another. `send` has no stored setting. */
 export const defaultDictationChords = (mac: boolean) =>
