@@ -170,6 +170,10 @@ public final class WatchCaptureController: ObservableObject {
             currentID = id
             startedAt = start
             isRecording = true
+            // Until it is stopped: an app that ends meanwhile finds the file again at the next launch.
+            journal.savePendingFinalization(WatchFinalizationRecord(
+                id: id, fileName: fileURL.lastPathComponent, startedAt: start, duration: 0
+            ))
             configuration.stateStore?.setRecording(true, startedAt: start)
             reloadWidgets()
             let delivery = configuration.delivery
@@ -297,6 +301,7 @@ public final class WatchCaptureController: ObservableObject {
             if FileManager.default.fileExists(atPath: fileURL.path) {
                 try FileManager.default.removeItem(at: fileURL)
             }
+            journal.clearPendingFinalization(id: id)
             errorMessage = nil
             transfer.sendWakeHint(phase: "cancelled")
             record("recording_cancelled", fields: [
@@ -627,6 +632,7 @@ public final class WatchCaptureController: ObservableObject {
     private func recoverPendingFinalization() {
         library.recover(
             into: &recordings,
+            maximumDuration: configuration.delivery.maximumDuration,
             enqueue: { transfer.enqueue(recording: $0, fileURL: $1) },
             record: { record($0, fields: $1) }
         )

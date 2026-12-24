@@ -1,7 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
-- Fixed, not compiled: `WatchCaptureController` kept no recording that reached the duration cap or that an interruption ended: the stopped recorder reports 0 seconds, so the file was deleted as too short. The length comes from the file and the clock now, and an error while stopping no longer deletes the file. `AudioFileRecorder` reports the length of such a recording instead of 0.
+- Fixed, not compiled: `WatchCaptureController` kept no recording that reached the duration cap or that an interruption ended: the stopped recorder reports 0 seconds, so the file was deleted as too short. The length comes from the file and the clock now. A recording that was running when the app ended is found and sent at the next launch, if its file can be read. `AudioFileRecorder` reports the length of a recording that ended by itself instead of 0.
 - RightKitLiveActivity: a waiting activity names its refusing choice; `AgentActivityContent.question` says whether and how it can be answered. `SessionActivityStatus.waiting` gains `refusal` (source-breaking for code that builds or matches that case). The value types now build on every platform.
 - RightKitAgentClient: `SessionViewModel.showLiveActivity`, `SessionActivityStatus(_:labels:)`, `sendFromComposer` and `ArtifactRecord.previewKind`. The target now depends on RightKitLiveActivity.
 - RightKitIntents: `externalLinksNeedConsent(origin:)`, `WorkspaceDeepLinkRouteParser.url(for:)`, `WorkspaceDeepLinkRoute.sessionID` and `PendingDeepLinkRouter.resolvePendingSession`. The target now depends on RightKitStore.

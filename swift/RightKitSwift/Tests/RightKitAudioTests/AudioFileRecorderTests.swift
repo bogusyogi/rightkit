@@ -148,6 +148,21 @@ struct AudioFileRecorderStateTests {
         #expect(recording?.duration == 3)
     }
 
+    @Test func anUnreadableFileHasTheLengthOfTheClock() async throws {
+        let h = Harness()
+        defer { h.cleanup() }
+        let recorder = h.recorder()
+        try await recorder.start(to: h.url)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        h.lock.withLock { h.backend }?.simulateFinish(success: false)
+        guard case let .endedBySystem(reason, recording)? = await nextEvent(recorder) else {
+            Issue.record("expected endedBySystem")
+            return
+        }
+        #expect(reason == .encoderError)
+        #expect(try #require(recording).duration >= 0.2)
+    }
+
     private func writeSilence(seconds: Double, to url: URL) throws {
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
         let frames = AVAudioFrameCount(16_000 * seconds)
