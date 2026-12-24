@@ -122,6 +122,20 @@ async function main() {
     return 1;
   }
   const commit = commitUpdate(ROOT, staged.own, `chrome: Chrome for Testing ${version} (current Stable), daily update\n\nscripts/ci/chrome-autoupdate.mjs: every pin moved to Google's Stable with archive and executable digests from the\nofficial downloads (chrome-update.mjs --apply); pins agree; publish contract tests and the qa-chrome type check pass.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, ["-c", "user.name=Adrian D'souza", "-c", "user.email=adrian@orthiclabs.com"]);
+  // Push only the update's own commit: a failed commit, an edit that slipped into it or a commit someone else made
+  // on top of `before` must not be published.
+  if (commit.code !== 0) {
+    git("reset", "-q", "--", ...staged.own);
+    revert();
+    fileIssue(`Chrome for Testing ${version}: commit failed; pin not moved`, `\`\`\`\n${tail(commit.out, 30)}\n\`\`\``);
+    return 1;
+  }
+  const edited = ledger.edited();
+  if (edited.length || git("rev-parse", "HEAD~1").out.trim() !== before) {
+    log("refused", { edited, head: git("rev-parse", "--short", "HEAD").out.trim() });
+    fileIssue(`Chrome for Testing ${version}: committed but not pushed`, `The primary checkout changed while the update committed:\n\n\`\`\`\n${edited.join("\n")}\n\`\`\``);
+    return 1;
+  }
   const push = git("push", "origin", "main");
   log("commit", { commit: commit.code, push: push.code, head: git("rev-parse", "--short", "HEAD").out.trim() });
   if (commit.code !== 0 || push.code !== 0) { fileIssue(`Chrome for Testing ${version}: commit or push failed`, `\`\`\`\n${tail(commit.out + push.out, 30)}\n\`\`\``); return 1; }
