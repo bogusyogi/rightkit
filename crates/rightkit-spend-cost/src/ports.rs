@@ -75,6 +75,18 @@ impl From<rusqlite::Error> for StoreError {
 
 pub type StoreResult<T> = Result<T, StoreError>;
 
+/// The variance acknowledgement [`CostStore::put_variance_ack`] stores for one route and month.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VarianceAckRow<'a> {
+    pub scope: &'a Scope,
+    pub month: &'a str,
+    pub route_id: &'a str,
+    pub measured_micro: i64,
+    pub forecast_micro: i64,
+    pub acknowledged_at: &'a str,
+    pub note: &'a str,
+}
+
 /// The app's own tables, beside the ledger's `spend_*` tables in one database. Every call gets the
 /// connection that holds the ledger's transaction, so its rows commit or roll back with it.
 pub trait CostStore {
@@ -159,16 +171,5 @@ pub trait CostStore {
         route_id: &str,
     ) -> StoreResult<Option<(i64, Option<i64>)>>;
     /// Insert or replace.
-    #[allow(clippy::too_many_arguments)]
-    fn put_variance_ack(
-        &self,
-        conn: &Connection,
-        scope: &Scope,
-        month: &str,
-        route_id: &str,
-        measured_micro: i64,
-        forecast_micro: i64,
-        acknowledged_at: &str,
-        note: &str,
-    ) -> StoreResult<()>;
+    fn put_variance_ack(&self, conn: &Connection, ack: &VarianceAckRow<'_>) -> StoreResult<()>;
 }

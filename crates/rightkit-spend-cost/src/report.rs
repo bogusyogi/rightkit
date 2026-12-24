@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use rightkit_spend::rusqlite::Connection;
 use rightkit_spend::ReservationState;
 
-use crate::ports::{CostStore, Host, MoneyWrite, Scope};
+use crate::ports::{CostStore, Host, MoneyWrite, Scope, VarianceAckRow};
 use crate::price::INFRA_UNITS;
 use crate::{month_ok, non_empty, CostBook, CostError, Result};
 
@@ -202,13 +202,15 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
         let acknowledged_at = self.host.format_instant(self.host.now());
         self.store.put_variance_ack(
             &tx,
-            scope,
-            month,
-            route_id,
-            measured,
-            forecast,
-            &acknowledged_at,
-            note.trim(),
+            &VarianceAckRow {
+                scope,
+                month,
+                route_id,
+                measured_micro: measured,
+                forecast_micro: forecast,
+                acknowledged_at: &acknowledged_at,
+                note: note.trim(),
+            },
         )?;
         tx.commit()?;
         Ok(VarianceAck {

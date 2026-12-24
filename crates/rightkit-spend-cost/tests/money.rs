@@ -7,7 +7,7 @@ use rightkit_spend::rusqlite::{params, Connection, OptionalExtension, Row};
 use rightkit_spend::ReservationState;
 use rightkit_spend_cost::{
     CostBook, CostStore, Host, MoneyWrite, NewPrice, NotCharged, Price, ReserveRequest,
-    SafetyFactor, Scope, StoreResult, PRICE_MAX_AGE_DAYS,
+    SafetyFactor, Scope, StoreResult, VarianceAckRow, PRICE_MAX_AGE_DAYS,
 };
 
 const DAY: i64 = 86_400;
@@ -266,28 +266,18 @@ impl CostStore for Tables {
             )
             .optional()?)
     }
-    fn put_variance_ack(
-        &self,
-        conn: &Connection,
-        scope: &Scope,
-        month: &str,
-        route_id: &str,
-        measured_micro: i64,
-        forecast_micro: i64,
-        acknowledged_at: &str,
-        note: &str,
-    ) -> StoreResult<()> {
+    fn put_variance_ack(&self, conn: &Connection, ack: &VarianceAckRow<'_>) -> StoreResult<()> {
         conn.execute(
             "INSERT OR REPLACE INTO variance_acks VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
-                scope.venture,
-                scope.channel,
-                month,
-                route_id,
-                measured_micro,
-                acknowledged_at,
-                note,
-                forecast_micro
+                ack.scope.venture,
+                ack.scope.channel,
+                ack.month,
+                ack.route_id,
+                ack.measured_micro,
+                ack.acknowledged_at,
+                ack.note,
+                ack.forecast_micro
             ],
         )?;
         Ok(())

@@ -33,7 +33,7 @@ use rightkit_spend::{Allowance, Ledger, Outcome, Reservation};
 
 pub use error::{CostError, Result};
 pub use flow::{AllowanceView, NotCharged, ReserveRequest, Settled, Shown};
-pub use ports::{CostStore, Host, MoneyWrite, Scope, StoreError, StoreResult};
+pub use ports::{CostStore, Host, MoneyWrite, Scope, StoreError, StoreResult, VarianceAckRow};
 pub use price::{
     Ceiling, NewPrice, Price, PriceView, SafetyFactor, DISPATCH_UNITS, INFRA_UNITS,
     PRICE_MAX_AGE_DAYS, PRICE_UNITS,
