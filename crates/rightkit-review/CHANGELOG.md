@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.2 (unreleased)
+- Additive (feature `render-qa`): `render_qa::critic::run_stdio(program)`, the critic as a process, so a host can ship it in its own binary. `rightkit-render-critic` calls it. Not compiled.
 - Extracting a thumbnail no longer calls `rightkit_fs::sweep_stale_temps` on the output folder: that call removes nothing, so behaviour is unchanged. Not compiled.
 
 ## 0.6.1

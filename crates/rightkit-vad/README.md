@@ -4,7 +4,7 @@ Product-neutral voice activity detection for Right Suite apps. It owns the Siler
 
 **Use it** to find speech spans in 16 kHz mono audio, or to get per-frame speech decisions in a live stream.
 
-**Do not use it** as a transcriber, a speaker detector, or a model downloader. Supply the Silero model yourself. The crate does not bundle or select the model.
+**Do not use it** as a transcriber, a speaker detector, or a model downloader. Supply the Silero model yourself, or turn on `bundled-model` for the v5 16 kHz model as `SILERO_VAD_16K` (MIT, `assets/NOTICE.txt`).
 
 ## Layers
 

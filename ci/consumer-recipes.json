@@ -3399,7 +3399,7 @@
       "pkId": "PK18",
       "id": "ci/consumers/rightkit-transcript/src/main.rs",
       "files": {
-        "Cargo.toml": "4eaaf03467a7b9487025a870f9853e5334839767df081d57d32632c0769c0a25",
+        "Cargo.toml": "4a890ead194b65a645c53b1fa8c5f8357c4c9c0efaefa9a9487a114428a8f2eb",
         "README.md": "f8294916cab1e38b6038879e02b161f2b42c907741ef32e16a37f7f3a1e7b492",
         "src/main.rs": "e5f9dc04a125096b79f4fd9063c00111860eb5d6ee613670722ebfe9f65b487c"
       }
@@ -3445,7 +3445,7 @@
       "pkId": "PK18",
       "id": "ci/consumers/rightkit-vad/src/main.rs",
       "files": {
-        "Cargo.toml": "a9f6bf8902381ff7ff83b6c06436adec94e6b09f6b23bea1d7727ef30b1ccd3c",
+        "Cargo.toml": "ab34bdec81432d83627756be2a69b4ea99dd546fb3e6c59628b12272c4384d92",
         "README.md": "bb8f1be94b65de701cf26f95c148b3df95b60f1b2d136ece93f34d7126416604",
         "src/main.rs": "e485e400ac52fbdaa88d4c8e7533ca8ed5e2fa2d405ef73e397fa5328281ef58"
       }
@@ -3517,7 +3517,7 @@
       "pkId": "PK57",
       "id": "ci/consumers/rightkit-autoedit/src/main.rs",
       "files": {
-        "Cargo.toml": "dd70c10a8524a4dadcc3c5b06c4bd96372110014cb2d1a87929ccddea3d7e49f",
+        "Cargo.toml": "005987fd3a490b88e899ea11961fcfbc1abcb433c60ec7f2fa265d9218840966",
         "README.md": "36a3ad7c3bc0e7ca6e494d920f446121ae5a979f8cba5abb14b085779d144ea8",
         "src/main.rs": "72014570cf4ddb9c3db3ecbf468af2e82033642a812bf71de50ea06aeea08098"
       }
@@ -3526,7 +3526,7 @@
       "pkId": "PK58",
       "id": "ci/consumers/rightkit-reframe/src/main.rs",
       "files": {
-        "Cargo.toml": "51507d5c007ede2fc9047e7433de9b7857ce782d3f38e29ee1b715ee829d092a",
+        "Cargo.toml": "109546fac9154ff897bac2f7438edf3881c916ee9874e252115bbab8eb75374e",
         "README.md": "375309718b38c6fac678d543e50013cc1b6cd598a4f1c9124912ef70063957a0",
         "src/main.rs": "d496b52275c2f1d8ff2e810bf8061672f337e100d751165486932271395ba5c7"
       }
@@ -5239,6 +5239,15 @@
         "Cargo.toml": "549b9fa031b98936ff1ba71b0a472403e0c1d8d9590f193916c657f683b6b755",
         "README.md": "913bd6889998fb309d3a2c22e46c59bb179680b3515219a372a07d692c5b88b3",
         "src/main.rs": "707a4cdfd6195f5d64ff70705e699887a3a146e6e32956f70da803f386b0b2e3"
+      }
+    },
+    "rightkit-transcribe": {
+      "pkId": "PK301",
+      "id": "ci/consumers/rightkit-transcribe/src/main.rs",
+      "files": {
+        "Cargo.toml": "2ea59cea8a110904a11aba6639848a7677495deea105ec29a7bcf762aa56fea6",
+        "README.md": "a1c4d5f803acfa1bab41c941c7ebdcf61b289bb348218b82b03278fcfe2d1e2d",
+        "src/main.rs": "118c211c0e972d378bf6be287a82412e65b3975594621a3f72b22ece0fb703e5"
       }
     }
   }

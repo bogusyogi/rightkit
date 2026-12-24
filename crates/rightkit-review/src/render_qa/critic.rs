@@ -12,8 +12,9 @@
 //! `RepairCap` times and stops at `StopReason::RepairCapReached`, keeping the last input
 //! for inspection.
 
-use std::io;
+use std::io::{self, Read};
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::time::Duration;
 
 use crate::{disposition, Disposition, Finding, RepairCap, StopReason, Verdict};
@@ -168,6 +169,34 @@ pub fn judge(input: &CriticInput) -> Vec<Finding> {
         });
     }
     findings
+}
+
+/// The critic as a process: a [`CriticInput`] as JSON on stdin, the findings as JSON on stdout,
+/// exit 2 when it cannot read or answer. A host that ships its own critic binary calls this from
+/// `main`; `program` names it in errors.
+pub fn run_stdio(program: &str) -> ExitCode {
+    let mut raw = String::new();
+    if let Err(e) = std::io::stdin().read_to_string(&mut raw) {
+        eprintln!("{program}: cannot read stdin: {e}");
+        return ExitCode::from(2);
+    }
+    let input: CriticInput = match serde_json::from_str(&raw) {
+        Ok(input) => input,
+        Err(e) => {
+            eprintln!("{program}: invalid input: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    match serde_json::to_string(&judge(&input)) {
+        Ok(json) => {
+            println!("{json}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{program}: cannot encode findings: {e}");
+            ExitCode::from(2)
+        }
+    }
 }
 
 fn gap_check(

@@ -11131,7 +11131,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-autoedit"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "blake3",
  "chrono",
@@ -13724,7 +13724,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-reframe"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "rightkit-ffmpeg",
@@ -14298,8 +14298,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-transcribe"
+version = "0.1.0"
+dependencies = [
+ "rightkit-ffmpeg",
+ "rightkit-fs",
+ "rightkit-onnx",
+ "rightkit-speech-client",
+ "rightkit-transcript",
+ "rightkit-vad",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rightkit-transcript"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -14369,7 +14382,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vad"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rightkit-onnx",
 ]

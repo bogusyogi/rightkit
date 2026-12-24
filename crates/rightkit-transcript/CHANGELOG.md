@@ -3,7 +3,11 @@
 All notable changes to `rightkit-transcript`. Versions follow Cargo semver; while the
 version is `0.x`, a minor bump may carry breaking changes.
 
-## 0.4.2 (unpublished)
+## 0.4.3
+
+- Additive: module `finalize` (`finalize_words`): a recogniser's word timings as contract words, with inferred ends refined by voice activity, moved from CutRight's speech crate. Not compiled.
+
+## 0.4.2
 
 - Added `export::subtitle_timestamp(ms, separator)`, re-exported at the crate root (#1095). It is the one `HH:MM:SS<sep>mmm` formatter that `to_srt` (`,`) and `to_vtt` (`.`) use; consumers can drop their own copies for whisper-compatible `timestamps` JSON.
 
