@@ -268,6 +268,21 @@ pub struct PasteTarget {
     pub default: bool,
 }
 
+impl PasteTarget {
+    /// Whether to mark it as the default: an offline one shows its route instead.
+    pub fn marked_default(&self) -> bool {
+        self.default && !self.device.is_offline()
+    }
+}
+
+/// What a panel says about the service when no transfer is running.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    Off,
+    Starting,
+    Error(String),
+}
+
 struct Pending {
     paths: Vec<PathBuf>,
     text: Option<String>,
@@ -1270,6 +1285,43 @@ impl<H: Host> Model<H> {
         } else {
             Ring::Starting
         }
+    }
+
+    /// The card to put up. A passing confirmation stays down while notices are off.
+    pub fn popup_prompt(&self, notices: bool) -> Option<&Prompt> {
+        let wanted = notices || !self.is_toast();
+        self.prompt().filter(|_| wanted)
+    }
+
+    /// Something from a peer is on show that should draw the eye.
+    pub fn incoming_news(&self, notices: bool) -> bool {
+        matches!(self.card, Card::Incoming(_) | Card::Message(_)) || (self.is_toast() && notices)
+    }
+
+    /// The line about the service; `None` while it is on, answering and without an error.
+    pub fn status(&self) -> Option<Status> {
+        if !self.enabled {
+            return Some(Status::Off);
+        }
+        match self.fresh() {
+            None => Some(Status::Starting),
+            Some(live) => live.error.clone().map(Status::Error),
+        }
+    }
+
+    /// The last chat message's outcome and time, when this computer sent it and it was refused or
+    /// its fate is unknown.
+    pub fn failed_chat(&self) -> Option<(&str, u64)> {
+        self.fresh()
+            .filter(|l| l.chat_enabled)
+            .and_then(|l| l.chat.as_ref())
+            .filter(|c| c.sent && (c.outcome == "refused" || c.outcome == "unknown"))
+            .map(|c| (c.outcome.as_str(), c.at_ms))
+    }
+
+    /// Sharing is on and the service is answering, so there is something to list.
+    pub fn lists_live(&self) -> bool {
+        self.enabled && self.fresh().is_some()
     }
 
     /// The newest transfer still running.

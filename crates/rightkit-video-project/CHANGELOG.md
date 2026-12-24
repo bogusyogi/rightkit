@@ -6,6 +6,7 @@
 - Security (`bundle`, against the code it replaces): import accepted members export never writes, including `exports/batches/*.json`, `renders/`, `qa/` and lock files; two members that land on one file; and source records naming files the bundle does not carry. All are refused.
 - Security (`bundle`): import opened and hashed whatever path the manifest named, so a network path handed the person's sign-in to that server; such a path is reported `network_path` and not opened.
 - Security (`bundle`): no bound on the manifest, on JSON members read whole, on member count or on total size; `BundleLimits` bounds each.
+- Security: a batch state file, which an imported project can carry, could name a cover or output key outside the batch, so choosing a new cover deleted or wrote that file. Such a state file is now refused. Not compiled.
 
 ## 0.1.4 (unpublished)
 
