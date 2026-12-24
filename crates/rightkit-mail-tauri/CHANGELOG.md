@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (unpublished)
+- **Breaking:** `UpdateConfig` is the product key alone; the check hosts, artifact hosts and path come from the suite API contract. `shell::update_check_hosts` is re-exported for an app to check its updater endpoint. Not compiled.
 - Fix: the native updater accepted only the key in `plugins.updater.pubkey`, so a release signed by a rotated suite key would not verify. It now accepts the keys the suite contract lists, and refuses a release whose key is not listed even when `pubkey` names it. Not compiled.
 - Added: the command `merge_contacts`. Not compiled. (audit 029-1)
 - Fix: the shell shows the main window at start. It is created hidden and nothing showed it. A login start (`--background`) and a hidden QA session still keep it hidden. (bogusyogi/mailright#81)

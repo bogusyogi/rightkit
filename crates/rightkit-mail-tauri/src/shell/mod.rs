@@ -19,6 +19,8 @@ use rightkit_mail_engine::host::MailHostConfig;
 pub use legal::LegalConfig;
 pub use plugin::MenuConfig;
 pub use run::run;
+/// The hosts an update check may go to; an app's `plugins.updater.endpoints` must name one.
+pub use rightkit_license::suite_api::update_check_hosts;
 pub use services::UpdateConfig;
 pub use settings::SettingsConfig;
 
