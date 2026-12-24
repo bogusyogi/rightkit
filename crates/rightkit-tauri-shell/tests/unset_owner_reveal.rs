@@ -11,13 +11,7 @@ fn a_tester_session_without_an_owner_reveal_is_hidden() {
             .build()
             .plugin()
     };
-    std::env::remove_var("RIGHTKIT_QA_HIDDEN");
     drop(plugin(false));
-    assert!(!lifecycle::qa_hidden() && !lifecycle::qa_background());
-
-    std::env::set_var("RIGHTKIT_QA_HIDDEN", "1");
-    assert!(lifecycle::qa_hidden() && lifecycle::qa_background());
-    std::env::remove_var("RIGHTKIT_QA_HIDDEN");
     assert!(!lifecycle::qa_hidden() && !lifecycle::qa_background());
 
     drop(plugin(true));

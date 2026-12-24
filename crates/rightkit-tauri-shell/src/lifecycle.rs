@@ -100,15 +100,13 @@ pub(crate) fn note_tester() {
     TESTER_DRIVES.store(true, Ordering::SeqCst);
 }
 
-/// The host's [`set_owner_reveal`] answer. Without one, a session a tester drives, one an
-/// extension presents as hidden, or a `RIGHTKIT_QA_HIDDEN=1` launch holds back both reveals; the
-/// person's own holds back neither.
+/// The host's [`set_owner_reveal`] answer. Without one, a session a tester drives or one an
+/// extension presents as hidden holds back both reveals; the person's own holds back neither.
 fn owner_reveal() -> (bool, bool) {
     OWNER_REVEAL.get().map_or_else(
         || {
-            let closed = TESTER_DRIVES.load(Ordering::SeqCst)
-                || crate::startup_extension::hidden()
-                || env_equals(std::env::var_os("RIGHTKIT_QA_HIDDEN").as_deref(), "1");
+            let closed =
+                TESTER_DRIVES.load(Ordering::SeqCst) || crate::startup_extension::hidden();
             (closed, closed)
         },
         |answer| answer(),
