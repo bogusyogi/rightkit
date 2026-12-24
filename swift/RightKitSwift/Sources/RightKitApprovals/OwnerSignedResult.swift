@@ -9,6 +9,7 @@ extension OwnerApprovalSigning {
     private static func rejected(_ reason: String) -> [String: String] { ["status": "rejected", "reason": reason] }
 
     /// `op` is `settings`, `approve`, `recover` or a device operation, which alone shows `reason`.
+    @MainActor
     public static func signedResult(
         _ command: [String: Any], reason: String, approveReason: String,
         settings: ([String: Any]) -> OwnerSettingsChange?, engineRefused: (EngineError) -> Void
@@ -32,6 +33,7 @@ extension OwnerApprovalSigning {
     }
 
     /// Binds the enrolled owner key to this device: `{"status": "bound"}` or a rejection.
+    @MainActor
     public static func bindResult(_ command: [String: Any], reason: String) async -> [String: String] {
         guard command["op"] is String, command["challenge"] is String, command["client"] is String
         else { return rejected("invalid") }
@@ -46,6 +48,7 @@ extension OwnerApprovalSigning {
     }
 
     /// nil when the command is incomplete.
+    @MainActor
     private static func signature(
         _ command: [String: Any], reason: String, approveReason: String,
         settings: ([String: Any]) -> OwnerSettingsChange?
