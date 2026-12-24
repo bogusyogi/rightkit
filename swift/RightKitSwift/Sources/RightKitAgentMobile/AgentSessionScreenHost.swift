@@ -114,6 +114,7 @@ public struct AgentSessionScreenLabels: Sendable {
     public var chatStillRunning: String
     public var accountMissing: String
     public var workspaceMissing: String
+    public var trustUndecided: String
     public var generalChatUnavailable: String
     public var noCheckpoint: String
     public var forkNotResumable: String
@@ -145,6 +146,7 @@ public struct AgentSessionScreenLabels: Sendable {
         chatStillRunning: String,
         accountMissing: String,
         workspaceMissing: String,
+        trustUndecided: String,
         generalChatUnavailable: String,
         noCheckpoint: String,
         forkNotResumable: String,
@@ -175,6 +177,7 @@ public struct AgentSessionScreenLabels: Sendable {
         self.chatStillRunning = chatStillRunning
         self.accountMissing = accountMissing
         self.workspaceMissing = workspaceMissing
+        self.trustUndecided = trustUndecided
         self.generalChatUnavailable = generalChatUnavailable
         self.noCheckpoint = noCheckpoint
         self.forkNotResumable = forkNotResumable

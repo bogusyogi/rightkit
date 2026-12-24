@@ -30,6 +30,9 @@ extension AgentSessionScreenModel {
         startError = nil
         guard let workspace = workspaceForStart(host.workspaces), let selectedModelId else { return }
         guard let account = host.providers.accounts.first(where: { $0.id == selectedAccountId }) else { return }
+        guard await settleTrust(of: workspace, host: host) else { return }
+        // Another chat may have been opened while the question was up.
+        guard model.currentSessionId == nil else { return }
 
         do {
             let credentials = try await bootstrapCredentials(for: account, host: host)
@@ -82,6 +85,12 @@ extension AgentSessionScreenModel {
         permissionMode = AgentPermissionMode.stored(record.permissionMode).rawValue
         reasoningEffort = record.reasoningEffort ?? "auto"
         activeWorkspace = workspace
+        guard await settleTrust(of: workspace, host: host) else {
+            if model.currentSessionId == record.id { startError = labels.trustUndecided }
+            return
+        }
+        // Another chat may have been opened while the question was up.
+        guard model.currentSessionId == record.id else { return }
         do {
             let credentials = try await bootstrapCredentials(for: account, host: host)
             try await launch(record, model: record.model, account: account, workspace: workspace,
@@ -89,6 +98,22 @@ extension AgentSessionScreenModel {
         } catch {
             startError = Self.describe(error)
         }
+    }
+
+    private func settleTrust(of workspace: LocalWorkspace, host: AgentSessionScreenHost) async -> Bool {
+        await trustQuestion.settle(
+            workspace, generalChatSource: labels.generalChatSource, decisions: host.workspaceTrust)
+    }
+
+    /// A session keeps the trust it started with, so a changed decision for its project starts it again.
+    /// Granting trust waits for a running turn; taking it away does not.
+    public func trustChanged(for workspaceID: String, host: AgentSessionScreenHost) async {
+        guard activeWorkspace?.id == workspaceID, let id = model.currentSessionId,
+              !model.isTurnActive || !host.workspaceTrust.isTrusted(workspaceID) else { return }
+        if !homeVisible { host.drafts.save(composer, scope: host.draftScope(id)) }
+        await model.shutDown()
+        guard !homeVisible, let record = host.sessions.record(id: id) else { return }
+        await resume(record, host: host)
     }
 
     private func resumeTarget(

@@ -12,6 +12,7 @@ import RightKitLLM
 public final class AgentSessionScreenModel {
     public let model: AgentConversationModel
     public let labels: AgentSessionScreenLabels
+    public let trustQuestion = WorkspaceTrustQuestion()
 
     public var selectedAccountId: String?
     public var selectedWorkspaceId: String?
