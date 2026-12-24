@@ -9,6 +9,7 @@
 - Windows `win::spot_target`: the frontmost window of a named app and its focused control. Moved from Pulse's `windows/src/spot_takeover.rs`. Not compiled.
 - Windows `win::console_tab::focus`: bring forward the console window or terminal tab that runs a process. Moved from Pulse's `windows/src/terminal_focus.rs`. Not compiled.
 - Windows `win::shown_chat::send_into_shown_chat`: show one conversation of a desktop chat app while its owner is idle, run the send step and give the foreground back. Moved from Pulse's `windows/src/phone_typing.rs`. Not compiled.
+- Additive, moved from a host. `win::shown_chat::serve_typing` with `TypingQueue` and `TypingPlan`: takes typing requests, types them and reports each outcome, trying the report once more after 500 ms. Depends on `rightkit-wait` on Windows. Not compiled or run.
 
 ## 0.7.14
 
