@@ -46,8 +46,13 @@ private final class Island: RightKitIslandPointerHost {
 }
 
 @MainActor
+private final class Drawn {
+    var card: Int?
+}
+
+@MainActor
 final class IslandTests: XCTestCase {
-    private func folding(_ island: Island) -> RightKitFoldingOverlay {
+    private func makeFolding(_ island: Island) -> RightKitFoldingOverlay {
         let folding = RightKitFoldingOverlay(timing: .init(
             foldAfter: 0.25, hideAfter: 0.3, hideSettles: 0.45, leastNotice: 0.5, focusGrace: 2))
         folding.host = island
@@ -55,7 +60,7 @@ final class IslandTests: XCTestCase {
     }
 
     private func pointer(_ island: Island) -> RightKitIslandPointer {
-        let pointer = RightKitIslandPointer(folding: folding(island), cursor: RightKitPushedCursor { _ in },
+        let pointer = RightKitIslandPointer(folding: makeFolding(island), cursor: RightKitPushedCursor { _ in },
                                             hoverGrace: 0.12, previewDwell: 0.25, pollActive: 0.3, pollIdle: 1)
         pointer.host = island
         return pointer
@@ -117,39 +122,38 @@ final class IslandTests: XCTestCase {
     }
 
     private func card(_ presence: RightKitOfferedCard<Int>.Presence, _ island: Island,
-                      _ folding: RightKitFoldingOverlay, up: @escaping @MainActor () -> Int?,
-                      put: @escaping @MainActor (Int?) -> Void) -> RightKitOfferedCard<Int> {
-        RightKitOfferedCard(presence, folding: folding, current: up, put: put, remove: { put(nil) },
-                            arrived: {}, changed: {}, left: {})
+                      _ folding: RightKitFoldingOverlay, _ drawn: Drawn) -> RightKitOfferedCard<Int> {
+        RightKitOfferedCard(presence, folding: folding, current: { drawn.card }, put: { drawn.card = $0 },
+                            remove: { drawn.card = nil }, arrived: {}, changed: {}, left: {})
     }
 
     func testAHiddenIslandKeepsAWaitingCardBack() {
         let island = Island()
-        let folding = folding(island)
-        var up: Int?
-        let offered = card(.waitsWhileHidden, island, folding, up: { up }, put: { up = $0 })
+        let folding = makeFolding(island)
+        let drawn = Drawn()
+        let offered = card(.waitsWhileHidden, island, folding, drawn)
         offered.offer(7)
-        XCTAssertEqual(up, 7)
+        XCTAssertEqual(drawn.card, 7)
         offered.follow(.hidden) { folding.set(.hidden) }
-        XCTAssertNil(up)
+        XCTAssertNil(drawn.card)
         offered.follow(.onHover) { folding.set(.onHover) }
-        XCTAssertEqual(up, 7)
+        XCTAssertEqual(drawn.card, 7)
     }
 
     func testACardThatComesOnScreenIsRefusedWithoutAPanel() {
         let island = Island()
         island.hasPanel = false
-        let folding = folding(island)
-        var up: Int?
-        XCTAssertFalse(card(.comesOnScreen, island, folding, up: { up }, put: { up = $0 }).offer(1))
-        XCTAssertNil(up)
+        let folding = makeFolding(island)
+        let drawn = Drawn()
+        XCTAssertFalse(card(.comesOnScreen, island, folding, drawn).offer(1))
+        XCTAssertNil(drawn.card)
     }
 
     func testANoticeNeedsAPanel() {
         let island = Island()
         island.hasPanel = false
         var put = false
-        XCTAssertFalse(folding(island).putNotice(for: 1, heldByTool: { false }) { put = true })
+        XCTAssertFalse(makeFolding(island).putNotice(for: 1, heldByTool: { false }) { put = true })
         XCTAssertFalse(put)
     }
 
