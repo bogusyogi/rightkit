@@ -162,7 +162,7 @@ pub static TABLE: [Spec; 31] = [
             with `=`; only `formula` is a formula. A new PDF cannot be made, and macro-enabled, \
             encrypted and other formats are refused. `expectSha256` refuses an edit if the file \
             changed since it was read (docs_read does not return a hash; files_info with sha256 \
-            true does). The answer says what was kept or lost (`losses`). Needs the documents \
+            true does, unless the file holds a secret). The answer says what was kept or lost (`losses`). Needs the documents \
             switch (remoteDocs) and the files-change switch (remoteFilesWrite), both off by \
             default, and one approval from the user on this computer per call: the first call \
             answers approval_required with a request id; once the user approves it in {app}, \

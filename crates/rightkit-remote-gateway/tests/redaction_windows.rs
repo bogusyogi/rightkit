@@ -303,7 +303,18 @@ fn a_sign_in_code_is_masked_in_every_part_of_its_mail() {
             "Enter this code:\n\n  482-913\n",
             "482-913",
         ),
-        ("Your one-time passcode", "Use K7Q2ZP to continue", "K7Q2ZP"),
+        ("Your passcode", "Use K7Q2ZP to continue", "K7Q2ZP"),
+        ("Password reset", "Password reset code: 482913", "482913"),
+        ("Hello", "Enter 482913 to sign in", "482913"),
+        ("Votre code de v\u{e9}rification", "482913", "482913"),
+        ("Ihr Sicherheitscode", "482 913", "482 913"),
+        ("Your code", "4 8 2 9 1 3", "4 8 2 9 1 3"),
+        ("Your code is ABC-123", "", "ABC-123"),
+        (
+            "Welcome",
+            "https://acme.test/in?oobCode=aBcd_Efgh&lang=en",
+            "aBcd_Efgh",
+        ),
     ] {
         let codes = redact::sign_in_codes(&format!("{subject}\n{body}"));
         assert!(
@@ -322,7 +333,8 @@ fn numbers_in_other_mail_stay() {
     for text in [
         "Invoice 20418 of 2026 is attached. Discount code SAVE20 ends Friday.",
         "Please confirm the meeting on 24 December 2026, room 4120.",
-        "The postcode is 560001.",
+        "The postcode is 560001. The zip code: 94107",
+        "Confirmation code sent with your booking of 24 December, a stay until 27 December 2026.",
     ] {
         let codes = redact::sign_in_codes(text);
         assert_eq!(codes, Vec::<String>::new(), "{text}");

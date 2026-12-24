@@ -80,7 +80,7 @@ impl Untrusted {
     /// From here on the fields are those of `mail`.
     fn begin_mail(&mut self, mail: &FetchedMessage) {
         let body = mail.body_plain.as_deref().unwrap_or_default();
-        let whole = clean(&[&mail.from_name, &mail.subject, &mail.snippet, body].join("\n"));
+        let whole = clean(&[mail.subject.as_str(), &mail.snippet, body].join("\n"));
         self.codes = redact::sign_in_codes(&whole);
     }
 
