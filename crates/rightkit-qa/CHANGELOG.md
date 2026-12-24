@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.11.0
+- `clipboard::preserving` refuses a clipboard that holds a picture or a file, as BLOCKED, and changes nothing. It read them as an empty text and put that back, so the owner's copied picture or file was lost.
 - Breaking: removed `capture_journey`, `desktop_delivery`, `event_log`, `frametrace`, `journey`, `onboarding_qa`, `page_audit`, `proof`, `soak` and `tart`. No app used them; QA is written in Go (`qa/go`). The unused script `qa/go/measure/channel_priority.py` went with them.
 - `Scenario::load` refuses a step with `always` or `when` and names the file and the step. Both were ignored: a restore step marked `always` did not run after a failure, and a `when` step ran every time (bogusyogi/prana#774).
 - More journey pieces moved out of an app, additive. Names, selectors and words come from the caller:

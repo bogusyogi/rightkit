@@ -42,11 +42,56 @@ pub fn round_trip(probe: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Runs `body`, then puts the pasteboard's earlier text back whatever `body` answered. Non-text contents are not kept.
-/// The earlier text is read before `body` runs; when it cannot be read, `body` does not run.
+/// Runs `body`, then puts the pasteboard's earlier text back whatever `body` answered. A pasteboard that holds a
+/// picture, a file or anything else `write` could not put back is refused as `BLOCKED`, and `body` does not run. The
+/// formatting of a text is not kept.
 pub fn preserving<T>(body: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    refuse_what_a_text_cannot_restore()?;
     let prior = read()?;
     then_restore(body(), || write(&prior))
+}
+
+#[cfg(target_os = "macos")]
+fn refuse_what_a_text_cannot_restore() -> Result<(), String> {
+    let info = crate::desktop_mac::osascript("clipboard info")
+        .map_err(|error| format!("read the clipboard's types: {error}"))?;
+    match unsaved(&info) {
+        Some(name) => Err(format!(
+            "BLOCKED: the clipboard holds {name}, which this journey could not put back; copy some text, then run it again"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// `read` refuses here.
+#[cfg(not(target_os = "macos"))]
+fn refuse_what_a_text_cannot_restore() -> Result<(), String> {
+    Ok(())
+}
+
+/// What a text could not put back, from AppleScript's `clipboard info`: each type's name followed by its size. The same
+/// rule as `kindsOf` and `unsaved` in `qa/go/clipboard`.
+#[cfg(any(target_os = "macos", test))]
+fn unsaved(info: &str) -> Option<&'static str> {
+    let mut held = info
+        .trim()
+        .split(", ")
+        .step_by(2)
+        .filter(|name| !name.is_empty())
+        .peekable();
+    held.peek()?;
+    let mut text = false;
+    for name in held {
+        match name {
+            "string" | "Unicode text" | "«class utf8»" | "«class ut16»" => text = true,
+            "«class furl»" | "file URL" | "alias" => return Some("a file"),
+            "TIFF picture" | "GIF picture" | "JPEG picture" | "picture" | "«class PNGf»"
+            | "«class 8BPS»" | "«class BMP »" | "«class TPIC»" | "«class icns»"
+            | "«class PDF »" | "«class jp2 »" | "«class heic»" => return Some("a picture"),
+            _ => {}
+        }
+    }
+    (!text).then_some("something that is not text")
 }
 
 /// The body's error wins; a failed restore fails a body that passed.
@@ -73,6 +118,29 @@ mod tests {
         assert!(restored);
         let unrestored = then_restore(Ok(()), || Err("restore".to_owned()));
         assert_eq!(unrestored, Err("restore".to_owned()));
+    }
+
+    #[test]
+    fn only_a_text_or_an_empty_clipboard_can_be_put_back() {
+        for (info, want) in [
+            ("\n", None),
+            (
+                "«class utf8», 5, «class ut16», 12, string, 5, Unicode text, 10\n",
+                None,
+            ),
+            (
+                "«class HTML», 90, «class RTF », 40, «class utf8», 5\n",
+                None,
+            ),
+            (
+                "«class furl», 20, «class utf8», 5, string, 5\n",
+                Some("a file"),
+            ),
+            ("TIFF picture, 1000, «class PNGf», 500\n", Some("a picture")),
+            ("«class abcd», 8\n", Some("something that is not text")),
+        ] {
+            assert_eq!(unsaved(info), want, "{info:?}");
+        }
     }
 
     #[test]
