@@ -100,10 +100,13 @@ pub fn window_text_harvest(budget_chars: usize) -> Vec<String> {
                     // wrap_under_create_rule owns the +1 from AXUIElementCopy…;
                     // the retained items are owned clones of the array entries.
                     use core_foundation::array::{
-                        CFArrayGetCount, CFArrayGetValueAtIndex, CFArrayRef,
+                        CFArrayGetCount, CFArrayGetTypeID, CFArrayGetValueAtIndex, CFArrayRef,
                     };
                     let children_owner =
                         core_foundation::base::CFType::wrap_under_create_rule(children);
+                    if children_owner.type_of() != CFArrayGetTypeID() {
+                        continue;
+                    }
                     let array = children_owner.as_CFTypeRef() as CFArrayRef;
                     let count = CFArrayGetCount(array);
                     for i in 0..count {

@@ -238,7 +238,7 @@ export interface AppSurfaceInputs<
   clearSelectedSessionSpec: () => Promise<void>;
 
   // Loose useState values owned by App.tsx.
-  permissionMode: PermissionMode;
+  permissionMode: PermissionMode | null;
   commands: CommandInfo[];
   runtimeTab: Runtime;
   setRuntimeTab: Dispatch<SetStateAction<Runtime>>;

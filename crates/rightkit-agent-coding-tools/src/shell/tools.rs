@@ -218,20 +218,37 @@ const PROTECTED_SNAPSHOT_MAX_BYTES: u64 = 2 * 1024 * 1024;
 
 type ProtectedFiles = std::collections::BTreeMap<std::path::PathBuf, Option<Vec<u8>>>;
 
+/// Whether the file at `path` still holds exactly `content`.
+fn file_holds(path: &std::path::Path, content: &[u8]) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.len() == content.len() as u64)
+        && std::fs::read(path).is_ok_and(|now| now == content)
+}
+
 /// State of the protected paths before a shell command, so changes made by the command can be
-/// undone. `None` content means the file was too large to hold; such a file is left alone.
+/// undone. `None` content means the file was too large, or past the file limit, to hold; such a
+/// file is left alone. Every file is named all the same: one that is not named here counts as
+/// created by the command.
 struct ProtectedSnapshot {
     files: ProtectedFiles,
+    /// Paths that could not be listed. Nothing under one is removed.
+    blind: Vec<std::path::PathBuf>,
 }
 
 impl ProtectedSnapshot {
-    fn collect(workspace: &std::path::Path) -> ProtectedFiles {
-        fn walk(path: &std::path::Path, out: &mut ProtectedFiles) {
-            if out.len() >= PROTECTED_SNAPSHOT_MAX_FILES {
-                return;
-            }
-            let Ok(meta) = std::fs::symlink_metadata(path) else {
-                return;
+    fn collect(workspace: &std::path::Path) -> (ProtectedFiles, Vec<std::path::PathBuf>) {
+        fn walk(
+            path: &std::path::Path,
+            out: &mut ProtectedFiles,
+            blind: &mut Vec<std::path::PathBuf>,
+        ) {
+            let meta = match std::fs::symlink_metadata(path) {
+                Ok(meta) => meta,
+                Err(error) => {
+                    if error.kind() != std::io::ErrorKind::NotFound {
+                        blind.push(path.to_path_buf());
+                    }
+                    return;
+                }
             };
             if meta.file_type().is_symlink() {
                 // A link is recorded by its target, never followed: a command must not be able
@@ -245,35 +262,46 @@ impl ProtectedSnapshot {
                 );
             } else if meta.is_dir() {
                 let Ok(entries) = std::fs::read_dir(path) else {
+                    blind.push(path.to_path_buf());
                     return;
                 };
-                for entry in entries.flatten() {
-                    walk(&entry.path(), out);
+                for entry in entries {
+                    match entry {
+                        Ok(entry) => walk(&entry.path(), out, blind),
+                        Err(_) => blind.push(path.to_path_buf()),
+                    }
                 }
             } else if meta.is_file() {
-                let content = (meta.len() <= PROTECTED_SNAPSHOT_MAX_BYTES)
+                let content = (out.len() < PROTECTED_SNAPSHOT_MAX_FILES
+                    && meta.len() <= PROTECTED_SNAPSHOT_MAX_BYTES)
                     .then(|| std::fs::read(path).ok())
                     .flatten();
                 out.insert(path.to_path_buf(), content);
             }
         }
         let mut out = std::collections::BTreeMap::new();
-        for relative in protected_paths() {
-            walk(&workspace.join(relative), &mut out);
+        let mut blind = Vec::new();
+        // Single files first, so a full folder does not use up the limit before them.
+        let mut paths: Vec<std::path::PathBuf> = protected_paths()
+            .iter()
+            .map(|relative| workspace.join(relative))
+            .collect();
+        paths.sort_by_key(|path| path.is_dir());
+        for path in paths {
+            walk(&path, &mut out, &mut blind);
         }
-        out
+        (out, blind)
     }
 
     fn take(workspace: &std::path::Path) -> Self {
-        Self {
-            files: Self::collect(workspace),
-        }
+        let (files, blind) = Self::collect(workspace);
+        Self { files, blind }
     }
 
     /// Put every protected file back as it was and remove ones the command created. Returns the
     /// workspace-relative paths that had been changed.
     fn undo_changes(&self, workspace: &std::path::Path) -> Vec<String> {
-        let after = Self::collect(workspace);
+        let (after, _) = Self::collect(workspace);
         let mut changed = Vec::new();
         let name = |path: &std::path::Path| {
             path.strip_prefix(workspace)
@@ -284,11 +312,22 @@ impl ProtectedSnapshot {
         for (path, now) in &after {
             match self.files.get(path) {
                 // Created by the command.
+                None if self.blind.iter().any(|folder| path.starts_with(folder)) => {
+                    changed.push(format!(
+                        "{} (not removed: its folder could not be listed before the command)",
+                        name(path)
+                    ));
+                }
                 None => {
                     let _ = std::fs::remove_file(path);
                     changed.push(name(path));
                 }
-                Some(Some(before)) if now.as_ref() != Some(before) => {
+                // `now` is `None` for a file past the limit in this second reading.
+                Some(Some(before))
+                    if now
+                        .as_ref()
+                        .map_or_else(|| !file_holds(path, before), |now| now != before) =>
+                {
                     // Remove first: the path may now be a link, and a write would follow it.
                     let _ = std::fs::remove_file(path);
                     if !before.starts_with(b"\0symlink:") {
@@ -316,13 +355,19 @@ impl ProtectedSnapshot {
     }
 }
 
+/// Whether the command goes on after the call returns: in the background or in a terminal.
+fn shell_outlives_call(args: &Value) -> bool {
+    args["run_in_background"].as_bool().unwrap_or(false)
+        || args["execution_channel"].as_str() == Some("pty")
+}
+
 /// Runs the shell command; with `set_shell_protect_config_files`, when content read earlier in
 /// this session is not the user's word (the state in which a typed write to these files is
 /// refused), a change the command made to a protected file is undone and reported.
 ///
-/// This covers a foreground command, checked when it returns. It does not stop a process the
-/// command leaves running, or a `run_in_background` command, from writing later: that needs the
-/// sandbox to deny the paths.
+/// The check is made when the command returns, so while this guard applies a command runs in the
+/// foreground only. It does not stop a process a foreground command leaves running from writing
+/// later: that needs the sandbox to deny the paths.
 pub(crate) async fn execute_shell(
     args: Value,
     ctx: &ToolContext,
@@ -353,6 +398,13 @@ async fn execute_shell_guarded(args: Value, ctx: &ToolContext, flavor: ShellFlav
             &ctx.content_provenance,
             ctx.durable_write_approved,
         );
+    if guarded && shell_outlives_call(&args) {
+        return ToolResult::error(format!(
+            "content read earlier in this session ({} from '{}') is not the user's instruction, so the command's changes to configuration files are checked when it returns. Run it in the foreground, without run_in_background or a PTY.",
+            ctx.content_provenance.origin.label(),
+            ctx.content_provenance.source
+        ));
+    }
     let snapshot = guarded.then(|| ProtectedSnapshot::take(&ctx.workspace_root));
     let result = execute_shell_unguarded(args, ctx, flavor).await;
     let Some(snapshot) = snapshot else {
@@ -379,7 +431,7 @@ async fn execute_shell_guarded(args: Value, ctx: &ToolContext, flavor: ShellFlav
 /// backslash escapes honoured, quotes removed). Leading `NAME=value` words and leading
 /// wrapper words are dropped; `source X` and `. X` become `("sh", [X])`; otherwise the first
 /// remaining word is the program and the rest are its arguments.
-fn clause_programs(cmd: &str) -> Vec<(String, Vec<String>)> {
+pub(crate) fn clause_programs(cmd: &str) -> Vec<(String, Vec<String>)> {
     fn flush_word(words: &mut Vec<String>, word: &mut String, in_word: &mut bool) {
         if *in_word {
             words.push(std::mem::take(word));
@@ -557,6 +609,67 @@ fn clause_names_outside_symlink(
         })
 }
 
+/// The refusals that come from the files `cmd` runs, for the shell tool and for text typed into a
+/// running process. A clause naming a symlink that leaves the workspace is skipped, never read.
+pub(crate) fn launched_file_refusal(
+    cmd: &str,
+    run_cwd: &Path,
+    workspace_root: &Path,
+) -> Option<String> {
+    if !shell_exec_boundary_guard() && !rightkit_agent_policy::daemon_self_protection() {
+        return None;
+    }
+    let clauses: Vec<(String, Vec<String>)> = clause_programs(cmd)
+        .into_iter()
+        .filter(|(program, args)| {
+            !clause_names_outside_symlink(program, args, run_cwd, workspace_root)
+        })
+        .collect();
+
+    // With `set_shell_exec_boundary_guard`, exec-boundary destructive guard: inspect what the
+    // shell is about to launch. For every simple clause of the command, the file that its
+    // program (or interpreter operand) names is read and the destructive guard is applied to its
+    // text, so a file written by an earlier tool call, a `split` output, an `awk` writer in an
+    // earlier call or a planted repository script is checked when it exists at launch. A file
+    // created and run inside the SAME command line is covered only by the lexical guard
+    // (`catastrophic_reason`).
+    if shell_exec_boundary_guard() {
+        for (program, program_args) in &clauses {
+            if let Some(reason) = rightkit_agent_policy::exec_reason(program, program_args, run_cwd)
+            {
+                let clause = std::iter::once(program.as_str())
+                    .chain(program_args.iter().map(String::as_str))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                return Some(format!(
+                    "Blocked by destructive guard ({reason}): `{clause}` runs a file that contains a catastrophic command; this command is refused in any mode."
+                ));
+            }
+        }
+    }
+
+    // Daemon self-protection (B-17), when the host turned it on with
+    // `rightkit_agent_policy::set_daemon_self_protection`: the script file each clause runs is
+    // read and held to the same rule as the command line (no read of the daemon's secrets, no
+    // stop of the daemon), in every permission mode.
+    if rightkit_agent_policy::daemon_self_protection() {
+        let owner = rightkit_agent_policy::OwningProcess::current();
+        for (program, program_args) in &clauses {
+            if let Some(reason) = rightkit_agent_policy::daemon_self_protection_exec_reason(
+                program,
+                program_args,
+                run_cwd,
+                &owner,
+            ) {
+                return Some(format!(
+                    "Permission denied: {reason} (policy: shell-command:daemon-self-protection, in a file this command runs)"
+                ));
+            }
+        }
+    }
+    None
+}
+
 async fn execute_shell_unguarded(
     args: Value,
     ctx: &ToolContext,
@@ -688,63 +801,11 @@ async fn execute_shell_unguarded(
         None
     };
 
-    // With `set_shell_exec_boundary_guard`, exec-boundary destructive guard: inspect what the
-    // shell tool is about to launch. For every simple clause of the command, the file that its
-    // program (or interpreter operand) names is read and the destructive guard is applied to its
-    // text, so a file written by an earlier tool call, a `split` output, an `awk` writer in an
-    // earlier call or a planted repository script is checked when it exists at launch. A file
-    // created and run inside the SAME command line is covered only by the lexical guard
-    // (`catastrophic_reason` above). A clause naming a symlink whose target is outside the
-    // workspace is skipped, never read.
-    if shell_exec_boundary_guard() {
-        let run_cwd = workdir
-            .clone()
-            .unwrap_or_else(|| ctx.workspace_root.clone());
-        for (program, program_args) in clause_programs(&cmd) {
-            if clause_names_outside_symlink(&program, &program_args, &run_cwd, &ctx.workspace_root)
-            {
-                continue;
-            }
-            if let Some(reason) =
-                rightkit_agent_policy::exec_reason(&program, &program_args, &run_cwd)
-            {
-                let clause = std::iter::once(program.as_str())
-                    .chain(program_args.iter().map(String::as_str))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                return ToolResult::error(format!(
-                    "Blocked by destructive guard ({reason}): `{clause}` runs a file that contains a catastrophic command; this command is refused in any mode."
-                ));
-            }
-        }
-    }
-
-    // Daemon self-protection (B-17), when the host turned it on with
-    // `rightkit_agent_policy::set_daemon_self_protection`: the script file each clause runs is
-    // read and held to the same rule as the command line (no read of the daemon's secrets, no
-    // stop of the daemon), in every permission mode. A clause naming a symlink that leaves the
-    // workspace is skipped, never read.
-    if rightkit_agent_policy::daemon_self_protection() {
-        let run_cwd = workdir
-            .clone()
-            .unwrap_or_else(|| ctx.workspace_root.clone());
-        let owner = rightkit_agent_policy::OwningProcess::current();
-        for (program, program_args) in clause_programs(&cmd) {
-            if clause_names_outside_symlink(&program, &program_args, &run_cwd, &ctx.workspace_root)
-            {
-                continue;
-            }
-            if let Some(reason) = rightkit_agent_policy::daemon_self_protection_exec_reason(
-                &program,
-                &program_args,
-                &run_cwd,
-                &owner,
-            ) {
-                return ToolResult::error(format!(
-                    "Permission denied: {reason} (policy: shell-command:daemon-self-protection, in a file this command runs)"
-                ));
-            }
-        }
+    let run_cwd = workdir
+        .clone()
+        .unwrap_or_else(|| ctx.workspace_root.clone());
+    if let Some(refusal) = launched_file_refusal(&cmd, &run_cwd, &ctx.workspace_root) {
+        return ToolResult::error(refusal);
     }
 
     let engine = PermissionEngine::new();
@@ -787,10 +848,20 @@ async fn execute_shell_unguarded(
             dir.display().to_string().replace('\'', "''")
         ),
         Some(dir) => format!(
-            "cd '{}' && {cmd}",
+            "cd '{}' || exit 1\n{cmd}",
             dir.display().to_string().replace('\'', "'\\''")
         ),
     };
+
+    // With `set_shell_verifier_read_only` the verifier role runs checks with a read-only shell.
+    // Only the foreground launch below withholds the write access, so nothing else is allowed.
+    let verifier_read_only =
+        shell_verifier_read_only() && ctx.toolset.as_deref() == Some("verifier");
+    if verifier_read_only && shell_outlives_call(&args) {
+        return ToolResult::error(
+            "the verifier role's shell is read-only and runs in the foreground only: run the command without run_in_background or a PTY",
+        );
+    }
 
     // PTY selection follows the SAME shell validation, destructive guard,
     // provenance gate and permission/approval decision as ordinary pipes.
@@ -941,8 +1012,6 @@ async fn execute_shell_unguarded(
     // With `set_shell_verifier_read_only` the verifier role runs checks with a read-only shell:
     // its workspace write access is withheld (it stays readable); temp paths stay writable.
     // Without an enforcing sandbox the command is refused rather than run writable.
-    let verifier_read_only =
-        shell_verifier_read_only() && ctx.toolset.as_deref() == Some("verifier");
     if verifier_read_only {
         // Only the Linux Landlock path enforces the withheld write roots so far.
         #[cfg(not(target_os = "linux"))]
@@ -1578,5 +1647,56 @@ mod shell_restored_tests {
         assert_eq!(seen.lock().unwrap().concat(), "hi");
         drop(tx);
         drain.finish().await;
+    }
+}
+
+#[cfg(test)]
+mod protected_snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn a_file_past_the_protected_limit_is_never_removed() {
+        let workspace = tempfile::tempdir().unwrap();
+        let skills = workspace.path().join(".claude/skills");
+        std::fs::create_dir_all(&skills).unwrap();
+        let files: Vec<_> = (0..PROTECTED_SNAPSHOT_MAX_FILES + 50)
+            .map(|number| skills.join(format!("skill-{number:04}.md")))
+            .collect();
+        for file in &files {
+            std::fs::write(file, "text").unwrap();
+        }
+        let snapshot = ProtectedSnapshot::take(workspace.path());
+        // A held file, whichever the listing order made it: its removal moves one past the limit
+        // into the limit of the second reading.
+        let held = snapshot
+            .files
+            .iter()
+            .find_map(|(path, content)| content.is_some().then(|| path.clone()))
+            .unwrap();
+        std::fs::remove_file(&held).unwrap();
+        snapshot.undo_changes(workspace.path());
+        assert!(files.iter().all(|file| file.exists()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_held_file_past_the_limit_in_the_second_reading_is_not_rewritten() {
+        use std::os::unix::fs::PermissionsExt;
+        let workspace = tempfile::tempdir().unwrap();
+        let rules = workspace.path().join(".claude/rules");
+        let skills = workspace.path().join(".claude/skills");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::fs::create_dir_all(&skills).unwrap();
+        let script = rules.join("run.sh");
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let snapshot = ProtectedSnapshot::take(workspace.path());
+        // `.claude/skills` is read before `.claude/rules`, so these fill the limit.
+        for number in 0..PROTECTED_SNAPSHOT_MAX_FILES {
+            std::fs::write(skills.join(format!("skill-{number:04}.md")), "new").unwrap();
+        }
+        snapshot.undo_changes(workspace.path());
+        let mode = std::fs::metadata(&script).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
     }
 }

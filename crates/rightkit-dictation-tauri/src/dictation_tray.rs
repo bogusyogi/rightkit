@@ -126,8 +126,17 @@ impl DictationTray {
                     telemetry::log_message("tray_toggle_ignored", "onboarding_incomplete");
                     return;
                 }
-                if let Err(err) = toggle_dictation_inner(&(handlers.shell)(app)) {
-                    telemetry::log_message("tray_toggle_error", &err);
+                // A start waits for live audio, and its pill events need this (the main) thread.
+                let shell = (handlers.shell)(app);
+                let spawned = std::thread::Builder::new()
+                    .name("tray-toggle".into())
+                    .spawn(move || {
+                        if let Err(err) = toggle_dictation_inner(&shell) {
+                            telemetry::log_message("tray_toggle_error", &err);
+                        }
+                    });
+                if let Err(err) = spawned {
+                    telemetry::log_message("tray_toggle_error", &err.to_string());
                 }
             }
             TrayAction::OpenHub => (handlers.open_hub)(app),

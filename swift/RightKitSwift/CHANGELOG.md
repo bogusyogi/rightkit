@@ -1,6 +1,27 @@
 # RightKitSwift changelog
 
+## Unreleased
+
+- Deprecated, not compiled: `FileViewerDocument.saved(etag:)` and the `FileViewerEvent.written` case marked text typed during a save as saved, so closing lost it. Use `saved(etag:content:)` and `writtenContent(sent:_:)`, which pass the text that was sent. Not compiled.
+- Data loss fixed, not compiled: text typed while a file save ran was marked saved, so closing the editor dropped it without asking. A new `FileViewerDocument.saved(etag:content:)` keeps the text that was written as the saved text, and `FileViewerEvent.writtenContent(sent:_:)` carries it from the write back to the document; the flow records the revision with the sent text. Hosts that still call `saved(etag:)` keep the old behaviour until they pass the written text.
+- Fixed, not compiled: `SourceLines.offset(ofLine:in:)` returns a UTF-16 offset, the unit a text view jumps by, so a line after an emoji lands on its own line instead of a few characters early.
+- Fixed, not compiled: a GitHub repository whose name contains `.git` (such as `ann.github.io`) was opened as `annhub.io`. Only a `.git` suffix is removed now. Not compiled.
+- Fixed, not compiled: GitHub pull request reads could show the cached open state after a merge or comment. They now skip the local cache. Not compiled.
+- Fixed, not compiled: the Files app offered Delete, Rename and Move for workspace files, which the extension does not implement. Those three are no longer offered. Not compiled.
+- Fixed, not compiled: an emptied file reopened with its older saved text, and the next save reported a conflict. Not compiled.
+- Fixed, not compiled: a CRLF file counted as one line in search, diff and jump-to-line. Lines now split on LF and keep their CR. Not compiled.
+
 ## 0.13.1 - 2026-12-23
+- Speech: hesitation removal drops only "uh". "um" is a word in some languages and no language is known there. Not compiled.
+- Added, not compiled: `MemorySyncRevoked` decodes `published` and `olderKeysMissing` (both optional, so an older host stays valid), and `MemorySyncModel.revokeOutcome` says whether the revoked computer erased its copy, did not answer, or was not told to erase. The sentences stay in the host.
+- Fixed: the dictation pill could stay hovered when the pointer left just as its state or hint changed, so the capsule stayed expanded and an error stayed on screen. The hover is now read from the pointer. Not compiled.
+- Security fix: a disk image from another developer team with the same bundle id as an installed app was offered as Replace with no warning, or replaced it silently with update-without-asking on. It is now asked about with the `DiskImageInstallCard.Warning.differentPublisher` warning (source-breaking for an exhaustive switch), and an app never replaces itself with one. Not compiled.
+- Security fix: with update-without-asking on, a disk image replaced an installed copy whose developer team could not be read (unsigned, ad-hoc) without a question. It is now asked about. Not compiled.
+- Security fix: an installed copy whose developer team could no longer be read by the time of the install was still replaced by an update nobody was asked about. That install now fails and the copy stays. Not compiled.
+- Fixed: a disk image install that failed left a folder with a copy of the app in the Trash. That temporary copy is now deleted. Not compiled.
+- Security fix: a disk image naming the app differently (`Name 2.app`, same bundle id) could, after Replace, trash the running app and install another team's. The install is now refused. Not compiled.
+- Fixed: after a change of developer team, or for an unsigned build, an app was offered Replace for itself and then always failed. It now gets the `DiskImageInstallCard.cannotReplaceItself` card instead (source-breaking for an exhaustive switch). Not compiled.
+- Fixed: transcripts already in history could count as new successes toward the review prompt when they loaded during `DictationLifecycleFlow` launch. Nothing counts until launch has noted the history. Not compiled.
 - Written, not compiled. RightKitAIUsage: `UsageArchive.readings(_:without:nicknames:)`, the readings a launch shows before its first fetch.
 - Fixed, not compiled: `RightKitToolLocator.isInstalled` put the tool name into the login-shell script, so a name from a folder such as `$(…)` ran as a command. It is passed as an argument now.
 - Added, not compiled: `MessageRenderPipeline` in `RightKitTranscriptContent` normalizes a chat message's links, hands it to the host's Markdown parser and keeps the result by the message text (300 messages by default). CodeRight iPhone's own copy is replaced by it.

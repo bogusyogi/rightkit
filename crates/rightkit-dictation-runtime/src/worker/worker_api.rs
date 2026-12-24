@@ -796,10 +796,21 @@ impl WorkerHandle {
     }
 
     pub fn reload_model(&self) -> Result<bool, String> {
+        Self::wait_reload_model(&self.request_reload_model()?)
+    }
+
+    /// The first half of [`Self::reload_model`]: queue the reload without waiting for it.
+    pub(crate) fn request_reload_model(&self) -> Result<Receiver<Result<bool, String>>, String> {
         let (reply_tx, reply_rx) = channel();
         self.send(WorkerCmd::ReloadModel {
             reply: Some(reply_tx),
         })?;
+        Ok(reply_rx)
+    }
+
+    pub(crate) fn wait_reload_model(
+        reply_rx: &Receiver<Result<bool, String>>,
+    ) -> Result<bool, String> {
         reply_rx
             .recv_timeout(Duration::from_secs(30))
             .map_err(|error| match error {

@@ -1,6 +1,11 @@
 //! macOS microphone consent through `AVCaptureDevice`.
 
+// Hosts call these from long-lived worker threads, which have no autorelease pool of their own.
 pub(super) fn authorization_status() -> Result<isize, String> {
+    objc2::rc::autoreleasepool(|_| authorization_status_pooled())
+}
+
+fn authorization_status_pooled() -> Result<isize, String> {
     use objc2::msg_send;
     use objc2::runtime::AnyClass;
     use objc2_foundation::NSString;
@@ -40,6 +45,13 @@ pub(super) fn request_access(event_sink: fn(&str, &str)) -> Result<String, Strin
 
 /// Cancellation releases only the app wait; OS may retain its sender-only completion block.
 pub(super) fn request_access_cancellable(
+    event_sink: fn(&str, &str),
+    cancelled: impl Fn() -> bool,
+) -> Result<String, String> {
+    objc2::rc::autoreleasepool(|_| request_access_pooled(event_sink, cancelled))
+}
+
+fn request_access_pooled(
     event_sink: fn(&str, &str),
     cancelled: impl Fn() -> bool,
 ) -> Result<String, String> {
