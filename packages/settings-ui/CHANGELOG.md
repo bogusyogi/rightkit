@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Rules moved from an app, additive, not compiled: `useOwnerPinEntry().cancel`, which clears the typed PIN and leaves PIN setting before the host closes the card.
 - `useUpdates().restart`: asks the client again for the restart that did not happen after an install, for a host's `onRestart`. Moved from an app. Additive, not compiled.
 - `useSettingsPage` takes `entrySections`: a row `sectionFor` does not place opens the section whose `entries` list it, so a host no longer names the standard sections' rows itself. Additive. Written, not compiled.
 - Rules moved from an app, additive, not compiled: `useHostLogView`, `correctionStart`, `useFactProfile().canAnswer`.

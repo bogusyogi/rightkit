@@ -35,7 +35,13 @@ export function useOwnerPinEntry(pinOffered: () => Promise<boolean>) {
     const typed = take();
     if (typed !== "") send(typed);
   };
-  return { pin, setPin, settingPin, setSettingPin, offered, take, ready: pin !== "", submit };
+  /** Clears the field and leaves PIN setting before the host closes the card. */
+  const cancel = (close: () => void) => {
+    setPin("");
+    setSettingPin(false);
+    close();
+  };
+  return { pin, setPin, settingPin, setSettingPin, offered, take, ready: pin !== "", submit, cancel };
 }
 
 /** The codes a host puts before the message when the owner check stands in the way. */
