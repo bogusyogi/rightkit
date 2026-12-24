@@ -50,19 +50,98 @@ pub(super) fn unquote(s: &str) -> String {
     }
 }
 
-/// Parse a simple inline YAML list `[a, b, c]` into its elements.
+/// A plain YAML value without its trailing `# comment`. A quoted value ends at its closing quote.
+pub(super) fn strip_comment(value: &str) -> &str {
+    let value = value.trim();
+    if let Some(quote @ ('"' | '\'')) = value.chars().next() {
+        return value[1..]
+            .find(quote)
+            .map_or(value, |close| &value[..close + 2]);
+    }
+    if value.starts_with('#') {
+        return "";
+    }
+    value.find(" #").map_or(value, |at| value[..at].trim_end())
+}
+
+/// Parse a simple inline YAML list `[a, b, c]` into its elements. A comma inside quotes or
+/// brackets belongs to its element.
 pub(super) fn parse_inline_list(s: &str) -> Vec<String> {
-    s.trim()
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .split(',')
-        .map(|t| unquote(t.trim()))
-        .filter(|t| !t.is_empty())
+    let s = s.trim();
+    // A comment follows the closing bracket of a bracketed list, or a plain value.
+    let s = match s.rfind(']') {
+        Some(end) if s.starts_with('[') && s[end + 1..].trim_start().starts_with('#') => {
+            &s[..=end]
+        }
+        _ if !s.starts_with(['[', '"', '\'']) => strip_comment(s),
+        _ => s,
+    };
+    let inner = s
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(s);
+    let mut items = Vec::new();
+    let (mut start, mut depth, mut quote) = (0, 0usize, None);
+    for (at, ch) in inner.char_indices() {
+        match (quote, ch) {
+            (Some(open), _) if ch == open => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') if inner[start..at].trim().is_empty() => quote = Some(ch),
+            (None, '(' | '{' | '[') => depth += 1,
+            (None, ')' | '}' | ']') => depth = depth.saturating_sub(1),
+            (None, ',') if depth == 0 => {
+                items.push(&inner[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    items.push(&inner[start..]);
+    items
+        .into_iter()
+        .map(|item| unquote(item.trim()))
+        .filter(|item| !item.is_empty())
         .collect()
 }
 
-/// Join YAML block scalars (`>`, `|`, with chomp/indent markers) and quoted values that span
-/// lines into one logical line each (`key: text`; a literal block keeps its newlines), so the
+/// The `- item` lines under a key, as one inline list, and how many lines they take. `None` when
+/// there are none or one is not a plain name; the lines then stay as they are.
+fn block_list(lines: &[&str], key_indent: usize) -> Option<(String, usize)> {
+    let mut items = Vec::new();
+    let mut used = 0;
+    for (at, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.chars().take_while(|ch| ch.is_whitespace()).count();
+        let item = trimmed
+            .strip_prefix("- ")
+            .filter(|_| indent >= key_indent);
+        let Some(item) = item else {
+            // A deeper line continues the last item, so the list is not one of plain names.
+            if indent > key_indent {
+                return None;
+            }
+            break;
+        };
+        let item = strip_comment(item);
+        if item.starts_with(['{', '[']) || item.ends_with(':') {
+            return None;
+        }
+        if !item.starts_with(['"', '\'']) && item.contains(": ") {
+            return None;
+        }
+        let item = unquote(item);
+        let quote = if item.contains('"') { '\'' } else { '"' };
+        items.push(format!("{quote}{item}{quote}"));
+        used = at + 1;
+    }
+    (!items.is_empty()).then(|| (format!("[{}]", items.join(", ")), used))
+}
+
+/// Join YAML block scalars (`>`, `|`, with chomp/indent markers), block lists, and quoted or
+/// bracketed values that span lines into one logical line each (`key: text`; a literal block keeps its newlines), so the
 /// line-based frontmatter reader sees the value instead of its continuation lines.
 pub(super) fn fold_yaml_multiline(front: &str) -> Vec<String> {
     fn indent_of(line: &str) -> usize {
@@ -135,6 +214,28 @@ pub(super) fn fold_yaml_multiline(front: &str) -> Vec<String> {
             };
             out.push(format!("{key}: {}", text.trim()));
             continue;
+        }
+        if strip_comment(value).is_empty() {
+            if let Some((list, used)) = block_list(&lines[i..], key_indent) {
+                i += used;
+                out.push(format!("{key}: {list}"));
+                continue;
+            }
+        }
+        if value.starts_with('[') && !strip_comment(value).ends_with(']') {
+            let mut joined = strip_comment(value).to_string();
+            let mut j = i;
+            while j < lines.len() && !joined.ends_with(']') {
+                joined.push(' ');
+                joined.push_str(strip_comment(lines[j]));
+                j += 1;
+                joined.truncate(joined.trim_end().len());
+            }
+            if joined.ends_with(']') {
+                i = j;
+                out.push(format!("{key}: {joined}"));
+                continue;
+            }
         }
         if let Some(quote) = value.chars().next().filter(|ch| matches!(*ch, '"' | '\'')) {
             if !(value.len() >= 2 && value.ends_with(quote)) {

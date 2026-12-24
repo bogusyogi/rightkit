@@ -272,6 +272,33 @@ body\n";
     }
 
     #[test]
+    fn block_lists_are_read_and_an_unreadable_limit_rejects_the_skill() {
+        let skill = |limits: &str| {
+            SkillManifest::from_markdown(&format!(
+                "---\nname: s\ndescription: d\n{limits}\n---\nbody"
+            ))
+        };
+        let m = skill(
+            "disallowed_tools:\n  - shell # never\n  - \"Bash(git add:*, x)\"\nallowed-tools:\n- read_file\npath_affinity: [\n  \"*.{rs,toml}\",\n  src/**\n]\ntags:\n  - a",
+        )
+        .unwrap();
+        assert_eq!(
+            m.effects.disallowed_tools,
+            vec!["shell", "Bash(git add:*, x)"]
+        );
+        assert_eq!(m.effects.allowed_tools, vec!["read_file"]);
+        assert_eq!(m.path_affinity, vec!["*.{rs,toml}", "src/**"]);
+        assert_eq!(m.tags, vec!["a"]);
+        for unreadable in [
+            "disallowed_tools:\n  - name: shell",
+            "disallowed_tools:\n  shell",
+            "disallowed_tools: [shell,",
+        ] {
+            assert!(skill(unreadable).is_err(), "{unreadable}");
+        }
+    }
+
+    #[test]
     fn parses_behavioral_category_and_priority() {
         let native = "+++\n\
 name = \"baseline-behavior\"\n\

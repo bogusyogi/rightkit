@@ -14,7 +14,7 @@ use crate::trigger::{TriggerBinder, TriggerError};
 use parser::{
     default_skill_priority, extract_frontmatter, fold_yaml_multiline, parse_gate_mode,
     parse_inline_list, parse_known_lifecycle, parse_skill_category, parse_skill_lifecycle,
-    split_yaml, unquote,
+    split_yaml, strip_comment, unquote,
 };
 
 /// The key under `metadata:` that held this product's fields before the host named itself, still
@@ -220,6 +220,24 @@ pub struct SkillManifest {
     pub body: String,
 }
 
+/// The `SKILL.md` keys that limit what a skill allows or where it applies.
+fn is_limit_key(key: &str) -> bool {
+    matches!(
+        key,
+        "allowed_tools"
+            | "allowedTools"
+            | "allowed-tools"
+            | "disallowed_tools"
+            | "disallowedTools"
+            | "denied_tools"
+            | "deniedTools"
+            | "path_affinity"
+            | "pathAffinity"
+            | "file_patterns"
+            | "filePatterns"
+    )
+}
+
 impl SkillManifest {
     /// Parse a skill from a markdown file, auto-detecting the frontmatter style:
     /// `---` → Anthropic `SKILL.md` (YAML), `+++` → the host's native (TOML).
@@ -260,7 +278,8 @@ impl SkillManifest {
         let mut path_affinity = Vec::new();
         let mut effects = SkillEffects::default();
         let mut section = String::new();
-        for line in fold_yaml_multiline(front).iter() {
+        let lines = fold_yaml_multiline(front);
+        for (at, line) in lines.iter().enumerate() {
             if line.trim().is_empty() || line.trim_start().starts_with('#') {
                 continue;
             }
@@ -271,6 +290,29 @@ impl SkillManifest {
             };
             let key = k.trim();
             let v = unquote(v.trim());
+            // A tool or path limit that cannot be read must not become an empty one.
+            if is_limit_key(key) {
+                let value = strip_comment(&v);
+                let unclosed = value.starts_with('[') && !value.ends_with(']');
+                let nested = value.is_empty()
+                    && lines[at + 1..]
+                        .iter()
+                        .find(|next| {
+                            !next.trim().is_empty() && !next.trim_start().starts_with('#')
+                        })
+                        .is_some_and(|next| {
+                            next.trim_start().starts_with('-')
+                                || next.chars().take_while(|ch| ch.is_whitespace()).count() > indent
+                        });
+                if unclosed || nested {
+                    return Err(SkillError::Frontmatter(format!(
+                        "'{key}' is not a list of names, so the skill is not loaded"
+                    )));
+                }
+                if value.is_empty() {
+                    continue;
+                }
+            }
             if v.is_empty() {
                 if section == "metadata" && is_host_metadata_key(key) {
                     section = HOST_METADATA_SECTION.to_string();
