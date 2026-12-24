@@ -6,7 +6,7 @@ use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::time::Duration;
 
 static FILE_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -23,6 +23,16 @@ const SINK_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Host callback that receives each already-redacted report, as the value that would be written.
 type ReportCallback = Arc<dyn Fn(serde_json::Value) + Send + Sync + 'static>;
+
+/// The receiver attached after the hook was installed (see [`attach_report_sink`]).
+static ATTACHED_SINK: OnceLock<ReportCallback> = OnceLock::new();
+
+/// Attach this process's report receiver after the panic hook is installed, for a host whose log
+/// opens later than its crash capture. The first call wins. Only a configuration built with
+/// [`CrashConfig::with_attached_sink`] delivers to it.
+pub fn attach_report_sink(sink: impl Fn(serde_json::Value) + Send + Sync + 'static) {
+    drop(ATTACHED_SINK.set(Arc::new(sink)));
+}
 
 /// Newtype so `CrashConfig` can keep deriving `Debug` and `Clone`.
 #[derive(Clone)]
@@ -187,6 +197,16 @@ impl CrashConfig {
     pub fn with_sink(mut self, sink: impl Fn(serde_json::Value) + Send + Sync + 'static) -> Self {
         self.sink = Some(ReportSink(Arc::new(sink)));
         self
+    }
+
+    /// Deliver each report to whatever [`attach_report_sink`] attached by then; until then the
+    /// report goes nowhere but its file.
+    pub fn with_attached_sink(self) -> Self {
+        self.with_sink(|report| {
+            if let Some(sink) = ATTACHED_SINK.get() {
+                sink(report);
+            }
+        })
     }
 
     /// Keep any sink already set and run `extra` after it on each report (used by
@@ -597,10 +617,11 @@ pub fn record_report(
     // must already be on disk by then. A failed file never skips the sink.
     let written = match (&dir, config.write_file) {
         (Some(dir), true) => {
-            let path = dir.join(format!(
-                "crash_{kind}_{stamp}_{}_{}.json",
+            let path = dir.join(report_name(
+                &kind,
+                stamp,
                 std::process::id(),
-                next_file_seq()
+                next_file_seq(),
             ));
             persist_report(config, dir, &path, &value)
         }
@@ -610,6 +631,29 @@ pub fn record_report(
         run_sink(sink, value);
     }
     written
+}
+
+fn report_name(kind: &str, stamp: u64, pid: u32, seq: u64) -> String {
+    format!("crash_{kind}_{stamp}_{pid}_{seq}.json")
+}
+
+pub(crate) fn is_report_name(name: &str) -> bool {
+    name.starts_with("crash_") && name.ends_with(".json")
+}
+
+/// The kind and the Unix seconds in a name from [`report_name`], or in the form without a sequence
+/// number that reports had before 0.3.6. The kind may hold underscores.
+pub(crate) fn parse_report_name(name: &str) -> Option<(&str, i64)> {
+    let stem = name.strip_prefix("crash_")?.strip_suffix(".json")?;
+    let read = |numbers: usize| {
+        let mut parts = stem.rsplitn(numbers + 1, '_');
+        for _ in 1..numbers {
+            parts.next()?.parse::<u64>().ok()?;
+        }
+        let stamp = parts.next()?.parse().ok()?;
+        Some((parts.next()?, stamp))
+    };
+    read(3).or_else(|| read(2))
 }
 
 /// Write the report file atomically and prune old reports.
@@ -658,6 +702,21 @@ mod tests {
             .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|x| x == "json"))
             .collect()
+    }
+
+    #[test]
+    fn a_report_name_gives_back_its_kind_and_time() {
+        let name = report_name("helper_exit", 1_798_070_000, 4242, 0);
+        assert!(is_report_name(&name));
+        assert_eq!(
+            parse_report_name(&name),
+            Some(("helper_exit", 1_798_070_000))
+        );
+        assert_eq!(
+            parse_report_name("crash_helper_exit_1798070000_4242.json"),
+            Some(("helper_exit", 1_798_070_000))
+        );
+        assert_eq!(parse_report_name("crash_1.json"), None);
     }
 
     #[test]

@@ -923,6 +923,10 @@ pub(crate) fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+pub(crate) fn elapsed_ms(since: std::time::Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 /// A reserved slot for `peer`: only the supervising owner may take one, and only while one is
 /// free. The pid is the kernel's answer for the connecting process, so this decides who gets spare
 /// capacity, not who is authenticated (`hello` and the private secret still decide that).

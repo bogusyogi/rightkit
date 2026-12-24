@@ -16,6 +16,8 @@ path = "src/lib.rs"
 [dependencies]
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
 rightkit-daemon = { version = "0.9.7", path = "../rightkit-daemon", default-features = false }
+rightkit-sys = { version = "0.1.0", path = "../rightkit-sys" }
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-logs = { version = "0.4.7", path = "../rightkit-logs", default-features = false }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
 serde = { version = "1", features = ["derive"] }
