@@ -683,3 +683,39 @@ mod item_call_tests {
         assert!(read(&store, DISMISS, &params, 101, false).is_err());
     }
 }
+
+#[cfg(all(test, feature = "host"))]
+mod job_error_tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Warned(RefCell<Vec<String>>);
+
+    impl HostSink for Warned {
+        fn emit(&self, _: &str, _: Value) {}
+        fn info(&self, _: &str, _: Value) {}
+        fn warn(&self, event: &str, _: Value) {
+            self.0.borrow_mut().push(event.to_string());
+        }
+        fn error(&self, _: &str, _: Value) {}
+    }
+
+    #[test]
+    fn a_refusal_keeps_its_code_and_a_store_failure_is_told_in_the_hosts_words() {
+        let sink = Warned::default();
+        let refused = job_error(refused("not_found", "no item"), "unused", &sink);
+        assert_eq!(
+            (refused.code.as_str(), refused.message.as_str()),
+            ("not_found", "no item")
+        );
+        assert!(sink.0.borrow().is_empty());
+        let stored = job_error(ApiError::Storage("damaged".into()), "no inbox", &sink);
+        assert_eq!(
+            (stored.code.as_str(), stored.message.as_str()),
+            ("inbox_unavailable", "no inbox: damaged")
+        );
+        assert_eq!(*sink.0.borrow(), ["inbox.store_failed"]);
+    }
+}

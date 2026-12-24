@@ -291,3 +291,22 @@ struct Armed {
     _held: Vec<RecommendedWatcher>,
     complete: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_switched_off_watch_scans_nothing() {
+        let watch = ProfileWatch {
+            profiles_folder: "profiles",
+            enabled: || false,
+            report: |_| {},
+            low_priority: || {},
+        };
+        assert_eq!(
+            watch.found(|_| unreachable!("no folder is read")),
+            Value::Null
+        );
+    }
+}

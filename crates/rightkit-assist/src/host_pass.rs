@@ -323,6 +323,10 @@ pub fn replay_reply(
 #[cfg(test)]
 mod replay_words_tests {
     use super::*;
+    use crate::calendar::InboundEvent;
+    use crate::poll::Found;
+    use crate::sort::InboundMail;
+    use crate::state::MemoryAssistStore;
 
     #[test]
     fn a_replay_that_cannot_run_answers_in_the_hosts_words() {
@@ -347,6 +351,88 @@ mod replay_words_tests {
         assert_eq!(
             words.refusal(ReplayError::Storage("disk".into())),
             ReplayRefusal::Storage("disk".into())
+        );
+    }
+
+    /// A mail source that must not be reached.
+    struct Unreached;
+
+    impl PollHost for Unreached {
+        fn discover(&self, _: Option<&str>, _: i64, _: usize) -> Result<Found, String> {
+            unreachable!("no mail is looked for")
+        }
+        fn fetch(&self, _: &str) -> Result<InboundMail, String> {
+            unreachable!("no mail is read")
+        }
+        fn events(&self, _: i64, _: i64, _: &[String]) -> Result<Vec<InboundEvent>, String> {
+            unreachable!("no calendar is read")
+        }
+        fn model_switch_on(&self) -> bool {
+            false
+        }
+        fn answer(&self, _: &str, _: &str) -> Result<String, String> {
+            unreachable!("no model is asked")
+        }
+        fn deliver(&self, _: RunReport) -> usize {
+            unreachable!("nothing is delivered")
+        }
+        fn warn(&self, _: &str, _: &str) {}
+    }
+
+    #[test]
+    fn a_pass_that_is_not_ready_or_not_allowed_does_nothing() {
+        for (ready, duty) in [(false, true), (true, false)] {
+            reported_pass(
+                ready,
+                || {
+                    assert!(ready, "the duty is not asked before the host is ready");
+                    duty
+                },
+                &Mutex::new(()),
+                &Unreached,
+                &MemoryAssistStore::default(),
+                Path::new("no-such-state"),
+                || unreachable!("the clock is not read"),
+                "",
+                |_| unreachable!("nothing is reported"),
+                |_| unreachable!("nothing runs after"),
+            );
+        }
+    }
+
+    #[test]
+    fn a_replay_asks_the_host_before_it_takes_the_pass_lock() {
+        static LOCK: Mutex<()> = Mutex::new(());
+        let replay = |ready: Result<(), ReplayRefusal>| {
+            replay_signal(
+                ReplayRun {
+                    lock: &LOCK,
+                    dir: Path::new("no-such-state"),
+                    now: || 1,
+                    words: ReplayWords {
+                        not_found: "no such thing",
+                        unread: "unread",
+                    },
+                },
+                &Unreached,
+                &MemoryAssistStore::default(),
+                &json!({ "signal": "one" }),
+                || {
+                    assert!(LOCK.try_lock().is_ok(), "asked under the pass lock");
+                    ready
+                },
+                |_| unreachable!("nothing is saved"),
+                |_| unreachable!("nothing is delivered"),
+            )
+        };
+        let off = ReplayRefusal::BadInput("off".into());
+        assert_eq!(replay(Err(off.clone())), Err(off));
+        assert_eq!(
+            replay(Ok(())),
+            Err(ReplayRefusal::Refused {
+                code: "not_found".into(),
+                message: "no such thing".into()
+            })
         );
     }
 }

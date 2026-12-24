@@ -140,4 +140,41 @@ mod protected_tests {
         );
         assert_eq!(change, ManifestChange::None);
     }
+
+    #[test]
+    fn the_lane_is_on_only_where_the_switch_holds_true() {
+        let dir = std::env::temp_dir().join(format!("rk-protected-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let export = dir.join("export");
+        std::fs::create_dir_all(&export).unwrap();
+        let values = [
+            (serde_json::Value::Null, false),
+            (serde_json::json!("true"), false),
+            (serde_json::json!(false), false),
+            (serde_json::json!(true), true),
+        ];
+        for (index, (value, on)) in values.into_iter().enumerate() {
+            let state = dir.join(format!("state-{index}"));
+            std::fs::create_dir_all(&state).unwrap();
+            let mut protected = Map::new();
+            protected.insert("lane".to_string(), value);
+            TranscriptSources::new().sync_protected(
+                &state,
+                ProtectedSync {
+                    protected: Some(&protected),
+                    switch: "lane",
+                    chatgpt_export: export.clone(),
+                    peer_mirrors: dir.join("mirrors"),
+                },
+                || None,
+                || None,
+                |_| {},
+            );
+            let manifest =
+                std::fs::read_to_string(state.join(crate::transcript_sources::MANIFEST_FILE))
+                    .unwrap_or_default();
+            assert_eq!(manifest.contains("chatgpt-export"), on, "case {index}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
