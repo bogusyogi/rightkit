@@ -10,7 +10,7 @@ const schema = new Schema({
     text: { group: "inline" },
     ...markdownTableNodeSpecs,
   },
-  marks: { code: {} },
+  marks: {},
 });
 
 function oneCellTable(children: ProseMirrorNode[]): ProseMirrorNode {
@@ -18,17 +18,11 @@ function oneCellTable(children: ProseMirrorNode[]): ProseMirrorNode {
   return schema.node("table", null, [schema.node("table_row", null, [cell])]);
 }
 
-describe("serializeGfmTable text escaping", () => {
-  it("escapes Markdown syntax in plain cell text so it is not read back as markup", () => {
-    const out = serializeGfmTable(oneCellTable([schema.text("[x](https://evil.example) *y*")]));
-    expect(out).toContain("\\[x\\](https://evil.example) \\*y\\*");
-    expect(out).not.toContain("| [x]");
-  });
-
-  it("keeps code span text literal, without backslashes", () => {
-    const code = schema.marks.code!.create();
-    const out = serializeGfmTable(oneCellTable([schema.text("a*b", [code])]));
-    expect(out).toContain("`a*b`");
-    expect(out).not.toContain("\\*");
+describe("serializeGfmTable plain cell text", () => {
+  // Added backslashes would end up inside an autolinked URL and its link text.
+  it("writes plain text as typed, apart from pipes", () => {
+    const text = "http://auth_service:8080/x a|b";
+    const out = serializeGfmTable(oneCellTable([schema.text(text)]));
+    expect(out).toContain("http://auth_service:8080/x a\\|b");
   });
 });

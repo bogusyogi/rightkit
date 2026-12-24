@@ -89,17 +89,10 @@ function serializeTextNode(node: ProseMirrorNode): string {
   for (const [index, part] of parts.entries()) {
     if (index > 0) markdown += "<br>";
     // GFM splits table rows before parsing code spans, so code-cell pipes need escaping too.
-    // Code spans take their text literally, so only plain text gets Markdown escapes.
-    const isCode = node.marks.some((mark) => mark.type.name === "code");
-    const escaped = escapeGfmPipes(isCode ? part : escapeMarkdownText(part));
+    const escaped = escapeGfmPipes(part);
     markdown += serializeMarkedText(escaped, node.marks);
   }
   return markdown;
-}
-
-/** Backslash-escape Markdown syntax so the cell reads back as the same text. */
-function escapeMarkdownText(value: string): string {
-  return value.replace(/[\\`*_[\]<>&~=!#]/g, (char) => `\\${char}`);
 }
 
 function serializeMarkedText(text: string, marks: readonly Mark[]): string {
