@@ -41,7 +41,12 @@ fn la_error(op: &'static str, error: &NSError) -> OsAuthError {
     }
 }
 
+// A caller's long-lived worker thread has no autorelease pool of its own.
 pub fn availability() -> Availability {
+    objc2::rc::autoreleasepool(|_| availability_pooled())
+}
+
+fn availability_pooled() -> Availability {
     let Ok(context) = new_context() else {
         return Availability::Unavailable;
     };
@@ -61,6 +66,10 @@ pub fn availability() -> Availability {
 }
 
 pub fn authenticate(request: &Request<'_>) -> Result<Verified, OsAuthError> {
+    objc2::rc::autoreleasepool(|_| authenticate_pooled(request))
+}
+
+fn authenticate_pooled(request: &Request<'_>) -> Result<Verified, OsAuthError> {
     let context = new_context()?;
 
     // Fail before the prompt when the policy cannot be evaluated at all (no passcode set).
@@ -81,7 +90,7 @@ pub fn authenticate(request: &Request<'_>) -> Result<Verified, OsAuthError> {
             Err(OsAuthError::Failed)
         } else {
             // SAFETY: a non-null error pointer is a live NSError for the duration of the reply.
-            Err(la_error("evaluatePolicy", unsafe { &*error }))
+            objc2::rc::autoreleasepool(|_| Err(la_error("evaluatePolicy", unsafe { &*error })))
         };
         let _ = tx.send(outcome);
     });

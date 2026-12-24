@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- With the workflow gate off (the default), the API document and `/api/contract` still listed 46 workflow routes that answered 404. They now list the workflow routes only on a daemon that mounted them (rightkit#2385). Not compiled.
+- Fixed: a scheduled result sent to Telegram was refused with HTTP 400 when it had 4096 characters or fewer but more than 4096 UTF-16 units (emoji and some other characters count twice), and the run was recorded as failed. The cut now counts UTF-16 units, as Telegram does. Not compiled. (audit rightpass-013-1)
+- A notice (rate limit, cache miss) or your own message (push, `/stop`, `!cmd`) in the middle of an answer left its first part unfinished, so later output stayed out of scrollback. A notice no longer splits it; your message settles the first part, which is not shown again. A viewed sub-agent's text is now its own plain-text block and never joins the answer. Not compiled. (audit viewright-007-1)
+- A second orchestration run in one session reused the first run's lesson ids, so an approval was lost and the new lesson could not be approved; each run now has its own ids. Not compiled.
 - A coding worker still at work after 5 minutes was stopped and started again on its half-done edits, up to the retry limit. It now has the configured `max-wall-clock-minutes`. Not compiled.
 - A cron schedule with a set hour ran twice when the clocks went back and was skipped when they went forward. It now runs once each time. Not compiled.
 - Deleting, killing, archiving, evicting or restarting a session now ends its background shells itself, those of finished turns too; interactive terminals are left alone. The engine's stop no longer ends a finished turn's shells. Not compiled. (audit viewright-005-7)

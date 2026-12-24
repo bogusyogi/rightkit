@@ -12,8 +12,8 @@
 //!   forwarded verbatim by the matching transport
 //!   ([`crate::driver_host::cli_runtime::transports::claude_stream_json`]).
 //! - per-event normalization, delegated to the legacy
-//!   [`crate::driver_host::parse_claude_stream_line`] so the event-identity
-//!   guarantee is preserved.
+//!   [`crate::driver_host::parse_claude_stream_line`] (its single-event form) so the
+//!   event-identity guarantee is preserved.
 //!
 //! Discovery and native login run through the installed vendor binary under
 //! its managed profile. Model discovery remains account-scoped daemon work:
@@ -211,7 +211,7 @@ impl CliProviderAdapter for ClaudeAdapter {
                 format!("failed to serialize Claude event: {error}"),
             )
         })?;
-        crate::driver_host::parse_claude_stream_line(&line, 0)
+        crate::driver_host::claude::parse_claude_single_event(&line, 0)
             .map_err(|error| adapter_error_from_parse_error(&self.provider_id, error))
     }
 }
@@ -566,6 +566,29 @@ mod tests {
 
     /// A stream-event payload normalizes to the same `NormalizedEvent` kind as the launch
     /// parser gives.
+    #[test]
+    fn single_event_callers_keep_the_reply_sharing_a_line_with_a_server_call() {
+        use crate::driver_host::cli_runtime::transports::claude_stream_json::ClaudeStreamJsonTransport;
+        let server = r#"{"type":"assistant","uuid":"u1","message":{"content":[{"type":"text","text":"a"},{"type":"server_tool_use","id":"s1","name":"web_search","input":{}}]}}"#;
+        // A call the host runs stays the event.
+        let host = server.replace("server_tool_use", "tool_use");
+        for (line, is_reply) in [(server, true), (host.as_str(), false)] {
+            let from_adapter = ClaudeAdapter::new()
+                .normalize_provider_event(serde_json::from_str(line).unwrap())
+                .unwrap()
+                .unwrap();
+            let from_transport = ClaudeStreamJsonTransport::parse_line(line, 0)
+                .unwrap()
+                .unwrap();
+            for event in [from_adapter, from_transport] {
+                assert_eq!(
+                    event.kind == NormalizedEventKind::AssistantCompleted { text: "a".into() },
+                    is_reply
+                );
+            }
+        }
+    }
+
     #[test]
     fn normalize_provider_event_matches_legacy_for_text_delta() {
         let adapter = ClaudeAdapter::new();

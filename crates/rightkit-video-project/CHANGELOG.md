@@ -4,6 +4,8 @@
 
 - Security: a render, `clip.export` included, wrote through a symlink or junction in the project, so a linked `renders` or `renders/.color` in a project from elsewhere replaced files outside it. Such a link is now refused. Not compiled.
 - `cmd::clip` (`clip.export`, with the `ClipHost` trait for captions, framing, finishing and the quality gate) and `cmd::renders` (`renders.delete`), under `engine-commands`, moved from CutRight. Not compiled.
+- Requires `rightkit-fs` 0.5.6: the sweep of 0.5.3 to 0.5.5 does not check the computer, so it could remove a temp another computer on a shared folder was still writing.
+- A render, ingest or still render killed midway left its temp file, which can be very large, in the project for good. The next run into that folder now removes it, unless the computer was restarted in between: then it stays. Temps left by earlier versions stay. A project copy or bundle that skips temp files must also skip names with `.rkowned-`. Not compiled.
 - Security: a batch state file, which an imported project can carry, could name a cover or output key outside the batch, so choosing a new cover deleted or wrote that file. Such a state file is now refused. Not compiled.
 
 ## 0.1.4 (unpublished)

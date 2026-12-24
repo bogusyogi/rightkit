@@ -4,7 +4,6 @@
 //! Decided (decisions.md 2026-10-16, #25): no native still source; the materialised,
 //! BLAKE3-registered clip is the still path.
 
-use std::fs;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -18,8 +17,8 @@ use crate::error::ProjectError;
 use crate::tools::MediaTools;
 use crate::worker::{run_ffmpeg, RunOptions};
 
-/// Renders `image` into `out` as exactly `frames` frames at `fps`. Writes through a
-/// sweepable RightKit temp file and publishes, so `out` is complete or absent.
+/// Renders `image` into `out` as exactly `frames` frames at `fps`. Writes through an
+/// owned RightKit temp file and publishes, so `out` is complete or absent.
 pub fn still_to_clip(
     tools: &MediaTools,
     image: &Path,
@@ -33,14 +32,9 @@ pub fn still_to_clip(
             "a still needs at least 1 frame".into(),
         ));
     }
-    let dir = out
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    rightkit_fs::sweep_stale_temps(dir, Duration::ZERO)
-        .map_err(|e| ProjectError::io(format!("sweeping {}", dir.display()), e.into()))?;
+    let temp = crate::fsutil::owned_ffmpeg_output(out, "rightkit-video-project:still")?;
+    let partial = temp.path().to_path_buf();
     let encode = tools.intermediate(IntermediateFormat::Yuv420p8)?;
-    let partial = crate::fsutil::ffmpeg_temp_path(out)?;
     let rate = fps.ffmpeg_rational();
     let mut cmd = FfmpegCommand::default();
     cmd.texts([
@@ -69,7 +63,7 @@ pub fn still_to_clip(
     cmd.texts(encode.args.iter().copied());
     cmd.texts(["-f", "mp4"]);
     cmd.path(partial.clone());
-    let result = run_ffmpeg(
+    run_ffmpeg(
         &tools.ffmpeg,
         &cmd,
         RunOptions {
@@ -77,17 +71,11 @@ pub fn still_to_clip(
             cancel,
             on_progress: &mut |_| {},
         },
-    );
-    match result {
-        Ok(_) => rightkit_fs::publish_file(&partial, out).map_err(|e| {
-            ProjectError::io(
-                format!("renaming {}", out.display()),
-                std::io::Error::other(e),
-            )
-        }),
-        Err(e) => {
-            let _ = fs::remove_file(&partial);
-            Err(e)
-        }
-    }
+    )?;
+    rightkit_fs::publish_file(&partial, out).map_err(|e| {
+        ProjectError::io(
+            format!("renaming {}", out.display()),
+            std::io::Error::other(e),
+        )
+    })
 }
