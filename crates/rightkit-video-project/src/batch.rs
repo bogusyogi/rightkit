@@ -347,6 +347,7 @@ fn read_batch(schema: &str, path: &Path, id: &str) -> Result<Batch, BatchError> 
                 id,
                 &o.key,
                 o.cover.as_ref().map(|c| c.path.as_str()),
+                o.output.as_deref(),
             )
     }) {
         return Err(corrupt(
