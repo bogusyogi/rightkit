@@ -1,6 +1,19 @@
 # Changelog
 
 ## 0.2.6
+- **Security:** a Deny or Ask such as `**/app/private/**` or `./private/*` passed when the path held `.`, `//` or `..`; the collapsed path and the rule as written are compared too. Not compiled.
+- **Security:** on Windows a catch-all Deny was skipped for `src\a` because an earlier Allow for `src/` shielded it; only a rule that names the raw text shields now. Not compiled.
+- **Security:** `evaluate_with_evidence` let an Allow that matched only another spelling of a path beat an Ask for the text as written; it asks now. Not compiled.
+- **Security:** through a linked folder, an earlier Allow for the file that opens hid a later Deny or Ask for what the call wrote, so it ran without a question. That Deny or Ask now holds, also an ABAC Deny of everything; an ABAC Allow written another way than the call (`./`, absolute) does not lift it. Not compiled.
+- **Security:** an ABAC Deny with a "not equal" exception was missed for a call through a link, such as `src/l` under a Deny on `src/`. It now holds. Not compiled.
+- An ABAC Deny or Ask on `src/` caught a link inside an earlier rule's `src/public/`. The earlier rule now comes first, as for other files. Not compiled.
+- **Security:** a Deny rule on a file was missed when the call wrote the file another way (`..`, `//`, `\`, another letter case, absolute for a relative rule or the reverse), and an approval rule that matched one way could hide it. File rules and ABAC `path`/`file` conditions are now judged on the spellings of the file that opens, first match once; what the call wrote can only make the answer stricter. New `PathNames`, `PolicyRequest::with_path_names` and `RuleStore::effective_match_for_file`. Not compiled.
+- **Security:** an Allow such as `src/*` covered `src/../secrets/key`. It now covers only the file that opens, however that file is written. Not compiled.
+- A relative rule or `contains` value such as `**/private/**` no longer counts folders above the workspace for a path written relative. Not compiled.
+- **Security:** the text of a `file_edit(secrets/*)` or `**/.env*` Deny covers the top folder, and `**/.env*` covers `.env.local` there. Not compiled.
+- **Security:** on Mac and Linux a Deny glob missed `x\y/../secrets/key`, where `\` is part of a folder name. It is now also read that way. Not compiled.
+- **Security:** `.env.local`, `.env.*.local`, `.env.development`, `.env.staging`, `.env.production` and `.env.test` could be read and written without a question. They are now denied like `.env`. Not compiled.
+- Ordinary Node, Python, Ruby and Perl programs were refused in every mode when their code looked like a shell command (`shutdown();`) or was over 1 MiB. `exec_reason` now skips a file only when it is run as another language, or its `#!` line names one; an empty or unknown `#!` line, one behind a byte-order mark, and a shell `#!` handed to `perl` are still read. Not compiled.
 - Security: after `set -o keyword`, `ls PATH=./x` or `git diff GIT_EXTERNAL_DIFF=./x` ran a project file unasked; `set` now runs unasked only with `e`, `f`, `u`, `x`, `-o pipefail`, `errexit`, `nounset` or `xtrace`, and words after `--`, sandboxed or not, and assigning `SHELLOPTS` asks. Not compiled.
 - Security: on macOS `cd sub && GIT status`, `FIND *` and `SED -n p src/x*` ran unasked past the checks for the lower-case names; a program name with a capital now asks. Not compiled.
 - Security: `zsh -c` and `ksh -c` scripts ran unasked although those shells run commands hidden in arithmetic subscripts; both now ask. Not compiled.
