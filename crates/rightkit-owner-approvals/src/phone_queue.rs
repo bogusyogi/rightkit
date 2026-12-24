@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::pending::{Ask, asks_of};
 use crate::pending_queue::{AskQueue, PresentAsk};
-use crate::worker::{Choice, Shell, first, locked, spawn};
+use crate::worker::{CardKind, CardRef, Choice, Shell, first, locked, spawn};
 
 const ASKS: &str = "device.phone.asks";
 const ANSWER: &str = "device.phone.answer";
@@ -22,7 +22,8 @@ pub trait PhoneHost: Shell {
     fn announce(&self, ask: &Ask);
     /// Whether another card holds the one place.
     fn slot_taken(&self) -> bool;
-    fn show(&self, ask: &Ask, more: usize);
+    fn show(&self, of: &CardRef, ask: &Ask, more: usize);
+    /// Takes down a phone ask card; another queue's card stays.
     fn close(&self);
 }
 
@@ -91,14 +92,18 @@ impl PhoneQueue {
         match state.present(taken) {
             PresentAsk::Keep => {}
             PresentAsk::Close => host.close(),
-            PresentAsk::Show { ask, more } => host.show(&ask, more),
+            PresentAsk::Show { ask, more } => {
+                host.show(&CardRef::new(CardKind::Phone, &*ask.id), &ask, more);
+            }
         }
     }
 
-    pub fn choose(&'static self, host: &'static impl PhoneHost, choice: Option<Choice>) {
-        let Some(id) = locked(&self.state).shown().map(str::to_string) else {
+    /// `id` is the drawn card's; nothing happens unless that ask is still shown.
+    pub fn choose(&'static self, host: &'static impl PhoneHost, id: &str, choice: Option<Choice>) {
+        if locked(&self.state).shown() != Some(id) {
             return;
-        };
+        }
+        let id = id.to_string();
         match choice {
             Some(Choice::Accept) => self.answer(host, id, true),
             Some(Choice::Decline) => self.answer(host, id, false),
@@ -127,5 +132,41 @@ impl PhoneQueue {
                 self.present(host);
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worker::scripted::Scripted;
+
+    impl PhoneHost for Scripted {
+        fn notifications(&self) -> bool {
+            false
+        }
+        fn announce(&self, _: &Ask) {}
+        fn slot_taken(&self) -> bool {
+            false
+        }
+        fn show(&self, of: &CardRef, _: &Ask, _: usize) {
+            self.draw(of);
+        }
+        fn close(&self) {
+            self.take_down(&[CardKind::Phone]);
+        }
+    }
+
+    #[test]
+    fn a_press_on_a_replaced_ask_does_not_answer_the_current_one() {
+        let queue: &'static PhoneQueue = Box::leak(Box::default());
+        let host = Scripted::new();
+        host.reply(ASKS, json!({"asks": [{"askId": "a"}]}));
+        queue.refresh(host);
+        host.reply(ASKS, json!({"asks": [{"askId": "b"}]}));
+        queue.refresh(host);
+        queue.choose(host, "a", Some(Choice::Accept));
+        assert!(!host.called(ANSWER));
+        assert_eq!(host.drawn(), Some(CardRef::new(CardKind::Phone, "b")));
+        assert_eq!(locked(&queue.state).shown(), Some("b"));
     }
 }
