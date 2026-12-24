@@ -84,13 +84,7 @@ async function published(registry, name, version, fetchImpl) {
 }
 
 export async function applyUpdate({ root = ROOT, version, fetchImpl = fetch, log = console.log, tmp = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), "rk-chrome-update-")), ledger = updateLedger(root) }) {
-  const holds = (rel) => { if (!ledger.holds(rel)) throw new Error(`${rel} was edited while the update ran; not overwriting it`); };
-  const write = (file, text) => {
-    const rel = path.relative(root, file).split(path.sep).join("/");
-    holds(rel);
-    fs.writeFileSync(file, text);
-    ledger.wrote(rel);
-  };
+  const write = (file, text) => ledger.write(path.relative(root, file).split(path.sep).join("/"), text);
   const ciFile = path.join(root, "ci", "chrome-for-testing.json");
   const ci = JSON.parse(fs.readFileSync(ciFile, "utf8"));
   const previous = ci.version;
@@ -131,11 +125,12 @@ export async function applyUpdate({ root = ROOT, version, fetchImpl = fetch, log
   const entries = JSON.parse(listed.stdout).map((p) => { const d = digests.get(`${p.kind === "chrome" ? "chrome" : "headless"}/${p.platform}`); return { kind: p.kind, platform: p.platform, version, url: p.url, sha256: d.sha256, size: d.size }; });
   fs.writeFileSync(pinsJson, JSON.stringify(entries));
   const tables = sources.slice(0, 2);
-  tables.forEach(holds);
-  const applied = spawnSync(process.execPath, [path.join(root, "scripts", "chrome-pins.mjs"), "--apply", pinsJson], { cwd: root, encoding: "utf8" });
-  tables.forEach((rel) => ledger.wrote(rel));
-  if (applied.status !== 0) throw new Error(`chrome-pins --apply: ${applied.stderr.trim()}`);
-  log(applied.stdout.trim());
+  // chrome-pins.mjs writes into the tree it lives in, so it runs from the copy.
+  generateInCopy(root, ledger, { tmp, inputs: ["scripts/chrome-pins.mjs", ...tables], outputs: tables, generate: (copy) => {
+    const applied = spawnSync(process.execPath, [path.join(copy, "scripts", "chrome-pins.mjs"), "--apply", pinsJson], { cwd: copy, encoding: "utf8" });
+    if (applied.status !== 0) throw new Error(`chrome-pins --apply: ${applied.stderr.trim()}`);
+    log(applied.stdout.trim());
+  } });
   // Tests that assert a pinned digest literally follow it (each mirror names the archive whose pin it checks).
   const mirrors = ["scripts/ci/publish.test.mjs", "packages/qa-chrome/src/install.test.ts"];
   for (const rel of mirrors) {
@@ -192,7 +187,7 @@ export async function applyUpdate({ root = ROOT, version, fetchImpl = fetch, log
   return { previous, version, digests: [...digests.values()], bumped };
 }
 
-/** Every file a daily update may write (applyUpdate, chrome-pins.mjs --apply, the lockfile install). */
+/** Every file a daily update may write (applyUpdate, chrome-pins.mjs --apply, the lockfile). */
 export const UPDATE_WRITES = Object.freeze([
   "ci/chrome-for-testing.json",
   "ci/consumer-recipes.json",
@@ -213,24 +208,60 @@ export const UPDATE_WRITES = Object.freeze([
   "scripts/ci/publish.test.mjs",
 ]);
 
-const digest = (file) => (fs.existsSync(file) ? crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex") : null);
+const hashOf = (data) => (data === null ? null : crypto.createHash("sha256").update(data).digest("hex"));
+const contents = (file) => (fs.existsSync(file) ? fs.readFileSync(file) : null);
 
 /**
  * What the update wrote, against what each listed file held before it began. A file someone else changed is not the
  * update's: it is not overwritten, restored or committed.
  */
 export function updateLedger(root = ROOT) {
-  const before = new Map(UPDATE_WRITES.map((file) => [file, digest(path.join(root, file))]));
+  const original = new Map(UPDATE_WRITES.map((file) => [file, contents(path.join(root, file))]));
+  const before = new Map([...original].map(([file, data]) => [file, hashOf(data)]));
   const after = new Map();
-  const holds = (file) => digest(path.join(root, file)) === (after.has(file) ? after.get(file) : before.get(file));
+  const holds = (file) => hashOf(contents(path.join(root, file))) === (after.has(file) ? after.get(file) : before.get(file));
   return {
-    holds,
-    wrote: (file) => after.set(file, digest(path.join(root, file))),
+    /** Writes only over what the update last saw, and records the bytes given, not what the file holds afterwards. */
+    write(file, data) {
+      if (!holds(file)) throw new Error(`${file} was edited while the update ran; not overwriting it`);
+      fs.writeFileSync(path.join(root, file), data);
+      after.set(file, hashOf(data));
+    },
+    /** Writes back what the file held before the update. Not through git, which a held index.lock stops. */
+    putBack(file) {
+      const data = original.get(file);
+      if (data === null) fs.rmSync(path.join(root, file), { force: true });
+      else fs.writeFileSync(path.join(root, file), data);
+    },
     /** Files the update changed that still hold what it wrote. */
     own: () => [...after.keys()].filter((file) => holds(file) && after.get(file) !== before.get(file)),
     /** Files the update wrote that were changed again since. */
     edited: () => [...after.keys()].filter((file) => !holds(file)),
   };
+}
+
+/**
+ * Runs `generate` on a temporary copy of `inputs`, then writes `outputs` from the copy through the ledger. A tool that
+ * wrote in the checkout itself would pass off a peer's edit, made while it ran, as the update's own.
+ */
+export function generateInCopy(root, ledger, { tmp, inputs, outputs, generate }) {
+  const copy = fs.mkdtempSync(path.join(tmp, "copy-"));
+  try {
+    for (const file of inputs) {
+      fs.mkdirSync(path.dirname(path.join(copy, file)), { recursive: true });
+      fs.copyFileSync(path.join(root, file), path.join(copy, file));
+    }
+    generate(copy);
+    for (const file of outputs) ledger.write(file, fs.readFileSync(path.join(copy, file)));
+  } finally {
+    fs.rmSync(copy, { recursive: true, force: true });
+  }
+}
+
+/** The files pnpm resolves this workspace's lockfile from (pnpm-workspace.yaml: packages/*). */
+export function lockfileInputs(root) {
+  const manifests = fs.readdirSync(path.join(root, "packages")).map((name) => `packages/${name}/package.json`);
+  return ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", ...manifests.filter((file) => fs.existsSync(path.join(root, file)))];
 }
 
 function gitIn(root, ...args) {
@@ -240,10 +271,18 @@ function gitIn(root, ...args) {
 }
 
 /** Puts back the update's own changes and nothing else; returns those files. */
-export function restoreUpdate(root, ledger) {
+export function restoreUpdate(ledger) {
   const files = ledger.own();
-  if (files.length) gitIn(root, "checkout", "--", ...files);
+  files.forEach((file) => ledger.putBack(file));
   return files;
+}
+
+/** Commits `files` and nothing else: whatever else is in the index stays there. */
+export function commitUpdate(root, files, message, config = []) {
+  // Without a path, `git commit` would take the whole index.
+  if (!files.length) return { code: 1, out: "the update changed no file" };
+  const r = spawnSync("git", [...config, "commit", "-q", "-m", message, "--", ...files], { cwd: root, encoding: "utf8" });
+  return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}${r.error?.message ?? ""}` };
 }
 
 /**

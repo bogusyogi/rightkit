@@ -45,7 +45,8 @@ const RUNNABLE_EXTENSIONS: &[&str] = &[
 /// More extensions that are refused on a macOS exFAT or FAT volume only, where every file carries
 /// the execute bit, so macOS may run these. Elsewhere they open as text.
 const FAT_SCRIPT_EXTENSIONS: &[&str] = &[
-    "bash", "csh", "fish", "ksh", "pl", "py", "pyc", "pyw", "rb", "tcsh", "term", "terminal", "zsh",
+    "bash", "csh", "fish", "ksh", "ph3", "ph4", "php", "php3", "php4", "phtml", "pl", "pm", "py",
+    "pyc", "pyw", "rb", "rbw", "tcsh", "term", "terminal", "zsh",
 ];
 
 /// What to do with a path.
@@ -652,6 +653,14 @@ mod tests {
             "a.pl",
             "a.py",
             "a.fish",
+            "a.pm",
+            "a.rbw",
+            "a.php",
+            "a.php3",
+            "a.php4",
+            "a.ph3",
+            "a.ph4",
+            "a.PHTML",
         ] {
             let script = file(name, b"x");
             assert!(is_runnable_on(&script, true), "{name}");

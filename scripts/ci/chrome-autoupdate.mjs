@@ -9,8 +9,9 @@
 //      rk-pipeline coordinator lock held, no pre-flight running); otherwise log `deferred` with the reason and exit (the
 //      next daily run retries; nothing is half-applied).
 //   3. chrome-update --apply (all pins, digests from the official archives, patch bumps and the qa cascade).
-//   4. Refresh the pnpm lockfile and run the focused checks (publish contract tests, chrome-pins agreement, qa-chrome
-//      type check). A red check restores the files the update wrote, leaves every other change, and files an issue.
+//   4. Refresh the pnpm lockfile (generated in a temporary copy) and run the focused checks (publish contract tests,
+//      chrome-pins agreement, qa-chrome type check). A red check or a git error restores the files the update wrote,
+//      leaves every other change, and files an issue.
 //   5. Commit only what the update wrote, on main at the commit it started from (any other change in the checkout,
 //      another branch or a moved HEAD refuses the commit) and push, then run
 //      the publication loops for the bumped units: crates rightkit-browser (its pre-flight
@@ -21,7 +22,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyUpdate, restoreUpdate, stableVersion, stageUpdate, updateLedger } from "./chrome-update.mjs";
+import { applyUpdate, commitUpdate, generateInCopy, lockfileInputs, restoreUpdate, stableVersion, stageUpdate, updateLedger } from "./chrome-update.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const NODE = process.execPath;
@@ -32,7 +33,7 @@ fs.mkdirSync(LOG_DIR, { recursive: true });
 const logFile = path.join(LOG_DIR, `${new Date().toISOString().slice(0, 10)}.ndjson`);
 const log = (event, fields = {}) => { const line = JSON.stringify({ at: new Date().toISOString(), event, ...fields }); fs.appendFileSync(logFile, `${line}\n`); console.log(line); };
 const sh = (command, args, opts = {}) => {
-  const r = spawnSync(command, args, { cwd: ROOT, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: opts.timeoutMs ?? 30 * 60_000, env: { ...process.env, ...(opts.env ?? {}) } });
+  const r = spawnSync(command, args, { cwd: opts.cwd ?? ROOT, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: opts.timeoutMs ?? 30 * 60_000, env: { ...process.env, ...(opts.env ?? {}) } });
   return { code: r.status ?? 1, out: `${r.stdout ?? ""}${r.stderr ?? ""}`, error: r.error?.message };
 };
 const git = (...args) => sh("git", args);
@@ -66,7 +67,7 @@ async function main() {
   if (busy) { log("deferred", { reason: busy }); return 0; }
 
   const before = git("rev-parse", "HEAD").out.trim();
-  const revert = () => { const files = restoreUpdate(ROOT, ledger); log("reverted", { to: before, files, left: ledger.edited() }); };
+  const revert = () => { const files = restoreUpdate(ledger); log("reverted", { to: before, files, left: ledger.edited() }); };
   const lines = [];
   try {
     await applyUpdate({ root: ROOT, version: await stableVersion(), ledger, log: (line) => lines.push(line), tmp: fs.mkdtempSync(path.join(LOG_DIR, "rk-chrome-update-")) });
@@ -78,30 +79,49 @@ async function main() {
     fileIssue("Chrome for Testing update could not be applied", `\`chrome-update.mjs\` apply:\n\n\`\`\`\n${out}\n\`\`\``);
     return 1;
   }
-  const version = JSON.parse(fs.readFileSync(path.join(ROOT, "ci", "chrome-for-testing.json"), "utf8")).version;
+  const store = ["--store-dir", "/Volumes/D/.pnpm-store/v11"];
+  // pnpm writes the lockfile in a copy: in the checkout, a peer's edit made while it ran would count as the update's.
+  const lockfile = () => {
+    generateInCopy(ROOT, ledger, { tmp: LOG_DIR, inputs: lockfileInputs(ROOT), outputs: ["pnpm-lock.yaml"], generate: (cwd) => {
+      const r = sh("pnpm", ["install", "--lockfile-only", ...store], { cwd });
+      if (r.code !== 0) throw new Error(r.out || r.error);
+    } });
+    return { code: 0, out: "" };
+  };
+  let version, staged;
+  // Whatever throws in here (a git error such as a held index.lock) must not leave the update in the checkout.
+  try {
+    version = JSON.parse(fs.readFileSync(path.join(ROOT, "ci", "chrome-for-testing.json"), "utf8")).version;
 
-  // Focused checks. None compiles.
-  const steps = [
-    ["lockfile", "pnpm", ["install", "--store-dir", "/Volumes/D/.pnpm-store/v11"], "pnpm-lock.yaml"],
-    ["pins-agree", NODE, [path.join(ROOT, "scripts", "chrome-pins.mjs")]],
-    ["contract-tests", NODE, ["--test", "scripts/ci/publish.test.mjs"]],
-    ["qa-chrome-typecheck", "pnpm", ["--dir", "packages/qa-chrome", "run", "typecheck"]],
-  ];
-  for (const [name, command, args, writes] of steps) {
-    const taken = writes && !ledger.holds(writes);
-    const r = taken ? { code: 1, out: `${writes} was edited while the update ran` } : sh(command, args);
-    if (writes && !taken) ledger.wrote(writes);
-    log("step", { name, code: r.code, out: tail(r.out, 6) });
-    if (r.code !== 0) { revert(); fileIssue(`Chrome for Testing ${version}: ${name} failed; pin not moved`, `Daily update to Stable ${version} reverted after \`${name}\`:\n\n\`\`\`\n${tail(r.out, 40)}\n\`\`\``); return 1; }
-  }
-  const staged = stageUpdate(ROOT, ledger, before);
-  if (staged.others.length || staged.moved) {
+    // Focused checks. None compiles.
+    const steps = [
+      ["lockfile", lockfile],
+      // Frozen: fills node_modules and fails on a lockfile that does not fit, without ever writing it.
+      ["install", () => sh("pnpm", ["install", "--frozen-lockfile", ...store])],
+      ["pins-agree", () => sh(NODE, [path.join(ROOT, "scripts", "chrome-pins.mjs")])],
+      ["contract-tests", () => sh(NODE, ["--test", "scripts/ci/publish.test.mjs"])],
+      ["qa-chrome-typecheck", () => sh("pnpm", ["--dir", "packages/qa-chrome", "run", "typecheck"])],
+    ];
+    for (const [name, step] of steps) {
+      let r;
+      try { r = step(); } catch (error) { r = { code: 1, out: error.message }; }
+      log("step", { name, code: r.code, out: tail(r.out, 6) });
+      if (r.code !== 0) { revert(); fileIssue(`Chrome for Testing ${version}: ${name} failed; pin not moved`, `Daily update to Stable ${version} reverted after \`${name}\`:\n\n\`\`\`\n${tail(r.out, 40)}\n\`\`\``); return 1; }
+    }
+    staged = stageUpdate(ROOT, ledger, before);
+    if (staged.others.length || staged.moved) {
+      revert();
+      log("refused", { moved: staged.moved, others: staged.others });
+      fileIssue(`Chrome for Testing ${version}: the primary checkout changed during the update; pin not moved`, `The daily update committed nothing:\n\n\`\`\`\n${[staged.moved, ...staged.others].filter(Boolean).join("\n")}\n\`\`\``);
+      return 1;
+    }
+  } catch (error) {
+    log("error", { message: error.message });
     revert();
-    log("refused", { moved: staged.moved, others: staged.others });
-    fileIssue(`Chrome for Testing ${version}: the primary checkout changed during the update; pin not moved`, `The daily update committed nothing:\n\n\`\`\`\n${[staged.moved, ...staged.others].filter(Boolean).join("\n")}\n\`\`\``);
+    fileIssue("Chrome for Testing update failed; pin not moved", `The daily update committed nothing:\n\n\`\`\`\n${tail(error.message)}\n\`\`\``);
     return 1;
   }
-  const commit = sh("git", ["-c", "user.name=Adrian D'souza", "-c", "user.email=adrian@orthiclabs.com", "commit", "-q", "-m", `chrome: Chrome for Testing ${version} (current Stable), daily update\n\nscripts/ci/chrome-autoupdate.mjs: every pin moved to Google's Stable with archive and executable digests from the\nofficial downloads (chrome-update.mjs --apply); pins agree; publish contract tests and the qa-chrome type check pass.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`]);
+  const commit = commitUpdate(ROOT, staged.own, `chrome: Chrome for Testing ${version} (current Stable), daily update\n\nscripts/ci/chrome-autoupdate.mjs: every pin moved to Google's Stable with archive and executable digests from the\nofficial downloads (chrome-update.mjs --apply); pins agree; publish contract tests and the qa-chrome type check pass.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, ["-c", "user.name=Adrian D'souza", "-c", "user.email=adrian@orthiclabs.com"]);
   const push = git("push", "origin", "main");
   log("commit", { commit: commit.code, push: push.code, head: git("rev-parse", "--short", "HEAD").out.trim() });
   if (commit.code !== 0 || push.code !== 0) { fileIssue(`Chrome for Testing ${version}: commit or push failed`, `\`\`\`\n${tail(commit.out + push.out, 30)}\n\`\`\``); return 1; }

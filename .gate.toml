@@ -96,6 +96,12 @@ reads = [
   "packages/release/secret-scan.mjs", "scripts/preflight.mjs",
 ]
 
+# What the daily Chrome update may write, restore and commit.
+[[check]]
+id = "chrome-update-stage"
+kind = "node"
+cmd = "node --test scripts/ci/chrome-update-stage.test.mjs"
+reads = ["scripts/ci/chrome-update-stage.test.mjs", "scripts/ci/chrome-update.mjs"]
 [[check]]
 id = "ci-gate-start"
 kind = "node"

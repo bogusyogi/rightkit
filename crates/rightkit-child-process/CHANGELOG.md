@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.20
+- Fixed (macOS): on an exFAT or FAT drive, `open` let `.pm`, `.rbw` and PHP script files (`.php`, `.php3`, `.php4`, `.ph3`, `.ph4`, `.phtml`) with no leading `#!` through. They are now refused like other scripts. Not compiled.
 - Fixed: `signal_session`, `suspend_session` and `resume_session` stopped at the first process group that refused the signal (`sudo` in front), so the groups after it kept running. They now signal every group and return that error only when none was reached. Not compiled.
 - Fixed (macOS): on an exFAT or FAT drive, `open` refused photos, transcripts and other documents as programs. It now ignores the execute bit there for a file with an extension; listed extensions, files without one, and script and Terminal profile files (by extension or a leading `#!`) are still refused. Not compiled.
 - Fixed: with fish as the login shell, `env_values` returned nothing, so keys set only in the shell were missing. It now writes a script fish can read. Not compiled.
