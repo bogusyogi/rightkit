@@ -1,4 +1,7 @@
 # Changelog
+## 0.6.120-rc.38
+- Added: `strictStaticPolicy` in `web-csp.mjs`, the strict Content-Security-Policy and hardening headers of a static web app, moved from RightPass. The app supplies its origins, the permissions it keeps and the comment of `_headers`. Not run.
+
 ## 0.6.120-rc.37
 - Fixed: when the tag did not exist yet, a GitHub release was created on the branch head, not on the commit it was sealed from, so the tag and source archives could show other code than the binaries. It is now created at the sealed commit. A tag that already exists elsewhere is not yet refused. Not compiled. (audit rightpass-009-5)
 - Fixed: a `registryMax` in `ownership-mandatory-set.json` left behind its `min` was caught only by a unit test; RightKit's preflight now refuses it (`mandatory-floors`, bogusyogi/rightkit#2111). Not compiled.

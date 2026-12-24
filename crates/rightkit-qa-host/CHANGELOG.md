@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.2
+- Add `isolated::{run_folder, or_exit, admit_or_exit}` for a dev entry whose copy of the app is isolated: the per-run tester folder under the app's tester root (the app passes the root, its variable's name and the value it read), and the admit-or-exit of its launch. Moved from an app. Not compiled.
+
 ## 0.1.1
 
 - Fix: a read-only file in the app's data no longer fails the snapshot with permission denied, and on Windows a copy that holds read-only files can be deleted.

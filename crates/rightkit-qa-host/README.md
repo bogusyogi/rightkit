@@ -8,4 +8,6 @@ Dev-only. An app's unpublished `<app>-dev` crate implements `QaApp`, calls `ente
 - Owner commands: `--qa-restore-now` puts the earlier data back and keeps the present data beside it; `--qa-keep-now` keeps the present data.
 - Not covered: files outside the data roots, preferences and credentials outside them, and effects on other computers (sync, mail, licences).
 
+An isolated dev entry, whose copy of the app has its own data folder and key store, uses `isolated` instead of `QaApp`: `restore_answer` for `--qa-restore`, `run_folder` for one tester folder per run, `or_exit` when its identity cannot be taken, and `admit_or_exit` before it starts the app.
+
 Design: `docs/design/SUITE-QA-ARCHITECTURE.md`.
