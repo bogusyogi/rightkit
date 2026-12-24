@@ -601,6 +601,7 @@ impl DaemonState {
         {
             options.toolset = Some("verifier".to_string());
         }
+        let own_toolset_for_metadata = options.own_toolset.clone();
         // A role's `effort` (e.g. `[orchestration.agents.coder] effort = "medium"`) applies when the
         // spawn asked for none. Without it every role ran at the provider's default (high on Fable
         // and Sonnet 5.5), with no way to set it per role.
@@ -670,6 +671,9 @@ impl DaemonState {
         // `worktree` its result trailer reports.
         let already_isolated = parent_session_id.is_some() && is_engine_isolation_worktree(std::path::Path::new(workspace_root.trim()));
         let requires_isolation = !already_isolated && rightkit_agent_policy::TrustPolicy::requires_isolation(initial_mode_for_isolation, workspace_trust);
+        // A resume comes back in Ask or Plan, but the session's earlier edits are in the worktree
+        // it was isolated in, so it goes on there whatever the mode.
+        let resumes_in_worktree = seed.is_some() && !workspace_root.trim().is_empty() && is_engine_isolation_worktree(&std::path::Path::new(workspace_root.trim()).join(rightkit_agent_config::state_dir_name()).join("worktrees").join(id));
         if requires_isolation {
             tracing::warn!(
                 session_id = %id,
@@ -684,7 +688,7 @@ impl DaemonState {
         // the worktree tool / daemon seam after LiveSession exists. The log above
         // proves the decision was evaluated; the path derivation proves it is wired
         // before the creation seam.
-        let forced_worktree_path: Option<String> = if requires_isolation {
+        let forced_worktree_path: Option<String> = if requires_isolation || resumes_in_worktree {
             let base = workspace_root.trim();
             // Isolated path under the workspace when it is a valid dir, else temp.
             let candidate = if base.is_empty() || base == "/" {
@@ -849,7 +853,7 @@ impl DaemonState {
         if seed.is_none() {
         let row = rightkit_agent_engine_storage::SessionRow {
         id: id.to_string(), title: title.to_string(), workspace_root: workspace_root.to_string(), created_at: now.clone(), updated_at: now.clone(), parent_session_id: parent_session_id.map(|s| s.to_string()), role: role.map(|s| s.to_string()), status: "idle".to_string(), config_json: serde_json::json!({
-        "model": model_label, "providerId": provider_id_for_metadata, "explicitModel": explicit_model_for_metadata, "explicitProvider": explicit_provider_for_metadata, "inferenceSelection": options.inference_selection.clone(), "inferenceFingerprint": options.inference_fingerprint.clone(), "allowedTools": allowed_tools_for_metadata, "disallowedTools": disallowed_tools_for_metadata, "toolset": toolset_for_metadata, "activeSkills": active_skills_for_metadata, "executionBackend": execution_backend_for_metadata, "executionWorkspaceId": execution_workspace_id_for_metadata, "executionNetworkProfile": execution_network_profile_for_metadata, "executionResourceLimits": execution_resource_limits_for_metadata, "driverKind": driver_kind_for_metadata, "mcpChannel": mcp_channel_for_metadata, "specId": spec_id_for_metadata, "workspaceTrust": workspace_trust_for_metadata, "effort": effort_for_metadata, "thinkingBudgetTokens": thinking_budget_tokens_for_metadata, "disableThinking": disable_thinking_for_metadata, "safeMode": safe_mode_for_metadata, "forkedFromSessionId": forked_from_session_id_for_metadata, "budgetCeilingUsd": effective_budget_ceiling_usd, "permissionMode": initial_mode_for_isolation.wire_name(), "briefDefault": options.brief_default, "fableMode": options.fable_mode, "systemPrompt": options.system_prompt.clone(), "appendSystemPrompt": options.append_system_prompt.clone(), "bare": options.bare, "addDir": options.add_dir.clone(), "outputSchema": options.output_schema.clone(), })
+        "model": model_label, "providerId": provider_id_for_metadata, "explicitModel": explicit_model_for_metadata, "explicitProvider": explicit_provider_for_metadata, "inferenceSelection": options.inference_selection.clone(), "inferenceFingerprint": options.inference_fingerprint.clone(), "allowedTools": allowed_tools_for_metadata, "disallowedTools": disallowed_tools_for_metadata, "toolset": toolset_for_metadata, "ownToolset": own_toolset_for_metadata, "activeSkills": active_skills_for_metadata, "executionBackend": execution_backend_for_metadata, "executionWorkspaceId": execution_workspace_id_for_metadata, "executionNetworkProfile": execution_network_profile_for_metadata, "executionResourceLimits": execution_resource_limits_for_metadata, "driverKind": driver_kind_for_metadata, "mcpChannel": mcp_channel_for_metadata, "specId": spec_id_for_metadata, "workspaceTrust": workspace_trust_for_metadata, "effort": effort_for_metadata, "thinkingBudgetTokens": thinking_budget_tokens_for_metadata, "disableThinking": disable_thinking_for_metadata, "safeMode": safe_mode_for_metadata, "forkedFromSessionId": forked_from_session_id_for_metadata, "budgetCeilingUsd": effective_budget_ceiling_usd, "permissionMode": initial_mode_for_isolation.wire_name(), "briefDefault": options.brief_default, "fableMode": options.fable_mode, "systemPrompt": options.system_prompt.clone(), "appendSystemPrompt": options.append_system_prompt.clone(), "bare": options.bare, "addDir": options.add_dir.clone(), "outputSchema": options.output_schema.clone(), })
         .to_string(), tags: String::new(), recovery_marker: None, };
         let store2 = store.clone();
         let deleted_session_ids = self.deleted_session_ids.clone();

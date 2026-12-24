@@ -32,6 +32,218 @@ mod route_match_tests {
     }
 }
 
+#[cfg(test)]
+mod provider_key_tests {
+    use super::*;
+
+    const ENGINE_KEY: &str = "made-up-engine-key";
+
+    fn engine(base_url: &str) -> EngineConfig {
+        EngineConfig {
+            api_key: ENGINE_KEY.to_string(),
+            model_id: "some/model".to_string(),
+            base_url: base_url.to_string(),
+            fallback_models: Vec::new(),
+        }
+    }
+
+    // Compared with `assert!`: a failure must not print a key, and the machine may hold one.
+    #[test]
+    fn a_model_switch_does_not_send_the_engine_key_to_another_provider() {
+        let engine = engine("https://openrouter.ai/api/v1");
+        let route = crate::scratch_state::scratch_daemon().provider_route_for_model(
+            &rightkit_agent_config::HostConfig::default(),
+            "minimax/minimax-m3",
+            &engine,
+            None,
+            None,
+            false,
+        );
+        assert!(route.base_url == "https://api.minimax.io/v1");
+        assert!(route.api_key != ENGINE_KEY);
+    }
+
+    #[test]
+    fn the_engine_key_goes_only_to_the_engines_own_url() {
+        let key_for = |base_url: &str| {
+            DaemonState::unrouted_provider_endpoint("minimax", &engine(base_url), None).1
+        };
+        for own in [
+            "https://api.minimax.io/v1",
+            "https://API.MiniMax.io:443/v1/",
+        ] {
+            assert!(key_for(own) == ENGINE_KEY, "{own}");
+        }
+        for other in [
+            "https://openrouter.ai/api/v1",
+            "http://api.minimax.io/v1",
+            "https://api.minimax.io:8443/v1",
+            "https://api.minimax.io/other",
+            "https://someone@api.minimax.io/v1",
+            "https://api.minimax.io@other.example/v1",
+            "",
+        ] {
+            assert!(key_for(other).is_empty(), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_saved_key_stays_with_its_own_provider() {
+        let engine = engine("https://openrouter.ai/api/v1");
+        let saved = || Some("made-up-saved-key".to_string());
+        let (base_url, key) = DaemonState::unrouted_provider_endpoint("minimax", &engine, saved());
+        assert!(base_url == "https://api.minimax.io/v1" && key == "made-up-saved-key");
+        // No address of its own: the engine's address gets the engine's key.
+        let (base_url, key) = DaemonState::unrouted_provider_endpoint("my-lab", &engine, saved());
+        assert!(base_url == engine.base_url && key == ENGINE_KEY);
+    }
+}
+
+#[cfg(test)]
+mod resume_state_tests {
+    use super::*;
+
+    fn install_profile() {
+        use rightkit_agent_coding_tools::process_resource_authority as authority;
+        let _ = authority::install_process_resource_profile(authority::ResourceProfile::Expanded);
+    }
+
+    fn git(dir: &std::path::Path, args: &[&str]) {
+        let nothing = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        let status = rightkit_child_process::command_std("git")
+            .current_dir(dir)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args(["-c", "core.hooksPath=no-hooks"])
+            .args(args)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .env("GIT_CONFIG_GLOBAL", nothing)
+            .env("GIT_CONFIG_SYSTEM", nothing)
+            .output()
+            .expect("run git")
+            .status;
+        assert!(status.success(), "git {args:?}");
+    }
+
+    #[tokio::test]
+    async fn a_resumed_session_goes_on_in_its_isolation_worktree() {
+        install_profile();
+        let scratch = tempfile::tempdir().expect("scratch");
+        let root = scratch.path().canonicalize().expect("canonical");
+        git(&root, &["init", "-q"]);
+        git(&root, &["commit", "-q", "--allow-empty", "-m", "initial"]);
+        let id = "resume-in-worktree";
+        let worktree = root
+            .join(rightkit_agent_config::state_dir_name())
+            .join("worktrees")
+            .join(id);
+        git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                worktree.to_str().expect("utf-8 path"),
+            ],
+        );
+        let live = crate::scratch_state::scratch_daemon().create_session_seeded_with_options(
+            SessionIdentity {
+                id,
+                role: None,
+                workspace_root: root.to_str().expect("utf-8 path"),
+                title: "resumed",
+                parent_session_id: None,
+            },
+            SessionSeed {
+                seed: Some(Vec::new()),
+                engine_seed: Some(Vec::new()),
+                high_water: 0,
+                compaction_epoch: 0,
+            },
+            SessionRuntimeOptions {
+                permission_mode: Some(rightkit_agent_policy::PermissionMode::Ask),
+                ..SessionRuntimeOptions::default()
+            },
+        );
+        assert_eq!(std::path::Path::new(&live.workspace_root), worktree);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sessions_own_tool_limit_is_stored_for_resume() {
+        install_profile();
+        let storage =
+            rightkit_agent_engine_storage::Storage::open_in_memory().expect("in-memory storage");
+        let storage = SharedStorage::new(storage);
+        let state = crate::scratch_state::scratch_daemon().with_storage(storage.clone());
+        let workspace = tempfile::tempdir().expect("workspace");
+        state.create_session_with_options(
+            "own-toolset",
+            None,
+            workspace.path().to_str().expect("utf-8 path"),
+            "limited",
+            None,
+            SessionRuntimeOptions {
+                own_toolset: Some("orchestrator".to_string()),
+                ..SessionRuntimeOptions::default()
+            },
+        );
+        // The row is written by a spawned task.
+        let mut row = None;
+        for _ in 0..500 {
+            row = storage
+                .lock()
+                .await
+                .get_session("own-toolset")
+                .ok()
+                .flatten();
+            if row.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let options = session_runtime_options_from_config(&row.expect("stored row").config_json);
+        assert_eq!(options.own_toolset.as_deref(), Some("orchestrator"));
+    }
+
+    #[test]
+    fn trust_written_by_another_process_is_seen() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let root = scratch.path().canonicalize().expect("canonical");
+        let root = root.to_str().expect("utf-8 path");
+        let mut state = crate::scratch_state::scratch_daemon();
+        state.workspace_trust_store_path = scratch.path().join("workspace-trust.json");
+        assert_eq!(
+            state.workspace_trust_for(root),
+            rightkit_agent_policy::WorkspaceTrust::Untrusted
+        );
+        let mut store = WorkspaceTrustStore::default();
+        store.projects.insert(
+            crate::api::workspace_trust_key(root),
+            crate::api_stores::WorkspaceTrustRecord {
+                trust: "trusted".to_string(),
+                approved_by: Some("user".to_string()),
+                updated_at: String::new(),
+            },
+        );
+        std::fs::write(
+            &state.workspace_trust_store_path,
+            serde_json::to_string(&store).expect("json"),
+        )
+        .expect("write store");
+        assert_eq!(
+            state.workspace_trust_for(root),
+            rightkit_agent_policy::WorkspaceTrust::Trusted
+        );
+    }
+}
+
 /// The three ways an `ask_user` question of the daemon ends.
 #[cfg(test)]
 mod question_end_tests {

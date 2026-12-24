@@ -346,7 +346,19 @@ impl DaemonState {
         &self,
         workspace_root: &str,
     ) -> rightkit_agent_policy::WorkspaceTrust {
-        let store = lock_recover(&self.workspace_trust_store, "workspace_trust_store");
+        // Read again each time: `trust` on the command line writes the file while this process
+        // runs. A `--trust-workspace` grant is in memory only and stays over the file's record.
+        let on_disk = load_workspace_trust_store(&self.workspace_trust_store_path);
+        let mut store = lock_recover(&self.workspace_trust_store, "workspace_trust_store");
+        for (key, record) in on_disk.projects {
+            let run_grant = store
+                .projects
+                .get(&key)
+                .is_some_and(|held| held.approved_by.as_deref() == Some("--trust-workspace"));
+            if !run_grant {
+                store.projects.insert(key, record);
+            }
+        }
         // Rule 60: the nearest recorded ancestor decides.
         rightkit_agent_config::nearest_trust_record(workspace_root, |key| store.projects.get(key))
             .and_then(|record| parse_workspace_trust_label(&record.trust))
