@@ -13,6 +13,7 @@ export * from "./list/useLibrarySelection.js";
 export * from "./list/useOriginIcon.js";
 export * from "./reader/find.js";
 export * from "./reader/text.js";
+export { countWords } from "./reader/text.js";
 export * from "./home/metrics.js";
 export * from "./home/recent.js";
 export * from "./home/recent-rows.js";

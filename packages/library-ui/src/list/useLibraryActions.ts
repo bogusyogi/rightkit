@@ -50,7 +50,7 @@ export function useLibraryActions({
   selectedIds,
   clearSelection,
   refresh,
-  setError,
+  setError: hostSetError,
   shownText,
   messages,
   originFilter,
@@ -70,6 +70,10 @@ export function useLibraryActions({
   originFilter?: LibraryOriginFilter;
 }) {
   const appFilter = filter.origin || "all";
+  // The newest setter the host passed, behind one identity, so no callback below holds an old one.
+  const errorSink = useRef(hostSetError);
+  errorSink.current = hostSetError;
+  const setError = useCallback((message: string) => errorSink.current(message), []);
   const [copiedId, setCopiedId] = useState("");
   const [notice, setNotice] = useState("");
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm>(null);
