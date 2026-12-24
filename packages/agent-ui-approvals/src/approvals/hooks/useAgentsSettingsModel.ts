@@ -20,7 +20,7 @@ import {
   type AgentRow,
 } from "@rightkit/mail-ui/lib/ipc";
 import { showDialog } from "@rightkit/mail-ui/hooks/dialog";
-import { AGENT_FILE_MAX, fileToBase64 } from "../lib/agentFile.js";
+import { AGENT_EXPORT_DIR_MAX, AGENT_EXPORT_FILE_MAX, AGENT_FILE_MAX, fileToBase64 } from "../lib/agentFile.js";
 import { agentScopes } from "../lib/agentWire.js";
 import { agentAuditEntry, agentLabels, type AgentLabels } from "../lib/agentLabels.js";
 
@@ -233,6 +233,12 @@ export function useAgentsSettingsModel(o: { labels?: Partial<AgentLabels> } = {}
     /** Result of the last clear, or empty. */
     exportNote,
     clearExports: () => void clearExports(),
+    /** The file limits, in whole megabytes: one exported file, one agent's exports, one file given to an agent. */
+    limits: {
+      exportFileMb: AGENT_EXPORT_FILE_MAX / (1024 * 1024),
+      exportDirMb: AGENT_EXPORT_DIR_MAX / (1024 * 1024),
+      attachFileMb: AGENT_FILE_MAX / (1024 * 1024),
+    },
     pairing: {
       name,
       setName,
