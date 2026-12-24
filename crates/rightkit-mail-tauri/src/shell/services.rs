@@ -80,14 +80,18 @@ fn update_host(
     .map_err(|e| e.to_string())
 }
 
-/// The renderer log runtime (`rightkit_logs_*`): the log file, its size cap and the extra key
-/// fragments redacted on top of the suite's (`path`, `root`, `url`, `query`, `text`, `output`).
+/// Fields of mail data, never written to a log.
+const MAIL_FIELDS: [&str; 4] = ["account", "email", "label", "subject"];
+
+/// The renderer log runtime (`rightkit_logs_*`): the log file, its size cap and the key fragments
+/// redacted on top of the suite's (`path`, `root`, `url`, `query`, `text`, `output`): the mail fields
+/// and the app's own.
 fn logs_config(path: std::path::PathBuf, build: &str) -> LogsConfig {
     let host = rightkit_mail_engine::host::host();
     let mut config = LogsConfig::new(host.identity.product_name, host.identity.app_version, path);
     config.build = build.to_string();
     config.max_file_bytes = rightkit_mail_engine::logs::MAX_TELEMETRY_BYTES;
-    for fragment in host.extra_redacted_keys {
+    for fragment in MAIL_FIELDS.iter().chain(host.extra_redacted_keys) {
         config
             .redaction
             .additional_key_fragments
