@@ -20,15 +20,35 @@ pub fn is_same_repository(session_root: &Path, caller_root: &Path) -> bool {
             .is_some_and(|source| same(&source, caller_root))
 }
 
-/// `<worktree>/.git` is a file `gitdir: <repo>/.git/worktrees/<name>`.
-pub fn linked_worktree_source(workspace: &Path) -> Option<PathBuf> {
-    let marker = std::fs::read_to_string(workspace.join(".git")).ok()?;
-    let gitdir = PathBuf::from(marker.trim().strip_prefix("gitdir:")?.trim());
-    let worktrees = gitdir.parent()?;
-    if worktrees.file_name()? != "worktrees" {
+/// Git's own folder for the linked worktree `worktree`: its `.git` is a file
+/// `gitdir: <repo>/.git/worktrees/<name>`, and that folder's `gitdir` names the file back. An agent can
+/// write the file, so a folder that does not name it back is not believed.
+pub fn linked_worktree_data(worktree: &Path) -> Option<PathBuf> {
+    let marker = worktree.join(".git");
+    let text = std::fs::read_to_string(&marker).ok()?;
+    let named = worktree.join(text.trim().strip_prefix("gitdir:")?.trim());
+    let data = rightkit_fs::canonicalize_plain(named).ok()?;
+    if data.parent()?.file_name()? != "worktrees" {
         return None;
     }
-    worktrees.parent()?.parent().map(Path::to_path_buf)
+    let back = data.join(std::fs::read_to_string(data.join("gitdir")).ok()?.trim());
+    (back.canonicalize().ok()? == marker.canonicalize().ok()?).then_some(data)
+}
+
+/// The repository a linked worktree belongs to: the folder that holds its `.git`. The sandbox of a
+/// process in the worktree is opened to this folder, so an agent must not be able to choose one it
+/// cannot write already. Where it can write, it can make the whole layout: there the shared folder has
+/// to be a `.git`, because the folder that holds that is writable too.
+pub fn linked_worktree_source(workspace: &Path) -> Option<PathBuf> {
+    let data = linked_worktree_data(workspace)?;
+    let common = data.parent()?.parent()?;
+    let own = rightkit_fs::canonicalize_plain(workspace).ok()?;
+    if common.file_name()? != ".git"
+        && (common.starts_with(own) || in_open_temporary_folder(common))
+    {
+        return None;
+    }
+    common.parent().map(Path::to_path_buf)
 }
 
 /// The temporary folders `rightkit_sandbox::seatbelt` lets every write-confined process write to.
@@ -227,10 +247,40 @@ mod repository_root_tests {
             format!("gitdir: {}\n", repo.join(".git/worktrees/wt").display()),
         )
         .unwrap();
+        // As git writes it: the repository names the worktree back.
+        std::fs::write(
+            repo.join(".git/worktrees/wt/gitdir"),
+            format!("{}\n", worktree.join(".git").display()),
+        )
+        .unwrap();
         let repo = repo.canonicalize().unwrap();
         let worktree = worktree.canonicalize().unwrap();
         assert!(is_same_repository(&repo, &repo));
         assert!(is_same_repository(&worktree, &repo));
         assert!(!is_same_repository(&repo, &worktree));
+    }
+
+    #[test]
+    fn a_git_file_an_agent_wrote_never_names_a_folder_outside_the_workspace() {
+        // Not the temporary folder: on macOS that one is open to every command.
+        let temp = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let workspace = root.join("ws");
+        let marker = workspace.join(".git");
+        let point_at = |data: &Path| {
+            std::fs::create_dir_all(data).unwrap();
+            std::fs::write(&marker, format!("gitdir: {}\n", data.display())).unwrap();
+        };
+        // Its own `worktrees` folder, complete with the name back: the parent of the workspace.
+        let own = workspace.join("worktrees/evil");
+        point_at(&own);
+        std::fs::write(own.join("gitdir"), format!("{}\n", marker.display())).unwrap();
+        assert_eq!(linked_worktree_source(&workspace), None);
+        // A real repository that does not know the workspace.
+        let other = root.join("other/.git/worktrees/wt");
+        point_at(&other);
+        assert_eq!(linked_worktree_source(&workspace), None);
+        std::fs::write(other.join("gitdir"), "/somewhere/else/.git\n").unwrap();
+        assert_eq!(linked_worktree_source(&workspace), None);
     }
 }

@@ -455,6 +455,16 @@ async fn get_delivery_status_handler(
     Ok(Json(snapshot))
 }
 
+/// Not `git branch`: it sorts as the repository's `branch.sort` says, and the sort key `signature`
+/// starts the program `gpg.program` names.
+async fn list_branches(workspace_root: &str) -> CommandRecord {
+    let listing = ["for-each-ref", BRANCH_LINE, "refs/heads", "refs/remotes"];
+    list_git(workspace_root, &listing).await
+}
+
+/// One branch a line, as `git branch --all` prints it: `* main`, `  remotes/origin/main`.
+const BRANCH_LINE: &str = "--format=%(HEAD) %(if:equals=refs/heads)%(refname:rstrip=-2)%(then)%(refname:lstrip=2)%(else)%(refname:lstrip=1)%(end)";
+
 async fn list_branches_handler(
     State(state): State<DaemonState>,
     Query(query): Query<DeliveryWorkspaceQuery>,
@@ -470,7 +480,7 @@ async fn list_branches_handler(
     if !host.is_runtime_supported() {
         return Err(StatusCode::NOT_IMPLEMENTED);
     }
-    let result = list_git(&workspace_root, &["branch", "--all", "--no-color"]).await;
+    let result = list_branches(&workspace_root).await;
     Ok(Json(serde_json::to_value(&result).unwrap_or(Value::Null)))
 }
 
@@ -1704,7 +1714,20 @@ async fn run_worktree_git(
             return Ok(run_git(workspace_root, args).await);
         }
         if let Some(parent) = target.parent().filter(|_| create) {
-            std::fs::create_dir_all(parent).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            // The same question as below, asked before a folder is made behind a link.
+            let first_made = target
+                .ancestors()
+                .take_while(|folder| folder.symlink_metadata().is_err())
+                .last();
+            if first_made.is_some_and(|folder| {
+                rightkit_agent_coding_tools::repository_root::settled_folder(folder).is_none()
+            }) {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                let reason = format!("git cannot make a worktree in {path}: {error}");
+                return Ok(unstarted_git(args, workspace_root, reason));
+            }
         }
         let folder = rightkit_agent_coding_tools::repository_root::settled_folder(&target)
             .filter(|folder| {
@@ -1724,6 +1747,7 @@ async fn run_worktree_git(
             let reason = format!("git cannot make a worktree in {path}: the folder is not empty");
             return Ok(unstarted_git(args, workspace_root, reason));
         }
+        let data = rightkit_agent_coding_tools::repository_root::linked_worktree_data(&folder);
         let mut hookless: Vec<String> = vec!["-c".into(), "core.hooksPath=/dev/null".into()];
         hookless.extend(args.iter().cloned());
         let mut result = run_launched_command(
@@ -1740,33 +1764,18 @@ async fn run_worktree_git(
             // Remove only an empty directory created for this request.
             let _ = std::fs::remove_dir(&folder);
         }
-        if !create && result.exit_code.is_some_and(|code| code != 0) {
-            finish_worktree_removal(workspace_root, &folder, &mut result).await;
+        // Landlock lets git empty the folder it was granted but not unlink it from its parent, so git
+        // reports a failure after it has removed the worktree. When the repository no longer has the
+        // worktree and the folder is empty, removing the folder finishes the job.
+        if !create
+            && result.exit_code.is_some_and(|code| code != 0)
+            && data.is_some_and(|data| data.symlink_metadata().is_err())
+            && std::fs::remove_dir(&folder).is_ok()
+        {
+            result.exit_code = Some(0);
+            result.stderr_tail.clear();
         }
         Ok(result)
-    }
-}
-
-/// Landlock lets git empty the folder it was granted but not unlink it from its parent, so git
-/// reports a failure after it has removed the worktree. When git no longer lists the worktree and
-/// the folder is empty, removing the folder finishes the job.
-#[cfg(not(windows))]
-async fn finish_worktree_removal(
-    workspace_root: &str,
-    folder: &std::path::Path,
-    result: &mut CommandRecord,
-) {
-    let listed = list_git(workspace_root, &["worktree", "list", "--porcelain"]).await;
-    let gone = listed.exit_code == Some(0)
-        && !listed.stdout_tail.starts_with("[truncated]")
-        && !listed
-            .stdout_tail
-            .lines()
-            .filter_map(|line| line.strip_prefix("worktree "))
-            .any(|path| std::path::Path::new(path) == folder);
-    if gone && std::fs::remove_dir(folder).is_ok() {
-        result.exit_code = Some(0);
-        result.stderr_tail.clear();
     }
 }
 
@@ -2216,7 +2225,7 @@ mod worktree_sandbox_tests {
 
 #[cfg(test)]
 mod worktree_listing_tests {
-    use super::list_git;
+    use super::{list_branches, list_git};
 
     #[tokio::test]
     async fn a_worktree_outside_the_folder_is_listed() {
@@ -2252,6 +2261,62 @@ mod worktree_listing_tests {
             "{}",
             listed.stdout_tail
         );
+    }
+
+    /// The repository's own config sorts branches by signature, which runs the program it names.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn listing_branches_starts_no_program_of_the_repository() {
+        use rightkit_agent_coding_tools::process_resource_authority::{
+            install_process_resource_profile, ResourceProfile,
+        };
+        let _ = install_process_resource_profile(ResourceProfile::Expanded);
+        let dir = tempfile::tempdir().expect("scratch folder");
+        let repo = dir.path().join("repo");
+        let ran = dir.path().join("ran");
+        std::fs::create_dir(&repo).expect("repo folder");
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .current_dir(&repo)
+                .output()
+                .expect("git runs");
+            assert!(done.status.success(), "git {args:?}");
+            String::from_utf8(done.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "--quiet", "-b", "main"]);
+        git(&["commit", "--quiet", "--allow-empty", "-m", "first"]);
+        let unsigned = git(&["cat-file", "commit", "HEAD"]);
+        let signature =
+            "gpgsig -----BEGIN PGP SIGNATURE-----\n \n AAAA\n -----END PGP SIGNATURE-----";
+        let signed = unsigned.replacen("\n\n", &format!("\n{signature}\n\n"), 1);
+        std::fs::write(dir.path().join("signed"), signed + "\n").unwrap();
+        let commit = git(&["hash-object", "-t", "commit", "-w", "../signed"]);
+        git(&["update-ref", "refs/heads/side", &commit]);
+        git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        let program = dir.path().join("program");
+        std::fs::write(&program, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
+        std::fs::set_permissions(
+            &program,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
+        git(&["config", "gpg.program", &program.to_string_lossy()]);
+        git(&["config", "branch.sort", "signature"]);
+        git(&["branch", "--all"]);
+        assert!(ran.exists(), "the trap works");
+        std::fs::remove_file(&ran).unwrap();
+
+        let listed = list_branches(&repo.to_string_lossy()).await;
+        assert_eq!(listed.exit_code, Some(0), "{}", listed.stderr_tail);
+        assert_eq!(
+            listed.stdout_tail.lines().collect::<Vec<_>>(),
+            ["* main", "  side", "  remotes/origin/main"]
+        );
+        assert!(!ran.exists(), "the program ran");
     }
 }
 
