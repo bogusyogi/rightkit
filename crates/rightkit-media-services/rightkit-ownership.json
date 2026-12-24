@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-media-services",
+  "capabilities": [
+    {
+      "capability": "media-services",
+      "summary": "Service hub core: registry validation, embedded-service lifecycle, hard caps, deadline eviction and the one owner of who may play.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

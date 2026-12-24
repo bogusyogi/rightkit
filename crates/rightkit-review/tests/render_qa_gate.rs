@@ -1,7 +1,9 @@
 //! Real-ffmpeg checks of the QA gate and social packaging. Renders are made by the editing
-//! ffmpeg named by `RIGHTKIT_FFMPEG` and `RIGHTKIT_FFPROBE`; the tests fail with
-//! `SKIP: <reason>` when it is not available.
-#![cfg(feature = "render-qa")]
+//! ffmpeg named by `RIGHTKIT_FFMPEG` and `RIGHTKIT_FFPROBE`. Without it they print
+//! `SKIP: <reason>` and return; under `RIGHTKIT_REQUIRE_ASSETS=1` they fail instead
+//! (ci/asset-gated.json). macOS and Windows only: the editing build has no H.264 encoder on Linux
+//! that runs without a device.
+#![cfg(all(feature = "render-qa", any(target_os = "macos", windows)))]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,14 +25,18 @@ const H264: &str = if cfg!(target_os = "macos") {
 
 fn tools() -> Option<QaTools> {
     let bin = |env: &str| std::env::var_os(env).map(PathBuf::from);
-    let (Some(ffmpeg), Some(ffprobe)) = (bin("RIGHTKIT_FFMPEG"), bin("RIGHTKIT_FFPROBE")) else {
-        eprintln!("SKIP: set RIGHTKIT_FFMPEG and RIGHTKIT_FFPROBE to the editing build");
-        return None;
+    let found = match (bin("RIGHTKIT_FFMPEG"), bin("RIGHTKIT_FFPROBE")) {
+        (Some(ffmpeg), Some(ffprobe)) => QaTools::new(ffmpeg, ffprobe).map_err(|e| e.to_string()),
+        _ => Err("set RIGHTKIT_FFMPEG and RIGHTKIT_FFPROBE to the editing build".to_string()),
     };
-    match QaTools::new(ffmpeg, ffprobe) {
-        Ok(t) => Some(t),
-        Err(e) => {
-            eprintln!("SKIP: editing ffmpeg unavailable ({e})");
+    match found {
+        Ok(tools) => Some(tools),
+        Err(why) => {
+            let message = format!("SKIP: editing ffmpeg unavailable ({why})");
+            if std::env::var("RIGHTKIT_REQUIRE_ASSETS").is_ok_and(|value| value == "1") {
+                panic!("{message}");
+            }
+            eprintln!("{message}");
             None
         }
     }
@@ -40,7 +46,7 @@ macro_rules! tools_or_skip {
     () => {
         match tools() {
             Some(t) => t,
-            None => panic!("gate not run: editing ffmpeg unavailable (see SKIP line above)"),
+            None => return,
         }
     };
 }

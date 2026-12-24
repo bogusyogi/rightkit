@@ -448,7 +448,7 @@ impl StoreHook for SpendHook {
         // The scope rides in the stored request (`api::generate`); an unscoped job has none.
         // A stored budget that cannot be read refuses (money-safe), never reads as "no budget".
         let budget =
-            CallerBudget::from_request(&job.job.request).map_err(|e| budget_job_error(&e))?;
+            CallerBudget::from_stored(&job.job.request).map_err(|e| budget_job_error(&e))?;
         let route = format!(
             "{}/{}",
             job.ext_str("provider").unwrap_or("unrouted"),
@@ -2141,12 +2141,21 @@ impl CallerBudget {
         }
     }
 
-    /// [`Self::from_request`] over a stored request's JSON text.
-    pub fn from_request_json(text: &str) -> GenResult<Option<Self>> {
-        match serde_json::from_str::<Value>(text) {
-            Ok(v) => Self::from_request(&v),
-            Err(_) => Ok(None),
+    /// [`Self::from_request`] over a stored request. One that is not a JSON object cannot say
+    /// whether it carried a budget (the job store reads unreadable text as `null`), so it is
+    /// refused, never read as "no budget".
+    fn from_stored(request: &Value) -> GenResult<Option<Self>> {
+        if !request.is_object() {
+            return Err(invalid_budget(
+                "the stored request is unreadable, so its caller budget is unknown",
+            ));
         }
+        Self::from_request(request)
+    }
+
+    /// [`Self::from_stored`] over a stored request's JSON text.
+    pub fn from_request_json(text: &str) -> GenResult<Option<Self>> {
+        Self::from_stored(&serde_json::from_str(text).unwrap_or(Value::Null))
     }
 
     pub fn to_value(&self) -> Value {
@@ -2568,6 +2577,48 @@ mod tests {
             reserve(&mut db, "s1", 1, 1.0).unwrap_err().code,
             "duplicate_reservation"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unreadable_stored_request_reserves_nothing_and_a_budgetless_one_still_runs() {
+        let (db, dir) = db();
+        let submit = || {
+            let (job, _) = crate::store::insert_or_existing(
+                &db,
+                &crate::store::NewJob {
+                    request_id: None,
+                    kind: "image",
+                    provider: "fake",
+                    model: "fake-img",
+                    request_json: r#"{"prompt":"a cat"}"#,
+                    est_usd: 0.01,
+                },
+            )
+            .unwrap();
+            job.job_id
+        };
+        let never_budgeted = submit();
+        assert!(db.begin_submission(&never_budgeted, 3).is_ok());
+        for stored in ["{\"caller_budget\":", "null"] {
+            let id = submit();
+            db.write(|c| {
+                c.execute(
+                    "UPDATE jobs SET request_json=?2 WHERE job_id=?1",
+                    params![id, stored],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+            let refused = db.begin_submission(&id, 3).map(|_| ()).unwrap_err();
+            assert_eq!(refused.code, BUDGET_INVALID, "{stored}");
+            assert_eq!(attempt_row(&db, &id, 1).unwrap(), None, "{stored}");
+            assert_eq!(
+                CallerBudget::from_request_json(stored).unwrap_err().code,
+                BUDGET_INVALID
+            );
+        }
+        assert_eq!(CallerBudget::from_request_json("{}").unwrap(), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 

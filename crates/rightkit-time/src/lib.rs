@@ -99,6 +99,18 @@ impl Date {
     }
 }
 
+/// The 12-hour time of day at Unix second `secs` under `offset_secs`, as `9:05\u{2009}PM` with
+/// the caller's two words.
+pub fn twelve_hour(secs: u64, offset_secs: i64, am: &str, pm: &str) -> String {
+    let local = (secs as i64 + offset_secs).rem_euclid(86_400);
+    let (hour, minute) = (local / 3600, local % 3600 / 60);
+    let twelve = if hour % 12 == 0 { 12 } else { hour % 12 };
+    format!(
+        "{twelve}:{minute:02}\u{2009}{}",
+        if hour < 12 { am } else { pm }
+    )
+}
+
 /// A civil date and time with a fixed UTC offset in seconds (east positive).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DateTime {

@@ -317,9 +317,7 @@ fn lsp_server_status(
     let discovered = if executable.is_empty() {
         None
     } else {
-        find_executable(executable)
-            .or_else(|| find_executable(&format!("{executable}.cmd")))
-            .map(|p| p.display().to_string())
+        find_executable(executable).map(|p| p.display().to_string())
     };
     let approved = configured
         .as_ref()
@@ -398,10 +396,8 @@ fn known_lsp_servers() -> [(&'static str, &'static str, &'static [&'static str])
 fn discover_server(path: &Path) -> Option<PathBuf> {
     match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
         "rs" => find_executable("rust-analyzer"),
-        "ts" | "tsx" | "js" | "jsx" => find_executable("typescript-language-server")
-            .or_else(|| find_executable("typescript-language-server.cmd")),
-        "py" => find_executable("pyright-langserver")
-            .or_else(|| find_executable("pyright-langserver.cmd")),
+        "ts" | "tsx" | "js" | "jsx" => find_executable("typescript-language-server"),
+        "py" => find_executable("pyright-langserver"),
         _ => None,
     }
 }
@@ -426,26 +422,31 @@ fn resolve_server_executable(path: &Path, workspace_root: &Path) -> Option<PathB
         return resolved.is_file().then_some(resolved);
     }
     let name = path.to_str()?;
-    find_executable(name).or_else(|| find_executable(&format!("{name}.cmd")))
+    find_executable(name)
 }
 
 fn find_executable(name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
+    find_executable_in(&std::env::var_os("PATH")?, name)
+}
+
+/// `name` in the folders of `path_var`. On Windows a bare name means its `.exe` or `.cmd`: npm
+/// puts a shell script of the bare name beside the `.cmd`, and Windows cannot start it.
+fn find_executable_in(path_var: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
+    let has_suffix = Path::new(name).extension().is_some_and(|extension| {
+        ["exe", "cmd", "bat", "com"]
+            .iter()
+            .any(|known| extension.eq_ignore_ascii_case(known))
+    });
+    let candidates = if cfg!(windows) && !has_suffix {
+        vec![format!("{name}.exe"), format!("{name}.cmd")]
+    } else {
+        vec![name.to_string()]
+    };
     // A relative entry would be looked up in the current folder, which can be the workspace.
-    for dir in std::env::split_paths(&path_var).filter(|dir| dir.is_absolute()) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-        #[cfg(windows)]
-        {
-            let exe = dir.join(format!("{name}.exe"));
-            if exe.is_file() {
-                return Some(exe);
-            }
-        }
-    }
-    None
+    std::env::split_paths(path_var)
+        .filter(|dir| dir.is_absolute())
+        .flat_map(|dir| candidates.iter().map(move |file| dir.join(file)))
+        .find(|candidate| candidate.is_file())
 }
 
 pub(super) fn language_id(path: &Path) -> Option<&'static str> {
@@ -470,6 +471,17 @@ mod config_status_tests {
             ..Default::default()
         };
         save_in(store, root, &change).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_bare_name_finds_the_cmd_shim_and_not_the_shell_script() {
+        let dir = tempfile::tempdir().unwrap();
+        for file in ["server", "server.cmd"] {
+            std::fs::write(dir.path().join(file), "").unwrap();
+        }
+        let found = find_executable_in(dir.path().as_os_str(), "server");
+        assert_eq!(found, Some(dir.path().join("server.cmd")));
     }
 
     #[test]

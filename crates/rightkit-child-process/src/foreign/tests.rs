@@ -61,3 +61,25 @@ fn suspend_and_resume_refuse_this_process() {
         std::io::ErrorKind::InvalidInput
     );
 }
+
+#[test]
+fn a_refused_group_does_not_keep_the_signal_from_the_later_groups() {
+    let mut sent = Vec::new();
+    let reached = super::signal_groups(vec![10, 20, 30], |group| {
+        sent.push(group);
+        match group {
+            10 => Err(std::io::Error::from_raw_os_error(libc::EPERM)),
+            _ => Ok(()),
+        }
+    });
+    assert!(reached.unwrap());
+    assert_eq!(sent, [10, 20, 30]);
+    let none = super::signal_groups(vec![10, 20], |group| {
+        Err(std::io::Error::from_raw_os_error(if group == 10 {
+            libc::EPERM
+        } else {
+            libc::ESRCH
+        }))
+    });
+    assert_eq!(none.unwrap_err().raw_os_error(), Some(libc::EPERM));
+}

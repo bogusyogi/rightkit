@@ -1,0 +1,21 @@
+[package]
+name = "rightkit-content-views"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+description = "Remote pages as child web views of a Tauri window: bounds, per-slot profiles, origin rule, popups, no IPC."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["tauri", "webview", "embed"]
+categories = ["gui"]
+include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[dependencies]
+# `unstable` gates Window::add_child (the multi-webview API). This crate is the only user of it.
+tauri = { version = "2", features = ["unstable"] }
+url = "2"
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "Web views created and closed by the caller; starts no loop."

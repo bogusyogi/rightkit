@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.2
+- Additive (feature `render-qa`): `render_qa::critic::run_stdio(program)`, the critic as a process, so a host can ship it in its own binary. `rightkit-render-critic` calls it. Not compiled.
+
 ## 0.6.1
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.6.0 requires 0.4.9. The 0.6.0 manifest on crates.io stays as published; this version carries the new requirements.

@@ -17,9 +17,8 @@ test("authBadge: a fail without DMARC pass → Failed auth", () => {
   assert.equal(b?.level, "fail");
 });
 
-test("authBadge: SPF pass alone (no DMARC) → Verified", () => {
-  const b = authBadge({ spf: "pass", dkim: "none", dmarc: "none" });
-  assert.equal(b?.level, "pass");
+test("authBadge: SPF and DKIM pass without DMARC → no badge, never Verified", () => {
+  assert.equal(authBadge({ spf: "pass", dkim: "pass", dmarc: "none" }), null);
 });
 
 test("authBadge: all none → no badge (inconclusive)", () => {
