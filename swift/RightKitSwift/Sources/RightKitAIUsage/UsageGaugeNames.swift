@@ -62,6 +62,21 @@ public struct RightKitUsageWarning: Equatable, Sendable {
     }
 }
 
+extension RightKitUsageWarning {
+    /// The warnings of `snapshots`, without those `excluding` names. A stale reading is not current, and a
+    /// reading without a share counts as none used.
+    public static func list(from snapshots: [UsageSnapshot], excluding: (UsageSnapshot) -> Bool,
+                            watchLimit: Double, criticalLimit: Double) -> [RightKitUsageWarning] {
+        snapshots.filter { !excluding($0) }.compactMap { snapshot in
+            RightKitUsageWarning(
+                name: snapshot.displayName, isBlocked: snapshot.block != nil,
+                hasCurrentReading: snapshot.hasReading && !snapshot.status.isStale,
+                usedFraction: snapshot.usedFraction ?? 0, bandOverride: snapshot.bandOverride,
+                watchLimit: watchLimit, criticalLimit: criticalLimit)
+        }
+    }
+}
+
 extension Sequence where Element == RightKitUsageWarning {
     /// The fullest one, for a line that has room to name only one.
     public var worst: RightKitUsageWarning? { self.max { $0.percent < $1.percent } }

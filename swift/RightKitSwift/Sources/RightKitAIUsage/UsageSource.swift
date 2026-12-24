@@ -84,11 +84,13 @@ public struct UsageSourceSummary: Identifiable, Equatable, Sendable {
     public var wasRefusedAccess: Bool
     public var needsSignInRenewal: Bool
     public var signInFailed: Bool
+    /// The source reads its sign-in from the keychain.
+    public var usesKeychain: Bool
 
     public init(
         kind: UsageSourceKind = .usage, id: String, name: String, glyphName: String, account: UsageAccount?,
         signIn: UsageSignInRoute, wasRefusedAccess: Bool = false, needsSignInRenewal: Bool = false,
-        signInFailed: Bool = false
+        signInFailed: Bool = false, usesKeychain: Bool = false
     ) {
         self.kind = kind
         self.id = id
@@ -99,6 +101,7 @@ public struct UsageSourceSummary: Identifiable, Equatable, Sendable {
         self.wasRefusedAccess = wasRefusedAccess
         self.needsSignInRenewal = needsSignInRenewal
         self.signInFailed = signInFailed
+        self.usesKeychain = usesKeychain
     }
 }
 

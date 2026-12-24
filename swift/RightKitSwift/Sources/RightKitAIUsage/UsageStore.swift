@@ -273,7 +273,8 @@ public final class UsageStore: ObservableObject {
                                signIn: provider.signInRoute,
                                wasRefusedAccess: refusedAccess.contains(provider.id),
                                needsSignInRenewal: needsRenewal.contains(provider.id),
-                               signInFailed: signInFailed.contains(provider.id))
+                               signInFailed: signInFailed.contains(provider.id),
+                               usesKeychain: RightKitProfileNames.matches(provider.id, base: host.claudeID))
         }
         return RightKitSavedOrder.arrange(summaries, by: order, id: \.id)
     }

@@ -7,6 +7,14 @@ import RightKitSystem
 /// one runs. Follows the engine's task events.
 @MainActor
 public final class TaskAnswerFlow {
+    /// How a task ended.
+    public enum Outcome: Equatable, Sendable {
+        case stopped
+        case succeeded(text: String)
+        case notSignedIn
+        case failed(message: String?)
+    }
+
     public struct Answer: Equatable, Sendable {
         let taskID: String
         public let kind: String
@@ -16,7 +24,17 @@ public final class TaskAnswerFlow {
         public let failureCode: String?
         public let failureMessage: String?
 
+        /// The task is of the kind that also shows while it runs.
+        public let isOfRunningKind: Bool
+
         public var isStopped: Bool { status == "cancelled" || failureCode == "cancelled" }
+
+        public var outcome: Outcome {
+            if isStopped { return .stopped }
+            if let text { return .succeeded(text: text) }
+            if failureCode == "agent_not_signed_in" { return .notSignedIn }
+            return .failed(message: failureMessage)
+        }
     }
 
     public enum Card: Equatable, Sendable {
@@ -150,12 +168,13 @@ public final class TaskAnswerFlow {
         if result["status"] as? String == "succeeded" {
             let body = result["result"] as? [String: Any]
             cards.enqueue(Answer(taskID: taskID, kind: kind, status: "succeeded", text: body?["text"] as? String ?? "",
-                                 failureCode: nil, failureMessage: nil))
+                                 failureCode: nil, failureMessage: nil, isOfRunningKind: kind == runningKind))
         } else {
             let error = result["error"] as? [String: Any]
             cards.enqueue(Answer(taskID: taskID, kind: kind, status: result["status"] as? String ?? "failed", text: nil,
                                  failureCode: error?["code"] as? String,
-                                 failureMessage: error?["message"] as? String))
+                                 failureMessage: error?["message"] as? String,
+                                 isOfRunningKind: kind == runningKind))
         }
     }
 

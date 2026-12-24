@@ -43,6 +43,14 @@ extension ClaudeUsageWording {
 }
 
 #if os(macOS)
+extension RightKitClaudeProfile {
+    /// Every profile signs in by its own command, with `auth login`.
+    public func signInRoute(name: String) -> UsageSignInRoute {
+        .command("\(signInCommand) auth login", name: name,
+                 install: URL(string: "https://docs.claude.com/en/docs/claude-code/setup"))
+    }
+}
+
 extension RightKitCodexProfile {
     /// The default profile signs in through the Codex app, another one by its own command.
     public func signInRoute(name: String) -> UsageSignInRoute {

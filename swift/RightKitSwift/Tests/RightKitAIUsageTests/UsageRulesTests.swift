@@ -151,6 +151,37 @@ final class UsageRulesTests: XCTestCase {
         XCTAssertEqual(store.snapshots.first { $0.id == "b" }?.hasReading, false)
     }
 
+    func testOnlyTheClaudeSourcesUseTheKeychain() throws {
+        let suite = "usage-keychain-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = UsageStore(
+            providers: ["claude", "claude-work", "claudex", "codex"].map { StubSource(id: $0) },
+            host: UsageStoreHost(
+                claudeID: "claude", firstID: "claude", livelySystemIDs: [],
+                languageDidChange: Notification.Name("usage-keychain-tests"), failure: { "\($0)" },
+                liveAccountName: { $0 }, isCommandInstalled: { _ in false }, runInTerminal: { _, _ in },
+                isDetailWanted: { false }, setDetailWanted: { _, _ in }, onTick: { _ in },
+                log: UsageLog(write: { _, _ in }, record: { _, _ in })),
+            archive: UsageArchive(defaults: defaults, key: "k", backoffKey: "b", primaryID: "p",
+                                  isKnownGlyph: { _ in true }, isCodex: { _ in false }))
+        let uses = Dictionary(uniqueKeysWithValues: store.providerSummaries.map { ($0.id, $0.usesKeychain) })
+        XCTAssertEqual(uses, ["claude": true, "claude-work": true, "claudex": false, "codex": false])
+    }
+
+    func testWarningsSkipExcludedAndStaleReadingsAndAMissingShareWarnsNothing() {
+        func reading(_ id: String, _ used: Double?, status: UsageStatus = .ok) -> UsageSnapshot {
+            UsageSnapshot(id: id, displayName: id, glyphName: id, fidelity: .official, status: status,
+                          windows: [UsageLimitWindow(id: "session", label: "", usedFraction: used)])
+        }
+        let warnings = RightKitUsageWarning.list(
+            from: [reading("full", 0.97), reading("skipped", 0.99), reading("old", 0.99, status: .stale(since: now)),
+                   reading("unshared", nil), reading("fine", 0.2)],
+            excluding: { $0.id == "skipped" }, watchLimit: 0.75, criticalLimit: 0.9)
+        XCTAssertEqual(warnings.map(\.name), ["full"])
+        XCTAssertEqual(warnings.first?.percent, 97)
+    }
+
     func testLookingAtTheDrivesDropsTheCachedCapacitiesThenReadsAgain() async throws {
         let suite = "usage-drives-tests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
