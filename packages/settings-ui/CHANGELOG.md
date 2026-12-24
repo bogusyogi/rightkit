@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.0
+- Rules a host page had written itself: `useSpeechModels` `altActive` / `isLanguageActive`, `canAdd` on `useVocabulary` and `useKeyValueList`, `useProviderKeys` `canSave`, `useDeveloperTools` `showCaptures`, `onEnterKey` takes an Escape action; `./headless`: `transcriptCleanupFor`, `smartPolishAvailable`. Additive. Not compiled.
 - Fix: `createPatchedSettings`: a slow answer from the host no longer puts older settings back on screen. Before, the next edit of a list, such as voice snippets, saved the older list and deleted an entry. A refused change puts back only its own key, to what the host last answered or a later load read, and a later load does not remove its message. A list a load could not replace is read again after the save is answered.
 - Fix: `useSettingsController` / `createRevisionedSettings`: a refused change, such as a folder that is not allowed, no longer stays on the page as if it was saved. An edit made while a conflict is being read again stays on the page once saved.
 - Fix: `useRemoteApprovals`: "wrong PIN" stays until the next decision or until its request leaves the list; reading the list again removed it at once. A failed read of the list is shown before it.

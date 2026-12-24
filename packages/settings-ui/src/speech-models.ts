@@ -137,6 +137,10 @@ export interface SpeechModels<B extends string, S extends LocalModelStatusLike> 
   /** The view state of each backend's card. */
   cards: Record<B, LocalModelCard>;
   altCard: AltModelCardStatus;
+  /** The alternate backend is the saved one. */
+  altActive: boolean;
+  /** `code` is the language the alternate backend is locked to now. */
+  isLanguageActive(code: string): boolean;
   /** Meaningful while `replacementPending`. */
   replacement: "progress" | "download" | null;
   localStatuses: Partial<Record<B, S>>;
@@ -391,6 +395,8 @@ export function useSpeechModels<B extends string, S extends LocalModelStatusLike
     localStatuses,
     localDl,
     altDl,
+    altActive: usesAlt,
+    isLanguageActive: (code) => usesAlt && value === code,
     altStatus,
     elapsed,
     activeLocal,

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (unpublished; 0.2.7 was never published)
+- `useRecentRowActions` returns `canSaveEdit`. Additive. Not compiled.
 - `useHistoryStats`, `useHistoryChanges`, `createHistoryExport`, and `showsOriginal` / `shownText` from `useDeliveryHistory`. Moved from an app; additive. Written, not compiled.
 - A save that works clears the error of the one that failed before it. Not compiled.
 - A row is listed once when new rows arrive between two pages of the list. Not compiled.
