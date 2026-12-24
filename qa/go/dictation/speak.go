@@ -26,8 +26,6 @@ type Dictation struct {
 	Level      float64
 	Target     desktopinput.PasteTargetOptions
 	Note       func(string)
-	// During runs after Lead, before the clip; nil for nothing.
-	During func(Field)
 }
 
 // Dictated is what one dictation delivered and pasted.
@@ -90,9 +88,6 @@ func Dictate(t testing.TB, open func() App, d Dictation) Dictated {
 		}
 		press("start")
 		field.Pause(t, d.Lead)
-		if d.During != nil {
-			d.During(field)
-		}
 		field.Speak(t, d.WAV, d.Level)
 		field.Pause(t, d.Tail)
 		press("stop")
