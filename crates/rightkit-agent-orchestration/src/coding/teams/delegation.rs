@@ -301,7 +301,8 @@ impl TeamRuntime {
     }
 
     /// Receive outstanding direct work for one manifest-named target. Invalid
-    /// mailbox content fails closed instead of being executed as a task.
+    /// mailbox content is never executed as a task: it is logged and left
+    /// unacknowledged, and the messages behind it are still delivered.
     pub fn receive_for(
         &self,
         peer_id: &str,
@@ -312,12 +313,13 @@ impl TeamRuntime {
                 peer_id: peer_id.to_string(),
             });
         }
-        self.store
+        Ok(self
+            .store
             .mailbox_peek(self.manifest.team_id(), peer_id)?
             .into_iter()
             .filter(|message| message.to_peer.as_deref() == Some(peer_id))
-            .map(|message| {
-                let delegation: PeerDelegation = message
+            .filter_map(|message| {
+                let delegation = message
                     .body
                     .get("delegation")
                     .filter(|_| {
@@ -326,30 +328,33 @@ impl TeamRuntime {
                     })
                     .cloned()
                     .and_then(|value| serde_json::from_value(value).ok())
-                    .ok_or_else(|| TeamRuntimeError::InvalidTransportMessage {
-                        message_id: message.message_id.clone(),
-                    })?;
-                let request = delegation.request();
-                if request.team_id != self.manifest.team_id()
-                    || request.requester_peer_id == request.target_peer_id
-                    || request.target_peer_id != peer_id
-                    || request.task.is_empty()
-                    || request.task.len() > MAX_TASK_BYTES
-                    || request.depth == 0
-                    || request.depth > self.manifest.max_delegation_depth()
-                    || self.manifest.peer(&request.requester_peer_id).is_none()
-                    || self.manifest.peer(&request.target_peer_id).is_none()
-                {
-                    return Err(TeamRuntimeError::InvalidTransportMessage {
-                        message_id: message.message_id,
-                    });
+                    .filter(|delegation: &PeerDelegation| self.admits(delegation, peer_id));
+                if delegation.is_none() {
+                    eprintln!(
+                        "skipping mailbox message `{}`: not a valid peer delegation for `{peer_id}`",
+                        message.message_id
+                    );
                 }
-                Ok(ReceivedPeerDelegation {
+                delegation.map(|delegation| ReceivedPeerDelegation {
                     message_id: message.message_id,
                     delegation,
                 })
             })
-            .collect()
+            .collect())
+    }
+
+    /// Whether the manifest as it stands still admits a queued delegation.
+    fn admits(&self, delegation: &PeerDelegation, peer_id: &str) -> bool {
+        let request = delegation.request();
+        !(request.team_id != self.manifest.team_id()
+            || request.requester_peer_id == request.target_peer_id
+            || request.target_peer_id != peer_id
+            || request.task.is_empty()
+            || request.task.len() > MAX_TASK_BYTES
+            || request.depth == 0
+            || request.depth > self.manifest.max_delegation_depth()
+            || self.manifest.peer(&request.requester_peer_id).is_none()
+            || self.manifest.peer(&request.target_peer_id).is_none())
     }
 
     /// Acknowledge a target's terminal execution result, consuming only its
@@ -535,5 +540,32 @@ mod tests {
             TeamRuntimeError::Delegation(DelegationError::DepthExceeded { .. })
         ));
         assert!(runtime.receive_for("bot-b").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_message_the_manifest_no_longer_admits_does_not_block_the_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = TeamCoordinationStore::open(dir.path().join("fleet.sqlite")).unwrap();
+        let context = SectionContext::default();
+        let mut runtime = TeamRuntime::new(manifest(), store.clone(), context).unwrap();
+        store
+            .mailbox_send(
+                "team-a",
+                "bot-gone",
+                Some("bot-b"),
+                serde_json::json!({"kind": "peer_delegation"}),
+            )
+            .unwrap();
+        let approval = runtime.approve_peer_contact("bot-a", "bot-b").unwrap();
+        let sent = runtime.dispatch(Some(&approval), request("bot-b")).unwrap();
+
+        let received = runtime.receive_for("bot-b").unwrap();
+        assert_eq!(received.len(), 1);
+        assert_eq!(received[0].message_id, sent.message_id);
+        runtime
+            .acknowledge("bot-b", &received[0], true, serde_json::json!({}))
+            .unwrap();
+        // The refused message was never received, so it stays unacknowledged.
+        assert_eq!(store.mailbox_peek("team-a", "bot-b").unwrap().len(), 1);
     }
 }
