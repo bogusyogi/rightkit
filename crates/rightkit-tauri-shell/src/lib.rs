@@ -141,7 +141,7 @@ pub mod shortcut_routing;
 pub mod single_instance_host;
 #[cfg(feature = "viewer")]
 pub mod site;
-#[cfg(feature = "dialog")]
+#[cfg(feature = "start-refusal")]
 pub mod start_refusal;
 pub mod startup;
 pub mod startup_cache;

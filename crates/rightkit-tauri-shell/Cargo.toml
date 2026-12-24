@@ -46,6 +46,8 @@ license = ["host-services", "dep:rightkit-license", "dep:rightkit-credentials", 
 # Quick Access fill (Windows): a global hotkey, a native picker and verified typing over the engine sidecar.
 quick-fill = ["engine", "dep:rightkit-automation", "dep:rightkit-hotkeys"]
 dialog = ["dep:tauri-plugin-dialog"]
+# `start_refusal`: the blocking error dialog of a start that must not go on, without the picker commands.
+start-refusal = ["dep:tauri-plugin-dialog"]
 app-update = ["host-services", "dep:rightkit-app-update"]
 update = ["host-services", "dep:tauri-plugin-updater", "dep:reqwest", "dep:sha2", "dep:tokio", "dep:rustls"]
 update-license = ["update", "dep:rightkit-license", "dep:url"]

@@ -1,4 +1,4 @@
-//! A start that must not go on: the app cannot keep a record it has to keep (feature `dialog`). The
+//! A start that must not go on: the app cannot keep a record it has to keep (feature `start-refusal`). The
 //! person is told in a blocking error dialog and the process exits when it is closed.
 
 use tauri::{AppHandle, Runtime};
