@@ -1137,7 +1137,7 @@ package = [
 ]
 
 [workspace.rightkit-motion]
-features = "assemble,browser-source,encode,engine-commands,server"
+features = "assemble,browser-source,encode,engine-commands,project,server"
 
 [workspace.rightkit-http]
 features = "async,gzip,untrusted"
