@@ -1103,7 +1103,7 @@ mod tests {
             .command_mut()
             .args(["-c", "sleep 30 & echo $! > \"$1\"", "leader"])
             .arg(&file);
-        let mut leader = BrowserChild::Owned(command.spawn().unwrap());
+        let mut leader = ChromeChild::Owned(command.spawn().unwrap());
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while leader.try_wait().unwrap().is_none() {
             assert!(std::time::Instant::now() < deadline, "leader did not exit");
