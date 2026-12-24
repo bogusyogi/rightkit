@@ -8,7 +8,8 @@
 //! fact, or one belonging to a different render, does not verify.
 //!
 //! The hashes are unkeyed: they catch edits and mix-ups, not a writer of the project folder
-//! who builds a complete report and recomputes both hashes.
+//! who builds a complete report and recomputes both hashes. Verification here does not measure
+//! the render; `package_render` does.
 
 use std::path::{Path, PathBuf};
 

@@ -183,3 +183,14 @@ measurements, malformed policies, Unicode captions & timestamp overflow.
 ## Final-render QA (feature `render-qa`)
 
 `rightkit_review::render_qa` probes a rendered file, writes a report and receipt into the project, and packages the render for social platforms only when its QA verifies. Tests that need ffmpeg read `RIGHTKIT_FFMPEG` and `RIGHTKIT_FFPROBE` and print `SKIP` when they are unset.
+
+Receipts are unkeyed, so `package_render` does not rely on their verdict: it runs the gate's measurements again on the render, under the current preset thresholds, and refuses a failure or a report whose file size, video size, duration, frame rate, codecs or streams differ from the render.
+
+Known limits:
+- `speech.retranscription` needs the speech engine and the kept words, so it is not run again. A forged report can omit it or claim it passed.
+- The intended duration comes from `<render>.render.json`, itself a project file. Without one, any positive duration passes. The intended frame rate is not re-checked.
+- Allowed black, freeze and silence windows passed to `qa_gate` are not recorded, so packaging judges without them.
+- The critic runs again only where its binary is installed.
+- The packaged report and receipt are the stored ones; their evidence values are not compared with the new measurements.
+- `verify_package` has no ffmpeg: it checks files against each other and measures nothing, so a forged package folder can pass it. `requalify_package` measures again.
+- Only packaging measures again. `verify_receipt` and callers that reuse a stored verdict do not.

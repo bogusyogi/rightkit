@@ -12,7 +12,7 @@ use std::process::Command;
 use rightkit_fs::zip::read_zip;
 use rightkit_review::render_qa::receipt::{receipt_path, record_report, report_path};
 use rightkit_review::render_qa::{
-    package_render, parse_srt, qa_gate, verify_package, verify_receipt, OverallStatus,
+    package_render, parse_srt, qa_gate, verify_package, verify_receipt, CheckStatus, OverallStatus,
     PackageRequest, Platform, QaError, QaExpect, QaSpec, QaTools, SocialMetadata,
 };
 
@@ -449,6 +449,25 @@ fn forged_report_or_receipt_does_not_verify() {
     record_report(&project, stub).unwrap();
     let r = package_render(&t, &request(&project, &video, Platform::YouTube));
     assert!(matches!(r, Err(QaError::ReceiptInvalid(_))), "{r:?}");
+
+    // A complete report with every check marked passed verifies as a file, and the render is
+    // still refused because it is measured again.
+    let mut full = q.report.clone();
+    for check in &mut full.checks {
+        check.status = CheckStatus::Pass;
+    }
+    full.status = OverallStatus::Pass;
+    record_report(&project, full).unwrap();
+    assert!(verify_receipt(&project, &hash).unwrap().report.passed());
+    match package_render(&t, &request(&project, &video, Platform::YouTube)) {
+        Err(QaError::QaFailed { failing, .. }) => {
+            assert!(
+                failing.iter().any(|id| id == "video.black_frames"),
+                "{failing:?}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
     record_report(&project, q.report.clone()).unwrap();
 
     // Flip the report to "pass" without touching the receipt.
