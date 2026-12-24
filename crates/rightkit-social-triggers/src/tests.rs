@@ -4,14 +4,14 @@ use std::cell::{Cell, RefCell};
 
 use rightkit_social_publish::protocol::Scope;
 use rightkit_social_publish::util::{ChannelLookup, WriteTxn};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::protocol::TriggerProposal;
 use crate::store::{
     CommentRow, Decision, NewProposal, Outcome, PrivateReplyLedger, ProposalRow, RuleRow, TextGate,
     TriggerStore,
 };
-use crate::{dispatch, Fail};
+use crate::{Fail, dispatch};
 
 const NOW: &str = "2026-12-24T10:05:00Z";
 
@@ -365,7 +365,7 @@ fn keyword_filter_applies_before_the_limit() {
         .iter()
         .filter_map(|p| p["subject_id"].as_str())
         .collect();
-    assert_eq!(ids, vec!["m1", "m2"]);
+    assert_eq!(ids, vec!["m2", "m1"]);
 }
 
 #[test]

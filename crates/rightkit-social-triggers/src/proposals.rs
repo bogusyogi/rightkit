@@ -13,16 +13,16 @@ use rightkit_social_publish::protocol::Scope;
 use rightkit_social_publish::util::{
     bad, in_txn, internal, parse_input, require_channel, to_value,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
+use crate::Fail;
 use crate::evaluate::DM_BLOCKING_OUTCOMES;
 use crate::protocol::{
-    TriggerProposal, TriggerProposalDecideInput, TriggerProposalListInput,
-    TriggerProposalListOutput, TriggerProposalRecordInput, DM_WINDOW_SECS, TRIGGER_PROPOSAL_STATES,
+    DM_WINDOW_SECS, TRIGGER_PROPOSAL_STATES, TriggerProposal, TriggerProposalDecideInput,
+    TriggerProposalListInput, TriggerProposalListOutput, TriggerProposalRecordInput,
 };
 use crate::rules::{gate_text, limit_of, note_of, per_hour};
 use crate::store::{Decision, Outcome, PrivateReplyLedger, ProposalRow, TextGate, TriggerStore};
-use crate::Fail;
 
 const LIST_DEFAULT_LIMIT: u32 = 50;
 const LIST_MAX_LIMIT: u32 = 200;
@@ -153,7 +153,7 @@ pub(crate) fn proposal_decide(
         other => {
             return Err(bad(format!(
                 "decision must be approve or reject, got {other}"
-            )))
+            )));
         }
     };
     let reason = note_of(req.reason.as_deref(), "reason")?;
@@ -191,13 +191,16 @@ pub(crate) fn proposal_decide(
                     format!("the comment is {age} seconds old; the window is {DM_WINDOW_SECS}"),
                 ));
             }
-            dm_still_allowed(dm, &current)?;
         }
     }
 
     let limit = per_hour(store, &req.scope)?;
     let claimed: Option<&str> = approve.then_some(stamp.as_str());
     let deferred = in_txn(store, || -> Result<Option<Value>, Fail> {
+        // Under the write lock: an opt-out or a claim made since the proposal was read is seen.
+        if approve && current.action_kind == "dm" {
+            dm_still_allowed(dm, &current)?;
+        }
         if approve {
             let since = time::format_instant(now - 3600);
             let (used, oldest) = store.claims_since(&req.scope, &since)?;
@@ -250,7 +253,7 @@ pub(crate) fn proposal_record(store: &dyn TriggerStore, input: Value) -> Result<
         other => {
             return Err(bad(format!(
                 "outcome must be executed or failed, got {other}"
-            )))
+            )));
         }
     };
     let detail = note_of(req.detail.as_deref(), "detail")?.unwrap_or_default();
