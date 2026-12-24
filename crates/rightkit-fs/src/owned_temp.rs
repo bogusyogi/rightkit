@@ -7,8 +7,8 @@
 //!
 //! * [`OwnedTemp::create`] reserves the temp path `.<leaf>.rkowned-<pid>-<n>` beside `target` with an
 //!   exclusive empty file, and writes the evidence next to it in `<temp>.rkowner`, created
-//!   exclusively: a magic line, the caller's `owner` label, the pid of the process that made the
-//!   reservation, and the temp's own file name.
+//!   exclusively: a magic line, the caller's `owner` label, the name of this computer, the pid of
+//!   the process that made the reservation, and the temp's own file name.
 //! * [`OwnedTemp::path`] is handed to the child process (it may rewrite or replace the file).
 //! * [`OwnedTemp::publish`] publishes it with [`crate::publish_file_with`] and removes the evidence.
 //! * [`OwnedTemp::discard`] removes an unpublished temp and then its evidence. Dropping an
@@ -16,7 +16,8 @@
 //! * [`sweep_owned_temps`] removes a temp only when all of this holds: there is a `.rkowner` record
 //!   in the directory that this module wrote (magic line) for the same `owner` label; the temp name
 //!   the record names is the record's own file name without the suffix and is a plain file name;
-//!   the recorded pid is **confirmed dead** (a pid that is alive, ours, or whose liveness cannot be
+//!   the recorded computer is this one (a record from another computer on a shared folder, or one
+//!   naming none, is left alone); the recorded pid is **confirmed dead** (a pid that is alive, ours, or whose liveness cannot be
 //!   established keeps the temp); and, immediately before the unlink, the temp is a regular file and
 //!   not a link (checked on an open handle on Unix). A name without a record is never touched.
 //!   A record whose temp is already gone is removed.
@@ -67,6 +68,7 @@ impl OwnedTemp {
             _ => Path::new("."),
         };
         let short: String = leaf.chars().take(100).collect();
+        let host = this_host().map_or_else(String::new, |h| format!("host={h}\n"));
         for _ in 0..16 {
             let name = format!(
                 ".{short}{MARKER}{}-{}",
@@ -87,7 +89,7 @@ impl OwnedTemp {
                 Err(e) => return Err(FsError::io(&record, e)),
             };
             let body = format!(
-                "{MAGIC}\nowner={owner}\npid={}\ntemp={name}\n",
+                "{MAGIC}\nowner={owner}\n{host}pid={}\ntemp={name}\n",
                 std::process::id()
             );
             if let Err(e) = record_file
@@ -172,9 +174,19 @@ fn remove_file_if_present(path: &Path) -> Result<()> {
     }
 }
 
+/// This computer's name as a record holds it; `None` when it cannot be read.
+fn this_host() -> Option<String> {
+    let name: String = crate::host_name()
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    (name != "unknown").then_some(name)
+}
+
 /// What a record file said, if it was one of ours.
 struct Record {
     owner: String,
+    host: Option<String>,
     pid: u32,
     temp: String,
 }
@@ -190,10 +202,12 @@ fn read_record(path: &Path) -> Option<Record> {
     if lines.next()? != MAGIC {
         return None;
     }
-    let (mut owner, mut pid, mut temp) = (None, None, None);
+    let (mut owner, mut host, mut pid, mut temp) = (None, None, None, None);
     for line in lines {
         if let Some(v) = line.strip_prefix("owner=") {
             owner = Some(v.to_string());
+        } else if let Some(v) = line.strip_prefix("host=") {
+            host = Some(v.to_string());
         } else if let Some(v) = line.strip_prefix("pid=") {
             pid = v.parse::<u32>().ok();
         } else if let Some(v) = line.strip_prefix("temp=") {
@@ -202,6 +216,7 @@ fn read_record(path: &Path) -> Option<Record> {
     }
     Some(Record {
         owner: owner?,
+        host,
         pid: pid?,
         temp: temp?,
     })
@@ -210,7 +225,8 @@ fn read_record(path: &Path) -> Option<Record> {
 /// Remove the temps in `dir` that [`OwnedTemp::create`] reserved with this `owner` label and whose
 /// recorded process is confirmed dead. See the module docs for every condition. The report's
 /// `removed` counts temps removed; `retained_live` counts temps kept because the recorded process is
-/// this one or alive, `retained_unknown` those whose liveness could not be established.
+/// this one or alive, `retained_unknown` those whose liveness could not be established, records
+/// from another or an unnamed computer included.
 /// `retained_other` counts temps kept for any other reason (a record that does not match its name, a
 /// temp that is not a regular file). A missing `dir` is an empty report.
 pub fn sweep_owned_temps(dir: &Path, owner: &str) -> Result<SweepReport> {
@@ -218,6 +234,7 @@ pub fn sweep_owned_temps(dir: &Path, owner: &str) -> Result<SweepReport> {
         retained_counted: true,
         ..SweepReport::default()
     };
+    let host = this_host();
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(report),
@@ -238,6 +255,12 @@ pub fn sweep_owned_temps(dir: &Path, owner: &str) -> Result<SweepReport> {
         // The record may only name the temp that carries its own name.
         if record.temp != stem || !stem.contains(MARKER) || stem.contains(['/', '\\']) {
             report.retained_other += 1;
+            continue;
+        }
+        // A pid means something only on the computer that recorded it: in a shared folder another
+        // computer's running writer would look dead here. No name on record is the same doubt.
+        if record.host.is_none() || record.host != host {
+            report.retained_unknown += 1;
             continue;
         }
         if record.pid == std::process::id() {

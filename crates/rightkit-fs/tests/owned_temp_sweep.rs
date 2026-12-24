@@ -1,0 +1,62 @@
+//! `sweep_owned_temps`: only a dead writer of this computer loses its temp.
+#![cfg(all(unix, feature = "fs"))]
+
+use rightkit_fs::{sweep_owned_temps, OwnedTemp};
+use std::path::{Path, PathBuf};
+
+const OWNER: &str = "test:owned-sweep";
+
+fn dead_pid() -> u32 {
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let pid = child.id();
+    child.wait().unwrap();
+    pid
+}
+
+/// A temp as a killed writer leaves it, with each record line passed through `edit`.
+fn leftover(target: &Path, edit: impl Fn(&str) -> Option<String>) -> PathBuf {
+    let reserved = OwnedTemp::create(target, OWNER).unwrap();
+    let temp = reserved.path().to_path_buf();
+    std::mem::forget(reserved);
+    let mut record = temp.clone().into_os_string();
+    record.push(".rkowner");
+    let text = std::fs::read_to_string(&record).unwrap();
+    let edited: String = text
+        .lines()
+        .filter_map(|line| edit(line).map(|line| line + "\n"))
+        .collect();
+    std::fs::write(&record, edited).unwrap();
+    temp
+}
+
+#[test]
+fn another_computers_temp_is_never_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let dead = dead_pid();
+    let die = |line: &str| {
+        if line.starts_with("pid=") {
+            format!("pid={dead}")
+        } else {
+            line.to_string()
+        }
+    };
+    let local = leftover(&dir.path().join("local.mp4"), |line| Some(die(line)));
+    let foreign = leftover(&dir.path().join("foreign.mp4"), |line| {
+        Some(if line.starts_with("host=") {
+            "host=another-computer.invalid".to_string()
+        } else {
+            die(line)
+        })
+    });
+    let unnamed = leftover(&dir.path().join("unnamed.mp4"), |line| {
+        (!line.starts_with("host=")).then(|| die(line))
+    });
+
+    let report = sweep_owned_temps(dir.path(), OWNER).unwrap();
+
+    assert_eq!(report.removed, 1);
+    assert_eq!(report.retained_unknown, 2);
+    assert!(!local.exists());
+    assert!(foreign.exists());
+    assert!(unnamed.exists());
+}

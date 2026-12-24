@@ -275,6 +275,32 @@ pub(crate) enum ProcessLiveness {
     Unknown,
 }
 
+/// This computer's name; `"unknown"` when it cannot be read.
+#[cfg(feature = "fs")]
+pub(crate) fn host_name() -> String {
+    #[cfg(unix)]
+    {
+        let mut buf = [0u8; 256];
+        // SAFETY: buffer is valid for `buf.len()` bytes and gethostname NUL-terminates within it.
+        if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0 {
+            let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+            let name = String::from_utf8_lossy(&buf[..end]).trim().to_string();
+            if !name.is_empty() {
+                return name;
+            }
+        }
+    }
+    for var in ["COMPUTERNAME", "HOSTNAME"] {
+        if let Some(v) = std::env::var_os(var) {
+            let s = v.to_string_lossy().trim().to_string();
+            if !s.is_empty() {
+                return s;
+            }
+        }
+    }
+    "unknown".into()
+}
+
 /// Probe `pid` without treating a failed probe as proof of death.
 #[cfg(feature = "fs")]
 pub(crate) fn process_liveness(pid: u32) -> ProcessLiveness {

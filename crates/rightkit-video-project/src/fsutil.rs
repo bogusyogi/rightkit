@@ -5,12 +5,31 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::ProjectError;
+use rightkit_fs::OwnedTemp;
 
 pub use rightkit_fs::atomic::sync_dir;
 
 static FFMPEG_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// External encoders need a path in RightKit's sweepable temp namespace.
+/// The temp an external encoder writes before `out` is published. Removes this `owner`'s temps in
+/// that folder whose process was killed, then reserves a new one; dropping it removes what is left.
+pub(crate) fn owned_ffmpeg_output(out: &Path, owner: &str) -> Result<OwnedTemp, ProjectError> {
+    let dir = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    rightkit_fs::sweep_owned_temps(dir, owner)
+        .map_err(|e| ProjectError::io(format!("sweeping {}", dir.display()), e.into()))?;
+    OwnedTemp::create(out, owner).map_err(|e| {
+        ProjectError::io(
+            format!("reserving a temp beside {}", out.display()),
+            e.into(),
+        )
+    })
+}
+
+/// Names the output in a prepared command. Nothing is written there: the render writes to an
+/// owned temp instead.
 pub(crate) fn ffmpeg_temp_path(out: &Path) -> Result<PathBuf, ProjectError> {
     let leaf = out
         .file_name()
@@ -97,6 +116,49 @@ mod tests {
             })
             .count();
         assert_eq!(leftovers, 0);
+    }
+
+    /// A still render removes what a killed one left, and nothing else. The sweep runs before
+    /// ffmpeg, so missing tools are enough to show it.
+    #[cfg(unix)]
+    #[test]
+    fn a_still_render_removes_only_the_temp_a_killed_one_left() {
+        let d = tempfile::tempdir().unwrap();
+        let out = d.path().join("still.mp4");
+        let reserved =
+            rightkit_fs::OwnedTemp::create(&out, "rightkit-video-project:still").unwrap();
+        let leftover = reserved.path().to_path_buf();
+        std::mem::forget(reserved);
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let dead = child.id();
+        child.wait().unwrap();
+        let mut record = leftover.clone().into_os_string();
+        record.push(".rkowner");
+        let text = fs::read_to_string(&record).unwrap().replace(
+            &format!("pid={}\n", std::process::id()),
+            &format!("pid={dead}\n"),
+        );
+        fs::write(&record, text).unwrap();
+        let unrecorded = d.path().join(format!(".still.mp4.rktmp-{dead}-0-0"));
+        fs::write(&unrecorded, b"x").unwrap();
+
+        let tools = crate::tools::MediaTools {
+            ffmpeg: d.path().join("no-ffmpeg"),
+            ffprobe: d.path().join("no-ffprobe"),
+        };
+        assert!(crate::still::still_to_clip(
+            &tools,
+            &d.path().join("image.png"),
+            &out,
+            rightkit_timeline::Fps { num: 30, den: 1 },
+            1,
+            Default::default(),
+        )
+        .is_err());
+
+        assert!(!leftover.exists());
+        assert!(unrecorded.exists());
+        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
     }
 
     #[test]

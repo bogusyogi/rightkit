@@ -2,6 +2,7 @@
 
 ## 0.2.1
 
+- A render killed midway left its temp file beside the output for good. The next render into that folder now removes it. Temps left by earlier versions stay. Not compiled.
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.2.0 requires 0.4.9. The 0.2.0 manifest on crates.io stays as published; this version carries the new requirements.
 
 ## 0.2.0

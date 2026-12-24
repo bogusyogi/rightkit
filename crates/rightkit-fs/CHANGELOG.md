@@ -2,6 +2,7 @@
 
 ## 0.5.6
 
+- Fixed: in a folder shared between computers, `sweep_owned_temps` could remove a temp another computer was still writing, because its process looked dead here. An owned-temp record now names its computer; records of another computer, and older records naming none, are kept. Not compiled.
 - Fixed, not compiled (Mac, Linux): `FileKey::of_path` no longer opens the file. Closing it released every lock this process held on that file, those of a live SQLite database included. A file this process may not read now has an identity too.
 - Additive, from a host: `named` and additions to `tree`. Written, not compiled.
 - Fixed, not compiled: `publish_dir_retaining` and `RetainedPublish::rollback` work on a volume without an exclusive rename (exFAT, some shares), with the same directory fallback as `publish_dir`. They were refused there.

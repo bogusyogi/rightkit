@@ -2,6 +2,7 @@
 
 ## 0.1.5 (unpublished)
 
+- A render, ingest or still render killed midway left its temp file, which can be very large, in the project for good. The next run into that folder now removes it. Temps left by earlier versions stay. A project copy or bundle that skips temp files must also skip names with `.rkowned-`. Not compiled.
 - Security: a batch state file, which an imported project can carry, could name a cover or output key outside the batch, so choosing a new cover deleted or wrote that file. Such a state file is now refused. Not compiled.
 
 ## 0.1.4 (unpublished)
