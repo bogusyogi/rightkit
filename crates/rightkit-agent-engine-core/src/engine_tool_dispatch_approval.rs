@@ -84,6 +84,8 @@ impl SessionEngine {
             args: &crate::approval_effects::declared_args(args, &|key| {
                 self.declares_argument(&call.name, key)
             }),
+            statement: rightkit_agent_coding_tools::tool_statement::state(&call.name, args)
+                .as_ref(),
             workspace_root: &self.workspace_root,
             sandbox,
             sandbox_grant,

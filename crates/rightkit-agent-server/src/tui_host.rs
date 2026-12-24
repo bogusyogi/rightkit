@@ -1244,10 +1244,17 @@ fn generic_description(call_name: &str, arguments_json: &str) -> String {
                 })
                 .flatten()
                 .map(|(key, value)| (format!("arguments.{key}"), value));
-            let mut fields: Vec<_> = top.into_iter().chain(nested).collect();
+            // A key that only looks like a nested one is quoted.
+            let top = top
+                .into_iter()
+                .map(|(key, value)| match key.strip_prefix("arguments.") {
+                    Some(_) => (format!("{key:?}"), value),
+                    None => (key, value),
+                });
+            let mut fields: Vec<_> = top.chain(nested).collect();
             // What the call acts on first, so many other arguments cannot push it out of sight.
             fields.sort_by_key(|(key, _)| {
-                const FIRST: [&str; 8] = [
+                const FIRST: [&str; 12] = [
                     "name",
                     "command",
                     "cmd",
@@ -1256,6 +1263,10 @@ fn generic_description(call_name: &str, arguments_json: &str) -> String {
                     "to",
                     "path",
                     "file_path",
+                    "source",
+                    "destination",
+                    "operation",
+                    "operations",
                 ];
                 let key = key.strip_prefix("arguments.").unwrap_or(key);
                 FIRST

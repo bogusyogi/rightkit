@@ -635,3 +635,38 @@ fn a_replayed_context_clear_brings_nothing_back() {
         assert!(wire.contains("plan the work"), "{wire}");
     }
 }
+
+#[cfg(feature = "host")]
+#[test]
+fn a_task_with_a_command_needs_the_approval_a_shell_call_needs() {
+    let mut engine = engine("task-command", Vec::new());
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(
+        rightkit_agent_coding_tools::task_tools::TaskCreateTool,
+    ));
+    engine.tools = Arc::new(tools);
+    let mut decide = |mode, arguments: &str| {
+        engine.permission_mode = mode;
+        let call = ToolCall {
+            name: "task_create".into(),
+            ..call("t1", arguments)
+        };
+        engine.permission_verdict_for(&call).decision
+    };
+    let (record, run) = (
+        r#"{"title":"t"}"#,
+        r#"{"title":"t","command":"rm -rf build"}"#,
+    );
+    // Bookkeeping stays free of cards in auto-safe mode; a command that deletes does not.
+    assert_eq!(
+        decide(PermissionMode::AutoSafe, record),
+        PermissionDecision::Allow
+    );
+    for mode in [
+        PermissionMode::AutoSafe,
+        PermissionMode::AcceptEdits,
+        PermissionMode::Ask,
+    ] {
+        assert_eq!(decide(mode, run), PermissionDecision::Ask, "{mode:?}");
+    }
+}

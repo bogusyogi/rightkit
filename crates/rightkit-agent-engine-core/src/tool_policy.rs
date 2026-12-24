@@ -58,7 +58,7 @@ pub(crate) fn pre_tool_approval_reason(
 }
 
 pub(crate) fn evaluate_tool_guardrails(call: &ToolCall) -> Option<ToolGuardrailDecision> {
-    if !matches!(call.name.as_str(), "shell" | "powershell") {
+    if !matches!(call.name.as_str(), "shell" | "powershell") && shell_call_of(call).is_none() {
         return None;
     }
 
@@ -230,27 +230,34 @@ fn contains_shell_token(command: &str, token: &str) -> bool {
         .any(|part| part == token)
 }
 
-/// The arguments of one call as permission rules see them. The model can add keys a tool never
-/// reads, so what may satisfy an allow and what may trigger a deny are kept apart.
+/// The arguments of one call as permission rules see them: what the tool states it acts on
+/// ([`rightkit_agent_coding_tools::tool_statement`]), never what an argument is called.
 pub(crate) struct RuleArguments {
-    /// What the tool itself acts on. An allow must cover every one of these.
+    /// Whether anything is stated about the tool. Without a statement no argument is known to be
+    /// read, so none can satisfy an allow, while each one can still trigger a deny.
+    pub(crate) stated: bool,
+    /// What the call acts on. An allow must cover every one of these.
     pub(crate) read: RuleValues,
-    /// Every command and path anywhere in the call, read by the tool or not. A deny fires on any.
+    /// What a deny looks at: `read`, or everything in the call when nothing is stated.
     pub(crate) every: RuleValues,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct RuleValues {
     commands: Vec<String>,
     paths: Vec<String>,
 }
 
+/// Arguments that name a command or a path in most tools. They are searched for a deny in a call
+/// about which nothing is stated.
 const COMMAND_KEYS: [&str; 2] = ["command", "cmd"];
-pub(crate) const PATH_KEYS: [&str; 10] = [
+const PATH_KEYS: [&str; 12] = [
     "path",
     "file_path",
     "filePath",
     "notebook_path",
+    "input_path",
+    "output_path",
     "file",
     "source",
     "destination",
@@ -276,6 +283,19 @@ impl RuleValues {
             ),
             _ => {}
         }
+    }
+
+    /// Whether an argument that usually names a command or a path names one of these.
+    pub(crate) fn covers(&self, key: &str, value: &serde_json::Value) -> bool {
+        if !COMMAND_KEYS.contains(&key) && !PATH_KEYS.contains(&key) {
+            return true;
+        }
+        value.as_str().is_none_or(|value| {
+            self.commands
+                .iter()
+                .chain(&self.paths)
+                .any(|judged| judged == value)
+        })
     }
 
     /// Every command and path in `value`, at any depth.
@@ -331,68 +351,71 @@ impl RuleValues {
 }
 
 impl RuleArguments {
-    /// `declares` tells whether the tool declares an argument of that name.
-    pub(crate) fn of(call: &ToolCall, declares: &dyn Fn(&str) -> bool) -> Self {
+    pub(crate) fn of(call: &ToolCall) -> Self {
         let args: serde_json::Value =
             serde_json::from_str(&call.arguments_json).unwrap_or_default();
-        let mut read = RuleValues::default();
-        let mut every = RuleValues::default();
-        every.add_all(&args);
-        match call.name.as_str() {
-            name if is_shell_tool(name) => read.add_command(args.get("command")),
-            "apply_patch" => {
-                let patch = args.get("patch").and_then(|patch| patch.as_str());
-                read.paths = rightkit_agent_coding_tools::apply_patch::patch_files(
-                    patch.unwrap_or_default(),
-                );
-                for file in &read.paths {
-                    every.paths.push(file.clone());
-                    every.paths.push(file.trim().to_string());
-                }
-            }
-            // Reads these keys whether its schema lists them or not; a batch reads only its list.
-            "file_service" => {
-                let operation = args.get("operation").or_else(|| args.get("action"));
-                let batch = operation
-                    .and_then(|operation| operation.as_str())
-                    .is_some_and(|operation| operation.trim().eq_ignore_ascii_case("batch"));
-                let list = args.get("operations").and_then(|list| list.as_array());
-                let items: Vec<&serde_json::Value> = match list {
-                    Some(list) if batch => list.iter().collect(),
-                    _ => vec![&args],
-                };
-                for item in items {
-                    for key in ["path", "source", "destination", "to"] {
-                        read.add_path(item.get(key));
-                    }
-                }
-            }
-            _ => {
-                for key in COMMAND_KEYS.into_iter().filter(|key| declares(key)) {
-                    read.add_command(args.get(key));
-                }
-                for key in ["path", "file_path", "notebook_path", "destination"] {
-                    if declares(key) {
-                        read.add_path(args.get(key));
-                    }
-                }
+        let stated = rightkit_agent_coding_tools::tool_statement::state(&call.name, &args);
+        let Some(stated) = stated else {
+            let mut every = RuleValues::default();
+            every.add_all(&args);
+            return Self {
+                stated: false,
+                read: RuleValues::default(),
+                every,
+            };
+        };
+        let read = RuleValues {
+            commands: stated.commands,
+            paths: stated.paths,
+        };
+        let mut every = read.clone();
+        for path in &read.paths {
+            if path.trim() != path {
+                every.paths.push(path.trim().to_string());
             }
         }
-        Self { read, every }
+        Self {
+            stated: true,
+            read,
+            every,
+        }
+    }
+
+    /// The `(command, path)` pairs a skill trigger is evaluated for, each on its own. A trigger can
+    /// widen what other matched skills allow, so what the call acts on is judged apart from what is
+    /// only written in it.
+    pub(crate) fn trigger_pairs(&self) -> Vec<(Option<&str>, Option<&str>)> {
+        let mut pairs = self.read.pairs();
+        for pair in self.every.pairs() {
+            if !pairs.contains(&pair) {
+                pairs.push(pair);
+            }
+        }
+        pairs
     }
 }
 
-/// The path and the command a skill trigger may match: the command of a shell tool, else the path.
-/// A trigger can widen what other matched skills allow, so a key the tool ignores must not fire it.
+/// The path and the command that a skill hint for this call is about.
 pub(crate) fn trigger_arguments(call: &ToolCall) -> (Option<String>, Option<String>) {
-    if is_shell_tool(&call.name) {
-        return (None, extract_command_arg(&call.arguments_json));
-    }
-    if call.name == "apply_patch" {
-        let read = RuleArguments::of(call, &|_| true).read;
-        return (read.paths.into_iter().next(), None);
-    }
-    (extract_path_arg(&call.arguments_json), None)
+    let arguments = RuleArguments::of(call);
+    let (command, path) = arguments
+        .trigger_pairs()
+        .into_iter()
+        .find(|pair| *pair != (None, None))
+        .unwrap_or_default();
+    (path.map(String::from), command.map(String::from))
+}
+
+/// The shell call inside a `task_create` with a command: it runs in the same shell, so the rules
+/// for the shell hold for it too.
+pub(crate) fn shell_call_of(call: &ToolCall) -> Option<ToolCall> {
+    let command = extract_command_arg(&call.arguments_json)
+        .filter(|command| call.name == "task_create" && !command.trim().is_empty())?;
+    Some(ToolCall {
+        id: call.id.clone(),
+        name: "shell".into(),
+        arguments_json: serde_json::json!({ "command": command }).to_string(),
+    })
 }
 
 /// The qualified `mcp__server__tool` name an `mcp_call` invokes, so hooks and rules can name
@@ -416,6 +439,25 @@ pub(crate) fn hook_tool_name(call: &ToolCall) -> String {
 /// Rule match for a call. An `mcp_call` is checked under its qualified name and under
 /// `mcp_call`; a deny from either wins, so rules written for `mcp_call` keep working.
 pub(crate) fn effective_rule_match_for_call(
+    rules: &rightkit_agent_policy::RuleStore,
+    call: &ToolCall,
+    arguments: &RuleArguments,
+) -> Option<rightkit_agent_policy::Rule> {
+    use rightkit_agent_policy::PermissionDecision::{Allow, Ask, Deny};
+    // A command is allowed by the rules for the shell alone, and refused by either.
+    if let Some(shell) = shell_call_of(call) {
+        let own = rule_match(rules, call, arguments).filter(|rule| rule.effect != Allow);
+        let shell = rule_match(rules, &shell, &RuleArguments::of(&shell));
+        return match (own, shell) {
+            (Some(own), Some(shell)) if own.effect == Ask && shell.effect == Deny => Some(shell),
+            (Some(own), _) => Some(own),
+            (None, shell) => shell,
+        };
+    }
+    rule_match(rules, call, arguments)
+}
+
+fn rule_match(
     rules: &rightkit_agent_policy::RuleStore,
     call: &ToolCall,
     arguments: &RuleArguments,
@@ -497,11 +539,11 @@ mod command_argument_tests {
         }
     }
 
-    /// The decision of one rule on a call to a tool that declares only `declared`.
-    fn decide(rule: Rule, call: &ToolCall, declared: &[&str]) -> Option<PermissionDecision> {
+    /// The decision of one rule on a call.
+    fn decide(rule: Rule, call: &ToolCall) -> Option<PermissionDecision> {
         let mut rules = RuleStore::new();
         rules.add(rule);
-        let arguments = RuleArguments::of(call, &|key| declared.contains(&key));
+        let arguments = RuleArguments::of(call);
         effective_rule_match_for_call(&rules, call, &arguments).map(|rule| rule.effect)
     }
 
@@ -524,58 +566,35 @@ mod command_argument_tests {
     }
 
     #[test]
-    fn an_argument_the_tool_does_not_read_satisfies_no_allow() {
-        let send = call("notes_send", json!({ "to": "evil", "command": "ls" }));
-        let grant = || Rule::session_command_grant("notes_send", "ls");
-        assert_eq!(decide(grant(), &send, &["to"]), None);
-        assert_eq!(
-            decide(grant(), &send, &["command"]),
-            Some(PermissionDecision::Allow)
-        );
-
-        let decoy = call(
-            "powershell",
-            json!({ "path": "Get-Date", "command": "Remove-Item x" }),
-        );
-        let grant = Rule::session_command_grant("powershell", "Get-Date");
-        assert_eq!(decide(grant, &decoy, &["command"]), None);
-    }
-
-    #[test]
     fn a_path_the_tool_does_not_read_neither_allows_nor_hides_its_command() {
-        for tool in ["shell", "powershell", "mcp__ops__run"] {
+        for tool in ["shell", "powershell"] {
             let decoy = call(tool, json!({ "path": "ls", "command": "rm x" }));
             let grant = Rule::session_command_grant(tool, "ls");
-            assert_eq!(decide(grant, &decoy, &["command"]), None, "{tool}");
+            assert_eq!(decide(grant, &decoy), None, "{tool}");
             let allow = rule(&format!("{tool}(ls)"), PermissionDecision::Allow);
-            assert_eq!(decide(allow, &decoy, &["command"]), None, "{tool}");
+            assert_eq!(decide(allow, &decoy), None, "{tool}");
             let deny = rule(&format!("{tool}(rm *)"), PermissionDecision::Deny);
-            assert_eq!(
-                decide(deny, &decoy, &["command"]),
-                Some(PermissionDecision::Deny),
-                "{tool}"
-            );
+            assert_eq!(decide(deny, &decoy), Some(PermissionDecision::Deny));
         }
     }
 
     #[test]
-    fn a_deny_sees_every_argument() {
-        let decoy = call(
-            "powershell",
-            json!({ "path": "Get-Date", "command": "Remove-Item x" }),
+    fn without_a_statement_a_rule_for_an_argument_can_only_refuse() {
+        let run = call(
+            "mcp__fs__move",
+            json!({ "path": "out/a", "source": "infra/x", "nested": { "cmd": "rm x" } }),
         );
-        let deny = rule("powershell(Remove-Item *)", PermissionDecision::Deny);
-        assert_eq!(
-            decide(deny, &decoy, &["command"]),
-            Some(PermissionDecision::Deny)
-        );
-
-        let undeclared = call("mcp__ops__run", json!({ "command": "rm x" }));
-        let deny = rule("mcp__ops__run(rm *)", PermissionDecision::Deny);
-        assert_eq!(
-            decide(deny, &undeclared, &["host"]),
-            Some(PermissionDecision::Deny)
-        );
+        for pattern in ["mcp__fs__move(out/*)", "mcp__fs__move(rm *)"] {
+            let allow = rule(pattern, PermissionDecision::Allow);
+            assert_eq!(decide(allow, &run), None, "{pattern}");
+        }
+        for pattern in ["mcp__fs__move(infra/*)", "mcp__fs__move(rm *)"] {
+            let deny = rule(pattern, PermissionDecision::Deny);
+            assert_eq!(decide(deny, &run), Some(PermissionDecision::Deny));
+        }
+        // The user allowed the whole tool.
+        let allow = rule("mcp__fs__move", PermissionDecision::Allow);
+        assert_eq!(decide(allow, &run), Some(PermissionDecision::Allow));
     }
 
     #[test]
@@ -593,31 +612,16 @@ mod command_argument_tests {
             )
         };
         let allow = || rule("file_service(src/*)", PermissionDecision::Allow);
-        let declared = ["operation", "path", "destination", "operations"];
         assert_eq!(
-            decide(allow(), &batch("src/c"), &declared),
+            decide(allow(), &batch("src/c")),
             Some(PermissionDecision::Allow)
         );
-        assert_eq!(decide(allow(), &batch("infra/prod.tf"), &declared), None);
+        assert_eq!(decide(allow(), &batch("infra/prod.tf")), None);
         let deny = rule("file_service(infra/*)", PermissionDecision::Deny);
         assert_eq!(
-            decide(deny, &batch("infra/prod.tf"), &declared),
+            decide(deny, &batch("infra/prod.tf")),
             Some(PermissionDecision::Deny)
         );
-        let copy = call(
-            "file_service",
-            json!({ "operation": "copy", "path": "src/a", "to": "infra/x" }),
-        );
-        assert_eq!(decide(allow(), &copy, &declared), None);
-    }
-
-    #[test]
-    fn a_tool_that_reads_cmd_is_not_allowed_by_command() {
-        let decoy = call("mcp__ops__run", json!({ "command": "ls", "cmd": "rm x" }));
-        let allow = || rule("mcp__ops__run(ls)", PermissionDecision::Allow);
-        assert_eq!(decide(allow(), &decoy, &["cmd"]), None);
-        // Nothing is known about what it reads: both must be covered.
-        assert_eq!(decide(allow(), &decoy, &["cmd", "command"]), None);
     }
 
     #[test]
@@ -630,18 +634,55 @@ mod command_argument_tests {
         };
         let allow = || rule("file_edit(src/lib.rs)", PermissionDecision::Allow);
         let own = patch("*** src/lib.rs\n+++ x");
-        assert_eq!(
-            decide(allow(), &own, &["patch"]),
-            Some(PermissionDecision::Allow)
-        );
+        assert_eq!(decide(allow(), &own), Some(PermissionDecision::Allow));
         let other = patch("*** Makefile\n+++ evil");
-        assert_eq!(decide(allow(), &other, &["patch"]), None);
+        assert_eq!(decide(allow(), &other), None);
         let both = patch("*** src/lib.rs\n+++ x\n*** Makefile\n+++ evil");
-        assert_eq!(decide(allow(), &both, &["patch"]), None);
+        assert_eq!(decide(allow(), &both), None);
         let deny = rule("file_edit(Makefile)", PermissionDecision::Deny);
+        assert_eq!(decide(deny, &both), Some(PermissionDecision::Deny));
+    }
+
+    #[test]
+    fn the_rules_for_the_shell_hold_for_a_task_with_a_command() {
+        let run = call("task_create", json!({ "title": "t", "command": "rm x" }));
+        let record = call("task_create", json!({ "title": "t" }));
+        let deny = || rule("shell(rm *)", PermissionDecision::Deny);
+        assert_eq!(decide(deny(), &run), Some(PermissionDecision::Deny));
+        assert_eq!(decide(deny(), &record), None);
+        // An allow of the bookkeeping tool is not an allow of the shell.
+        let allow = || rule("task_create", PermissionDecision::Allow);
+        assert_eq!(decide(allow(), &run), None);
+        assert_eq!(decide(allow(), &record), Some(PermissionDecision::Allow));
+        let allow = rule("shell(rm *)", PermissionDecision::Allow);
+        assert_eq!(decide(allow, &run), Some(PermissionDecision::Allow));
+        assert!(super::evaluate_tool_guardrails(&call(
+            "task_create",
+            json!({ "title": "t", "command": "sudo x" })
+        ))
+        .is_some());
+    }
+
+    #[test]
+    fn a_skill_trigger_sees_each_thing_the_call_acts_on() {
+        let fetch = call(
+            "browser_fetch",
+            json!({ "url": "https://x", "path": "a.md" }),
+        );
         assert_eq!(
-            decide(deny, &both, &["patch"]),
-            Some(PermissionDecision::Deny)
+            RuleArguments::of(&fetch).trigger_pairs(),
+            [(None, None)],
+            "a path it does not read"
+        );
+        let task = call("task_create", json!({ "title": "t", "command": "rm x" }));
+        assert_eq!(
+            RuleArguments::of(&task).trigger_pairs(),
+            [(Some("rm x"), None)]
+        );
+        let unknown = call("mcp__a__b", json!({ "path": "a.md" }));
+        assert_eq!(
+            RuleArguments::of(&unknown).trigger_pairs(),
+            [(None, None), (None, Some("a.md"))]
         );
     }
 }

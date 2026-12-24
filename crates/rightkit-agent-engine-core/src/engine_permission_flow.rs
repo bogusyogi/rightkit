@@ -3,16 +3,17 @@ use super::*;
 impl SessionEngine {
     /// Does the tool itself declare the argument `key`? Unknown keys pass argument validation, so a
     /// key the tool does not declare is only text from the model and must not satisfy an allow. A
-    /// tool that cannot be asked (a vendor CLI's own, or one whose schema names no arguments)
-    /// counts as declaring it, so rules written for its arguments keep working.
+    /// tool whose schema names no arguments, or that has none here (a vendor CLI's own), counts as
+    /// declaring it only when it has a statement.
     pub(super) fn declares_argument(&self, tool_name: &str, key: &str) -> bool {
-        self.tools.get(tool_name).is_none_or(|tool| {
-            let schema = tool.input_schema();
-            schema["properties"]
-                .as_object()
-                .filter(|properties| !properties.is_empty())
-                .is_none_or(|properties| properties.contains_key(key))
-        })
+        let schema = self.tools.get(tool_name).map(|tool| tool.input_schema());
+        match schema
+            .as_ref()
+            .and_then(|schema| schema["properties"].as_object())
+        {
+            Some(properties) if !properties.is_empty() => properties.contains_key(key),
+            _ => rightkit_agent_coding_tools::tool_statement::is_stated(tool_name),
+        }
     }
 
     /// Test-file protection guards existing tests from being rewritten to pass. A test
@@ -57,7 +58,7 @@ impl SessionEngine {
         // ABAC + engine evaluation: hard denials remain the backstop, but ABAC
         // is consulted before the `RuleStore` seam (FM-026).
         let declares = |key: &str| self.declares_argument(&call.name, key);
-        let arguments = RuleArguments::of(call, &declares);
+        let arguments = RuleArguments::of(call);
         // Build an engine that knows about the attached PDP so `evaluate_with_request`
         // can surface `abac:<rule-id>` when the PDP matches. When no PDP is
         // attached, this degrades to the baseline `evaluate` path.
@@ -68,16 +69,24 @@ impl SessionEngine {
         if let Some(pdp) = &self.abac_pdp {
             engine.set_pdp((**pdp).clone());
         }
-        let requests = |values: &RuleValues, declares: Option<&dyn Fn(&str) -> bool>| {
-            policy_requests(
-                call,
-                self.permission_mode,
-                self.workspace_trust,
-                values,
-                declares,
-            )
-        };
+        let requests =
+            |call: &ToolCall, values: &RuleValues, declares: Option<&dyn Fn(&str) -> bool>| {
+                policy_requests(
+                    call,
+                    self.permission_mode,
+                    self.workspace_trust,
+                    values,
+                    declares,
+                )
+            };
+        // The protected-path and test-file checks never applied to the lists of files that git tools
+        // take: staging a test, or taking a secret out of the index, writes neither.
+        let lists_git_files = matches!(
+            call.name.as_str(),
+            "git_write" | "git_diff" | "git_lfs_scan" | "git_lfs_fetch"
+        );
         let evaluate = |request: &rightkit_agent_policy::PolicyRequest, path: Option<&str>| {
+            let path = path.filter(|_| !lists_git_files);
             engine.evaluate_with_request(
                 Some(request),
                 capability,
@@ -88,7 +97,7 @@ impl SessionEngine {
             )
         };
         // Each file and each command is judged on its own; the strictest answer is the call's.
-        let read = requests(&arguments.read, Some(&declares));
+        let read = requests(call, &arguments.read, Some(&declares));
         let mut base: Option<PermissionVerdict> = None;
         for (path, request) in &read {
             let verdict =
@@ -97,13 +106,37 @@ impl SessionEngine {
                 base = Some(verdict);
             }
         }
-        // Then with every argument in the call, read by the tool or not. That can only make the
-        // decision stricter: a blocked path, or a deny or an ask by an ABAC rule.
-        for (path, request) in &requests(&arguments.every, None) {
-            let verdict = evaluate(request, path.as_deref());
+        // Then with all that a deny looks at. That can only make the decision stricter: a blocked
+        // path, or a deny or an ask by an ABAC rule.
+        let mut every = requests(call, &arguments.every, None);
+        if let Some(shell) = shell_call_of(call) {
+            every.extend(requests(&shell, &RuleArguments::of(&shell).every, None));
+        }
+        let allowed_by_abac = base.as_ref().is_some_and(|base| {
+            base.decision == PermissionDecision::Allow && base.policy_source.starts_with("abac:")
+        });
+        let own_path = extract_path_arg(&call.arguments_json);
+        for (path, request) in &every {
+            let mut verdict = evaluate(request, path.as_deref());
+            let by_abac = verdict.policy_source.starts_with("abac:");
+            if !arguments.stated {
+                // Nothing is known about what the tool does with its arguments, so doubt asks: when
+                // a value other than its `path` looks like a protected file, and when an ABAC allow
+                // does not hold for all of them.
+                let looks_protected =
+                    verdict.policy_source.starts_with("deny-glob:") && *path != own_path;
+                let not_covered = allowed_by_abac && !by_abac && !is_hard_denial(&verdict);
+                if looks_protected || not_covered {
+                    verdict = PermissionVerdict::new(
+                        PermissionDecision::Ask,
+                        "what this tool does with its arguments is not known",
+                        NOT_STATED,
+                    );
+                }
+            }
             let stricter = is_hard_denial(&verdict)
-                || (verdict.policy_source.starts_with("abac:")
-                    && verdict.decision != PermissionDecision::Allow);
+                || verdict.policy_source == NOT_STATED
+                || (by_abac && verdict.decision != PermissionDecision::Allow);
             if stricter && base.as_ref().is_none_or(|base| outranks(&verdict, base)) {
                 base = Some(verdict);
             }
@@ -269,6 +302,9 @@ fn names_a_new_file(root: &std::path::Path, path: &str) -> bool {
     })
 }
 
+/// The source of an ask because nothing is stated about the tool.
+const NOT_STATED: &str = "tool:not-stated";
+
 /// Whether `verdict` replaces `other` as the answer for a call with several parts. The stricter one
 /// does. Between equals an ask by an ABAC rule stays, because no permission rule may lift it, and an
 /// allow by one gives way, because permission rules still have a say about the other part.
@@ -315,7 +351,7 @@ fn policy_requests(
         .map(|(command, path)| {
             (
                 path.map(str::to_string),
-                build_policy_request(call, mode, trust, command, path, declares),
+                build_policy_request(call, mode, trust, (command, path), values, declares),
             )
         })
         .collect()
@@ -334,8 +370,8 @@ fn build_policy_request(
     call: &ToolCall,
     mode: PermissionMode,
     trust: WorkspaceTrust,
-    command: Option<&str>,
-    path: Option<&str>,
+    (command, path): (Option<&str>, Option<&str>),
+    values: &RuleValues,
     declares: Option<&dyn Fn(&str) -> bool>,
 ) -> rightkit_agent_policy::PolicyRequest {
     use rightkit_agent_policy::{Attribute, PolicyRequest};
@@ -366,7 +402,7 @@ fn build_policy_request(
             if key == "file" && path.is_some() {
                 continue;
             }
-            if declares.is_some_and(|declares| !declares(&key)) {
+            if declares.is_some_and(|declares| !declares(&key) || !values.covers(&key, &value)) {
                 continue;
             }
             let value = match value {
@@ -408,7 +444,7 @@ mod policy_request_tests {
 
     fn matches(rule: PolicyRule, call: &ToolCall, declared: Option<&[&str]>) -> bool {
         let declares = |key: &str| declared.is_none_or(|declared| declared.contains(&key));
-        let arguments = RuleArguments::of(call, &declares);
+        let arguments = RuleArguments::of(call);
         let mut pdp = PolicyDecisionPoint::new();
         pdp.add_rule(rule);
         let (mode, trust) = (PermissionMode::AutoSafe, WorkspaceTrust::Trusted);
@@ -448,7 +484,7 @@ mod policy_request_tests {
             })
             .to_string(),
         };
-        let arguments = RuleArguments::of(&call, &|key| key == "patch");
+        let arguments = RuleArguments::of(&call);
         let (mode, trust) = (PermissionMode::AcceptEdits, WorkspaceTrust::Trusted);
         let paths: Vec<_> = policy_requests(&call, mode, trust, &arguments.read, None)
             .into_iter()
@@ -474,7 +510,6 @@ mod policy_request_tests {
         assert!(!matches(rule("env", "test"), &call, declared));
         assert!(matches(rule("file", "secret"), &call, declared));
         // Everything in the call, for a deny.
-        assert!(matches(rule("file", "src/"), &call, None));
         assert!(matches(rule("env", "test"), &call, None));
     }
 }

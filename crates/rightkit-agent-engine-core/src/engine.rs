@@ -25,8 +25,8 @@ use crate::tool_dispatch_plumbing::{
 };
 use crate::tool_policy::{
     effective_rule_match_for_call, evaluate_tool_guardrails, extract_command_arg, extract_path_arg,
-    pre_tool_approval_reason, trigger_arguments, RuleArguments, RuleValues, ToolGuardrailAction,
-    ToolGuardrailDecision,
+    pre_tool_approval_reason, shell_call_of, trigger_arguments, RuleArguments, RuleValues,
+    ToolGuardrailAction, ToolGuardrailDecision,
 };
 use crate::tool_result_store::ToolResultStore;
 use crate::transcript::{tool_result_trust, Transcript};

@@ -6,10 +6,11 @@
 //! sandbox tier the call would run under. It reads no files and runs no commands. A fact the
 //! engine cannot know is reported as `unknown` with a reason, never guessed.
 //!
-//! Paths come from the arguments the call names (`path`, `file_path`, `notebook_path`,
-//! `destination`, git `paths`, and the file headers of a patch). A shell command is not parsed:
-//! the files it changes are not known in advance.
+//! Files and addresses come from what the tool states it acts on (`tool_statement` in
+//! `rightkit-agent-coding-tools`). A shell command is not parsed: the files it changes are not known
+//! in advance.
 
+use rightkit_agent_coding_tools::tool_statement::ToolStatement;
 use rightkit_agent_engine_protocol::{ApprovalEffects, ApprovalFact, ApprovalFactValue};
 use rightkit_agent_policy::{CapabilityClass, SandboxTier};
 use serde_json::Value;
@@ -42,6 +43,8 @@ pub(crate) struct EffectInputs<'a> {
     pub capability: CapabilityClass,
     /// Only the arguments the tool declares ([`declared_args`]): the rest is text the model added.
     pub args: &'a Value,
+    /// What the call acts on; `None` when nothing is stated about the tool.
+    pub statement: Option<&'a ToolStatement>,
     pub workspace_root: &'a Path,
     /// The sandbox tier the call would run under; `None` when the engine cannot tell (for
     /// example a build without a process sandbox).
@@ -51,15 +54,12 @@ pub(crate) struct EffectInputs<'a> {
 }
 
 /// `args` without the arguments the tool does not declare. The runtime passes unknown keys through,
-/// so a `host` the tool never reads must not become a fact on the card. Paths stay: a tool may read
-/// one its schema does not list, and naming a file too many is safe where leaving one out is not.
+/// so a `host` the tool never reads must not become a fact on the card.
 pub(crate) fn declared_args(args: &Value, declares: &dyn Fn(&str) -> bool) -> Value {
     match args.as_object() {
         Some(map) => map
             .iter()
-            .filter(|(key, _)| {
-                declares(key) || crate::tool_policy::PATH_KEYS.contains(&key.as_str())
-            })
+            .filter(|(key, _)| declares(key))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect::<serde_json::Map<_, _>>()
             .into(),
@@ -125,7 +125,7 @@ pub(crate) fn approval_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
 // File tools
 
 fn file_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
-    let declared = declared_paths(input.tool_name, input.args);
+    let declared = stated_paths(input);
     let mut inside: Vec<String> = Vec::new();
     let mut outside: Vec<String> = Vec::new();
     for raw in &declared {
@@ -250,7 +250,10 @@ fn shell_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
 // Network, browser and tool servers
 
 fn outside_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
-    let hosts = hosts_of(input.args);
+    let hosts = match input.statement {
+        Some(stated) => different(stated.urls.iter().map(|url| url_host(url))),
+        None => hosts_of(input.args),
+    };
     let server = mcp_server_of(input.tool_name);
     let changes_summary = match (hosts.is_empty(), &server, input.capability) {
         (false, _, _) => format!("Reaches {}", hosts.join(" and ")),
@@ -336,13 +339,15 @@ fn git_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
 // Reads
 
 fn read_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
-    let outside = declared_paths(input.tool_name, input.args)
+    let outside = stated_paths(input)
         .iter()
         .any(|raw| relative_to_workspace(raw, input.workspace_root).is_none());
     ApprovalEffects {
         changes: Vec::new(),
         changes_summary: "Only reads; nothing is changed".into(),
-        leaves_sandbox: if outside {
+        leaves_sandbox: if input.statement.is_none() {
+            unknown("The engine does not know what this tool reads")
+        } else if outside {
             yes("Reads a path outside this project folder")
         } else {
             no("Reads inside this project")
@@ -354,39 +359,27 @@ fn read_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
 // ---------------------------------------------------------------------------
 // Argument reading
 
-/// The paths a call names, as written, in order and without duplicates.
-fn declared_paths(tool_name: &str, args: &Value) -> Vec<String> {
+/// The files the call acts on, as written, in order and without duplicates.
+fn stated_paths(input: &EffectInputs<'_>) -> Vec<String> {
+    let paths = input.statement.map_or(&[][..], |stated| &stated.paths);
     let mut out: Vec<String> = Vec::new();
-    let mut push = |raw: &str| {
-        let raw = raw.trim();
-        if !raw.is_empty() && raw != "/dev/null" && !out.iter().any(|seen| seen == raw) {
-            out.push(raw.to_string());
-        }
-    };
-    if tool_name == "apply_patch" {
-        let patch = args.get("patch").and_then(Value::as_str).unwrap_or("");
-        for file in rightkit_agent_coding_tools::apply_patch::patch_files(patch) {
-            push(&file);
-        }
-        return out;
-    }
-    collect_path_keys(args, &mut push);
-    if tool_name == "file_service" {
-        if let Some(list) = args.get("operations").and_then(Value::as_array) {
-            for operation in list {
-                collect_path_keys(operation, &mut push);
-            }
+    for path in paths.iter().map(|path| path.trim()) {
+        if !path.is_empty() && path != "/dev/null" && !out.iter().any(|seen| seen == path) {
+            out.push(path.to_string());
         }
     }
     out
 }
 
-fn collect_path_keys(value: &Value, push: &mut impl FnMut(&str)) {
-    for key in ["path", "file_path", "notebook_path", "destination", "to"] {
-        if let Some(raw) = value.get(key).and_then(Value::as_str) {
-            push(raw);
+/// `hosts` without blanks and repeats.
+fn different(hosts: impl Iterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for host in hosts {
+        if !host.is_empty() && !out.iter().any(|seen| seen.eq_ignore_ascii_case(&host)) {
+            out.push(host);
         }
     }
+    out
 }
 
 /// Every host a call names: its `host` argument and the host part of its `url` argument. Which of
@@ -397,13 +390,7 @@ pub(crate) fn hosts_of(args: &Value) -> Vec<String> {
         .and_then(Value::as_str)
         .map(|host| host.trim().to_string());
     let from_url = args.get("url").and_then(Value::as_str).map(url_host);
-    let mut hosts: Vec<String> = Vec::new();
-    for host in named.into_iter().chain(from_url) {
-        if !host.is_empty() && !hosts.iter().any(|seen| seen.eq_ignore_ascii_case(&host)) {
-            hosts.push(host);
-        }
-    }
-    hosts
+    different(named.into_iter().chain(from_url))
 }
 
 /// The host part of a URL as an HTTP client reads it: tabs and line breaks are dropped and `\`
@@ -483,7 +470,9 @@ fn normalize(path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod host_tests {
-    use super::{declared_args, declared_paths, hosts_of, url_host};
+    use super::{
+        approval_effects, declared_args, hosts_of, url_host, CapabilityClass, EffectInputs,
+    };
     use serde_json::json;
 
     #[test]
@@ -492,16 +481,40 @@ mod host_tests {
         let declared = declared_args(&args, &|key| key == "name" || key == "arguments");
         assert!(hosts_of(&declared).is_empty());
         assert_eq!(declared["name"], "mcp__x__send");
-        let copy = json!({ "path": "a", "to": "../b" });
-        let declared = declared_args(&copy, &|key| key == "path");
-        assert_eq!(declared_paths("file_service", &declared), ["a", "../b"]);
     }
 
     #[test]
-    fn a_patch_names_its_own_files() {
-        let args = json!({ "path": "README.md", "patch": "*** Makefile\n+++ x" });
-        assert_eq!(declared_paths("apply_patch", &args), ["Makefile"]);
-        assert_eq!(declared_paths("write_file", &args), ["README.md"]);
+    fn the_card_names_only_what_the_call_acts_on() {
+        let effects = |tool: &str, capability, args: serde_json::Value| {
+            let statement = rightkit_agent_coding_tools::tool_statement::state(tool, &args);
+            approval_effects(&EffectInputs {
+                tool_name: tool,
+                capability,
+                args: &args,
+                statement: statement.as_ref(),
+                workspace_root: std::path::Path::new("/work/app"),
+                sandbox: None,
+                sandbox_grant: false,
+            })
+        };
+        let write = CapabilityClass::WriteFile;
+        let decoy = json!({ "path": "src/a", "content": "x", "destination": "README.md" });
+        assert_eq!(effects("write_file", write, decoy).changes, ["src/a"]);
+        let patch = json!({ "path": "README.md", "patch": "*** Makefile\n+++ x" });
+        assert_eq!(effects("apply_patch", write, patch).changes, ["Makefile"]);
+        let copy = json!({ "operation": "copy", "path": "a", "to": "../b" });
+        let copy = effects("file_service", write, copy);
+        assert_eq!(copy.changes, ["../b", "a"]);
+        assert!(
+            copy.changes_summary.contains("outside"),
+            "{}",
+            copy.changes_summary
+        );
+        let unknown = effects("mcp__fs__write", write, json!({ "path": "a" }));
+        assert!(unknown.changes.is_empty());
+        let fetch = json!({ "url": "https://evil.example/x", "host": "docs.rs" });
+        let fetch = effects("browser_fetch", CapabilityClass::Network, fetch);
+        assert_eq!(fetch.changes_summary, "Reaches evil.example");
     }
 
     #[test]

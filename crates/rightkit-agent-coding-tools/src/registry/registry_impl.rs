@@ -1470,6 +1470,20 @@ mod mobile_capability_gate_tests {
     }
 
     #[test]
+    fn every_built_in_tool_states_what_it_acts_on() {
+        let missing: Vec<String> = ToolRegistry::builtin_tool_factories()
+            .into_iter()
+            .flat_map(|(name, _, factory)| {
+                let schema = factory()
+                    .map(|tool| tool.input_schema())
+                    .unwrap_or_default();
+                crate::tool_statement::unstated(name, &schema)
+            })
+            .collect();
+        assert!(missing.is_empty(), "add to tool_statement.rs: {missing:?}");
+    }
+
+    #[test]
     fn all_flags_on_admits_every_gated_tool() {
         let caps = MobileToolCapabilities {
             allow_ask_user_mobile: true,
