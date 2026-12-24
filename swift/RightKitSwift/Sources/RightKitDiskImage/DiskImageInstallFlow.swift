@@ -427,7 +427,8 @@ public final class DiskImageInstallFlow {
             guard let self else { return }
             if replacesSelf {
                 let result = await Task.detached {
-                    await engine.prepareSelfReplacement(app, trashDownload: trashDownload, control: control)
+                    await engine.prepareSelfReplacement(app, trashDownload: trashDownload, control: control,
+                                                   askedToReplace: askedToReplace)
                 }.value
                 if result.stagedSelf != nil {
                     self.relaunchSelf(app, result, token)

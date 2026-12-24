@@ -459,7 +459,8 @@ public struct DiskImageEngine: Sendable {
     }
 
     public func prepareSelfReplacement(_ app: DiskImageApp, trashDownload: Bool,
-                                       control: DiskImageInstallControl) async -> DiskImageInstallResult {
+                                       control: DiskImageInstallControl,
+                                       askedToReplace: Bool = false) async -> DiskImageInstallResult {
         let fm = FileManager.default
         if control.isCancelled { return .init(outcome: .cancelled) }
         let work = fm.temporaryDirectory
@@ -482,6 +483,9 @@ public struct DiskImageEngine: Sendable {
         if passes && app.trusted { passes = gatekeeperNotarizes(staged, control: control) }
         // The running app is never swapped for another publisher's, asked or not.
         if passes { passes = !isFromDifferentPublisher(staged, than: [app.destinationURL]) }
+        if passes && !askedToReplace && !app.differentPublisher && !app.publisherUnknown {
+            passes = teamIdentifier(of: app.destinationURL) != nil
+        }
         if control.isCancelled { return abandon(.cancelled) }
         guard passes else { return abandon(.failed(.verification)) }
         guard control.commit() else { return abandon(.cancelled) }
