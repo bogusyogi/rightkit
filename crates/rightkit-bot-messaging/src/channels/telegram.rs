@@ -272,9 +272,12 @@ impl<D: DaemonClient> TelegramBot<D> {
                         {
                             eprintln!("[telegram] SQL binding dual-write failed: {e}");
                         }
-                        self.daemon
-                            .submit_channel_message("telegram", &target_key, &session_id, "/stop")
-                            .await?;
+                        if let Err(e) = self.daemon.interrupt(&session_id).await {
+                            return Ok(TelegramReply::text(
+                                chat_id,
+                                format!("⚠️ The run was not stopped: {e}"),
+                            ));
+                        }
                         Ok(TelegramReply::text(chat_id, "🛑 Stop requested."))
                     }
                     BotCommand::Session(Some(session_id)) => {
@@ -807,7 +810,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stop_command_sends_control() {
+    async fn stop_command_interrupts_the_run() {
         let bot = TelegramBot::new(StubDaemon::new(), &config(vec![1]));
         let reply = bot
             .handle(TelegramUpdate::Message {
@@ -818,10 +821,8 @@ mod tests {
             .await
             .unwrap();
         assert!(reply.text.contains("Stop requested"));
-        assert_eq!(
-            bot.daemon.channel_submitted.lock().unwrap().last().cloned(),
-            Some(("telegram".into(), "10".into(), "s1".into(), "/stop".into()))
-        );
+        assert_eq!(*bot.daemon.interrupted.lock().unwrap(), vec!["s1"]);
+        assert_eq!(bot.daemon.submitted_count(), 0);
     }
 
     #[tokio::test]

@@ -162,6 +162,19 @@ impl DaemonClient for HttpDaemonClient {
         }
     }
 
+    async fn interrupt(&self, session_id: &str) -> Result<(), DaemonError> {
+        let url = format!("{}/sessions/{}/interrupt", self.base_url, session_id);
+        let resp = self.call(&url, Some(&serde_json::json!({}))).await?;
+        match resp.status {
+            404 => Err(DaemonError::SessionNotFound(session_id.to_string())),
+            401 => Err(DaemonError::Unauthorized),
+            s if !rightkit_agent_daemon::http_client::is_success(s) => {
+                Err(DaemonError::Http(format!("HTTP {s}")))
+            }
+            _ => Ok(()),
+        }
+    }
+
     async fn events_after(
         &self,
         session_id: &str,

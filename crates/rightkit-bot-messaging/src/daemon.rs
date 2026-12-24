@@ -40,6 +40,9 @@ pub trait DaemonClient: Send + Sync {
         approved: bool,
     ) -> Result<(), DaemonError>;
 
+    /// Stop the session's running turn.
+    async fn interrupt(&self, session_id: &str) -> Result<(), DaemonError>;
+
     /// Fetch events newer than `after_seq` for a session.
     async fn events_after(
         &self,
@@ -63,6 +66,7 @@ pub struct StubDaemon {
     pub submitted: std::sync::Mutex<Vec<(String, String)>>,
     pub channel_submitted: std::sync::Mutex<Vec<(String, String, String, String)>>,
     pub approvals: std::sync::Mutex<Vec<(String, String, bool)>>,
+    pub interrupted: std::sync::Mutex<Vec<String>>,
     pub bindings: std::sync::Mutex<Vec<(String, String, String)>>,
     /// Optional error to return from `record_binding` instead of the default
     /// success. Used to exercise the Telegram dual-write failure path.
@@ -77,6 +81,7 @@ impl StubDaemon {
             submitted: std::sync::Mutex::new(Vec::new()),
             channel_submitted: std::sync::Mutex::new(Vec::new()),
             approvals: std::sync::Mutex::new(Vec::new()),
+            interrupted: std::sync::Mutex::new(Vec::new()),
             bindings: std::sync::Mutex::new(Vec::new()),
             binding_error: std::sync::Mutex::new(None),
             events: Vec::new(),
@@ -155,6 +160,14 @@ impl DaemonClient for StubDaemon {
             tool_call_id.to_string(),
             approved,
         ));
+        Ok(())
+    }
+
+    async fn interrupt(&self, session_id: &str) -> Result<(), DaemonError> {
+        self.interrupted
+            .lock()
+            .unwrap()
+            .push(session_id.to_string());
         Ok(())
     }
 
