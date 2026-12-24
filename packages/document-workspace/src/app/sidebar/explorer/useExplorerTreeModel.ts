@@ -255,6 +255,26 @@ export function pressExplorerRow(node: ExplorerNodeSpec, actions: ExplorerRowAct
   else if (node.kind === "file") actions.onActivateRow(node);
 }
 
+/** What a tree row shows: a folder expanded, the active file selected, another open file marked as
+ *  open in a tab, and the one row that is the tree's tab stop (the focused row, else the first). */
+export function explorerRowState(
+  node: ExplorerNodeSpec,
+  view: {
+    expanded: ReadonlySet<string>;
+    activePath: string | null;
+    openPaths: ReadonlySet<string>;
+    focusPath: string | null;
+    firstPath: string | undefined;
+  },
+): { expanded: boolean; selected: boolean; open: boolean; tabbed: boolean } {
+  const expanded = node.kind === "dir" && view.expanded.has(node.path);
+  const selected = node.path === view.activePath;
+  const open = !selected && node.kind !== "dir" && view.openPaths.has(node.path);
+  const tabbed =
+    view.focusPath === node.path || (view.focusPath == null && view.firstPath === node.path);
+  return { expanded, selected, open, tabbed };
+}
+
 /** Rows of a folder mount in batches of this size, one batch per frame, so expanding a folder
  *  with thousands of entries never blocks the page in a single render. */
 const ROW_MOUNT_BATCH = 200;
@@ -276,10 +296,15 @@ export function explorerEntrySpec(e: ExplorerEntry): ExplorerNodeSpec {
   return spec;
 }
 
+/** The rows of a listed folder that are mounted so far. The row on the way to `revealPath`, or to
+ *  `activePath` when nothing is being revealed, is mounted at once. `showTruncated` is true once
+ *  every listed row is mounted and the listing itself was cut short. */
 export function useExplorerRowMountLimit(
   st: ExplorerDirListing | undefined,
-  wanted: string | null,
-): { total: number; limit: number } {
+  revealPath: string | null,
+  activePath: string | null = null,
+): { total: number; limit: number; rows: ExplorerEntry[]; showTruncated: boolean } {
+  const wanted = revealPath ?? activePath;
   const total = st?.entries.length ?? 0;
   const [mounted, setMounted] = useState(ROW_MOUNT_BATCH);
   useEffect(() => {
@@ -299,7 +324,9 @@ export function useExplorerRowMountLimit(
   useEffect(() => {
     if (limit > mounted) setMounted(limit);
   }, [limit, mounted]);
-  return { total, limit };
+  const entries = st?.entries ?? [];
+  const rows = limit < total ? entries.slice(0, limit) : entries;
+  return { total, limit, rows, showTruncated: !!st?.truncated && limit >= total };
 }
 
 export function useExplorerTreeModel({

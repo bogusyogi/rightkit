@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- Added, all moved from a host app's screens: `documentMenuKind`, `hasSideBySideView`, `hasScriptsSwitch`; `encodingNotice` (also on each pane of `useDocumentRouterTableModel`) and `paneGatedProps`; `contentPlaneState` and `recentMenuRows`; `explorerRowState` and `recentRowState`; `groupFolderSearchHits` (also `groups` from `useFolderSearchPanelModel`).
+- `useTabContextMenuModel` also answers `entries`, the rows the tab menu offers (new optional `pinned`, `pinLimitReached`). `useExplorerRowMountLimit` also answers `rows` and `showTruncated` and takes the active path as an optional third argument. `useThemeSectionModel` also answers `resolvedId`, `selectPrimary` and `selectSecondary`. Additive.
+
 ## 0.4.0
 
 - **Breaking**: the package no longer brings an app's screens or look. The frame, title bar, tab strip, sidebar, start page, menus, find bar, dialogs, command palette, settings screens and every stylesheet of its own are the host's. Their state, rules, timing, storage and native calls stay here as hooks and functions (`use…Model`), which return data and handlers.

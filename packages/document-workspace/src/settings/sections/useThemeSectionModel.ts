@@ -13,6 +13,14 @@ export function useThemeSectionModel() {
   const primaryId = activeAccentId(settings.primaryAccentId, accents.primary, theme.mode);
   const secondaryId = activeAccentId(settings.secondaryAccentId, accents.secondary, theme.mode);
 
+  /** The theme "follow the system" currently resolves to; null when a theme is picked outright. */
+  const resolvedId = settings.themeId === "auto" ? theme.id : null;
+  // Picking a preset accent drops the custom color of that slot.
+  const selectPrimary = (primaryAccentId: string) =>
+    update({ primaryAccentId, customPrimary: null });
+  const selectSecondary = (secondaryAccentId: string) =>
+    update({ secondaryAccentId, customSecondary: null });
+
   return {
     settings,
     update,
@@ -24,6 +32,9 @@ export function useThemeSectionModel() {
     darkPreset,
     primaryId,
     secondaryId,
+    resolvedId,
+    selectPrimary,
+    selectSecondary,
   };
 }
 
