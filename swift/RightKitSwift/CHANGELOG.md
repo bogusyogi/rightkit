@@ -1,6 +1,9 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Data loss fixed, not compiled: `ClipSeal` had no key when encryption was turned on in a session that began with it off and nothing sealed. New clips were dropped, pins and boards were lost at the next start, and Delete followed by Undo destroyed a clip. The first write now loads or creates the key.
+- Fixed, not compiled: `CloudSyncPush.run` answers iOS when its time is up; it waited for the pass that was already running.
+- Fixed, not compiled: `PromptTemplateSyncHost.setEnabled(true)` shows the result of the first pass; the status stayed "Off".
 - Fixed, not compiled: `ToolInteractions.Approval.riskLevel` is the rating the engine sends with the request (`riskLabel`: low, medium or high), and high without one. Before, it guessed from a list of words, and `rm -fr` showed as low risk.
 - Fixed, not compiled: `BackgroundTaskKeeper` ends its task with the last work that shares it. The first of two overlapping calls ended it, so a transcription still running lost its background time.
 - Fixed, not compiled: `WatchCaptureController` kept no recording that reached the duration cap or that an interruption ended: the stopped recorder reports 0 seconds, so the file was deleted as too short. The length comes from the file and the clock now. A recording that was running when the app ended is found and sent at the next launch, if its file can be read. `AudioFileRecorder` reports the length of a recording that ended by itself instead of 0.
