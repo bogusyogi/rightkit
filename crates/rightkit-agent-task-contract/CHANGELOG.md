@@ -2,6 +2,7 @@
 
 ## 0.1.6
 
+- Fix: `task ask -- <text>` and `act` printed the help and sent nothing, with exit 0, when the text held `-h` or `--help`. Text after `--` is sent. Not compiled.
 - `task_cli::{CliError, Failure}` are now `rightkit-app-cli`'s `args::CliFailure` and `engine::Failure`, with the same fields and variants. Written, not compiled.
 - Additive, from a host: `engine_source::sealed_body`. Written, not compiled.
 - `task journal` reads the journal summary through the engine method `task.journal`. Moved from a host. Not compiled.

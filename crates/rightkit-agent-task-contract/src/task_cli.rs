@@ -323,15 +323,15 @@ fn send_request(
             ASK_POLICY_REF,
         )
     };
-    if arguments.iter().any(|a| a == "--help" || a == "-h") {
-        println!("{}", help_text(host));
-        return Ok(());
-    }
     // Words after a bare `--` are the text, even when they look like flags.
     let (options, literal) = match arguments.iter().position(|a| a == "--") {
         Some(at) => (arguments[..at].to_vec(), arguments[at + 1..].to_vec()),
         None => (arguments, Vec::new()),
     };
+    if options.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{}", help_text(host));
+        return Ok(());
+    }
     let (options, key) = take_key(options, &cmd)?;
     let wait = options.iter().any(|a| a == "--wait");
     let from_stdin = options.iter().any(|a| a == "--stdin");
@@ -715,4 +715,55 @@ fn parse(host: &dyn TaskHost, text: &str) -> Result<(&'static str, TaskEnvelope)
         return Err("task envelope target_device.device_id is empty".to_string());
     }
     Ok(("task-envelope", envelope))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// An application that keeps what it was asked to send.
+    #[derive(Default)]
+    struct Recorded(RefCell<Vec<Value>>);
+
+    impl TaskHost for Recorded {
+        fn call(&self, _: &str, params: Value) -> Result<Value, Failure> {
+            self.0.borrow_mut().push(params);
+            Ok(json!({}))
+        }
+        fn agent_actions_on(&self) -> bool {
+            false
+        }
+        fn local_device_id(&self) -> Option<String> {
+            Some("device".into())
+        }
+        fn random_uuid(&self) -> String {
+            "00000000-0000-4000-8000-000000000000".into()
+        }
+        fn program_name(&self) -> &str {
+            "app"
+        }
+        fn product_name(&self) -> &str {
+            "App"
+        }
+        fn voice_labels(&self) -> VoiceLabels {
+            unreachable!("ask reads no voice hand-off")
+        }
+        fn submitter_chat(&self) -> Option<String> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_help_flag_after_the_separator_is_text_to_send() {
+        let host = Recorded::default();
+        let arguments = ["ask", "--", "what", "does", "git", "-h", "print"];
+        assert!(run(&host, arguments.map(String::from).to_vec()).is_ok());
+        let sent = host.0.borrow();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            sent[0]["intent"]["source"]["quote"],
+            "what does git -h print"
+        );
+    }
 }
