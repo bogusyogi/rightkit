@@ -10,7 +10,7 @@ export const entries = {
   "./components/app/useAccountNotices": {"values":["readNoticeDismissed","useSessionAuthMethod","useSubscriptionNotice"]},
   "./components/app/useLegalGate": {"values":["useLegalGate"]},
   "./components/attention/useAttentionPanel": {"values":["ATTENTION_STATE_ORDER","SETTABLE_ATTENTION_STATES","parseQuietHoursWindows","useAttentionPanel"]},
-  "./components/bots/useBotsPane": {"values":["blankBot","splitTrigger","useBotsPane"],"types":["BotsPaneLabels","TriggerKind"]},
+  "./components/bots/useBotsPane": {"values":["blankBot","useBotsPane"],"types":["BotsPaneLabels","TriggerKind"]},
   "./components/browser/useBrowserPane": {"values":["browserSessionLabel","screenshotPointLocator","useBrowserPane"],"types":["UseBrowserPaneOptions"]},
   "./components/delivery/useDeliveryPanel": {"values":["deliveryCommandSucceeded","useDeliveryPanel"]},
   "./components/environments/useEnvironmentsPanel": {"values":["activeEnvironmentId","environmentRuntimeState","formatScriptLog","isScriptRunUnfinished","scriptRunOutcome","useEnvironmentsPanel"]},
