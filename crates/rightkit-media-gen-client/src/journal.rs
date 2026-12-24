@@ -119,6 +119,13 @@ impl JournalData {
             .any(|(key, i)| i.request_id.as_deref() == Some(request_id) && self.held.contains(key))
     }
 
+    /// The import a selection names: its asset id or the BLAKE3 of its bytes.
+    pub fn find_asset(&self, selection: &str) -> Option<&ImportRecord> {
+        self.imports
+            .values()
+            .find(|i| i.asset_id == selection || i.blake3 == selection)
+    }
+
     /// One import by asset id, else by request id, else by job id: the first one given decides.
     pub fn find_import(
         &self,

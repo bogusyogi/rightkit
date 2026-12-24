@@ -19,7 +19,7 @@ impl Error {
         }
     }
 
-    pub(crate) fn bad(message: impl Into<String>) -> Self {
+    pub fn bad(message: impl Into<String>) -> Self {
         Self::new("bad_input", message)
     }
 
@@ -30,6 +30,48 @@ impl Error {
             Self::Client(e) => e.wire_code(engine_id),
             Self::Failed { code, .. } => code.clone(),
         }
+    }
+
+    /// This failure as it goes on a host's wire.
+    pub fn wire(&self, engine_id: &str) -> WireError {
+        WireError {
+            code: self.code(engine_id),
+            message: self.to_string(),
+        }
+    }
+}
+
+/// A failure as a host's wire carries it: the code and the message.
+#[derive(Debug, Clone)]
+pub struct WireError {
+    pub code: String,
+    pub message: String,
+}
+
+impl WireError {
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+}
+
+impl std::fmt::Display for WireError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for WireError {}
+
+impl From<ProjectError> for WireError {
+    fn from(e: ProjectError) -> Self {
+        Self::new(e.code(), e.to_string())
     }
 }
 

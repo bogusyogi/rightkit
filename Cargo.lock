@@ -14151,7 +14151,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-shorts"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "rightkit-autoedit",
@@ -14878,6 +14878,7 @@ dependencies = [
  "rightkit-fs",
  "rightkit-media-gen-client",
  "rightkit-timeline",
+ "rightkit-transcribe",
  "rightkit-transcript",
  "serde",
  "serde_json",

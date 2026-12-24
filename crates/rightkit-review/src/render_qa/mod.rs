@@ -12,6 +12,8 @@
 //! Ported from `video-project`'s `qa.rs`, `qa_probes.rs` and `package.rs`.
 
 #[cfg(feature = "engine-commands")]
+pub mod batch;
+#[cfg(feature = "engine-commands")]
 pub mod cmd;
 pub mod critic;
 pub mod error;

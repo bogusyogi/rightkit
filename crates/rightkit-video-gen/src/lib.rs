@@ -6,6 +6,7 @@
 //! - [`regenerate()`]: one shot of a generated source, in place.
 //! - [`import_generated_manifest`]: a shot manifest into clips.
 //! - [`assets_list`], [`assets_place`], [`assets_relink`], [`cover_silence`]: the imported library.
+//! - [`find_music`], [`place_music`]: an imported asset as the music bed.
 //!
 //! The host describes itself once with a [`Host`]. Only [`generate()`], [`assemble()`],
 //! [`regenerate()`] and [`recover()`] can submit a paid request, and [`recover()`] only one that was
@@ -27,11 +28,13 @@ pub use assemble::{
     assemble, assemble_job, assemble_status, cancel, AssembleInput, AssembleReq, Narration,
     RenderCall, Shot, TitleSpec,
 };
-pub use error::{Error, Result};
+pub use error::{Error, Result, WireError};
 pub use generate::{generate, generate_job, GenerateInput, GenerateReq, RequestedKind};
 pub use generated::import_generated_manifest;
 pub use host::{Defaults, Host, Sink};
-pub use library::{assets_list, assets_place, assets_relink, cover_silence};
+pub use library::{
+    assets_list, assets_place, assets_relink, cover_silence, find_music, place_music,
+};
 pub use recover::{cancel_request, jobs, recover};
 pub use regenerate::regenerate;
 pub use rightkit_video_project::place::Tracks;

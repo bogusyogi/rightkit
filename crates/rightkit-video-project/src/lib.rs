@@ -23,6 +23,8 @@
 //! - `recipe` (features `engine-commands` and `channel-recipe`): the resumable `recipe.run` pass.
 //! - `cmd` (feature `engine-commands`): `projects.create`, `slot.fill`, `storage.status` and
 //!   `storage.clear` handlers.
+//! - `waveform` (feature `engine-commands`): the audio envelope and `media.waveform` peaks.
+//! - `transcribe` (feature `transcribe`): the `transcribe` command over `rightkit-transcribe`.
 
 pub mod audio_sync;
 #[cfg(feature = "engine-commands")]
@@ -60,6 +62,10 @@ pub mod reuse;
 pub mod source;
 pub mod still;
 pub mod tools;
+#[cfg(feature = "transcribe")]
+pub mod transcribe;
+#[cfg(feature = "engine-commands")]
+pub mod waveform;
 pub mod worker;
 
 pub use error::ProjectError;

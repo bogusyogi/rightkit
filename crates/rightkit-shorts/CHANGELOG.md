@@ -1,8 +1,12 @@
 # Changelog
 
-## 0.2.6
+## 0.3.0
 
-- Requires `rightkit-llm` 0.9.0.
+- Breaking: `cmd::shorts::ShortFinish` is `rightkit_video_project::render::RenderFinish` under its old name, and `ShortsHost::speech_windows` is removed: the render ducks music under `rightkit_video_project::captions::music_duck_windows`. Not compiled.
+- New, additive (feature `engine-commands`): `cmd::shorts::{render_variant, VariantRender, VariantFile}`, the render of any saved variant, which `shorts.accept` now uses. Not compiled.
+- Requires `rightkit-llm` 0.9.0 and `rightkit-video-project` 0.1.6.
+- Fix: a `shorts.propose` dry run read the model key and made the paid ranking call. A dry run now ranks heuristically and says so in `ranking.fallback_reason`. Not compiled.
+- Breaking: the secret store service is the host's. `SECRET_SERVICE` is removed, and `AnthropicProvider::from_secret_store` and `cmd::shorts::m_shorts_propose` take the service name. A host passes the name it used before, so stored keys still resolve. Not compiled.
 - Fix: `shorts.accept` replaced a variant of the same name even when the person had edited it, losing the edits. It now refuses such a variant, or one it cannot read; accepting again over an unedited variant still works. Not compiled.
 - New, additive: `Proposal::trim` moves a proposal to bounds a person trimmed, on word edges.
 - New, additive (feature `engine-commands`): `cmd::shorts` with `shorts.propose` and `shorts.accept`, moved from CutRight's engine. The host supplies the finished look, render jobs and QA tools through `ShortsHost`. The feature now pulls `rightkit-review` (`render-qa`) and `rightkit-autoedit`'s `engine-commands`, and requires `rightkit-video-project` 0.1.5. Not compiled.

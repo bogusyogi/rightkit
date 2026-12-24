@@ -111,6 +111,14 @@ pub fn captions_burn(settings: &Map<String, Value>) -> bool {
         .unwrap_or(true)
 }
 
+/// Whether a render lays a room-tone bed in its cut gaps: only a `room_tone` of `true` turns it on.
+pub fn room_tone_on(settings: &Map<String, Value>) -> bool {
+    settings
+        .get("room_tone")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 /// The export encoder one settings object asks for; `None` when it says nothing. A value this
 /// build no longer has (the retired software encoder) is `auto`.
 pub fn encoder_setting(settings: &Map<String, Value>) -> Option<EncoderChoice> {

@@ -19,6 +19,8 @@ default = []
 # project housekeeping handlers, moved from rightkit-engine-host's `project-cmd`. Adds rightkit-engine-host (for
 # `env::Env`), rightkit-transcript, rightkit-app-settings and rightkit-cache.
 engine-commands = ["dep:rightkit-engine-host", "dep:rightkit-transcript", "dep:rightkit-app-settings", "dep:rightkit-cache", "dep:rightkit-color", "dep:rightkit-db"]
+# The `transcribe` command (`transcribe`), over rightkit-transcribe's speech client and voice activity.
+transcribe = ["engine-commands", "dep:rightkit-transcribe"]
 # Channel recipe validation (`channel_recipe`): checks a recipe body against the presets a render accepts (cut
 # presets, formats, caption styles, colour and audio ids). Moved from rightkit-pipeline. Adds rightkit-color.
 channel-recipe = ["dep:rightkit-color", "dep:rightkit-crypto"]
@@ -39,7 +41,8 @@ thiserror = { version = "2.0" }
 rightkit-fs = { version = "0.5.6", default-features = false, features = ["fs", "lock", "json", "blake3"], path = "../rightkit-fs" }
 rightkit-child-process = { version = "0.5.7", default-features = false, path = "../rightkit-child-process" }
 rightkit-audio = { version = "0.4.0", default-features = false, path = "../rightkit-audio" }
-rightkit-ffmpeg = { version = "0.3.0", default-features = false, features = ["native"], path = "../rightkit-ffmpeg" }
+rightkit-ffmpeg = { version = "0.3.6", default-features = false, features = ["native"], path = "../rightkit-ffmpeg" }
+rightkit-transcribe = { version = "0.1.0", path = "../rightkit-transcribe", optional = true }
 rightkit-engine-host = { version = "0.2.0", path = "../rightkit-engine-host", optional = true }
 rightkit-transcript = { version = "0.4.0", path = "../rightkit-transcript", optional = true }
 rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings", optional = true }

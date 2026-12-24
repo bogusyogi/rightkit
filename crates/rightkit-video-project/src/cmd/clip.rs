@@ -14,9 +14,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::engine::{analysis_dir, bad, find_source, media_tools, project_font, settings_object};
+use crate::finishing::room_tone_on;
 use crate::loudness::LoudnessSetting;
 use crate::render::{self, EncoderChoice, RenderOptions, RenderOrigin, RenderTarget};
-use crate::source::verify_record;
+use crate::source::{verify_id, verify_record};
 use crate::{Access, MediaTools, Project, ProjectError};
 
 /// What the host decides for every clip export.
@@ -179,22 +180,14 @@ pub fn m_clip_export<H: ClipHost>(
     };
     host.dress(&p, &tools, target.timeline, &mut options)?;
     // Room tone: the project's `room_tone` setting, as the main render reads it.
-    let room_tone = settings_object(&dir.join("settings.json"))?
-        .get("room_tone")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let room_tone = room_tone_on(&settings_object(&dir.join("settings.json"))?);
     let analysis = room_tone.then(|| analysis_dir(dir));
     let prepared = render::prepare_with_target_room_tone(
         &target,
         &tools,
         &options,
         &env.os,
-        &|id| {
-            let record = p
-                .source_record(id)
-                .ok_or_else(|| ProjectError::SourceNotFound(format!("{id} (not registered)")))?;
-            verify_record(&p, record)
-        },
+        &|id| verify_id(&p, id),
         analysis.as_deref(),
     )?;
     let report = render::execute(&prepared, &tools, &options, &mut |_| {})

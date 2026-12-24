@@ -5,21 +5,21 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use rightkit_ffmpeg::{self as rk, FfmpegArg, FfmpegCommand};
 use rightkit_timeline::{
-    build_ffmpeg_measure, build_ffmpeg_render_styled, compile, AudioFinish, Encoder, FitPolicy,
-    Preset, RenderPlan, RenderRequest, RenderStyle, SourceId, TextFile, Ticks, Timeline,
+    build_ffmpeg_measure, build_ffmpeg_render_styled, compile, AudioFinish, Encoder, FaceTracks,
+    FitPolicy, Preset, RenderPlan, RenderRequest, RenderStyle, SourceId, TextFile, Ticks, Timeline,
     TitleAssets, VideoSegment,
 };
 
 use crate::error::ProjectError;
 use crate::loudness::{self, LoudnessReport, LoudnessSetting};
 use crate::project::{Project, RENDERS_DIR};
-use crate::source::verify_record;
+use crate::source::verify_id;
 use crate::tools::MediaTools;
 use crate::worker::{run_ffmpeg, ProgressEvent, RunOptions, RunReport};
 
@@ -217,6 +217,53 @@ pub struct RenderOptions {
     pub origin: RenderOrigin,
 }
 
+/// The finished look of one render, resolved by the host from its own settings
+/// (`Finishing::render_finish` assembles it from a project's saved settings).
+pub struct RenderFinish {
+    /// Captions to burn, on the output timeline; empty burns none.
+    pub captions: Vec<rightkit_captions::Cue>,
+    pub caption_words: Vec<rightkit_captions::TimedWord>,
+    pub caption_style: Option<String>,
+    /// Approved face tracks for this timeline and preset.
+    pub face_tracks: Option<FaceTracks>,
+    pub video_pre: BTreeMap<SourceId, Vec<String>>,
+    pub video_post: Vec<String>,
+    pub audio_post: Vec<String>,
+    /// The encoder of a render whose request names none.
+    pub encoder: EncoderChoice,
+    pub encoder_args: Vec<String>,
+    /// Lay a room-tone bed in the cut gaps.
+    pub room_tone: bool,
+}
+
+impl RenderFinish {
+    /// Writes the captions, framing, colour and audio into `options`. Face tracks replace
+    /// `options.fit`; without them it stays as it was. The encoder and the room-tone bed are the
+    /// caller's to apply.
+    pub fn apply(self, options: &mut RenderOptions) {
+        options.captions = self.captions;
+        options.caption_words = self.caption_words;
+        options.caption_style = self.caption_style;
+        if let Some(tracks) = self.face_tracks {
+            options.fit = Some(FitPolicy::FaceCenter(tracks));
+        }
+        options.video_pre = self.video_pre;
+        options.video_post = self.video_post;
+        options.audio_post = self.audio_post;
+        options.encoder_args = self.encoder_args;
+    }
+}
+
+/// A job id unique within this engine process.
+pub fn next_job_id() -> String {
+    static N: AtomicU64 = AtomicU64::new(1);
+    format!(
+        "render-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
 /// Everything decided before ffmpeg runs.
 pub struct Prepared {
     pub plan: RenderPlan,
@@ -381,12 +428,7 @@ pub fn prepare_with_room_tone(
         tools,
         opts,
         os,
-        &|id| {
-            let record = project
-                .source_record(id)
-                .ok_or_else(|| ProjectError::SourceNotFound(format!("{id} (not registered)")))?;
-            verify_record(project, record)
-        },
+        &|id| verify_id(project, id),
         analysis,
     )
 }

@@ -3,6 +3,7 @@
 ## 0.2.2
 - The 16 kHz decode is `rightkit_ffmpeg::mono16k::decode_16k_mono`; the private copy is gone. A spawn or read failure now reads `could not start ffmpeg: …` or `reading ffmpeg output: …`. Not compiled.
 - `cmd::retention::m_retention_show` (`retention.show`), moved from CutRight. Not compiled.
+- `cmd::search` (`phrase.search`) and `cmd::variants` (`variants.create`, `variants.list`, `variants.promote`, `variants.compare`), moved from CutRight. The audio envelope is `rightkit_video_project::waveform::rms_envelope`; requires `rightkit-video-project` 0.1.6. Not compiled.
 
 ## 0.2.1
 
