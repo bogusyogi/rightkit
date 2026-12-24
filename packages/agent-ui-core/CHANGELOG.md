@@ -3,6 +3,7 @@
 ## 0.2.0 (unpublished)
 - Added `keptDraft` (text added after an unsent composer draft) and `cacheShareTier`, moved from the desktop app. Not compiled.
 - New `runSessionCommand`: `runCommand` with compaction and goals sent to the one session. Not compiled.
+- `providerDraftSaveState` says when the onboarding key step can save. Not compiled.
 - The answer did not appear while it was being written, and a stored event could be lost after a live one. Live events are now shown without moving the resume position. Not compiled.
 - Approving a plan right after picking a mode such as Ask could switch the chat to accept-edits; `resolvePlan` now waits for the pick before approving, and if the pick fails sends nothing and leaves the plan pending. Not compiled.
 - A steer, a slash command (`executeCommand`) or a sent browser annotation could run in the mode before the one just picked; `steerMessage`, `executeCommand` and `sendAnnotation` now wait for the pick and send nothing if it failed. Not compiled.

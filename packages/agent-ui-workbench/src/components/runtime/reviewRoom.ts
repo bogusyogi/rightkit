@@ -70,3 +70,22 @@ export function isCouncilJoinLink(value: string) {
     return false;
   }
 }
+
+export function findingsInGroup<Finding extends { status: string }>(
+  findings: readonly Finding[],
+  status: string,
+): Finding[] {
+  return findings.filter((finding) => finding.status === status);
+}
+
+/** Only a closed finding shows the ruling that closed it. */
+export function findingDisposition<Disposition>(
+  finding: Parameters<typeof isTerminalFinding>[0] & { disposition_id?: string | null },
+  byId: ReadonlyMap<string, Disposition>,
+): Disposition | undefined {
+  return isTerminalFinding(finding) && finding.disposition_id ? byId.get(finding.disposition_id) : undefined;
+}
+
+export function receiptLocation(receipt: { locator: string; line?: number | null }): string {
+  return `${receipt.locator}${receipt.line ? `:${receipt.line}` : ""}`;
+}

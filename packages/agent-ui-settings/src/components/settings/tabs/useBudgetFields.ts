@@ -1,6 +1,20 @@
 import { useState } from "react";
 import type { BudgetConfig } from "@rightkit/agent-ui-core/lib/types";
 
+/** The budget limits a user can edit, in order; money steps by cents, counts by one. */
+export const BUDGET_FIELD_INPUTS = [
+  { key: "perTaskMaxUsd", step: "0.01" },
+  { key: "perGoalMaxUsd", step: "0.01" },
+  { key: "perSessionMaxUsd", step: "0.01" },
+  { key: "perAgentCallMaxUsd", step: "0.01" },
+  { key: "maxRetriesPerRole", step: "1" },
+  { key: "maxWallClockMinutes", step: "1" },
+  { key: "maxIterations", step: "1" },
+  { key: "maxWorkers", step: "1" },
+] as const satisfies readonly { key: keyof BudgetConfig; step: string }[];
+
+export type BudgetFieldKey = (typeof BUDGET_FIELD_INPUTS)[number]["key"];
+
 export function budgetFieldValue(budget: BudgetConfig, key: keyof BudgetConfig): number {
   return Number.isFinite(budget[key]) ? budget[key] : 0;
 }

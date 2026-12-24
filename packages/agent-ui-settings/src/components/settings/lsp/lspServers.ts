@@ -1,3 +1,4 @@
+import { lspCommandText } from "@rightkit/agent-ui-core/lib/lspSettings";
 import type { LspServerDraft, LspServerStatus, LspWorkspaceServer } from "@rightkit/agent-ui-core/lib/types";
 
 export function updateLspServer(draft: LspServerDraft[], index: number, patch: Partial<LspWorkspaceServer>): LspServerDraft[] {
@@ -43,4 +44,22 @@ export function canSaveLspServers(state: {
 
 export function serversAwaitingApproval(servers: LspServerStatus[]): LspServerStatus[] {
   return servers.filter((server) => server.source === "approval-needed");
+}
+
+export function formatLspExtensions(extensions: readonly string[]): string {
+  return extensions.join(",");
+}
+
+export function formatLspServerArgs(args: readonly string[]): string {
+  return args.join(" ");
+}
+
+/** The file types a waiting server asks for, each written so nothing in it can hide. */
+export function lspWaitingExtensions(extensions: readonly string[]): string {
+  return extensions.map((ext) => lspCommandText(`.${ext}`)).join(", ");
+}
+
+/** The lsp.json in use, or where the workspace's own would be; `appDir` is the app's folder name. */
+export function lspConfigPath(configPath: string | undefined, workspaceRoot: string, appDir: string): string | null {
+  return configPath || (workspaceRoot ? `${workspaceRoot}/${appDir}/lsp.json` : null);
 }

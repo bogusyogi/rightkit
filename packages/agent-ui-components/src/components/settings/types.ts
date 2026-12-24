@@ -276,17 +276,16 @@ export interface SettingsDraft {
 
 export type { SettingsPaneProps } from "./SettingsPaneProps.js";
 
-export const permissionRulePresets: {
-  label: string;
+export type PermissionRulePresetId = "askPush" | "denySecrets" | "allowSourceEdits" | "askPackageChanges";
+
+/** The rules a preset button fills in; the host names them. */
+export const PERMISSION_RULE_PRESETS: readonly {
+  id: PermissionRulePresetId;
   pattern: string;
   effect: PermissionRuleEffect;
 }[] = [
-  { label: "Ask before push", pattern: "shell(git push*)", effect: "ask" },
-  { label: "Deny secrets", pattern: "read_file(**/.env*)", effect: "deny" },
-  { label: "Allow source edits", pattern: "FileEdit(src/**)", effect: "allow" },
-  {
-    label: "Ask package changes",
-    pattern: "FileEdit(package*.json)",
-    effect: "ask",
-  },
+  { id: "askPush", pattern: "shell(git push*)", effect: "ask" },
+  { id: "denySecrets", pattern: "read_file(**/.env*)", effect: "deny" },
+  { id: "allowSourceEdits", pattern: "FileEdit(src/**)", effect: "allow" },
+  { id: "askPackageChanges", pattern: "FileEdit(package*.json)", effect: "ask" },
 ];
