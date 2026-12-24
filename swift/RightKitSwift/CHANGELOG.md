@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Written, not compiled. RightKitAIUsage: `UsageArchive.readings(_:without:nicknames:)`, the readings a launch shows before its first fetch.
 - Fixed, not compiled: `RightKitToolLocator.isInstalled` put the tool name into the login-shell script, so a name from a folder such as `$(…)` ran as a command. It is passed as an argument now.
 - Fixed, not compiled: `TextFileEditorModel.save` no longer replaces a file that an agent, a pull or the Files app changed while it was open. The file stays, the text is saved as "name (edited copy)" beside it, `savedCopyURL` holds that place and `saveError` says so.
 - Fixed, not compiled: `TieredProStoreController` takes `clearAccess` and calls it when the store has answered and no purchase is active. Without it a refunded device kept the offline Pro hint for good. A host that passes `saveAccess` passes `clearAccess` too. (audit 030-1)
