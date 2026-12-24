@@ -51,17 +51,23 @@
     }, Promise.resolve());
   }
 
+  // Times inside a sub-composition count from its host's start.
+  function offsetOf(el, byId) {
+    var host = el.parentElement && el.parentElement.closest("[data-composition-src]");
+    return host ? startOf(host, byId) : 0;
+  }
+
   function startOf(el, byId) {
     var raw = (el.getAttribute("data-start") || "0").trim();
     var n = parseFloat(raw);
-    if (/^[-+]?\d*\.?\d+$/.test(raw)) return n;
+    if (/^[-+]?\d*\.?\d+$/.test(raw)) return offsetOf(el, byId) + n;
     var m = raw.match(/^([\w-]+)\s*([+-]\s*[\d.]+)?$/);
     if (m && byId[m[1]]) {
       var ref = byId[m[1]];
       var end = startOf(ref, byId) + num(ref.getAttribute("data-duration"), 0);
       return end + (m[2] ? parseFloat(m[2].replace(/\s+/g, "")) : 0);
     }
-    return 0;
+    return offsetOf(el, byId);
   }
 
   function clips() {
@@ -100,7 +106,12 @@
       try { tl.pause(); tl.seek(Math.max(0, t - start), false); } catch (e) {}
     });
     try {
-      document.getAnimations().forEach(function (a) { a.pause(); a.currentTime = t * 1000; });
+      document.getAnimations().forEach(function (a) {
+        var target = a.effect && a.effect.target;
+        var offset = target ? offsetOf(target, c.byId) : 0;
+        a.pause();
+        a.currentTime = Math.max(0, t - offset) * 1000;
+      });
     } catch (e) {}
     return Promise.all(waits).then(function () { return (document.fonts && document.fonts.ready) || null; }).then(function () { return sleep(20); });
   };

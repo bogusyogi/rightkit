@@ -96,11 +96,12 @@ pub(crate) struct BuiltTls {
 /// Build the whole TLS configuration for a trust choice. Both branches install an explicit
 /// rustls `ClientConfig` through `use_preconfigured_tls`, so root selection never depends on
 /// which reqwest TLS features some other crate in the build turned on (`default-tls`,
-/// `rustls-tls-native-roots`, ...). ALPN advertises `http/1.1` only: reqwest's `http2`
-/// feature is not enabled here, and a server that selected `h2` would panic hyper-util.
+/// `rustls-tls-native-roots`, ...). ALPN advertises `h2` only when the caller asked for it:
+/// without reqwest's `http2` feature a server that selected `h2` would panic hyper-util.
 pub(crate) fn build_tls(
     trust: crate::client::TrustRoots,
     extra_roots: &[Vec<u8>],
+    http2: bool,
 ) -> Result<BuiltTls, HttpError> {
     let fail = |what: &str| HttpError::InvalidRequest(format!("TLS configuration: {what}"));
     let provider = Arc::new(rustls::crypto::ring::default_provider());
@@ -131,6 +132,9 @@ pub(crate) fn build_tls(
         }
     };
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    if http2 {
+        config.alpn_protocols.insert(0, b"h2".to_vec());
+    }
     Ok(BuiltTls {
         config,
         kind,
@@ -154,8 +158,10 @@ impl AsyncClient {
             .user_agent(config.user_agent.clone())
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
-            .http1_only()
             .use_preconfigured_tls(tls.config);
+        if !config.http2 {
+            builder = builder.http1_only();
+        }
         // The vetting resolver returns only checked addresses. An `http` proxy is pinned to
         // its address by `proxy_url`; an `https` proxy named by host is resolved here like
         // any destination, so a private one must be listed with `allow_if`.
@@ -175,13 +181,18 @@ impl AsyncClient {
             .retry
             .validate()
             .map_err(|e| HttpError::InvalidRequest(e.to_string()))?;
+        if config.http2 && !cfg!(feature = "http2") {
+            return Err(HttpError::InvalidRequest(
+                "HTTP/2 needs the `http2` feature".into(),
+            ));
+        }
         let (routing, proxy_mode_used) = config.resolved_routing_with_mode()?;
         let (proxy, system_routes) = match routing {
             crate::client::Routing::Fixed(proxy) => (proxy, None),
             crate::client::Routing::PerRequest(routes) => (None, Some(routes)),
         };
         let extra = crate::trust::test_roots();
-        let tls = build_tls(config.trust, &extra)?;
+        let tls = build_tls(config.trust, &extra, config.http2)?;
         let verifier = tls.kind;
         let http = Self::reqwest_builder(&config, tls)
             .build()
@@ -196,7 +207,7 @@ impl AsyncClient {
             if let (Some(user), pass) = (p.ureq.username(), p.ureq.password()) {
                 rp = rp.basic_auth(user, pass.unwrap_or(""));
             }
-            let tls = build_tls(config.trust, &extra)?;
+            let tls = build_tls(config.trust, &extra, config.http2)?;
             Self::reqwest_builder(&config, tls)
                 .proxy(rp)
                 .build()
@@ -1276,21 +1287,36 @@ mod tls_tests {
     #[test]
     fn both_branches_install_an_explicit_config_that_advertises_http1_only() {
         for trust in [TrustRoots::Platform, TrustRoots::Bundled] {
-            let built = build_tls(trust, &[]).unwrap();
+            let built = build_tls(trust, &[], false).unwrap();
             assert_eq!(built.config.alpn_protocols, vec![b"http/1.1".to_vec()]);
             assert_eq!(built.kind, trust.verifier_kind());
         }
     }
 
     #[test]
+    fn h2_is_offered_first_and_only_when_asked_for() {
+        let built = build_tls(TrustRoots::Bundled, &[], true).unwrap();
+        assert_eq!(
+            built.config.alpn_protocols,
+            vec![b"h2".to_vec(), b"http/1.1".to_vec()]
+        );
+        assert!(!ClientConfig::default().http2);
+        let asked = ClientConfig {
+            http2: true,
+            ..ClientConfig::default()
+        };
+        assert_eq!(AsyncClient::new(asked).is_ok(), cfg!(feature = "http2"));
+    }
+
+    #[test]
     fn bundled_is_exactly_the_mozilla_roots_and_platform_has_no_store() {
-        let bundled = build_tls(TrustRoots::Bundled, &[]).unwrap();
+        let bundled = build_tls(TrustRoots::Bundled, &[], false).unwrap();
         assert_eq!(bundled.anchors, webpki_roots::TLS_SERVER_ROOTS.len());
         assert!(bundled.anchors > 100);
-        let platform = build_tls(TrustRoots::Platform, &[]).unwrap();
+        let platform = build_tls(TrustRoots::Platform, &[], false).unwrap();
         assert_eq!(platform.anchors, 0);
         // A registered test root must be a certificate.
-        assert!(build_tls(TrustRoots::Bundled, &[vec![1, 2, 3]]).is_err());
+        assert!(build_tls(TrustRoots::Bundled, &[vec![1, 2, 3]], false).is_err());
     }
 
     #[test]

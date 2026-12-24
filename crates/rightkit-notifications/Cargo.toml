@@ -12,9 +12,9 @@ categories = ["os", "gui"]
 include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [features]
-# `push::HttpPushTransport`: the APNs transport over rightkit-http's async client. It needs HTTP/2, which
-# rightkit-http does not enable yet (an open owner decision: it adds the `h2` crate there). Off by default.
-apns-http = ["dep:rightkit-http", "dep:tokio"]
+# `push::HttpPushTransport`: the APNs transport over rightkit-http's async client, with HTTP/2 (APNs
+# speaks nothing else). Off by default.
+apns-http = ["dep:rightkit-http", "rightkit-http/http2", "dep:tokio"]
 
 [dependencies]
 thiserror = "2"
