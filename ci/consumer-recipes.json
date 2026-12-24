@@ -2214,8 +2214,6 @@
       "scenarios": 1,
       "surface": [
         ".",
-        "./components/PersistentTerminal",
-        "./components/TerminalPane",
         "./components/terminalSlot",
         "./hooks/useTerminalOverlay",
         "./hooks/useTerminalPaneLayout",

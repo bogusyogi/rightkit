@@ -2,7 +2,6 @@ import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import TerminalPane from "@rightkit/terminal-ui/components/TerminalPane";
 import { useTerminalOverlay } from "@rightkit/terminal-ui/hooks/useTerminalOverlay";
 import { terminalControls, useTerminalPaneLayout } from "@rightkit/terminal-ui/hooks/useTerminalPaneLayout";
 
@@ -40,50 +39,31 @@ const running = {
   controlMode: "interactive",
 };
 
-function pane(overrides) {
-  return renderToStaticMarkup(createElement(TerminalPane, {
-    selectedSession: { id: "session-1", title: "Harden the boundary" },
-    workspaceRoot: "/work/project",
-    processes: [running],
-    selectedProcessId: "proc-1",
-    logs: { output: "hello from the process" },
-    input: "",
-    actionPending: null,
-    loading: false,
-    error: null,
-    onSelectProcess: () => {},
-    onInput: () => {},
-    onCreateTerminal: () => {},
-    onRefresh: () => {},
-    onSendInput: () => {},
-    onStopProcess: () => {},
-    ...overrides,
+function separator() {
+  let values;
+  renderToStaticMarkup(createElement(function Probe() {
+    values = useTerminalPaneLayout({ storageKey: KEY, processes: [running], selectedProcessId: "proc-1" }).separatorValues;
+    return null;
   }));
+  return values;
 }
 
-const separator = (markup) => markup.match(/<hr [^>]*>/)[0];
-const attribute = (tag, name) => tag.match(new RegExp(` ${name}="([^"]*)"`, "i"))?.[1];
-
-test("the pane opens at its default width with a keyboard-reachable separator", () => {
-  const tag = separator(pane());
-  assert.equal(attribute(tag, "aria-label"), "Resize terminal panel");
-  assert.equal(attribute(tag, "aria-orientation"), "vertical");
-  assert.equal(attribute(tag, "aria-valuenow"), "320");
-  assert.equal(attribute(tag, "aria-valuemin"), "260");
-  assert.equal(attribute(tag, "tabindex"), "0");
+test("the pane opens at its default width", () => {
+  assert.equal(separator().now, 320);
+  assert.equal(separator().min, 260);
 });
 
 test("a stored width is restored when the pane mounts again", () => {
   stored.set(KEY, "380");
-  assert.equal(attribute(separator(pane()), "aria-valuenow"), "380");
+  assert.equal(separator().now, 380);
 });
 
 test("a narrow window limits the pane to under half its width", () => {
   globalThis.window.innerWidth = 900;
   stored.set(KEY, "5000");
-  const tag = separator(pane());
-  assert.ok(Number(attribute(tag, "aria-valuemax")) <= 405);
-  assert.equal(attribute(tag, "aria-valuenow"), attribute(tag, "aria-valuemax"));
+  const values = separator();
+  assert.ok(values.max <= 405);
+  assert.equal(values.now, values.max);
 });
 
 test("the arrow keys resize the pane in steps and the width is stored", () => {
@@ -101,27 +81,6 @@ test("the arrow keys resize the pane in steps and the width is stored", () => {
   }));
   assert.deepEqual(widths, [320, 336, 320, 304]);
   assert.equal(stored.get(KEY), "304");
-});
-
-test("the pane shows the workspace, the session and the process output", () => {
-  const markup = pane();
-  assert.ok(markup.includes("/work/project"));
-  assert.ok(markup.includes("Session: Harden the boundary"));
-  assert.ok(markup.includes("hello from the process"));
-});
-
-test("with no process the output area offers to open a terminal", () => {
-  const markup = pane({ processes: [], selectedProcessId: null, logs: null });
-  assert.ok(markup.includes("No terminal session yet"));
-  const button = markup.match(/<button[^>]*data-testid="terminal-empty-open"[^>]*>.*?<\/button>/)[0];
-  assert.ok(button.includes("Open terminal"));
-});
-
-test("a long process command is truncated in the header and kept whole in its title", () => {
-  const command = "example run src/components/a-very-long-file-name.test.mjs --reporter=verbose --watch=false";
-  const markup = pane({ processes: [{ ...running, command }] });
-  const header = [...markup.matchAll(/<div class="truncate[^"]*" title="([^"]*)">([^<]*)<\/div>/g)];
-  assert.deepEqual(header.map((match) => [match[1], match[2]]), [[command, command]]);
 });
 
 test("a pending action blocks only the control it belongs to", () => {

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Added `formatScore`, moved from the desktop app. Not compiled.
 - The host command table has the `devices_*` commands and `orchestration_competing_results`, with their types in `lib/types/remote-core` and `lib/types/execution`. Not compiled.
 - New `hooks/usePendingConfirm`, `hooks/useNewSessionForm`, `hooks/usePendingSwitch` and `lib/conductorRoster`; `hooks/useCopyState` moved here from `agent-ui-workbench` and takes how long "copied" shows. Also `processOutputLine`, `isRemovableAccount`, `verifyCliProviderHarness` and the composer store's `appendToDraft`. Moved from the desktop and web apps. Not compiled.
 - Added `isUntrustedContent`, `isSessionTitleAccepted`, `engineApprovalWait`, `openWorktree`, `environmentChipLabel` and `hasStreamingText`, moved from the desktop app. Not compiled.

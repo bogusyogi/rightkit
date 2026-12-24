@@ -2,7 +2,7 @@ import type {
   RuntimePaneProps,
   RuntimeTab,
 } from "@rightkit/agent-ui-workbench/components/runtime/runtimePaneTypes";
-import type TerminalPane from "@rightkit/terminal-ui/components/TerminalPane";
+import type { TerminalPaneProps } from "@rightkit/terminal-ui/hooks/useTerminalPaneLayout";
 import type { TasksPaneProps } from "@rightkit/agent-ui-workbench/components/workbench/taskState";
 import type { PermissionMode } from "@rightkit/agent-ui-core/lib/daemon";
 import type { CliAccountProfileView } from "@rightkit/agent-ui-core/lib/daemon/config-host";
@@ -179,7 +179,7 @@ export interface SettingsPaneProps<PaneTab extends RuntimeTab = RuntimeTab> {
   onNewSessionControls: (controls: NewSessionControls) => void;
   onCreateExecutionWorkspace: () => void;
   runtimePaneProps?: RuntimePaneProps<PaneTab>;
-  terminalPaneProps?: Parameters<typeof TerminalPane>[0];
+  terminalPaneProps?: TerminalPaneProps;
   tasksPaneProps?: TasksPaneProps;
   config: DaemonConfig | null;
   cliAccountProfiles?: CliAccountProfileView[];
