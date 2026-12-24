@@ -81,6 +81,49 @@ fn a_missing_file_and_a_binary_file_are_not_inspected() {
 }
 
 #[test]
+fn a_program_of_another_language_is_not_read_as_shell_code() {
+    let d = dir("other-language");
+    std::fs::write(d.join("server.js"), "function stop() {\n  shutdown();\n}\n").unwrap();
+    assert_eq!(exec_reason("node", &["server.js".into()], &d), None);
+    std::fs::write(d.join("x.py"), "reboot()\nhalt()\n").unwrap();
+    assert_eq!(exec_reason("python3", &["x.py".into()], &d), None);
+    std::fs::write(d.join("tool"), "#!/usr/bin/env node\nshutdown();\n").unwrap();
+    assert_eq!(
+        exec_reason(&d.join("tool").to_string_lossy(), &[], &d),
+        None
+    );
+    std::fs::write(d.join("bundle.js"), "x();\n".repeat(300_000)).unwrap();
+    assert_eq!(exec_reason("node", &["bundle.js".into()], &d), None);
+    for first_line in ["#!/bin/sh", "#! /usr/bin/env -S bash -e"] {
+        std::fs::write(d.join("run"), format!("{first_line}\nrm -rf /*\n")).unwrap();
+        let run = d.join("run").to_string_lossy().into_owned();
+        assert!(exec_reason(&run, &[], &d).is_some(), "{first_line}");
+    }
+    done(&d);
+}
+
+#[test]
+fn a_first_line_that_names_no_other_language_leaves_the_file_inspected() {
+    let d = dir("first-line");
+    let run = d.join("run").to_string_lossy().into_owned();
+    for first_line in [
+        "#!",
+        "\u{feff}#!/usr/bin/env node",
+        "#!/usr/bin/env -Sbash",
+        "#!/usr/bin/env -u X bash",
+        "#!/bin/rbash",
+    ] {
+        std::fs::write(d.join("run"), format!("{first_line}\nrm -rf /*\n")).unwrap();
+        assert!(exec_reason(&run, &[], &d).is_some(), "{first_line}");
+    }
+    std::fs::write(d.join("x"), "#!/bin/bash\nrm -rf /*\n").unwrap();
+    assert!(exec_reason("perl", &["x".into()], &d).is_some());
+    std::fs::write(d.join("y"), "#!/usr/bin/python3.12\nshutdown()\n").unwrap();
+    assert_eq!(exec_reason("python3", &["y".into()], &d), None);
+    done(&d);
+}
+
+#[test]
 fn an_oversized_script_is_refused_not_half_checked() {
     let d = dir("oversized");
     let mut text = String::new();

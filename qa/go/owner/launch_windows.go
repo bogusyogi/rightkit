@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/bogusyogi/rightkit/qa/go/proc"
 )
 
 const (
@@ -69,16 +71,36 @@ func spawnProcess(spec OwnerLaunch, tokenFile, logPath string, deadline time.Tim
 	if spec.Hidden {
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	}
-	ch, err := startChild(cmd)
+	ch, err := startDirect(cmd, spec.DieWithRunner)
 	if err != nil {
 		return nil, errf("failed to start %s: %v", spec.Binary, err)
 	}
 	return ch, nil
 }
 
+// startDirect starts the app as this process's child; with dieWithRunner it is killed when the
+// runner dies.
+func startDirect(cmd *exec.Cmd, dieWithRunner bool) (*child, error) {
+	if !dieWithRunner {
+		return startChild(cmd)
+	}
+	release, err := proc.StartKilledWithParent(cmd)
+	if err != nil {
+		return nil, err
+	}
+	ch := watchChild(cmd)
+	ch.release = release
+	return ch, nil
+}
+
 // stopProcess ends the app's whole tree and waits up to 5 s for it to be gone.
 func stopProcess(ch *child, pid uint32) {
 	killTree(pid)
+	if ch != nil && ch.release != nil {
+		// Also ends what taskkill cannot find, such as the children of an app that crashed.
+		ch.release()
+		ch.release = nil
+	}
 	if ch != nil {
 		select {
 		case <-ch.done:

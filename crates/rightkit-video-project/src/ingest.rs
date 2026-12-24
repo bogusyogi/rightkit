@@ -797,10 +797,11 @@ fn encode_cfr(
 ) -> Result<DerivedManifest, IngestError> {
     let dir = project.dir.join(DERIVED_DIR);
     fs::create_dir_all(&dir).map_err(|e| ProjectError::io("creating media/derived", e))?;
-    rightkit_fs::sweep_stale_temps(&dir, Duration::ZERO)
-        .map_err(|e| ProjectError::io("sweeping media/derived", e.into()))?;
-    let partial =
-        crate::fsutil::ffmpeg_temp_path(&dir.join(format!("{}-{key}.mov", original.blake3)))?;
+    let temp = crate::fsutil::owned_ffmpeg_output(
+        &dir.join(format!("{}-{key}.mov", original.blake3)),
+        "rightkit-video-project:ingest",
+    )?;
+    let partial = temp.path().to_path_buf();
     let rate = fps.ffmpeg_rational();
     let ten_bit = deep.bit_depth >= 10;
     let format = match (ten_bit, deep.pix_fmt.as_deref().unwrap_or("")) {

@@ -37,6 +37,9 @@ mod native;
 mod native {
     use super::*;
     pub struct Session;
+    pub fn thread_check() -> Result<(), OffscreenError> {
+        Ok(())
+    }
     pub fn end(_: Session) -> Result<(), OffscreenError> {
         Err(OffscreenError::UnsupportedPlatform)
     }
@@ -480,9 +483,13 @@ pub fn offscreen_requested() -> bool {
     std::env::var(ENV_OFFSCREEN).is_ok_and(|v| v == "1")
 }
 
-/// Report of the active in-process session, if any.
+/// Report of the active in-process session, if any. macOS: `None` off the main thread,
+/// because the report reads the live window.
 pub fn active_report() -> Option<SessionReport> {
-    lock_active().as_ref().map(|a| native::report(&a.0))
+    lock_active()
+        .as_ref()
+        .filter(|_| native::thread_check().is_ok())
+        .map(|a| native::report(&a.0))
 }
 
 /// Per-OS qualification of the active in-process session: re-reads the live window.
@@ -493,12 +500,22 @@ pub fn offscreen_qualification() -> Result<QualificationReport, OffscreenError> 
     native::session_qualification(&a.0)
 }
 
+/// Takes the session out of `slot` only when `check` allows it, so a refused call leaves it in
+/// place for a later, correct one.
+fn take_if_allowed<T>(
+    slot: &mut Option<T>,
+    check: impl FnOnce() -> Result<(), OffscreenError>,
+) -> Result<T, OffscreenError> {
+    if slot.is_some() {
+        check()?;
+    }
+    slot.take().ok_or(OffscreenError::NoActiveSession)
+}
+
 /// End the active session on the main thread: restore the window and release the
-/// process activity / throttling opt-out.
+/// process activity / throttling opt-out. A call from the wrong thread leaves the session active.
 pub fn end_active() -> Result<(), OffscreenError> {
-    let a = lock_active()
-        .take()
-        .ok_or(OffscreenError::NoActiveSession)?;
+    let a = take_if_allowed(&mut lock_active(), native::thread_check)?;
     native::end(a.0)
 }
 
@@ -912,6 +929,18 @@ mod tests {
             SessionReport::from_json("{}"),
             Err(OffscreenError::BadReport(_))
         ));
+    }
+
+    #[test]
+    fn a_refused_end_keeps_the_session() {
+        let mut slot = Some(7);
+        assert_eq!(
+            take_if_allowed(&mut slot, || Err(OffscreenError::NotMainThread)),
+            Err(OffscreenError::NotMainThread)
+        );
+        assert_eq!(slot, Some(7));
+        assert_eq!(take_if_allowed(&mut slot, || Ok(())), Ok(7));
+        assert_eq!(slot, None);
     }
 
     #[test]

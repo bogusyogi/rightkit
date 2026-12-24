@@ -21,6 +21,6 @@ pub(crate) fn load_vocab(dict_path: &Path) -> Result<Vec<char>, String> {
 
 pub(crate) fn load_image(path: &Path) -> Result<RgbImage, String> {
     image::open(path)
-        .map(|i| i.into_rgb8())
+        .map(crate::types::flatten_to_rgb)
         .map_err(|e| format!("Cannot open image {:?}: {e}", path))
 }

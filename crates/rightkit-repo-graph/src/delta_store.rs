@@ -174,7 +174,8 @@ pub fn replace_by_source<T: Clone>(
 // bounded git treeish materialisation
 // ---------------------------------------------------------------------
 
-use crate::git_command::{run_git, GitFailure};
+use crate::git_command::{finished, run_git, GitFailure};
+use rightkit_child_process::{export_tree, CaptureOptions};
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -182,9 +183,6 @@ use std::time::Duration;
 
 /// Upper bound for one git operation used by treeish projections.
 pub const TREEISH_GIT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Shorter bound used while unregistering a temporary worktree. Cleanup is
-/// best-effort from `Drop`, but never allowed to hold a request indefinitely.
-pub const TREEISH_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 
 static TREEISH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -204,7 +202,7 @@ pub enum TreeishError {
     Unavailable { operation: &'static str },
     #[error("treeish callback failed: {0}")]
     Callback(String),
-    #[error("treeish worktree cleanup failed")]
+    #[error("treeish cleanup failed")]
     CleanupFailed,
 }
 
@@ -244,18 +242,8 @@ pub fn run_treeish_git(
     args: &[&str],
     timeout: Duration,
 ) -> Result<Vec<u8>, TreeishError> {
-    run_git(Some(repo_root), args, Some(timeout), usize::MAX)
+    run_git(repo_root, args, Some(timeout), usize::MAX)
         .map(|output| output.bytes)
-        .map_err(treeish_error)
-}
-
-fn run_treeish_git_status(
-    repo_root: &Path,
-    args: &[&str],
-    timeout: Duration,
-) -> Result<(), TreeishError> {
-    run_git(Some(repo_root), args, Some(timeout), 0)
-        .map(|_| ())
         .map_err(treeish_error)
 }
 
@@ -272,140 +260,62 @@ fn treeish_error(failure: GitFailure) -> TreeishError {
     }
 }
 
-fn worktree_registered(repo_root: &Path, path: &Path) -> bool {
-    let listing = match run_treeish_git(
-        repo_root,
-        &["worktree", "list", "--porcelain"],
-        TREEISH_CLEANUP_TIMEOUT,
-    ) {
-        Ok(listing) => listing,
-        // An unreadable registration list is unsafe to interpret as clean.
-        Err(_) => return true,
-    };
-    let expected = path.to_string_lossy().replace('\\', "/");
-    String::from_utf8_lossy(&listing).lines().any(|line| {
-        line.strip_prefix("worktree ")
-            .map(|value| value.replace('\\', "/").eq_ignore_ascii_case(&expected))
-            .unwrap_or(false)
-    })
+/// The files of one arbitrary git treeish in a folder of their own. `Drop` removes them.
+struct TreeishFiles {
+    folder: PathBuf,
 }
 
-/// Disposable detached worktree for one arbitrary git treeish. The path is
-/// never reused, and explicit cleanup runs before return; `Drop` repeats it
-/// on all early-error and panic-unwind paths.
-pub struct TreeishWorktree {
-    repo_root: PathBuf,
-    path: PathBuf,
-    cleaned: bool,
-}
-
-impl TreeishWorktree {
-    pub fn create(repo_root: &Path, treeish: &str) -> Result<Self, TreeishError> {
+impl TreeishFiles {
+    fn create(repo_root: &Path, treeish: &str) -> Result<Self, TreeishError> {
         let treeish = treeish.trim();
         if treeish.is_empty() {
             return Err(TreeishError::ReferenceRequired);
         }
-        let repo_root =
-            std::fs::canonicalize(repo_root).map_err(|_| TreeishError::Unavailable {
-                operation: "repository",
-            })?;
-        let path = treeish_temp_path();
-        let mut worktree = Self {
-            repo_root,
-            path,
-            cleaned: false,
+        let files = Self {
+            folder: treeish_temp_path(),
         };
-        let add_result = run_treeish_git_status(
-            &worktree.repo_root,
-            &[
-                "worktree",
-                "add",
-                "--detach",
-                &worktree.path.to_string_lossy(),
-                treeish,
-            ],
-            TREEISH_GIT_TIMEOUT,
-        );
-        if let Err(error) = add_result {
-            let mapped = match error {
-                TreeishError::Timeout { .. } => TreeishError::Timeout {
-                    operation: "worktree add",
-                },
-                TreeishError::Unavailable { .. } => TreeishError::Invalid {
-                    reference: treeish.to_owned(),
-                    operation: "worktree add",
-                },
-                other => other,
-            };
-            // `git worktree add` can register its metadata before a timeout;
-            // clean that partial checkout before returning the typed failure.
-            let cleanup = worktree.cleanup();
-            return match cleanup {
-                Ok(()) => Err(mapped),
-                Err(cleanup_error) => Err(cleanup_error),
-            };
+        let into = files.path();
+        std::fs::create_dir_all(&into).map_err(|_| TreeishError::Unavailable {
+            operation: "temporary folder",
+        })?;
+        let options = CaptureOptions::new()
+            .stdout_cap(0)
+            .stderr_cap(0)
+            .timeout(TREEISH_GIT_TIMEOUT);
+        let index = files.folder.join("index");
+        match finished(export_tree(repo_root, treeish, &into, &index, &options)) {
+            Ok(_) => Ok(files),
+            Err(GitFailure::Timeout) => Err(TreeishError::Timeout {
+                operation: "checkout",
+            }),
+            Err(_) => Err(TreeishError::Invalid {
+                reference: treeish.to_owned(),
+                operation: "checkout",
+            }),
         }
-        Ok(worktree)
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
+    fn path(&self) -> PathBuf {
+        self.folder.join("files")
     }
 
-    fn cleanup(&mut self) -> Result<(), TreeishError> {
-        if self.cleaned {
-            return Ok(());
+    fn remove(&self) -> std::io::Result<()> {
+        if self.folder.exists() {
+            std::fs::remove_dir_all(&self.folder)?;
         }
-        // Git must unregister worktree before its directory is removed. A
-        // retry handles transient index/lock contention; prune after removal
-        // clears metadata left by a failed remove.
-        let mut removed = false;
-        for _ in 0..3 {
-            if run_treeish_git_status(
-                &self.repo_root,
-                &[
-                    "worktree",
-                    "remove",
-                    "--force",
-                    &self.path.to_string_lossy(),
-                ],
-                TREEISH_CLEANUP_TIMEOUT,
-            )
-            .is_ok()
-            {
-                removed = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let directory_removed = !self.path.exists() || std::fs::remove_dir_all(&self.path).is_ok();
-        if !removed && directory_removed {
-            let _ = run_treeish_git_status(
-                &self.repo_root,
-                &["worktree", "prune", "--expire", "now"],
-                TREEISH_CLEANUP_TIMEOUT,
-            );
-            removed = true;
-        }
-        self.cleaned =
-            removed && directory_removed && !worktree_registered(&self.repo_root, &self.path);
-        if self.cleaned {
-            Ok(())
-        } else {
-            Err(TreeishError::CleanupFailed)
-        }
+        Ok(())
     }
 }
 
-impl Drop for TreeishWorktree {
+impl Drop for TreeishFiles {
     fn drop(&mut self) {
-        let _ = self.cleanup();
+        let _ = self.remove();
     }
 }
 
-/// Materialise one treeish, run graph-building callback, then unregister the
-/// temporary worktree before returning. A panic still reaches `Drop`.
-pub fn with_treeish_worktree<T, E, F>(
+/// Materialise one treeish, run graph-building callback, then remove its files
+/// before returning. A panic still reaches `Drop`.
+pub fn with_treeish_files<T, E, F>(
     repo_root: &Path,
     treeish: &str,
     callback: F,
@@ -414,10 +324,9 @@ where
     E: Display,
     F: FnOnce(&Path) -> Result<T, E>,
 {
-    let mut worktree = TreeishWorktree::create(repo_root, treeish)?;
-    let result =
-        callback(worktree.path()).map_err(|error| TreeishError::Callback(error.to_string()));
-    let cleanup = worktree.cleanup();
+    let files = TreeishFiles::create(repo_root, treeish)?;
+    let result = callback(&files.path()).map_err(|error| TreeishError::Callback(error.to_string()));
+    let cleanup = files.remove().map_err(|_| TreeishError::CleanupFailed);
     match (result, cleanup) {
         (Ok(value), Ok(())) => Ok(value),
         (Err(error), Ok(())) => Err(error),

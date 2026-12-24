@@ -113,6 +113,19 @@ fn has_foreign_call_id(message: &Value) -> bool {
         })
 }
 
+/// The provider name a reply's `origin` tag carries for a route: the URL's host and port, without
+/// scheme, path or credentials. The writer of the tag and its readers use this one rule.
+pub fn origin_provider(base_url: &str) -> String {
+    let rest = base_url
+        .split_once("://")
+        .map_or(base_url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host)
+        .to_string()
+}
+
 /// Reasoning rule. With an `origin` tag on the message (`{"provider","model"}`) the message keeps its
 /// reasoning only when the model matches the target. Without a tag, reasoning stays (today's behaviour,
 /// needed by routes that want it echoed on tool-call turns) except for assistant turns at or before the

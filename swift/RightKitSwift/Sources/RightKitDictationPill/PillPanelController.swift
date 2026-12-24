@@ -55,7 +55,8 @@ final class PillHostingView: NSHostingView<AnyView> {
     var watchdogInterval: TimeInterval = 0.05
     private var hoverTrackingArea: NSTrackingArea?
     nonisolated(unsafe) private var hoverWatchdog: Timer?
-    private var reportedHover = false
+    private(set) var reportedHover = false
+    var pointerLocation: @MainActor () -> NSPoint = { NSEvent.mouseLocation }
     /// Set by the controller when the panel is ordered out; stops hover polling.
     var panelHidden = false {
         didSet { if panelHidden { reportHover(false) } }
@@ -97,10 +98,12 @@ final class PillHostingView: NSHostingView<AnyView> {
         // Resizing the nonactivating panel can synthesize mouse-exit events even while the pointer
         // remains over the centered pill. Reconcile against screen geometry so those events cannot
         // collapse and re-expand the pill.
-        reconcileHover(at: NSEvent.mouseLocation)
+        reconcileHover()
     }
 
-    private func updateHover() { reconcileHover(at: NSEvent.mouseLocation) }
+    private func updateHover() { reconcileHover() }
+
+    func reconcileHover() { reconcileHover(at: pointerLocation()) }
 
     func reconcileHover(at pointerLocation: NSPoint) {
         // A hidden pill must not keep the hover watchdog alive: the next reconcile after orderOut
@@ -134,7 +137,7 @@ final class PillHostingView: NSHostingView<AnyView> {
     private func startHoverWatchdog() {
         guard hoverWatchdog == nil else { return }
         let timer = Timer(timeInterval: watchdogInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reconcileHover(at: NSEvent.mouseLocation) }
+            MainActor.assumeIsolated { self?.reconcileHover() }
         }
         RunLoop.main.add(timer, forMode: .common)
         hoverWatchdog = timer
@@ -510,8 +513,12 @@ final class PillPanelController {
     /// Reconcile the model's hover state with the CURRENT pointer location. Called immediately
     /// before a mode resize: a stale `isHovered` makes the mode resize pick the wrong target and the
     /// pill ends up expanding and then snapping to the other size.
-    func reconcileHoverFromPointer() {
-        (panel?.contentView as? PillHostingView)?.reconcileHover(at: NSEvent.mouseLocation)
+    ///
+    /// Returns whether the pointer is on the pill; nil with no content to ask.
+    func reconcileHoverFromPointer() -> Bool? {
+        guard let host = panel?.contentView as? PillHostingView else { return nil }
+        host.reconcileHover()
+        return host.reportedHover
     }
 
     func positionPanel() {

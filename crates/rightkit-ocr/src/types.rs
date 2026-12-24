@@ -3,7 +3,7 @@
 //! One result shape for every backend: text + normalized top-left geometry +
 //! optional confidence (ViewRight's `OcrLine`, the most mature donor).
 
-use image::RgbImage;
+use image::{DynamicImage, Rgb, RgbImage};
 use serde::{Deserialize, Serialize};
 
 /// Prefix for a Windows backend that cannot recognize at all (no language pack).
@@ -176,5 +176,37 @@ pub fn decode_encoded(bytes: &[u8]) -> Result<RgbImage, String> {
         ));
     }
     let image = image::load_from_memory(bytes).map_err(|e| format!("Cannot decode image: {e}"))?;
-    Ok(image.into_rgb8())
+    Ok(flatten_to_rgb(image))
+}
+
+/// RGB for a recognizer. A transparent picture is laid on white, or on black when what borders its
+/// transparency is mostly light: dropping alpha alone turns dark text on a transparent page into
+/// solid black.
+pub(crate) fn flatten_to_rgb(image: DynamicImage) -> RgbImage {
+    if !image.color().has_alpha() {
+        return image.into_rgb8();
+    }
+    let rgba = image.into_rgba8();
+    let (width, height) = rgba.dimensions();
+    let clear = |x: u32, y: u32| x < width && y < height && rgba.get_pixel(x, y).0[3] == 0;
+    let (mut light, mut weight) = (0u64, 0u64);
+    for (x, y, p) in rgba.enumerate_pixels() {
+        // Only what touches transparency can vanish into the background; a filled box's inside cannot.
+        // `wrapping_sub` puts the neighbour of column or row 0 outside the picture.
+        if !(clear(x.wrapping_sub(1), y)
+            || clear(x + 1, y)
+            || clear(x, y.wrapping_sub(1))
+            || clear(x, y + 1))
+        {
+            continue;
+        }
+        let [r, g, b, a] = p.0.map(u64::from);
+        light += (299 * r + 587 * g + 114 * b) / 1000 * a;
+        weight += a;
+    }
+    let background: u32 = if light * 2 > weight * 255 { 0 } else { 255 };
+    RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        let [r, g, b, a] = rgba.get_pixel(x, y).0.map(u32::from);
+        Rgb([r, g, b].map(|c| ((c * a + background * (255 - a) + 127) / 255) as u8))
+    })
 }
