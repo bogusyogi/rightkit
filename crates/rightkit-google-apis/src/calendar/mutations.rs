@@ -29,26 +29,39 @@ pub async fn create_event_with(
     Ok(parse_event(raw, calendar_id))
 }
 
-/// Update an existing event via PATCH (merge semantics).
+/// Change an existing event: only the fields `patch` names are sent, and nothing when it names none.
+/// Sends update notifications to attendees.
 pub async fn update_event(
     client_id: &str,
     client_secret: &str,
     refresh_token: &str,
     calendar_id: &str,
     event_id: &str,
-    ev: EventInput,
+    patch: EventPatch,
 ) -> Result<(), String> {
+    if patch.is_empty() {
+        return Ok(());
+    }
     let g = Google::new(
         client_id.to_string(),
         client_secret.to_string(),
         refresh_token.to_string(),
     );
-    let url = format!(
-        "{BASE}/calendars/{calendar_id}/events/{event_id}?sendUpdates=all&conferenceDataVersion=1"
-    );
-    let body = event_body(&ev, ev.add_meet);
+    let url = format!("{BASE}/calendars/{calendar_id}/events/{event_id}");
+    let current: Value = if patch.needs_current() {
+        g.get_json(&url, &[]).await.map_err(String::from)?
+    } else {
+        Value::Null
+    };
+    let body = patch::patch_body(&patch, &current)?;
     // PATCH returns the updated event; we discard it (frontend reloads).
-    let _: Value = g.patch_json(&url, &body).await.map_err(String::from)?;
+    let _: Value = g
+        .patch_json(
+            &format!("{url}?sendUpdates=all&conferenceDataVersion=1"),
+            &body,
+        )
+        .await
+        .map_err(String::from)?;
     Ok(())
 }
 

@@ -1,9 +1,9 @@
 // The calendar view's behaviour: loading, paging, the event details, the editor and recurring-event scopes.
 // Call it once per calendar surface; it loads on mount and on account change.
 import { useEffect, useRef, useState } from "react";
-import type { CalEvent, EventForm, EventInput } from "../client.js";
+import type { CalEvent, EventForm } from "../client.js";
 import { useWorkspaceClient, useWorkspaceHost, useWorkspaceState } from "../host.js";
-import { calendarDays, eventFormModel, eventWhen, slotAt, splitGuests } from "../lib/calendarLayout.js";
+import { calendarDays, eventFormModel, eventPatch, eventTimes, eventWhen, repeatRule, slotAt, splitGuests } from "../lib/calendarLayout.js";
 import { addDays, rangeFor, startOfDay, startOfWeek } from "../lib/calendarUtils.js";
 import { latestFor } from "../lib/latest.js";
 import { useWorkspaceLabels, type WorkspaceModelOptions } from "./labels.js";
@@ -93,23 +93,10 @@ export function useCalendarModel(o: WorkspaceModelOptions = {}) {
       return "";
     }
   }
-  function buildRrule(f: EventForm): string | null {
-    if (!f.recurrence) return null;
-    const parts = [`FREQ=${f.recurrence}`];
-    if (f.recurrence === "WEEKLY" && f.recurByday.length > 0) parts.push(`BYDAY=${f.recurByday.join(",")}`);
-    if (f.recurEnd === "until" && f.recurUntil) {
-      const ymd = f.recurUntil.replace(/-/g, "");
-      parts.push(f.allDay ? `UNTIL=${ymd}` : `UNTIL=${ymd}T235959Z`);
-    } else if (f.recurEnd === "count") {
-      const n = Math.max(1, parseInt(f.recurCount, 10) || 0);
-      if (n > 0) parts.push(`COUNT=${n}`);
-    }
-    return `RRULE:${parts.join(";")}`;
-  }
   function fillEditForm(ev: CalEvent, targetId: string) {
     setRecurScope(null);
     freeBusyAsks.take();
-    setEventForm({
+    const form: EventForm = {
       id: targetId,
       calendarId: ev.calendar_id || selectedCal,
       summary: ev.summary,
@@ -124,7 +111,8 @@ export function useCalendarModel(o: WorkspaceModelOptions = {}) {
       recurUntil: "",
       recurCount: "",
       recurByday: [],
-    });
+    };
+    setEventForm({ ...form, original: { form, series: targetId !== ev.id } });
     setFreeBusyMsg("");
   }
   /** Open the new/edit form. `seedDay` (ms) pre-dates a new event from a grid click. */
@@ -187,20 +175,27 @@ export function useCalendarModel(o: WorkspaceModelOptions = {}) {
       return;
     }
     const f = eventForm;
-    const ev: EventInput = {
-      summary: f.summary,
-      startRfc3339: f.allDay ? f.start.slice(0, 10) : new Date(f.start).toISOString(),
-      endRfc3339: f.allDay ? f.end.slice(0, 10) : new Date(f.end || f.start).toISOString(),
-      allDay: f.allDay,
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-      attendees: splitGuests(f.attendees),
-      reminderMinutes: f.reminderMinutes ? Number(f.reminderMinutes) : null,
-      addMeet: f.addMeet,
-      recurrence: buildRrule(f),
-    };
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     try {
-      if (f.id) await updateEvent(activeAccount, f.calendarId || selectedCal, f.id, ev);
-      else await createEvent(activeAccount, selectedCal, ev);
+      if (f.id) {
+        const patch = eventPatch(f, timeZone);
+        if (Object.keys(patch).length === 0) {
+          setEventForm(null);
+          return;
+        }
+        await updateEvent(activeAccount, f.calendarId || selectedCal, f.id, patch);
+      } else {
+        await createEvent(activeAccount, selectedCal, {
+          summary: f.summary,
+          ...eventTimes(f),
+          allDay: f.allDay,
+          timeZone,
+          attendees: splitGuests(f.attendees),
+          reminderMinutes: f.reminderMinutes ? Number(f.reminderMinutes) : null,
+          addMeet: f.addMeet,
+          recurrence: repeatRule(f),
+        });
+      }
       setEventForm(null);
       await reloadAfterChange();
       showUndo(f.id ? labels.calendarEventUpdated : labels.calendarEventCreated);

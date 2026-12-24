@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.6
+- **Breaking**, fix: `updateEvent` sends an `EventPatch`, only what the user changed in a calendar event.
 - Changed: the default `downloadClean` text says "no threat found" instead of "scanned clean": the scanner may report nothing for a file it did not read.
 - Fix: a closed recipient list stays closed when a search answers late; Escape closes only that list, not the message. Removing a recipient keeps what is being typed. An open draft always has its own account's From addresses, contact groups and recipient search, also after restore or Undo; its groups (`composeGroups`) are apart from the Contacts screen's. An AI rewrite does not replace text typed while it ran. (bogusyogi/mailright#81)
 - Add `useComposeEditor().format`: the heading, font and size at the selection, for the toolbar's selects. `setFontFamily("")` removes the font.

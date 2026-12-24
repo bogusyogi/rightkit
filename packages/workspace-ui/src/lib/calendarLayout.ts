@@ -1,6 +1,6 @@
 // The arithmetic behind the calendar grids and the event editor: which events fall in which cell, how overlapping
 // events share a column, and how the form's fields change. No markup, sizes or colours.
-import type { CalEvent, EventForm } from "../client.js";
+import type { CalEvent, EventForm, EventPatch } from "../client.js";
 import type { CalendarLabels } from "../models/labels.js";
 import { WEEKDAYS, addDays, eventDay, hhmm, sameDay, startOfWeek } from "./calendarUtils.js";
 
@@ -196,4 +196,58 @@ export function eventFormModel(form: EventForm, setForm: (form: EventForm | null
     showAvailability: !!form.attendees.trim(),
     cancel: () => setForm(null),
   };
+}
+
+/** The RRULE line of the form's repeat fields; null when it does not repeat. */
+export function repeatRule(f: EventForm): string | null {
+  if (!f.recurrence) return null;
+  const parts = [`FREQ=${f.recurrence}`];
+  if (f.recurrence === "WEEKLY" && f.recurByday.length > 0) parts.push(`BYDAY=${f.recurByday.join(",")}`);
+  if (f.recurEnd === "until" && f.recurUntil) {
+    const ymd = f.recurUntil.replace(/-/g, "");
+    parts.push(f.allDay ? `UNTIL=${ymd}` : `UNTIL=${ymd}T235959Z`);
+  } else if (f.recurEnd === "count") {
+    const n = Math.max(1, parseInt(f.recurCount, 10) || 0);
+    if (n > 0) parts.push(`COUNT=${n}`);
+  }
+  return `RRULE:${parts.join(";")}`;
+}
+
+/** The form's times as the calendar takes them: dates for an all-day event, instants otherwise. */
+export function eventTimes(form: EventForm): { startRfc3339: string; endRfc3339: string } {
+  const at = (value: string) => (form.allDay ? value.slice(0, 10) : new Date(value).toISOString());
+  return { startRfc3339: at(form.start), endRfc3339: at(form.end || form.start) };
+}
+
+/** What an edit changed against the form as it opened; empty when nothing did. */
+export function eventPatch(form: EventForm, timeZone: string): EventPatch {
+  if (!form.original) throw new Error("This event was opened without its original values.");
+  const { form: before, series } = form.original;
+  const patch: EventPatch = {};
+  if (form.summary !== before.summary) patch.summary = form.summary;
+
+  const now = eventTimes(form);
+  const then = eventTimes(before);
+  if (now.startRfc3339 !== then.startRfc3339) patch.startRfc3339 = now.startRfc3339;
+  if (now.endRfc3339 !== then.endRfc3339) patch.endRfc3339 = now.endRfc3339;
+  if (patch.startRfc3339 || patch.endRfc3339) {
+    patch.allDay = form.allDay;
+    patch.timeZone = timeZone;
+    if (series) patch.seriesShown = then;
+  }
+
+  const guests = splitGuests(form.attendees);
+  const invited = splitGuests(before.attendees);
+  const without = (list: string[], other: string[]) =>
+    list.filter((email) => !other.some((known) => known.toLowerCase() === email.toLowerCase()));
+  const added = without(guests, invited);
+  const removed = without(invited, guests);
+  if (added.length > 0) patch.addAttendees = added;
+  if (removed.length > 0) patch.removeAttendees = removed;
+
+  if (form.reminderMinutes !== before.reminderMinutes && form.reminderMinutes) patch.reminderMinutes = Number(form.reminderMinutes);
+  if (form.addMeet !== before.addMeet) patch.addMeet = form.addMeet;
+  const rule = repeatRule(form);
+  if (rule) patch.recurrence = rule;
+  return patch;
 }
