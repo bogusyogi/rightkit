@@ -105,8 +105,7 @@ pub(crate) fn note_tester() {
 fn owner_reveal() -> (bool, bool) {
     OWNER_REVEAL.get().map_or_else(
         || {
-            let closed =
-                TESTER_DRIVES.load(Ordering::SeqCst) || crate::startup_extension::hidden();
+            let closed = TESTER_DRIVES.load(Ordering::SeqCst) || crate::startup_extension::hidden();
             (closed, closed)
         },
         |answer| answer(),
