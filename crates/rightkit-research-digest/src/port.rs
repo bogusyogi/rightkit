@@ -16,6 +16,10 @@ pub trait DigestStore: CalendarStore {
     /// The digest in scope, if stored. The returned record carries `scope`.
     fn digest(&self, scope: &Scope, digest_id: &str) -> Result<Option<DigestRecord>, Fail>;
 
+    /// `(entry_id, scheduled_at)` of every calendar entry in scope. Read those two columns only: an entry
+    /// whose stored media or settings cannot be decoded must not stop a plan.
+    fn entry_times(&self, scope: &Scope) -> Result<Vec<(String, String)>, Fail>;
+
     /// Every digest in scope, each with `scope` set. Entries are stored as JSON text and read back as the
     /// same values.
     fn digests(&self, scope: &Scope) -> Result<Vec<DigestRecord>, Fail>;

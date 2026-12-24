@@ -497,9 +497,9 @@ fn build_plan<S: DigestStore>(
 
     // Instants already used by calendar entries in scope, except the rows this plan would itself write.
     let mut taken = BTreeSet::new();
-    for entry in store.list_entries(scope, None, None)? {
-        if !planned_ids.contains(&entry.entry_id) {
-            taken.insert(entry.scheduled_at);
+    for (entry_id, scheduled_at) in store.entry_times(scope)? {
+        if !planned_ids.contains(&entry_id) {
+            taken.insert(scheduled_at);
         }
     }
 
