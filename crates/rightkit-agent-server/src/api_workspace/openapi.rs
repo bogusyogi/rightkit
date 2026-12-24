@@ -60,7 +60,7 @@ pub(crate) fn workspace_openapi_components() -> Map<String, Value> {
                 "sizeBytes": {"type": "integer", "minimum": 0, "format": "int64"},
                 "modifiedAt": {"type": ["string", "null"]},
                 "fingerprint": {"type": ["string", "null"], "description": "SHA-256 hex of the file content at read time"},
-                "content": {"type": ["string", "null"], "description": "UTF-8 content when kind=file; null for binary/tooLarge/missing"},
+                "content": {"type": ["string", "null"], "description": "UTF-8 content when kind=file; null for binary (also text that is not UTF-8)/tooLarge/missing"},
                 "permission": {"type": "string", "description": "POSIX mode bits in octal, e.g. 0644"},
                 "truncated": {"type": "boolean"},
                 "reason": {"type": ["string", "null"], "description": "Human-readable policy reason for binary/tooLarge/permission denials"}

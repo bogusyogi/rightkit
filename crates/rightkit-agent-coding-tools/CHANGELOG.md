@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- **Security:** `browser_act action=upload` gives a page no file that the agent may not read. The read deny list (`.env`, keys, configured globs) did not hold there, so a page could be handed such a file and send it on. A path relative to the workspace now works too. Not compiled.
 
 - **Security:** in auto-safe mode the `github` tool could merge or open a pull request and post comments with no approval card. Each action that changes GitHub now asks. Not compiled.
 - New `shell::WriteGrantSandboxAdapter`: the native sandbox with one extra folder a program may write (`granting`; Linux, macOS). **Breaking:** `repository_root::worktree_add_refusal` takes the granted folders as a list. New `repository_root::{settled_folder, in_open_temporary_folder, worktree_data_refusal}`, which name that folder without following a link later and say why a repository cannot have one. Not compiled. (audit mailright-006-1)

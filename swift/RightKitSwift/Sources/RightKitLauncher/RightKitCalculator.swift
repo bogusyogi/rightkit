@@ -49,32 +49,30 @@ public enum RightKitCalculator {
         }
 
         private mutating func product() -> Double? {
-            guard var left = power() else { return nil }
+            guard var left = unary() else { return nil }
             while let c = peek, c == "*" || c == "/" {
                 index += 1
                 usedOperator = true
-                if c == "*", peek == "*" {
-                    index += 1
-                    guard let right = unary() else { return nil }
-                    left = pow(left, right)
-                    continue
-                }
-                guard let right = power() else { return nil }
+                guard let right = unary() else { return nil }
                 if c == "/" && right == 0 { return nil }
                 left = c == "*" ? left * right : left / right
             }
             return left
         }
 
+        /// `^` and `**` are one operator: tighter than a sign before it, from right to left.
         private mutating func power() -> Double? {
-            guard let base = unary() else { return nil }
+            guard let base = postfix() else { return nil }
             if peek == "^" {
                 index += 1
-                usedOperator = true
-                guard let exponent = power() else { return nil }
-                return pow(base, exponent)
+            } else if peek == "*", index + 1 < chars.count, chars[index + 1] == "*" {
+                index += 2
+            } else {
+                return base
             }
-            return base
+            usedOperator = true
+            guard let exponent = unary() else { return nil }
+            return pow(base, exponent)
         }
 
         private mutating func unary() -> Double? {
@@ -85,7 +83,7 @@ public enum RightKitCalculator {
                 return -inner
             }
             if peek == "+" { index += 1; return unary() }
-            return postfix()
+            return power()
         }
 
         private mutating func postfix() -> Double? {
