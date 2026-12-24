@@ -1416,18 +1416,21 @@ async fn a_stop_between_turns_spares_the_finished_turns_shells() {
     assert!(store.lock().unwrap().get(&started).expect("shell").kill());
 }
 
-/// Stops the turn as soon as the first call of a reply has run.
-struct StoppingHook(tokio::sync::watch::Sender<bool>);
+/// Records each hook command, and stops the turn at the one named `halt-turn`.
+struct StoppingHook(tokio::sync::watch::Sender<bool>, Arc<Mutex<Vec<String>>>);
 
 #[async_trait::async_trait]
 impl rightkit_hooks::agent_hooks::bus::ProcessLaunchAdapter for StoppingHook {
     async fn run(
         &self,
-        _command: String,
+        command: String,
         _envs: Vec<(&'static str, String)>,
         _context: rightkit_sandbox::execution::ProcessLaunchContext,
     ) -> Result<std::process::Output, String> {
-        let _ = self.0.send(true);
+        if command.contains("halt-turn") {
+            let _ = self.0.send(true);
+        }
+        self.1.lock().unwrap().push(command);
         Ok(std::process::Output {
             status: Default::default(),
             stdout: Vec::new(),
@@ -1437,14 +1440,16 @@ impl rightkit_hooks::agent_hooks::bus::ProcessLaunchAdapter for StoppingHook {
 }
 
 /// A host that takes back a workspace's trust stops the engine: no call after the one running starts.
-async fn a_stop_runs_no_further_call(name: &str, reply: Reply) {
+/// Returns the hook commands that ran.
+async fn a_stop_runs_no_further_call(name: &str, reply: Reply) -> String {
     let mut engine = engine(name, vec![reply, streamed_text("done")]);
     let root = std::env::temp_dir().join(format!("rk-recovery-{name}-{}", std::process::id()));
     let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
     engine.set_interrupt_receiver(interrupt_rx);
+    let ran = Arc::new(Mutex::new(Vec::new()));
     let bus = rightkit_hooks::agent_hooks::HookBus::with_process_launcher(
         8,
-        Arc::new(StoppingHook(interrupt_tx)),
+        Arc::new(StoppingHook(interrupt_tx, ran.clone())),
         rightkit_sandbox::execution::ProcessLaunchContext {
             workspace_root: std::env::temp_dir().display().to_string(),
             sandbox_profile: None,
@@ -1453,7 +1458,11 @@ async fn a_stop_runs_no_further_call(name: &str, reply: Reply) {
         },
     );
     bus.set_configured_hooks(rightkit_hooks::agent_hooks::chain::ConfiguredHooks::new(
-        Some(serde_json::json!({ "PostToolUse": [{ "command": "stop" }] })),
+        Some(serde_json::json!({
+            "PostToolUse": [{ "command": "halt-turn" }],
+            "PostToolBatch": [{ "command": "batch" }],
+            "FileChanged": [{ "command": "changed" }],
+        })),
         None,
     ));
     engine.set_hook_bus(bus);
@@ -1461,6 +1470,8 @@ async fn a_stop_runs_no_further_call(name: &str, reply: Reply) {
     assert!(root.join("one.txt").exists(), "the first call ran");
     assert!(!root.join("two.txt").exists(), "the second call never ran");
     assert_eq!(results(&engine, "two").len(), 1, "it is still answered");
+    let ran = ran.lock().unwrap().join(" ");
+    ran
 }
 
 fn two_writes() -> Vec<ToolCall> {
@@ -1470,22 +1481,241 @@ fn two_writes() -> Vec<ToolCall> {
     ]
 }
 
-#[tokio::test]
-async fn a_stop_runs_no_further_call_of_a_streamed_reply() {
-    let mut events: Vec<LlmStreamEvent> = two_writes()
+fn completed(tool_calls: Vec<ToolCall>) -> Reply {
+    Reply::Complete(LlmResponse {
+        tool_calls,
+        finish_reason: Some("tool_calls".into()),
+        ..Default::default()
+    })
+}
+
+fn streamed(tool_calls: Vec<ToolCall>) -> Reply {
+    let mut events: Vec<LlmStreamEvent> = tool_calls
         .into_iter()
         .map(LlmStreamEvent::ToolCall)
         .collect();
     events.push(LlmStreamEvent::Finished(Some("tool_calls".into())));
-    a_stop_runs_no_further_call("stop-streamed", Reply::Events(events, None)).await;
+    Reply::Events(events, None)
 }
 
 #[tokio::test]
+async fn a_stop_runs_no_further_call_of_a_streamed_reply() {
+    a_stop_runs_no_further_call("stop-streamed", streamed(two_writes())).await;
+}
+
+/// The call that finished before the stop keeps what follows a reply: format-on-edit and batch hooks.
+#[tokio::test]
 async fn a_stop_runs_no_further_call_of_a_completed_reply() {
-    let reply = LlmResponse {
-        tool_calls: two_writes(),
-        finish_reason: Some("tool_calls".into()),
-        ..Default::default()
-    };
-    a_stop_runs_no_further_call("stop-completed", Reply::Complete(reply)).await;
+    let ran = a_stop_runs_no_further_call("stop-completed", completed(two_writes())).await;
+    assert!(ran.contains("batch"), "{ran}");
+    assert!(ran.contains("changed"), "{ran}");
+}
+
+/// A person who never answers: the stop arrives while the answer is awaited. It does not watch the stop
+/// itself, so only the engine can end the wait.
+struct StopsInstead(Arc<tokio::sync::watch::Sender<bool>>);
+
+impl StopsInstead {
+    fn wait<T: Send + 'static>(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send>> {
+        let stop = self.0.clone();
+        Box::pin(async move {
+            stop.send(true).expect("engine listens");
+            std::future::pending().await
+        })
+    }
+}
+
+impl rightkit_agent_coding_tools::UserQuestioner for StopsInstead {
+    fn ask(
+        &self,
+        _questions: serde_json::Value,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<serde_json::Value, String>> + Send>,
+    > {
+        self.wait()
+    }
+}
+
+impl rightkit_agent_coding_tools::PlanExit for StopsInstead {
+    fn present(
+        &self,
+        _plan: String,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<bool, String>> + Send>> {
+        self.wait()
+    }
+}
+
+/// Asks for a credential as a cloud tool does, and stops the turn while the card is open.
+struct AsksForCredential(Arc<tokio::sync::watch::Sender<bool>>);
+
+#[async_trait::async_trait]
+impl rightkit_agent_coding_tools::Tool for AsksForCredential {
+    fn name(&self) -> &str {
+        "ask_credential"
+    }
+    fn description(&self) -> &str {
+        "asks for a credential"
+    }
+    fn input_schema(&self) -> serde_json::Value {
+        serde_json::json!({ "type": "object" })
+    }
+    async fn execute(
+        &self,
+        _args: serde_json::Value,
+        ctx: &rightkit_agent_coding_tools::ToolContext,
+    ) -> rightkit_agent_coding_tools::ToolResult {
+        let requester = ctx.credential_requester.clone().expect("a requester");
+        let request = requester.request(
+            ctx.tool_call_id.clone(),
+            rightkit_agent_coding_tools::CredentialPrompt {
+                provider: "cloudflare".into(),
+                reason: "deploy".into(),
+            },
+        );
+        self.0.send(true).expect("engine listens");
+        let _ = request.await;
+        rightkit_agent_coding_tools::ToolResult::ok("")
+    }
+    fn capability_class(&self) -> Option<rightkit_agent_policy::CapabilityClass> {
+        Some(rightkit_agent_policy::CapabilityClass::ReadFile)
+    }
+}
+
+/// The turn that calls `tool_name` ends at once when stopped, in both dispatch paths.
+async fn a_stop_ends_the_wait(
+    name: &str,
+    tool_name: &str,
+    arguments: &str,
+    tool: impl Fn(Arc<tokio::sync::watch::Sender<bool>>) -> Box<dyn rightkit_agent_coding_tools::Tool>,
+    wire: impl Fn(&mut SessionEngine, Arc<tokio::sync::watch::Sender<bool>>),
+) {
+    for (path, reply_of) in [
+        ("streamed", streamed as fn(Vec<ToolCall>) -> Reply),
+        ("completed", completed as fn(Vec<ToolCall>) -> Reply),
+    ] {
+        use_scratch_state();
+        let session = format!("{name}-{path}");
+        let root = std::env::temp_dir().join(format!("rk-{session}-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("workspace");
+        let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
+        let interrupt_tx = Arc::new(interrupt_tx);
+        let waiting = ToolCall {
+            id: "waits".into(),
+            name: tool_name.into(),
+            arguments_json: arguments.into(),
+        };
+        let mut tools = ToolRegistry::new();
+        tools.register(tool(interrupt_tx.clone()));
+        let mut engine = SessionEngine::new(
+            Arc::new(Script(Mutex::new(
+                vec![reply_of(vec![waiting]), streamed_text("done")].into(),
+            ))),
+            Arc::new(tools),
+            Arc::new(Conduit::new(256)),
+            SessionEngineConfig {
+                session_id: session,
+                workspace_root: root,
+                ..Default::default()
+            },
+        );
+        engine.set_run_origin_sink(Arc::new(crate::InMemoryOriginSink::always_ready()));
+        engine.set_run_changes_sink(Arc::new(crate::InMemoryRunChangesSink::default()));
+        engine.permission_mode = PermissionMode::Bypass;
+        engine.set_interrupt_receiver(interrupt_rx);
+        wire(&mut engine, interrupt_tx);
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            engine.submit_user_message("go"),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{path}: the stop ends the wait"));
+        assert!(matches!(outcome, Err(EngineError::Interrupted)), "{path}");
+        assert_eq!(results(&engine, "waits").len(), 1, "{path}");
+        assert!(engine.list_pending_credential_requests().is_empty(), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_stop_ends_an_open_question_at_once() {
+    a_stop_ends_the_wait(
+        "stop-question",
+        "ask_user",
+        r#"{"questions":[{"question":"Which?","header":"One","options":[{"label":"a","description":"a"},{"label":"b","description":"b"}]}]}"#,
+        |_| Box::new(rightkit_agent_coding_tools::ask_user::AskUserTool),
+        |engine, stop| engine.set_questioner(Arc::new(StopsInstead(stop))),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_stop_ends_an_open_plan_at_once() {
+    a_stop_ends_the_wait(
+        "stop-plan",
+        "exit_plan_mode",
+        r#"{"plan":"do it"}"#,
+        |_| Box::new(rightkit_agent_coding_tools::exit_plan_mode::ExitPlanModeTool),
+        |engine, stop| engine.set_plan_exit(Arc::new(StopsInstead(stop))),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_stop_ends_an_open_credential_request_at_once() {
+    a_stop_ends_the_wait(
+        "stop-credential",
+        "ask_credential",
+        "{}",
+        |stop| Box::new(AsksForCredential(stop)),
+        |_, _| {},
+    )
+    .await;
+}
+
+/// Trust taken back while an approval card is open: the card is cancelled and the call never runs. The
+/// streamed path has `a_stop_at_an_approval_card_cancels_it_and_still_counts_the_reply`.
+#[tokio::test]
+async fn a_stop_at_an_approval_card_of_a_completed_reply_runs_nothing() {
+    let mut engine = engine(
+        "stop-approval-completed",
+        vec![completed(vec![call(
+            "one",
+            r#"{"path":"one.txt","content":"1"}"#,
+        )])],
+    );
+    let root = std::env::temp_dir().join(format!(
+        "rk-recovery-stop-approval-completed-{}",
+        std::process::id()
+    ));
+    engine.permission_mode = PermissionMode::Ask;
+    let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
+    engine.set_interrupt_receiver(interrupt_rx);
+    let mut human = engine.conduit.subscribe_human();
+    let stop = tokio::spawn(async move {
+        loop {
+            match human.recv().await {
+                crate::conduit::ConduitReceive::Event(ProtocolEvent::ToolApprovalRequested {
+                    ..
+                }) => {
+                    interrupt_tx.send(true).expect("engine listens");
+                }
+                crate::conduit::ConduitReceive::Event(ProtocolEvent::ToolApprovalResolved {
+                    approved,
+                    ..
+                }) => return approved,
+                crate::conduit::ConduitReceive::Closed => panic!("no resolution"),
+                _ => {}
+            }
+        }
+    });
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        engine.submit_user_message("go"),
+    )
+    .await
+    .expect("the stop ends the turn");
+    assert!(matches!(outcome, Err(EngineError::Interrupted)));
+    assert!(!stop.await.expect("watcher"), "the card is denied");
+    assert!(!root.join("one.txt").exists(), "the call never ran");
 }

@@ -457,6 +457,28 @@ impl SessionEngine {
         self.context_tool_dispatcher = Some(dispatcher);
     }
 
+    /// The attached question broker, giving up as soon as the turn is stopped.
+    pub(in crate::engine) fn stoppable_questioner(
+        &self,
+    ) -> Option<Arc<dyn rightkit_agent_coding_tools::UserQuestioner>> {
+        let inner = self.questioner.clone()?;
+        Some(Arc::new(StoppableQuestioner {
+            inner,
+            interrupt: self.interrupt_rx.clone(),
+        }))
+    }
+
+    /// The attached plan broker, giving up as soon as the turn is stopped.
+    pub(in crate::engine) fn stoppable_plan_exit(
+        &self,
+    ) -> Option<Arc<dyn rightkit_agent_coding_tools::PlanExit>> {
+        let inner = self.plan_exit.clone()?;
+        Some(Arc::new(StoppablePlanExit {
+            inner,
+            interrupt: self.interrupt_rx.clone(),
+        }))
+    }
+
     /// Attach a plan-exit callback used by the `exit_plan_mode` tool.
     pub fn set_plan_exit(&mut self, plan_exit: Arc<dyn rightkit_agent_coding_tools::PlanExit>) {
         self.plan_exit = Some(plan_exit);
@@ -2274,5 +2296,78 @@ struct ClearCompactionInstructions(Arc<dyn crate::compactor::FallibleSummarizer>
 impl Drop for ClearCompactionInstructions {
     fn drop(&mut self) {
         self.0.set_instructions(None);
+    }
+}
+
+/// `wait`'s answer, or nothing once the turn is stopped. A wait that watches the stop itself is read
+/// first, so it can clean up after itself.
+pub(in crate::engine) async fn until_stopped<F: std::future::Future>(
+    interrupt: Option<tokio::sync::watch::Receiver<bool>>,
+    wait: F,
+) -> Option<F::Output> {
+    let stopped = async move {
+        match interrupt {
+            Some(rx) => crate::engine::engine_loop::wait_for_interrupt_signal(rx).await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        biased;
+        answer = wait => Some(answer),
+        () = stopped => None,
+    }
+}
+
+struct StoppableQuestioner {
+    inner: Arc<dyn rightkit_agent_coding_tools::UserQuestioner>,
+    interrupt: Option<tokio::sync::watch::Receiver<bool>>,
+}
+
+impl rightkit_agent_coding_tools::UserQuestioner for StoppableQuestioner {
+    fn supports_sandbox_grants(&self) -> bool {
+        self.inner.supports_sandbox_grants()
+    }
+
+    fn ask(
+        &self,
+        questions: serde_json::Value,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<serde_json::Value, String>> + Send>,
+    > {
+        let answer = self.inner.ask(questions);
+        let interrupt = self.interrupt.clone();
+        Box::pin(async move {
+            until_stopped(interrupt, answer)
+                .await
+                .unwrap_or_else(|| Err("question cancelled: turn interrupted".to_string()))
+        })
+    }
+}
+
+struct StoppablePlanExit {
+    inner: Arc<dyn rightkit_agent_coding_tools::PlanExit>,
+    interrupt: Option<tokio::sync::watch::Receiver<bool>>,
+}
+
+impl rightkit_agent_coding_tools::PlanExit for StoppablePlanExit {
+    fn present(
+        &self,
+        plan: String,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<bool, String>> + Send>> {
+        let decision = self.inner.present(plan);
+        let interrupt = self.interrupt.clone();
+        Box::pin(async move {
+            until_stopped(interrupt, decision)
+                .await
+                .unwrap_or_else(|| Err("plan approval cancelled: turn interrupted".to_string()))
+        })
+    }
+
+    fn take_context_reset(&self) -> Option<String> {
+        self.inner.take_context_reset()
+    }
+
+    fn context_reset_pending(&self) -> bool {
+        self.inner.context_reset_pending()
     }
 }
