@@ -227,12 +227,9 @@ impl HostClient {
         let Ok(file) = std::fs::File::open(&path) else {
             return missing();
         };
-        let Ok((lines, truncated)) = rightkit_logs::read_last_lines(
-            file,
-            self.limits.tail_bytes,
-            want,
-            usize::MAX,
-        ) else {
+        let Ok((lines, truncated)) =
+            rightkit_logs::read_last_lines(file, self.limits.tail_bytes, want, usize::MAX)
+        else {
             return missing();
         };
         let rows: Vec<String> = lines
