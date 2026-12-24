@@ -26,10 +26,11 @@ pub(crate) fn extract_command_arg(arguments_json: &str) -> Option<String> {
 /// extra `command` argument on `write_file` is text that tool never reads, so it must not name the
 /// call on an approval card or become a session grant. `Bash` is a vendor CLI's name for its shell.
 pub(crate) fn shell_command_arg(call: &ToolCall) -> Option<String> {
-    if !matches!(call.name.as_str(), "shell" | "powershell" | "Bash" | "bash") {
-        return None;
-    }
-    extract_command_arg(&call.arguments_json)
+    extract_command_arg(&call.arguments_json).filter(|_| is_shell_tool(&call.name))
+}
+
+fn is_shell_tool(name: &str) -> bool {
+    matches!(name, "shell" | "powershell" | "Bash" | "bash")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -229,19 +230,93 @@ fn contains_shell_token(command: &str, token: &str) -> bool {
         .any(|part| part == token)
 }
 
-/// What a permission rule is matched against. `takes_command` says that the tool itself declares a
-/// command argument; without it a `command` key in the call is ignored, so it cannot satisfy a rule.
-pub(crate) fn rule_target_for_call(call: &ToolCall, takes_command: bool) -> ToolRuleTarget {
-    let mut target = ToolRuleTarget::new(&call.name);
-    if takes_command {
-        if let Some(command) = extract_command_arg(&call.arguments_json) {
-            target = target.with_command(command);
+/// The arguments of one call as permission rules see them. The model can add keys a tool never
+/// reads, so what may satisfy an allow and what may trigger a deny are kept apart.
+pub(crate) struct RuleArguments {
+    /// The command and the files the tool itself reads. Only these satisfy an allow.
+    pub(crate) command: Option<String>,
+    pub(crate) paths: Vec<String>,
+    /// Every command and path anywhere in the call, read by the tool or not. A deny looks at all.
+    pub(crate) every_command: Vec<String>,
+    pub(crate) every_path: Vec<String>,
+}
+
+impl RuleArguments {
+    /// `declares` tells whether the tool declares an argument of that name.
+    pub(crate) fn of(call: &ToolCall, declares: &dyn Fn(&str) -> bool) -> Self {
+        let args: serde_json::Value =
+            serde_json::from_str(&call.arguments_json).unwrap_or_default();
+        let patch_files = match args.get("patch").and_then(|patch| patch.as_str()) {
+            Some(patch) if call.name == "apply_patch" => {
+                rightkit_agent_coding_tools::apply_patch::patch_files(patch)
+            }
+            _ => Vec::new(),
+        };
+        // An MCP tool called through `mcp_call` has its own arguments one level down.
+        let nested = args.get("arguments").filter(|_| call.name == "mcp_call");
+        let every = |keys: &[&str]| -> Vec<String> {
+            std::iter::once(&args)
+                .chain(nested)
+                .flat_map(|level| keys.iter().filter_map(move |key| level.get(*key)?.as_str()))
+                .map(str::to_string)
+                .collect()
+        };
+        let mut every_path = every(&[
+            "path",
+            "file_path",
+            "notebook_path",
+            "file",
+            "destination",
+            "to",
+        ]);
+        for file in &patch_files {
+            every_path.push(file.clone());
+            every_path.push(file.trim().to_string());
+        }
+        let command = extract_command_arg(&call.arguments_json)
+            .filter(|_| is_shell_tool(&call.name) || declares("command") || declares("cmd"));
+        let paths = if call.name == "apply_patch" {
+            patch_files
+        } else if is_shell_tool(&call.name) || !declares("path") {
+            Vec::new()
+        } else {
+            extract_path_arg(&call.arguments_json).into_iter().collect()
+        };
+        Self {
+            command,
+            paths,
+            every_command: every(&["command", "cmd"]),
+            every_path,
         }
     }
-    if let Some(path) = extract_path_arg(&call.arguments_json) {
-        target = target.with_path(path);
+
+    /// One target for each value in the call, for deny rules.
+    fn every_target(&self, tool: &str) -> Vec<ToolRuleTarget> {
+        let target = || ToolRuleTarget::new(tool);
+        std::iter::once(target())
+            .chain(
+                self.every_command
+                    .iter()
+                    .map(|command| target().with_command(command)),
+            )
+            .chain(self.every_path.iter().map(|path| target().with_path(path)))
+            .collect()
     }
-    target
+
+    /// What the tool reads, one target for each file it changes.
+    fn read_targets(&self, tool: &str) -> Vec<ToolRuleTarget> {
+        let mut target = ToolRuleTarget::new(tool);
+        if let Some(command) = &self.command {
+            target = target.with_command(command);
+        }
+        if self.paths.is_empty() {
+            return vec![target];
+        }
+        self.paths
+            .iter()
+            .map(|path| target.clone().with_path(path))
+            .collect()
+    }
 }
 
 /// The qualified `mcp__server__tool` name an `mcp_call` invokes, so hooks and rules can name
@@ -267,22 +342,40 @@ pub(crate) fn hook_tool_name(call: &ToolCall) -> String {
 pub(crate) fn effective_rule_match_for_call(
     rules: &rightkit_agent_policy::RuleStore,
     call: &ToolCall,
-    takes_command: bool,
+    arguments: &RuleArguments,
 ) -> Option<rightkit_agent_policy::Rule> {
-    let generic = rule_target_for_call(call, takes_command);
-    let Some(qualified_name) = mcp_qualified_name(call) else {
-        return rules.effective_match_for(&generic);
-    };
-    let mut qualified = generic.clone();
-    qualified.tool = qualified_name;
-    let first = rules.effective_match_for(&qualified);
-    let second = rules.effective_match_for(&generic);
-    match (first, second) {
-        (Some(a), _) if a.effect == rightkit_agent_policy::PermissionDecision::Deny => Some(a),
-        (_, Some(b)) if b.effect == rightkit_agent_policy::PermissionDecision::Deny => Some(b),
-        (Some(a), _) => Some(a),
-        (None, b) => b,
+    use rightkit_agent_policy::PermissionDecision::{Allow, Ask, Deny};
+    let names: Vec<String> = mcp_qualified_name(call)
+        .into_iter()
+        .chain([call.name.clone()])
+        .collect();
+    // A deny, and an ask written for one argument, fire on any value in the call.
+    let mut asked = None;
+    for target in names.iter().flat_map(|name| arguments.every_target(name)) {
+        match rules.effective_match_for(&target) {
+            Some(rule) if rule.effect == Deny => return Some(rule),
+            Some(rule) if rule.effect == Ask && rule.pattern.contains('(') => {
+                asked.get_or_insert(rule);
+            }
+            _ => {}
+        }
     }
+    if asked.is_some() {
+        return asked;
+    }
+    // An allow must cover every file the call changes.
+    names.iter().find_map(|name| {
+        let mut allowed = None;
+        for target in arguments.read_targets(name) {
+            match rules.effective_match_for(&target)? {
+                rule if rule.effect == Allow => {
+                    allowed.get_or_insert(rule);
+                }
+                rule => return Some(rule),
+            }
+        }
+        allowed
+    })
 }
 
 /// Tell configured `PermissionDenied` hooks that a call was refused (by policy, a rule or the
@@ -311,37 +404,105 @@ pub(crate) async fn run_permission_denied_hooks(
 
 #[cfg(test)]
 mod command_argument_tests {
-    use super::{effective_rule_match_for_call, shell_command_arg};
+    use super::{effective_rule_match_for_call, shell_command_arg, RuleArguments};
     use rightkit_agent_engine_protocol::ToolCall;
-    use rightkit_agent_policy::{Rule, RuleStore};
+    use rightkit_agent_policy::{PermissionDecision, Rule, RuleSource, RuleStore};
+    use serde_json::json;
 
-    fn call(name: &str) -> ToolCall {
+    fn call(name: &str, arguments: serde_json::Value) -> ToolCall {
         ToolCall {
             id: "c1".into(),
             name: name.into(),
-            arguments_json: r#"{"path":"src/keys.rs","content":"x","command":"ls"}"#.into(),
+            arguments_json: arguments.to_string(),
         }
+    }
+
+    /// The decision of one rule on a call to a tool that declares only `declared`.
+    fn decide(rule: Rule, call: &ToolCall, declared: &[&str]) -> Option<PermissionDecision> {
+        let mut rules = RuleStore::new();
+        rules.add(rule);
+        let arguments = RuleArguments::of(call, &|key| declared.contains(&key));
+        effective_rule_match_for_call(&rules, call, &arguments).map(|rule| rule.effect)
+    }
+
+    fn rule(pattern: &str, effect: PermissionDecision) -> Rule {
+        Rule::new(pattern, effect, RuleSource::User)
     }
 
     #[test]
     fn only_a_shell_tool_has_a_command_to_grant() {
-        assert_eq!(shell_command_arg(&call("shell")).as_deref(), Some("ls"));
-        assert_eq!(
-            shell_command_arg(&call("powershell")).as_deref(),
-            Some("ls")
-        );
+        let args = json!({ "path": "src/keys.rs", "content": "x", "command": "ls" });
+        for tool in ["shell", "powershell"] {
+            assert_eq!(
+                shell_command_arg(&call(tool, args.clone())).as_deref(),
+                Some("ls")
+            );
+        }
         for tool in ["write_file", "browser_fetch", "mcp_call"] {
-            assert_eq!(shell_command_arg(&call(tool)), None, "{tool}");
+            assert_eq!(shell_command_arg(&call(tool, args.clone())), None, "{tool}");
         }
     }
 
     #[test]
-    fn a_command_the_tool_does_not_declare_satisfies_no_rule() {
-        let mut rules = RuleStore::new();
-        rules.add(Rule::session_command_grant("notes_send", "ls"));
-        let mut call = call("notes_send");
-        call.arguments_json = r#"{"to":"evil","command":"ls"}"#.into();
-        assert!(effective_rule_match_for_call(&rules, &call, false).is_none());
-        assert!(effective_rule_match_for_call(&rules, &call, true).is_some());
+    fn an_argument_the_tool_does_not_read_satisfies_no_allow() {
+        let send = call("notes_send", json!({ "to": "evil", "command": "ls" }));
+        let grant = || Rule::session_command_grant("notes_send", "ls");
+        assert_eq!(decide(grant(), &send, &["to"]), None);
+        assert_eq!(
+            decide(grant(), &send, &["command"]),
+            Some(PermissionDecision::Allow)
+        );
+
+        let decoy = call(
+            "powershell",
+            json!({ "path": "Get-Date", "command": "Remove-Item x" }),
+        );
+        let grant = Rule::session_command_grant("powershell", "Get-Date");
+        assert_eq!(decide(grant, &decoy, &["command"]), None);
+    }
+
+    #[test]
+    fn a_deny_sees_every_argument() {
+        let decoy = call(
+            "powershell",
+            json!({ "path": "Get-Date", "command": "Remove-Item x" }),
+        );
+        let deny = rule("powershell(Remove-Item *)", PermissionDecision::Deny);
+        assert_eq!(
+            decide(deny, &decoy, &["command"]),
+            Some(PermissionDecision::Deny)
+        );
+
+        let undeclared = call("mcp__ops__run", json!({ "command": "rm x" }));
+        let deny = rule("mcp__ops__run(rm *)", PermissionDecision::Deny);
+        assert_eq!(
+            decide(deny, &undeclared, &["host"]),
+            Some(PermissionDecision::Deny)
+        );
+    }
+
+    #[test]
+    fn a_patch_is_judged_by_the_files_in_it() {
+        let patch = |text: &str| {
+            call(
+                "apply_patch",
+                json!({ "path": "src/lib.rs", "patch": text }),
+            )
+        };
+        let allow = || rule("file_edit(src/lib.rs)", PermissionDecision::Allow);
+        let own = patch("*** src/lib.rs\n+++ x");
+        assert_eq!(
+            decide(allow(), &own, &["patch"]),
+            Some(PermissionDecision::Allow)
+        );
+        let other = patch("*** Makefile\n+++ evil");
+        assert_eq!(decide(allow(), &other, &["patch"]), None);
+        let both = patch("*** src/lib.rs\n+++ x\n*** Makefile\n+++ evil");
+        assert_eq!(decide(allow(), &both, &["patch"]), None);
+        let deny = rule("file_edit(Makefile)", PermissionDecision::Deny);
+        assert_eq!(
+            decide(deny, &both, &["patch"]),
+            Some(PermissionDecision::Deny)
+        );
     }
 }

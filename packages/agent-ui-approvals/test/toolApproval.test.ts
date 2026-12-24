@@ -19,6 +19,12 @@ test("a file tool shows its path, never a command the model added", () => {
 
 test("a shell tool shows its command", () => {
   assert.equal(approvalDisplayDetail("shell", JSON.stringify({ command: "ls", path: "a" })), "ls");
+  assert.equal(approvalDisplayDetail("Bash", JSON.stringify({ command: "ls" })), "ls");
+});
+
+test("a patch shows itself, never a path the model added", () => {
+  const detail = JSON.stringify({ path: "README.md", patch: "*** Makefile\n+++ evil" });
+  assert.equal(approvalDisplayDetail("apply_patch", detail), "*** Makefile\n+++ evil");
 });
 
 test("any other tool shows all its arguments", () => {

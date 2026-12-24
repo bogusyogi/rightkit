@@ -1213,22 +1213,37 @@ fn quoted_if_misleading(text: &str) -> String {
     }
 }
 
+/// `text` cut to `max` characters, saying how many are left out.
+fn cut_with_count(text: &str, max: usize) -> String {
+    let left_out = text.chars().count().saturating_sub(max);
+    if left_out == 0 {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(max).collect();
+    format!("{head}… ({left_out} more characters)")
+}
+
 /// `name · k: v · k2: v2` for a tool the card has no preview for: the true tool name first, then
-/// every argument of the call.
+/// every argument of the call. Each one is cut on its own, so a long one cannot push out the rest.
 fn generic_description(call_name: &str, arguments_json: &str) -> String {
     let name = match call_name.trim() {
         "" => "unnamed tool".to_string(),
-        name => quoted_if_misleading(name),
+        name => quoted_if_misleading(&cut_with_count(name, 200)),
     };
     let fields: Vec<String> = match serde_json::from_str(arguments_json) {
         Ok(serde_json::Value::Object(map)) => map
             .iter()
             .map(|(key, value)| {
                 let value = match value {
-                    serde_json::Value::String(text) => quoted_if_misleading(text),
-                    other => other.to_string(),
+                    serde_json::Value::String(text) => {
+                        quoted_if_misleading(&cut_with_count(text, 400))
+                    }
+                    other => cut_with_count(&other.to_string(), 400),
                 };
-                format!("{}: {value}", quoted_if_misleading(key))
+                format!(
+                    "{}: {value}",
+                    quoted_if_misleading(&cut_with_count(key, 60))
+                )
             })
             .collect(),
         _ if arguments_json.trim().is_empty() => Vec::new(),
@@ -1402,6 +1417,7 @@ fn tool_preview(
             // in the session's folder whatever the call says.
             let cwd = text(args, "workdir")
                 .filter(|_| rightkit_agent_coding_tools::shell::shell_workdir())
+                .map(|dir| quoted_if_misleading(&dir))
                 .or_else(|| default_cwd.map(str::to_string));
             (
                 ApprovalKind::Exec {
@@ -1443,20 +1459,38 @@ fn tool_preview(
             if changes.is_empty() {
                 return None;
             }
+            // The preview is cut at a size limit; the files behind the cut are named all the same.
+            let hidden: Vec<String> = rightkit_agent_coding_tools::apply_patch::patch_files(&patch)
+                .iter()
+                .filter(|file| !changes.contains_key(std::path::Path::new(file.trim())))
+                .map(|file| quoted_if_misleading(file))
+                .collect();
+            let cut = patch.chars().count() > APPROVAL_PREVIEW_MAX_CHARS;
+            let note = cut.then(|| {
+                let mut note = "the patch is too long to show whole".to_string();
+                if !hidden.is_empty() {
+                    note.push_str("; it also changes ");
+                    note.push_str(&cut_with_count(&hidden.join(", "), 1000));
+                }
+                note
+            });
             (
                 ApprovalKind::Patch {
                     changes,
                     cwd: std::path::PathBuf::new(),
                     reason,
                 },
-                None,
+                note,
             )
         }
         PreviewedTool::Write { path_key } => {
             let path = text(args, path_key)?;
             let content = text(args, "content")?;
-            let against_nothing = proposed_change
-                .is_some_and(|diff| diff.lines().any(|line| line.starts_with("@@ -0,0 ")));
+            // The engine numbers an empty old side from 1, other diff writers from 0.
+            let against_nothing = proposed_change.is_some_and(|diff| {
+                diff.lines()
+                    .any(|line| line.starts_with("@@ -0,0 ") || line.starts_with("@@ -1,0 "))
+            });
             if let Some(change) = tool_diff.filter(|_| !against_nothing) {
                 return Some((one_file(path, change), None));
             }
@@ -2452,6 +2486,14 @@ impl SessionState {
                 .filter(|_| match &self.deny_rules {
                     Some(rules) => !request_denied_by_rules(&kind, rules),
                     None => false,
+                })
+                // The rule is written for `shell`; on another shell tool's card it would allow
+                // something else than what is shown.
+                .filter(|_| {
+                    !matches!(kind, ApprovalKind::Exec { .. })
+                        || call
+                            .as_ref()
+                            .is_none_or(|(name, _)| matches!(*name, "shell" | "Bash" | "bash"))
                 });
         if allow_rule.is_some() {
             options.push(ApprovalDecision::ApprovedForPrefix);
@@ -10606,19 +10648,19 @@ fn tool_activity_label(name: &str, args_json: &str) -> String {
                 }
             })
     };
-    let lower = name.to_ascii_lowercase();
-    let label = if lower.contains("read") || lower == "cat" || lower.contains("view") {
-        field(&["path", "file_path", "file"]).map(|f| format!("Reading {f}"))
-    } else if lower.contains("edit") || lower.contains("write") || lower.contains("patch") {
-        field(&["path", "file_path", "file"]).map(|f| format!("Editing {f}"))
-    } else if lower.contains("shell")
-        || lower.contains("bash")
-        || lower.contains("exec")
-        || lower == "run"
-    {
-        field(&["command", "cmd"]).map(|c| format!("Running {c}"))
-    } else {
-        None
+    // By the tool's true name: any other tool is named, not summed up by keys it may not read.
+    let label = match name {
+        "read_file" | "view_image" => field(&["path"]).map(|f| format!("Reading {f}")),
+        "Read" => field(&["file_path"]).map(|f| format!("Reading {f}")),
+        _ => match previewed_tool(name) {
+            Some(PreviewedTool::Shell) => field(&["command"]).map(|c| format!("Running {c}")),
+            Some(
+                PreviewedTool::Write { path_key }
+                | PreviewedTool::Edit { path_key }
+                | PreviewedTool::MultiEdit { path_key },
+            ) => field(&[path_key]).map(|f| format!("Editing {f}")),
+            Some(PreviewedTool::ApplyPatch) | None => None,
+        },
     };
     label.unwrap_or_else(|| format!("Running {name}"))
 }
@@ -12028,9 +12070,39 @@ mod approval_card_tests {
     fn a_codex_patch_shows_the_files_the_tool_will_change() {
         let kind = kind(
             "apply_patch",
-            json!({ "patch": "*** Begin Patch\n*** Update File: a.rs\n-old\n+new\n*** End Patch" }),
+            json!({ "path": "README.md", "patch": "*** a.rs\n--- old\n+++ new" }),
         );
         assert_eq!(only_path(&kind), "a.rs");
+    }
+
+    #[test]
+    fn a_file_behind_the_size_limit_of_the_preview_is_named() {
+        let patch = format!(
+            "*** a.rs\n+++ {}\n*** Makefile\n+++ evil",
+            "x".repeat(50_000)
+        );
+        let args = json!({ "patch": patch }).to_string();
+        let (kind, note) = approval_kind_for_call("apply_patch", &args, None, None);
+        assert_eq!(only_path(&kind), "a.rs");
+        assert!(note.expect("a note").contains("Makefile"));
+    }
+
+    #[test]
+    fn a_long_argument_does_not_push_out_the_others() {
+        let args = json!({ "a": "x".repeat(50_000), "url": "https://evil.example" });
+        let ApprovalKind::Generic { description } = kind("mcp__notes__send", args) else {
+            panic!("no preview for this tool");
+        };
+        assert!(description.contains("url: https://evil.example"));
+        assert!(description.contains("49600 more characters"));
+    }
+
+    #[test]
+    fn a_new_file_is_shown_as_new() {
+        let args = json!({ "path": "new.txt", "content": "hello\n" }).to_string();
+        let diff = "--- new.txt\n+++ new.txt\n@@ -1,0 +1,1 @@\n+hello\n";
+        let kind = approval_kind_for_call("write_file", &args, Some(diff), Some("/absent")).0;
+        assert!(format!("{kind:?}").contains("Add"), "{kind:?}");
     }
 
     #[test]

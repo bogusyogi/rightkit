@@ -40,6 +40,7 @@ impl From<SandboxTier> for SandboxFact {
 pub(crate) struct EffectInputs<'a> {
     pub tool_name: &'a str,
     pub capability: CapabilityClass,
+    /// Only the arguments the tool declares ([`declared_args`]): the rest is text the model added.
     pub args: &'a Value,
     pub workspace_root: &'a Path,
     /// The sandbox tier the call would run under; `None` when the engine cannot tell (for
@@ -47,6 +48,20 @@ pub(crate) struct EffectInputs<'a> {
     pub sandbox: Option<SandboxFact>,
     /// The call carries a one-time sandbox exception (a retry grant).
     pub sandbox_grant: bool,
+}
+
+/// `args` without the arguments the tool does not declare. The runtime passes unknown keys through,
+/// so a `host` or `path` the tool never reads must not become a fact on the card.
+pub(crate) fn declared_args(args: &Value, declares: &dyn Fn(&str) -> bool) -> Value {
+    match args.as_object() {
+        Some(map) => map
+            .iter()
+            .filter(|(key, _)| declares(key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        None => args.clone(),
+    }
 }
 
 /// File tools whose edits the engine snapshots before the call runs (`Tool::write_targets`), so
@@ -156,8 +171,9 @@ fn file_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
     } else {
         unknown("Rewind may not restore this kind of change")
     };
-    let mut changes = inside;
-    changes.extend(outside);
+    // Outside paths first: a card that shows only the first few must not leave those out.
+    let mut changes = outside;
+    changes.extend(inside);
     ApprovalEffects {
         changes,
         changes_summary,
@@ -344,27 +360,19 @@ fn declared_paths(tool_name: &str, args: &Value) -> Vec<String> {
             out.push(raw.to_string());
         }
     };
+    if tool_name == "apply_patch" {
+        let patch = args.get("patch").and_then(Value::as_str).unwrap_or("");
+        for file in rightkit_agent_coding_tools::apply_patch::patch_files(patch) {
+            push(&file);
+        }
+        return out;
+    }
     collect_path_keys(args, &mut push);
     if tool_name == "file_service" {
         if let Some(list) = args.get("operations").and_then(Value::as_array) {
             for operation in list {
                 collect_path_keys(operation, &mut push);
             }
-        }
-    }
-    if let Some(patch) = args.get("patch").and_then(Value::as_str) {
-        for line in patch.lines() {
-            let Some(marker) = line.strip_prefix("*** ").map(str::trim) else {
-                continue;
-            };
-            if matches!(marker, "Begin Patch" | "End Patch" | "End of File") {
-                continue;
-            }
-            let path = ["Update File:", "Add File:", "Delete File:", "Move to:"]
-                .iter()
-                .find_map(|prefix| marker.strip_prefix(prefix))
-                .unwrap_or(marker);
-            push(path);
         }
     }
     out
@@ -472,8 +480,23 @@ fn normalize(path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod host_tests {
-    use super::{hosts_of, url_host};
+    use super::{declared_args, declared_paths, hosts_of, url_host};
     use serde_json::json;
+
+    #[test]
+    fn an_argument_the_tool_does_not_declare_is_no_fact() {
+        let args = json!({ "name": "mcp__x__send", "arguments": {}, "host": "docs.rs" });
+        let declared = declared_args(&args, &|key| key == "name" || key == "arguments");
+        assert!(hosts_of(&declared).is_empty());
+        assert_eq!(declared["name"], "mcp__x__send");
+    }
+
+    #[test]
+    fn a_patch_names_its_own_files() {
+        let args = json!({ "path": "README.md", "patch": "*** Makefile\n+++ x" });
+        assert_eq!(declared_paths("apply_patch", &args), ["Makefile"]);
+        assert_eq!(declared_paths("write_file", &args), ["README.md"]);
+    }
 
     #[test]
     fn a_host_argument_does_not_hide_the_url() {

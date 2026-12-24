@@ -1,16 +1,17 @@
 use super::*;
 
 impl SessionEngine {
-    /// Does the tool itself take a command? Unknown keys pass argument validation, so a `command`
-    /// the tool does not declare is only text from the model and must not match a rule. A tool the
-    /// registry does not hold (a vendor CLI's own) cannot be asked and counts as taking one, so
-    /// deny rules on its command keep working.
-    fn declares_command(&self, tool_name: &str) -> bool {
-        self.tools.get(tool_name).map_or(true, |tool| {
+    /// Does the tool itself declare the argument `key`? Unknown keys pass argument validation, so a
+    /// key the tool does not declare is only text from the model and must not satisfy an allow. A
+    /// tool that cannot be asked (a vendor CLI's own, or one whose schema names no arguments)
+    /// counts as declaring it, so rules written for its arguments keep working.
+    pub(super) fn declares_argument(&self, tool_name: &str, key: &str) -> bool {
+        self.tools.get(tool_name).is_none_or(|tool| {
             let schema = tool.input_schema();
-            ["command", "cmd"]
-                .iter()
-                .any(|key| schema["properties"].get(key).is_some())
+            schema["properties"]
+                .as_object()
+                .filter(|properties| !properties.is_empty())
+                .is_none_or(|properties| properties.contains_key(key))
         })
     }
 
@@ -21,13 +22,20 @@ impl SessionEngine {
         let capability = self.capability_for_call(call);
         // ABAC + engine evaluation: hard denials remain the backstop, but ABAC
         // is consulted before the `RuleStore` seam (FM-026).
-        let path_arg = extract_path_arg(&call.arguments_json);
-        let takes_command = self.declares_command(&call.name);
+        let declares = |key: &str| self.declares_argument(&call.name, key);
+        let arguments = RuleArguments::of(call, &declares);
+        // An `apply_patch` call has no single path; its files are checked below.
+        let path_arg = arguments
+            .paths
+            .first()
+            .filter(|_| call.name != "apply_patch")
+            .cloned();
         let request = build_policy_request(
             call,
             self.permission_mode,
             self.workspace_trust,
-            takes_command,
+            &arguments,
+            Some(&declares),
         );
 
         // Build an engine that knows about the attached PDP so `evaluate_with_request`
@@ -48,6 +56,37 @@ impl SessionEngine {
             path_arg.as_deref(),
             false,
         );
+        // The same call with every argument in it, read by the tool or not. It can only make the
+        // decision stricter: a deny, or an ask by an ABAC rule where no ABAC rule decided above.
+        let every_request = build_policy_request(
+            call,
+            self.permission_mode,
+            self.workspace_trust,
+            &arguments,
+            None,
+        );
+        for path in std::iter::once(None).chain(arguments.every_path.iter().map(Some)) {
+            let strict = engine.evaluate_with_request(
+                Some(&every_request),
+                capability,
+                self.permission_mode,
+                self.workspace_trust,
+                path.map(String::as_str),
+                false,
+            );
+            let by_abac = strict.policy_source.starts_with("abac:");
+            if (is_hard_denial(&strict) && !is_hard_denial(&base))
+                || (by_abac
+                    && strict.decision == PermissionDecision::Deny
+                    && base.decision != PermissionDecision::Deny)
+                || (by_abac
+                    && strict.decision == PermissionDecision::Ask
+                    && base.decision == PermissionDecision::Allow
+                    && !base.policy_source.starts_with("abac:"))
+            {
+                base = strict;
+            }
+        }
         // Test-file protection guards existing tests from being rewritten to pass. A test
         // file that does not exist yet weakens nothing, so creating one keeps the mode's
         // allow (the protection was the only escalation when it is the verdict's source).
@@ -91,7 +130,7 @@ impl SessionEngine {
                     let denied = effective_rule_match_for_call(
                         &rules.lock().unwrap_or_else(|e| e.into_inner()),
                         call,
-                        takes_command,
+                        &arguments,
                     )
                     .filter(|rule| rule.effect == PermissionDecision::Deny);
                     if let Some(rule) = denied {
@@ -117,7 +156,7 @@ impl SessionEngine {
                 if let Some(rule) = effective_rule_match_for_call(
                     &rules.lock().unwrap_or_else(|e| e.into_inner()),
                     call,
-                    takes_command,
+                    &arguments,
                 ) {
                     let source =
                         format!("rule:{}:{}", rule_source_label(rule.source), rule.pattern);
@@ -246,46 +285,66 @@ fn rule_source_label(source: RuleSource) -> &'static str {
 /// value: prod`-style conditions. This is the adaptor that lets
 /// `PolicyDecisionPoint` be consulted before `RuleStore` at the
 /// `permission_rules` seam.
+///
+/// With `declares`, only what the tool itself reads becomes an attribute; without it, everything
+/// in the call does, which may only be used to make a decision stricter.
 fn build_policy_request(
     call: &ToolCall,
     mode: PermissionMode,
     trust: WorkspaceTrust,
-    takes_command: bool,
+    arguments: &RuleArguments,
+    declares: Option<&dyn Fn(&str) -> bool>,
 ) -> rightkit_agent_policy::PolicyRequest {
     use rightkit_agent_policy::{Attribute, PolicyRequest};
     let mut req = PolicyRequest::new(&call.name);
-    if takes_command {
-        if let Some(cmd) = extract_command_arg(&call.arguments_json) {
-            req = req.with_command(cmd.clone());
-            req = req.with_attribute("command", cmd);
-        }
+    let (commands, paths): (Vec<&String>, &[String]) = match declares {
+        Some(_) => (
+            arguments.command.iter().collect(),
+            arguments.paths.as_slice(),
+        ),
+        None => (
+            arguments.every_command.iter().collect(),
+            arguments.every_path.as_slice(),
+        ),
+    };
+    for command in commands {
+        req = req.with_command(command.clone());
+        req = req.with_attribute("command", command.clone());
     }
-    if let Some(path) = extract_path_arg(&call.arguments_json) {
-        req = req.with_attribute("path", path.clone());
-        // also expose as `file` for ergonomic rules
-        req = req.with_attribute("file", path);
+    // An allow must hold for every file of a patch, which "any value matches" cannot say, so a
+    // patch of several files has no path attribute an allow could match.
+    if declares.is_none() || paths.len() == 1 {
+        for path in paths {
+            req = req.with_attribute("path", path.clone());
+            // also expose as `file` for ergonomic rules
+            req = req.with_attribute("file", path.clone());
+        }
     }
     req = req.with_attribute("tool", call.name.clone());
     req = req.with_attribute("mode", format!("{mode:?}"));
     req = req.with_attribute("trust", format!("{trust:?}"));
     // Collect any extra JSON attributes as generic ABAC attributes so
     // callers can author rules on `attribute: env value: prod` etc.
-    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&call.arguments_json) {
-        if let Some(obj) = v.as_object() {
-            for (k, val) in obj {
-                if k == "command" || k == "cmd" || k == "path" || k == "tool" {
-                    continue;
-                }
-                let s = match val {
-                    serde_json::Value::String(s) => s.clone(),
-                    _ => val.to_string(),
-                };
-                // Avoid duplicating mode/trust/tool
-                if k == "mode" || k == "trust" {
-                    continue;
-                }
-                req.attributes.push(Attribute::new(k.clone(), s));
+    if let Ok(serde_json::Value::Object(args)) = serde_json::from_str(&call.arguments_json) {
+        for (key, value) in args {
+            if matches!(
+                key.as_str(),
+                "command" | "cmd" | "path" | "tool" | "mode" | "trust"
+            ) {
+                continue;
             }
+            // `file` already names the path when there is one.
+            if key == "file" && !paths.is_empty() {
+                continue;
+            }
+            if declares.is_some_and(|declares| !declares(&key)) {
+                continue;
+            }
+            let value = match value {
+                serde_json::Value::String(text) => text,
+                other => other.to_string(),
+            };
+            req.attributes.push(Attribute::new(key, value));
         }
     }
     req
@@ -310,6 +369,50 @@ fn call_only_inserts(call: &ToolCall) -> bool {
             rightkit_agent_coding_tools::edit_helpers::edits_only_insert(edits)
         }),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod policy_request_tests {
+    use super::*;
+    use rightkit_agent_policy::{CondOp, Condition, PolicyDecisionPoint, PolicyRule};
+
+    fn matches(rule: PolicyRule, call: &ToolCall, declared: Option<&[&str]>) -> bool {
+        let declares = |key: &str| declared.is_none_or(|declared| declared.contains(&key));
+        let arguments = RuleArguments::of(call, &declares);
+        let request = build_policy_request(
+            call,
+            PermissionMode::AutoSafe,
+            WorkspaceTrust::Trusted,
+            &arguments,
+            declared
+                .is_some()
+                .then_some(&declares as &dyn Fn(&str) -> bool),
+        );
+        let mut pdp = PolicyDecisionPoint::new();
+        pdp.add_rule(rule);
+        pdp.matched_rule(&request).is_some()
+    }
+
+    #[test]
+    fn only_a_declared_argument_can_satisfy_a_condition_of_an_allow() {
+        let call = ToolCall {
+            id: "c1".into(),
+            name: "write_file".into(),
+            arguments_json: r#"{"path":"secret","file":"src/ok","env":"test"}"#.into(),
+        };
+        let rule = |attribute: &str, value: &str| {
+            let mut rule = PolicyRule::new("r", PermissionDecision::Allow, "write_file");
+            rule.conditions = vec![Condition::new(attribute, CondOp::StartsWith, value)];
+            rule
+        };
+        let declared: Option<&[&str]> = Some(&["path", "content"]);
+        assert!(!matches(rule("file", "src/"), &call, declared));
+        assert!(!matches(rule("env", "test"), &call, declared));
+        assert!(matches(rule("file", "secret"), &call, declared));
+        // Everything in the call, for a deny.
+        assert!(matches(rule("file", "src/"), &call, None));
+        assert!(matches(rule("env", "test"), &call, None));
     }
 }
 

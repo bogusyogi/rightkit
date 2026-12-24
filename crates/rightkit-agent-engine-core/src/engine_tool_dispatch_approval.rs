@@ -81,7 +81,9 @@ impl SessionEngine {
         crate::approval_effects::approval_effects(&crate::approval_effects::EffectInputs {
             tool_name: &call.name,
             capability: self.capability_for_call(call),
-            args,
+            args: &crate::approval_effects::declared_args(args, &|key| {
+                self.declares_argument(&call.name, key)
+            }),
             workspace_root: &self.workspace_root,
             sandbox,
             sandbox_grant,
@@ -479,6 +481,11 @@ impl SessionEngine {
                         .insert(call.id.clone(), tx);
                     let network = serde_json::from_str::<serde_json::Value>(&call.arguments_json)
                         .ok()
+                        .map(|args| {
+                            crate::approval_effects::declared_args(&args, &|key| {
+                                self.declares_argument(&call.name, key)
+                            })
+                        })
                         // A call that also names another host in `url` is not described by its
                         // `host` argument alone; the card's effects line names both.
                         .filter(|args| crate::approval_effects::hosts_of(args).len() == 1)

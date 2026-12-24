@@ -2,7 +2,7 @@
 
 ## 0.4.0
 
-- **Security:** the Telegram approval prompt shows only a shell tool by its command; any other tool shows all its arguments.
+- **Security:** the Telegram approval prompt shows only a shell tool by its command; any other tool shows its arguments one per line, what it acts on first. A long command or argument is cut in the middle and says how much is missing; direction characters are removed.
 - Requires `rightkit-agent-daemon` 0.3.0.
 - Requires `rightkit-agent-engine-protocol` 0.5.0.
 

@@ -2,7 +2,7 @@
 
 ## 0.3.0
 
-- Approval card: `ApprovalRequest::with_tool_name` and `with_facts` show the true tool name and the host's own lines; a reason on a file change is labelled as the model's, as on a command. `DaemonEvent::ToolApprovalRequested` has two new fields, `proposed_change` and `facts`; `FileChange::from_tool_diff` reads a tool's own diff.
+- Approval card: `ApprovalRequest::with_tool_name` and `with_facts` show the true tool name and the host's own lines; a reason on a file change is labelled as the model's, as on a command. `DaemonEvent::ToolApprovalRequested` has two new fields, `proposed_change` and `facts`; `FileChange::from_tool_diff` reads a tool's own diff. A command is shown up to 40 rows instead of 6, a longer one without its middle and with a count, and a run of empty lines takes one row. A card too short for any row of the change itself cannot be approved, and the session note says how many more lines the command has.
 Breaking: `component::Role` has three new variants, so an exhaustive `match` over `Role` needs `Added`, `Removed` and `Selected`. The terminal restyle follows the CodeRight TUI mockup of 2026-12-13 (Air study): one tonal hierarchy (text, hint, hairline, bold), colour only on diff `+`/`−` and the `+N −M` counts. Keybindings, behaviour and the words the journeys match are unchanged.
 
 - **Approval card.** The exact rule of "always allow" is on the card before that choice is highlighted, because its key answers at once. A card too short to approve still shows the choices that decline.

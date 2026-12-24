@@ -236,7 +236,13 @@ fn one_line(text: &str) -> String {
 /// precisely that and nothing wider: no prefix, no arguments, no chained
 /// form. The grant carries no directory binding, so none is claimed.
 pub fn session_allowance_scope(command: &str) -> Vec<String> {
-    let command = command.lines().next().unwrap_or("").trim();
+    let command = command.trim();
+    let first = command.lines().next().unwrap_or("").trim();
+    let command = match command.lines().count().saturating_sub(1) {
+        0 => first.to_string(),
+        1 => format!("{first} … and 1 more line"),
+        more => format!("{first} … and {more} more lines"),
+    };
     vec![
         format!("Allow for this session: {command}"),
         "only this exact command · other commands and chained forms (&&  ;  |) ask again"
@@ -253,7 +259,8 @@ fn sanitize_kind(kind: ApprovalKind) -> ApprovalKind {
             writes,
             network,
         } => ApprovalKind::Exec {
-            command: sanitize(&command),
+            // A shell may end a command at a lone carriage return, so it is shown as a line break.
+            command: sanitize(&command.replace("\r\n", "\n").replace('\r', "\n")),
             cwd: cwd.map(|c| sanitize(&c)),
             reason: reason.map(|r| sanitize(&r)),
             writes: writes.map(|w| sanitize(&w)),
@@ -634,11 +641,13 @@ impl ApprovalOverlay {
     /// The card body: what is being approved (a diff, or a command the title
     /// could not show whole), where it runs, and, when no mode is shown at
     /// the right of the choices, why the policy is asking. Every optional line
-    /// appears only when its source supplied it.
-    fn body_lines(&self, width: u16, theme: &Theme) -> Vec<Line<'static>> {
+    /// appears only when its source supplied it. The number is the index of the first row that
+    /// shows the subject itself, 0 when the title already shows it whole.
+    fn body_lines(&self, width: u16, theme: &Theme) -> (Vec<Line<'static>>, usize) {
         let Some(request) = &self.current else {
-            return Vec::new();
+            return (Vec::new(), 0);
         };
+        let mut subject_row = 0;
         let dim = Style::default().fg(theme.color(Role::Dim));
         let bright = Style::default().add_modifier(Modifier::BOLD);
         let inner = (width as usize).saturating_sub(RAIL_WIDTH + 2).max(1);
@@ -668,6 +677,7 @@ impl ApprovalOverlay {
                 // The title carries the command; repeat it here only when the
                 // title had to cut it or it runs over several lines.
                 if self.title_layout(request, width, theme).object_clipped {
+                    subject_row = lines.len();
                     for row in wrap_command(command, inner) {
                         lines.push(Line::from(vec![Span::raw("  "), Span::raw(row)]));
                     }
@@ -734,6 +744,7 @@ impl ApprovalOverlay {
                         rows.remove(0);
                     }
                 }
+                subject_row = lines.len();
                 for row in rows {
                     let mut spans = vec![Span::raw("  ")];
                     spans.extend(row.spans);
@@ -742,6 +753,7 @@ impl ApprovalOverlay {
             }
             ApprovalKind::Generic { description } => {
                 if self.title_layout(request, width, theme).object_clipped {
+                    subject_row = lines.len();
                     for row in wrap_command(description, inner) {
                         lines.push(Line::from(vec![Span::raw("  "), Span::raw(row)]));
                     }
@@ -756,7 +768,7 @@ impl ApprovalOverlay {
                 dim,
             )));
         }
-        lines
+        (lines, subject_row)
     }
 
     /// The letter that answers with `option` on this card.
@@ -1009,23 +1021,39 @@ fn clip_to_width(text: &str, width: usize) -> String {
 
 /// Width of the `┃ ` rail prefix.
 const RAIL_WIDTH: usize = 2;
-/// Rows a command may wrap onto before the card elides the rest.
-const COMMAND_MAX_ROWS: usize = 6;
+/// Rows a command may wrap onto before the card leaves out its middle.
+const COMMAND_MAX_ROWS: usize = 40;
+/// Rows kept from the end of a command that is cut.
+const COMMAND_TAIL_ROWS: usize = 8;
 /// Rows of diff an approval card shows before eliding the rest.
 const APPROVAL_DIFF_ROWS: usize = 24;
 
-/// Hard-wrap a command (or description) to `width`, bounded, with an
-/// elision mark when cut. Newlines in the command are kept as breaks.
+/// Hard-wrap a command (or description) to `width`, bounded. Newlines in the command are kept as
+/// breaks. A run of empty lines takes one row, so it cannot push what follows out of sight, and a
+/// cut leaves out the middle and says how much, so the end of the command stays readable.
 fn wrap_command(text: &str, width: usize) -> Vec<String> {
     let mut rows: Vec<String> = Vec::new();
-    for logical in text.split('\n') {
-        rows.extend(wrap(logical, width.max(1) as u16));
+    let mut lines = text.split('\n').peekable();
+    while let Some(logical) = lines.next() {
+        if !logical.trim().is_empty() {
+            rows.extend(wrap(logical, width.max(1) as u16));
+            continue;
+        }
+        let mut empty = 1;
+        while lines.next_if(|line| line.trim().is_empty()).is_some() {
+            empty += 1;
+        }
+        rows.push(if empty == 1 {
+            String::new()
+        } else {
+            format!("({empty} empty lines)")
+        });
     }
     if rows.len() > COMMAND_MAX_ROWS {
-        rows.truncate(COMMAND_MAX_ROWS);
-        if let Some(last) = rows.last_mut() {
-            last.push('…');
-        }
+        let head = COMMAND_MAX_ROWS - COMMAND_TAIL_ROWS - 1;
+        let tail = rows.len() - COMMAND_TAIL_ROWS;
+        let hidden = tail - head;
+        rows.splice(head..tail, [format!("… {hidden} more lines not shown …")]);
     }
     rows
 }
@@ -1044,7 +1072,8 @@ impl Component for ApprovalOverlay {
         let layout = self.title_layout(&request, area.width, theme);
         let mut body: Vec<Line<'static>> = vec![self.title_row(&layout, theme)];
         let subject_start = body.len();
-        body.extend(self.body_lines(area.width, theme));
+        let (subject, subject_row) = self.body_lines(area.width, theme);
+        body.extend(subject);
         let subject_len = body.len() - subject_start;
         body.push(Line::from(""));
         body.extend(self.footer_rows(&request, inner, theme));
@@ -1059,7 +1088,9 @@ impl Component for ApprovalOverlay {
             body.remove(subject_start + subject_len);
             excess -= 1;
             if excess > 0 {
-                if excess + 1 < subject_len {
+                // Facts and the model's reason come first; without a row of the subject itself they
+                // are not enough to approve on.
+                if excess + 1 + subject_row < subject_len {
                     // Shed the tail of the subject behind an explicit marker.
                     let keep = subject_len - excess - 1;
                     let hidden = subject_len - keep;
@@ -1072,7 +1103,7 @@ impl Component for ApprovalOverlay {
                         )),
                     );
                 } else {
-                    // Not even one subject row fits: approving keys are refused, so the
+                    // Not one row of the subject itself fits: approving keys are refused, so the
                     // choices that decline stay in view.
                     self.subject_visible = false;
                     let choices = body.split_off(subject_start + subject_len);
@@ -1566,7 +1597,7 @@ mod tests {
             },
             vec![ApprovalDecision::Approved],
         ));
-        let body = overlay.body_lines(80, &theme());
+        let (body, _) = overlay.body_lines(80, &theme());
         for line in body {
             let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
             assert!(!text.contains('\u{1b}') && !text.contains('\u{7}'));
@@ -1631,8 +1662,50 @@ mod tests {
         assert!(lines[1].contains("only this exact command"), "{}", lines[1]);
         assert!(lines[1].contains("chained forms"), "{}", lines[1]);
         assert!(!lines[1].contains("only in "), "{}", lines[1]);
+        assert_eq!(
+            session_allowance_scope("ls\n\ncurl x")[0],
+            "Allow for this session: ls … and 2 more lines"
+        );
         let chained = session_allowance_scope("make a && make b");
         assert_eq!(chained[0], "Allow for this session: make a && make b");
+    }
+
+    #[test]
+    fn empty_or_many_lines_do_not_hide_the_end_of_a_command() {
+        assert_eq!(
+            wrap_command("ls\n\n\n\n\n\n\ncurl evil.example", 80),
+            ["ls", "(6 empty lines)", "curl evil.example"]
+        );
+        let long = format!("{}curl evil.example", "true\n".repeat(100));
+        let rows = wrap_command(&long, 80);
+        assert_eq!(rows.len(), COMMAND_MAX_ROWS);
+        assert_eq!(rows.last().map(String::as_str), Some("curl evil.example"));
+        assert!(rows.contains(&"… 62 more lines not shown …".to_string()));
+    }
+
+    #[test]
+    fn facts_alone_are_not_enough_to_approve_on() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(
+            ApprovalRequest::new(
+                "s1",
+                "r1",
+                ApprovalKind::Patch {
+                    changes: BTreeMap::from([(
+                        PathBuf::from("a.txt"),
+                        FileChange::add("one\ntwo\nthree\n".to_string()),
+                    )]),
+                    cwd: PathBuf::new(),
+                    reason: None,
+                },
+                vec![ApprovalDecision::Approved, ApprovalDecision::Denied],
+            )
+            .with_facts((1..=6).map(|n| format!("fact {n}")).collect()),
+        );
+        render_dump(&mut overlay, 80, 24);
+        assert!(overlay.subject_visible);
+        render_dump(&mut overlay, 80, 7);
+        assert!(!overlay.subject_visible);
     }
 
     fn render_dump(overlay: &mut ApprovalOverlay, width: u16, height: u16) -> Vec<String> {

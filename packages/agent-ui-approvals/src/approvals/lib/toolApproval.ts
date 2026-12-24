@@ -8,6 +8,8 @@ export function approvalDisplayDetail(name: string, detail: string): string {
     const parsed = JSON.parse(detail) as Record<string, unknown>;
     const kind = approvalKind(name);
     if (kind === "command" && typeof parsed.command === "string") return parsed.command;
+    // A patch names its own files; a `path` beside it is text the tool ignores.
+    if (name === "apply_patch") return typeof parsed.patch === "string" ? parsed.patch : detail;
     if (kind === "edit" && typeof parsed.path === "string") return parsed.path;
   } catch {
     // Not JSON: the detail is already the text to show.
@@ -18,7 +20,7 @@ export function approvalDisplayDetail(name: string, detail: string): string {
 export type ApprovalKind = "command" | "edit" | "browser" | "other";
 
 export function approvalKind(name: string): ApprovalKind {
-  if (name === "shell" || name === "powershell") return "command";
+  if (["shell", "powershell", "Bash", "bash"].includes(name)) return "command";
   if (["edit_file", "multi_edit", "write_file", "apply_patch"].includes(name)) return "edit";
   if (/browser|navigate|playwright|web_?fetch/i.test(name)) return "browser";
   return "other";
