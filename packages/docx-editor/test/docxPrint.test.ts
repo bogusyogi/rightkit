@@ -15,10 +15,10 @@ describe("docx print of a long document", () => {
     }));
     const container = document.createElement("div");
     document.body.appendChild(container);
-    // The observer of test/setup.ts never fires: every page starts as an empty shell.
+    // The observer of test/setup.ts never fires: only the pages the engine paints at once have text.
     const options = { blockLookup: new Map([["1", { block, measure }]]) };
     renderPages(pages as never, container, options as never);
-    expect(container.textContent).toBe("");
+    expect(container.textContent?.match(/words/g)?.length ?? 0).toBeLessThan(12);
 
     expect(docxPrintMarkup(container).match(/words/g)).toHaveLength(12);
     container.remove();

@@ -1,6 +1,7 @@
 // A link from a workspace view when no message is open.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { setUpStore } from "./storeSetup";
 
 test("a Drive link opens a new message that holds a link, not its source", async () => {
   const stored = new Map<string, string>();
@@ -13,18 +14,7 @@ test("a Drive link opens a new message that holds a link, not its source", async
   };
   scope.window = { localStorage: scope.localStorage, addEventListener: () => {}, matchMedia: () => ({ matches: false, addEventListener: () => {} }) };
   try {
-    const { configureMailAppearance } = await import("../src/lib/theme");
-    configureMailAppearance({
-      presets: [
-        { id: "night", mode: "dark", label: "Night", tokens: {} },
-        { id: "day", mode: "light", label: "Day", tokens: {} },
-      ],
-      fonts: [{ id: "plain", label: "Plain", family: "sans-serif" }],
-      defaults: { dark: "night", light: "day", font: "plain" },
-      storageKeys: { mode: "mode", preset: "preset", font: "font" },
-    } as never);
-    const { initPreferences } = await import("../src/lib/preferences");
-    await initPreferences({ load: async () => ({ values: {}, revision: 0 }), patch: async () => ({ values: {}, revision: 1 }) });
+    await setUpStore();
     const { useAppStore } = await import("../src/store/index");
     const { mailWorkspaceHost } = await import("../src/workspaceHost");
     const opened: { bodyHtml?: string; body: string }[] = [];

@@ -1,6 +1,7 @@
 // The date inputs bound each other: the start is no later than the end day, the end no earlier than the start.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { setUpStore } from "./storeSetup";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -14,6 +15,7 @@ test("Start and end dates bound each other, and are open while unset", async () 
     matchMedia: () => ({ matches: false, addEventListener: () => {} }),
   };
   try {
+    await setUpStore();
     const { useAppStore } = await import("../src/store/index");
     const { useVacationSettings } = await import("../src/models/useMailSettings");
     const state = useAppStore.getInitialState();

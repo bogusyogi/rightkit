@@ -1,6 +1,7 @@
 // The auto-reply's last day.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { setUpStore } from "./storeSetup";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -14,6 +15,7 @@ test("End date covers the whole of that day and is shown as chosen", async () =>
     matchMedia: () => ({ matches: false, addEventListener: () => {} }),
   };
   try {
+    await setUpStore();
     const { useAppStore } = await import("../src/store/index");
     const { useVacationSettings } = await import("../src/models/useMailSettings");
     // A static render reads the store's first state.

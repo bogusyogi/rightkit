@@ -1,6 +1,7 @@
 // Leaving the search field with nothing typed.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { setUpStore } from "./storeSetup";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -16,6 +17,7 @@ test("leaving the search field unchanged keeps the open conversation", async () 
     clearTimeout: () => {},
   };
   try {
+    await setUpStore();
     const { useAppStore } = await import("../src/store/index");
     const { useMailSearchBox } = await import("../src/models/useMailSearchBox");
     let leave = () => {};
