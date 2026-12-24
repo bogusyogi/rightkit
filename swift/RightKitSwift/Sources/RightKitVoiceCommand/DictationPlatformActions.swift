@@ -36,6 +36,18 @@ public enum DictationPlatformActions {
         return receipt.readbackMatches
     }
 
+    /// Copies the newest transcript on request. False when there is none to copy; nothing is
+    /// written or recorded then.
+    public static func copyLatest(
+        _ text: String,
+        sessionID: String,
+        record: (_ event: String, _ fields: [String: Any]) -> Void
+    ) -> Bool {
+        guard !text.isEmpty else { return false }
+        record("clipboard_copied", copyPrivately(text, sessionID: sessionID).fields)
+        return true
+    }
+
     /// `.settings` opens this app's page in Settings; other targets open their URL.
     public static func open(_ target: IOSOpenTarget, browserURL: URL) {
         let url: URL
