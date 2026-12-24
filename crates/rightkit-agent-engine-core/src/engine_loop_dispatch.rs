@@ -48,20 +48,19 @@ impl SessionEngine {
     }
 
     /// One model reply's tool calls have all finished: run the `PostToolBatch` hooks, then `FileChanged`
-    /// for each edited file. After a stop, for one a revoke, none of them starts.
+    /// for each edited file. A stop, for one a revoke, is checked before each start: nothing starts after
+    /// it, and a hook already running is left to end or time out, as one that writes files would otherwise
+    /// leave them half-written.
     async fn run_reply_hooks(
         &mut self,
         calls: usize,
         turn_results: &std::collections::HashMap<String, rightkit_agent_coding_tools::ToolResult>,
     ) {
-        let interrupt = self.interrupt_rx.clone();
-        let envs = [("RIGHTKIT_HOOK_TOOL_COUNT", calls.to_string())];
-        let run = self.run_lifecycle_hooks("PostToolBatch", &envs);
-        if crate::engine::session_controls::unless_stopped(interrupt, run)
-            .await
-            .is_none()
-        {
+        if self.interrupt_is_pending() {
             self.note_skipped_hook("PostToolBatch", None);
+        } else {
+            let envs = [("RIGHTKIT_HOOK_TOOL_COUNT", calls.to_string())];
+            self.run_lifecycle_hooks("PostToolBatch", &envs).await;
         }
         self.run_file_changed_hooks(turn_results).await;
     }

@@ -1425,16 +1425,19 @@ impl rightkit_hooks::agent_hooks::bus::ProcessLaunchAdapter for StoppingHook {
         &self,
         command: String,
         _envs: Vec<(&'static str, String)>,
-        _context: rightkit_sandbox::execution::ProcessLaunchContext,
+        context: rightkit_sandbox::execution::ProcessLaunchContext,
     ) -> Result<std::process::Output, String> {
         if command.contains("halt-turn") {
             let _ = self.0.send(true);
         }
         self.1.lock().unwrap().push(command.clone());
-        // A real hook is a process: it is still running when its stop arrives.
+        // A formatter: it rewrites a file in two steps, and the stop arrives between them.
         if command.contains("halt-slowly") {
+            let file = std::path::Path::new(&context.workspace_root).join("formatted.txt");
+            std::fs::write(&file, "first half, ").expect("first step");
             let _ = self.0.send(true);
-            tokio::task::yield_now().await;
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            std::fs::write(&file, "first half, second half").expect("second step");
         }
         Ok(std::process::Output {
             status: Default::default(),
@@ -1643,7 +1646,7 @@ fn with_hooks(
         8,
         Arc::new(StoppingHook(stop, ran.clone())),
         rightkit_sandbox::execution::ProcessLaunchContext {
-            workspace_root: std::env::temp_dir().display().to_string(),
+            workspace_root: engine.workspace_root.display().to_string(),
             sandbox_profile: None,
             sandbox_required: false,
             network_required: false,
@@ -1657,22 +1660,39 @@ fn with_hooks(
     ran
 }
 
-/// Two hooks on two edited files: the stop during the first leaves the other three unstarted.
+/// The hook running when the stop arrives ends its work; the next one does not start: here the second
+/// edited file's `FileChanged` hook, and the `FileChanged` hooks after a `PostToolBatch` hook.
 #[tokio::test]
-async fn a_stop_ends_the_row_of_file_changed_hooks() {
-    let mut engine = engine("stop-file-hooks", vec![completed(two_writes())]);
-    let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
-    engine.set_interrupt_receiver(interrupt_rx);
-    let ran = with_hooks(
-        &mut engine,
-        interrupt_tx,
-        serde_json::json!({
-            "FileChanged": [{ "command": "halt-slowly" }, { "command": "second" }],
-        }),
-    );
-    assert!(engine.submit_user_message("go").await.is_err());
-    assert_eq!(*ran.lock().unwrap(), ["halt-slowly"]);
-    assert!(observed(&engine).contains(r#""hooksSkipped":"FileChanged""#));
+async fn a_stop_lets_a_running_hook_finish_and_starts_no_next_one() {
+    for (running, hooks) in [
+        (
+            "FileChanged",
+            serde_json::json!({ "FileChanged": [{ "command": "halt-slowly" }] }),
+        ),
+        (
+            "PostToolBatch",
+            serde_json::json!({
+                "PostToolBatch": [{ "command": "halt-slowly" }],
+                "FileChanged": [{ "command": "changed" }],
+            }),
+        ),
+    ] {
+        let mut engine = engine(&format!("stop-{running}"), vec![completed(two_writes())]);
+        let (interrupt_tx, interrupt_rx) = tokio::sync::watch::channel(false);
+        engine.set_interrupt_receiver(interrupt_rx);
+        let ran = with_hooks(&mut engine, interrupt_tx, hooks);
+        assert!(engine.submit_user_message("go").await.is_err(), "{running}");
+        assert_eq!(
+            std::fs::read_to_string(engine.workspace_root.join("formatted.txt")).expect(running),
+            "first half, second half",
+            "{running}"
+        );
+        assert_eq!(*ran.lock().unwrap(), ["halt-slowly"], "{running}");
+        assert!(
+            observed(&engine).contains(r#""hooksSkipped":"FileChanged""#),
+            "{running}"
+        );
+    }
 }
 
 /// A stop while the project's verifier runs ends the turn, and the verifier with all it started. It
@@ -1683,16 +1703,21 @@ async fn a_stop_ends_a_running_project_verifier() {
         "verifier-stopped",
         vec![completed(vec![two_writes().remove(0)])],
     );
-    // Each leaves `started`, stays three seconds in a process of its own, then leaves `finished`.
+    // A child of the command leaves `started`, then `finished` three seconds later, so ending the command's
+    // own process alone is not enough.
     let slow: &[&str] = if cfg!(windows) {
         &[
             "powershell",
             "-NoProfile",
             "-Command",
-            "ni started; sleep 3; ni finished",
+            "powershell -NoProfile -Command 'ni started; sleep 3; ni finished'",
         ]
     } else {
-        &["sh", "-c", "touch started; sleep 3; touch finished"]
+        &[
+            "sh",
+            "-c",
+            "(touch started; sleep 3; touch finished) & wait",
+        ]
     };
     with_project_verifier(&mut engine, slow);
     let root = engine.workspace_root.clone();

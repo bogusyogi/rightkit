@@ -1078,24 +1078,32 @@ impl KillOnDrop {
 
 #[cfg(feature = "host")]
 impl Drop for KillOnDrop {
-    /// A child still held here may be abandoned by a stop or a budget: end all it started, not only the
-    /// process itself, which is all `start_kill` ends on Mac and Linux. Ending one that has exited does
-    /// nothing.
+    /// A child still held here may be abandoned by a stop or a budget: end all it started, at once, since
+    /// the runtime may shut down before a spawned task runs. Ending one that has exited does nothing.
     fn drop(&mut self) {
         let Some(mut child) = self.0.take() else {
             return;
         };
-        match tokio::runtime::Handle::try_current() {
-            Ok(runtime) => {
-                runtime.spawn(async move {
-                    if let Err(error) = child.cancel().await {
-                        tracing::debug!(?error, "abandoned verifier child did not cancel cleanly");
-                    }
-                });
+        // On Mac and Linux `start_kill` ends the child alone, and a dead child no longer always leads to
+        // what it started. It leads a session of its own, so signal all of that first; `pid` is `None`
+        // once the child is reaped, so the number is still its own.
+        #[cfg(unix)]
+        if let Some(session) = child.pid().and_then(std::num::NonZeroU32::new) {
+            if let Err(error) = rightkit_child_process::signal_session(
+                session,
+                rightkit_child_process::AdoptedSignal::Force,
+            ) {
+                tracing::debug!(?error, "abandoned verifier session was not signalled");
             }
-            Err(_) => {
-                child.start_kill();
-            }
+        }
+        // On Windows this ends the child's job, which holds all it started.
+        child.start_kill();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                if let Err(error) = child.cancel().await {
+                    tracing::debug!(?error, "abandoned verifier child did not cancel cleanly");
+                }
+            });
         }
     }
 }

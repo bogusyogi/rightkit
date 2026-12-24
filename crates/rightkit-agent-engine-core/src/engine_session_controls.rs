@@ -803,8 +803,8 @@ impl SessionEngine {
     }
 
     /// Tell `FileChanged` hooks about each file this reply's own tool calls changed. Edits made
-    /// outside the agent's tools are not seen: the engine runs no file watcher. A stop ends the row: it
-    /// is checked before each hook, and a hook still running is dropped.
+    /// outside the agent's tools are not seen: the engine runs no file watcher. A stop is checked before
+    /// each file's hooks start; those already running are left to end.
     pub(super) async fn run_file_changed_hooks(
         &mut self,
         turn_results: &std::collections::HashMap<String, rightkit_agent_coding_tools::ToolResult>,
@@ -818,13 +818,12 @@ impl SessionEngine {
             .map(|mutation| mutation.path.display().to_string())
             .collect();
         for path in paths {
-            let interrupt = self.interrupt_rx.clone();
-            let envs = [("RIGHTKIT_HOOK_FILE", path)];
-            let run = self.run_lifecycle_hooks("FileChanged", &envs);
-            if unless_stopped(interrupt, run).await.is_none() {
+            if self.interrupt_is_pending() {
                 self.note_skipped_hook("FileChanged", None);
                 break;
             }
+            self.run_lifecycle_hooks("FileChanged", &[("RIGHTKIT_HOOK_FILE", path)])
+                .await;
         }
     }
 
