@@ -3,6 +3,9 @@
 ## 0.2.6
 
 - Requires `rightkit-llm` 0.9.0.
+- Fix: `shorts.accept` replaced a variant of the same name even when the person had edited it, losing the edits. It now refuses such a variant, or one it cannot read; accepting again over an unedited variant still works. Not compiled.
+- New, additive: `Proposal::trim` moves a proposal to bounds a person trimmed, on word edges.
+- New, additive (feature `engine-commands`): `cmd::shorts` with `shorts.propose` and `shorts.accept`, moved from CutRight's engine. The host supplies the finished look, render jobs and QA tools through `ShortsHost`. The feature now pulls `rightkit-review` (`render-qa`) and `rightkit-autoedit`'s `engine-commands`, and requires `rightkit-video-project` 0.1.5. Not compiled.
 
 ## 0.2.5
 

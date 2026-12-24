@@ -173,6 +173,11 @@ harness = false
 name = "close_approval"
 harness = false
 
+# A real app asked to reopen as the Dock asks it: a real event loop too.
+[[test]]
+name = "reveal_after_event"
+harness = false
+
 # A real app that restarts itself: also a real event loop.
 [[test]]
 name = "relaunch"

@@ -57,6 +57,30 @@ pub fn parse_preset(text: &str) -> Result<Preset, ProjectError> {
     }
 }
 
+/// The delivery formats a recipe may name.
+pub const FORMATS: &[&str] = &["16:9", "9:16", "1:1"];
+
+/// The render preset a delivery format uses.
+pub fn format_preset(format: &str) -> Result<&'static str, ProjectError> {
+    match format {
+        "16:9" => Ok("youtube"),
+        "9:16" => Ok("reels"),
+        "1:1" => Ok("square"),
+        other => Err(ProjectError::BadInput(format!(
+            "format {other:?} has no render preset; 16:9, 9:16 and 1:1 are supported"
+        ))),
+    }
+}
+
+/// The aspect a format reframes to; landscape needs none.
+pub fn format_aspect(format: &str) -> Option<&'static str> {
+    match format {
+        "9:16" => Some("9:16"),
+        "1:1" => Some("1:1"),
+        _ => None,
+    }
+}
+
 /// Platform safe-zone id matching a render preset (styled captions keep the
 /// box clear of each platform's UI rails).
 pub fn caption_zone_id(preset: Preset) -> &'static str {
@@ -310,6 +334,21 @@ pub struct RenderTarget<'a> {
     pub cursor: usize,
 }
 
+/// The file stem a render of `target` is delivered under.
+pub(crate) fn out_stem(
+    target: &RenderTarget<'_>,
+    opts: &RenderOptions,
+) -> Result<String, ProjectError> {
+    Ok(match &opts.out_name {
+        Some(n) => sanitize_out_name(n)?,
+        None => format!(
+            "{}-{}",
+            opts.preset.name(),
+            &target.head_hash[..12.min(target.head_hash.len())]
+        ),
+    })
+}
+
 /// Compiles, reverifies sources, picks the encoder, and builds the command.
 /// Reads only; nothing is written.
 pub fn prepare(
@@ -437,14 +476,7 @@ fn prepare_inner(
         }
     }
     let head_hash = target.head_hash.clone();
-    let stem = match &opts.out_name {
-        Some(n) => sanitize_out_name(n)?,
-        None => format!(
-            "{}-{}",
-            opts.preset.name(),
-            &head_hash[..12.min(head_hash.len())]
-        ),
-    };
+    let stem = out_stem(target, opts)?;
     let renders = target.dir.join(RENDERS_DIR);
     let final_path = renders.join(format!("{stem}.mp4"));
     let partial_path = crate::fsutil::ffmpeg_temp_path(&final_path)?;
@@ -812,7 +844,7 @@ fn time_map_json(plan: &RenderPlan) -> Vec<serde_json::Value> {
     out
 }
 
-fn record_path_for(final_path: &Path) -> PathBuf {
+pub(crate) fn record_path_for(final_path: &Path) -> PathBuf {
     let mut p = final_path.as_os_str().to_owned();
     p.push(".render.json");
     PathBuf::from(p)

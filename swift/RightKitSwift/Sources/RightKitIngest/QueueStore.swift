@@ -83,29 +83,39 @@ public final class QueueStore: ObservableObject {
     // MARK: - Enqueue
 
     /// Paste-a-URL / typed-input path.
-    public func add(input: String) {
+    /// The `add` methods return true once the job is stored on disk.
+    @discardableResult
+    public func add(input: String) -> Bool {
         let kind = SourceDetect.classify(input)
-        enqueue(Job(input: input, kind: kind))
+        return enqueue(Job(input: input, kind: kind))
     }
 
     /// Plain text with no source to fetch: it becomes a finished Library item as-is.
-    public func addText(_ text: String) {
+    @discardableResult
+    public func addText(_ text: String) -> Bool {
         enqueue(Job(input: text, kind: .text))
     }
 
     /// Clipboard / received text: a single http(s) link goes through the normal
     /// classifier, anything else is kept as text.
-    public func addPasted(_ text: String) {
+    @discardableResult
+    public func addPasted(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let isLink = !trimmed.contains(where: \.isWhitespace)
             && (trimmed.lowercased().hasPrefix("http://") || trimmed.lowercased().hasPrefix("https://"))
-        if isLink { add(input: trimmed) } else { addText(trimmed) }
+        return isLink ? add(input: trimmed) : addText(trimmed)
     }
 
     /// File-picker / share-extension path. Copies the file into the app
     /// container (the caller is responsible for any security scope).
-    public func addImportedFile(at url: URL, originalName: String? = nil) {
-        let name = "\(UUID().uuidString)-\(originalName ?? url.lastPathComponent)"
+    @discardableResult
+    public func addImportedFile(at url: URL, originalName: String? = nil) -> Bool {
+        let name = "\(UUID().uuidString)-\(Self.storedName(originalName ?? url.lastPathComponent))"
+        // The same file tried again replaces the card of its earlier failure.
+        jobs.removeAll {
+            $0.stage == .error && $0.kind == .localFile && $0.importedFileName == nil
+                && $0.input == url.lastPathComponent
+        }
         do {
             try root.copyVerified(from: url, to: "imports/\(name)")
         } catch {
@@ -114,9 +124,9 @@ public final class QueueStore: ObservableObject {
             job.error = configuration.text(.importFailed(error.localizedDescription))
             jobs.insert(job, at: 0)
             persist()
-            return
+            return false
         }
-        enqueue(Job(input: originalName ?? url.lastPathComponent, kind: .localFile, importedFileName: name))
+        return enqueue(Job(input: originalName ?? url.lastPathComponent, kind: .localFile, importedFileName: name))
     }
 
     public func retry(_ id: UUID) {
@@ -163,11 +173,31 @@ public final class QueueStore: ObservableObject {
 
     // MARK: - Worker
 
-    private func enqueue(_ job: Job) {
+    private func enqueue(_ job: Job) -> Bool {
         jobs.insert(job, at: 0)
-        persist()
+        guard persist() else {
+            // The caller keeps its own copy and offers it again: nothing of this one stays.
+            jobs.removeAll { $0.id == job.id }
+            if let name = job.importedFileName {
+                try? FileManager.default.removeItem(at: importsDirectory.appendingPathComponent(name))
+            }
+            return false
+        }
         configuration.record("job_enqueued", ["kind": job.kind.rawValue])
         pump()
+        return true
+    }
+
+    /// The copy's temporary file adds 45 bytes to a name the file system caps at 255, and the copy
+    /// itself leads with a 37-byte id.
+    private static func storedName(_ original: String) -> String {
+        let limit = 150
+        guard original.utf8.count > limit else { return original }
+        let ending = (original as NSString).pathExtension
+        let suffix = ending.isEmpty || ending.utf8.count > 16 ? "" : ".\(ending)"
+        var stem = original.dropLast(suffix.count)
+        while stem.utf8.count + suffix.utf8.count > limit { stem = stem.dropLast() }
+        return "\(stem)\(suffix)"
     }
 
     private func pump() {
@@ -327,16 +357,19 @@ public final class QueueStore: ObservableObject {
 
     // MARK: - Persistence
 
-    private func persist() {
+    @discardableResult
+    private func persist() -> Bool {
         guard !persistBlocked else {
             configuration.record("queue_persist_failed", [:])
-            return
+            return false
         }
         do {
             let data = try JSONEncoder.ingestStable.encode(jobs)
             try root.atomicWrite(data, to: "queue.json")
+            return true
         } catch {
             configuration.record("queue_persist_failed", [:])
+            return false
         }
     }
 

@@ -22,6 +22,8 @@ export interface LegalReceiptGate extends LegalReceiptGateState {
 }
 
 export interface UseLegalReceiptGateOptions {
+  /** Read the receipt again each time this turns true, such as on opening a page that shows it. */
+  recheckWhen?: boolean;
   port: Pick<LegalReceiptPort, "read">;
   contract: LegalContract;
   /** Told of a failed read; it never opens the gate. */
@@ -103,6 +105,10 @@ export function useLegalReceiptGate(options: UseLegalReceiptGateOptions): LegalR
 
   const accept = useCallback((record: LegalAcceptanceRecord) => gate.current?.accept(record), []);
   const refresh = useCallback(() => gate.current?.refresh() ?? Promise.resolve(), []);
+  const { recheckWhen } = options;
+  useEffect(() => {
+    if (recheckWhen) void refresh();
+  }, [recheckWhen, refresh]);
   // A state read for another contract never counts for this one.
   const state = held.key === key ? held.state : CHECKING;
   return { status: state.status, acceptedAt: state.acceptedAt, accept, refresh };

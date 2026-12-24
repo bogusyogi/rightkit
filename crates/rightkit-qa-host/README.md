@@ -1,6 +1,6 @@
 # rightkit-qa-host
 
-Dev-only. An app's unpublished `<app>-dev` crate implements `QaApp`, calls `enter::<App>()` first in `main`, and starts the app library with the result. Never add it to a shipped crate: `@rightkit/release` refuses a binary that contains it.
+Dev-only. An app's unpublished `<app>-dev` crate implements `QaApp`, calls `enter::<App>()` first in `main`, and starts the app library with the result. A dev program that runs only inside a session calls `run_session::<App, _>(hold, app)` instead: a plain start is refused, and what `hold` takes is kept while `app` runs. Never add it to a shipped crate: `@rightkit/release` refuses a binary that contains it.
 
 - `right-ctl qa open` starts the dev program with `--qa-session`. It refuses while the shipped app or one of its helpers runs, or while an earlier session is not restored, or while the app's `ready` refuses. Only a new session asks `ready`; the guard and the restore do not.
 - The original data is set aside unopened and moved back when the app ends. `right-ctl qa close` reports the result.

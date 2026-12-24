@@ -63,6 +63,8 @@ pub mod darwin_notices;
 pub mod devtools;
 #[cfg(feature = "engine")]
 pub mod engine;
+#[cfg(feature = "logs")]
+pub mod engine_log;
 pub mod entitlement_backend;
 mod entropy;
 pub mod error;

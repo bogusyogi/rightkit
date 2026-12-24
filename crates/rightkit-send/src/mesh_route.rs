@@ -673,7 +673,8 @@ impl<H: MeshHost> Mesh<H> {
             return Ok(id);
         }
         let transfer_id = id.clone();
-        self.host.spawn(
+        let batch = plan.batch.clone();
+        let spawned = self.host.spawn(
             "mesh-send",
             Box::new(move || {
                 let result = self.run_send_files(
@@ -719,6 +720,17 @@ impl<H: MeshHost> Mesh<H> {
                 }
             }),
         );
+        if !spawned {
+            // The job was dropped unrun, so what it would have released is released here.
+            self.table().drop_cancel_flag(&id);
+            if let Some(running) = lock(&self.running).as_mut() {
+                running.remove(&batch);
+            }
+            let error = std::io::Error::other("no thread could be started");
+            let message = self.say(Words::NoThread(&error));
+            self.table().end(&id, "failed", Some(message.clone()));
+            return Err(message);
+        }
         Ok(id)
     }
 
@@ -843,5 +855,188 @@ impl<H: MeshHost> Mesh<H> {
         };
         let plan = SendPlan::resume(&record, &matched);
         Ok((link, target, record, entries, plan))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{self, Read};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    use serde_json::Value;
+
+    use super::SendPlan;
+    use crate::mesh::{
+        AgentTag, LinkSendFailure, Mesh, MeshDelivery, MeshDevice, MeshEvents, MeshHost, MeshLink,
+        MeshOffer, MeshRules, Words,
+    };
+    use crate::mesh_host::{HostBase, LanSide};
+    use crate::mesh_table::{TableHost, TableRules, TransferTable};
+    use crate::mesh_trust::{MeshTrust, TrustHost};
+    use crate::transport::{FileDelivery, SmallFailure};
+
+    /// A host whose process cannot start another thread.
+    struct NoThreads;
+
+    static TABLE: TransferTable<NoThreads, Option<AgentTag>> = TransferTable::new(
+        NoThreads,
+        TableRules {
+            kept: 8,
+            remembered: 8,
+            start_wait: Duration::from_secs(60),
+            stall_wait: Duration::from_secs(60),
+        },
+    );
+
+    impl HostBase for NoThreads {
+        fn lan(&self) -> &'static dyn LanSide {
+            unreachable!()
+        }
+        fn state_dir(&self) -> PathBuf {
+            unreachable!()
+        }
+        fn log(&self, _: bool, _: &str, _: Value) {}
+        fn removed(&self, _: &str, _: io::Result<()>) {}
+        fn failed(&self, _: &str, _: String) {}
+    }
+
+    impl TableHost for NoThreads {
+        fn changed(&self, _: Value) {}
+        fn record(&self, _: &crate::Transfer) {}
+        fn expired(&self, _: bool) -> String {
+            unreachable!()
+        }
+    }
+
+    impl TrustHost for NoThreads {
+        fn wrote(&self, _: &str, _: io::Result<()>) {}
+    }
+
+    impl MeshHost for NoThreads {
+        type Trust = NoThreads;
+        type Table = NoThreads;
+
+        fn trust(&self) -> &'static MeshTrust<NoThreads> {
+            unreachable!()
+        }
+        fn table(&self) -> &'static TransferTable<NoThreads, Option<AgentTag>> {
+            &TABLE
+        }
+        fn words(&self, words: Words<'_>) -> String {
+            match words {
+                Words::NoThread(_) => "no thread".into(),
+                _ => "other".into(),
+            }
+        }
+        fn platform_label(&self, _: &str) -> String {
+            unreachable!()
+        }
+        fn security(&self, _: &str, _: Value) {}
+        fn enabled(&self) -> bool {
+            true
+        }
+        fn phone_receive_on(&self) -> bool {
+            false
+        }
+        fn phone_ttl_minutes(&self) -> Option<u64> {
+            None
+        }
+        fn auto_accept_files(&self) -> bool {
+            false
+        }
+        fn save_dir(&self) -> PathBuf {
+            unreachable!()
+        }
+        fn capacity(&self, _: &str) -> Option<(u64, u64)> {
+            None
+        }
+        fn spawn(&self, _: &str, _: Box<dyn FnOnce() + Send>) -> bool {
+            false
+        }
+        fn result_unread(&self) {}
+        fn worker_ended(&self, _: std::thread::Result<()>) {}
+    }
+
+    struct IdleLink;
+
+    impl MeshLink for IdleLink {
+        fn devices(&self) -> Vec<MeshDevice> {
+            Vec::new()
+        }
+        fn send_file(
+            &self,
+            _: &str,
+            _: &MeshOffer,
+            _: &mut (dyn Read + Send),
+            _: &(dyn Fn(u64) + Sync),
+            _: &AtomicBool,
+        ) -> Result<FileDelivery, LinkSendFailure> {
+            unreachable!()
+        }
+        fn send_small(&self, _: &str, _: &[u8], _: bool) -> Result<MeshDelivery, SmallFailure> {
+            unreachable!()
+        }
+    }
+
+    fn rules() -> MeshRules {
+        let wait = Duration::from_secs(60);
+        MeshRules {
+            answer_wait: wait,
+            send_start_wait: wait,
+            send_stall_wait: wait,
+            send_confirm_wait: |_| Duration::from_secs(60),
+            send_abort_grace: wait,
+            lan_first_life: wait,
+            hash_budget: 0,
+            mail_kept_ms: 0,
+            receipt_life: wait,
+            record_failed: |_| {},
+            older_peer_code: "older",
+            files_capability: "files",
+            attempts_dir: "attempts",
+            receipts_dir: "receipts",
+            arrivals_dir: "arrivals",
+            agent_files_max: 1,
+            agent_bytes_max: 1,
+            hour_sends: 1,
+            hour_bytes: 1,
+            agent_reserve_min: 0,
+            agent_record_life: wait,
+            inbox_dir: "inbox",
+            split_user_config: "split",
+            events: MeshEvents {
+                devices: "devices",
+                incoming: "incoming",
+                incoming_resolved: "incoming-resolved",
+                progress: "progress",
+            },
+        }
+    }
+
+    #[test]
+    fn a_send_without_a_thread_fails_and_leaves_nothing_running() {
+        let mesh: &'static Mesh<NoThreads> = Box::leak(Box::new(Mesh::new(NoThreads, rules())));
+        let plan = SendPlan::new(0, None, false);
+        let attempt = || {
+            let target = MeshDevice {
+                device_id: "dev_a".into(),
+                name: "A".into(),
+                platform: "macos".into(),
+            };
+            let link = Arc::new(IdleLink);
+            mesh.spawn_send(link, target, Vec::new(), false, plan.clone(), None, false)
+        };
+
+        assert_eq!(attempt(), Err("no thread".to_string()));
+        // The same batch again: it is not still held as running.
+        assert_eq!(attempt(), Err("no thread".to_string()));
+        TABLE.with_rows(|rows| {
+            assert_eq!(rows.len(), 2);
+            assert!(rows.iter().all(|row| row.state == "failed"));
+        });
+        assert_eq!(TABLE.cancel_flags_held(), 0);
     }
 }

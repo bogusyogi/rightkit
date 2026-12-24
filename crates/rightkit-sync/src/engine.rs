@@ -30,6 +30,11 @@ pub struct SyncConfig {
     /// taken for lost or emptied, not for deleted by the user: nothing is
     /// inferred (event `local_deletions_held`), and only `note_deleted`
     /// deletes those items elsewhere.
+    ///
+    /// With it on, the store is also listed just before queued deletions are
+    /// written: a queued id it lists was made again, so its deletion is
+    /// withdrawn and not written. A store that cannot be listed gets none
+    /// written. So call `note_deleted` only after the item is gone.
     pub infer_local_deletions: bool,
     /// When the signed-in account or scope differs from the one the ledger is bound to, pause
     /// instead of resetting the ledger and publishing local history into the new account. The
@@ -1233,6 +1238,8 @@ where
             queue.heap.into_iter().map(|queued| queued.upload).collect();
 
         // Inferred deletions (desktop): a published item this store listed before is gone from it.
+        // What is inferred is not downloaded by this pass, also when the flush finds it made again.
+        let mut inferred: BTreeSet<String> = BTreeSet::new();
         if infer {
             let l = self.store.ledger();
             let mut gone: Vec<String> = l
@@ -1263,6 +1270,7 @@ where
                     Err(e) => hold_write_error(&mut write_error, e)?,
                 }
             }
+            inferred.extend(gone);
         }
 
         // ---- Uploads ----
@@ -1457,7 +1465,9 @@ where
             let RemoteState::Live(rh) = &entry.state else {
                 continue;
             };
-            if self.store.ledger().tombstones.contains_key(&entry.id) {
+            if self.store.ledger().tombstones.contains_key(&entry.id)
+                || inferred.contains(&entry.id)
+            {
                 continue;
             }
             let take = match matched.get(&entry.id) {
@@ -1765,6 +1775,25 @@ where
                     id: id.clone(),
                     record,
                 });
+            }
+        }
+        // With deletions inferred from the store, an item it lists again was made after its deletion was
+        // queued, possibly while this pass was fetching: it stands. Listed here, after the reads of the zone
+        // above, so little time is left before the writes. An error listing writes nothing.
+        if self.config.infer_local_deletions {
+            let queued = &self.store.ledger().pending_tombstones;
+            let mut back: BTreeSet<String> = BTreeSet::new();
+            self.scan_local(|item| {
+                let id = self.mapper.header(&item).id;
+                if queued.contains(&id) {
+                    back.insert(id);
+                }
+                Ok(())
+            })?;
+            if !back.is_empty() {
+                writes.retain(|w| !back.contains(&w.id));
+                let back: Vec<String> = back.into_iter().collect();
+                self.withdraw_pending_tombstones(&back, &[])?;
             }
         }
         if !never_remote.is_empty() {

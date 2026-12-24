@@ -34,10 +34,10 @@ export async function restartAfterUpdate() {
  * tokens that authorization used to send, so those releases are refused here until the native updater
  * replaces this client.
  */
-export const updates = createAutoUpdateClient({
+export const createUpdates = (deferReason: string) => createAutoUpdateClient({
   check: (options) => (videoAppHost().checkUpdate as CheckForUpdate)(options),
   // Closing a project also stops preview; engine calls cover background requests from other views.
   canInstall: () => !updateBusy && !engineBusy(),
-  deferReason: () => "Close your project & finish media work before installing an update.",
+  deferReason: () => deferReason,
   isEligible: (tier) => tier === "patch",
 });

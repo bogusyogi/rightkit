@@ -7,6 +7,7 @@ import { JSDOM } from "jsdom";
 const dom = new JSDOM("<!doctype html><div id=root></div>");
 const calls: string[] = [];
 let denied: unknown;
+let approved: unknown;
 const card = {
   id: "one", kind: "send", thread: null, agent_name: "bot", account: "a@example.com", expires_at: 0,
   reply_to: "", to: ["b@example.com"], cc: [], bcc: [], subject: "Hello", body: "Text", html_only: false,
@@ -18,6 +19,7 @@ Object.assign(dom.window, {
     invoke: async (command: string, args?: { id?: string }) => {
       calls.push(command);
       if (command === "agent_approval_deny") denied = args?.id;
+      if (command === "agent_approval_approve") approved = args;
       if (command === "agent_approval_card") return card;
       return { status: command === "agent_approval_deny" ? "denied" : "sent" };
     },
@@ -70,5 +72,35 @@ test("Deny has the focus first, Enter outside a button does nothing, and Escape 
   await act(async () => escape());
   assert.equal(denied, "one");
   assert.ok(!calls.includes("agent_approval_approve"));
+  await act(async () => root.unmount());
+});
+
+test("the queued card shows the oldest request, and Approve sends that one with the hash of its card", async () => {
+  const { act, createElement: h } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { useQueuedApprovalCardModel } = await import("../src/approvals/hooks/useApprovalCardModel");
+  const now = Date.now();
+  const item = { kind: "send" as const, agent_name: "bot", account: "a@example.com", expires_at: now + 60_000 };
+  const approvals = {
+    queue: [{ ...item, id: "one", created_at: now }, { ...item, id: "two", created_at: now + 1 }],
+    now,
+    refresh: async () => {},
+    dispatch: () => {},
+  };
+  let shown: string | undefined;
+  let dialog: unknown;
+  function Card() {
+    const model = useQueuedApprovalCardModel({ approvals });
+    shown = model.request?.id;
+    dialog = model.dialog;
+    return h("button", { id: "approve", disabled: !model.request?.canApprove, onClick: model.request?.approve });
+  }
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  await act(async () => root.render(h(Card)));
+
+  assert.equal(shown, "one");
+  assert.deepEqual(dialog, { autoFocus: false, dismissOnBackdrop: false });
+  await act(async () => dom.window.document.getElementById("approve")!.click());
+  assert.deepEqual(approved, { id: "one", contentHash: "h" });
   await act(async () => root.unmount());
 });

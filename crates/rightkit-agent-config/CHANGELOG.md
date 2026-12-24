@@ -1,7 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Additive, moved from a host, not compiled: `fail_start_up`, `remove_inherited_request_dump` and `user_config_json`. (bogusyogi/coderight#567)
+
 ## 0.2.0
 
+- Fixed, not compiled: `find_agents_dir` returns a workspace's own `agents` folder only when the workspace is trusted. A cloned repository could choose a sub-agent's model and MCP servers. A host that grants trust to one session passes the grant to the new `find_agents_dir_granted`, and the engine does. (audit mailright-010-17)
+- Fixed, not compiled: `save_workspace` no longer writes a setting nobody set. It wrote each as a blank, and the next load took the blank as meant, over the user's model, effort, theme, boss model and permission mode. A workspace file already saved that way keeps its blanks. (audit mailright-010-1)
+- Fixed, not compiled: `[orchestration.budget]` merges key by key. A layer that set one key, such as `max-workers` in a workspace file or with `-c`, replaced the whole table and reset the user's spending ceilings. (audit mailright-010-2)
 - Additive, moved from a host, not compiled: `remove_inherited_provider_hooks` drops the inherited debugging and recording variables that RightKit crates read, so a host no longer keeps its own list. Under the host's own prefix `DUMP_REQUEST_DIR` and the context inspection pair stay, as switches for whoever runs the host. (bogusyogi/coderight#567)
 - Additive, moved from a host, not compiled: `host_start`: `apply_host_options` and the other start-up helpers a host calls before its first agent. (bogusyogi/coderight#567)
 - New `set_state_parent`: a test keeps its state in a folder of its own. The environment still cannot move the state root.

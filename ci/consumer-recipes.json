@@ -844,7 +844,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-approvals/README.md": "15deb712f0d8e43aa43fa2f5ccb7bfd398a64b362ce89e35506e66fdf58330b1",
         "ci/consumers/npm/agent-ui-approvals/consumer.mjs": "b25074ae6c49fc357d7b73808c5e25077871825fabd2f5b56c16f49896b3b3a5",
-        "ci/consumers/npm/agent-ui-approvals/entries.mjs": "4e08d77a852f5065bdd7199f9009951c6b5c14eeedbe98342bd35e75e830a419",
+        "ci/consumers/npm/agent-ui-approvals/entries.mjs": "32d121a3d1da17005c12cb552c2e8fa6980cbc9477d4d38d3db5a2f6f2d923fa",
         "ci/consumers/npm/agent-ui-approvals/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-approvals/package.json": "23c438a3e5aa44b5de88a81daf6170d217a399201d397dd8f0977eb4e2131dcb",
         "ci/consumers/npm/agent-ui-approvals/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -1197,7 +1197,6 @@
           "@rightkit/tauri": "0.4.9"
         },
         "declaredOnly": [
-          "@phosphor-icons/react",
           "@tauri-apps/api",
           "@tauri-apps/plugin-process",
           "tailwindcss",
@@ -1205,9 +1204,9 @@
         ]
       },
       "files": {
-        "ci/consumers/npm/agent-ui-core/README.md": "fc0e5c2e662c7e76a9c0adfe76b04a29217e296da4522ed78cc020ee69f2f362",
+        "ci/consumers/npm/agent-ui-core/README.md": "afeb51b668d844fadebf8969b24988b6a78887ced86045d996280b14e58d0665",
         "ci/consumers/npm/agent-ui-core/consumer.mjs": "a846f88bb80ce740a39a787a39be8a9fc372a29244015089ae53d26bc87e59c7",
-        "ci/consumers/npm/agent-ui-core/entries.mjs": "eb3b57c848e29be6d36acdd59023edf6011d8c11b20caa6f10e3daa7108772f3",
+        "ci/consumers/npm/agent-ui-core/entries.mjs": "8a0f0ec1d79ae393fd18e24c29b665f5a15ab1a63affc43e17cd6646945224a4",
         "ci/consumers/npm/agent-ui-core/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-core/package.json": "5f2fb0e4aa7f0208d2f3eefcacf6bcd076991698e73a8c17b63462f03599b129",
         "ci/consumers/npm/agent-ui-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -1871,14 +1870,12 @@
         "./host",
         "./package.json",
         "./queue",
-        "./styles.css",
         "./tauri"
       ],
       "closure": {
         "install": {
           "react": "19.3.1",
           "react-dom": "19.3.1",
-          "@rightkit/doc-render": "0.2.3",
           "@rightkit/media-ui": "0.3.13",
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/react-shell": "0.9.4",
@@ -1886,16 +1883,14 @@
           "@rightkit/theme": "0.3.6"
         },
         "declaredOnly": [
-          "@phosphor-icons/react",
           "@tauri-apps/api",
-          "@tauri-apps/plugin-dialog",
-          "lucide-react"
+          "@tauri-apps/plugin-dialog"
         ]
       },
       "files": {
-        "ci/consumers/npm/library-ui/README.md": "3ba58ef3d084af9c401a1cf333eaa8cb84bf6fe7bbb672b2dfa4f94c7eaa24f9",
-        "ci/consumers/npm/library-ui/consumer.mjs": "1da8d594ef515244433b2ec24ffd70f534e2816544e048a4fe56bedf2021d65f",
-        "ci/consumers/npm/library-ui/package.json": "1191ee62a6a6347db0ae333a3ee7907d847beee726ad1ed562d5f08348a10f00",
+        "ci/consumers/npm/library-ui/README.md": "b2993cf7bc4c4761aaca75598276ba94f339e0d7020657ff021b95f1d0c7a59b",
+        "ci/consumers/npm/library-ui/consumer.mjs": "e99c3e9ab204a2241c28c24846f4b9bfcc463fb275f5b00847406a8aae1d01ab",
+        "ci/consumers/npm/library-ui/package.json": "62f46e6a10fb8cc0fc31dd74e7284c5c0e3f340fae87d6e09777cc8bcd39e680",
         "ci/consumers/npm/library-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }
@@ -2234,9 +2229,7 @@
       "surface": [
         ".",
         "./app",
-        "./app.css",
         "./package.json",
-        "./styles.css",
         "./tauri",
         "./workspace"
       ],
@@ -2269,8 +2262,8 @@
         ]
       },
       "files": {
-        "ci/consumers/npm/video-ui/README.md": "0e5cb292a347610536a5c607fa116041fd24c6f408d139b0b574e4e7d1216464",
-        "ci/consumers/npm/video-ui/consumer.mjs": "7329042092039db176a181f15825821273a6e9b04cec85beb4d76d1b5a237b8e",
+        "ci/consumers/npm/video-ui/README.md": "e67c3db84574f409f3d148407e719e2db479a153e2dd96e4971e293ec5a2bfd7",
+        "ci/consumers/npm/video-ui/consumer.mjs": "13ea443d82ad4e776472c369daab2efcc7652e62b2698e29e0427220c05f2cf4",
         "ci/consumers/npm/video-ui/package.json": "24bfe5d428e7ee508dcbeb1e27b7f53697d287febd6d881946b7c2a9f3de44a8",
         "ci/consumers/npm/video-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -3517,7 +3510,7 @@
       "pkId": "PK56",
       "id": "ci/consumers/rightkit-video-project/src/main.rs",
       "files": {
-        "Cargo.toml": "2bc059021484274cb7f9bcb77571db0d15aed3ee693a3be0d536b61028d998fe",
+        "Cargo.toml": "ade8376b2c578a21726912edca2f8d540ce45f14f84857ab10f056add7e4eaaa",
         "README.md": "091fcdf702be270365d6051dcd003549dc086f625f6f6a9fc288cc8ef1699c2c",
         "src/main.rs": "4e4aa0e429b5619e48c8e8fa98d18259c8e3993f6cf308db86b0394eaf4dacd3"
       }
@@ -3535,7 +3528,7 @@
       "pkId": "PK58",
       "id": "ci/consumers/rightkit-reframe/src/main.rs",
       "files": {
-        "Cargo.toml": "109546fac9154ff897bac2f7438edf3881c916ee9874e252115bbab8eb75374e",
+        "Cargo.toml": "07e9c1ef23a0dcef82b4ccf8daa298f4d2cd220ca3ed10861adb6de8d4cbc388",
         "README.md": "375309718b38c6fac678d543e50013cc1b6cd598a4f1c9124912ef70063957a0",
         "src/main.rs": "d496b52275c2f1d8ff2e810bf8061672f337e100d751165486932271395ba5c7"
       }
@@ -4361,7 +4354,7 @@
       "pkId": "PK213",
       "id": "ci/consumers/rightkit-agent-local-models/src/main.rs",
       "files": {
-        "Cargo.toml": "93def04259b9526c0abeec7057e792485dbcc5d0d92dd75fb4cb963c01418386",
+        "Cargo.toml": "5f8cc03d8030d2c06d8e1f6ca98b011ac9267e1c070a7206253ad1f12138b06d",
         "README.md": "358c9b31e697f80dcb116ab7a7799c5f0ebe499a4bf4573004706bc152c8acf2",
         "src/main.rs": "ddc56e127ab10e25a51cbe8cb00aa2486da1a3cc2c1fa401b461f285b9b29ce6"
       }
@@ -4940,7 +4933,7 @@
       "files": {
         "Cargo.toml": "8c60adfaecd6f8780bee172aa4b6abddebcace783db93df3a3f6ae4d97e34e40",
         "README.md": "c544bccdacea27cd6ac02a9a3c368410799b80207f17a3d11c4e3725d0405d85",
-        "src/main.rs": "a32a85eb8d0f819a2d57380a6c01d3d4430e6f04546f28f2f94d0e0c61aad95c"
+        "src/main.rs": "5e823f05e54a81f94fe2197d8fbe029230a8a6f7658ce165955755cf3cafb578"
       }
     },
     "rightkit-mail-engine": {
@@ -5266,6 +5259,24 @@
         "Cargo.toml": "fdf528cc8f719ce69cb07b789e6f76eecb2bc6d78c13ccaaf4c791167d4ef4a2",
         "README.md": "8384423d200655adb668b0e010faed91e584655fa6b81328bad69ef8aff7e765",
         "src/main.rs": "0abca8b9cc6b392b22e1e89be61c285d9974c080814f9f50ecfa07f4489d8acd"
+      }
+    },
+    "rightkit-edit-plan": {
+      "pkId": "PK299",
+      "id": "ci/consumers/rightkit-edit-plan/src/main.rs",
+      "files": {
+        "Cargo.toml": "a8434e7b0d475f952277c1c25b1595a97d0b72bda36b2cb6e7fd96dee61f5b80",
+        "README.md": "8fc2b2dfe1b329d0014e7ace9198039e0bf727800d2dda918d524726d94a777a",
+        "src/main.rs": "24adb185bd056c4345503d1a46d78e2df602567af77170ae44e7eea6137e79c9"
+      }
+    },
+    "rightkit-preview": {
+      "pkId": "PK305",
+      "id": "ci/consumers/rightkit-preview/src/main.rs",
+      "files": {
+        "Cargo.toml": "e663a114fd6d1e8539dd846348cd1dfca68a90710b811b3ab5396ab80a9875bc",
+        "README.md": "2ea5f1cb0ac4ca0c26ec0c566338f4bb3f955bb66006697d138746bfaba2fd04",
+        "src/main.rs": "41b7ab49d4270eee2a103bc937b9462a59322164954d6a74de2b38f7b972a64c"
       }
     }
   }

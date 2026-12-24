@@ -1,0 +1,66 @@
+[package]
+name = "rightkit-preview"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Embedded preview player for video projects: decoded, composited frames and audio under one clock, the Tauri commands that drive it, and the check on which files the page may be given."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_preview"
+path = "src/lib.rs"
+
+[features]
+default = []
+# `commands`: the Tauri commands, their media grants and the `rightkit-playback` host.
+tauri = ["dep:tauri", "dep:rightkit-playback", "dep:rightkit-child-process"]
+
+[dependencies]
+rightkit-audio = { version = "0.4.7", path = "../rightkit-audio", default-features = false, features = ["playback"] }
+rightkit-compose = { version = "0.2.4", path = "../rightkit-compose", default-features = false, features = ["native"] }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"] }
+rightkit-timeline = { version = "0.1.0", path = "../rightkit-timeline" }
+rightkit-video-project = { version = "0.1.5", path = "../rightkit-video-project" }
+rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process", default-features = false, optional = true }
+rightkit-playback = { version = "0.3.2", path = "../rightkit-playback", features = ["tauri"], optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", default-features = false, features = ["protocol-asset"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[package.metadata.rightkit]
+continuous = "held-resource"
+
+[[package.metadata.rightkit.resources]]
+api = "open_project_with / open_file"
+file = "src/prefetch.rs"
+holds = ["thread", "memory"]
+scale = "one decode worker and 6 render workers per open session, a 30-frame full-HD decode bus and a 30-frame composed-frame cache"
+release = "Drop of the Session (stops and joins every worker)"
+
+[[package.metadata.rightkit.resources]]
+api = "open_project_with / open_file"
+file = "src/audio.rs"
+holds = ["thread", "memory"]
+scale = "one mix feeder thread and one OutputSession per session with audio; one decoded window of at most 2 s"
+release = "Drop of the Session (stops and joins the feeder)"
+
+[[package.metadata.rightkit.resources]]
+api = "Playback::refresh"
+file = "src/playback.rs"
+holds = ["memory"]
+scale = "at most one open session, plus the one replacing it while it is built"
+release = "Playback::close or Drop"
+
+[[package.metadata.rightkit.resources]]
+api = "open_project_with"
+file = "src/session.rs"
+holds = ["memory"]
+scale = "one entry per verified source file version"
+release = "process exit"
+static_note = "VERIFIED_SOURCES holds a path, size, mtime and id per source file the person opened in this run; no thread and no handle"

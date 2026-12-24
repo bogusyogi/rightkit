@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Additive, moved from a host, not compiled: `deep_link::register_required_scheme`. (bogusyogi/coderight#567)
+
 ## 0.1.3
 
 - Add `Route`, `check_route`, `is_uuid_or_hex_id` and `is_slug`: validation of `<scheme>://<kind>/<id>` links against the host's list of kinds, moved from an app.

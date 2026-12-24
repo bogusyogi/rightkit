@@ -3,6 +3,11 @@ import { useAppStore } from "../store/index.js";
 import { initialOf, unreadFor } from "../lib/mail.js";
 import { setPref } from "../lib/preferences.js";
 
+/** The unread badge of an account: none while it has an error, and none at zero. */
+function badgeCount(unread: number, error: string | null): number | undefined {
+  return error || unread <= 0 ? undefined : unread;
+}
+
 export function useAccountSwitcher() {
   const accounts = useAppStore((s) => s.accounts);
   const activeAccount = useAppStore((s) => s.activeAccount);
@@ -43,6 +48,8 @@ export function useAccountSwitcher() {
       active: a.id === activeAccount,
       error: a.last_error,
       unread: unreadFor(counts, a.id),
+      /** The unread count to show, or undefined: an account error takes the place of the count, and zero is not shown. */
+      badge: badgeCount(unreadFor(counts, a.id), a.last_error),
       muted: notifyAccounts[a.id] === false,
       pick: () => pick(a.id),
       toggleMute: () => toggleMute(a.id),

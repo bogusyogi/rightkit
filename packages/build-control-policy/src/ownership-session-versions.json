@@ -35,7 +35,7 @@
     "@rightkit/issues-tracker": "0.1.0",
     "@rightkit/legal": "0.6.5",
     "@rightkit/legal-ui": "0.4.2",
-    "@rightkit/library-ui": "0.3.0",
+    "@rightkit/library-ui": "0.4.0",
     "@rightkit/license": "0.3.7",
     "@rightkit/lint": "0.2.4",
     "@rightkit/logs": "0.1.10",
@@ -62,7 +62,7 @@
     "@rightkit/vault-extension-core": "0.3.0",
     "@rightkit/vault-ui": "0.2.0",
     "@rightkit/vault-web": "0.3.0",
-    "@rightkit/video-ui": "0.2.2",
+    "@rightkit/video-ui": "0.3.0",
     "@rightkit/waitlist-worker": "0.1.2",
     "@rightkit/workspace-ui": "0.5.0"
   },
@@ -721,7 +721,8 @@
       "0.2.0"
     ],
     "@rightkit/video-ui": [
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
     ],
     "@rightkit/waitlist-worker": [
       "0.1.0",
@@ -802,7 +803,7 @@
     "rightkit-agent-gateway": "0.4.1",
     "rightkit-agent-host-traits": "0.1.3",
     "rightkit-agent-learning": "0.2.0",
-    "rightkit-agent-local-models": "0.1.7",
+    "rightkit-agent-local-models": "0.1.8",
     "rightkit-agent-orchestration": "0.2.0",
     "rightkit-agent-orchestration-handoff": "0.1.4",
     "rightkit-agent-plugins": "0.2.0",
@@ -897,6 +898,7 @@
     "rightkit-docs": "0.1.9",
     "rightkit-doctor": "0.2.0",
     "rightkit-document-workspace": "0.4.0",
+    "rightkit-edit-plan": "0.1.0",
     "rightkit-elevated-service": "0.1.0",
     "rightkit-email-alias": "0.1.0",
     "rightkit-embed": "0.7.2",
@@ -981,6 +983,7 @@
     "rightkit-policy-rules": "0.1.1",
     "rightkit-power": "0.2.1",
     "rightkit-presence": "0.1.3",
+    "rightkit-preview": "0.1.0",
     "rightkit-privileged-helper": "0.3.0",
     "rightkit-profile": "0.1.3",
     "rightkit-prompt-recipes": "0.3.0",
@@ -1492,7 +1495,8 @@
       "0.1.3",
       "0.1.4",
       "0.1.5",
-      "0.1.6"
+      "0.1.6",
+      "0.1.7"
     ],
     "rightkit-agent-orchestration": [
       "0.1.6",

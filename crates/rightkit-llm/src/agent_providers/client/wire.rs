@@ -290,7 +290,12 @@ pub(crate) fn incomplete_output_error(
 /// sequence has observable-effect risk, so it remains typed failure instead
 /// of being replayed or completed synthetically.
 pub(crate) fn can_continue_incomplete(turn: &CompletedTurn) -> bool {
-    turn.tool_calls.is_empty() && !turn.text.trim().is_empty()
+    // A failure the provider reported is not a cut-off reply: asking again is a second paid request.
+    let failed = turn
+        .finish_reason
+        .as_deref()
+        .is_some_and(|reason| reason.starts_with("error: "));
+    !failed && turn.tool_calls.is_empty() && !turn.text.trim().is_empty()
 }
 
 pub(crate) fn merge_continuation(

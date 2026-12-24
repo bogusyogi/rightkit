@@ -247,6 +247,22 @@ pub fn scheme_owner(scheme: &str, executable: &std::path::Path) -> SchemeOwner {
     }
 }
 
+/// [`register_scheme`] to the running executable, for a host that cannot start without the
+/// scheme: `report` is told of a failure and the error is returned for start-up to stop on.
+///
+/// # Errors
+///
+/// The running executable is unknown, or the scheme could not be registered.
+pub fn register_required_scheme(
+    scheme: &str,
+    report: impl FnOnce(&std::io::Error),
+) -> std::io::Result<()> {
+    std::env::current_exe()
+        .and_then(|exe| register_scheme(scheme, &exe).map_err(std::io::Error::other))
+        .map(|_| ())
+        .inspect_err(report)
+}
+
 /// Remove the current user's registration of `scheme`, only when it is `executable`'s own.
 /// `Ok(false)` means there was nothing of ours to remove.
 pub fn unregister_scheme(scheme: &str, executable: &std::path::Path) -> Result<bool, String> {

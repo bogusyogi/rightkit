@@ -105,8 +105,8 @@ export { backdropDismissProps, onEnterKey, removalDialogProps, useFocusWhen } fr
 export { featureChipState, readSyncPair, syncChipState } from "./status-chips.js";
 export type { SyncChipState } from "./status-chips.js";
 export type { RemovalDialogProps } from "./form-handlers.js";
-export { bridgeChannelLabels } from "./device-sync.js";
-export type { BridgeChannelLabels } from "./device-sync.js";
+export { bridgeChannelLabels, deviceSyncRows } from "./device-sync.js";
+export type { BridgeChannelLabels, SyncRows, SyncRowsStatus, SyncRowsWords } from "./device-sync.js";
 export { micSelectionLabel } from "./mic-device-options.js";
 export type { MicSelectionLabels } from "./mic-device-options.js";
 export { useResolvedMicLabel } from "./mic-devices.js";

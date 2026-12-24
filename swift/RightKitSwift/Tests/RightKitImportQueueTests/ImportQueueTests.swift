@@ -29,6 +29,23 @@ private func config(legacyKey: String? = nil, maxFileBytes: Int = 1_000) -> Shar
     #expect(try reopened.pending().isEmpty)
 }
 
+@Test func drainKeepsAStagedFileUntilTheHandlerHasStoredIt() throws {
+    let cfg = config()
+    let staged = cfg.rootOverride!.appendingPathComponent("shared.m4a")
+    try Data("audio".utf8).write(to: staged)
+    let queue = SharedImportQueue(configuration: cfg)
+    let payload = PendingSharePayload(text: nil, fileURL: staged.absoluteString, typeIdentifier: "public.audio")
+    try queue.enqueue(payload)
+
+    queue.drain(file: { _, _ in false }, text: { _ in true })
+    #expect(FileManager.default.fileExists(atPath: staged.path))
+    #expect(try queue.pending().map(\.id) == [payload.id])
+
+    queue.drain(file: { _, _ in true }, text: { _ in true })
+    #expect(!FileManager.default.fileExists(atPath: staged.path))
+    #expect(try queue.pending().isEmpty)
+}
+
 @Test func legacyDefaultsQueueMigratesOnceWithStableIdsAndCorruptFileIsNotSkipped() throws {
     let cfg = config(legacyKey: "legacy.queue")
     // A pre-`id` payload: its identity must derive from content so a repeat migration is idempotent.

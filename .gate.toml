@@ -351,7 +351,13 @@ features = "diagnostics,window-errors"
 features = "execution"
 
 [workspace.rightkit-daemon]
-features = "engine-cli,remote-loopback"
+features = "app-client,engine-cli,remote-loopback"
+
+[workspace.rightkit-agent-task-contract]
+features = "cli"
+
+[workspace.rightkit-remote-run]
+features = "engine"
 
 [workspace.rightkit-fs]
 features = "fs,app-dirs,toolchain-lease,transaction,blake3,zip"

@@ -21,11 +21,13 @@ default = []
 engine-commands = ["dep:rightkit-engine-host", "dep:rightkit-transcript", "dep:rightkit-app-settings", "dep:rightkit-cache", "dep:rightkit-color", "dep:rightkit-db"]
 # Channel recipe validation (`channel_recipe`): checks a recipe body against the presets a render accepts (cut
 # presets, formats, caption styles, colour and audio ids). Moved from rightkit-pipeline. Adds rightkit-color.
-channel-recipe = ["dep:rightkit-color"]
+channel-recipe = ["dep:rightkit-color", "dep:rightkit-crypto"]
 # Portable project bundles (`bundle`): export and import of a project as a folder.
 bundle = ["dep:rightkit-media-gen-client", "dep:tempfile", "rightkit-fs/digest"]
 # The doctor rows of a video engine (`doctor_rows`). Adds rightkit-doctor and rightkit-color.
 doctor-rows = ["dep:rightkit-doctor", "dep:rightkit-color"]
+# Channel recipes: validation (`channel_recipe`, against the presets a render accepts), the saved library
+# (`recipe_library`) and, with `engine-commands`, the `recipe` run. Adds rightkit-color and rightkit-crypto.
 
 [dependencies]
 chrono = { version = "0.4", features = ["serde", "clock"] }
@@ -47,6 +49,7 @@ rightkit-media-gen-client = { version = "0.1.1", path = "../rightkit-media-gen-c
 tempfile = { version = "3", optional = true }
 rightkit-doctor = { version = "0.2.0", path = "../rightkit-doctor", optional = true }
 rightkit-db = { version = "0.5.12", features = ["bundled"], path = "../rightkit-db", optional = true }
+rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto", optional = true }
 
 # rightkit-typeset's citationberg 0.7.0 pins quick-xml 0.38.4 (RUSTSEC-2026-0194, RUSTSEC-2026-0195); a [patch] does not reach
 # dependents, so every workspace that links rightkit-typeset carries the same vendored fix (vendor/citationberg/VENDORED.md).

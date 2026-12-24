@@ -8,9 +8,11 @@ const recipeId = 'video-ui-root-export-consumer';
 const result = { recipeId, schemaVersion: 1, ok: false, host: { platform: process.platform, arch: process.arch, node: process.version }, artifact: null, scenarios: [], errors: [], nativeHostQualified: false };
 const failure = error => ({ name: error?.name ?? 'Error', message: String(error?.message ?? error) });
 const required = name => { assert(process.env[name], `${name} is required`); return process.env[name]; };
-const surface = [".", "./app", "./app.css", "./package.json", "./styles.css", "./tauri", "./workspace"];
-const expected = ["installVideoHost", "videoHost", "TimelineEditorView", "Timeline", "NativePlayer", "engineCall", "projectShow", "timecode"];
-const appExpected = ["DesktopWorkspace", "Home", "SettingsView", "SourcesView", "AutoEditView", "ShortsView", "ExportsView", "OnboardingGate", "configureLegal", "setHostAppName", "hostAppName", "themeStore", "shellBridge", "mediaAdapters", "logs", "licenseClient", "updates", "useDemo", "demoStatus", "pickFolder", "videoAppHost", "installVideoHost", "TimelineEditorView"];
+const surface = [".", "./app", "./package.json", "./tauri", "./workspace"];
+const expected = ["installVideoHost", "videoHost", "useStagePlayback", "useNativePlayback", "engineCall", "projectShow", "timecode"];
+const appExpected = ["themeStore", "shellBridge", "mediaAdapters", "logs", "licenseClient", "createUpdates", "createModelsBackend", "createHostSettingsBackend", "setPickerWords", "useDemo", "demoStatus", "pickFolder", "videoAppHost", "installVideoHost"];
+// Screens and wording belong to the host: none of these may return.
+const gone = ["DesktopWorkspace", "Home", "SettingsView", "OnboardingGate", "TimelineEditorView", "Timeline", "NativePlayer", "configureLegal", "setHostAppName", "framingLabel", "CAPTION_STYLES", "phaseLabel"];
 
 try {
   const archive = path.resolve(required('RIGHTKIT_CONSUMER_ARTIFACT'));
@@ -38,10 +40,10 @@ try {
   await run('root-export-resolves-and-exposes-reviewed-names', async () => {
     assert.equal(manifest.name, '@rightkit/video-ui');
     assert.deepEqual(Object.keys(manifest.exports ?? {}).sort(), surface);
-    // The root entry stays the editing components over a host: no app shell there.
+    // The root entry is editor logic over a host: no screens or wording there.
     const mod = await import(provenance.entries['@rightkit/video-ui']);
     for (const key of expected) assert.ok(key in mod, `missing root export ${key}`);
-    for (const gone of ["setHostAppName", "hostAppName", "Home", "SettingsView", "DesktopWorkspace"]) assert.ok(!(gone in mod), `app shell export ${gone} is on the root entry`);
+    for (const key of gone) assert.ok(!(key in mod), `screen export ${key} is on the root entry`);
     assert.throws(() => mod.videoHost(), /installVideoHost/);
     const calls = [];
     const appCalls = [];
@@ -67,8 +69,7 @@ try {
       assert.equal(state.jobs.r1?.status, 'running', `${prefix}.job not folded`);
     }
     assert.equal(mod.generationEventName('genright.import'), 'media_gen.import');
-    // The app entry is a superset of the root (one module instance) with CutRight's pages and services over the
-    // host's app part.
+    // The app entry is a superset of the root (one module instance) with the app services over the host's app part.
     const appMod = await import(provenance.entries['@rightkit/video-ui/app']);
     const workspaceMod = await import(provenance.entries['@rightkit/video-ui/workspace']);
     for (const key of ['useVideoProjects', 'useVideoAssembly', 'useProgress', 'useVideoWorkspace', 'useVideoUpdateBusy', 'progressViewModel', 'renderFraction']) {
@@ -123,6 +124,7 @@ try {
     assert.deepEqual(workspaceMod.phraseHighlight('the Phrase here', 'phrase'), { before: 'the ', match: 'Phrase', after: ' here' });
     assert.equal(workspaceMod.phraseHighlight('the Phrase here', '  '), null);
     for (const key of appExpected) assert.ok(key in appMod, `missing app export ${key}`);
+    for (const key of gone) assert.ok(!(key in appMod), `screen export ${key} is on the app entry`);
     assert.equal(appMod.installVideoHost, mod.installVideoHost);
     assert.throws(() => appMod.videoAppHost(), /no `app` part/);
     mod.installVideoHost({
@@ -138,8 +140,6 @@ try {
     assert.deepEqual(await appMod.demoStatus(), { enabled: false });
     assert.equal(await appMod.pickFolder('Open project'), '/picked/Open project');
     assert.deepEqual(appCalls, [['demo_status', null]]);
-    appMod.setHostAppName('Host');
-    assert.equal(appMod.hostAppName(), 'Host');
     // The Tauri host builds without touching Tauri and carries every part, the app part included.
     const tauriMod = await import(provenance.entries['@rightkit/video-ui/tauri']);
     const tauriHost = tauriMod.tauriVideoHost();

@@ -64,8 +64,8 @@ pub use bundle::{
 pub use diagnostics::{init_diagnostics, Diagnostics, DiagnosticsConfig, CRASH_SUBDIR, LOG_SUBDIR};
 pub use hang::{run_off_thread, HangEvent, HangOptions, HangWatchdog, Heartbeat};
 pub use hook::{
-    attach_report_sink, capture_native_for_pid, fallback_crash_dir, install_panic_hook,
-    install_process_hook, record_helper_exit, record_report, recording_enabled,
+    attach_report_sink, capture_native_for_pid, crash_dir_in, fallback_crash_dir,
+    install_panic_hook, install_process_hook, record_helper_exit, record_report, recording_enabled,
     set_recording_enabled, CaughtPanicScope, CrashConfig, ProcessKind,
 };
 pub use log_sink::log_line_config;

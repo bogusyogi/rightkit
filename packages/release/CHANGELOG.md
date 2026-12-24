@@ -4,6 +4,9 @@
 - Added `release-truth.mjs`: `releaseVersionProblems` (one version in package.json, release config, Tauri config and Cargo manifests) and `releaseChannelProblems` (installer and updater key prefixes, `.sig` pairing, installer names, DMG and Windows signing inclusion). Moved from an app. Not run.
 
 ## 0.6.120-rc.37
+- Fixed: the manifest a `runtime-manifest` sidecar writes for a bundle with FFmpeg now carries `ffmpeg`, `license`, `provenance` and `components` from the staged catalog rows; it listed only files and the ONNX identity. Not run.
+- Added `templates/nsis-kill-tree.nsh`: opt-in `installerHooks` file that ends the app's process tree before install. Moved from a host; an app that does not name it installs as before. Not compiled with makensis or run.
+- Fixed, not tested: `license-notices npm` takes a `LICENCE` file as well as a `LICENSE` one, and reads the files of every installed version, not only the first. An app's committed notices change on its next run. (audit mailright-014-1)
 - Fixed: when the tag did not exist yet, a GitHub release was created on the branch head, not on the commit it was sealed from, so the tag and source archives could show other code than the binaries. It is now created at the sealed commit. A tag that already exists elsewhere is not yet refused. Not compiled. (audit rightpass-009-5)
 - Fixed: a `registryMax` in `ownership-mandatory-set.json` left behind its `min` was caught only by a unit test; RightKit's preflight now refuses it (`mandatory-floors`, bogusyogi/rightkit#2111). Not compiled.
 - Fixed: the RightKit drift report and `rightkit-drift.mjs --apply` skipped pre-release pins such as `0.6.120-rc.5`, and raising `0.6.120` could also rewrite an `-rc` pin of it. Pre-release pins are now read, ordered by their number and written whole. Not compiled.

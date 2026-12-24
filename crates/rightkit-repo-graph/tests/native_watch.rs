@@ -57,6 +57,24 @@ fn native_backend_reports_created_and_modified_source_files() {
         "no native event for a modified file"
     );
 
+    // A refresh that could not read a file has it reported once more, though it did not change.
+    watcher
+        .reconcile_now(|_| Ok(()))
+        .expect("snapshot succeeds");
+    watcher.mark_unread(["src"]);
+    let again = watcher
+        .reconcile_now(|_| Ok(()))
+        .expect("snapshot succeeds");
+    for file in ["src/added.rs", "src/lib.rs"] {
+        assert!(
+            again.iter().any(|event| event.path == file),
+            "{file} is not reported again: {again:?}"
+        );
+    }
+    let settled = watcher
+        .reconcile_now(|_| Ok(()))
+        .expect("snapshot succeeds");
+    assert!(settled.is_empty(), "reported without end: {settled:?}");
     watcher.shutdown().expect("watcher shuts down");
     let _ = fs::remove_dir_all(&root);
 }

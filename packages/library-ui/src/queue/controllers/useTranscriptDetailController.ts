@@ -9,7 +9,7 @@ import {
   normalizeFindQuery,
   transcriptEntries,
 } from "../../reader/find.js";
-import { textForTab, type DetailTab } from "../../reader/ReaderParts.js";
+import { textForTab, type DetailTab } from "../../reader/text.js";
 import { formatInvokeError } from "../lib/errorMessage.js";
 import { useFlash } from "../lib/flash.js";
 import { isTerminalStage } from "../lib/jobState.js";

@@ -21,6 +21,20 @@
 - `finishing` and, under `engine-commands`, `cmd::colour` (`colour.get`, `colour.set`, `colour.scopes`, `colour.chain`), moved from CutRight: settings precedence (project, recipe, app), the burn and caption-style rules, framing approval, the saved encoder and the finishing filters. The application passes its app-wide keys, default presets, refusal words and cache cap. `engine-commands` now adds `rightkit-color`.
 - Security: `colour.chain` saved its FFmpeg filter text under the project's `.cache`, which an imported project can carry, and `media.thumbnail` passed it to FFmpeg. The chain is now saved under the application's data folder, keyed by project folder; a project's own `.cache/colour-chains` is ignored. Not compiled.
 
+- New (moved from CutRight): `recipe_library`, the `recipes.*` library over a `LibraryHost` (`channel-recipe`); `recipe`, the resumable `recipe.run` / `status` / `cancel` over a `RecipeHost` (`engine-commands` and `channel-recipe`); `cmd::probe`, `source.probe`; `channel_recipe::{project_recipe, ProjectRecipe, FINISHING_KEYS}`; `render::{FORMATS, format_preset, format_aspect}`. Schema id, defaults and card limits come from the application. Fixed: the library lock held only inside one process, so two processes saving at once could lose a write despite `expect_version`; it is now a file lock. A recipe's `lut_path` on a network share is refused at save and apply, so applying one no longer sends the person's sign-in to it (needs `rightkit-fs` 0.5.6). A damaged asset journal or probe cache no longer panics the engine. A corrupt library file or `recipe_ref` message now starts "project data is corrupt: ".
+
+## 0.1.5 (unpublished)
+
+- `batch`: a cover chosen by another process during a long QA was overwritten, image and record. The cover is read again after QA and checked under the state lock before anything is written. Not compiled.
+- Security, `batch`: a `lut_path` in a project's settings naming a network share made `batch.status` contact that server with the person's sign-in. It is refused before the disk is asked, unless it lies in the project folder. Needs rightkit-fs 0.5.6. Not compiled.
+- `batch`: on a network-share project spelled with `..`, a render was saved by its `\\server` path and the batch then refused to load. It is saved relative to the project, and a state file that would not load is not written. Not compiled.
+- `batch`: two engine processes writing one batch state file could drop each other's change (a chosen cover, an output's state). Writes now take a lock file beside the state files. Not compiled.
+- New, additive: `reuse::existing_render` finds a finished render whose record still binds it to the revision, finishing and bytes a new render would have. Moved from CutRight's engine. Not compiled.
+- Requires `rightkit-fs` 0.5.6: the sweep of 0.5.3 to 0.5.5 does not check the computer, so it could remove a temp another computer on a shared folder was still writing.
+- A render, ingest or still render killed midway left its temp file, which can be very large, in the project for good. The next run into that folder now removes it, unless the computer was restarted in between: then it stays. Temps left by earlier versions stay. A project copy or bundle that skips temp files must also skip names with `.rkowned-`. Not compiled.
+- Security: a batch state file, which an imported project can carry, could name a cover or output key outside the batch, so choosing a new cover deleted or wrote that file. Such a state file is now refused. Not compiled.
+- `source::VerifiedSources` re-checks a source without re-hashing an unchanged file (moved from CutRight's preview). `tools::bundled_title_font(resource_dir)` and `tools::TITLE_FONT_RELATIVE_PATH` are available without `engine-commands`.
+
 ## 0.1.4 (unpublished)
 
 - `batch` under `engine-commands` owns delivery state, resume, finishing pins, QA evidence matching, and covers. Hosts keep their existing schema string and supply settings, render, QA, and thumbnail integrations. Manifests written before finishing pins still load.

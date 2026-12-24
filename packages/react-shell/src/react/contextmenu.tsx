@@ -122,6 +122,11 @@ export interface ContextMenuProps {
   exitClassName?: string;
   /** Called once when an exit animation starts (only when `exitMs` > 0). */
   onExitStart?: () => void;
+  /**
+   * Stop clicks in the menu from reaching the owner's React handlers. A portal's events bubble through the React tree,
+   * so a click on a row would otherwise run the handler of the element that opened the menu. Default false.
+   */
+  isolateClicks?: boolean;
 }
 
 const enabled = (items: readonly MenuItem[]) => items.map((item, i) => (item.disabled ? -1 : i)).filter((i) => i >= 0);
@@ -153,6 +158,7 @@ export function ContextMenu({
   exitMs = 0,
   exitClassName = "is-closing",
   onExitStart,
+  isolateClicks = false,
 }: ContextMenuProps) {
   const autoFocus = takeFocus ?? autoFocusProp;
   // Shortcut labels are drawn for the shell's platform; outside a provider `Kbd` falls back to the host.
@@ -311,7 +317,7 @@ export function ContextMenu({
   const exitStyle = exitMs > 0 ? ({ "--rk-menu-exit-ms": `${exitMs}ms` } as React.CSSProperties) : undefined;
   const Row = itemAs;
 
-  return createPortal(
+  const menu = createPortal(
     <>
       <div
         className={cx("rk-menu-scrim", scrimClassName, slots?.scrim, closing && exitClassName)}
@@ -358,6 +364,9 @@ export function ContextMenu({
     </>,
     document.body,
   );
+  if (!isolateClicks) return menu;
+  // The wrapper has no box (display: contents); it only sits in the React tree, where the portal's clicks bubble.
+  return <span style={{ display: "contents" }} onClick={(event: ReactMouseEvent) => event.stopPropagation()}>{menu}</span>;
 }
 
 export interface OpenMenu<T> {

@@ -913,6 +913,10 @@ pub fn open_in_place_of(
 
 /// [`reveal`] naming why, for the guard.
 pub fn reveal_with(app: &AppHandle<Wry>, label: Option<&str>, source: RevealSource) {
+    // Asked before anything is built: a forbidden reveal must not bring a destroyed window back.
+    if reveal_mode(app, source) == RevealMode::Forbidden {
+        return;
+    }
     let main = app.state::<ShellState>().main_label.clone();
     let label = label.unwrap_or(&main);
     if let Some(w) = app

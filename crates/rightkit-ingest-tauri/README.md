@@ -26,6 +26,9 @@ agreement or sync zone.
 A program that calls `startup::hold_single_instance` or `contract::app_data_root` before `start`
 calls `shell_config::install` first.
 
+`contract::work_paths(root)` names the folder and files under a data root that change when the user
+makes new work, for a private tester entry point that protects the real data.
+
 The app keeps `tauri.conf.json`, its capability files, its build script, its icons and its direct
 dependencies on the Tauri plugins those capability files name.
 

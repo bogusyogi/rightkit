@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Written, not compiled. Added: `AiAction::default_prompt`, the model instruction for each AI action, for `host::AiConfig::prompt`. Moved from MailRight.
 - Fix: with more than 100 outbox rows a due message could stay unsent; the drains now read every row. Not compiled. (audit viewright-004-4)
 - Fix: a label deleted in Gmail or in the app stayed listed. The label list is now read again every 15 minutes, and a label deleted in the app is removed at once. Not compiled. (audit viewright-004-7)
 - Added: `people.merge_contacts` (account, contact, duplicates). `people.update_contact` keeps the labels of numbers and addresses. Not compiled. (audit 029-1)

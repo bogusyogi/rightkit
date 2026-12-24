@@ -72,6 +72,25 @@ export function checkRuntimeBundleOutput(root, output, io = fs) {
   }
 }
 
+// What a bundle's FFmpeg programs are & where they came from, read from the staged rows (catalog values only).
+// A bundle without FFmpeg adds nothing to its manifest.
+function ffmpegProvenance(rows, base) {
+  const bundled = rows.filter((item) => item.path?.startsWith(base));
+  const programs = bundled.filter((item) => item.kind === "ffmpeg");
+  if (!programs.length) return {};
+  const provenance = {};
+  const components = new Map();
+  const add = (name, version, license, source) => components.set(`${name} ${version}`, { name, version, license, ...source });
+  for (const item of programs) {
+    provenance[item.name] = { version: item.version, catalogueRow: item.catalogRow, sha256: item.sha256, bytes: item.sizeBytes, contentSha256: item.catalogContentSha256, sourceUrl: item.sourceArchive?.url, sourceSha256: item.sourceArchive?.sha256 };
+    add("FFmpeg", item.version, item.license);
+    for (const part of item.components ?? []) add(part.name, part.version, part.licenseSpdx, { sourceUrl: part.sourceUrl, sourceSha256: part.sourceSha256 });
+  }
+  for (const item of bundled) if (item.kind === "onnxruntime" || item.kind === "native-library") add(item.library ?? item.catalogRow.split("-")[0], item.version, item.license);
+  const ffmpeg = programs.find((item) => item.name === "ffmpeg");
+  return { ffmpeg: ffmpeg?.version, license: programs[0].license, provenance, components: [...components.values()] };
+}
+
 export function planRuntimeBundle({ root, dir, target, identity, catalogRow, rows, io = fs }) {
   checkRuntimeBundlePath(root, dir, io);
   if (!identity || ![identity.version, identity.variant, identity.catalogRow].every((v) => typeof v === "string" && v.trim() === v && v)) fail("invalid ONNX identity");
@@ -134,5 +153,5 @@ export function planRuntimeBundle({ root, dir, target, identity, catalogRow, row
   walk(bundle);
   const files = [...listed.values()].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   const arch = { x86_64: "x64", aarch64: "arm64", universal: "universal" }[target.arch];
-  return { schema: 1, platform: `${target.os}-${arch}`, onnxruntime: { version: identity.version, variant: identity.variant, catalogRow: identity.catalogRow }, files };
+  return { schema: 1, platform: `${target.os}-${arch}`, onnxruntime: { version: identity.version, variant: identity.variant, catalogRow: identity.catalogRow }, ...ffmpegProvenance(rows, base), files };
 }

@@ -100,6 +100,14 @@ pub struct AutostartClaim {
     _lock: FileLock,
 }
 
+/// The file name of a daemon's discovery record in the app's state folder.
+pub const PORT_FILE: &str = "daemon.port";
+
+/// Where the discovery record is; `None` when the app has no state folder.
+pub fn port_file_in(state_root: Option<PathBuf>) -> Option<PathBuf> {
+    Some(state_root?.join(PORT_FILE))
+}
+
 /// One app's daemon, as found through its discovery record.
 #[derive(Debug, Clone)]
 pub struct AppDaemon {

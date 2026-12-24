@@ -2,9 +2,13 @@
 //! and the competing-solution results of an orchestrated task. The host keeps the command names, the
 //! permission check and the method names, and supplies the transport and the failure it answers.
 
+use std::fmt;
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+use crate::command_policy::GateRefusal;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,11 +81,25 @@ pub struct CompetingResults {
 pub struct DaemonRpc<E> {
     /// One blocking request to the daemon.
     pub call: fn(&'static str, Value) -> Result<Value, E>,
-    /// The failure for a `code` and message this module raises: `internal` or `bad-reply`.
+    /// The failure for a `code` and message this module raises: `internal`, `bad-reply` or
+    /// `not-allowed`.
     pub fail: fn(&'static str, String) -> E,
 }
 
 impl<E: Send + 'static> DaemonRpc<E> {
+    /// The failure of a command its gate refused: `not-allowed` with the refusal's text for a
+    /// caller that may not use it, and `switched_off()` for a feature the host has switched off.
+    pub fn refusal<C: fmt::Display>(
+        &self,
+        refusal: GateRefusal<C>,
+        switched_off: impl FnOnce() -> E,
+    ) -> E {
+        match refusal {
+            GateRefusal::NotAllowed(error) => (self.fail)("not-allowed", error.to_string()),
+            GateRefusal::Disabled => switched_off(),
+        }
+    }
+
     async fn run(&self, family: &str, method: &'static str, params: Value) -> Result<Value, E> {
         let call = self.call;
         tauri::async_runtime::spawn_blocking(move || call(method, params))

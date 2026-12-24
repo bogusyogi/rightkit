@@ -19,6 +19,9 @@
 //! - `channel_recipe` (feature `channel-recipe`): the typed check of a channel recipe body.
 //! - [`finishing`]: which finishing settings are in force, and the filters they turn into.
 //! - `doctor_rows` (feature `doctor-rows`): the data folder, resource, ffmpeg and HDR rows of `doctor`.
+//! - `channel_recipe` (feature `channel-recipe`): the typed checks of a channel recipe body and of a project's recipe.
+//! - `recipe_library` (feature `channel-recipe`): the saved, versioned `recipes.*` library.
+//! - `recipe` (features `engine-commands` and `channel-recipe`): the resumable `recipe.run` pass.
 //! - `cmd` (feature `engine-commands`): `projects.create`, `slot.fill`, `storage.status` and
 //!   `storage.clear` handlers.
 
@@ -28,6 +31,8 @@ pub mod batch;
 pub mod bundle;
 #[cfg(feature = "engine-commands")]
 pub mod captions;
+#[cfg(any(test, feature = "engine-commands"))]
+mod batch_rules;
 #[cfg(feature = "channel-recipe")]
 pub mod channel_recipe;
 #[cfg(feature = "engine-commands")]
@@ -45,9 +50,14 @@ pub mod loudness;
 pub mod place;
 pub mod probe;
 pub mod project;
+#[cfg(all(feature = "engine-commands", feature = "channel-recipe"))]
+pub mod recipe;
+#[cfg(feature = "channel-recipe")]
+pub mod recipe_library;
 pub mod reframe_track;
 pub mod relink;
 pub mod render;
+pub mod reuse;
 pub mod source;
 pub mod still;
 pub mod tools;
