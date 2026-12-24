@@ -1,6 +1,7 @@
 # Changelog
 ## 0.4.7
 
+- Additive, moved from a host. `fields::change_arg`, a setting change sent from elsewhere as a setter's argument. Not compiled.
 - Additive, moved from a host: `table`, a settings document and its command setters described as tables (`Table`, `Field`, `Shape`, `Entry`, `Rule`, `enum_shape!`). Not compiled or run.
 - Additive, moved from a host: `CheckedFile` (load and save of an owner-private settings file), `SettingsPaths`, `LoadOutcome`, `persist_change`; `CommandChannel` with `CommandPolicy`, `CommandHost` and `Outcome`; `PublishedCopy`; the setter, switch and threshold rules in `fields`; the JSON writers `push_json_*`; `insert_after`, `in_saved_order`, `known_order`, `set_shown` and `save_order`. Not compiled or run.
 - Additive, from a host, written, not compiled: `CommandQueue` (`QueueHost`, `QueueRefusal`, `Safer`) and `is_hidden_char`.

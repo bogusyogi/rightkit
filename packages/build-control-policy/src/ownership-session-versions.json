@@ -1014,7 +1014,7 @@
     "rightkit-terminal-ui": "0.3.0",
     "rightkit-text-polish": "0.1.5",
     "rightkit-theme": "0.1.2",
-    "rightkit-time": "0.1.5",
+    "rightkit-time": "0.1.6",
     "rightkit-timeline": "0.1.2",
     "rightkit-transcript": "0.4.2",
     "rightkit-transcript-library": "0.1.11",
@@ -2854,7 +2854,8 @@
     ],
     "rightkit-time": [
       "0.1.0",
-      "0.1.4"
+      "0.1.4",
+      "0.1.5"
     ],
     "rightkit-timeline": [
       "0.1.1"
