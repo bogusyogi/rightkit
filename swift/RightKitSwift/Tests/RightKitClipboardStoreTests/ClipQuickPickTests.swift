@@ -1,3 +1,4 @@
+#if os(macOS)
 import XCTest
 @testable import RightKitClipboardStore
 
@@ -13,3 +14,4 @@ final class ClipQuickPickTests: XCTestCase {
         XCTAssertEqual(ClipItem(id: "e", kind: .text, preview: "", createdAt: 0, lastUsedAt: 0).hint(orNamed: "Text"), "Text")
     }
 }
+#endif

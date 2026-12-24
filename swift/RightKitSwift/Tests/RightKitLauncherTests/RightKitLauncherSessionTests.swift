@@ -95,7 +95,9 @@ final class RightKitLauncherSessionTests: XCTestCase {
     func testAConfirmationStaysUntilItRunsOrTheTextChanges() {
         let session = session()
         var ran = 0
-        let row = { RightKitLauncherItem<Section>(id: "sure", section: .clipboard, .init("sure", nil, "")) { ran += 1 } }
+        let row = { @MainActor in
+            RightKitLauncherItem<Section>(id: "sure", section: .clipboard, .init("sure", nil, "")) { ran += 1 }
+        }
         session.confirm(row)
         XCTAssertEqual(session.items.map(\.id), ["sure"])
         session.activate()
