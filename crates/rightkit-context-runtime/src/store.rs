@@ -4155,6 +4155,24 @@ impl MemoryStore {
                 .strip_prefix(&format!("{scope_id}/"))
                 .unwrap_or(id)
                 .to_string();
+            let taken: Option<String> = self
+                .db
+                .lock()
+                .query_row(
+                    "SELECT content FROM memories WHERE id = ?1",
+                    rusqlite::params![id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| {
+                    self.persist_error(format!("quarantine restore lookup failed for {id}: {e}"))
+                })?;
+            if taken.is_some_and(|taken| taken != content) {
+                return Err(format!(
+                    "{id} was not restored: another text is stored under that id and would be \
+                     replaced; both are unchanged"
+                ));
+            }
             let tier: MemoryTier = serde_json::from_str(&tier_json).map_err(|e| {
                 self.persist_error(format!("quarantine restore tier invalid for {id}: {e}"))
             })?;
@@ -9963,7 +9981,9 @@ impl MemoryStore {
                         }
                     })
                     .map_err(|error| self.persist_error(error))?;
-            if let Some(hit) = near_duplicate.filter(|hit| !reviewed || hit.is_duplicate()) {
+            let near_duplicate =
+                near_duplicate.filter(|hit| !reviewed || (hit.exact && hit.is_duplicate()));
+            if let Some(hit) = near_duplicate {
                 if hit.is_duplicate() {
                     let existing_projection: Option<(String, String)> = tx
                         .query_row(
@@ -10111,6 +10131,23 @@ impl MemoryStore {
                         existing_id: hit.existing_id,
                     });
                 }
+                // Another text of the same name that waits there stays too.
+                let waiting: Option<String> = tx
+                    .query_row(
+                        "SELECT content FROM memory_quarantine WHERE id = ?1",
+                        rusqlite::params![id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| {
+                        self.persist_error(format!("admission conflict lookup failed: {e}"))
+                    })?;
+                let id = match waiting {
+                    Some(waiting) if waiting != content => {
+                        format!("{id}-{}", &crate::digest::digest_str(content)[7..19])
+                    }
+                    _ => id,
+                };
                 let now = crate::time::now_iso();
                 let tier_json =
                     serde_json::to_string(&tier).unwrap_or_else(|_| "\"Episodic\"".into());

@@ -437,3 +437,34 @@ fn a_push_of_the_same_text_names_the_memory_it_joined() {
     assert_eq!(third["status"], "deduplicated");
     assert_eq!(third["dedup"]["joinedTo"], first["memoryId"]);
 }
+
+#[test]
+fn texts_of_one_name_wait_in_quarantine_side_by_side_and_each_comes_back_whole() {
+    let (_dir, store) = hash_store();
+    put(&store, "original", &retention(30), SCOPE, &[]);
+    for days in [60, 90, 90] {
+        store
+            .try_put("changed", &retention(days), SCOPE, MemoryTier::Semantic)
+            .expect_err("a conflict");
+    }
+    let waiting = store.quarantined_ids();
+    assert_eq!(waiting.len(), 2, "{waiting:?}");
+    for id in &waiting {
+        assert!(store.restore_quarantined(id).unwrap());
+    }
+    assert_eq!(count(&store, "memories"), 3);
+    assert_eq!(count(&store, "memory_quarantine"), 0);
+}
+
+#[test]
+fn a_restore_never_replaces_another_text_of_the_same_name() {
+    let (_dir, store) = hash_store();
+    put(&store, "original", &retention(30), SCOPE, &[]);
+    store
+        .try_put("changed", &retention(60), SCOPE, MemoryTier::Semantic)
+        .expect_err("a conflict");
+    let changed = put(&store, "changed", PARAPHRASE, SCOPE, &[]);
+    assert!(store.restore_quarantined(&changed).is_err());
+    assert_eq!(count(&store, "memories"), 2);
+    assert_eq!(count(&store, "memory_quarantine"), 1);
+}
