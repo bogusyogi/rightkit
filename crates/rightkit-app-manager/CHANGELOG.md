@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- Additive, moved from a host: `apps_windows::installer_flow::Prompt::acts_unverified`, which buttons are worded as acting on an unverified package. Tests for Cancel and for each refusal of an unasked install. Not compiled or run.
 - Additive, moved from a host, not compiled: `PermissionCache::attention_changed`.
 - Additive, moved from a host: `apps_windows::installer_flow::{Prompt::choices, Prompt::has_buttons, Prompt::mark, Prompt::package_path, Mark}`, what each prompt's card offers. Not compiled.
 - Additive, moved from a host, not compiled: `cli::pages` (the command router over a hub's pages), `cli::dry_run_uninstall` and `cli::UNINSTALL_APPLY_UNIX_ONLY`.
