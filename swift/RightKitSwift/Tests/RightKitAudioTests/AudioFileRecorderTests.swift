@@ -44,7 +44,9 @@ struct AudioFileRecorderStateTests {
 
         init(url: URL) { self.url = url }
 
-        var currentTime: TimeInterval { 2.5 }
+        /// As `AVAudioRecorder`: 0 once it no longer records.
+        private var ended = false
+        var currentTime: TimeInterval { lock.withLock { ended ? 0 : 2.5 } }
         var onFinish: (@Sendable (Bool) -> Void)? {
             get { lock.withLock { _onFinish } }
             set { lock.withLock { _onFinish = newValue } }
@@ -59,11 +61,14 @@ struct AudioFileRecorderStateTests {
         func pause() { lock.withLock { calls.append("pause") } }
         func resume() -> Bool { lock.withLock { calls.append("resume") }; return !failResume }
         func stop() {
-            lock.withLock { calls.append("stop") }
+            lock.withLock { calls.append("stop"); ended = true }
             onFinish?(true)
         }
         func averagePowerDB() -> Float { power }
-        func simulateFinish(success: Bool) { onFinish?(success) }
+        func simulateFinish(success: Bool) {
+            lock.withLock { ended = true }
+            onFinish?(success)
+        }
         var callLog: [String] { lock.withLock { calls } }
     }
 
@@ -126,6 +131,30 @@ struct AudioFileRecorderStateTests {
         #expect(recorder.meterLevel == 0)
         #expect(h.activations == 1 && h.releases == 1)
         #expect(await recorder.stop() == nil, "stopping an idle recorder is a no-op")
+    }
+
+    @Test func aRecordingThatReachedTheCapHasTheLengthOfItsFile() async throws {
+        let h = Harness()
+        defer { h.cleanup() }
+        let recorder = h.recorder()
+        try await recorder.start(to: h.url)
+        try writeSilence(seconds: 3, to: h.url)
+        h.lock.withLock { h.backend }?.simulateFinish(success: true)
+        guard case let .endedBySystem(reason, recording)? = await nextEvent(recorder) else {
+            Issue.record("expected endedBySystem")
+            return
+        }
+        #expect(reason == .maximumDuration)
+        #expect(recording?.duration == 3)
+    }
+
+    private func writeSilence(seconds: Double, to url: URL) throws {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let frames = AVAudioFrameCount(16_000 * seconds)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        try? FileManager.default.removeItem(at: url)
+        try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
     }
 
     @Test func deniedPermissionFailsBeforeTouchingTheSession() async {

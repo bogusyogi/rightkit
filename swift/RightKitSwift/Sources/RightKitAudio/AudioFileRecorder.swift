@@ -326,7 +326,7 @@ public final class AudioFileRecorder: @unchecked Sendable {
         guard let (recorder, signal, sessionMonitor, pump) = taken else { return nil }
         pump?.cancel()
         sessionMonitor?.stop()
-        let duration = recorder.currentTime
+        let running = recorder.currentTime
         let url = recorder.url
         recorder.stop()
         if let signal { await signal.wait(timeout: configuration.finalizeTimeout) }
@@ -338,7 +338,14 @@ public final class AudioFileRecorder: @unchecked Sendable {
         }
         let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
         guard size > 0 else { return nil }
+        // A recorder that ended by itself (duration cap, interruption) reports 0: the file has the length.
+        let duration = running > 0 ? running : Self.seconds(in: url) ?? 0
         return AudioRecording(url: url, duration: duration, byteCount: size)
+    }
+
+    private static func seconds(in url: URL) -> TimeInterval? {
+        guard let audio = try? AVAudioFile(forReading: url), audio.processingFormat.sampleRate > 0 else { return nil }
+        return Double(audio.length) / audio.processingFormat.sampleRate
     }
 
     private func recorderFinished(token finishedToken: Int, success: Bool) {
