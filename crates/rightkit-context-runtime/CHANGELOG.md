@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Fixed (privacy): deleting or quarantining a memory left its full text in the search index, and deleting left its link targets. Both now go with the row. Index rows left by earlier deletions stay until a `reindex`; the immutable record of what an agent pushed is still removed only by erase or purge. Not compiled.
 - Fixed: rewriting a memory without naming an authority or influence reset them to `A2` and `reference`, and `curate` also turned the record into a plain `consolidated_memory`. A rewrite now keeps what is stored, and `curate` leaves `adapt` records alone. Not compiled.
 - Fixed (data loss): a memory restored from quarantine came back as a plain `memory` record, so learned preferences and insights stopped being delivered. Quarantine now keeps the record's family, producer and type (three new nullable columns on `memory_quarantine`, added on open; no row is rewritten and the schema version is unchanged) and restore and backup carry them. Rows quarantined earlier have no record of their type. Not compiled.
 - Fixed (secret exposure): a text too close to an existing memory was put in quarantine without the secret check, so a key or password in it was written to the store and its backups. Every write is now checked first; such a text is refused with `memory_secret_refused`, which names the kind of secret, and nothing is stored. Not compiled.

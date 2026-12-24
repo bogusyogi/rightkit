@@ -606,3 +606,36 @@ fn a_rewrite_keeps_the_authority_and_kind_of_the_record() {
         ("A1".into(), PARAPHRASE.into())
     );
 }
+
+fn indexed(store: &MemoryStore, id: &str) -> i64 {
+    store
+        .db()
+        .lock()
+        .query_row(
+            "SELECT COUNT(*) FROM cortex_fts5 WHERE record_id=?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_memory_that_leaves_the_store_leaves_the_text_index() {
+    let (_dir, store) = hash_store();
+    let deleted = put(&store, "deleted", ORIGINAL, SCOPE, &[]);
+    let parked = put(&store, "parked", &retention(30), SCOPE, &[]);
+    assert_eq!(
+        (indexed(&store, &deleted), indexed(&store, &parked)),
+        (1, 1)
+    );
+
+    assert!(store.try_delete(&deleted).unwrap());
+    lifecycle(&store, MemoryLifecycleOperation::Quarantine, &parked);
+    assert_eq!(
+        (indexed(&store, &deleted), indexed(&store, &parked)),
+        (0, 0)
+    );
+
+    assert!(store.restore_quarantined(&parked).unwrap());
+    assert_eq!(indexed(&store, &parked), 1);
+}

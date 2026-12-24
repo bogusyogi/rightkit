@@ -3377,6 +3377,7 @@ impl MemoryStore {
         Ok(())
     }
 
+    /// Makes the lexical index match the `memories` row, which may be gone.
     fn sync_fts5_projection_on(&self, conn: &rusqlite::Connection, id: &str) -> Result<(), String> {
         let row: Option<(String, String, String, String, String, String)> = conn
             .query_row(
@@ -3397,7 +3398,9 @@ impl MemoryStore {
             .optional()
             .map_err(|e| self.persist_error(format!("fts5 sync lookup failed for {id}: {e}")))?;
         let Some((record_type, scope_id, lifecycle, authority, content, keywords)) = row else {
-            return Ok(());
+            return rightkit_memory_store::Fts5Projection::new(conn)
+                .delete(id)
+                .map_err(|e| self.persist_error(format!("fts5 removal failed for {id}: {e}")));
         };
         rightkit_memory_store::Fts5Projection::new(conn)
             .upsert_within(&rightkit_memory_store::Fts5Document {
@@ -3584,6 +3587,10 @@ impl MemoryStore {
         purge_identified_vector(&tx, id).map_err(|e| self.persist_error(e))?;
         tx.execute("DELETE FROM memories WHERE id = ?1", rusqlite::params![id])
             .map_err(|e| self.persist_error(format!("memory delete failed for {id}: {e}")))?;
+        self.sync_fts5_projection_on(&tx, id)?;
+        // Link targets are words out of the deleted text.
+        tx.execute("DELETE FROM links WHERE src_id = ?1", rusqlite::params![id])
+            .map_err(|e| self.persist_error(format!("link cleanup failed for {id}: {e}")))?;
         tx.execute(
             "INSERT INTO deletions (id, deleted_at) VALUES (?1, ?2)
              ON CONFLICT(id) DO UPDATE SET deleted_at=excluded.deleted_at",
@@ -4051,6 +4058,7 @@ impl MemoryStore {
                 .map_err(|e| {
                     self.persist_error(format!("{fail_prefix} removal failed for {id}: {e}"))
                 })?;
+            self.sync_fts5_projection_on(&tx, id)?;
             if let Some((scope_id, metadata)) = snapshot.as_ref() {
                 log_memory_event(
                     &self.operation_attribution,
@@ -8688,6 +8696,7 @@ impl MemoryStore {
                     rusqlite::params![&request.memory_id],
                 )
                 .map_err(|e| e.to_string())?;
+                self.sync_fts5_projection_on(&tx, &request.memory_id)?;
                 tx.commit().map_err(|e| e.to_string())?;
                 self.registry
                     .write()
