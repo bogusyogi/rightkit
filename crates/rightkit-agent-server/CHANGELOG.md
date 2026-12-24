@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.4.0
+- **Security, breaking:** a bypass session in a repository with a commit whose worktree git could not make (a submodule, Linux without Landlock) ran in the workspace itself. It is now refused: every prompt, scheduled run or sub-agent task is answered with "Session refused" and the reason, and no engine starts. A folder that is no git repository or has no commit runs in place, as before. Not compiled.
+- **Security:** `run --worktree` and `apply` went to whatever repository the folder's git config named, and `run --worktree` made folders there and added to its `info/exclude` outside the sandbox. A repository other than the one whose `.git` is nearest above the folder is now refused, and `info/exclude` is written only after the sandboxed `git worktree add` has succeeded. Not compiled.
 - **Data loss:** a text file that is not UTF-8 (an old Windows file, for example) was given out for editing with every foreign character replaced, and a save wrote that back over the whole file. `GET /workspace/file` now answers it as `binary` with a reason and no content, and `PUT /workspace/file` answers 415 for it. Not compiled. (audit rightkit16-007-1)
 - On Windows the workspace routes find a trust decision stored under the plain path; they looked for `\\?\C:\...` and answered 403. Not compiled.
 - **Security:** the tools of an `expose = "direct"` MCP server reach the model only on a channel the server allows, as calls to them do. Not compiled. (audit 031-1b)

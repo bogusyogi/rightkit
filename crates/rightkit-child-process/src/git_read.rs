@@ -21,8 +21,9 @@
 //! A command that writes (`switch`, `apply`, `worktree add`, `fetch`) belongs in the sandbox.
 
 use std::ffi::{OsStr, OsString};
-use std::io;
+use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::{run_command_capture, CaptureOptions, OwnedCommand, RunOutput};
@@ -127,14 +128,23 @@ where
     })?;
     let folder = plain(folder);
     let git = git_program(&folder)?;
-    let mut command = bound(&git, &folder)?;
+    let limit = options.timeout.unwrap_or(CONFIG_DEADLINE);
+    // `diff` alone writes back: the plumbing forms do not refresh.
+    let index = if args[0] == "diff" {
+        scratch_index(&git, &folder, limit)?
+    } else {
+        None
+    };
+    let (mut command, _job) = bound(&git, &folder)?;
     if matches!(reads, Reads::Tree | Reads::TreeContent) {
-        let limit = options.timeout.unwrap_or(CONFIG_DEADLINE);
         for setting in filters_off(&git, &folder, limit)? {
             command.command_mut().arg("-c").arg(setting);
         }
     }
     let inner = command.command_mut();
+    if let Some(index) = &index {
+        inner.env("GIT_INDEX_FILE", &index.0);
+    }
     inner.arg(&args[0]);
     if matches!(reads, Reads::Content | Reads::TreeContent) {
         inner.args(["--no-ext-diff", "--no-textconv"]);
@@ -183,7 +193,7 @@ pub fn export_tree(
     ];
     let mut last = None;
     for step in steps {
-        let mut command = bound(&git, &folder)?;
+        let (mut command, _job) = bound(&git, &folder)?;
         let inner = command.command_mut();
         for setting in &filters {
             inner.arg("-c").arg(setting);
@@ -218,7 +228,7 @@ pub fn git_program(folder: &Path) -> io::Result<PathBuf> {
 
 /// Settings that turn off each configured filter.
 fn filters_off(git: &Path, folder: &Path, limit: Duration) -> io::Result<Vec<String>> {
-    let mut command = bound(git, folder)?;
+    let (mut command, _job) = bound(git, folder)?;
     command
         .command_mut()
         .args(["config", "--null", "--name-only", "--list"]);
@@ -270,8 +280,97 @@ fn filter_settings(names: &[u8]) -> io::Result<Vec<String>> {
     Ok(settings.into_iter().collect())
 }
 
+/// A copy of the index for one `git diff`, which writes the index it refreshed back whatever
+/// `GIT_OPTIONAL_LOCKS` says, through a planted `.git` file into another repository.
+struct ScratchIndex(PathBuf);
+
+impl Drop for ScratchIndex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+        // Left by a git that was stopped.
+        let mut lock = self.0.clone().into_os_string();
+        lock.push(".lock");
+        let _ = std::fs::remove_file(lock);
+    }
+}
+
+/// A copy of the index of the repository around `folder`; `None` outside a repository.
+fn scratch_index(git: &Path, folder: &Path, limit: Duration) -> io::Result<Option<ScratchIndex>> {
+    static COPIES: AtomicU64 = AtomicU64::new(0);
+    let (mut command, _job) = bound(git, folder)?;
+    command
+        .command_mut()
+        .args(["rev-parse", "--git-path", "index"]);
+    let options = CaptureOptions::new()
+        .stdout_cap(64 * 1024)
+        .stderr_cap(4096)
+        .timeout(limit);
+    let output = run_command_capture(command, None, &options)?;
+    if output.timed_out {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    // `diff --no-index` outside a repository: there is no index to write.
+    if !output.status.success() {
+        return Ok(None);
+    }
+    let mut said = output.stdout.bytes.as_slice();
+    while let [rest @ .., b'\n' | b'\r'] = said {
+        said = rest;
+    }
+    #[cfg(unix)]
+    let said = <OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(said);
+    #[cfg(not(unix))]
+    let said = OsStr::new(std::str::from_utf8(said).map_err(io::Error::other)?);
+    let index = folder.join(said);
+    let since_epoch = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+    let copy = ScratchIndex(std::env::temp_dir().join(format!(
+        "rk-git-index-{}-{}-{}",
+        std::process::id(),
+        since_epoch.as_nanos(),
+        COPIES.fetch_add(1, Ordering::Relaxed)
+    )));
+    let not_an_index = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the repository's index is not an index file",
+        )
+    };
+    match std::fs::symlink_metadata(&index) {
+        // No index yet: git sees an empty one either way.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Some(copy)),
+        Err(error) => return Err(error),
+        Ok(found) if !found.is_file() => return Err(not_an_index()),
+        Ok(_) => {}
+    }
+    let mut from = std::fs::File::open(&index)?;
+    // Whatever stands in the index's place, no other file is copied to the temporary folder.
+    let mut magic = [0; 4];
+    from.read_exact(&mut magic)?;
+    if magic != *b"DIRC" {
+        return Err(not_an_index());
+    }
+    let mut how = std::fs::OpenOptions::new();
+    how.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut how, 0o600);
+    let mut to = how.open(&copy.0)?;
+    to.write_all(&magic)?;
+    io::copy(&mut from, &mut to)?;
+    // Git compares the content of a file changed no earlier than its index was written: a newer
+    // time on the copy would hide such a change.
+    to.set_modified(from.metadata()?.modified()?)?;
+    Ok(Some(copy))
+}
+
+/// Windows: the job that keeps git to one process. Closing it kills what is in it, so the caller
+/// holds it until git has ended.
+struct Job {
+    #[cfg(windows)]
+    _handle: crate::WindowsJob,
+}
+
 /// `git` in `folder` that can start no program, with the settings every reading command gets.
-fn bound(git: &Path, folder: &Path) -> io::Result<OwnedCommand> {
+fn bound(git: &Path, folder: &Path) -> io::Result<(OwnedCommand, Job)> {
     let mut command = OwnedCommand::new(git);
     let inherited = std::env::vars_os().map(|(name, _)| name).filter(|name| {
         let name = name.to_string_lossy();
@@ -305,6 +404,9 @@ fn bound(git: &Path, folder: &Path) -> io::Result<OwnedCommand> {
             // More workers are more processes.
             "-c",
             "checkout.workers=1",
+            // A split index writes its shared half into the repository.
+            "-c",
+            "core.splitIndex=false",
         ]);
     // Linux counts threads as processes, and git stops when it cannot start one it wanted.
     #[cfg(target_os = "linux")]
@@ -339,8 +441,10 @@ fn bound(git: &Path, folder: &Path) -> io::Result<OwnedCommand> {
         // A second place would let git start one planted program.
         let job = crate::WindowsJob::new(Some(1))?;
         command.windows_job(job.as_handle())?;
+        Ok((command, Job { _handle: job }))
     }
-    Ok(command)
+    #[cfg(not(windows))]
+    Ok((command, Job {}))
 }
 
 /// The first `git` of `path` that lies outside the repository around `folder`, else one from the usual

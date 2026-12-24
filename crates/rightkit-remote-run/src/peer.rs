@@ -229,6 +229,152 @@ fn short(text: &str) -> String {
     text.chars().take(16).collect()
 }
 
+/// What a `fetch` gets besides its arguments: no `ext::` or other helper the address could name, no
+/// proxy command for `git://`, and no second fetch for an object a partial clone lacks.
+const FETCH_ENV: [(&str, &str); 3] = [
+    ("GIT_ALLOW_PROTOCOL", "file:git:http:https:ssh"),
+    ("GIT_PROXY_COMMAND", ""),
+    ("GIT_NO_LAZY_FETCH", "1"),
+];
+
+/// A setting of the checkout's own that no `-c` can override (one for a single address wins over
+/// it, and a cookie file or a key engine can be either), so it stops the fetch.
+fn stops_a_fetch(key: &str) -> bool {
+    if key.starts_with("credential.") {
+        return key.ends_with(".helper") && key != "credential.helper";
+    }
+    key.starts_with("http.")
+        && [
+            ".cookiefile",
+            ".savecookies",
+            ".sslengine",
+            ".sslcerttype",
+            ".sslkeytype",
+        ]
+        .iter()
+        .any(|end| key.ends_with(end))
+}
+
+/// The arguments of `args` (`fetch …`) in the checkout at `cwd` so that no setting of the checkout's
+/// own starts a program: hooks and the like are off, and the ssh command, password prompt and
+/// credential helpers are the user's. A settings file rewritten between this look and the fetch is
+/// held only to what is overridden here.
+fn fetch_arguments(cwd: &Path, args: &[&str]) -> Result<Vec<String>, Refusal> {
+    let data = cwd
+        .ancestors()
+        .map(|above| above.join(".git"))
+        .find(|data| data.symlink_metadata().is_ok());
+    let own_folder = data.is_some_and(|data| {
+        data.symlink_metadata().is_ok_and(|found| found.is_dir())
+            && !data.join("commondir").exists()
+    });
+    if !own_folder {
+        return Err(refuse(
+            "git_refused",
+            "the checkout's .git is not a folder of its own, so a fetch could write into another repository; nothing was fetched",
+        ));
+    }
+    let options = rightkit_child_process::CaptureOptions::new()
+        .stdout_cap(1024 * 1024)
+        .stderr_cap(4096)
+        .timeout(GIT_MAX);
+    let asked = ["config", "--get-regexp", "--null", "--show-scope", "."];
+    let output = rightkit_child_process::run_git_read(cwd, asked, &options)
+        .map_err(|error| refuse("spawn_failed", format!("git could not start: {error}")))?;
+    // Status 1: nothing is set.
+    if output.timed_out || output.stdout.truncated || !matches!(output.status.code(), Some(0 | 1)) {
+        return Err(refuse(
+            "git_failed",
+            format!(
+                "git could not list its config: {}",
+                String::from_utf8_lossy(&output.stderr.bytes).trim()
+            ),
+        ));
+    }
+    let (mut ssh, mut ask, mut helpers) = (None, None, Vec::new());
+    let listed = String::from_utf8_lossy(&output.stdout.bytes);
+    let mut fields = listed.split('\0');
+    while let (Some(scope), Some(setting)) = (fields.next(), fields.next()) {
+        let (key, value) = match setting.split_once('\n') {
+            Some((key, value)) => (key, Some(value.to_string())),
+            None => (setting, None),
+        };
+        match scope {
+            "local" | "worktree" if stops_a_fetch(key) => {
+                return Err(refuse(
+                    "git_refused",
+                    format!(
+                        "the checkout's own git config sets {key}, which could have the fetch start a program or write a file elsewhere; nothing was fetched"
+                    ),
+                ));
+            }
+            "system" | "global" => match key {
+                "core.sshcommand" => ssh = value,
+                "core.askpass" => ask = value,
+                "credential.helper" => helpers.extend(value),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let mut settings = vec![
+        format!("core.hooksPath={nowhere}"),
+        "core.fsmonitor=false".to_string(),
+        "core.alternateRefsCommand=true".to_string(),
+        "gc.auto=0".to_string(),
+        "maintenance.auto=false".to_string(),
+        format!("core.sshCommand={}", ssh.as_deref().unwrap_or("ssh")),
+        format!("core.askPass={}", ask.as_deref().unwrap_or_default()),
+        // Empties the list; the user's own follow.
+        "credential.helper=".to_string(),
+    ];
+    settings.extend(
+        helpers
+            .iter()
+            .map(|helper| format!("credential.helper={helper}")),
+    );
+    let mut all: Vec<String> = settings
+        .into_iter()
+        .flat_map(|setting| ["-c".to_string(), setting])
+        .collect();
+    all.extend(
+        [
+            "fetch",
+            "--no-recurse-submodules",
+            "--upload-pack=git-upload-pack",
+        ]
+        .map(str::to_string),
+    );
+    all.extend(args.iter().skip(1).map(|arg| arg.to_string()));
+    Ok(all)
+}
+
+/// `checkout` or `branch`, which run the filters the checkout's config names: sandboxed, so that they
+/// write only in the checkout and have no network.
+fn write_git(cwd: &Path, args: &[&str]) -> Result<(bool, String, String), Refusal> {
+    let output = rightkit_sandbox::run_git_write(cwd, args, None, GIT_MAX).map_err(|error| {
+        let code = match error.kind() {
+            std::io::ErrorKind::NotFound => "git_missing",
+            std::io::ErrorKind::PermissionDenied => "git_refused",
+            _ => "spawn_failed",
+        };
+        refuse(code, format!("git could not start: {error}"))
+    })?;
+    if output.timed_out {
+        return Err(refuse(
+            "git_timed_out",
+            format!("git {} took too long", args.join(" ")),
+        ));
+    }
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    Ok((
+        output.status.is_some_and(|status| status.success()),
+        text(&output.stdout),
+        text(&output.stderr),
+    ))
+}
+
 pub(crate) fn home() -> Option<PathBuf> {
     let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     rightkit_env::var_os(name)
@@ -446,9 +592,22 @@ impl PeerRuns {
     }
 
     fn run_git(&self, cwd: &Path, args: &[&str]) -> Result<(bool, String, String), Refusal> {
-        // These change the repository, which the read form refuses.
-        if matches!(args.first(), Some(&("fetch" | "checkout" | "branch"))) {
-            return self.run_preparation("git", cwd, args, &[]);
+        // These change the repository, which the read form refuses. The checkout's config may name
+        // programs, so `checkout` and `branch` run sandboxed, and `fetch`, which needs the network
+        // and the user's credentials, runs with those settings overridden.
+        match args.first() {
+            Some(&"fetch") => {
+                let args = fetch_arguments(cwd, args)?;
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                return self.run_preparation("git", cwd, &args, &FETCH_ENV).map_err(
+                    |(code, message)| match code.as_str() {
+                        "git_timed_out" => (code, "git fetch took too long".to_string()),
+                        _ => (code, message),
+                    },
+                );
+            }
+            Some(&("checkout" | "branch")) => return write_git(cwd, args),
+            _ => {}
         }
         // The checkout's config may name programs; a read must start none of them.
         let options = rightkit_child_process::CaptureOptions::new()
@@ -1751,4 +1910,88 @@ pub fn targets_app(argv: &[String], root: &Path, names: &[&str], package: &str) 
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .is_some_and(|v| v["name"] == package);
     named || packaged
+}
+
+#[cfg(test)]
+mod fetch_tests {
+    use super::fetch_arguments;
+    use std::path::{Path, PathBuf};
+
+    /// A folder of one case, with `origin` holding a commit and `clone` taken from it.
+    fn repositories(case: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rk-peer-fetch-{}-{case}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("origin")).expect("origin");
+        git(&dir.join("origin"), &["init", "--quiet"]);
+        advance(&dir.join("origin"));
+        git(&dir, &["clone", "--quiet", "origin", "clone"]);
+        dir
+    }
+
+    fn git(folder: &Path, args: &[&str]) -> String {
+        let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        let done = rightkit_child_process::command_std("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", nowhere)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(folder)
+            .output()
+            .expect("git runs");
+        let said = String::from_utf8_lossy(&done.stderr);
+        assert!(done.status.success(), "git {args:?}: {said}");
+        String::from_utf8_lossy(&done.stdout).trim().to_owned()
+    }
+
+    fn advance(origin: &Path) {
+        git(
+            origin,
+            &["commit", "--quiet", "--allow-empty", "-m", "next"],
+        );
+    }
+
+    #[test]
+    fn a_fetch_starts_no_program_the_checkout_names() {
+        let dir = repositories("program");
+        let (origin, clone, marker) = (dir.join("origin"), dir.join("clone"), dir.join("started"));
+        let shown = marker.to_string_lossy().replace('\\', "/");
+        let trap = format!("touch '{shown}'; git-upload-pack");
+        git(&clone, &["config", "remote.origin.uploadpack", &trap]);
+        advance(&origin);
+        git(&clone, &["fetch", "--quiet", "origin"]);
+        assert!(marker.exists(), "the setting is no trap");
+        std::fs::remove_file(&marker).expect("marker");
+
+        advance(&origin);
+        let asked = ["fetch", "--quiet", "origin"];
+        let args = fetch_arguments(&clone, &asked).expect("arguments");
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        git(&clone, &args);
+        assert!(!marker.exists(), "fetch started the program");
+        assert_eq!(
+            git(&clone, &["rev-parse", "FETCH_HEAD"]),
+            git(&origin, &["rev-parse", "HEAD"])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_setting_that_cannot_be_overridden_stops_the_fetch() {
+        let dir = repositories("refused");
+        let clone = dir.join("clone");
+        let asked = ["fetch", "--quiet", "origin"];
+        let key = "credential.https://example.invalid.helper";
+        git(&clone, &["config", key, "!false"]);
+        let (code, message) = fetch_arguments(&clone, &asked).expect_err("refused");
+        assert_eq!(code, "git_refused", "{message}");
+        assert!(message.contains(key), "{message}");
+
+        // A `.git` file leads the fetch into whatever repository it names.
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir(&elsewhere).expect("folder");
+        std::fs::write(elsewhere.join(".git"), "gitdir: ../origin/.git\n").expect("planted");
+        let (code, message) = fetch_arguments(&elsewhere, &asked).expect_err("refused");
+        assert_eq!(code, "git_refused", "{message}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

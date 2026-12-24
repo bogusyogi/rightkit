@@ -2,6 +2,8 @@
 
 ## 0.2.0 (unpublished)
 
+- Requires `rightkit-child-process` 0.5.20: an older version has no `run_git_read` and the build failed against it. Not compiled.
+- Security: listing the skills of a workspace could start a program its git config names. It now starts none. Not compiled.
 - Security: provenance and blueprint reads could start a program the workspace's git config names. Those reads now start none. Not compiled.
 - Fixed (data loss): a memory that differs from another only in a number, path, identifier, negation or the case of an identifier was dropped as its duplicate and reported as stored. It is now kept in quarantine and the error names both. One that says what it replaces (`supersedes`) is not held against that memory, and restoring from quarantine now puts the text beside the one it differs from. Answers name the memory a text joined: `memory push` gives `already-stored` (same text) or `deduplicated`, with `dedup.joinedTo`; `put` gives `joined`; the lifecycle receipt `joined`; `import` counts `imported`, `joined` and `inQuarantine` and no longer stops at a conflict. Not compiled.
 - **Data loss:** `cortex_key::install` seals the store, and settles an interrupted seal, only while it holds the owner lock. Before, turning encryption on while a resident had the store open replaced the file under it, and what the resident saved after that was gone at its restart. The seal is now refused with a sentence that says what to do. Not compiled.

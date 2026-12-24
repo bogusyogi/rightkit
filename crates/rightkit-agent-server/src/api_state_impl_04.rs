@@ -679,11 +679,10 @@ impl DaemonState {
                 "TrustPolicy requires isolation: Bypass on non-sandboxed workspace forces worktree isolation"
             );
         }
-        // Forced worktree path when isolation required — seam before git worktree add.
-        // Best-effort directory preparation; actual git worktree add is performed by
-        // the worktree tool / daemon seam after LiveSession exists. The log above
-        // proves the decision was evaluated; the path derivation proves it is wired
-        // before the creation seam.
+        // Forced worktree path when isolation required. When a repository with a commit cannot get
+        // its worktree the session is refused: it keeps that path as its folder, so nothing of it
+        // reaches the workspace, and it gets no engine.
+        let mut isolation_refusal: Option<String> = None;
         let forced_worktree_path: Option<String> = if requires_isolation {
             let base = workspace_root.trim();
             // Isolated path under the workspace when it is a valid dir, else temp.
@@ -694,7 +693,8 @@ impl DaemonState {
             };
             if let Err(e) = std::fs::create_dir_all(&candidate) {
                 tracing::warn!(session_id = %id, error = %e, path = %candidate.display(), "failed to create forced worktree directory");
-                None
+                isolation_refusal = isolation_refused(std::path::Path::new(base), &e.to_string());
+                isolation_refusal.is_some().then(|| candidate.to_string_lossy().into_owned())
             } else if candidate.join(".git").exists() {
                 // Resumed session: the isolated checkout already exists.
                 tracing::info!(session_id = %id, path = %candidate.display(), "forced isolation worktree reused");
@@ -704,9 +704,7 @@ impl DaemonState {
             } else {
                 // An isolated workspace must contain the repository: an empty
                 // directory would hide every project file from a bypass-mode
-                // agent. Materialize a real detached git worktree at HEAD; if the
-                // workspace is not a git repository (or has no commit), isolation
-                // is unavailable and the session runs in place, visibly logged.
+                // agent. Materialize a real detached git worktree at HEAD.
                 let target = candidate.to_string_lossy();
                 let added = crate::git_workspace::write(
                     std::path::Path::new(base),
@@ -722,9 +720,10 @@ impl DaemonState {
                         Some(candidate.to_string_lossy().into_owned())
                     }
                     Err(error) => {
-                        tracing::warn!(session_id = %id, path = %candidate.display(), %error, "isolation unavailable; running in place");
                         let _ = std::fs::remove_dir(&candidate);
-                        None
+                        isolation_refusal = isolation_refused(std::path::Path::new(base), &error);
+                        tracing::warn!(session_id = %id, path = %candidate.display(), %error, refused = isolation_refusal.is_some(), "isolation unavailable");
+                        isolation_refusal.is_some().then(|| candidate.to_string_lossy().into_owned())
                     }
                 }
             }
@@ -1186,6 +1185,8 @@ impl DaemonState {
                     fallback_models: Vec::new(),
                 })
         });
+        // A refused session gets no engine.
+        let session_engine_cfg = session_engine_cfg.filter(|_| isolation_refusal.is_none());
         {
         let transcript_bg = transcript.clone();
         let tasks_bg = tasks.clone();
@@ -2871,6 +2872,7 @@ impl DaemonState {
         route_update_gate,
         pending_admissions,
         accepting_prompts: Arc::default(),
+        isolation_refusal,
         id: id.to_string(), title: title_state, model: Arc::new(Mutex::new(model_label)), model_route: live_model_route, workspace_root: effective_workspace_root.clone(), role: role.map(|s| s.to_string()), parent_session_id: parent_session_id.map(|s| s.to_string()), forked_from_session_id: options.forked_from_session_id, allowed_tools: options.allowed_tools, disallowed_tools: options.disallowed_tools, toolset: options.toolset, active_skills: options.active_skills, execution_backend: options.execution_backend, execution_workspace_id: options.execution_workspace_id, execution_workspace_path: options.execution_workspace_path, execution_network_profile: resolved_execution_network_profile, driver_kind: Arc::new(Mutex::new(driver_kind)), mcp_channel, spec_id: Arc::new(Mutex::new(options.spec_id)), workspace_trust, effort: Arc::new(Mutex::new(options.effort)), thinking_budget_tokens: options.thinking_budget_tokens, disable_thinking: options.disable_thinking, safe_mode: options.safe_mode, budget_ceiling_usd: (effective_budget_ceiling_usd > 0.0 && effective_budget_ceiling_usd.is_finite()).then_some(effective_budget_ceiling_usd), lineage_budget, created_at: now.clone(), updated_at: updated_at_state, conduit, msg_tx, live_turn_handle, driver_tool_tx, compact_tx, context_fold_tx, side_question_tx, compaction_policy_tx, interrupt_tx: Some(interrupt_tx), removed_tx, permission_mode_tx: Some(permission_mode_tx), permission_rules, pending_approvals, pending_approval_contexts: pending_approval_contexts.clone(), pending_credential_requests, cancel_tokens, pending_questions, sandbox_grant_prompts, pending_elicitations, pending_plans, transcript, persistence_state, tasks, background_shells, process_launch_adapter, process_launch_context, browser_sessions, artifacts, storage: self.storage.clone(), steer_tx: Some(steer_tx), provider_boundary_tx: Some(provider_boundary_tx), goal, goal_state, goal_gap_tracker, rewind_tx, hook_bus: hook_bus.clone(), agent_roster: Mutex::new(crate::agent_roster::AgentRoster::default()), cost_usd, cost_billed, typed_mutations, task_typed_evidence: Arc::new(Mutex::new(std::collections::HashMap::new())), task_job_ids: Arc::new(Mutex::new(std::collections::HashMap::new())), completion_evidence: Arc::new(Mutex::new(CompletionEvidence::default())),
         compaction_revision_notifier: Some(compaction_revision_notifier),
 // Lane C3 (task 2): per-run sub-agent budget ledger. Default caps (4 concurrent / 64 cumulative) match RunSubagentBudget::default; the spawn gate consults this so a runaway conductor can never blow the budget.
@@ -3003,6 +3005,84 @@ fn load_session_abac_pdp(
         }
     };
     Some(Arc::new(pdp))
+}
+
+/// What a session git made no worktree for answers, when its workspace is a repository with a
+/// commit and so could have had one. `None` otherwise: there is no worktree to have, and the session
+/// runs in place.
+fn isolation_refused(workspace: &std::path::Path, why: &str) -> Option<String> {
+    crate::git_workspace::has_commit(workspace).then(|| format!(
+        "Session refused: in bypass mode this workspace's session must run in a git worktree of its own, and git could not make one ({why}). Nothing runs in your folder. Choose another permission mode, or fix the repository, and start a new session."
+    ))
+}
+
+#[cfg(test)]
+mod isolation_refusal_tests {
+    use super::*;
+
+    fn git(folder: &std::path::Path, args: &[&str]) {
+        let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        let done = rightkit_child_process::command_std("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", nowhere)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(folder)
+            .status()
+            .expect("git runs");
+        assert!(done.success(), "git {args:?}");
+    }
+
+    fn bypass_session(state: &DaemonState, id: &str, workspace: &str) -> Arc<LiveSession> {
+        use rightkit_agent_coding_tools::process_resource_authority as authority;
+        let _ = authority::install_process_resource_profile(authority::ResourceProfile::Expanded);
+        state.create_session_with_options(
+            id,
+            None,
+            workspace,
+            id,
+            None,
+            SessionRuntimeOptions {
+                permission_mode: Some(rightkit_agent_policy::PermissionMode::Bypass),
+                ..SessionRuntimeOptions::default()
+            },
+        )
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_repository_git_can_make_no_worktree_of_is_refused_not_run_in_place() {
+        let state = crate::scratch_state::scratch_daemon();
+        let folder = tempfile::tempdir().expect("folder");
+        let repo = folder.path().join("repo");
+        std::fs::create_dir(&repo).expect("repo");
+        // Its data lies elsewhere, so the sandboxed `git worktree add` is refused.
+        let data = folder.path().join("data");
+        let separate = format!("--separate-git-dir={}", data.display());
+        git(&repo, &["init", "--quiet", &separate]);
+        git(
+            &repo,
+            &["commit", "--quiet", "--allow-empty", "-m", "first"],
+        );
+        let workspace = repo.to_string_lossy().into_owned();
+        let live = bypass_session(&state, "refused-isolation", &workspace);
+        assert!(live.msg_tx.is_none());
+        assert_ne!(live.workspace_root, workspace);
+        assert!(live.no_engine_reply().starts_with("Session refused"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_folder_that_can_have_no_worktree_runs_in_place() {
+        let state = crate::scratch_state::scratch_daemon();
+        let plain = tempfile::tempdir().expect("plain folder");
+        let unborn = tempfile::tempdir().expect("repository without a commit");
+        git(unborn.path(), &["init", "--quiet"]);
+        for (id, folder) in [("in-place-plain", &plain), ("in-place-unborn", &unborn)] {
+            let workspace = folder.path().to_string_lossy().into_owned();
+            let live = bypass_session(&state, id, &workspace);
+            assert_eq!(live.workspace_root, workspace, "{id}");
+            assert!(live.isolation_refusal.is_none(), "{id}");
+        }
+    }
 }
 
 /// Serialises the check-then-insert window of session creation (CR3).

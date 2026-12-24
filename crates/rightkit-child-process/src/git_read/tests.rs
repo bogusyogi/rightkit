@@ -145,7 +145,7 @@ fn a_program_cannot_be_started_although_a_setting_names_one() {
     } else {
         repo.trap(":")
     };
-    let mut command = bound(&git_program(&folder).unwrap(), &folder).unwrap();
+    let (mut command, _job) = bound(&git_program(&folder).unwrap(), &folder).unwrap();
     command
         .command_mut()
         .arg("-c")
@@ -218,6 +218,51 @@ fn a_commit_is_written_out_without_its_filters_and_without_a_trace_in_the_reposi
         &CaptureOptions::new()
     )
     .is_err());
+}
+
+#[test]
+fn diff_leaves_the_index_of_the_repository_as_it_is() {
+    let repo = Repo::new();
+    // The committed content with another time stamp, which a plain `git diff` notes in the index.
+    repo.write("one\n");
+    let file = std::fs::File::options()
+        .write(true)
+        .open(repo.folder().join("a.txt"))
+        .unwrap();
+    file.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+        .unwrap();
+    let index = repo.folder().join(".git").join("index");
+    let before = std::fs::read(&index).unwrap();
+    let output = repo.read(&["diff", "--name-only"]);
+    assert!(output.status.success(), "{}", text(&output.stderr.bytes));
+    assert!(output.stdout.bytes.is_empty());
+    assert_eq!(std::fs::read(&index).unwrap(), before);
+}
+
+#[test]
+fn a_split_index_writes_nothing_into_the_repository() {
+    let repo = Repo::new();
+    repo.git(&["config", "core.splitIndex", "true"]);
+    let into = repo.temp.path().join("into");
+    std::fs::create_dir(&into).unwrap();
+    let index = repo.temp.path().join("index");
+    let output = export_tree(
+        &repo.folder(),
+        "HEAD",
+        &into,
+        &index,
+        &CaptureOptions::new(),
+    )
+    .unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr.bytes));
+    let shared = std::fs::read_dir(repo.folder().join(".git"))
+        .unwrap()
+        .filter(|entry| {
+            let name = entry.as_ref().unwrap().file_name();
+            name.to_string_lossy().starts_with("sharedindex.")
+        })
+        .count();
+    assert_eq!(shared, 0);
 }
 
 #[test]

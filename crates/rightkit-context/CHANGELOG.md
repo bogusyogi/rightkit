@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Requires `rightkit-child-process` 0.5.20: an older version has no `run_git_read` and the build failed against it. Not compiled.
 - Security: the commit check could start a program the repository's git config names. Its git reads now start none. Not compiled.
 - Every program that opens the graph folder moves to `rightkit-repo-graph` 0.5.0 in the same release; each stored graph is rebuilt once.
 - `blueprint` gains `check` and `hook` (module `blueprint_hook`); `status` carries the hook measures and sensors; a write refused because the resident holds the store is sent to the resident.

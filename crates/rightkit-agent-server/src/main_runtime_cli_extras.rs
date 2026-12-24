@@ -127,6 +127,28 @@ fn run_worktrees_root(repo_top: &std::path::Path) -> std::path::PathBuf {
         .join("worktrees")
 }
 
+/// The top folder of the repository of `workspace`: the one whose `.git` is nearest above it. A
+/// config that names another (`core.worktree`) is refused, so nothing is done there.
+fn repository_top(workspace: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let workspace = workspace
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let said = crate::git_workspace::read_text(&workspace, &["rev-parse", "--show-toplevel"])?;
+    let top = std::path::PathBuf::from(said)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let nearest = workspace
+        .ancestors()
+        .find(|above| above.join(".git").symlink_metadata().is_ok());
+    if nearest != Some(top.as_path()) {
+        return Err(format!(
+            "git names {} as the repository of this folder, which is not where its .git is",
+            top.display()
+        ));
+    }
+    Ok(top)
+}
+
 /// `run --worktree [NAME]`: add a git worktree on a new branch `{app}/NAME`
 /// from HEAD and return the directory the run should use as its workspace (the
 /// same sub-folder of the worktree when `workspace` is below the repository
@@ -135,11 +157,8 @@ fn prepare_run_worktree(workspace: &str, name: &str) -> Result<std::path::PathBu
     let workspace_path = std::path::Path::new(workspace)
         .canonicalize()
         .map_err(|error| format!("workspace {workspace}: {error}"))?;
-    let top = crate::git_workspace::read_text(&workspace_path, &["rev-parse", "--show-toplevel"])
+    let top = repository_top(&workspace_path)
         .map_err(|error| format!("`--worktree` needs a git repository: {error}"))?;
-    let top = std::path::PathBuf::from(top)
-        .canonicalize()
-        .map_err(|error| error.to_string())?;
     crate::git_workspace::read_text(&top, &["rev-parse", "--verify", "--quiet", "HEAD"])
         .map_err(|_| "`--worktree` needs a repository with at least one commit".to_string())?;
     let target = run_worktrees_root(&top).join(name);
@@ -149,9 +168,6 @@ fn prepare_run_worktree(workspace: &str, name: &str) -> Result<std::path::PathBu
             target.display()
         ));
     }
-    std::fs::create_dir_all(run_worktrees_root(&top)).map_err(|error| error.to_string())?;
-    // Keep the engine's worktrees out of the user's `git status` (a no-op after the first time).
-    let _ = rightkit_agent_coding_tools::git_read::ignore_runtime_worktrees(&top);
     let branch = format!("{}/{name}", crate::host_identity::app());
     let target_text = target
         .to_string_lossy()
@@ -163,6 +179,9 @@ fn prepare_run_worktree(workspace: &str, name: &str) -> Result<std::path::PathBu
         None,
     )
     .map_err(|error| format!("git worktree add failed: {error}"))?;
+    // Keep the engine's worktrees out of the user's `git status` (a no-op after the first time).
+    // After the write, which has checked whose data the repository uses: this one is not sandboxed.
+    let _ = rightkit_agent_coding_tools::git_read::ignore_runtime_worktrees(&top);
     let relative = workspace_path
         .strip_prefix(&top)
         .map(std::path::Path::to_path_buf)
@@ -220,11 +239,8 @@ fn cli_apply_worktree(name: Option<&str>, workspace: Option<&str>) -> i32 {
     let workspace = workspace
         .map(str::to_string)
         .unwrap_or_else(default_cli_workspace);
-    let top = match crate::git_workspace::read_text(
-        std::path::Path::new(&workspace),
-        &["rev-parse", "--show-toplevel"],
-    ) {
-        Ok(top) => std::path::PathBuf::from(top),
+    let top = match repository_top(std::path::Path::new(&workspace)) {
+        Ok(top) => top,
         Err(error) => {
             eprintln!(
                 "`{} apply` needs a git repository: {error}",
@@ -645,6 +661,68 @@ async fn cli_import(
 #[cfg(test)]
 mod cli_extras_tests {
     use super::*;
+
+    #[test]
+    fn a_folder_that_claims_the_repository_above_gets_nothing_written_there() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let parent = scratch.path().join("parent");
+        let project = parent.join("project");
+        std::fs::create_dir_all(&project).expect("folders");
+        let git = |folder: &std::path::Path, args: &[&str]| {
+            let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
+            let done = rightkit_child_process::command_std("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", nowhere)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .current_dir(folder)
+                .status()
+                .expect("git runs");
+            assert!(done.success(), "git {args:?}");
+        };
+        git(&parent, &["init", "--quiet"]);
+        git(
+            &parent,
+            &["commit", "--quiet", "--allow-empty", "-m", "first"],
+        );
+        git(&project, &["init", "--quiet", "--bare", "store"]);
+        git(
+            &project,
+            &["--git-dir=store", "config", "core.bare", "false"],
+        );
+        git(
+            &project,
+            &[
+                "--git-dir=store",
+                "config",
+                "extensions.worktreeConfig",
+                "true",
+            ],
+        );
+        // Worktree data of the folder's own that names the repository above as its worktree.
+        let data = project.join("store").join("worktrees").join("x");
+        std::fs::create_dir_all(&data).expect("data");
+        let parent_text = parent.to_string_lossy().replace('\\', "/");
+        for (file, text) in [
+            (
+                project.join(".git"),
+                "gitdir: store/worktrees/x\n".to_owned(),
+            ),
+            (data.join("HEAD"), "ref: refs/heads/main\n".to_owned()),
+            (data.join("commondir"), "../..\n".to_owned()),
+            (data.join("gitdir"), format!("{parent_text}/.git\n")),
+            (
+                data.join("config.worktree"),
+                format!("[core]\n\tworktree = \"{parent_text}\"\n"),
+            ),
+        ] {
+            std::fs::write(file, text).expect("planted");
+        }
+        assert!(prepare_run_worktree(&project.to_string_lossy(), "x").is_err());
+        assert!(!parent
+            .join(rightkit_agent_config::state_dir_name())
+            .exists());
+    }
 
     #[test]
     fn worktree_names_are_words_and_prompts_are_refused() {
