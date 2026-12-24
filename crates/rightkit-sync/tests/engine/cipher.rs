@@ -5,10 +5,11 @@
 //! HKDF-SHA256) come from `ring`, which carries its own; these tests pin the envelope layout,
 //! determinism under a fixed salt, and every rejection path.
 
+use std::sync::atomic::AtomicI64;
 use std::sync::{Arc, Mutex};
 
 use crate::common::*;
-use crate::memory::MemoryBackend;
+use crate::memory::{MemoryBackend, MemoryStorage};
 use rightkit_sync::cipher::*;
 use rightkit_sync::*;
 
@@ -309,40 +310,146 @@ fn a_conflict_outcome_carries_a_decrypted_server_record() {
 }
 
 #[test]
-fn a_missing_key_fails_the_pass_and_never_advances_the_cursor() {
+fn records_under_a_key_never_received_wait_alone_and_apply_when_it_arrives() {
     let zone = MemoryBackend::new();
     let mut a = device(enc_backend(&zone, keys(1, 7)), false);
     a.local.put("n1", "one", 100, 100);
     a.local.put("n2", "two", 101, 101);
+    a.local.put("n3", "three", 102, 102);
     a.pass();
+    let n1 = zone.record("n1").unwrap();
+    let n3 = zone.record("n3").unwrap();
+    // Both were approved after a rotation: they hold version 2 only.
+    let mut b = device(enc_backend(&zone, keys(2, 9)), false);
+    b.local.put("n4", "four", 103, 103);
+    b.pass();
 
     let provider = SwitchKeys::new(StaticKeys::new(2, key(9)));
     let backend = enc_backend(&zone, provider.clone());
-    let mut c = device(backend.clone(), false);
-    let r = c.pass();
-    assert!(
-        matches!(r.outcome, PassOutcome::Unavailable(_)),
-        "{:?}",
-        r.outcome
-    );
-    assert!(
-        c.engine.ledger().change_token.is_none(),
-        "cursor stayed put"
-    );
-    assert_eq!(c.local.len(), 0);
-    assert_eq!(
-        c.engine.ledger().quarantined_total,
-        0,
-        "nothing was quarantined"
-    );
-    assert!(backend.stats().key_unavailable >= 1);
+    let local = Local::default();
+    let storage = MemoryStorage::default();
+    let clock = Arc::new(TestClock(AtomicI64::new(1_000_000)));
+    let open = || {
+        build(
+            backend.clone(),
+            &local,
+            &storage,
+            &clock,
+            SyncConfig::default(),
+        )
+    };
+    let mut engine = open();
+    // One item is named like an unreadable record, one is newer than it.
+    local.put("n1", "own one", 100, 500);
+    local.put("n5", "five", 104, 104);
+    let r = engine.run_pass();
+    assert_eq!(r.outcome, PassOutcome::Synced, "{r:?}");
+    assert_eq!((r.downloaded, r.uploaded, r.quarantined), (1, 1, 3));
+    assert_eq!(local.text("n4").as_deref(), Some("four"));
+    assert!(zone.record("n5").is_some());
+    assert!(engine.ledger().change_token.is_some(), "the cursor moved");
+    assert!(backend.stats().key_unavailable >= 3);
 
-    // The key arrives; the same pass resumes from the start without any replay request.
+    // Neither the item nor a deletion is written over an unreadable record.
+    engine.note_deleted("n3").unwrap();
+    assert_eq!(engine.run_pass().outcome, PassOutcome::Synced);
+    assert_eq!(zone.record("n1").unwrap(), n1);
+    assert_eq!(zone.record("n3").unwrap(), n3);
+    assert!(engine.ledger().pending_tombstones.contains("n3"));
+
+    // Remembered across a restart, and applied once the key arrives.
+    drop(engine);
+    let mut engine = open();
+    assert_eq!(engine.ledger().unreadable.len(), 3);
     provider.set(StaticKeys::new(2, key(9)).with_key(1, key(7)));
-    let r = c.pass();
-    assert_eq!(r.outcome, PassOutcome::Synced);
-    assert_eq!(r.downloaded, 2);
+    let r = engine.run_pass();
+    assert_eq!(r.outcome, PassOutcome::Synced, "{r:?}");
+    assert_eq!(r.downloaded, 1);
+    assert_eq!(local.text("n2").as_deref(), Some("two"));
+    assert!(engine.ledger().unreadable.is_empty());
+    assert_eq!(
+        zone.record("n1").unwrap().date_ms("updatedAt"),
+        Some(500),
+        "the newer local item is sent now"
+    );
+    assert!(zone.record("n3").unwrap().date_ms("deletedAt").is_some());
+}
+
+#[test]
+fn a_device_behind_a_rotation_receives_but_sends_nothing() {
+    let zone = MemoryBackend::new();
+    let mut old = device(enc_backend(&zone, keys(1, 7)), false);
+    old.local.put("n1", "one", 100, 100);
+    old.pass();
+    let rotated = Arc::new(StaticKeys::new(2, key(9)).with_key(1, key(7)));
+    let mut a = device(enc_backend(&zone, rotated), false);
+    a.local.put("n2", "two", 101, 101);
+    a.pass();
+
+    let provider = SwitchKeys::new(StaticKeys::new(1, key(7)));
+    let mut c = device(enc_backend(&zone, provider.clone()), false);
+    c.local.put("n3", "three", 102, 102);
+    // The second pass has an empty delta: the hold comes from the ledger.
+    for _ in 0..2 {
+        let r = c.pass();
+        assert!(
+            matches!(r.outcome, PassOutcome::Unavailable(_)),
+            "{:?}",
+            r.outcome
+        );
+        assert!(
+            zone.record("n3").is_none(),
+            "nothing under the rotated-away key"
+        );
+    }
+    assert_eq!(c.local.text("n1").as_deref(), Some("one"));
+    assert!(c.engine.ledger().change_token.is_some(), "the cursor moved");
+
+    provider.set(StaticKeys::new(2, key(9)).with_key(1, key(7)));
+    assert_eq!(c.pass().outcome, PassOutcome::Synced);
     assert_eq!(c.local.text("n2").as_deref(), Some("two"));
+    assert!(zone.record("n3").is_some());
+}
+
+/// The owner replaced a lost key with a new version 1: whatever is under a later one is lost.
+struct Replaced;
+impl VersionedKeyProvider for Replaced {
+    fn current_versioned(&self) -> SyncResult<(u32, CipherKey)> {
+        Ok((1, key(3)))
+    }
+    fn key_for_version(&self, version: u32) -> SyncResult<Option<CipherKey>> {
+        Ok((version == 1).then(|| key(3)))
+    }
+    fn key_is_lost(&self, _: u32, _: Option<i64>) -> SyncResult<bool> {
+        Ok(true)
+    }
+}
+
+#[test]
+fn records_under_a_replaced_key_do_not_hold_back_other_items() {
+    let zone = MemoryBackend::new();
+    let mut first = device(enc_backend(&zone, keys(1, 7)), false);
+    first.local.put("n1", "one", 100, 100);
+    first.pass();
+    let mut second = device(enc_backend(&zone, keys(2, 9)), false);
+    second.local.put("n2", "two", 101, 101);
+    second.pass();
+    let n1 = zone.record("n1").unwrap();
+    let n2 = zone.record("n2").unwrap();
+
+    let backend =
+        EncryptingBackend::new_versioned(Arc::new(zone.clone()), "notes", Arc::new(Replaced));
+    let mut c = device(Arc::new(backend), false);
+    c.local.put("n1", "own one", 100, 100);
+    c.local.put("n2", "own two", 101, 101);
+    c.local.put("n4", "four", 103, 103);
+    let r = c.pass();
+    // n1 is the new version number under the old key bytes (corrupt), n2 a version not held.
+    assert!(matches!(r.outcome, PassOutcome::Pending(_)), "{r:?}");
+    assert_eq!(r.uploaded, 1);
+    assert!(zone.record("n4").is_some());
+    assert_eq!(zone.record("n1").unwrap(), n1);
+    assert_eq!(zone.record("n2").unwrap(), n2);
 }
 
 #[test]

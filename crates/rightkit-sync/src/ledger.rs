@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{SyncError, SyncResult};
 use crate::record::RawRecord;
 use crate::storage::LedgerStorage;
-use crate::traits::Extras;
+use crate::traits::{Extras, UnreadableRecord};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RemoteVersion {
@@ -53,6 +53,10 @@ pub struct Ledger {
     pub pending_uploads: BTreeSet<String>,
     /// Downloaded records whose local apply was deferred.
     pub pending_apply: BTreeMap<String, RawRecord>,
+    /// By record name: records of the zone sealed under a key this device does not hold. The
+    /// cursor has passed them, so this is what brings them back once the key arrives, and what
+    /// keeps them from being written over.
+    pub unreadable: BTreeMap<String, UnreadableRecord>,
     /// Wall-clock ms before which no pass runs (backoff / server hint).
     pub retry_after_ms: Option<i64>,
     pub consecutive_failures: u32,

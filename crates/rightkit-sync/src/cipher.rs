@@ -54,9 +54,14 @@
 //!
 //! # Failure handling
 //!
-//! - Key unavailable (provider error, or a record sealed with a key version the provider does
-//!   not have): the call fails with a retryable error and the change cursor does not advance,
-//!   so nothing is skipped; the pass resumes from the same page once the key arrives.
+//! - Key provider error (keychain locked, I/O): the call fails with a retryable error and the
+//!   change cursor does not advance.
+//! - A record sealed with a key the provider answers it does not have: the engine applies the
+//!   other records and advances, remembers this one in the ledger (`Ledger::unreadable`), never
+//!   writes over it, and replays the zone once the key arrives. While such a key is not older
+//!   than the current one, this device may be behind a rotation and sends nothing
+//!   ([`VersionedKeyProvider::key_is_lost`]). A direct caller of `fetch_changes`, `fetch_record`
+//!   or `save_records` still gets the retryable error.
 //! - Tombstone without `enc` (a `deletedAt` date but no sealed field): quarantined like any
 //!   other unauthenticated record, never passed through as a deletion. A server may drop the
 //!   out-of-line body of an old tombstone when it compacts (`packages/sync-worker`) but must
@@ -97,7 +102,9 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::{SyncError, SyncResult};
 use crate::record::{field, FieldValue, RawRecord};
-use crate::traits::{Backend, ChangePage, RecordOutcome, SavePolicy, SyncObserver};
+use crate::traits::{
+    Backend, ChangePage, RecordOutcome, SavePolicy, SyncObserver, UnreadableKey, UnreadableRecord,
+};
 
 /// Name of the one field that carries the sealed payload.
 pub const ENC_FIELD: &str = "enc";
@@ -149,7 +156,7 @@ pub trait KeyProvider: Send + Sync {
     /// fails the save and is retried by the engine.
     fn current(&self) -> SyncResult<(u8, CipherKey)>;
     /// Key for a version found on a downloaded record. `Ok(None)` = this device does not have
-    /// that version (yet); the download then fails with `SyncError::Unavailable` and retries.
+    /// that version (yet): the engine sets the record aside until it does.
     fn key_for(&self, version: u8) -> SyncResult<Option<CipherKey>>;
 }
 
@@ -168,8 +175,17 @@ pub trait VersionedKeyProvider: Send + Sync {
     /// the save and is retried by the engine.
     fn current_versioned(&self) -> SyncResult<(u32, CipherKey)>;
     /// Key for a version found on a downloaded record. `Ok(None)` = this device does not have
-    /// that version (yet); the download then fails with `SyncError::Unavailable` and retries.
+    /// that version (yet): the engine sets the record aside until it does.
     fn key_for_version(&self, version: u32) -> SyncResult<Option<CipherKey>>;
+    /// `true` only when the owner has confirmed that the key of this version is lost and no
+    /// computer holds it, as after a replacement: records under it then no longer stop this
+    /// device from sending. `written_ms` is the server's date of the newest such record, when
+    /// known, so that a provider vouches only for what was written before the replacement; a
+    /// later rotation must count as one this device is behind. The default is `false`.
+    fn key_is_lost(&self, version: u32, written_ms: Option<i64>) -> SyncResult<bool> {
+        let _ = (version, written_ms);
+        Ok(false)
+    }
     /// [`VersionedKeyProvider::current_versioned`] plus the id of that key (at most 255 bytes;
     /// `rightkit-sync-keys` `KeyId::as_str`). The cipher uses this one. A key id is written into
     /// the header of records sealed above version 255 (format 2) and authenticated; versions up
@@ -470,40 +486,15 @@ impl RecordCipher {
         let Some(FieldValue::Bytes(envelope)) = record.fields.get(ENC_FIELD) else {
             return Err(OpenError::Malformed("no sealed payload"));
         };
-        if envelope.len() < HEADER_LEN + TAG_LEN {
-            return Err(OpenError::Malformed("sealed payload too short"));
-        }
+        let (version, key_id, salt_at) = sealed_header(envelope)?;
         let format = envelope[0];
-        let (version, key_id, salt_at) = match format {
-            FORMAT => (u32::from(envelope[1]), None, 2),
-            FORMAT_WIDE => {
-                if envelope.len() < HEADER_LEN + 4 + TAG_LEN {
-                    return Err(OpenError::Malformed("sealed payload too short"));
-                }
-                let version =
-                    u32::from_be_bytes([envelope[1], envelope[2], envelope[3], envelope[4]]);
-                if version <= u32::from(u8::MAX) {
-                    // Format 1 is the only encoding of a small version; refuse a second one.
-                    return Err(OpenError::Malformed("non-canonical key version"));
-                }
-                let id_len = usize::from(envelope[5]);
-                let id_end = 6 + id_len;
-                if envelope.len() < id_end + SALT_LEN + TAG_LEN {
-                    return Err(OpenError::Malformed("sealed payload too short"));
-                }
-                let key_id = std::str::from_utf8(&envelope[6..id_end])
-                    .map_err(|_| OpenError::Malformed("key id is not text"))?;
-                (version, Some(key_id), id_end)
-            }
-            _ => return Err(OpenError::Malformed("unknown sealed format")),
-        };
         let header_len = salt_at + SALT_LEN;
         let salt = &envelope[salt_at..header_len];
         let updated = clear_date(record, field::UPDATED_AT)?;
         let deleted = clear_date(record, field::DELETED_AT)?;
         let key = self
             .keys
-            .key_for_identified(version, key_id.filter(|id| !id.is_empty()))
+            .key_for_identified(version, key_id)
             .map_err(OpenError::Keys)?
             .ok_or_else(|| match u8::try_from(version) {
                 Ok(v) => OpenError::UnknownKeyVersion(v),
@@ -555,6 +546,63 @@ impl RecordCipher {
             created_ms: record.created_ms,
             change_tag: record.change_tag.clone(),
         })
+    }
+
+    /// What is known of `record` when the provider answers that it does not hold its key.
+    fn missing_key(&self, record: &RawRecord) -> SyncResult<Option<UnreadableRecord>> {
+        let Some(FieldValue::Bytes(envelope)) = record.fields.get(ENC_FIELD) else {
+            return Ok(None);
+        };
+        let Ok((key_version, key_id, _)) = sealed_header(envelope) else {
+            return Ok(None);
+        };
+        let held = self
+            .keys
+            .key_for_identified(key_version, key_id)
+            .map_err(key_error)?;
+        Ok(held.is_none().then(|| UnreadableRecord {
+            record_name: record.record_name.clone(),
+            key_version,
+            key_id: key_id.map(str::to_string),
+            modified_ms: record.modified_ms,
+        }))
+    }
+}
+
+/// Key version, key id (never empty) and the offset of the salt of a sealed payload.
+fn sealed_header(envelope: &[u8]) -> Result<(u32, Option<&str>, usize), OpenError> {
+    if envelope.len() < HEADER_LEN + TAG_LEN {
+        return Err(OpenError::Malformed("sealed payload too short"));
+    }
+    match envelope[0] {
+        FORMAT => Ok((u32::from(envelope[1]), None, 2)),
+        FORMAT_WIDE => {
+            if envelope.len() < HEADER_LEN + 4 + TAG_LEN {
+                return Err(OpenError::Malformed("sealed payload too short"));
+            }
+            let version = u32::from_be_bytes([envelope[1], envelope[2], envelope[3], envelope[4]]);
+            if version <= u32::from(u8::MAX) {
+                // Format 1 is the only encoding of a small version; refuse a second one.
+                return Err(OpenError::Malformed("non-canonical key version"));
+            }
+            let id_len = usize::from(envelope[5]);
+            let id_end = 6 + id_len;
+            if envelope.len() < id_end + SALT_LEN + TAG_LEN {
+                return Err(OpenError::Malformed("sealed payload too short"));
+            }
+            let key_id = std::str::from_utf8(&envelope[6..id_end])
+                .map_err(|_| OpenError::Malformed("key id is not text"))?;
+            Ok((version, Some(key_id).filter(|id| !id.is_empty()), id_end))
+        }
+        _ => Err(OpenError::Malformed("unknown sealed format")),
+    }
+}
+
+/// A provider's failure as the retryable error that fails the call.
+fn key_error(error: SyncError) -> SyncError {
+    match error {
+        SyncError::Unavailable(_) | SyncError::RetryAfter { .. } => error,
+        other => SyncError::Unavailable(format!("cipher key: {other}")),
     }
 }
 
@@ -779,50 +827,34 @@ impl EncryptingBackend {
         }
     }
 
-    /// Open one record for the engine. Key problems fail the call (retryable, cursor stays);
-    /// corrupt records become a field-less shell the mapper rejects.
-    fn open_record(&self, record: RawRecord) -> SyncResult<RawRecord> {
+    /// Open one record. A key provider failure fails the call (retryable, cursor stays); a key
+    /// the provider does not hold is the caller's to answer; corrupt records become a field-less
+    /// shell the mapper rejects.
+    fn open_record(&self, record: RawRecord) -> SyncResult<Opened> {
         if is_unsealed_tombstone(&record) {
             self.counters
                 .unauthenticated_tombstones
                 .fetch_add(1, Ordering::Relaxed);
             self.observer
                 .event("cipher_tombstone_unauthenticated", &record.record_name);
-            return Ok(shell(record));
+            return Ok(Opened::Record(shell(record)));
         }
-        match self.cipher.open(&record) {
+        let error = match self.cipher.open(&record) {
             Ok(opened) => {
                 self.counters.opened.fetch_add(1, Ordering::Relaxed);
-                Ok(opened)
+                return Ok(Opened::Record(opened));
             }
-            Err(OpenError::Keys(e)) => {
-                self.counters
-                    .key_unavailable
-                    .fetch_add(1, Ordering::Relaxed);
-                self.observer
-                    .event("cipher_key_unavailable", &record.record_name);
-                Err(match e {
-                    SyncError::Unavailable(_) | SyncError::RetryAfter { .. } => e,
-                    other => SyncError::Unavailable(format!("cipher key: {other}")),
-                })
-            }
-            Err(OpenError::UnknownKeyVersion(v)) => {
-                self.counters
-                    .key_unavailable
-                    .fetch_add(1, Ordering::Relaxed);
-                self.observer
-                    .event("cipher_key_unavailable", &record.record_name);
-                Err(SyncError::Unavailable(format!(
-                    "records are sealed with key version {v}, which this device does not hold yet"
-                )))
-            }
+            Err(OpenError::Keys(e)) => key_error(e),
+            Err(OpenError::UnknownKeyVersion(v)) => SyncError::Unavailable(format!(
+                "records are sealed with key version {v}, which this device does not hold yet"
+            )),
             Err(OpenError::Authentication) => {
                 self.counters
                     .authentication_failed
                     .fetch_add(1, Ordering::Relaxed);
                 self.observer
                     .event("cipher_record_corrupt", &record.record_name);
-                Ok(shell(record))
+                return Ok(Opened::Record(shell(record)));
             }
             Err(OpenError::Malformed(why)) => {
                 self.counters.malformed.fetch_add(1, Ordering::Relaxed);
@@ -830,10 +862,60 @@ impl EncryptingBackend {
                     "cipher_record_malformed",
                     &format!("{}: {why}", record.record_name),
                 );
-                Ok(shell(record))
+                return Ok(Opened::Record(shell(record)));
             }
+        };
+        self.counters
+            .key_unavailable
+            .fetch_add(1, Ordering::Relaxed);
+        self.observer
+            .event("cipher_key_unavailable", &record.record_name);
+        match self.cipher.missing_key(&record)? {
+            Some(unreadable) => Ok(Opened::Unreadable(unreadable, error)),
+            None => Err(error),
         }
     }
+
+    /// [`EncryptingBackend::open_record`] for a caller with nowhere to set a record aside.
+    fn open_or_fail(&self, record: RawRecord) -> SyncResult<RawRecord> {
+        match self.open_record(record)? {
+            Opened::Record(record) => Ok(record),
+            Opened::Unreadable(_, error) => Err(error),
+        }
+    }
+
+    /// One page of the inner backend, opened. `unreadable` takes a record under a key this
+    /// device does not hold.
+    fn open_page(
+        &self,
+        since: Option<&[u8]>,
+        mut unreadable: impl FnMut(UnreadableRecord, SyncError) -> SyncResult<()>,
+    ) -> SyncResult<ChangePage> {
+        let ChangePage {
+            records: raw,
+            deleted_record_names,
+            new_token,
+            more_coming,
+        } = self.inner.fetch_changes(since)?;
+        let mut records = Vec::with_capacity(raw.len());
+        for r in raw {
+            match self.open_record(r)? {
+                Opened::Record(record) => records.push(record),
+                Opened::Unreadable(record, error) => unreadable(record, error)?,
+            }
+        }
+        Ok(ChangePage {
+            records,
+            deleted_record_names,
+            new_token,
+            more_coming,
+        })
+    }
+}
+
+enum Opened {
+    Record(RawRecord),
+    Unreadable(UnreadableRecord, SyncError),
 }
 
 /// A record with no sealed field and a `deletedAt` date: a deletion nothing authenticates.
@@ -866,27 +948,43 @@ impl Backend for EncryptingBackend {
     }
 
     fn fetch_changes(&self, since: Option<&[u8]>) -> SyncResult<ChangePage> {
-        let ChangePage {
-            records: raw,
-            deleted_record_names,
-            new_token,
-            more_coming,
-        } = self.inner.fetch_changes(since)?;
-        let mut records = Vec::with_capacity(raw.len());
-        for r in raw {
-            records.push(self.open_record(r)?);
+        self.open_page(since, |_, error| Err(error))
+    }
+
+    fn fetch_readable_changes(
+        &self,
+        since: Option<&[u8]>,
+    ) -> SyncResult<(ChangePage, Vec<UnreadableRecord>)> {
+        let mut unreadable = Vec::new();
+        let page = self.open_page(since, |record, _| {
+            unreadable.push(record);
+            Ok(())
+        })?;
+        Ok((page, unreadable))
+    }
+
+    fn unreadable_key(&self, record: &UnreadableRecord) -> SyncResult<UnreadableKey> {
+        let keys = &self.cipher.keys;
+        let held = keys
+            .key_for_identified(record.key_version, record.key_id.as_deref())
+            .map_err(key_error)?;
+        if held.is_some() {
+            return Ok(UnreadableKey::Arrived);
         }
-        Ok(ChangePage {
-            records,
-            deleted_record_names,
-            new_token,
-            more_coming,
-        })
+        let (current, _) = keys.current_versioned().map_err(key_error)?;
+        if record.key_version < current
+            || keys
+                .key_is_lost(record.key_version, record.modified_ms)
+                .map_err(key_error)?
+        {
+            return Ok(UnreadableKey::Missing);
+        }
+        Ok(UnreadableKey::Newer)
     }
 
     fn fetch_record(&self, record_name: &str) -> SyncResult<Option<RawRecord>> {
         match self.inner.fetch_record(record_name)? {
-            Some(r) => Ok(Some(self.open_record(r)?)),
+            Some(r) => Ok(Some(self.open_or_fail(r)?)),
             None => Ok(None),
         }
     }
@@ -907,7 +1005,7 @@ impl Backend for EncryptingBackend {
         let mut out = Vec::with_capacity(outcomes.len());
         for o in outcomes {
             let server_record = match o.server_record {
-                Some(r) => Some(self.open_record(r)?),
+                Some(r) => Some(self.open_or_fail(r)?),
                 None => None,
             };
             out.push(RecordOutcome {

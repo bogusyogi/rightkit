@@ -181,6 +181,8 @@ enum Resolved {
     /// The server version stands (applied locally, tombstoned, or equal).
     RemoteWon,
     Failed(String),
+    /// The server record cannot be decoded. It stays as it is and does not stop newer items.
+    Undecodable(String),
 }
 
 enum RemoteState {
@@ -343,6 +345,8 @@ struct Fetched {
     records: Vec<RawRecord>,
     deleted: Vec<String>,
     token: Option<Vec<u8>>,
+    /// The ledger's set-aside records as this feed leaves them.
+    unreadable: BTreeMap<String, UnreadableRecord>,
 }
 
 impl<M: RecordMapper + 'static> SyncEngine<M>
@@ -738,7 +742,9 @@ where
                 Ok(i) => i,
                 Err(e) => {
                     rep.quarantined += 1;
-                    return Ok(Resolved::Failed(format!("server record undecodable: {e}")));
+                    return Ok(Resolved::Undecodable(format!(
+                        "server record undecodable: {e}"
+                    )));
                 }
             };
             let rh = self.mapper.header(&remote_item);
@@ -843,6 +849,7 @@ where
                     l.remote_versions.clear();
                     l.aliases.clear();
                     l.listed.clear();
+                    l.unreadable.clear();
                     l.pending_tombstones.clear();
                     l.has_synced = false;
                 })?;
@@ -862,6 +869,39 @@ where
                 Ok(())
             }
         }
+    }
+
+    /// Where each key of the set-aside records stands, asked once per key with its latest record
+    /// (one without a server date counts as latest).
+    fn unreadable_keys(&self) -> SyncResult<BTreeMap<(u32, Option<String>), UnreadableKey>> {
+        let mut latest: BTreeMap<(u32, Option<String>), &UnreadableRecord> = BTreeMap::new();
+        for record in self.store.ledger().unreadable.values() {
+            let seen = latest
+                .entry((record.key_version, record.key_id.clone()))
+                .or_insert(record);
+            if seen
+                .modified_ms
+                .is_some_and(|a| record.modified_ms.is_none_or(|b| b > a))
+            {
+                *seen = record;
+            }
+        }
+        latest
+            .into_iter()
+            .map(|(key, record)| {
+                let state = self.backend.unreadable_key(record);
+                state.map(|state| (key, state))
+            })
+            .collect()
+    }
+
+    /// Whether the zone's record of `id` is one set aside as unreadable.
+    fn is_unreadable(&self, id: &str) -> bool {
+        let l = self.store.ledger();
+        l.unreadable.contains_key(&self.mapper.record_name(id))
+            || l.remote_versions
+                .get(id)
+                .is_some_and(|v| l.unreadable.contains_key(&v.record_name))
     }
 
     fn check_current(&self, generation: u64) -> SyncResult<()> {
@@ -908,7 +948,49 @@ where
             self.store.mutate(|l| l.change_token = None)?;
         }
 
+        // The key of a set-aside record has arrived: the whole zone is asked for again.
+        let keys = self.unreadable_keys()?;
+        if keys.values().any(|k| *k == UnreadableKey::Arrived) {
+            self.store.mutate(|l| {
+                l.unreadable.retain(|_, r| {
+                    keys.get(&(r.key_version, r.key_id.clone())) != Some(&UnreadableKey::Arrived)
+                });
+                l.change_token = None;
+            })?;
+        }
+
         let fetched = self.fetch_all(generation)?;
+        // Set aside durably before the cursor can pass them.
+        let known = &self.store.ledger().unreadable;
+        rep.quarantined += fetched
+            .unreadable
+            .keys()
+            .filter(|name| !known.contains_key(*name))
+            .count();
+        if *known != fetched.unreadable {
+            let unreadable = fetched.unreadable;
+            self.store.mutate(|l| l.unreadable = unreadable)?;
+        }
+        let set_aside = self.store.ledger().unreadable.len();
+        if set_aside > 0 {
+            self.observer
+                .event("records_unreadable", &set_aside.to_string());
+        }
+        // A device behind a rotation would seal with the key that was rotated away, which a
+        // revoked device still holds: it receives, and sends nothing.
+        let newer = self
+            .unreadable_keys()?
+            .into_iter()
+            .filter(|(_, state)| *state == UnreadableKey::Newer)
+            .map(|((version, _), _)| version)
+            .max();
+        if let Some(version) = newer {
+            write_error.get_or_insert_with(|| {
+                SyncError::Unavailable(format!(
+                    "records are sealed with key version {version}, which this device does not hold yet; nothing is sent"
+                ))
+            });
+        }
         let mapper_type = self.mapper.record_type().to_string();
         let mut entries: Vec<RemoteEntry> = Vec::new();
         let mut foreign: Vec<RawRecord> = Vec::new();
@@ -1156,6 +1238,10 @@ where
             if self.store.ledger().withheld.contains(&header.id) {
                 return Ok(());
             }
+            // Never written over, and the items after this one do not wait for it.
+            if self.is_unreadable(&header.id) {
+                return Ok(());
+            }
             let queued = self.store.ledger().pending_uploads.contains(&header.id);
             match canon {
                 Some(RemoteEntry {
@@ -1387,6 +1473,13 @@ where
                             }
                             Ok(Resolved::Failed(why)) => {
                                 chunk_failed = true;
+                                failed_uploads += 1;
+                                self.observer.event(
+                                    "record_save_failed",
+                                    &format!("{}: {why}", o.record_name),
+                                );
+                            }
+                            Ok(Resolved::Undecodable(why)) => {
                                 failed_uploads += 1;
                                 self.observer.event(
                                     "record_save_failed",
@@ -1661,11 +1754,18 @@ where
                 records: Vec::new(),
                 deleted: Vec::new(),
                 token: None,
+                unreadable: self.store.ledger().unreadable.clone(),
             };
             loop {
                 self.check_current(generation)?;
-                match self.backend.fetch_changes(token.as_deref()) {
-                    Ok(page) => {
+                match self.backend.fetch_readable_changes(token.as_deref()) {
+                    Ok((page, unreadable)) => {
+                        let seen = page.records.iter().map(|r| &r.record_name);
+                        for name in seen.chain(&page.deleted_record_names) {
+                            out.unreadable.remove(name);
+                        }
+                        out.unreadable
+                            .extend(unreadable.into_iter().map(|r| (r.record_name.clone(), r)));
                         out.records.extend(page.records);
                         out.deleted.extend(page.deleted_record_names);
                         if page.new_token.is_some() {
@@ -1694,6 +1794,7 @@ where
                             l.change_token = None;
                             l.remote_versions.clear();
                             l.aliases.clear();
+                            l.unreadable.clear();
                         })?;
                         self.backend.prepare()?;
                         continue 'restart;
@@ -1728,6 +1829,8 @@ where
         }
         let mut writes: Vec<Write> = Vec::new();
         let mut never_remote: Vec<String> = Vec::new();
+        // Deletions that wait because a record of theirs cannot be read.
+        let mut held: BTreeSet<String> = BTreeSet::new();
         for id in &ids {
             let mut names: BTreeSet<String> = self
                 .store
@@ -1738,7 +1841,7 @@ where
                 .unwrap_or_default();
             let known =
                 self.store.ledger().remote_versions.contains_key(id) || canonical.contains_key(id);
-            if names.is_empty() && !known {
+            if names.is_empty() && !known && !self.is_unreadable(id) {
                 never_remote.push(id.clone());
                 continue;
             }
@@ -1751,6 +1854,10 @@ where
                 .copied()
                 .unwrap_or_else(|| self.clock.now_ms());
             for name in names {
+                if self.store.ledger().unreadable.contains_key(&name) {
+                    held.insert(id.clone());
+                    continue;
+                }
                 let mut record = match canonical.get(id).filter(|e| e.record_name == name) {
                     Some(e) => e.record.clone(),
                     None => self
@@ -1802,7 +1909,7 @@ where
             .map(|w| w.id.clone())
             .collect::<BTreeSet<_>>()
             .into_iter()
-            .filter(|id| !failed.contains(id))
+            .filter(|id| !failed.contains(id) && !held.contains(id))
             .collect();
         rep.tombstones_written += acked.len();
         self.store.mutate(|l| {
