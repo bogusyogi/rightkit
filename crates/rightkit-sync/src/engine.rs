@@ -1064,7 +1064,7 @@ where
         // One paged pass over the local store feeds the inferred deletions, the stale-queue
         // check, the upload plan and the download comparison, so at most one page of local
         // items is resident; only items that must upload are kept, and only the headers of
-        // items that also have a live remote entry.
+        // items that also have a live remote entry or a deferred download.
         struct Upload<I> {
             header: ItemHeader,
             item: I,
@@ -1134,11 +1134,14 @@ where
             let header = self.mapper.header(&item);
             queued_unseen.remove(&header.id);
             let canon = canonical.get(&header.id);
-            if let Some(RemoteEntry {
-                state: RemoteState::Live(_),
-                ..
-            }) = canon
-            {
+            let live = matches!(
+                canon,
+                Some(RemoteEntry {
+                    state: RemoteState::Live(_),
+                    ..
+                })
+            );
+            if live || self.store.ledger().pending_apply.contains_key(&header.id) {
                 matched
                     .entry(header.id.clone())
                     .or_insert_with(|| header.clone());
@@ -1468,8 +1471,9 @@ where
                 });
             }
         }
-        drop(matched);
-        // Retry records whose local apply was deferred earlier.
+        // Retry records whose local apply was deferred earlier, unless the local item has overtaken
+        // them meanwhile: its edit may not have reached the zone.
+        let mut overtaken: Vec<String> = Vec::new();
         let stashed: Vec<(String, RawRecord)> = self
             .store
             .ledger()
@@ -1483,12 +1487,24 @@ where
             }
             if let Ok(item) = self.mapper.decode(&record) {
                 let h = self.mapper.header(&item);
+                if matched
+                    .get(&id)
+                    .is_some_and(|lh| !self.policy.accept_remote_over_local(lh, &h))
+                {
+                    overtaken.push(id);
+                    continue;
+                }
                 plan.push(Planned {
                     created: h.created_at_ms,
                     id: h.id,
                     source: Source::Stash(record),
                 });
             }
+        }
+        drop(matched);
+        if !overtaken.is_empty() {
+            self.store
+                .mutate(|l| l.pending_apply.retain(|id, _| !overtaken.contains(id)))?;
         }
         plan.sort_by(|a, b| (a.created, a.id.as_str()).cmp(&(b.created, b.id.as_str())));
         let mut deferred = 0usize;

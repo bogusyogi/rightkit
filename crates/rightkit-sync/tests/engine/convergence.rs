@@ -562,6 +562,59 @@ fn an_upload_the_full_drive_refused_is_sent_later_also_when_the_dates_are_equal(
     assert_eq!(sent.text("text").as_deref(), Some("from-b"));
 }
 
+/// A store that defers every download while it is busy.
+struct BusyStore(Local, Arc<AtomicBool>);
+impl LocalStore<Note> for BusyStore {
+    fn all(&self) -> SyncResult<Vec<Note>> {
+        self.0.all()
+    }
+    fn remove(&self, id: &str) -> SyncResult<()> {
+        self.0.remove(id)
+    }
+    fn apply_remote(&self, items: &[Note]) -> SyncResult<Vec<ApplyOutcome>> {
+        if self.1.load(Ordering::SeqCst) {
+            let busy = |_: &Note| ApplyOutcome::Deferred("busy".into());
+            return Ok(items.iter().map(busy).collect());
+        }
+        self.0.apply_remote(items)
+    }
+}
+
+#[test]
+fn a_deferred_download_does_not_replace_a_newer_edit_the_full_drive_refused() {
+    let zone = MemoryBackend::new();
+    let mut a = device(&zone, false);
+    a.local.put("n", "from-a", 100, 100);
+    a.pass();
+    let (local, busy) = (Local::default(), Arc::new(AtomicBool::new(true)));
+    let clock = Arc::new(TestClock(AtomicI64::new(1_000_000)));
+    let mut engine = SyncEngineBuilder::new(
+        Arc::new(NoteMapper),
+        Arc::new(zone.clone()),
+        Arc::new(BusyStore(local.clone(), busy.clone())),
+        Box::new(MemoryStorage::default()),
+    )
+    .clock(clock.clone())
+    .build()
+    .unwrap();
+    let mut pass = || {
+        clock.0.fetch_add(3_600_000, Ordering::SeqCst);
+        engine.run_pass().outcome
+    };
+    assert!(matches!(pass(), PassOutcome::Pending(_)));
+
+    busy.store(false, Ordering::SeqCst);
+    local.put("n", "from-b", 100, 500);
+    zone.refuse_saves(Some((0, full_drive())));
+    assert!(matches!(pass(), PassOutcome::Unavailable(_)));
+    assert_eq!(local.text("n").as_deref(), Some("from-b"));
+
+    zone.refuse_saves(None);
+    assert_eq!(pass(), PassOutcome::Synced);
+    let sent = zone.record("n").unwrap();
+    assert_eq!(sent.text("text").as_deref(), Some("from-b"));
+}
+
 /// Announces the device in every pass, and answers requests as [`ReqHooks`] does.
 struct AnnouncingHooks;
 impl PassHooks for AnnouncingHooks {
