@@ -12,7 +12,8 @@
 //!   and the e2e mock servers) and hosts a caller names with [`Http::for_host`] (a rented
 //!   worker the user configured).
 //! - **Proxy environment variables are honoured** (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`),
-//!   except for loopback hosts: a proxy cannot reach the server on this machine.
+//!   except for loopback hosts: a proxy cannot reach the server on this machine. The first
+//!   address decides for the whole call, redirects included.
 //! - **One time budget per call**: `total` bounds the whole exchange.
 
 use std::cell::Cell;
