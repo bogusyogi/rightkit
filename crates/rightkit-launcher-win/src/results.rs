@@ -962,7 +962,8 @@ fn clip_rows<H: ResultHost>(host: H, text: &str, options: &Options) -> Vec<Item>
     .map(|index| {
         let item = &snapshot.items[index];
         let title: String = item
-            .preview
+            .spoken()
+            .map_or("", |(_, preview)| preview)
             .lines()
             .next()
             .unwrap_or("")
@@ -970,7 +971,7 @@ fn clip_rows<H: ResultHost>(host: H, text: &str, options: &Options) -> Vec<Item>
             .chars()
             .take(120)
             .collect();
-        let title = if title.is_empty() || item.concealed {
+        let title = if title.is_empty() {
             item.kind.as_str().to_string()
         } else {
             title

@@ -68,14 +68,12 @@ pub fn write_options<'a, H: Host>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Arg;
     use crate::testhost::Test;
     use rightkit_app_settings::NotchState;
 
     #[test]
     fn every_offered_word_is_one_the_setting_takes() {
-        for word in NotchSize::ALL.iter().map(|v| v.as_str()) {
-            assert!(NotchSize::parse(word).is_some(), "{word}");
-        }
         let json = NotchState {
             product: "p",
             platform: "windows",
@@ -110,5 +108,42 @@ mod tests {
         assert!(json.contains(r#""notchEdge":["right","left","top","bottom"]"#));
         assert!(json.contains(r#""weeklyRing":["off","inside","outside"]"#));
         assert!(json.contains(r#""sessionEndSoundName":["chime"]"#));
+        let document: serde_json::Value = serde_json::from_str(&json).expect("a document");
+        let lists = document["options"].as_object().expect("the offered lists");
+        for key in [
+            "notchEdge",
+            "notchVisibility",
+            "notchSize",
+            "notchSurfaceStyle",
+            "colorTransitionStyle",
+            "launcherHotkey",
+            "launcherAskTarget",
+            "clipboardCardSize",
+            "clipboardStripPlacement",
+            "clipboardPasteMode",
+            "peekDuration",
+            "weeklyRing",
+            "resetTimeFormat",
+            "ownerCheck",
+            "agentForegroundMode",
+            "notchScope",
+            "language",
+            "notificationChannel",
+            "accentColor",
+        ] {
+            assert!(lists.contains_key(key), "{key}");
+        }
+        for (key, words) in lists {
+            let words = words.as_array().expect("a list");
+            assert!(!words.is_empty(), "{key}");
+            for word in words {
+                let word = word.as_str().expect("a word");
+                let mut settings = PillSettings::<Test>::new();
+                assert!(
+                    settings.apply_set(key, &Arg::Text(word.to_string()), &Test),
+                    "{key} {word}"
+                );
+            }
+        }
     }
 }

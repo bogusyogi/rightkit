@@ -191,6 +191,43 @@ pub fn requests_of(reply: &Value, now: u64) -> Vec<Request> {
         .collect()
 }
 
+/// Who asks, by where a request came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asker {
+    /// A chat that reaches this computer through the gateway.
+    Gateway,
+    /// The host application itself.
+    Host,
+}
+
+/// What a card of waiting requests is headed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Heading {
+    /// How many wait, whoever asked.
+    Several(usize),
+    /// The one request is a payment.
+    Pay(Asker),
+    /// The one request is anything else.
+    Act(Asker),
+}
+
+/// The heading for the requests in `open`.
+pub fn heading(open: &[&Request]) -> Heading {
+    let [only] = open else {
+        return Heading::Several(open.len());
+    };
+    let asker = if only.origin == "gateway" {
+        Asker::Gateway
+    } else {
+        Asker::Host
+    };
+    if only.payment.is_some() {
+        Heading::Pay(asker)
+    } else {
+        Heading::Act(asker)
+    }
+}
+
 /// A message a phone wants to send, waiting for the owner.
 #[derive(Clone)]
 pub struct Ask {
@@ -240,6 +277,46 @@ mod payment_row_tests {
     use super::*;
 
     #[test]
+    fn an_amount_alone_is_a_claim() {
+        let pay = Payment {
+            amount_cents: Some(1_250),
+            ..Payment::default()
+        };
+        assert_eq!(
+            pay.rows(),
+            [PaymentRow::Claim {
+                amount_cents: Some(1_250),
+                merchant: None
+            }]
+        );
+    }
+
+    #[test]
+    fn a_card_label_alone_is_said_only_beside_a_claim() {
+        let mut pay = Payment {
+            card_label: Some("Travel".into()),
+            ..Payment::default()
+        };
+        assert_eq!(pay.rows(), [PaymentRow::Summary]);
+        pay.amount_cents = Some(1_250);
+        assert_eq!(
+            pay.rows(),
+            [
+                PaymentRow::Claim {
+                    amount_cents: Some(1_250),
+                    merchant: None
+                },
+                PaymentRow::Card
+            ]
+        );
+        let worded = pay.card_text(
+            |label, last4| format!("{label} {last4}"),
+            |last4| last4.to_string(),
+        );
+        assert_eq!(worded.as_deref(), Some("Travel"));
+    }
+
+    #[test]
     fn the_card_and_limits_are_said_only_beside_a_claim() {
         let mut pay = Payment {
             card_last4: Some("4242".into()),
@@ -261,5 +338,34 @@ mod payment_row_tests {
                 PaymentRow::Limits(vec![PaymentLimit::Cap(5_000)]),
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod heading_tests {
+    use super::*;
+
+    fn request(origin: &str, payment: bool) -> Request {
+        Request {
+            id: "r".into(),
+            origin: origin.into(),
+            summary: String::new(),
+            client: String::new(),
+            digest: String::new(),
+            unlock: false,
+            payment: payment.then(Payment::default),
+        }
+    }
+
+    #[test]
+    fn one_request_names_its_asker_and_several_are_counted() {
+        let gateway = request("gateway", false);
+        let own = request("", false);
+        let pay = request("gateway", true);
+        assert_eq!(heading(&[&gateway]), Heading::Act(Asker::Gateway));
+        assert_eq!(heading(&[&own]), Heading::Act(Asker::Host));
+        assert_eq!(heading(&[&pay]), Heading::Pay(Asker::Gateway));
+        assert_eq!(heading(&[&request("app", true)]), Heading::Pay(Asker::Host));
+        assert_eq!(heading(&[&pay, &own]), Heading::Several(2));
     }
 }

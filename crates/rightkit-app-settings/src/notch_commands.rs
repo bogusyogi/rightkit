@@ -312,26 +312,52 @@ mod tests {
         fn clipboard_clear(&self) {
             self.note("clipboard");
         }
-        fn watch_sensors(&self) {}
-        fn check_updates(&self) {}
-        fn test_notification(&self) {}
+        fn watch_sensors(&self) {
+            self.note("sensors");
+        }
+        fn check_updates(&self) {
+            self.note("check updates");
+        }
+        fn test_notification(&self) {
+            self.note("test notification");
+        }
         fn voice(&self, _: VoiceNotice) {
             self.note("voice");
         }
-        fn preview_reset(&self) {}
-        fn preview_session_limit(&self) {}
-        fn preview_weekly_limit(&self) {}
-        fn install_update(&self) {}
+        fn preview_reset(&self) {
+            self.note("preview reset");
+        }
+        fn preview_session_limit(&self) {
+            self.note("preview session");
+        }
+        fn preview_weekly_limit(&self) {
+            self.note("preview weekly");
+        }
+        fn install_update(&self) {
+            self.note("install update");
+        }
         fn sign_in(&self, provider: &str) -> bool {
-            provider != "absent"
+            let installed = provider != "absent";
+            if installed {
+                self.note("sign in");
+            }
+            installed
         }
         fn forget_reading(&self, provider: &str) {
             self.note(provider);
         }
-        fn quit(&self) {}
-        fn membrane_retry(&self) {}
-        fn hub_retry(&self) {}
-        fn engine_restart(&self) {}
+        fn quit(&self) {
+            self.note("quit");
+        }
+        fn membrane_retry(&self) {
+            self.note("membrane retry");
+        }
+        fn hub_retry(&self) {
+            self.note("hub retry");
+        }
+        fn engine_restart(&self) {
+            self.note("engine restart");
+        }
         fn open_section(&self, section: &str) {
             self.note(section);
         }
@@ -357,6 +383,38 @@ mod tests {
             Outcome::Rejected("unsupported")
         );
         assert!(effects.done.borrow().is_empty());
+    }
+
+    #[test]
+    fn each_command_has_its_own_effect() {
+        let cases = [
+            (NotchCommand::Refresh, "refresh"),
+            (NotchCommand::ToggleLauncher, "launcher"),
+            (NotchCommand::ClipboardClear, "clipboard"),
+            (NotchCommand::WatchSensors, "sensors"),
+            (NotchCommand::CheckUpdates, "check updates"),
+            (NotchCommand::TestNotification, "test notification"),
+            (NotchCommand::Voice(Some(VoiceNotice::Failed)), "voice"),
+            (NotchCommand::PreviewReset, "preview reset"),
+            (NotchCommand::PreviewSessionLimit, "preview session"),
+            (NotchCommand::PreviewWeeklyLimit, "preview weekly"),
+            (NotchCommand::InstallUpdate, "install update"),
+            (NotchCommand::SignIn(Some("claude")), "sign in"),
+            (NotchCommand::ForgetReading(Some("claude")), "claude"),
+            (NotchCommand::Quit, "quit"),
+            (NotchCommand::MembraneRetry, "membrane retry"),
+            (NotchCommand::HubRetry, "hub retry"),
+            (NotchCommand::EngineRestart, "engine restart"),
+            (NotchCommand::OpenSection(Some("usage")), "usage"),
+        ];
+        for (command, effect) in cases {
+            let effects = Recorded {
+                launcher: true,
+                ..Recorded::default()
+            };
+            assert_eq!(run(command, &effects), Outcome::Applied, "{effect}");
+            assert_eq!(*effects.done.borrow(), [effect]);
+        }
     }
 
     #[test]
