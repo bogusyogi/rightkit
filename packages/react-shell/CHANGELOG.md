@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- `cssVar(name, fallback)`: a CSS custom property's value on the document root. `showStartFailure` is exported from the root entry. Additive. Written, not compiled.
 - `useStoredThemeChoice(store)` (`./react`): a picker reads the stored choice instead of mirroring it. Moved from a host app; additive. Written, not compiled.
 
 ## 0.9.5

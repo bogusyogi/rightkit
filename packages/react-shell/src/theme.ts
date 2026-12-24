@@ -1,6 +1,12 @@
 import { themeBootScript as buildThemeBootScript } from "@rightkit/theme";
 
 export type ThemeChoice = "system" | "light" | "dark";
+
+/** A CSS custom property's current value on the document root; `fallback` when it is empty or there is no window. */
+export function cssVar(name: string, fallback: string): string {
+  if (typeof window === "undefined") return fallback;
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+}
 export type ResolvedTheme = "light" | "dark";
 
 export const THEME_CHOICES: readonly ThemeChoice[] = ["system", "light", "dark"];
