@@ -510,7 +510,7 @@ mod tests {
     fn bytes_and_paths_are_read_from_git() {
         let temp = tempfile::TempDir::new().unwrap();
         let ws = temp.path();
-        let repo = super::super::tests::init_repo_with_head(ws);
+        let repo = super::super::turn_checkpoint_tests::init_repo_with_head(ws);
         let turn = |number| {
             super::super::snapshot_turn(ws, "s", number)
                 .unwrap()
