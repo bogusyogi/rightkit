@@ -50,7 +50,7 @@ export function readObjects(repo, specs, { batchBytes = BATCH_BYTES } = {}) {
   const out = new Map();
   const listed = [];
   for (const spec of new Set(specs)) {
-    if (!/\n|\r$|:\.\.?\//.test(spec)) { listed.push(spec); continue; }
+    if (!/\n|\r$|:\.\.?[\/\\]/.test(spec)) { listed.push(spec); continue; }
     try {
       const type = git(["cat-file", "-t", spec], { cwd: repo }).trim();
       out.set(spec, { type, bytes: git(["cat-file", type, spec], { cwd: repo, encoding: null }) });
