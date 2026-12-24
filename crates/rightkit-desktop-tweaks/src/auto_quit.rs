@@ -15,7 +15,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::BOOL;
 
 pub struct Policy {
-    /// Executable names the person listed; empty while the feature is off.
+    /// Whether the person has the feature on.
+    pub enabled: fn() -> bool,
+    /// Executable names the person listed.
     pub apps: fn() -> Vec<String>,
     /// Executables whose name starts with this are never closed; the application's own processes.
     pub own_prefix: &'static str,
@@ -172,6 +174,15 @@ pub fn start(policy: &'static Policy) {
     }
 }
 
+/// The list to act on: nothing while the feature is off.
+fn wanted(policy: &Policy) -> Vec<String> {
+    if (policy.enabled)() {
+        (policy.apps)()
+    } else {
+        Vec::new()
+    }
+}
+
 fn run(policy: &Policy) {
     // SAFETY: takes no arguments and returns this process's id.
     let own = unsafe { GetCurrentProcessId() };
@@ -179,7 +190,7 @@ fn run(policy: &Policy) {
     let mut paths: HashMap<u32, Option<String>> = HashMap::new();
     loop {
         rightkit_wait::named("the next auto-quit look").settle(TICK);
-        let list = normalize(policy, &(policy.apps)());
+        let list = normalize(policy, &wanted(policy));
         if list.is_empty() {
             armed.clear();
             paths.clear();
@@ -308,11 +319,21 @@ mod tests {
 
     fn policy() -> Policy {
         Policy {
+            enabled: || true,
             apps: Vec::new,
             own_prefix: "own",
             log: |_, _| {},
             win32_error: |_, _, _| {},
         }
+    }
+
+    #[test]
+    fn the_list_is_empty_while_the_feature_is_off() {
+        let mut policy = policy();
+        policy.apps = || vec!["notes.exe".to_string()];
+        assert_eq!(wanted(&policy), vec!["notes.exe".to_string()]);
+        policy.enabled = || false;
+        assert!(wanted(&policy).is_empty());
     }
 
     #[test]

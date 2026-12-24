@@ -124,6 +124,21 @@ pub struct TypingPlan {
     pub not_understood: &'static str,
 }
 
+impl TypingPlan {
+    /// Claude Desktop's shown conversation, named by its continue link.
+    pub const CLAUDE_DESKTOP: Self = Self {
+        app: ChatApp {
+            exe: "claude.exe",
+            label: "Claude Desktop",
+        },
+        family: "claude",
+        link_prefix: "claude://code/continue?session=local_",
+        poll: Duration::from_millis(1500),
+        quiet: Duration::from_millis(1500),
+        not_understood: "the typing request was not understood",
+    };
+}
+
 fn serve(plan: TypingPlan, queue: impl TypingQueue) {
     loop {
         rightkit_wait::named("the next phone typing request").settle(plan.poll);
@@ -360,4 +375,29 @@ fn app_window(exe: &str) -> Option<HWND> {
         .into_iter()
         .find(|c| super::app_id_of(c.pid as i32).is_some_and(|id| id.eq_ignore_ascii_case(exe)))
         .map(|c| c.hwnd)
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+
+    #[test]
+    fn claude_desktop_takes_only_its_own_continue_links() {
+        let plan = TypingPlan::CLAUDE_DESKTOP;
+        let read = |url: &'static str| {
+            TypingRequest::read(
+                |key| match key {
+                    "url" => Some(url),
+                    "text" => Some("hello"),
+                    "app" => Some("claude"),
+                    _ => None,
+                },
+                plan.family,
+                plan.link_prefix,
+            )
+        };
+        assert!(read("claude://code/continue?session=local_1").is_some());
+        assert!(read("claude://code/continue?session=1").is_none());
+        assert!(read("claude://chat/local_1").is_none());
+    }
 }

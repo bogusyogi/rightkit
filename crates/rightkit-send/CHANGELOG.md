@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.0
+- Additive, moved from a host, not compiled: `hub::state::{Route::named, FileNote, Transfer::file_note, Transfer::done_file_count}` and `hub::cards::Quick::route`.
 - `hub::state::Device::route` reads the named route from `named_route`; same answers. Not compiled or run.
 - Changed before its first release, not compiled: `mesh::MeshHost::switches` (`MeshSwitches { send, nearby }`) replaces `enabled`; the router turns sharing on only with both.
 - Additive, moved from a host, not compiled: `transport::{UNREACHABLE, useful_detail, platform_name}`.

@@ -5,7 +5,7 @@
 //! settings, clipboard and received shelf through [`Host`].
 
 use super::files::{self, Stamp};
-use super::state::{Device, Incoming, State, Transfer};
+use super::state::{Device, Incoming, Route, State, Transfer};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -104,6 +104,13 @@ pub struct Quick {
     /// The device's path when the paste was made.
     pub path: Option<String>,
     pub kind: PasteKind,
+}
+
+impl Quick {
+    /// The route the paste was made over; `None` when the service named none.
+    pub fn route(&self) -> Option<Route> {
+        self.path.as_deref().and_then(Route::named)
+    }
 }
 
 /// The clipboard as a paste reads it.
@@ -878,7 +885,7 @@ impl<H: Host> Model<H> {
                 self.schedule_expiry(6.0);
             }
             ("send", "done") => {
-                let files = transfer.files_total.max(1);
+                let files = transfer.done_file_count();
                 self.mark_complete();
                 self.show_note_for(Note::Sent { peer, files }, 2.5);
             }
