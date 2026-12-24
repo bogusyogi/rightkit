@@ -2098,6 +2098,8 @@ mod interactive_session {
                             call_name: "shell".to_string(),
                             arguments_json: serde_json::json!({ "command": command }).to_string(),
                             policy_source: None,
+                            proposed_change: None,
+                            facts: Vec::new(),
                         },
                     );
                 }
@@ -7675,6 +7677,11 @@ fn hook_error_notice(event: &serde_json::Value) -> String {
                             .and_then(serde_json::Value::as_str)
                             .filter(|source| !source.trim().is_empty())
                             .map(str::to_owned),
+                        proposed_change: event
+                            .get("proposedChange")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned),
+                        facts: crate::tui_host::approval_facts(event),
                     },
                     None => DaemonEvent::ApprovalRequested {
                         request_id,

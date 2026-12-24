@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- **Security:** the Telegram approval prompt shows only a shell tool by its command; any other tool shows all its arguments.
 - Requires `rightkit-agent-daemon` 0.3.0.
 - Requires `rightkit-agent-engine-protocol` 0.5.0.
 

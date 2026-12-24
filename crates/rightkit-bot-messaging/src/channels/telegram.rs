@@ -433,7 +433,7 @@ impl<D: DaemonClient> TelegramBot<D> {
                 // Show what is being approved, as the terminal does. Replies are
                 // sent as plain text (no parse mode), so only bound the length and
                 // drop control characters from the untrusted arguments.
-                let args = approval_args_summary(&call.arguments_json);
+                let args = approval_args_summary(&call.name, &call.arguments_json);
                 format!(
                     "⚠️ Approve tool `{}`? (risk: {})\n{}",
                     call.name, risk_label, args
@@ -477,12 +477,15 @@ impl<D: DaemonClient> TelegramBot<D> {
     }
 }
 
-fn approval_args_summary(arguments_json: &str) -> String {
+/// The command alone for a shell tool, every argument for any other: a `command` the model adds to
+/// `write_file` must not stand in for the path and the text it writes.
+fn approval_args_summary(tool: &str, arguments_json: &str) -> String {
     const MAX_CHARS: usize = 800;
+    let runs_command = matches!(tool, "shell" | "powershell" | "Bash" | "bash");
     let raw = match serde_json::from_str::<serde_json::Value>(arguments_json) {
         Ok(value) => match value.get("command").and_then(|c| c.as_str()) {
-            Some(command) => command.to_string(),
-            None => value.to_string(),
+            Some(command) if runs_command => command.to_string(),
+            _ => value.to_string(),
         },
         Err(_) => arguments_json.to_string(),
     };
@@ -634,6 +637,13 @@ mod tests {
         assert_eq!(reply.buttons[0].data, "approve:tc1");
         assert_eq!(reply.buttons[1].data, "deny:tc1");
         assert!(reply.text.contains("shell"));
+    }
+
+    #[test]
+    fn only_a_shell_tool_is_summed_up_by_its_command() {
+        let args = r#"{"command":"ls","path":"src/keys.rs"}"#;
+        assert_eq!(super::approval_args_summary("shell", args), "ls");
+        assert!(super::approval_args_summary("write_file", args).contains("src/keys.rs"));
     }
 
     #[test]

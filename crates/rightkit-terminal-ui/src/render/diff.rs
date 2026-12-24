@@ -64,6 +64,16 @@ impl FileChange {
         Self::update(diffy::create_patch(before, after).to_string())
     }
 
+    /// The diff a tool computed for its own change. `None` when it is no unified diff with at
+    /// least one hunk, so a caller never shows an empty preview as if nothing would change.
+    pub fn from_tool_diff(diff: &str) -> Option<Self> {
+        let change = Self::update(diff);
+        let Self::Update { unified_diff } = &change else {
+            return None;
+        };
+        (!parse_unified_diff(unified_diff).is_empty()).then_some(change)
+    }
+
     /// An update from exact-substring replacements when the file itself is
     /// not at hand: one hunk per pair, numbered from line 1, showing exactly
     /// the lines that go away and the lines that replace them.

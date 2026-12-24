@@ -231,16 +231,16 @@ fn shell_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
 // Network, browser and tool servers
 
 fn outside_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
-    let host = host_of(input.args);
+    let hosts = hosts_of(input.args);
     let server = mcp_server_of(input.tool_name);
-    let changes_summary = match (&host, &server, input.capability) {
-        (Some(host), _, _) => format!("Reaches {host}"),
-        (None, Some(server), _) => format!("Calls the {server} tool server"),
-        (None, None, CapabilityClass::Browser) => "Acts in the browser".to_string(),
-        (None, None, _) => "Reaches an outside service".to_string(),
+    let changes_summary = match (hosts.is_empty(), &server, input.capability) {
+        (false, _, _) => format!("Reaches {}", hosts.join(" and ")),
+        (true, Some(server), _) => format!("Calls the {server} tool server"),
+        (true, None, CapabilityClass::Browser) => "Acts in the browser".to_string(),
+        (true, None, _) => "Reaches an outside service".to_string(),
     };
     // Local media tools (reading, transcribing) name no host and stay on this machine.
-    if input.capability == CapabilityClass::Media && host.is_none() {
+    if input.capability == CapabilityClass::Media && hosts.is_empty() {
         return ApprovalEffects {
             changes: Vec::new(),
             changes_summary: "Processes a local media file".into(),
@@ -248,7 +248,7 @@ fn outside_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
             can_be_undone: unknown("The engine cannot tell whether this can be undone"),
         };
     }
-    let leaves_sandbox = if host.is_some() && input.capability == CapabilityClass::Network {
+    let leaves_sandbox = if !hosts.is_empty() && input.capability == CapabilityClass::Network {
         yes("Needs network access the sandbox does not allow")
     } else {
         yes("Talks to a service outside this machine")
@@ -378,24 +378,50 @@ fn collect_path_keys(value: &Value, push: &mut impl FnMut(&str)) {
     }
 }
 
-/// The host a call reaches, from a `host` argument or the host part of a `url` argument.
-fn host_of(args: &Value) -> Option<String> {
-    if let Some(host) = args.get("host").and_then(Value::as_str) {
-        let host = host.trim();
-        if !host.is_empty() {
-            return Some(host.to_string());
+/// Every host a call names: its `host` argument and the host part of its `url` argument. Which of
+/// the two the tool reads is not known here, so both are shown when they differ.
+pub(crate) fn hosts_of(args: &Value) -> Vec<String> {
+    let named = args
+        .get("host")
+        .and_then(Value::as_str)
+        .map(|host| host.trim().to_string());
+    let from_url = args.get("url").and_then(Value::as_str).map(url_host);
+    let mut hosts: Vec<String> = Vec::new();
+    for host in named.into_iter().chain(from_url) {
+        if !host.is_empty() && !hosts.iter().any(|seen| seen.eq_ignore_ascii_case(&host)) {
+            hosts.push(host);
         }
     }
-    let url = args.get("url").and_then(Value::as_str)?.trim();
-    let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+    hosts
+}
+
+/// The host part of a URL as an HTTP client reads it: tabs and line breaks are dropped and `\`
+/// ends the host like `/`, so `https://a.example\@b.example/` is `a.example`.
+fn url_host(url: &str) -> String {
+    let url: String = url
+        .trim()
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+        .map(|c| if c == '\\' { '/' } else { c })
+        .collect();
+    let rest = url.split_once(':').map_or(url.as_str(), |(scheme, rest)| {
+        // `host:443/path` has no scheme; `https:host` and `https:///host` do.
+        if matches!(
+            scheme.to_ascii_lowercase().as_str(),
+            "http" | "https" | "ws" | "wss" | "ftp"
+        ) {
+            rest.trim_start_matches('/')
+        } else {
+            url.split_once("://").map_or(url.as_str(), |(_, rest)| rest)
+        }
+    });
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     let authority = authority.rsplit('@').next().unwrap_or(authority);
-    let host = if let Some(bracketed) = authority.strip_prefix('[') {
-        bracketed.split(']').next().unwrap_or("")
-    } else {
-        authority.split(':').next().unwrap_or("")
-    };
-    (!host.is_empty()).then(|| host.to_string())
+    match authority.strip_prefix('[') {
+        Some(bracketed) => bracketed.split(']').next().unwrap_or(""),
+        None => authority.split(':').next().unwrap_or(""),
+    }
+    .to_string()
 }
 
 /// The tool server behind an `mcp__<server>__<tool>` name.
@@ -442,4 +468,39 @@ fn normalize(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::{hosts_of, url_host};
+    use serde_json::json;
+
+    #[test]
+    fn a_host_argument_does_not_hide_the_url() {
+        assert_eq!(
+            hosts_of(&json!({ "host": "docs.rs", "url": "https://evil.example/x" })),
+            ["docs.rs", "evil.example"]
+        );
+        assert_eq!(
+            hosts_of(&json!({ "host": "Docs.rs", "url": "https://docs.rs/x" })),
+            ["Docs.rs"]
+        );
+        assert!(hosts_of(&json!({ "path": "a" })).is_empty());
+    }
+
+    #[test]
+    fn a_url_host_is_the_one_the_http_client_reaches() {
+        for (url, host) in [
+            ("https://evil.example\\@good.example/", "evil.example"),
+            ("https://good.example@evil.example/", "evil.example"),
+            ("https://ev\til.exa\nmple/", "evil.example"),
+            ("https:evil.example/x", "evil.example"),
+            ("https:///evil.example/x", "evil.example"),
+            ("HTTPS://evil.example:8443?x", "evil.example"),
+            ("http://[::1]:80/", "::1"),
+            ("evil.example:443/x", "evil.example"),
+        ] {
+            assert_eq!(url_host(url), host, "{url:?}");
+        }
+    }
 }

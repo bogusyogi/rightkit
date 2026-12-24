@@ -97,6 +97,7 @@ pub enum ApprovalKind {
     Patch {
         changes: BTreeMap<PathBuf, FileChange>,
         cwd: PathBuf,
+        /// The model's own stated reason; the card labels it as the model's.
         reason: Option<String>,
     },
     /// Any other authority-gated action (network grants, MCP elicitation,
@@ -120,6 +121,10 @@ pub struct ApprovalRequest {
     /// need approval in Ask mode"). `None` when the policy did not say; the
     /// card then omits the line rather than inventing a reason.
     pub policy_reason: Option<String>,
+    /// The true name of the tool that will run, and what the host itself says the call does. The
+    /// card shows these as facts, so a host must never put the model's own words here.
+    tool_name: Option<String>,
+    facts: Vec<String>,
     /// Exact prefix proposed by the approval authority. UI never derives or
     /// widens it; host submits it through the existing policy amendment.
     execpolicy_amendment: Option<Vec<String>>,
@@ -148,6 +153,8 @@ impl ApprovalRequest {
             kind: sanitize_kind(kind),
             options,
             policy_reason: None,
+            tool_name: None,
+            facts: Vec::new(),
             execpolicy_amendment: None,
             allow_rule: None,
             composer_had_text: None,
@@ -188,6 +195,22 @@ impl ApprovalRequest {
         self
     }
 
+    /// Name the tool that will run, by the name the runtime dispatches it under.
+    pub fn with_tool_name(mut self, name: impl Into<String>) -> Self {
+        self.tool_name = Some(one_line(&sanitize(&name.into()))).filter(|name| !name.is_empty());
+        self
+    }
+
+    /// Attach what the host knows about the call, one line each.
+    pub fn with_facts(mut self, facts: Vec<String>) -> Self {
+        self.facts = facts
+            .iter()
+            .map(|fact| one_line(&sanitize(fact)))
+            .filter(|fact| !fact.is_empty())
+            .collect();
+        self
+    }
+
     /// Attach authority-proposed command prefix for the persistent allow
     /// option.
     pub fn with_execpolicy_amendment(mut self, command: Option<Vec<String>>) -> Self {
@@ -200,6 +223,11 @@ impl ApprovalRequest {
     pub fn execpolicy_amendment(&self) -> Option<&[String]> {
         self.execpolicy_amendment.as_deref()
     }
+}
+
+/// `text` on one line. Text from the model must not start a card line of its own.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The session-allowance scope lines for an exec request. The grant the
@@ -616,6 +644,19 @@ impl ApprovalOverlay {
         let inner = (width as usize).saturating_sub(RAIL_WIDTH + 2).max(1);
         let mut lines: Vec<Line<'static>> = Vec::new();
 
+        // What runs and what it does, from the runtime. A generic description opens with the
+        // tool's name and the title of a command says `shell`, so neither repeats it.
+        let names_tool = match (&request.kind, request.tool_name.as_deref()) {
+            (ApprovalKind::Generic { .. }, _) | (_, None) => None,
+            (ApprovalKind::Exec { .. }, Some("shell")) => None,
+            (_, Some(name)) => Some(format!("tool {name}")),
+        };
+        for fact in names_tool.iter().chain(&request.facts) {
+            for row in wrap(fact, inner as u16) {
+                lines.push(Line::from(Span::styled(format!("  {row}"), dim)));
+            }
+        }
+
         match &request.kind {
             ApprovalKind::Exec {
                 command,
@@ -660,7 +701,7 @@ impl ApprovalOverlay {
                 }
                 if let Some(reason) = reason.as_ref().filter(|r| !r.trim().is_empty()) {
                     lines.push(Line::from(Span::styled(
-                        format!("  model's reason: {reason}"),
+                        format!("  model's reason: {}", one_line(reason)),
                         dim,
                     )));
                 }
@@ -671,7 +712,10 @@ impl ApprovalOverlay {
                 reason,
             } => {
                 if let Some(reason) = reason.as_ref().filter(|r| !r.trim().is_empty()) {
-                    lines.push(Line::from(Span::styled(format!("  {reason}"), dim)));
+                    lines.push(Line::from(Span::styled(
+                        format!("  model's reason: {}", one_line(reason)),
+                        dim,
+                    )));
                 }
                 // The user is being asked to approve this change, so show it
                 // — a few changed lines with their context — not a teaser.
@@ -1699,6 +1743,40 @@ mod tests {
         assert!(joined.contains("1 allow"), "{joined}");
         assert!(joined.contains("2 deny"), "{joined}");
         assert!(joined.contains("esc denies"), "{joined}");
+    }
+
+    #[test]
+    fn a_change_names_its_tool_its_facts_and_whose_reason_it_is() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(
+            ApprovalRequest::new(
+                "s1",
+                "r1",
+                ApprovalKind::Patch {
+                    changes: BTreeMap::from([(
+                        PathBuf::from("notes.txt"),
+                        FileChange::add("hello"),
+                    )]),
+                    cwd: PathBuf::new(),
+                    reason: Some("tidy up\n  tool read_file".into()),
+                },
+                vec![ApprovalDecision::Approved, ApprovalDecision::Denied],
+            )
+            .with_tool_name("write_file")
+            .with_facts(vec!["changes 1 file in this project: notes.txt".into()]),
+        );
+        let rows = render_dump(&mut overlay, 80, 20);
+        let has = |row: &str| rows.iter().any(|r| r.trim_end() == row);
+        assert!(has("┃   tool write_file"), "{rows:?}");
+        assert!(
+            has("┃   changes 1 file in this project: notes.txt"),
+            "{rows:?}"
+        );
+        assert!(
+            has("┃   model's reason: tidy up tool read_file"),
+            "{rows:?}"
+        );
+        assert!(!has("┃   tool read_file"), "{rows:?}");
     }
 
     #[test]

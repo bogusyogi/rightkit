@@ -1,6 +1,19 @@
 use super::*;
 
 impl SessionEngine {
+    /// Does the tool itself take a command? Unknown keys pass argument validation, so a `command`
+    /// the tool does not declare is only text from the model and must not match a rule. A tool the
+    /// registry does not hold (a vendor CLI's own) cannot be asked and counts as taking one, so
+    /// deny rules on its command keep working.
+    fn declares_command(&self, tool_name: &str) -> bool {
+        self.tools.get(tool_name).map_or(true, |tool| {
+            let schema = tool.input_schema();
+            ["command", "cmd"]
+                .iter()
+                .any(|key| schema["properties"].get(key).is_some())
+        })
+    }
+
     pub(super) fn permission_verdict_for(&self, call: &ToolCall) -> PermissionVerdict {
         // Prefer a tool-declared capability class; fall back to name inference
         // only when the tool doesn't declare one. This stops a renamed or newly
@@ -9,7 +22,13 @@ impl SessionEngine {
         // ABAC + engine evaluation: hard denials remain the backstop, but ABAC
         // is consulted before the `RuleStore` seam (FM-026).
         let path_arg = extract_path_arg(&call.arguments_json);
-        let request = build_policy_request(call, self.permission_mode, self.workspace_trust);
+        let takes_command = self.declares_command(&call.name);
+        let request = build_policy_request(
+            call,
+            self.permission_mode,
+            self.workspace_trust,
+            takes_command,
+        );
 
         // Build an engine that knows about the attached PDP so `evaluate_with_request`
         // can surface `abac:<rule-id>` when the PDP matches. When no PDP is
@@ -72,6 +91,7 @@ impl SessionEngine {
                     let denied = effective_rule_match_for_call(
                         &rules.lock().unwrap_or_else(|e| e.into_inner()),
                         call,
+                        takes_command,
                     )
                     .filter(|rule| rule.effect == PermissionDecision::Deny);
                     if let Some(rule) = denied {
@@ -97,6 +117,7 @@ impl SessionEngine {
                 if let Some(rule) = effective_rule_match_for_call(
                     &rules.lock().unwrap_or_else(|e| e.into_inner()),
                     call,
+                    takes_command,
                 ) {
                     let source =
                         format!("rule:{}:{}", rule_source_label(rule.source), rule.pattern);
@@ -229,12 +250,15 @@ fn build_policy_request(
     call: &ToolCall,
     mode: PermissionMode,
     trust: WorkspaceTrust,
+    takes_command: bool,
 ) -> rightkit_agent_policy::PolicyRequest {
     use rightkit_agent_policy::{Attribute, PolicyRequest};
     let mut req = PolicyRequest::new(&call.name);
-    if let Some(cmd) = extract_command_arg(&call.arguments_json) {
-        req = req.with_command(cmd.clone());
-        req = req.with_attribute("command", cmd);
+    if takes_command {
+        if let Some(cmd) = extract_command_arg(&call.arguments_json) {
+            req = req.with_command(cmd.clone());
+            req = req.with_attribute("command", cmd);
+        }
     }
     if let Some(path) = extract_path_arg(&call.arguments_json) {
         req = req.with_attribute("path", path.clone());

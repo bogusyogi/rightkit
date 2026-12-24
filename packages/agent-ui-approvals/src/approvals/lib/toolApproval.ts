@@ -1,9 +1,14 @@
-export function approvalDisplayDetail(_name: string, detail: string): string {
+/**
+ * The text to show for a request. The tool's true name chooses which argument sums it up: the
+ * command of a shell tool, the path of a file tool. A tool reads no other keys, and the model can
+ * add any, so every other tool is shown with all its arguments.
+ */
+export function approvalDisplayDetail(name: string, detail: string): string {
   try {
     const parsed = JSON.parse(detail) as Record<string, unknown>;
-    if (typeof parsed.command === "string") return parsed.command;
-    const path = parsed.path ?? parsed.filePath;
-    if (typeof path === "string") return path;
+    const kind = approvalKind(name);
+    if (kind === "command" && typeof parsed.command === "string") return parsed.command;
+    if (kind === "edit" && typeof parsed.path === "string") return parsed.path;
   } catch {
     // Not JSON: the detail is already the text to show.
   }

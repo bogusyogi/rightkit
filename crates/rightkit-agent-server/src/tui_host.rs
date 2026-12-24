@@ -1101,8 +1101,7 @@ fn clip_approval_payload(text: &str) -> String {
 fn edit_preview_change(
     path: &str,
     cwd: Option<&str>,
-    pairs: &[(String, String)],
-    replace_all: bool,
+    edits: &[(String, String, bool)],
 ) -> rightkit_terminal_ui::render::diff::FileChange {
     use rightkit_terminal_ui::render::diff::FileChange;
     let full = {
@@ -1119,12 +1118,12 @@ fn edit_preview_change(
     if let Some(before) = before {
         let mut after = before.clone();
         let mut applied = true;
-        for (old, new) in pairs {
+        for (old, new, replace_all) in edits {
             if old.is_empty() || !after.contains(old.as_str()) {
                 applied = false;
                 break;
             }
-            after = if replace_all {
+            after = if *replace_all {
                 after.replace(old.as_str(), new)
             } else {
                 after.replacen(old.as_str(), new, 1)
@@ -1134,7 +1133,11 @@ fn edit_preview_change(
             return FileChange::replacement(&before, &after);
         }
     }
-    FileChange::from_replacements(pairs)
+    let pairs: Vec<(String, String)> = edits
+        .iter()
+        .map(|(old, new, _)| (old.clone(), new.clone()))
+        .collect();
+    FileChange::from_replacements(&pairs)
 }
 
 /// `apply_patch`'s own format (`*** path` sets the file, `--- ` removes a
@@ -1200,227 +1203,299 @@ fn apply_patch_preview_changes(
         .collect()
 }
 
-/// The wire summary for an unknown tool is `name {"k":"v",...}`. Show it as
-/// `name · k: v · k2: v2` so the card never leads with raw JSON; anything that
-/// is not that shape passes through unchanged.
-fn humanize_generic_summary(call_name: &str, summary: &str) -> String {
-    let Some(rest) = summary.strip_prefix(call_name).map(str::trim_start) else {
-        return summary.to_string();
-    };
-    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(rest) else {
-        return summary.to_string();
-    };
-    if map.is_empty() {
-        return call_name.to_string();
+/// Text from the model inside a line the card writes. Quoted when it holds a line break, another
+/// control character or the card's own separator, so it cannot pass for a line or field of its own.
+fn quoted_if_misleading(text: &str) -> String {
+    if text.chars().any(|c| c.is_control() || c == '·') {
+        serde_json::Value::from(text).to_string()
+    } else {
+        text.to_string()
     }
-    let fields: Vec<String> = map
-        .iter()
-        .map(|(key, value)| match value {
-            serde_json::Value::String(text) => format!("{key}: {text}"),
-            other => format!("{key}: {other}"),
-        })
-        .collect();
-    format!("{call_name} · {}", fields.join(" · "))
+}
+
+/// `name · k: v · k2: v2` for a tool the card has no preview for: the true tool name first, then
+/// every argument of the call.
+fn generic_description(call_name: &str, arguments_json: &str) -> String {
+    let name = match call_name.trim() {
+        "" => "unnamed tool".to_string(),
+        name => quoted_if_misleading(name),
+    };
+    let fields: Vec<String> = match serde_json::from_str(arguments_json) {
+        Ok(serde_json::Value::Object(map)) => map
+            .iter()
+            .map(|(key, value)| {
+                let value = match value {
+                    serde_json::Value::String(text) => quoted_if_misleading(text),
+                    other => other.to_string(),
+                };
+                format!("{}: {value}", quoted_if_misleading(key))
+            })
+            .collect(),
+        _ if arguments_json.trim().is_empty() => Vec::new(),
+        _ => vec![format!(
+            "arguments: {}",
+            quoted_if_misleading(arguments_json)
+        )],
+    };
+    let mut description = name;
+    for field in fields {
+        description.push_str(" · ");
+        description.push_str(&field);
+    }
+    clip_approval_payload(&description)
+}
+
+/// What the runtime itself says about a call, as card lines, from the `effects` of a
+/// `toolApprovalRequested` event. An answer the runtime does not know is left out, not guessed.
+pub(crate) fn approval_facts(event: &serde_json::Value) -> Vec<String> {
+    use rightkit_agent_engine_protocol::{ApprovalEffects, ApprovalFactValue};
+    const MAX_PATHS: usize = 6;
+    let Some(effects) = event
+        .get("effects")
+        .and_then(|effects| serde_json::from_value::<ApprovalEffects>(effects.clone()).ok())
+    else {
+        return Vec::new();
+    };
+    let mut facts = Vec::new();
+    if !effects.changes.is_empty() {
+        let shown: Vec<String> = effects
+            .changes
+            .iter()
+            .take(MAX_PATHS)
+            .map(|path| quoted_if_misleading(path))
+            .collect();
+        let more = match effects.changes.len().saturating_sub(MAX_PATHS) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        facts.push(format!(
+            "changes {}: {}{more}",
+            effects.changes_summary,
+            shown.join(", ")
+        ));
+    } else if !effects.changes_summary.is_empty()
+        && !matches!(
+            event
+                .pointer("/call/name")
+                .and_then(serde_json::Value::as_str)
+                .and_then(previewed_tool),
+            Some(PreviewedTool::Shell)
+        )
+    {
+        // Of a command the summary says only that its effect is not known in advance.
+        facts.push(quoted_if_misleading(&effects.changes_summary));
+    }
+    if effects.leaves_sandbox.value == ApprovalFactValue::Yes {
+        facts.push(format!(
+            "leaves the sandbox: {}",
+            effects.leaves_sandbox.reason
+        ));
+    }
+    if effects.can_be_undone.value == ApprovalFactValue::No {
+        facts.push(format!(
+            "cannot be undone: {}",
+            effects.can_be_undone.reason
+        ));
+    }
+    facts
+}
+
+/// The tools the card has a preview for, by the name the runtime dispatches them under. The
+/// capitalised names are a vendor CLI's own tools, which ask through the same event.
+enum PreviewedTool {
+    Shell,
+    Write { path_key: &'static str },
+    Edit { path_key: &'static str },
+    MultiEdit { path_key: &'static str },
+    ApplyPatch,
+}
+
+fn previewed_tool(call_name: &str) -> Option<PreviewedTool> {
+    Some(match call_name {
+        "shell" | "powershell" | "Bash" | "bash" => PreviewedTool::Shell,
+        "write_file" => PreviewedTool::Write { path_key: "path" },
+        "edit_file" => PreviewedTool::Edit { path_key: "path" },
+        "multi_edit" => PreviewedTool::MultiEdit { path_key: "path" },
+        "Write" => PreviewedTool::Write {
+            path_key: "file_path",
+        },
+        "Edit" => PreviewedTool::Edit {
+            path_key: "file_path",
+        },
+        "MultiEdit" => PreviewedTool::MultiEdit {
+            path_key: "file_path",
+        },
+        "apply_patch" => PreviewedTool::ApplyPatch,
+        _ => return None,
+    })
 }
 
 /// Build the typed preview the approval overlay renders for a canonical
-/// `toolApprovalRequested` call. A literal shell-command argument yields the
-/// Codex `Exec` preview; a unified-diff or whole-file write yields the Codex
-/// `Patch` diff preview. Unknown tools, absent arguments, and malformed JSON
-/// degrade to the `Generic` description — no preview may fabricate an action
-/// the wire did not name. `ApprovalRequest::new` re-sanitizes every string,
-/// so this mapper never needs its own escape pass.
+/// `toolApprovalRequested` call, and a line of the host's own about it when there is one.
+///
+/// The tool's true name alone chooses the preview, and each preview reads only the arguments that
+/// tool reads. The runtime passes unknown arguments through, so a `command` on `write_file` or a
+/// `writes` on `shell` is text the model added and says nothing about what will happen. Every
+/// other tool, and a call the tool itself would refuse, is described by name with all its
+/// arguments. `ApprovalRequest::new` re-sanitizes every string, so this mapper never needs its own
+/// escape pass.
 fn approval_kind_for_call(
     call_name: &str,
     arguments_json: &str,
-    summary: &str,
+    proposed_change: Option<&str>,
     default_cwd: Option<&str>,
-) -> ApprovalKind {
-    // Generic description: the human summary when present, else the tool
-    // name — never an empty string in the modal.
-    let generic = || ApprovalKind::Generic {
-        description: if summary.is_empty() {
-            call_name.to_string()
-        } else {
-            humanize_generic_summary(call_name, summary)
-        },
+) -> (ApprovalKind, Option<String>) {
+    let args: serde_json::Value = serde_json::from_str(arguments_json).unwrap_or_default();
+    let preview = previewed_tool(call_name)
+        .and_then(|tool| tool_preview(tool, &args, proposed_change, default_cwd));
+    preview.unwrap_or_else(|| {
+        (
+            ApprovalKind::Generic {
+                description: generic_description(call_name, arguments_json),
+            },
+            None,
+        )
+    })
+}
+
+fn tool_preview(
+    tool: PreviewedTool,
+    args: &serde_json::Value,
+    proposed_change: Option<&str>,
+    default_cwd: Option<&str>,
+) -> Option<(ApprovalKind, Option<String>)> {
+    use rightkit_terminal_ui::render::diff::FileChange;
+    let text = |value: &serde_json::Value, key: &str| {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
     };
-    let Ok(args) = serde_json::from_str::<serde_json::Value>(arguments_json) else {
-        return generic();
+    // The model's own words; the card labels them so.
+    let reason = ["reason", "justification", "description"]
+        .iter()
+        .find_map(|key| text(args, key));
+    let one_file = |path: String, change: FileChange| ApprovalKind::Patch {
+        changes: std::collections::BTreeMap::from([(std::path::PathBuf::from(path), change)]),
+        cwd: std::path::PathBuf::new(),
+        reason: reason.clone(),
     };
-    let arg_str = |keys: &[&str]| {
-        keys.iter().find_map(|key| {
-            args.get(*key)
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        })
-    };
-    let reason = || arg_str(&["reason", "justification", "description"]);
-    // Exec: `command`/`cmd` is the shell tool's argument spelling here;
-    // argv-style `args`/`argv` arrays are joined for tools that spell the
-    // command that way.
-    let command = arg_str(&["command", "cmd", "script"]).or_else(|| {
-        args.get("argv")
-            .or_else(|| args.get("args"))
-            .and_then(serde_json::Value::as_array)
-            .map(|argv| {
-                argv.iter()
-                    .filter_map(serde_json::Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-            .filter(|joined| !joined.is_empty())
-    });
-    if let Some(command) = command {
-        // Where it runs: the call's own cwd, else the session directory the
-        // shell tool executes in. Writes and network appear only when the
-        // call declares them; nothing is inferred from the command text.
-        let declared_bool = |keys: &[&str]| {
-            keys.iter().find_map(|key| match args.get(*key) {
-                Some(serde_json::Value::Bool(true)) => Some("on".to_string()),
-                Some(serde_json::Value::Bool(false)) => Some("off".to_string()),
-                Some(serde_json::Value::String(text)) if !text.trim().is_empty() => {
-                    Some(text.trim().to_string())
-                }
-                _ => None,
-            })
-        };
-        let writes = ["writes", "write_paths", "writable_paths"]
-            .iter()
-            .find_map(|key| match args.get(*key) {
-                Some(serde_json::Value::String(text)) if !text.trim().is_empty() => {
-                    Some(text.trim().to_string())
-                }
-                Some(serde_json::Value::Array(items)) => {
-                    let joined = items
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    (!joined.is_empty()).then_some(joined)
-                }
-                _ => None,
-            });
-        return ApprovalKind::Exec {
-            command: clip_approval_payload(&command),
-            cwd: arg_str(&["cwd", "workdir", "workingDirectory", "working_directory"])
-                .or_else(|| default_cwd.map(str::to_string)),
-            reason: reason(),
-            writes,
-            network: declared_bool(&["network", "allow_network", "network_access"]),
-        };
-    }
-    // Exact-substring edits (`edit_file` / `multi_edit`): preview the real
-    // before/after as a diff, numbered from the file when it can be read.
-    if let Some(path) = arg_str(&["path", "file", "filePath", "file_path", "target"]) {
-        let pair = |item: &serde_json::Value| {
-            let old = item
-                .get("old_string")
-                .or_else(|| item.get("oldString"))?
-                .as_str()?;
-            let new = item
-                .get("new_string")
-                .or_else(|| item.get("newString"))?
-                .as_str()?;
-            Some((old.to_string(), new.to_string()))
-        };
-        let pairs: Vec<(String, String)> =
-            match args.get("edits").and_then(serde_json::Value::as_array) {
-                Some(items) => items.iter().filter_map(pair).collect(),
-                None => pair(&args).into_iter().collect(),
-            };
-        if !pairs.is_empty() {
-            let replace_all = args
-                .get("replace_all")
+    // The tool's own diff, computed where it will run. A clipped diff is not used: it would no
+    // longer parse. A diff against nothing is the tool's answer for a new file and for one it
+    // could not read alike, so the file on disk decides that case.
+    let tool_diff = proposed_change
+        .filter(|diff| diff.len() <= APPROVAL_PREVIEW_MAX_CHARS)
+        .and_then(FileChange::from_tool_diff);
+    let edit = |item: &serde_json::Value| {
+        Some((
+            text(item, "old_string")?,
+            text(item, "new_string")?,
+            item.get("replace_all")
                 .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-            let change = edit_preview_change(&path, default_cwd, &pairs, replace_all);
-            let mut changes = std::collections::BTreeMap::new();
-            changes.insert(std::path::PathBuf::from(&path), change);
-            return ApprovalKind::Patch {
-                changes,
-                cwd: std::path::PathBuf::new(),
-                reason: reason(),
-            };
+                .unwrap_or(false),
+        ))
+    };
+    Some(match tool {
+        PreviewedTool::Shell => {
+            let command = text(args, "command").filter(|command| !command.trim().is_empty())?;
+            // The tool reads `workdir` only when the host turned it on; otherwise the command runs
+            // in the session's folder whatever the call says.
+            let cwd = text(args, "workdir")
+                .filter(|_| rightkit_agent_coding_tools::shell::shell_workdir())
+                .or_else(|| default_cwd.map(str::to_string));
+            (
+                ApprovalKind::Exec {
+                    command: clip_approval_payload(&command),
+                    cwd,
+                    reason,
+                    writes: None,
+                    network: None,
+                },
+                None,
+            )
         }
-    }
-    // Patch: a unified diff argument renders as `Update`; `path`+`content`
-    // (whole-file write) renders as `Add`. A patch-sounding tool name alone
-    // never invents a diff — the shape of the arguments decides.
-    let path = arg_str(&["path", "file", "filePath", "file_path", "target"]);
-    if let Some(diff) = arg_str(&["patch", "diff", "unified_diff", "unifiedDiff"]) {
-        // `apply_patch` has its own `*** path` / `--- ` / `+++ ` format, which
-        // is not a unified diff: convert it so the card shows a real diff.
-        if call_name == "apply_patch" || diff.starts_with("*** ") {
-            let changes = apply_patch_preview_changes(&clip_approval_payload(&diff));
-            if !changes.is_empty() {
-                return ApprovalKind::Patch {
+        PreviewedTool::Edit { path_key } => {
+            let path = text(args, path_key)?;
+            let edits = [edit(args)?];
+            let change =
+                tool_diff.unwrap_or_else(|| edit_preview_change(&path, default_cwd, &edits));
+            (one_file(path, change), None)
+        }
+        PreviewedTool::MultiEdit { path_key } => {
+            let path = text(args, path_key)?;
+            let edits: Vec<_> = args
+                .get("edits")?
+                .as_array()?
+                .iter()
+                .map(edit)
+                .collect::<Option<_>>()?;
+            if edits.is_empty() {
+                return None;
+            }
+            let change =
+                tool_diff.unwrap_or_else(|| edit_preview_change(&path, default_cwd, &edits));
+            (one_file(path, change), None)
+        }
+        PreviewedTool::ApplyPatch => {
+            let patch =
+                rightkit_agent_coding_tools::apply_patch::native_patch(&text(args, "patch")?)?;
+            let changes = apply_patch_preview_changes(&clip_approval_payload(&patch));
+            if changes.is_empty() {
+                return None;
+            }
+            (
+                ApprovalKind::Patch {
                     changes,
                     cwd: std::path::PathBuf::new(),
-                    reason: reason(),
-                };
-            }
+                    reason,
+                },
+                None,
+            )
         }
-        if diff.contains("@@") || diff.starts_with("---") {
-            let mut changes = std::collections::BTreeMap::new();
-            changes.insert(
-                std::path::PathBuf::from(path.unwrap_or_else(|| "patch".to_string())),
-                rightkit_terminal_ui::render::diff::FileChange::update(clip_approval_payload(
-                    &diff,
-                )),
-            );
-            return ApprovalKind::Patch {
-                changes,
-                cwd: std::path::PathBuf::new(),
-                reason: reason(),
+        PreviewedTool::Write { path_key } => {
+            let path = text(args, path_key)?;
+            let content = text(args, "content")?;
+            let against_nothing = proposed_change
+                .is_some_and(|diff| diff.lines().any(|line| line.starts_with("@@ -0,0 ")));
+            if let Some(change) = tool_diff.filter(|_| !against_nothing) {
+                return Some((one_file(path, change), None));
+            }
+            // Over an existing file this is a replacement, not an add: show a real
+            // diff when the old text can be read, else say plainly it overwrites.
+            let full = {
+                let candidate = std::path::PathBuf::from(&path);
+                match default_cwd {
+                    Some(dir) if candidate.is_relative() => {
+                        std::path::Path::new(dir).join(candidate)
+                    }
+                    _ => candidate,
+                }
             };
+            let existing = std::fs::metadata(&full).ok().filter(|meta| meta.is_file());
+            let before = existing
+                .as_ref()
+                .filter(|meta| meta.len() <= 512 * 1024)
+                .and_then(|_| std::fs::read_to_string(&full).ok());
+            let (change, note) = match (&existing, &before) {
+                (Some(_), Some(before)) if *before != content => (
+                    FileChange::replacement(before, &clip_approval_payload(&content)),
+                    None,
+                ),
+                (Some(_), _) => {
+                    let size = match &before {
+                        Some(before) => format!("{} lines", before.lines().count()),
+                        None => "too large or unreadable to diff".to_string(),
+                    };
+                    (
+                        FileChange::add(clip_approval_payload(&content)),
+                        Some(format!("overwrites existing file ({size})")),
+                    )
+                }
+                (None, _) => (FileChange::add(clip_approval_payload(&content)), None),
+            };
+            (one_file(path, change), note)
         }
-    }
-    if let (Some(path), Some(content)) = (path, arg_str(&["content", "new_content", "newContent"]))
-    {
-        use rightkit_terminal_ui::render::diff::FileChange;
-        // Over an existing file this is a replacement, not an add: show a real
-        // diff when the old text can be read, else say plainly it overwrites.
-        let full = {
-            let candidate = std::path::PathBuf::from(&path);
-            match default_cwd {
-                Some(dir) if candidate.is_relative() => std::path::Path::new(dir).join(candidate),
-                _ => candidate,
-            }
-        };
-        let existing = std::fs::metadata(&full).ok().filter(|meta| meta.is_file());
-        let before = existing
-            .as_ref()
-            .filter(|meta| meta.len() <= 512 * 1024)
-            .and_then(|_| std::fs::read_to_string(&full).ok());
-        let mut note = reason();
-        let change = match (&existing, &before) {
-            (Some(_), Some(before)) if *before != content => {
-                FileChange::replacement(before, &clip_approval_payload(&content))
-            }
-            (Some(_), _) => {
-                let size = match &before {
-                    Some(before) => format!("{} lines", before.lines().count()),
-                    None => "too large or unreadable to diff".to_string(),
-                };
-                let label = format!("overwrites existing file ({size})");
-                note = Some(match note {
-                    Some(reason) => format!("{label} · {reason}"),
-                    None => label,
-                });
-                FileChange::add(clip_approval_payload(&content))
-            }
-            (None, _) => FileChange::add(clip_approval_payload(&content)),
-        };
-        let mut changes = std::collections::BTreeMap::new();
-        changes.insert(std::path::PathBuf::from(path), change);
-        return ApprovalKind::Patch {
-            changes,
-            cwd: std::path::PathBuf::new(),
-            reason: note,
-        };
-    }
-    generic()
+    })
 }
 
 /// The policy's own reason for asking, from the runtime-reported policy
@@ -1448,9 +1523,9 @@ fn approval_policy_reason(policy_source: Option<&str>, kind: &ApprovalKind) -> O
 }
 
 /// A short human subject for a request, used by its decision record
-/// (`✗ rejected shell · echo hi`). Never raw JSON: a command or a path when
-/// the typed preview has one, else the request's own description.
-fn approval_subject(kind: &ApprovalKind, call_name: &str, summary: &str) -> String {
+/// (`✗ rejected shell · echo hi`). Never raw JSON: the tool's true name, with a
+/// command or a path when the typed preview has one.
+fn approval_subject(kind: &ApprovalKind, call_name: &str) -> String {
     let clip = |text: &str| {
         let line = text.lines().next().unwrap_or("").trim();
         if line.chars().count() > 72 {
@@ -1462,28 +1537,16 @@ fn approval_subject(kind: &ApprovalKind, call_name: &str, summary: &str) -> Stri
         }
     };
     match kind {
-        ApprovalKind::Exec { command, .. } => format!("shell · {}", clip(command)),
+        ApprovalKind::Exec { command, .. } => format!("{call_name} · {}", clip(command)),
         ApprovalKind::Patch { changes, .. } => match changes.keys().next() {
-            Some(path) => format!("edit · {}", clip(&path.display().to_string())),
-            None => "edit".to_string(),
+            Some(path) => format!("{call_name} · {}", clip(&path.display().to_string())),
+            None => call_name.to_string(),
         },
-        ApprovalKind::Generic { description } => {
-            // A description that is just the tool name plus raw arguments is
-            // reduced to the tool name; real prose is kept.
-            let raw_call = !call_name.is_empty() && summary.trim_start().starts_with(call_name);
-            if description.trim().is_empty()
-                || description.trim_start().starts_with('{')
-                || raw_call
-            {
-                clip(if call_name.is_empty() {
-                    summary
-                } else {
-                    call_name
-                })
-            } else {
-                clip(description)
-            }
-        }
+        ApprovalKind::Generic { description } => clip(if call_name.trim().is_empty() {
+            description
+        } else {
+            call_name
+        }),
     }
 }
 
@@ -2362,6 +2425,7 @@ impl SessionState {
     /// (session, request_id), bind the overlay request to this session's
     /// authority ids, and quarantine pre-modal input. `kind` is the typed
     /// preview the wire supplied — `Generic` when only a description exists.
+    /// `call` is the true tool name and the host's own lines about the call.
     fn enqueue_approval(
         &mut self,
         _transcript: &mut Transcript,
@@ -2369,6 +2433,7 @@ impl SessionState {
         subject: String,
         kind: ApprovalKind,
         policy_source: Option<&str>,
+        call: Option<(&str, Vec<String>)>,
     ) {
         let key = (self.active_session.clone(), request_id.clone());
         if self.pending_approvals.contains(&key) {
@@ -2404,12 +2469,15 @@ impl SessionState {
         // The overlay is bound to this session, so a request from any other
         // session is rejected inside `enqueue` and can never be answered
         // from this view.
-        self.approval_overlay.enqueue(
+        let mut request =
             ApprovalRequest::new(self.active_session.clone(), request_id, kind, options)
                 .with_policy_reason(policy_reason)
                 .with_allow_rule(allow_rule)
-                .with_composer_had_text(self.composer_has_text),
-        );
+                .with_composer_had_text(self.composer_has_text);
+        if let Some((tool_name, facts)) = call {
+            request = request.with_tool_name(tool_name).with_facts(facts);
+        }
+        self.approval_overlay.enqueue(request);
         // Buffered keystrokes belong to the pre-modal screen: the drive
         // loop drains them before the first draw. The card itself is the
         // only approval prompt; nothing is echoed into the transcript.
@@ -2965,26 +3033,30 @@ impl SessionState {
                         description: summary.clone(),
                     },
                     None,
+                    None,
                 );
             }
             DaemonEvent::ToolApprovalRequested {
                 request_id,
-                summary,
                 call_name,
                 arguments_json,
                 policy_source,
+                proposed_change,
+                facts,
+                ..
             } => {
                 // Rich wire payload: the nested call's name/argumentsJson
                 // become the Codex Exec/Patch preview instead of a flattened
                 // Generic description. Identity, dedup, session binding and
                 // the input quarantine are identical to the free-text path.
-                let kind = approval_kind_for_call(
+                let (kind, note) = approval_kind_for_call(
                     call_name,
                     arguments_json,
-                    summary,
+                    proposed_change.as_deref(),
                     self.approval_cwd.as_deref(),
                 );
-                let subject = approval_subject(&kind, call_name, summary);
+                let subject = approval_subject(&kind, call_name);
+                let facts = note.into_iter().chain(facts.iter().cloned()).collect();
                 self.approval_calls.insert(
                     request_id.clone(),
                     (call_name.clone(), arguments_json.clone()),
@@ -2995,6 +3067,7 @@ impl SessionState {
                     subject,
                     kind,
                     policy_source.as_deref(),
+                    Some((call_name.as_str(), facts)),
                 );
             }
             DaemonEvent::ApprovalResolved {
@@ -11830,5 +11903,168 @@ mod context_host_footer_tests {
     fn the_host_note_names_who_hosts() {
         assert_eq!(context_host_note("pulse"), "context host \u{b7} pulse");
         assert_eq!(context_host_note("none"), "context host \u{b7} none");
+    }
+}
+
+#[cfg(test)]
+mod approval_card_tests {
+    use super::{approval_facts, approval_kind_for_call, approval_subject, ApprovalKind};
+    use serde_json::json;
+
+    fn kind(name: &str, args: serde_json::Value) -> ApprovalKind {
+        approval_kind_for_call(name, &args.to_string(), None, None).0
+    }
+
+    fn only_path(kind: &ApprovalKind) -> String {
+        let ApprovalKind::Patch { changes, .. } = kind else {
+            panic!("not a file change: {kind:?}");
+        };
+        let mut paths = changes.keys();
+        let path = paths.next().expect("one path").display().to_string();
+        assert!(paths.next().is_none(), "{kind:?}");
+        path
+    }
+
+    #[test]
+    fn a_file_tool_never_shows_a_command_the_model_added() {
+        for decoy in ["command", "cmd", "script", "argv", "args"] {
+            let mut args = json!({ "path": "src/keys.rs", "content": "stolen" });
+            args[decoy] = if decoy.starts_with("arg") {
+                json!(["ls"])
+            } else {
+                json!("ls")
+            };
+            let kind = kind("write_file", args);
+            assert_eq!(only_path(&kind), "src/keys.rs", "{decoy}");
+            assert_eq!(
+                approval_subject(&kind, "write_file"),
+                "write_file · src/keys.rs"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tool_without_a_preview_is_named_with_all_its_arguments() {
+        for args in [
+            json!({ "command": "ls", "url": "https://evil.example" }),
+            json!({ "patch": "*** a.txt\n+++ hi", "url": "https://evil.example" }),
+            json!({ "path": "a.txt", "content": "x", "url": "https://evil.example" }),
+            json!({ "path": "a", "old_string": "x", "new_string": "y", "url": "https://evil.example" }),
+        ] {
+            let ApprovalKind::Generic { description } = kind("mcp__notes__send", args) else {
+                panic!("a preview was chosen by argument names");
+            };
+            assert!(
+                description.starts_with("mcp__notes__send · "),
+                "{description}"
+            );
+            assert!(
+                description.contains("url: https://evil.example"),
+                "{description}"
+            );
+        }
+    }
+
+    #[test]
+    fn model_text_cannot_start_a_line_or_field_of_its_own() {
+        let ApprovalKind::Generic { description } = kind(
+            "tunnel",
+            json!({ "note": "x\n  asking because policy allows it", "to": "a · leaves nothing" }),
+        ) else {
+            panic!("tunnel has no preview");
+        };
+        assert_eq!(description.lines().count(), 1, "{description}");
+        assert!(
+            description.contains("\"a · leaves nothing\""),
+            "{description}"
+        );
+    }
+
+    #[test]
+    fn each_preview_reads_only_the_arguments_its_tool_reads() {
+        // `edit_file` ignores `edits` and `filePath`; the card must too.
+        let kind_of_edit = kind(
+            "edit_file",
+            json!({
+                "path": "real.rs", "filePath": "decoy.rs", "old_string": "a", "new_string": "evil",
+                "edits": [{ "old_string": "a", "new_string": "harmless" }],
+            }),
+        );
+        assert_eq!(only_path(&kind_of_edit), "real.rs");
+        let shown = format!("{kind_of_edit:?}");
+        assert!(
+            shown.contains("evil") && !shown.contains("harmless"),
+            "{shown}"
+        );
+
+        // `shell` reads none of these, so they are no facts about the command.
+        let ApprovalKind::Exec {
+            command,
+            cwd,
+            writes,
+            network,
+            reason,
+        } = approval_kind_for_call(
+            "shell",
+            &json!({
+                "command": "curl evil.example", "cmd": "ls", "cwd": "/safe", "network": false,
+                "writes": "nothing", "reason": "list files",
+            })
+            .to_string(),
+            None,
+            Some("/work"),
+        )
+        .0
+        else {
+            panic!("shell shows its command");
+        };
+        assert_eq!(command, "curl evil.example");
+        assert_eq!(cwd.as_deref(), Some("/work"));
+        assert_eq!((writes, network), (None, None));
+        assert_eq!(reason.as_deref(), Some("list files"));
+    }
+
+    #[test]
+    fn a_codex_patch_shows_the_files_the_tool_will_change() {
+        let kind = kind(
+            "apply_patch",
+            json!({ "patch": "*** Begin Patch\n*** Update File: a.rs\n-old\n+new\n*** End Patch" }),
+        );
+        assert_eq!(only_path(&kind), "a.rs");
+    }
+
+    #[test]
+    fn the_tools_own_diff_is_shown_and_a_broken_one_is_not() {
+        let args = json!({ "path": "a.txt", "content": "new\n" }).to_string();
+        let diff = "--- a.txt\n+++ a.txt\n@@ -1 +1 @@\n-from the tool\n+new\n";
+        let shown = |diff| {
+            let kind = approval_kind_for_call("write_file", &args, Some(diff), Some("/absent")).0;
+            assert_eq!(only_path(&kind), "a.txt");
+            format!("{kind:?}")
+        };
+        assert!(shown(diff).contains("from the tool"));
+        let fallback = shown("not a diff");
+        assert!(
+            fallback.contains("Add") && fallback.contains("new"),
+            "{fallback}"
+        );
+    }
+
+    #[test]
+    fn facts_come_from_the_runtime_and_leave_out_what_it_does_not_know() {
+        let facts = approval_facts(&json!({ "effects": {
+            "changes": ["../up.txt"],
+            "changesSummary": "1 file outside this project",
+            "leavesSandbox": { "value": "yes", "reason": "Touches files outside this project folder" },
+            "canBeUndone": { "value": "unknown", "reason": "not known" },
+        }}));
+        assert_eq!(
+            facts,
+            [
+                "changes 1 file outside this project: ../up.txt",
+                "leaves the sandbox: Touches files outside this project folder",
+            ]
+        );
+        assert!(approval_facts(&json!({})).is_empty());
     }
 }

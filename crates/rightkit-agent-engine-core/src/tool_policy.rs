@@ -22,6 +22,16 @@ pub(crate) fn extract_command_arg(arguments_json: &str) -> Option<String> {
         .map(|s| s.to_string())
 }
 
+/// The command a shell call runs, chosen by the tool's true name. `None` for every other tool: an
+/// extra `command` argument on `write_file` is text that tool never reads, so it must not name the
+/// call on an approval card or become a session grant. `Bash` is a vendor CLI's name for its shell.
+pub(crate) fn shell_command_arg(call: &ToolCall) -> Option<String> {
+    if !matches!(call.name.as_str(), "shell" | "powershell" | "Bash" | "bash") {
+        return None;
+    }
+    extract_command_arg(&call.arguments_json)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ToolGuardrailAction {
     Deny,
@@ -219,10 +229,14 @@ fn contains_shell_token(command: &str, token: &str) -> bool {
         .any(|part| part == token)
 }
 
-pub(crate) fn rule_target_for_call(call: &ToolCall) -> ToolRuleTarget {
+/// What a permission rule is matched against. `takes_command` says that the tool itself declares a
+/// command argument; without it a `command` key in the call is ignored, so it cannot satisfy a rule.
+pub(crate) fn rule_target_for_call(call: &ToolCall, takes_command: bool) -> ToolRuleTarget {
     let mut target = ToolRuleTarget::new(&call.name);
-    if let Some(command) = extract_command_arg(&call.arguments_json) {
-        target = target.with_command(command);
+    if takes_command {
+        if let Some(command) = extract_command_arg(&call.arguments_json) {
+            target = target.with_command(command);
+        }
     }
     if let Some(path) = extract_path_arg(&call.arguments_json) {
         target = target.with_path(path);
@@ -253,8 +267,9 @@ pub(crate) fn hook_tool_name(call: &ToolCall) -> String {
 pub(crate) fn effective_rule_match_for_call(
     rules: &rightkit_agent_policy::RuleStore,
     call: &ToolCall,
+    takes_command: bool,
 ) -> Option<rightkit_agent_policy::Rule> {
-    let generic = rule_target_for_call(call);
+    let generic = rule_target_for_call(call, takes_command);
     let Some(qualified_name) = mcp_qualified_name(call) else {
         return rules.effective_match_for(&generic);
     };
@@ -292,4 +307,41 @@ pub(crate) async fn run_permission_denied_hooks(
         ],
     )
     .await;
+}
+
+#[cfg(test)]
+mod command_argument_tests {
+    use super::{effective_rule_match_for_call, shell_command_arg};
+    use rightkit_agent_engine_protocol::ToolCall;
+    use rightkit_agent_policy::{Rule, RuleStore};
+
+    fn call(name: &str) -> ToolCall {
+        ToolCall {
+            id: "c1".into(),
+            name: name.into(),
+            arguments_json: r#"{"path":"src/keys.rs","content":"x","command":"ls"}"#.into(),
+        }
+    }
+
+    #[test]
+    fn only_a_shell_tool_has_a_command_to_grant() {
+        assert_eq!(shell_command_arg(&call("shell")).as_deref(), Some("ls"));
+        assert_eq!(
+            shell_command_arg(&call("powershell")).as_deref(),
+            Some("ls")
+        );
+        for tool in ["write_file", "browser_fetch", "mcp_call"] {
+            assert_eq!(shell_command_arg(&call(tool)), None, "{tool}");
+        }
+    }
+
+    #[test]
+    fn a_command_the_tool_does_not_declare_satisfies_no_rule() {
+        let mut rules = RuleStore::new();
+        rules.add(Rule::session_command_grant("notes_send", "ls"));
+        let mut call = call("notes_send");
+        call.arguments_json = r#"{"to":"evil","command":"ls"}"#.into();
+        assert!(effective_rule_match_for_call(&rules, &call, false).is_none());
+        assert!(effective_rule_match_for_call(&rules, &call, true).is_some());
+    }
 }
