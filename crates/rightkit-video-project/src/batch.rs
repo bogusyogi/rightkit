@@ -37,7 +37,7 @@ use rightkit_fs::FileLock;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::batch_rules::project_relative;
+use crate::batch_rules::{lut_may_be_read, project_relative};
 use crate::render::parse_preset;
 use crate::{Access, Project, ProjectError};
 
@@ -497,7 +497,7 @@ fn finishing_hash(snapshot: &Value) -> String {
     rightkit_fs::digest::blake3_bytes(text.as_bytes())
 }
 
-fn finishing_snapshot(input: BatchFinishing) -> Value {
+fn finishing_snapshot(dir: &Path, input: BatchFinishing) -> Result<Value, BatchError> {
     let recipe = input.settings.get("recipe");
     let recipe_part = |key: &str| {
         recipe
@@ -526,9 +526,13 @@ fn finishing_snapshot(input: BatchFinishing) -> Value {
                 .and_then(|finish| finish.get("lut_path"))
                 .and_then(Value::as_str)
         })
-        .filter(|path| !path.is_empty())
-        .map(Path::new)
-        .filter(|path| path.is_file());
+        .filter(|path| !path.is_empty());
+    if lut.is_some_and(|path| !lut_may_be_read(dir, path)) {
+        return Err(BatchError::bad(
+            "lut_path leads to a network location outside the project folder, which is not read",
+        ));
+    }
+    let lut = lut.map(Path::new).filter(|path| path.is_file());
     snapshot.insert(
         "lut_blake3".into(),
         match lut {
@@ -536,12 +540,12 @@ fn finishing_snapshot(input: BatchFinishing) -> Value {
             None => Value::Null,
         },
     );
-    Value::Object(snapshot)
+    Ok(Value::Object(snapshot))
 }
 
 /// The current snapshot and its hash.
 fn finishing_now(dir: &Path, host: &impl BatchHost) -> Result<(Value, String), BatchError> {
-    let snapshot = finishing_snapshot(host.finishing(dir)?);
+    let snapshot = finishing_snapshot(dir, host.finishing(dir)?)?;
     let hash = finishing_hash(&snapshot);
     Ok((snapshot, hash))
 }

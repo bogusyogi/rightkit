@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use rightkit_fs::{fold_path_text, is_network_text, links_allowed};
+
 /// The path a batch state records for one of its files: relative to the project, with `/`
 /// separators, when it lies inside it, however either of the two was spelled. A project on a
 /// share must never record its server's name, which loading refuses.
@@ -17,9 +19,60 @@ pub(crate) fn project_relative(project: &Path, path: &Path) -> String {
     }
 }
 
+/// Whether `path`, folded by [`fold_path_text`], lies in the project folder by its text.
+fn in_project(project: &Path, path: &str) -> bool {
+    let full = std::path::absolute(project).unwrap_or_else(|_| project.to_path_buf());
+    let own = fold_path_text(&full.to_string_lossy());
+    !path.split('\\').any(|part| part == "..")
+        && path
+            .strip_prefix(own.trim_end_matches('\\'))
+            .is_some_and(|rest| rest.starts_with('\\'))
+}
+
+/// The text half of [`lut_may_be_read`]: a network path passes only inside the project.
+fn lut_text_allowed(project: &Path, lut: &str) -> bool {
+    let folded = fold_path_text(lut);
+    !is_network_text(&folded) || in_project(project, &folded)
+}
+
+/// Whether a batch may look at the LUT a project's settings name. Settings can come from another
+/// person, and on Windows looking at `\\server\share` sends that server the person's sign-in, so a
+/// network path, or a link to one, passes only inside the project's own folder.
+pub(crate) fn lut_may_be_read(project: &Path, lut: &str) -> bool {
+    lut_text_allowed(project, lut)
+        && links_allowed(Path::new(lut), &|target| {
+            in_project(project, &fold_path_text(target))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lut_on_a_share_is_refused_unless_the_project_holds_it() {
+        let local = tempfile::tempdir().unwrap();
+        for lut in [
+            "//server/share/a.cube",
+            r"\\server\share\a.cube",
+            r"\\?\UNC\server\share\a.cube",
+            r"\??\UNC\server\share\a.cube",
+        ] {
+            assert!(!lut_may_be_read(local.path(), lut), "{lut}");
+        }
+        let cube = local.path().join("a.cube");
+        assert!(lut_may_be_read(local.path(), &cube.to_string_lossy()));
+
+        let shared = Path::new("//server/share/proj");
+        assert!(lut_text_allowed(shared, "//server/share/proj/luts/a.cube"));
+        for lut in [
+            "//server/share/proj-2/a.cube",
+            "//server/share/proj/../a.cube",
+            "//other/share/proj/a.cube",
+        ] {
+            assert!(!lut_text_allowed(shared, lut), "{lut}");
+        }
+    }
 
     #[test]
     fn a_render_inside_the_project_is_recorded_relative() {
