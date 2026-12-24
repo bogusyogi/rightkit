@@ -1,6 +1,9 @@
 import type { HistoryRow, Kind } from "../contract.js";
 import { categoryForKind, type JobCategory } from "./jobDisplay.js";
 
+/** Rows per page a host requests; mirrors `HISTORY_PAGE_SIZE` of `rightkit-library`. */
+export const HISTORY_PAGE_SIZE = 100;
+
 /** Mirror of the engine's `HistoryPage`. */
 export interface HistoryPage {
   rows: HistoryRow[];
@@ -93,4 +96,17 @@ export function groupHistoryRows(rows: HistoryRow[]): [string, HistoryRow[]][] {
     byCat[cat].push(r);
   }
   return Object.entries(byCat);
+}
+
+export type HistoryEmptyReason = "no-match" | "nothing-yet";
+
+/** Why a history list shows no rows; null while it loads, after a failed load, or with rows to show. */
+export function historyEmptyReason(list: {
+  loading: boolean;
+  error: unknown;
+  shown: number;
+  query: string;
+}): HistoryEmptyReason | null {
+  if (list.error || list.loading || list.shown > 0) return null;
+  return list.query ? "no-match" : "nothing-yet";
 }

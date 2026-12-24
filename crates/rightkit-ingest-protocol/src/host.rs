@@ -193,6 +193,15 @@ impl std::fmt::Display for HostConfigError {
 
 impl std::error::Error for HostConfigError {}
 
+/// The release version a `package.json` states, else `fallback`: for an app whose release version is its
+/// package's and not a crate's. The text is kept for the life of the process, as [`IngestHostConfig`] needs.
+pub fn package_version(package_json: &str, fallback: &'static str) -> &'static str {
+    serde_json::from_str::<serde_json::Value>(package_json)
+        .ok()
+        .and_then(|package| package.get("version")?.as_str().map(str::to_owned))
+        .map_or(fallback, |version| Box::leak(version.into_boxed_str()))
+}
+
 static HOST: OnceLock<IngestHostConfig> = OnceLock::new();
 
 /// Validate and store the config. First call in every process; the first config stays.
@@ -242,5 +251,17 @@ pub fn host() -> &'static IngestHostConfig {
             eprintln!("no ingest host is installed (host::install)");
             std::process::abort();
         }
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::package_version;
+
+    #[test]
+    fn the_stated_version_wins_over_the_fallback() {
+        assert_eq!(package_version(r#"{"version":"2.1.0"}"#, "0.0.1"), "2.1.0");
+        assert_eq!(package_version(r#"{"name":"x"}"#, "0.0.1"), "0.0.1");
+        assert_eq!(package_version("not json", "0.0.1"), "0.0.1");
     }
 }

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { ThemeStorage } from "../theme.js";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { ThemeChoice, ThemeStorage, ThemeStore } from "../theme.js";
 
 /* Focus and dismiss hooks live in @rightkit/platform-ui/headless (no app-shell peer needed). */
 export { useFocusTrap, useLatest, useModalDismiss } from "@rightkit/platform-ui/headless";
@@ -104,4 +104,10 @@ export function useCanvasAnimation(paint: (context: CanvasRenderingContext2D, ti
     return () => cancelAnimationFrame(frame);
   }, [still, step]);
   return canvas;
+}
+
+/** The choice kept by a `createThemeStore` store, read again each time the store reports it, and its save. */
+export function useStoredThemeChoice(store: Pick<ThemeStore, "read" | "save" | "subscribe">): [ThemeChoice, (choice: ThemeChoice) => void] {
+  const choice = useSyncExternalStore(store.subscribe, store.read, store.read);
+  return [choice, store.save];
 }
