@@ -11843,6 +11843,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-device-link-host"
+version = "0.1.0"
+dependencies = [
+ "rightkit-agent-task-contract",
+ "rightkit-agent-task-journal",
+ "rightkit-chat-bridge",
+ "rightkit-crypto",
+ "rightkit-daemon",
+ "rightkit-engine-host",
+ "rightkit-env",
+ "rightkit-fs",
+ "rightkit-google-identity",
+ "rightkit-job-queue",
+ "rightkit-mesh",
+ "rightkit-owner-approvals",
+ "rightkit-remote-gateway",
+ "rightkit-send",
+ "rightkit-sidecar",
+ "rightkit-wait",
+ "rightkit-web-session",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "rightkit-device-link-types"
 version = "0.1.5"
 dependencies = [
