@@ -1024,7 +1024,7 @@ pub(crate) async fn run_subagent_start_hooks(
     report.errors
 }
 
-fn subagent_wall_clock_ceiling(state: &DaemonState) -> std::time::Duration {
+pub(crate) fn subagent_wall_clock_ceiling(state: &DaemonState) -> std::time::Duration {
     std::time::Duration::from_secs(
         (lock_recover(&state.settings, "settings").max_wall_clock_minutes as u64).max(1) * 60,
     )
