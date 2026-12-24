@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- New subpath `hooks/useTelegramRemote`: loads and refreshes the Telegram status, test and users, and names the reads that failed. Not compiled.
 - A failed CLI sign-in said nothing; `useProvidersTab` now waits for `onLoginCliProvider` and shows its error. Not compiled.
 - Breaking: `useSkillMarketplaceSearch` no longer takes `installedSlugs` nor returns `selectedIsInstalled`; use `skillRowState`.
 - Added useBudgetFields (a cleared field goes back to the limit it had), executionBackendSummary, executionBackendActions, classifyShortcutConflicts, canQuarantineProposal, skillState, canSaveLspServers, serversAwaitingApproval and a plugin posture in pluginFacts.

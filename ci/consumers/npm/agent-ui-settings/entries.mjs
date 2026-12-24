@@ -40,6 +40,7 @@ export const entries = {
   "./hooks/useLicenseUpdates": {"values":["licenseBridgeOptions","useLicenseUpdates"]},
   "./hooks/useLinkComputer": {"values":["useLinkComputer"]},
   "./hooks/useMemoryEditor": {"values":["useMemoryEditor"],"types":["MemoryEditorLabels"]},
+  "./hooks/useTelegramRemote": {"values":["useTelegramRemote"],"types":["TelegramReadFailure"]},
   "./hooks/useProvidersTab": {"values":["providerCardAction","useProvidersTab"],"types":["UseProvidersTabOptions"]},
   "./hooks/useReadinessSnapshot": {"values":["useReadinessSnapshot"]},
   "./package.json": {"file":[".","/","p","a","c","k","a","g","e",".","j","s","o","n"]},

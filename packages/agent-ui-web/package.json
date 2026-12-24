@@ -24,6 +24,10 @@
       "types": "./dist/components/inputBarHelpers.d.ts",
       "import": "./dist/components/inputBarHelpers.js"
     },
+    "./components/useComposer": {
+      "types": "./dist/components/useComposer.d.ts",
+      "import": "./dist/components/useComposer.js"
+    },
     "./components/useTranscriptWindow": {
       "types": "./dist/components/useTranscriptWindow.d.ts",
       "import": "./dist/components/useTranscriptWindow.js"
