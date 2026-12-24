@@ -1701,7 +1701,7 @@ impl Vault {
                 None
             }
         };
-        if let Err(e) = self.persist() {
+        if let Err(e) = self.persist_pushed_revision(existing) {
             match previous {
                 Some((at, item)) => {
                     if let Some(slot) = self.file.items.get_mut(at) {
@@ -2285,6 +2285,24 @@ impl Vault {
     /// The key epoch the item's readable revision is sealed under.
     pub fn primary_live_epoch(&self, id: &str) -> Result<u64> {
         Ok(self.visible(id)?.1.epoch)
+    }
+
+    fn persist_pushed_revision(&self, existing: Option<usize>) -> Result<()> {
+        #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+        if let (Some(path), Some(stamp)) = (&self.path, &self.record_stamp) {
+            if self.write_held {
+                return Ok(());
+            }
+            let position = existing.unwrap_or_else(|| self.file.items.len().saturating_sub(1));
+            let item = self
+                .file
+                .items
+                .get(position)
+                .ok_or(Error::Unknown("item"))?;
+            return record_store::persist_item(path, position, item, stamp);
+        }
+        let _ = existing;
+        self.persist()
     }
 
     /// Write the file atomically with owner-only permissions. Only sealed data is written. An in-memory vault

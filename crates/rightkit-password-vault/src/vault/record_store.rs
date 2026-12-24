@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 
 use rightkit_db::rusqlite::{
     params, Connection, OptionalExtension, Transaction, TransactionBehavior,
@@ -152,6 +152,7 @@ pub(super) struct Stamp {
     id: String,
     generation: AtomicI64,
     invalidated: AtomicBool,
+    size: AtomicUsize,
 }
 
 fn header(conn: &Connection) -> Result<(VaultFile, Stamp)> {
@@ -178,6 +179,7 @@ fn header(conn: &Connection) -> Result<(VaultFile, Stamp)> {
             id,
             generation: AtomicI64::new(generation),
             invalidated: AtomicBool::new(false),
+            size: AtomicUsize::new(0),
         },
     ))
 }
@@ -190,7 +192,7 @@ fn read_item(
 ) -> Result<StoredItem> {
     let mut revisions = Vec::new();
     let mut statement = conn
-        .prepare_cached(
+        .prepare(
             "SELECT id, position, CASE WHEN length(envelope) <= ?2 THEN envelope END
          FROM vault_revisions WHERE item_id = ?1 ORDER BY position",
         )
@@ -290,10 +292,14 @@ fn read_connected(mut conn: Connection, id: Option<&str>) -> Result<(VaultFile, 
     }
     validate(&file)?;
     snapshot.commit().map_err(disk_error)?;
+    // Only complete owner loads are eligible for targeted writes.
+    if id.is_none() {
+        stamp.size.store(size, Ordering::Relaxed);
+    }
     Ok((file, stamp))
 }
 
-fn update_items(tx: &Transaction<'_>, file: &VaultFile, header_len: usize) -> Result<()> {
+fn update_items(tx: &Transaction<'_>, file: &VaultFile, header_len: usize) -> Result<usize> {
     let mut size = header_len;
     let mut old_ids = {
         let mut statement = tx
@@ -306,54 +312,64 @@ fn update_items(tx: &Transaction<'_>, file: &VaultFile, header_len: usize) -> Re
             .map_err(disk_error)?
     };
     for (position, item) in file.items.iter().enumerate() {
-        let metadata = StoredItem {
-            id: item.id.clone(),
-            collection: item.collection.clone(),
-            revisions: Vec::new(),
-        };
-        size = size
-            .saturating_add(serde_json::to_vec(&metadata).map_err(disk_error)?.len())
-            .saturating_add(1);
-        tx.execute(
-            "INSERT INTO vault_items (id, position, collection) VALUES (?1, ?2, ?3)
-             ON CONFLICT (id) DO UPDATE SET position = excluded.position, collection = excluded.collection
-             WHERE position != excluded.position OR collection != excluded.collection",
-            params![&item.id, position as i64, &item.collection],
-        ).map_err(disk_error)?;
-        let mut old_revisions = {
-            let mut statement = tx
-                .prepare_cached("SELECT id FROM vault_revisions WHERE item_id = ?1")
-                .map_err(disk_error)?;
-            let rows = statement
-                .query_map([&item.id], |row| row.get::<_, String>(0))
-                .map_err(disk_error)?;
-            rows.collect::<std::result::Result<BTreeSet<_>, _>>()
-                .map_err(disk_error)?
-        };
-        for (position, revision) in item.revisions.iter().enumerate() {
-            let bytes =
-                serde_json::to_vec(revision).map_err(|_| Error::Format("record store revision"))?;
-            size = size.saturating_add(bytes.len()).saturating_add(1);
-            if bytes.len() > MAX_REVISION_BYTES || size > MAX_VAULT_BYTES {
-                return Err(Error::Format("record store revision or vault too large"));
-            }
-            tx.prepare_cached(
-                "INSERT INTO vault_revisions (item_id, id, position, envelope) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT (item_id, id) DO UPDATE SET position = excluded.position, envelope = excluded.envelope
-                 WHERE position != excluded.position OR envelope != excluded.envelope",
-            ).map_err(disk_error)?.execute(params![&item.id, &revision.id, position as i64, bytes]).map_err(disk_error)?;
-            old_revisions.remove(&revision.id);
-        }
-        for id in old_revisions {
-            tx.prepare_cached("DELETE FROM vault_revisions WHERE item_id = ?1 AND id = ?2")
-                .map_err(disk_error)?
-                .execute(params![&item.id, id])
-                .map_err(disk_error)?;
-        }
+        update_item(tx, position, item, &mut size)?;
         old_ids.remove(&item.id);
     }
     for id in old_ids {
         tx.execute("DELETE FROM vault_items WHERE id = ?1", [id])
+            .map_err(disk_error)?;
+    }
+    Ok(size)
+}
+
+fn update_item(
+    tx: &Transaction<'_>,
+    position: usize,
+    item: &StoredItem,
+    size: &mut usize,
+) -> Result<()> {
+    let metadata = StoredItem {
+        id: item.id.clone(),
+        collection: item.collection.clone(),
+        revisions: Vec::new(),
+    };
+    *size = size
+        .saturating_add(serde_json::to_vec(&metadata).map_err(disk_error)?.len())
+        .saturating_add(1);
+    tx.execute(
+        "INSERT INTO vault_items (id, position, collection) VALUES (?1, ?2, ?3)
+         ON CONFLICT (id) DO UPDATE SET position = excluded.position, collection = excluded.collection
+         WHERE position != excluded.position OR collection != excluded.collection",
+        params![&item.id, position as i64, &item.collection],
+    ).map_err(disk_error)?;
+    let mut old_revisions = {
+        let mut statement = tx
+            .prepare("SELECT id FROM vault_revisions WHERE item_id = ?1")
+            .map_err(disk_error)?;
+        let rows = statement
+            .query_map([&item.id], |row| row.get::<_, String>(0))
+            .map_err(disk_error)?;
+        rows.collect::<std::result::Result<BTreeSet<_>, _>>()
+            .map_err(disk_error)?
+    };
+    for (position, revision) in item.revisions.iter().enumerate() {
+        let bytes =
+            serde_json::to_vec(revision).map_err(|_| Error::Format("record store revision"))?;
+        *size = size.saturating_add(bytes.len()).saturating_add(1);
+        if bytes.len() > MAX_REVISION_BYTES || *size > MAX_VAULT_BYTES {
+            return Err(Error::Format("record store revision or vault too large"));
+        }
+        tx.prepare(
+            "INSERT INTO vault_revisions (item_id, id, position, envelope) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (item_id, id) DO UPDATE SET position = excluded.position, envelope = excluded.envelope
+             WHERE position != excluded.position OR envelope != excluded.envelope",
+        ).map_err(disk_error)?.execute(params![&item.id, &revision.id, position as i64, bytes]).map_err(disk_error)?;
+        old_revisions.remove(&revision.id);
+    }
+    for id in old_revisions {
+        tx.prepare("DELETE FROM vault_revisions WHERE item_id = ?1 AND id = ?2")
+            .map_err(disk_error)?
+            .execute(params![&item.id, id])
             .map_err(disk_error)?;
     }
     Ok(())
@@ -494,8 +510,72 @@ fn persist_current(path: &Path, file: &VaultFile, stamp: &Stamp) -> Result<()> {
     if rows != 1 {
         return Err(Error::Conflict);
     }
-    update_items(&tx, file, bytes.len())?;
+    let size = update_items(&tx, file, bytes.len())?;
     tx.commit().map_err(disk_error)?;
+    stamp.size.store(size, Ordering::Relaxed);
+    stamp.generation.store(generation, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Commit the only changed item; caller's sealed header and unrelated items stay untouched.
+pub(super) fn persist_item(
+    path: &Path,
+    position: usize,
+    item: &StoredItem,
+    stamp: &Stamp,
+) -> Result<()> {
+    stamp.ensure_current()?;
+    let written = persist_item_current(path, position, item, stamp);
+    if written.is_err() {
+        stamp.invalidated.store(true, Ordering::Release);
+    }
+    written
+}
+
+fn persist_item_current(
+    path: &Path,
+    position: usize,
+    item: &StoredItem,
+    stamp: &Stamp,
+) -> Result<()> {
+    validate_item(item)?;
+    let previous = stamp.generation.load(Ordering::Relaxed);
+    let generation = previous.checked_add(1).ok_or(Error::Conflict)?;
+    let mut size = stamp.size.load(Ordering::Relaxed);
+    if size == 0 {
+        return Err(Error::Conflict);
+    }
+    let mut conn = connect(path, false)?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(disk_error)?;
+    verify_schema(&tx)?;
+    let rows = tx.execute(
+        "UPDATE vault_header SET generation = ?1 WHERE slot = 1 AND generation = ?2 AND store_id = ?3",
+        params![generation, previous, &stamp.id],
+    ).map_err(disk_error)?;
+    if rows != 1 {
+        return Err(Error::Conflict);
+    }
+    let existing: Option<(i64, String)> = tx
+        .query_row(
+            "SELECT position, collection FROM vault_items WHERE id = ?1",
+            [&item.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(disk_error)?;
+    if let Some((old_position, collection)) = existing {
+        if old_position != position as i64 {
+            return Err(Error::Conflict);
+        }
+        let mut previous_size = 0;
+        read_item(&tx, item.id.clone(), collection, &mut previous_size)?;
+        size = size.checked_sub(previous_size).ok_or(Error::Conflict)?;
+    }
+    update_item(&tx, position, item, &mut size)?;
+    tx.commit().map_err(disk_error)?;
+    stamp.size.store(size, Ordering::Relaxed);
     stamp.generation.store(generation, Ordering::Relaxed);
     Ok(())
 }
