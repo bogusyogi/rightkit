@@ -366,9 +366,21 @@ impl RuleValues {
     }
 }
 
-/// `path` with forward slashes and without the Windows long-path prefix.
+/// `path` as the disk separates it: only Windows reads `\` as `/`.
+fn disk_text(path: &str) -> String {
+    if cfg!(windows) {
+        slashed(path)
+    } else {
+        path.to_string()
+    }
+}
+
+/// `path` with forward slashes and, on Windows, without the long-path prefix.
 fn slashed(path: &str) -> String {
     let path = path.replace('\\', "/");
+    if !cfg!(windows) {
+        return path;
+    }
     match path.strip_prefix("//?/") {
         Some(rest) => match rest.strip_prefix("UNC/") {
             Some(share) => format!("//{share}"),
@@ -379,7 +391,7 @@ fn slashed(path: &str) -> String {
 }
 
 fn has_drive(path: &str) -> bool {
-    path.as_bytes().get(1) == Some(&b':')
+    cfg!(windows) && path.as_bytes().get(1) == Some(&b':')
 }
 
 /// Whether a [`slashed`] path starts at the top of a disk.
@@ -399,7 +411,8 @@ fn as_opened(path: &std::path::Path) -> Option<std::path::PathBuf> {
 
 /// An absolute path without `.`, `..` and doubled slashes, by its text.
 fn collapsed(path: &str) -> String {
-    let lead = if path.starts_with("//") {
+    // Only Windows reads `//` as another computer; elsewhere it is `/`.
+    let lead = if cfg!(windows) && path.starts_with("//") {
         "//"
     } else if path.starts_with('/') {
         "/"
@@ -428,42 +441,83 @@ fn below<'a>(full: &'a str, root: &str) -> Option<&'a str> {
     head.eq_ignore_ascii_case(root).then_some(rest)
 }
 
+/// `text` from the top of the disk, without `.` and `..`.
+fn full_path(configured: &str, text: &str) -> String {
+    if has_drive(text) || text.starts_with("//") {
+        collapsed(text)
+    } else if text.starts_with('/') && has_drive(configured) {
+        collapsed(&format!("{}{text}", &configured[..2]))
+    } else if text.starts_with('/') {
+        collapsed(text)
+    } else {
+        collapsed(&format!("{configured}/{text}"))
+    }
+}
+
+/// Where the disk takes `relative` (below `root`), as a path below `real`.
+fn led_to(root: &std::path::Path, real: &str, relative: &str) -> Option<String> {
+    let led_to = rightkit_fs::contain_lenient(root, relative)
+        .ok()
+        .or_else(|| as_opened(&root.join(relative)))?;
+    let led_to = collapsed(&disk_text(&led_to.to_string_lossy()));
+    below(&led_to, real).map(String::from)
+}
+
+/// The file a link makes the disk open for `path`, written from the same top as `path`. `None`
+/// where no link leads elsewhere inside the workspace.
+fn linked_to(root: &std::path::Path, path: &str) -> Option<String> {
+    let configured = collapsed(&disk_text(&root.to_string_lossy()));
+    let real = std::fs::canonicalize(root).ok()?;
+    let real = collapsed(&disk_text(&real.to_string_lossy()));
+    let text = disk_text(path);
+    let full = full_path(&configured, &text);
+    let (top, relative) = [&configured, &real]
+        .into_iter()
+        .find_map(|top| Some((top, below(&full, top)?)))?;
+    let led_to = led_to(root, &real, relative)?;
+    // These disks ignore letter case, so another case alone is no other file.
+    let case_only =
+        cfg!(any(windows, target_os = "macos")) && led_to.eq_ignore_ascii_case(relative);
+    if led_to == relative || case_only {
+        return None;
+    }
+    Some(if is_absolute(&text) {
+        format!("{top}/{led_to}")
+    } else {
+        led_to
+    })
+}
+
 /// The other ways to write `path`: absolute, relative to the workspace, and, where a link inside
 /// the workspace leads elsewhere in it, the place it leads to. Nothing outside the workspace is
 /// looked up.
 fn respellings(root: &std::path::Path, path: &str) -> Vec<String> {
-    let configured = collapsed(&slashed(&root.to_string_lossy()));
+    let configured = collapsed(&disk_text(&root.to_string_lossy()));
     let real = std::fs::canonicalize(root)
         .ok()
-        .map(|real| collapsed(&slashed(&real.to_string_lossy())));
-    let text = slashed(path);
-    let full = if has_drive(&text) || text.starts_with("//") {
-        collapsed(&text)
-    } else if text.starts_with('/') && has_drive(&configured) {
-        collapsed(&format!("{}{text}", &configured[..2]))
-    } else if text.starts_with('/') {
-        collapsed(&text)
-    } else {
-        collapsed(&format!("{configured}/{text}"))
-    };
+        .map(|real| collapsed(&disk_text(&real.to_string_lossy())));
+    let mut texts = vec![slashed(path)];
+    // Off Windows `\` is part of a name, so `x\y/..` leaves no `x` behind: take it as written too.
+    if !cfg!(windows) && path.contains('\\') {
+        texts.push(path.to_string());
+    }
     let roots: Vec<&str> = std::iter::once(configured.as_str())
         .chain(real.as_deref())
         .collect();
-    let mut out = vec![full.clone()];
-    if let Some(relative) = roots.iter().find_map(|root| below(&full, root)) {
-        let mut relatives = vec![relative.to_string()];
-        if let Some(real) = &real {
-            let led_to = rightkit_fs::contain_lenient(root, relative)
-                .ok()
-                .or_else(|| as_opened(&root.join(relative)));
-            if let Some(led_to) = led_to {
-                let led_to = collapsed(&slashed(&led_to.to_string_lossy()));
-                relatives.extend(below(&led_to, real).map(String::from));
+    let mut out = Vec::new();
+    for text in texts {
+        let full = full_path(&configured, &text);
+        out.push(full.clone());
+        if let Some(relative) = roots.iter().find_map(|root| below(&full, root)) {
+            let mut relatives = vec![relative.to_string()];
+            relatives.extend(
+                real.as_deref()
+                    .and_then(|real| led_to(root, real, relative)),
+            );
+            for relative in relatives {
+                out.extend(roots.iter().map(|root| format!("{root}/{relative}")));
+                out.push(relative);
             }
-        }
-        for relative in relatives {
-            out.extend(roots.iter().map(|root| format!("{root}/{relative}")));
-            out.push(relative);
         }
     }
     out.sort();
@@ -518,8 +572,8 @@ impl RuleArguments {
         }
     }
 
-    /// Let a deny written for the absolute or the workspace-relative path find the call. `read`
-    /// stays as written: an allow covers no more than before.
+    /// Let a deny written for the absolute or the workspace-relative path find the call. An allow
+    /// never matches these spellings; where a link leads elsewhere it must cover that file too.
     pub(crate) fn respell(&mut self, workspace_root: &std::path::Path) {
         for path in &self.every.paths {
             let spellings = respellings(workspace_root, path.trim());
@@ -529,6 +583,13 @@ impl RuleArguments {
                     .map(|spelling| (path.clone(), spelling)),
             );
         }
+        let linked: Vec<String> = self
+            .read
+            .paths
+            .iter()
+            .filter_map(|path| linked_to(workspace_root, path.trim()))
+            .collect();
+        self.read.paths.extend(linked);
     }
 
     /// The `(command, path)` pairs a skill trigger is evaluated for, each on its own. A trigger can
@@ -875,6 +936,66 @@ mod command_argument_tests {
             std::os::unix::fs::symlink(root.join("secrets"), root.join("public")).expect("link");
             let deny = rule("read_file(secrets/*)", PermissionDecision::Deny);
             assert_eq!(decide(deny, "public/key"), Some(PermissionDecision::Deny));
+        }
+        std::fs::remove_dir_all(&root).expect("clean up");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_deny_reads_slashes_and_backslashes_as_the_disk_does() {
+        let root = std::env::temp_dir().join(format!("rk-deny-unix-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("secrets")).expect("workspace");
+        std::fs::write(root.join("secrets/key"), "x").expect("key");
+        let doubled = format!("/{}", root.join("secrets/key").display());
+        let inside = format!("{}/x\\y/../secrets/key", root.display());
+        for path in [doubled.as_str(), "x\\y/../secrets/key", inside.as_str()] {
+            let mut rules = RuleStore::new();
+            rules.add(rule("read_file(secrets/*)", PermissionDecision::Deny));
+            let call = call("read_file", json!({ "path": path }));
+            let mut arguments = RuleArguments::of(&call);
+            arguments.respell(&root);
+            assert_eq!(
+                effective_rule_match_for_call(&rules, &call, &arguments).map(|rule| rule.effect),
+                Some(PermissionDecision::Deny),
+                "{path}"
+            );
+        }
+        std::fs::remove_dir_all(&root).expect("clean up");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_allow_covers_only_what_the_disk_opens() {
+        let root = std::env::temp_dir().join(format!("rk-allow-disk-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("secrets")).expect("workspace");
+        std::fs::create_dir_all(root.join("src")).expect("workspace");
+        std::fs::write(root.join("secrets/key"), "x").expect("key");
+        std::os::unix::fs::symlink(root.join("secrets"), root.join("src/link")).expect("link");
+        let decide = |pattern: &str, path: &str| {
+            let mut rules = RuleStore::new();
+            rules.add(rule(pattern, PermissionDecision::Allow));
+            let call = call("read_file", json!({ "path": path }));
+            let mut arguments = RuleArguments::of(&call);
+            arguments.respell(&root);
+            effective_rule_match_for_call(&rules, &call, &arguments).map(|rule| rule.effect)
+        };
+        let full = root.join("src/link/key").display().to_string();
+        let full_src = format!("read_file({}/*)", root.join("src").display());
+        for (pattern, path) in [
+            ("read_file(x/*)", "x\\y/../secrets/key"),
+            ("read_file(src/*)", "src/link/key"),
+            ("read_file(src/*)", "src/link/new"),
+            (full_src.as_str(), full.as_str()),
+        ] {
+            assert_eq!(decide(pattern, path), None, "{pattern} {path}");
+        }
+        for (pattern, path) in [
+            ("read_file(src/*)", "src/a.rs"),
+            ("read_file(*)", "src/link/key"),
+            ("read_file", "src/link/key"),
+        ] {
+            let allowed = Some(PermissionDecision::Allow);
+            assert_eq!(decide(pattern, path), allowed, "{pattern} {path}");
         }
         std::fs::remove_dir_all(&root).expect("clean up");
     }

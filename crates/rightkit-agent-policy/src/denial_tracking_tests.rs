@@ -673,6 +673,75 @@ mod tests {
         }
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn a_backslash_in_a_name_cannot_dodge_a_file_deny_rule() {
+        let rule = Rule::new(
+            "read_file(secrets/*)",
+            PermissionDecision::Deny,
+            RuleSource::User,
+        );
+        let target = ToolRuleTarget::new("read_file").with_path("x\\y/../secrets/key");
+        assert!(rule.matches_target(&target));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_file_allow_covers_only_the_file_the_disk_opens() {
+        for (pattern, path, allowed) in [
+            ("read_file(x/*)", "x\\y/../secrets/key", false),
+            ("read_file(/etc/*)", "\\etc\\passwd", false),
+            ("read_file(a\\b)", "a/b", false),
+            ("read_file(src/*)", "src/a\\b.rs", true),
+            ("read_file(src/*)", "src/./a.rs", true),
+            ("read_file(*)", "x\\y/../secrets/key", true),
+        ] {
+            let rule = Rule::new(pattern, PermissionDecision::Allow, RuleSource::User);
+            let target = ToolRuleTarget::new("read_file").with_path(path);
+            assert_eq!(rule.matches_target(&target), allowed, "{pattern} {path}");
+        }
+        // A grant for one path is no wildcard.
+        let grant = Rule::session_command_grant("read_file", "src/*");
+        let target = ToolRuleTarget::new("read_file").with_path("src/a.rs");
+        assert!(!grant.matches_target(&target));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_allow_keeps_the_drive_and_the_other_computer() {
+        for (pattern, path) in [
+            ("read_file(x)", "C:\\..\\x"),
+            ("read_file(/server/*)", "\\\\server\\share\\a"),
+        ] {
+            let rule = Rule::new(pattern, PermissionDecision::Allow, RuleSource::User);
+            let target = ToolRuleTarget::new("read_file").with_path(path);
+            assert!(!rule.matches_target(&target), "{pattern} {path}");
+        }
+    }
+
+    #[test]
+    fn an_allow_keeps_its_rank_for_an_absolute_spelling() {
+        let mut store = RuleStore::new();
+        store.add(Rule::new(
+            "read_file(/ws/secrets/*)",
+            PermissionDecision::Ask,
+            RuleSource::Project,
+        ));
+        let target = ToolRuleTarget::new("read_file").with_path("/ws/secrets/key");
+        let effect = |store: &RuleStore| {
+            store
+                .effective_match_for_absolute_spelling(&target)
+                .map(|rule| rule.effect)
+        };
+        assert_eq!(effect(&store), Some(PermissionDecision::Ask));
+        store.add(Rule::new(
+            "read_file",
+            PermissionDecision::Allow,
+            RuleSource::User,
+        ));
+        assert_eq!(effect(&store), Some(PermissionDecision::Allow));
+    }
+
     #[test]
     fn a_file_deny_ignores_letter_case_and_covers_the_top_folder() {
         for (pattern, path, denied) in [

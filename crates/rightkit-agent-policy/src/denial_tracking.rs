@@ -189,9 +189,19 @@ impl Rule {
             {
                 // Canonical file target: `.`/`..`/`//`/`\` variants must not
                 // dodge a deny or sneak past an allow. A deny fires on the raw
-                // OR canonical form; allow/ask only on the canonical form.
+                // OR canonical form, an ask on the canonical form, an allow only
+                // when it also covers the file the disk opens.
                 let canon = crate::deny_globs::collapse_dots(value);
                 let pat = arg_pattern.replace('\\', "/");
+                if self.effect == PermissionDecision::Allow {
+                    let named = if cfg!(windows) {
+                        pat.as_str()
+                    } else {
+                        arg_pattern
+                    };
+                    return wildcard_match(&pat, &canon)
+                        && self.arg_matches(named, &crate::deny_globs::opened_spelling(value));
+                }
                 if self.effect != PermissionDecision::Deny {
                     return wildcard_match(&pat, &canon);
                 }
@@ -201,7 +211,8 @@ impl Rule {
                 // `**/x` also names `x` at the top.
                 let top = pat.strip_prefix("**/");
                 return [value.to_string(), value.replace('\\', "/"), canon]
-                    .iter()
+                    .into_iter()
+                    .chain(crate::deny_globs::collapse_dots_as_named(value))
                     .map(|spelling| spelling.to_lowercase())
                     .any(|spelling| {
                         wildcard_match(pat, &spelling)
@@ -617,8 +628,9 @@ impl RuleStore {
     }
 
     /// [`Self::effective_match_for`] for a target whose path is an absolute spelling worked out
-    /// from what the call wrote. Only a rule written for an absolute path looks at it: the folders
-    /// above the workspace are no part of what `**/private/**` names.
+    /// from what the call wrote. Only a Deny or Ask written for an absolute path looks at it: the
+    /// folders above the workspace are no part of what `**/private/**` names. Every Allow still
+    /// takes its place in the order of sources.
     pub fn effective_match_for_absolute_spelling(&self, target: &ToolRuleTarget) -> Option<Rule> {
         self.effective_match_among(target, Rule::names_an_absolute_path)
     }
@@ -656,7 +668,8 @@ impl RuleStore {
 
         for source in &precedence_order {
             for rule in &self.rules {
-                if rule.source != *source || !looks(rule) {
+                let skipped = rule.effect != PermissionDecision::Allow && !looks(rule);
+                if rule.source != *source || skipped {
                     continue;
                 }
                 let hit = match &compound_stages {

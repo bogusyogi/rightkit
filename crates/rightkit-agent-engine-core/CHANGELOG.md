@@ -1,6 +1,9 @@
 # Changelog
 ## 0.3.0
 
+- **Security:** an Allow on a folder also covered a file a link there leads to, such as `src/link/key` when `src/link` points at `secrets`. The rules must now allow that file too; otherwise the call is not allowed by them. Not compiled.
+- **Security:** on Mac and Linux a relative Deny rule was missed for `//workspace/secrets/key` and for `x\y/../secrets/key`, which open `secrets/key`. `//` and drive letters are now special on Windows only, and `\` in a name is also read as part of it. Not compiled.
+- The build could take a `rightkit-agent-policy` too old for this version; it now requires 0.2.6. Not compiled.
 - **Security:** a Deny rule on a file was missed when the agent gave the absolute path for a relative rule, the reverse, or went through a link inside the workspace. Rules that refuse now see each of these spellings. Not compiled.
 - **Security:** a relative Deny or Ask rule no longer counts the folders above the workspace: an absolute spelling worked out from the call is judged only by rules for an absolute path. Not compiled.
 - **Security:** on Windows a Deny rule was missed for a name the system trims, such as `private./key.txt`. The path is now resolved as the disk opens it. Not compiled.

@@ -288,21 +288,17 @@ impl DenyGlobSet {
 
     /// Returns `true` if `path` matches any read-deny glob.
     pub fn is_read_denied(&self, path: &str) -> bool {
-        let p = normalize(path);
-        let c = collapse_dots(&p);
         self.read_set
             .as_ref()
-            .map(|s| s.is_match(&*p) || s.is_match(&c))
+            .map(|s| spellings(path).iter().any(|p| s.is_match(p)))
             .unwrap_or(false)
     }
 
     /// Returns `true` if `path` matches any write-deny glob.
     pub fn is_write_denied(&self, path: &str) -> bool {
-        let p = normalize(path);
-        let c = collapse_dots(&p);
         self.write_set
             .as_ref()
-            .map(|s| s.is_match(&*p) || s.is_match(&c))
+            .map(|s| spellings(path).iter().any(|p| s.is_match(p)))
             .unwrap_or(false)
     }
 
@@ -342,14 +338,49 @@ pub(crate) fn starts_at_the_top(text: &str) -> bool {
     text.starts_with(['/', '\\']) || text.as_bytes().get(1) == Some(&b':')
 }
 
+/// What the deny globs test for `path`. Each spelling can only add a denial.
+fn spellings(path: &str) -> Vec<String> {
+    let normal = normalize(path).into_owned();
+    let collapsed = collapse_dots(&normal);
+    let mut all = vec![normal, collapsed];
+    all.extend(collapse_dots_as_named(path));
+    all
+}
+
+/// Off Windows `\` is a character of a name, so `x\y/..` leaves no `x` behind: `path` collapsed
+/// with `\` kept, where that is another spelling. Only a deny may test it.
+pub(crate) fn collapse_dots_as_named(path: &str) -> Option<String> {
+    (!cfg!(windows) && path.contains('\\')).then(|| collapse(path))
+}
+
+/// `path` as the disk opens it, without `.`, `..` and doubled slashes: what an Allow must cover.
+/// Off Windows `/` is the only separator. On Windows `\` is one too, `..` cannot leave a drive, and
+/// a leading `//` names another computer.
+pub(crate) fn opened_spelling(path: &str) -> String {
+    if !cfg!(windows) {
+        return collapse(path);
+    }
+    let path = path.replace('\\', "/");
+    let (head, rest) = match path.as_bytes() {
+        [_, b':', ..] => path.split_at(2),
+        [b'/', b'/', ..] => path.split_at(1),
+        _ => ("", path.as_str()),
+    };
+    format!("{head}{}", collapse(rest))
+}
+
 /// Lexically collapse `.`, `..` and repeated slashes so `a/../.env` or
 /// `x//.git/config` cannot dodge a glob. Callers test BOTH the raw and the
 /// collapsed form, so collapsing can only add denials, never remove one.
 pub(crate) fn collapse_dots(path: &str) -> String {
-    let slashed = path.replace('\\', "/");
-    let absolute = slashed.starts_with('/');
+    collapse(&path.replace('\\', "/"))
+}
+
+/// [`collapse_dots`] with `/` as the only separator.
+fn collapse(path: &str) -> String {
+    let absolute = path.starts_with('/');
     let mut parts: Vec<&str> = Vec::new();
-    for part in slashed.split('/') {
+    for part in path.split('/') {
         match part {
             "" | "." => {}
             ".." => {
@@ -396,10 +427,9 @@ fn build_glob_set(patterns: &[String], case_insensitive: bool) -> Result<GlobSet
 /// Walk each pattern individually to find which one first fires.
 /// `globset` doesn't expose which pattern matched in a set, so we check one-by-one.
 fn first_match<'a>(patterns: &'a [String], set: &GlobSet, path: &str) -> Option<&'a str> {
-    let p = normalize(path);
-    let c = collapse_dots(&p);
+    let spellings = spellings(path);
     // Fast path: does anything match at all?
-    if !set.is_match(&*p) && !set.is_match(&c) {
+    if !spellings.iter().any(|p| set.is_match(p)) {
         return None;
     }
     // Slow path: find first individual pattern.
@@ -407,7 +437,7 @@ fn first_match<'a>(patterns: &'a [String], set: &GlobSet, path: &str) -> Option<
         // Build a single-pattern glob set to check.
         if let Ok(g) = GlobBuilder::new(pattern).case_insensitive(true).build() {
             let m = g.compile_matcher();
-            if m.is_match(&*p) || m.is_match(&c) {
+            if spellings.iter().any(|p| m.is_match(p)) {
                 return Some(pattern.as_str());
             }
         }
@@ -441,6 +471,18 @@ mod tests {
         // These match a read glob only once `..` is collapsed.
         assert!(dgs.is_read_denied("home/.kube/cache/../config"));
         assert!(dgs.is_read_denied("home\\.docker\\cache\\..\\config.json"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_backslash_in_a_name_cannot_dodge_a_deny_glob() {
+        let secrets = vec!["secrets/**".to_string()];
+        let dgs = DenyGlobSet::with_patterns(secrets.clone(), secrets).unwrap();
+        let path = "x\\y/../secrets/key";
+        assert!(dgs.is_read_denied(path));
+        assert!(dgs.is_write_denied(path));
+        assert_eq!(dgs.first_read_match(path), Some("secrets/**"));
+        assert_eq!(dgs.first_write_match(path), Some("secrets/**"));
     }
 
     #[test]
