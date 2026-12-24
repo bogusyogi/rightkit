@@ -2114,7 +2114,7 @@
       },
       "files": {
         "ci/consumers/npm/social-ui/README.md": "52ce438812281093bc2357a6ef26ffa3b32e54454d2c6643f972a23abbacef4a",
-        "ci/consumers/npm/social-ui/consumer.mjs": "4e3bf2e3fc2f255a90678ea110ff45e54ef1491990d0dcb54000719b3c35d32a",
+        "ci/consumers/npm/social-ui/consumer.mjs": "adcdaad5ca320cfeb499312cccebe5eeda0757399a936bdce2204b5d846244e8",
         "ci/consumers/npm/social-ui/package.json": "d16435014d022f520650bb79f2b2b52e3a89436800c175e41d2971ad69d64438",
         "ci/consumers/npm/social-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
