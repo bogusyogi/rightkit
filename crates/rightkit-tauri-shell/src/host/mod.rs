@@ -363,6 +363,25 @@ impl HostServicesBuilder {
         self.service(ServiceId::LICENSE, trust, LicenseHostService::new(client))
     }
 
+    /// [`HostServicesBuilder::license_client`] for a client that may not have started: the failure
+    /// goes to `unavailable`, no licence service is registered, so its commands answer
+    /// `unsupported`, and the app still runs as a free install.
+    #[cfg(feature = "license")]
+    pub fn license_client_or_free(
+        self,
+        trust: ServiceTrust,
+        client: Result<rightkit_license::LicenseClient, String>,
+        unavailable: impl FnOnce(String),
+    ) -> Self {
+        match client {
+            Ok(client) => self.license_client(trust, client),
+            Err(error) => {
+                unavailable(error);
+                self
+            }
+        }
+    }
+
     /// Register the Pro bridge behind the five `pro_bridge_*` commands (feature `pro-bridge`); the
     /// trust's actions are the command names without the `pro_bridge_` prefix. Trust the window that
     /// shows the Apple-devices setting; a registered content webview is refused regardless. The app
