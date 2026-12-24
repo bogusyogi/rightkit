@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
+- `./storageScreen` `usedFraction`, `shareText`, `folderNotes`, `listedModified`, `openRowMenu`, `rowButtonHandlers`, and `selectRow`, `activateRow`, `rescanBlocked`, `networkNotice`, `scanNotes` from `useStorageScreen`; `./appsScreen` `updateControl`; `./levels` `clampFraction`; `upTo` takes any labels with `storage.upToLabel`. Moved from an app; additive. Not compiled.
 - `./inbox` `inboxLive`, `openActions`, `doneActions` and `needsSignedApproval`, moved from an app. Not compiled.
 
 ## 0.3.0
