@@ -230,6 +230,21 @@ mod piped_stdin_tests {
 }
 
 #[cfg(test)]
+mod launch_flag_tests {
+    #[test]
+    fn local_model_flags_start_the_session() {
+        for flags in [
+            &["--oss"][..],
+            &["--local-provider", "ollama"],
+            &["--local-provider=ollama"],
+        ] {
+            let args: Vec<String> = ["app"].iter().chain(flags).map(|a| a.to_string()).collect();
+            assert!(super::interactive_layout_invocation(&args), "{flags:?}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod lossy_args_tests {
     #[test]
     fn non_unicode_argument_is_converted_not_panicking() {
@@ -787,6 +802,7 @@ fn interactive_layout_invocation(args: &[String]) -> bool {
             | "--dry-run"
             | "--trust-workspace"
             | "--fork"
+            | "--oss"
             | "--json"
             | "--stream-json"
             | "--bare"
@@ -800,6 +816,7 @@ fn interactive_layout_invocation(args: &[String]) -> bool {
             // generic subcommand error.
             "--model"
             | "--models"
+            | "--local-provider"
             | "--provider"
             | "--effort"
             | "--workspace"
@@ -852,7 +869,8 @@ fn interactive_layout_invocation(args: &[String]) -> bool {
                 || flag.starts_with("--append-system-prompt-file=")
                 || flag.starts_with("--add-dir=")
                 || flag.starts_with("--output-last-message=")
-                || flag.starts_with("--mcp-config=") =>
+                || flag.starts_with("--mcp-config=")
+                || flag.starts_with("--local-provider=") =>
             {
                 index += 1
             }
