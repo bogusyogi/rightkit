@@ -8,6 +8,7 @@ import {
   beginFolderSearch,
   IDLE_FOLDER_SEARCH,
   flattenFolderSearchRows,
+  groupFolderSearchHits,
   type FolderSearchOptions,
   type FolderSearchState,
 } from "./folderSearchModel.js";
@@ -40,6 +41,7 @@ export function useFolderSearchPanelModel({
   stateRef.current = state;
 
   const rows = flattenFolderSearchRows(state.hits);
+  const groups = groupFolderSearchHits(state.hits);
   const activeRow = rows.length > 0 ? rows[Math.min(activeIndex, rows.length - 1)] : undefined;
   const running = state.status === "running" || state.status === "stopping";
   const optionId = (index: number) => `${idPrefix}-match-${index}`;
@@ -179,6 +181,7 @@ export function useFolderSearchPanelModel({
     activeIndex,
     setActiveIndex,
     activeRow,
+    groups,
     running,
     optionId,
     startSearch,

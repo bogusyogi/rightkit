@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.5
+- `ToastViewport`: the `renderRow` context has `act()`, which runs the toast's action once and dismisses the row, and does nothing while the row is leaving. Moved from a host app; additive. Written, not compiled.
+
 ## 0.9.4
 - Fix: a forked conversation never takes the id of a removed one, and a row whose parent was removed is still listed. Written, not compiled.
 

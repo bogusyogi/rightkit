@@ -4,6 +4,7 @@ import {
   MARKDOWN_READING_DEFAULTS,
   applyMarkdownReadingVars,
   clampReadingValue,
+  effectiveMarkdownReading,
   markdownReadingVars,
   normalizeMarkdownReading,
 } from "../src/settings/markdownReading";
@@ -62,5 +63,24 @@ describe("markdown reading settings", () => {
     applyMarkdownReadingVars(MARKDOWN_READING_DEFAULTS, root);
     expect(root.style.getPropertyValue("--md-size")).toBe("");
     expect(root.style.getPropertyValue("--md-measure")).toBe("");
+  });
+});
+
+describe("effective markdown reading", () => {
+  const global = { readingWidthMode: "column", readingWidthPx: 700, fontSizePx: 16, lineHeight: 1.6 };
+
+  it("follows the global values while unset, and full width outside column mode", () => {
+    expect(effectiveMarkdownReading({ ...MARKDOWN_READING_DEFAULTS, ...global })).toEqual({
+      markdownReadingWidthPx: 700,
+      markdownFontSizePx: 16,
+      markdownLineHeight: 1.6,
+    });
+    const full = { ...MARKDOWN_READING_DEFAULTS, ...global, readingWidthMode: "full" };
+    expect(effectiveMarkdownReading(full).markdownReadingWidthPx).toBeNull();
+  });
+
+  it("keeps each override", () => {
+    const set = { markdownReadingWidthPx: 900, markdownFontSizePx: 20, markdownLineHeight: 1.8 };
+    expect(effectiveMarkdownReading({ ...global, ...set })).toEqual(set);
   });
 });
