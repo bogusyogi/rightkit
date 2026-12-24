@@ -294,24 +294,22 @@ fn parser_misses_text(root: Node<'_>, src: &str) -> bool {
                     return true;
                 }
             }
-            "file_redirect" => {
+            "file_redirect"
                 if node
                     .children_by_field_name("destination", &mut cursor)
                     .count()
-                    > 1
-                {
-                    return true;
-                }
+                    > 1 =>
+            {
+                return true;
             }
-            "heredoc_redirect" => {
+            "heredoc_redirect"
                 if node
                     .children_by_field_name("argument", &mut cursor)
                     .next()
                     .is_some()
-                    || heredoc_is_misread(node, src)
-                {
-                    return true;
-                }
+                    || heredoc_is_misread(node, src) =>
+            {
+                return true;
             }
             _ => {}
         }

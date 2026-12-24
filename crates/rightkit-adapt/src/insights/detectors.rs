@@ -955,29 +955,20 @@ pub fn detect_unnecessary_dependency(events: &[TranscriptEventV1]) -> Vec<Failur
         .collect()
 }
 
-/// Model- vs client/tool-specific gotcha attribution: the same normalized
-/// complaint text is classified by which surface the user names.
+/// Model- or client/tool-specific gotcha attribution: both surfaces share one
+/// detector slug.
 pub fn detect_model_or_client_specific_gotcha(
     events: &[TranscriptEventV1],
 ) -> Vec<FailureEpisodeV1> {
     let p = patterns();
-    static CLIENT: OnceLock<Regex> = OnceLock::new();
-    let client = CLIENT.get_or_init(|| {
-        re(r"(?im)\b(?:vscode|vim|jetbrains|terminal(?:-client)?|iterm|warp|xcode|pi|cli)\b")
-    });
     assistant_events(events)
         .filter(|(_, ev)| p.model_gotcha.is_match(&ev.text) && !is_historical_or_negated(&ev.text))
-        .map(|(idx, ev)| {
-            let slug = if client.is_match(&ev.text) {
-                "model_or_client_specific_gotcha"
-            } else {
-                "model_or_client_specific_gotcha"
-            };
+        .map(|(idx, _)| {
             episode_from(
-                slug,
+                "model_or_client_specific_gotcha",
                 Severity::Low,
                 0.6,
-                slug,
+                "model_or_client_specific_gotcha",
                 "surface-specific gotcha signal",
                 events,
                 idx,

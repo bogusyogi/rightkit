@@ -250,7 +250,7 @@ export function useLiveFilesTree(props: FilesPanelProps) {
     if (!tree) return;
     const follow = (event: FocusEvent) => {
       const id = (event.target as HTMLElement).id;
-      const index = rowsRef.current.findIndex((row) => rowElementId(row.path) === id);
+      const index = rowsRef.current.findIndex((row) => filesRowElementId(row.path) === id);
       if (index >= 0) setActiveIndex(index);
     };
     tree.addEventListener("focusin", follow);

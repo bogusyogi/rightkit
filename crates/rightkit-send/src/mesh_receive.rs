@@ -107,10 +107,10 @@ impl<H: MeshHost> Mesh<H> {
             let mut cards = lock(&self.cards);
             let deadline = Instant::now() + self.rules.answer_wait;
             loop {
-                if let Some(card) = cards.iter().find(|c| c.incoming.id == id) {
-                    if card.decision.is_some() {
-                        break card.decision;
-                    }
+                if let Some(card) = cards.iter().find(|c| c.incoming.id == id)
+                    && card.decision.is_some()
+                {
+                    break card.decision;
                 }
                 let left = deadline.saturating_duration_since(Instant::now());
                 if left.is_zero() {
@@ -160,10 +160,11 @@ impl<H: MeshHost> Mesh<H> {
             card.decision = Some(accept);
             card.incoming.fingerprint.clone()
         };
-        if accept && always {
-            if let Err(error) = self.set_trust_checked(&device_id, TrustState::Allow) {
-                self.host.failed("share.trust_save_failed", error);
-            }
+        if accept
+            && always
+            && let Err(error) = self.set_trust_checked(&device_id, TrustState::Allow)
+        {
+            self.host.failed("share.trust_save_failed", error);
         }
         self.card_wake.notify_all();
         true

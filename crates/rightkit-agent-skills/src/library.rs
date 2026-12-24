@@ -393,7 +393,8 @@ fn check_skill(
     let is_bool = |v: &Value| matches!(v, Value::Bool(_));
     let is_text = |v: &Value| matches!(v, Value::Str(_));
     let is_list = |v: &Value| v.str_list().is_some();
-    let typed: [(&str, &dyn Fn(&Value) -> bool); 6] = [
+    type TypeCheck<'a> = &'a dyn Fn(&Value) -> bool;
+    let typed: [(&str, TypeCheck<'_>); 6] = [
         ("disable-model-invocation", &is_bool),
         ("paths", &is_list),
         ("allowed-tools", &is_list),

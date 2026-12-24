@@ -81,10 +81,10 @@ impl<H: ShareHost> Supervisor<H> {
         let device = command["fingerprint"].as_str().unwrap_or("");
         match command["command"].as_str() {
             Some("cancel") => {
-                if !self.mesh().cancel(id) {
-                    if let Some(service) = self.current_service() {
-                        service.cancel(id);
-                    }
+                if !self.mesh().cancel(id)
+                    && let Some(service) = self.current_service()
+                {
+                    service.cancel(id);
                 }
             }
             Some("dismiss") => {
@@ -122,12 +122,12 @@ impl<H: ShareHost> Supervisor<H> {
                     self.changed();
                 } else if let Some(service) = self.current_service() {
                     let _pair = self.mesh().trust().pair();
-                    if service.forget(device).is_ok() {
-                        if let Err(error) = self.mesh().trust().lan_trust_forgotten(device) {
-                            self.mesh()
-                                .host
-                                .failed("share.trust_forget_failed", error.to_string());
-                        }
+                    if service.forget(device).is_ok()
+                        && let Err(error) = self.mesh().trust().lan_trust_forgotten(device)
+                    {
+                        self.mesh()
+                            .host
+                            .failed("share.trust_forget_failed", error.to_string());
                     }
                 }
             }
@@ -251,13 +251,13 @@ impl<H: ShareHost> Supervisor<H> {
                 }
             }
             Some("trustDefault") => {
-                if let Some(state) = command["state"].as_str().and_then(TrustState::parse) {
-                    if let Err(e) = service.set_default_state(state) {
-                        self.host.error(
-                            "share.trust_default.write_failed",
-                            json!({ "error": self.host.error_words(&e) }),
-                        );
-                    }
+                if let Some(state) = command["state"].as_str().and_then(TrustState::parse)
+                    && let Err(e) = service.set_default_state(state)
+                {
+                    self.host.error(
+                        "share.trust_default.write_failed",
+                        json!({ "error": self.host.error_words(&e) }),
+                    );
                 }
             }
             Some("refresh") => service.refresh(),

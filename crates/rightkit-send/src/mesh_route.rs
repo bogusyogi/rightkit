@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::lan_first::{error_code, pre_accept_code, start_refusal};
 use crate::mesh::{AgentTag, Mesh, MeshDevice, MeshHost, MeshLink, Words, valid_agent_tag};
-use crate::mesh_batch::SendEnd;
+use crate::mesh_batch::{SendEnd, SendJob};
 use crate::mesh_phone::is_phone;
 use crate::mesh_table::{Transfer, end_fields, start_fields};
 use crate::resend::{Claim, Records, content_hashes, same_files};
@@ -54,15 +54,17 @@ impl SendError {
     }
 }
 
+/// What the person asked to send.
+#[derive(Clone)]
+pub(crate) struct Content {
+    paths: Vec<String>,
+    text: Option<String>,
+    clipboard: bool,
+}
+
 pub(crate) enum Resend {
-    Fresh {
-        paths: Vec<String>,
-        text: Option<String>,
-        clipboard: bool,
-    },
-    Retry {
-        transfer_id: String,
-    },
+    Fresh(Content),
+    Retry { transfer_id: String },
 }
 
 pub(crate) struct LanFirst {
@@ -79,13 +81,14 @@ thread_local! {
 pub(crate) type SendPlan = crate::resend::SendPlan<AgentTag>;
 pub(crate) type SendRecord = crate::resend::SendRecord<AgentTag>;
 
-type RetryParts = (
-    Arc<dyn MeshLink>,
-    MeshDevice,
-    SendRecord,
-    Vec<crate::send::Entry>,
-    SendPlan,
-);
+/// A retry that passed every check: the way to the peer and the send as it was recorded.
+pub(crate) struct RetryParts {
+    link: Arc<dyn MeshLink>,
+    target: MeshDevice,
+    record: SendRecord,
+    entries: Vec<crate::send::Entry>,
+    plan: SendPlan,
+}
 
 impl<H: MeshHost> Mesh<H> {
     pub(crate) fn lan_first_sweep(&'static self) {
@@ -196,9 +199,7 @@ impl<H: MeshHost> Mesh<H> {
     pub(crate) fn try_lan_first(
         &'static self,
         target: &MeshDevice,
-        paths: &[String],
-        text: &Option<String>,
-        clipboard: bool,
+        content: &Content,
         resend: Resend,
         reason: &'static str,
         claim: &mut Option<Claim>,
@@ -213,7 +214,12 @@ impl<H: MeshHost> Mesh<H> {
         let lan_id = self
             .host
             .lan()
-            .lan_send(&fp, paths.to_vec(), text.clone(), clipboard)
+            .lan_send(
+                &fp,
+                content.paths.clone(),
+                content.text.clone(),
+                content.clipboard,
+            )
             .map_err(|error| start_refusal(&error))?;
         self.lan_first_sweep();
         let early = self.lan_first.wait(
@@ -268,11 +274,11 @@ impl<H: MeshHost> Mesh<H> {
                 "pre_accept_code": code,
             }),
         );
-        if t.state == "done" {
-            if let Resend::Retry { transfer_id } = &first.resend {
-                self.mark_all_delivered(transfer_id, "lan");
-                self.table().dismiss(transfer_id);
-            }
+        if t.state == "done"
+            && let Resend::Retry { transfer_id } = &first.resend
+        {
+            self.mark_all_delivered(transfer_id, "lan");
+            self.table().dismiss(transfer_id);
         }
         let Some(code) = code else {
             let outcome = if t.state == "done" {
@@ -320,16 +326,10 @@ impl<H: MeshHost> Mesh<H> {
                 };
                 self.host.lan().lan_dismiss(&lan_row);
                 let result = match first.resend {
-                    Resend::Fresh {
-                        paths,
-                        text,
-                        clipboard,
-                    } => self.send_via_mesh(
+                    Resend::Fresh(content) => self.send_via_mesh(
                         link,
                         target,
-                        paths,
-                        text,
-                        clipboard,
+                        content,
                         "lan_failed_pre_accept",
                         Some(code),
                     ),
@@ -458,29 +458,21 @@ impl<H: MeshHost> Mesh<H> {
                 }
             };
         }
-        let text = text.filter(|t| !t.is_empty());
-        if paths.is_empty() && text.is_none() {
+        let content = Content {
+            paths,
+            text: text.filter(|t| !t.is_empty()),
+            clipboard,
+        };
+        if content.paths.is_empty() && content.text.is_none() {
             return Err(self.refused_route(
                 to,
                 SendError::refused("nothing_to_send", self.say(Words::NothingToSend)),
             ));
         }
-        let resend = Resend::Fresh {
-            paths: paths.clone(),
-            text: text.clone(),
-            clipboard,
-        };
-        match self.try_lan_first(
-            &target,
-            &paths,
-            &text,
-            clipboard,
-            resend,
-            "twin_fresh",
-            &mut None,
-        ) {
+        let resend = Resend::Fresh(content.clone());
+        match self.try_lan_first(&target, &content, resend, "twin_fresh", &mut None) {
             Ok(lan_id) => Ok(lan_id),
-            Err(reason) => self.send_via_mesh(link, target, paths, text, clipboard, reason, None),
+            Err(reason) => self.send_via_mesh(link, target, content, reason, None),
         }
     }
 
@@ -494,7 +486,12 @@ impl<H: MeshHost> Mesh<H> {
             .reach_for_agent(to, &paths, &agent)
             .map_err(|error| self.refused_route(to, error))?;
         let peer = target.device_id.clone();
-        let result = self.send_mesh_inner(link, target, paths, None, false, false, Some(agent));
+        let content = Content {
+            paths,
+            text: None,
+            clipboard: false,
+        };
+        let result = self.send_mesh_inner(link, target, content, false, Some(agent));
         match &result {
             Ok(id) => self.log_route(
                 Some(id.as_str()),
@@ -513,9 +510,7 @@ impl<H: MeshHost> Mesh<H> {
         &'static self,
         link: Arc<dyn MeshLink>,
         target: MeshDevice,
-        paths: Vec<String>,
-        text: Option<String>,
-        clipboard: bool,
+        content: Content,
         reason: &'static str,
         prior: Option<&'static str>,
     ) -> Result<String, SendError> {
@@ -525,7 +520,7 @@ impl<H: MeshHost> Mesh<H> {
                 "probe_failed" | "lan_blocked" | "not_nearby" | "lan_refused"
             );
         let peer = target.device_id.clone();
-        let result = self.send_mesh_inner(link, target, paths, text, clipboard, after_lan, None);
+        let result = self.send_mesh_inner(link, target, content, after_lan, None);
         match &result {
             Ok(id) => self.log_route(Some(id.as_str()), &peer, "mesh", reason, prior, "started"),
             Err(error) => self.log_route(None, &peer, "mesh", reason, prior, error.code),
@@ -537,12 +532,15 @@ impl<H: MeshHost> Mesh<H> {
         &'static self,
         link: Arc<dyn MeshLink>,
         target: MeshDevice,
-        paths: Vec<String>,
-        text: Option<String>,
-        clipboard: bool,
+        content: Content,
         after_lan: bool,
         agent: Option<AgentTag>,
     ) -> Result<String, SendError> {
+        let Content {
+            paths,
+            text,
+            clipboard,
+        } = content;
         let mut items: Vec<SendItem> = paths
             .into_iter()
             .map(|p| SendItem::Path(PathBuf::from(p)))
@@ -572,16 +570,13 @@ impl<H: MeshHost> Mesh<H> {
             })
             .collect::<Option<Vec<String>>>();
         let plan = SendPlan::new(entries.len(), agent, record_paths.is_some());
-        self.spawn_send(
-            link,
-            target,
+        let job = SendJob {
             entries,
             clipboard,
             plan,
-            record_paths,
-            after_lan,
-        )
-        .map_err(|message| SendError::refused("refused", message))
+        };
+        self.spawn_send(link, target, job, record_paths, after_lan)
+            .map_err(|message| SendError::refused("refused", message))
     }
 
     pub(crate) fn records_dir(&'static self) -> PathBuf {
@@ -621,26 +616,24 @@ impl<H: MeshHost> Mesh<H> {
         &'static self,
         link: Arc<dyn MeshLink>,
         target: MeshDevice,
-        entries: Vec<crate::send::Entry>,
-        clipboard: bool,
-        mut plan: SendPlan,
+        mut job: SendJob,
         record_paths: Option<Vec<String>>,
         after_lan: bool,
     ) -> Result<String, String> {
         if !lock(&self.running)
             .get_or_insert_with(HashSet::new)
-            .insert(plan.batch.clone())
+            .insert(job.plan.batch.clone())
         {
             return Err(self.say(Words::StillRunning));
         }
-        let total: u64 = entries.iter().map(|e| e.size).sum();
+        let total: u64 = job.entries.iter().map(|e| e.size).sum();
         let mut transfer = Transfer::new(
             "send",
             &target.name,
             &target.device_id,
-            entries.len(),
+            job.entries.len(),
             total,
-            clipboard,
+            job.clipboard,
         );
         transfer.state = "waiting".into();
         if after_lan {
@@ -650,45 +643,38 @@ impl<H: MeshHost> Mesh<H> {
         let cancel = Arc::new(AtomicBool::new(false));
         self.table().set_cancel_flag(&id, cancel.clone());
         self.table().add(transfer);
-        if plan.hash_new {
-            plan.hashes = content_hashes(&entries, self.rules.hash_budget);
-            plan.hash_new = false;
+        if job.plan.hash_new {
+            job.plan.hashes = content_hashes(&job.entries, self.rules.hash_budget);
+            job.plan.hash_new = false;
         }
         if let Some(paths) = record_paths {
-            self.records().write(&plan.record(
+            self.records().write(&job.plan.record(
                 &id,
                 &target.device_id,
                 paths,
-                clipboard,
-                &entries,
+                job.clipboard,
+                &job.entries,
                 now_ms(),
             ));
         }
         if cancel.load(Ordering::Relaxed) {
             self.table().drop_cancel_flag(&id);
             if let Some(running) = lock(&self.running).as_mut() {
-                running.remove(&plan.batch);
+                running.remove(&job.plan.batch);
             }
             self.table().end(&id, "cancelled", None);
             return Ok(id);
         }
         let transfer_id = id.clone();
-        let batch = plan.batch.clone();
+        let batch = job.plan.batch.clone();
+        let finished_batch = batch.clone();
         let spawned = self.host.spawn(
             "mesh-send",
             Box::new(move || {
-                let result = self.run_send_files(
-                    &link,
-                    &target,
-                    &transfer_id,
-                    entries,
-                    clipboard,
-                    &plan,
-                    &cancel,
-                );
+                let result = self.run_send_files(&link, &target, &transfer_id, job, &cancel);
                 self.table().drop_cancel_flag(&transfer_id);
                 if let Some(running) = lock(&self.running).as_mut() {
-                    running.remove(&plan.batch);
+                    running.remove(&finished_batch);
                 }
                 match result {
                     Ok(()) => self.table().end(&transfer_id, "done", None),
@@ -762,10 +748,10 @@ impl<H: MeshHost> Mesh<H> {
         if lan_running {
             return Err((self.say(Words::StillRunning), false));
         }
-        let (link, target, record, entries, plan) = self
+        let parts = self
             .retry_prepare(transfer_id)
             .map_err(|message| (message, false))?;
-        let untouched = plan.untouched(&record)
+        let untouched = parts.plan.untouched(&parts.record)
             && self.table().with_rows(|rows| {
                 rows.iter()
                     .any(|t| t.id == transfer_id && t.done_bytes == 0 && t.files_done == 0)
@@ -774,11 +760,14 @@ impl<H: MeshHost> Mesh<H> {
             let resend = Resend::Retry {
                 transfer_id: transfer_id.to_string(),
             };
+            let content = Content {
+                paths: parts.record.paths.clone(),
+                text: None,
+                clipboard: parts.record.clipboard,
+            };
             match self.try_lan_first(
-                &target,
-                &record.paths,
-                &None,
-                record.clipboard,
+                &parts.target,
+                &content,
                 resend,
                 "retry_twin_fresh",
                 &mut claim,
@@ -789,7 +778,7 @@ impl<H: MeshHost> Mesh<H> {
         } else {
             "retry_partial"
         };
-        self.retry_spawn(link, target, record, entries, plan, reason, None)
+        self.retry_spawn(parts, reason, None)
             .map_err(|message| (message, true))
     }
 
@@ -800,33 +789,32 @@ impl<H: MeshHost> Mesh<H> {
         reason: &'static str,
         prior: Option<&'static str>,
     ) -> Result<String, String> {
-        let prepared = self.retry_prepare(transfer_id).inspect_err(|_| {
+        let parts = self.retry_prepare(transfer_id).inspect_err(|_| {
             self.log_route(None, peer, "mesh", reason, prior, "refused");
         })?;
-        let (link, target, record, entries, plan) = prepared;
-        self.retry_spawn(link, target, record, entries, plan, reason, prior)
+        self.retry_spawn(parts, reason, prior)
     }
 
     pub(crate) fn retry_spawn(
         &'static self,
-        link: Arc<dyn MeshLink>,
-        target: MeshDevice,
-        record: SendRecord,
-        entries: Vec<crate::send::Entry>,
-        plan: SendPlan,
+        parts: RetryParts,
         reason: &'static str,
         prior: Option<&'static str>,
     ) -> Result<String, String> {
-        let peer = target.device_id.clone();
-        let result = self.spawn_send(
+        let RetryParts {
             link,
             target,
+            record,
             entries,
-            record.clipboard,
             plan,
-            Some(record.paths),
-            prior.is_some(),
-        );
+        } = parts;
+        let peer = target.device_id.clone();
+        let job = SendJob {
+            entries,
+            clipboard: record.clipboard,
+            plan,
+        };
+        let result = self.spawn_send(link, target, job, Some(record.paths), prior.is_some());
         match &result {
             Ok(id) => self.log_route(Some(id.as_str()), &peer, "mesh", reason, prior, "started"),
             Err(_) => self.log_route(None, &peer, "mesh", reason, prior, "refused"),
@@ -854,7 +842,13 @@ impl<H: MeshHost> Mesh<H> {
             return Err(self.say(Words::FilesChanged));
         };
         let plan = SendPlan::resume(&record, &matched);
-        Ok((link, target, record, entries, plan))
+        Ok(RetryParts {
+            link,
+            target,
+            record,
+            entries,
+            plan,
+        })
     }
 }
 
@@ -873,6 +867,7 @@ mod tests {
         AgentTag, LinkSendFailure, Mesh, MeshDelivery, MeshDevice, MeshEvents, MeshHost, MeshLink,
         MeshOffer, MeshRules, Words,
     };
+    use crate::mesh_batch::SendJob;
     use crate::mesh_host::{HostBase, LanSide};
     use crate::mesh_table::{TableHost, TableRules, TransferTable};
     use crate::mesh_trust::{MeshTrust, TrustHost};
@@ -1036,7 +1031,12 @@ mod tests {
                 platform: "macos".into(),
             };
             let link = Arc::new(IdleLink);
-            mesh.spawn_send(link, target, Vec::new(), false, plan.clone(), None, false)
+            let job = SendJob {
+                entries: Vec::new(),
+                clipboard: false,
+                plan: plan.clone(),
+            };
+            mesh.spawn_send(link, target, job, None, false)
         };
 
         assert_eq!(attempt(), Err("no thread".to_string()));

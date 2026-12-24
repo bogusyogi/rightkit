@@ -99,9 +99,10 @@ impl Door {
         }
         request.chat_gate()?;
         if self.device_methods.contains(&method) {
-            return request
-                .device()
-                .unwrap_or_else(|| Err(ServiceError::from(crate::gate::no_device_link())));
+            return request.device().unwrap_or_else(|| {
+                let refusal = crate::gate::no_device_link();
+                Err(ServiceError::new(refusal.code, refusal.message))
+            });
         }
         self.verify_program(cx, method)?;
         request.dispatch(remote_owner)

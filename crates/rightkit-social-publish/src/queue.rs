@@ -124,8 +124,12 @@ pub struct NewPublishJob {
     pub phase: &'static str,
     /// The instant of the command; the job's `created_at` and, with the same value, its `updated_at`.
     pub created_at: String,
-    _gated: (),
+    _gated: Gated,
 }
+
+/// Proof that a job passed the gate. Private to this module, so no other code can build a [`NewPublishJob`].
+#[derive(Debug)]
+struct Gated;
 
 /// What the queue commands need on top of the job store.
 pub trait PublishQueueStore: PublishJobStore {
@@ -410,7 +414,7 @@ pub fn enqueue(
             payload,
             phase: platform::first_phase(spec),
             created_at: stamp.clone(),
-            _gated: (),
+            _gated: Gated,
         })?;
         let job = store
             .load_job(&req.scope, &job_id)?

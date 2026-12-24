@@ -73,7 +73,7 @@
 //! `Origin::Gateway` and is refused unless `remoteGateway` is on as well as `remoteTools`.
 //! Refusals are a `Refusal` with a stable `code`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 pub mod agent_catalog;
 #[cfg(feature = "agent-effects")]

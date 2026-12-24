@@ -331,11 +331,11 @@ impl Ring {
 
 /// The pills of a card with answers, and what its close button does: where one of the answers
 /// is `decline`, closing declines; a listed `close` is the close button itself, not a pill.
-pub fn close_policy<'a, A: Clone + PartialEq>(
-    buttons: &'a [(String, A)],
+pub fn close_policy<A: Clone + PartialEq>(
+    buttons: &[(String, A)],
     decline: A,
     close: A,
-) -> (Vec<&'a (String, A)>, A) {
+) -> (Vec<&(String, A)>, A) {
     let pills = buttons.iter().filter(|(_, a)| *a != close).collect();
     let closes = if buttons.iter().any(|(_, a)| *a == decline) {
         decline
@@ -373,6 +373,9 @@ struct Pending {
     clipboard: bool,
 }
 
+/// Files, text, whether it is the clipboard, when, and the device the person named.
+type HeldSend = (Vec<PathBuf>, Option<String>, bool, f64, Option<String>);
+
 pub struct Model<H: Host> {
     pub host: H,
     pub enabled: bool,
@@ -392,8 +395,7 @@ pub struct Model<H: Host> {
     chat_until: Option<(Instant, bool)>,
     last_chat_ms: u64,
     pending: Option<Pending>,
-    /// Files, text, whether it is the clipboard, when, and the device the person named.
-    held: Option<(Vec<PathBuf>, Option<String>, bool, f64, Option<String>)>,
+    held: Option<HeldSend>,
     last_choose: Option<Prompt>,
     choose_scroll: usize,
     send_peer: Option<Device>,

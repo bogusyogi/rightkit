@@ -139,7 +139,7 @@ fn memory_item_id(line: &Value) -> Option<String> {
     ]))
 }
 
-fn texts<'a>(list: &'a Value) -> impl Iterator<Item = &'a Value> {
+fn texts(list: &Value) -> impl Iterator<Item = &Value> {
     list.as_array().into_iter().flatten()
 }
 

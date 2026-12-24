@@ -145,10 +145,10 @@ impl<H: HostHooks> Host<H> {
             Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => return,
         };
-        if let Some(on) = self.core_policy() {
-            if on != self.enabled.swap(on, Ordering::Relaxed) {
-                self.hooks.changed();
-            }
+        if let Some(on) = self.core_policy()
+            && on != self.enabled.swap(on, Ordering::Relaxed)
+        {
+            self.hooks.changed();
         }
         let want = self.enabled.load(Ordering::Relaxed) && self.hooks.blocked().is_none();
         let have = self.active.load(Ordering::Relaxed);

@@ -68,6 +68,11 @@ macro_rules! export_vault_jni {
         /// `RightKit.init` looks this up in the app's one library.
         pub use $crate::jni_entry::Java_com_orthiclabs_rightkit_android_RightKitNative_nativeInit;
 
+        /// Names the entry point from the app's own library, so the linker keeps the object that defines it.
+        #[used]
+        static RIGHTKIT_NATIVE_INIT: fn() -> usize =
+            || Java_com_orthiclabs_rightkit_android_RightKitNative_nativeInit as *const () as usize;
+
         mod rightkit_vault_exports {
             use super::rightkit_vault_layout as layout;
             use $crate::vault_exports::names::*;

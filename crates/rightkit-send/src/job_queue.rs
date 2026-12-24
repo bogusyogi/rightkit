@@ -13,6 +13,9 @@
 
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 
+/// Takes the worker's name and the error text.
+type SpawnFailed = Box<dyn Fn(&str, &str) + Send>;
+
 /// What the host hooks into the worker.
 pub struct QueueHooks<P> {
     /// Called on the worker before each job.
@@ -22,7 +25,7 @@ pub struct QueueHooks<P> {
     pub panicked: Box<dyn Fn(Option<P>) + Send>,
     /// Called when the worker thread could not start: its name and the error text. Every later
     /// route job is then refused [`Refused::Disconnected`].
-    pub spawn_failed: Box<dyn Fn(&str, &str) + Send>,
+    pub spawn_failed: SpawnFailed,
 }
 
 struct Job<P> {

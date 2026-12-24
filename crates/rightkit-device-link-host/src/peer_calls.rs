@@ -286,6 +286,9 @@ pub(crate) fn claude_usage_computers(p: &Arc<Ports>) -> Result<Value, HostError>
     Ok(json!({ "computers": computers }))
 }
 
+/// The paired computers as `(id, name)` and the ids of revoked devices.
+type HistoryPairings = (Vec<(String, String)>, Vec<String>);
+
 impl LiveMesh {
     /// The paired computers as `(id, name)`; `None` while the device link is off.
     pub fn history_peers(&self) -> Option<Vec<(String, String)>> {
@@ -300,7 +303,7 @@ impl LiveMesh {
 
     /// The paired computers as `(id, name)` and the ids of revoked devices, from one read of the
     /// registry. `None` while the mesh is not running or the registry cannot be read.
-    pub fn history_pairings(&self) -> Option<(Vec<(String, String)>, Vec<String>)> {
+    pub fn history_pairings(&self) -> Option<HistoryPairings> {
         self.mesh()?;
         let trust = RegistryTrust::new(self.ports()?.registry_path());
         let (members, ended) = trust

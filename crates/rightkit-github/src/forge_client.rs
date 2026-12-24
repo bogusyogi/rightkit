@@ -597,7 +597,7 @@ pub fn host_of(url: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn ci_status() -> CiStatusRequest {
+    pub(super) fn ci_status() -> CiStatusRequest {
         CiStatusRequest {
             owner: "acme".to_string(),
             repo: "widgets".to_string(),
@@ -758,6 +758,7 @@ mod tests {
 
 #[cfg(test)]
 mod branch_ci_tests {
+    use super::tests::ci_status;
     use super::*;
 
     #[test]

@@ -193,6 +193,9 @@ pub fn write_entries<S: Clone>(
         .collect()
 }
 
+/// The host's members of a [`Shape::Keyed`] object, to be written.
+type KeyedWrite<S> = fn(&mut S) -> Result<Vec<(String, Value)>, ParseError>;
+
 /// The shape of one member of a settings document.
 pub enum Shape<S> {
     Flag(Slot<S, bool>),
@@ -252,7 +255,7 @@ pub enum Shape<S> {
         max_entries: usize,
         max_key_bytes: usize,
         read: fn(&mut S, &str, &Value, Fields<'_>) -> Result<(), ParseError>,
-        write: fn(&mut S) -> Result<Vec<(String, Value)>, ParseError>,
+        write: KeyedWrite<S>,
     },
     /// An object of switches; only booleans of the table are taken.
     Switches {
@@ -499,7 +502,7 @@ impl<S> Field<S> {
             }
             Shape::Group { write, .. } => {
                 let members = write(settings);
-                (always || !members.is_empty()).then(|| Value::Object(members))
+                (always || !members.is_empty()).then_some(Value::Object(members))
             }
         };
         if let Some(value) = value {

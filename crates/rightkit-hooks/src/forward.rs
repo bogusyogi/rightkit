@@ -346,8 +346,8 @@ mod tests {
                 fail_open: false,
                 quiet: false,
             };
-            dispatch(&shell, &route, std::iter::empty(), "test");
-            return;
+            let code = dispatch(&shell, &route, std::iter::empty(), "test");
+            panic!("the route came back instead of taking this process's place: {code:?}");
         }
         let child = rightkit_child_process::command_std(std::env::current_exe().unwrap())
             .args(["a_plain_route_takes_this_processs_place", "--nocapture"])

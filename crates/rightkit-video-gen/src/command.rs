@@ -14,7 +14,7 @@ use rightkit_video_project::render::next_job_id;
 use rightkit_video_project::{MediaTools, ProjectError};
 use serde_json::{json, Value};
 
-use crate::assemble::{assemble, assemble_status, cancel, AssembleReq, RenderCall};
+use crate::assemble::{assemble, assemble_status, cancel, AssembleReq, Render};
 use crate::error::{Error, Result, WireError};
 use crate::generate::{generate, generate_job, GenerateReq};
 use crate::generated::import_generated_manifest;
@@ -24,12 +24,16 @@ use crate::recover::{cancel_request, jobs, recover};
 use crate::regenerate::regenerate;
 use crate::status::{models, status};
 
+/// Finds a file's silences.
+pub(crate) type Silences<'a> =
+    &'a dyn Fn(&MediaTools, &Path, f64, i64, i64) -> Result<Vec<(i64, i64)>>;
+
 /// What only the host can do for a command.
 pub struct Hooks<'a> {
     /// Renders for an assemble.
-    pub render: &'a dyn Fn(RenderCall<'_>, &mut dyn FnMut(&Value)) -> Result<Value>,
+    pub render: Render<'a>,
     /// A file's silences for `broll.cover_silence`: see [`crate::cover_silence`].
-    pub silences: &'a dyn Fn(&MediaTools, &Path, f64, i64, i64) -> Result<Vec<(i64, i64)>>,
+    pub silences: Silences<'a>,
 }
 
 /// Runs `method`; `None` when it is not one of this crate's. `dry_run` is the caller's flag,
@@ -149,6 +153,7 @@ fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assemble::RenderCall;
     use crate::host::{Defaults, Sink};
     use rightkit_job_queue::InlineCancelRegistry;
     use rightkit_media_gen_client::{Journal, MediaKind, RequestEntry, RequestState};

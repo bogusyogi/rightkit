@@ -211,6 +211,9 @@ pub struct NumberClaim<'a> {
     pub percent: bool,
 }
 
+/// A claim that holds: its literal, its span when it names one, and whether it is a percent claim.
+type Cover<'a> = (&'a str, Option<(usize, usize)>, bool);
+
 /// Why the numbers of `text` are not all claimed; empty when they are.
 ///
 /// A claim covers a digit run when its literal equals the run's text exactly and states the claim's own
@@ -225,7 +228,7 @@ pub fn number_problems(text: &str, claims: &[NumberClaim<'_>]) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let runs = digit_runs(&chars);
     let mut problems = Vec::new();
-    let mut covers: Vec<(&str, Option<(usize, usize)>, bool)> = Vec::new();
+    let mut covers: Vec<Cover<'_>> = Vec::new();
     for (index, claim) in claims.iter().enumerate() {
         let literal = claim.literal;
         let span = match (claim.start, claim.end) {

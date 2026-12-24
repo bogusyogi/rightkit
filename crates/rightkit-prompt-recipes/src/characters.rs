@@ -2096,7 +2096,7 @@ fn train(ctx: &Context, input: &Value) -> RecipeResult<Value> {
         },
         |zip: &[u8], name: &str| Ok(upload_bytes(&key, zip, name, "application/zip")?),
         |endpoint: &str, body: &Value| {
-            fal_post_checked(&format!("{}/{endpoint}", queue_base()), &key, body)
+            fal_post_checked(&format!("{}/{endpoint}", queue_base()), &key, body).map_err(Box::new)
         },
     )
 }
@@ -2149,6 +2149,10 @@ fn live_training(ctx: &Context, plan_id: &str, character_id: &str) -> RecipeResu
 }
 
 #[cfg(feature = "commands")]
+/// A failed submit: the error, and whether fal may have accepted it. Boxed to keep results small.
+type PostFailure = Box<(rightkit_media_gen::GenError, bool)>;
+
+#[cfg(feature = "commands")]
 /// The paying half of `train`. The duplicate, held, changed-photo and spend-cap refusals come
 /// before `consume`, so they do not spend the approval. The record is written as held before
 /// anything is reserved and again before the submit, so a crash, a failed write or a lost reply
@@ -2160,7 +2164,7 @@ fn start_training(
     trainer: &Value,
     consume: impl FnOnce() -> RecipeResult<Value>,
     upload: impl FnOnce(&[u8], &str) -> RecipeResult<String>,
-    post: impl FnOnce(&str, &Value) -> Result<Value, (rightkit_media_gen::GenError, bool)>,
+    post: impl FnOnce(&str, &Value) -> Result<Value, PostFailure>,
 ) -> RecipeResult<Value> {
     let token = p["plan_id"].as_str().unwrap_or("");
     let cost = p["predicted_cost_usd"].as_f64().unwrap_or(0.0);
@@ -2314,7 +2318,7 @@ fn start_training(
         e
     };
 
-    let submitted = match post(endpoint, &Value::Object(body)) {
+    let submitted = match post(endpoint, &Value::Object(body)).map_err(|failed| *failed) {
         Ok(v) => v,
         // Connect failure or a definite rejection: nothing was started, so release the reservation.
         Err((e, false)) => return Err(abort(&mut conn, record, e.into())),
@@ -2729,7 +2733,7 @@ mod tests {
         c: &Character,
         cost: f64,
         consumed: &Cell<bool>,
-        post: impl FnOnce() -> Result<Value, (rightkit_media_gen::GenError, bool)>,
+        post: impl FnOnce() -> Result<Value, PostFailure>,
     ) -> RecipeResult<Value> {
         run_plan(
             ctx,
@@ -2747,7 +2751,7 @@ mod tests {
         plan: &Value,
         consumed: &Cell<bool>,
         upload: impl FnOnce() -> RecipeResult<String>,
-        post: impl FnOnce() -> Result<Value, (rightkit_media_gen::GenError, bool)>,
+        post: impl FnOnce() -> Result<Value, PostFailure>,
     ) -> RecipeResult<Value> {
         start_training(
             ctx,
@@ -2828,7 +2832,12 @@ mod tests {
 
         let ctx = fresh("held");
         let c = hero(&ctx);
-        let lost = || Err((rightkit_media_gen::GenError::new("transport", "lost"), true));
+        let lost = || {
+            Err(Box::new((
+                rightkit_media_gen::GenError::new("transport", "lost"),
+                true,
+            )))
+        };
         assert_eq!(
             run(&ctx, &c, 1.0, &Cell::new(false), lost)
                 .unwrap_err()
@@ -2853,7 +2862,10 @@ mod tests {
         let job_id = std::cell::RefCell::new(String::new());
         let rejected = || {
             *job_id.borrow_mut() = job(&only(&ctx));
-            Err((rightkit_media_gen::GenError::new("http", "400"), false))
+            Err(Box::new((
+                rightkit_media_gen::GenError::new("http", "400"),
+                false,
+            )))
         };
         assert_eq!(
             run(&ctx, &c, 1.0, &consumed, rejected).unwrap_err().code,
@@ -2925,7 +2937,10 @@ mod tests {
             // A row settled at its estimate refuses the release.
             let job_id = job(&only(&ctx));
             ledger::reconcile(&mut store::open(&ctx).unwrap(), &job_id, 1, 1.0).unwrap();
-            Err((rightkit_media_gen::GenError::new("http", "400"), false))
+            Err(Box::new((
+                rightkit_media_gen::GenError::new("http", "400"),
+                false,
+            )))
         };
         let e = run(&ctx, &c, 1.0, &Cell::new(false), rejected).unwrap_err();
         assert!(e.message.contains("could not be released"));

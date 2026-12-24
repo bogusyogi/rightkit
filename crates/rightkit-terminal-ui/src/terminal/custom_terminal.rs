@@ -919,7 +919,11 @@ mod modifier_tests {
 
     /// What the terminal shows after the change, read back from the written codes.
     fn shown(from: Modifier, to: Modifier) -> (bool, bool) {
-        let mut parser = vt100::Parser::new(1, 10, 0);
+        let mut parser = vt100::Parser::new(
+            std::num::NonZeroU16::MIN,
+            std::num::NonZeroU16::new(10).expect("nonzero"),
+            0,
+        );
         for step in [
             ModifierDiff {
                 from: Modifier::empty(),

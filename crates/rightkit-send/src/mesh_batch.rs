@@ -30,6 +30,13 @@ pub(crate) enum SendEnd {
     },
 }
 
+/// The files of one send: what goes, how it is marked and the batch it belongs to.
+pub(crate) struct SendJob {
+    pub(crate) entries: Vec<crate::send::Entry>,
+    pub(crate) clipboard: bool,
+    pub(crate) plan: SendPlan,
+}
+
 type Small = SmallOf<AgentTag>;
 
 struct Outgoing<H: MeshHost> {
@@ -243,11 +250,14 @@ impl<H: MeshHost> Mesh<H> {
         link: &Arc<dyn MeshLink>,
         target: &MeshDevice,
         transfer_id: &str,
-        entries: Vec<crate::send::Entry>,
-        clipboard: bool,
-        plan: &SendPlan,
+        job: SendJob,
         cancel: &AtomicBool,
     ) -> Result<(), SendEnd> {
+        let SendJob {
+            entries,
+            clipboard,
+            plan,
+        } = job;
         let host = Arc::new(Outgoing {
             mesh: self,
             link: link.clone(),
@@ -256,7 +266,7 @@ impl<H: MeshHost> Mesh<H> {
             batch: plan.batch.clone(),
         });
         let batch = Batch {
-            plan,
+            plan: &plan,
             entries,
             clipboard,
             extra: plan.agent.as_ref().map(|_| self.rules.files_capability),

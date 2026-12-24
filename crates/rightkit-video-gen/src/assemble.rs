@@ -325,11 +325,14 @@ fn render_job(job: &str) -> String {
     format!("{job}-render")
 }
 
+/// What renders for an assemble.
+pub(crate) type Render<'a> = &'a dyn Fn(RenderCall<'_>, &mut dyn FnMut(&Value)) -> Result<Value>;
+
 pub fn assemble(
     host: &Host<'_>,
     req: AssembleReq,
     dry_run: bool,
-    render: &dyn Fn(RenderCall<'_>, &mut dyn FnMut(&Value)) -> Result<Value>,
+    render: Render<'_>,
 ) -> Result<Value> {
     let AssembleReq { dir, input } = req;
     validate(&input, host.defaults.max_shots)?;
@@ -452,7 +455,7 @@ struct Run<'a, 'h> {
     tools: &'a MediaTools,
     sink: &'a Sink,
     cancel: &'a Arc<AtomicBool>,
-    render: &'a dyn Fn(RenderCall<'_>, &mut dyn FnMut(&Value)) -> Result<Value>,
+    render: Render<'a>,
 }
 
 impl Run<'_, '_> {

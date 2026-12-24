@@ -47,7 +47,7 @@ fn read_counter(c: &Value, counters_mode: &str) -> Result<CounterRow, Fail> {
                     .to_string(),
             ));
         }
-        if raw_text.as_deref().map_or(true, str::is_empty) {
+        if raw_text.as_deref().is_none_or(str::is_empty) {
             return Err(bad("a public_page_text counter keeps its rawText"));
         }
     }

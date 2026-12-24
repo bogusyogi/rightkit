@@ -82,11 +82,12 @@ async function queueThenPick(sessionId) {
   await render(false);
   await tick();
   assert.deepEqual(paths, [`/sessions/${sessionId}/permission-mode`]);
-  return picked;
+  // Wrapped: an async function that returned the promise itself would make the caller wait for the release it has yet to give.
+  return { picked };
 }
 
 test("a queued message waits for the mode pick on its way", async () => {
-  const picked = await queueThenPick("q1");
+  const { picked } = await queueThenPick("q1");
   release(200);
   assert.equal(await picked, "written");
   await tick();
@@ -94,7 +95,7 @@ test("a queued message waits for the mode pick on its way", async () => {
 });
 
 test("a queued message is held, not sent, when the mode pick fails", async () => {
-  const picked = await queueThenPick("q2");
+  const { picked } = await queueThenPick("q2");
   release(409);
   assert.equal(await picked, "refused");
   await tick();

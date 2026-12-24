@@ -301,14 +301,14 @@ impl<H: TrustHost> MeshTrust<H> {
                 }
             }
             (None, Some(lan)) => {
-                if let Some(state) = Some(lan).filter(|s| *s != TrustState::Ask) {
-                    if self.write_trust(device_id, state).is_ok() {
-                        self.host.log(
-                            false,
-                            "share.trust.mirror",
-                            json!({ "peer": device_id, "state": state.as_str(), "to": "mesh" }),
-                        );
-                    }
+                if let Some(state) = Some(lan).filter(|s| *s != TrustState::Ask)
+                    && self.write_trust(device_id, state).is_ok()
+                {
+                    self.host.log(
+                        false,
+                        "share.trust.mirror",
+                        json!({ "peer": device_id, "state": state.as_str(), "to": "mesh" }),
+                    );
                 }
             }
             _ => {}

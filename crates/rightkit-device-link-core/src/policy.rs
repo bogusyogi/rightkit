@@ -246,17 +246,16 @@ pub fn trim_owner_phone_hello(
     prefixes: &[&str],
     names: &[&str],
 ) -> serde_json::Value {
-    if !owner_phone(record, admin_root) {
-        if let Some(methods) = hello
+    if !owner_phone(record, admin_root)
+        && let Some(methods) = hello
             .get_mut("methods")
             .and_then(serde_json::Value::as_array_mut)
-        {
-            methods.retain(|m| {
-                m.as_str().is_none_or(|name| {
-                    !(prefixes.iter().any(|p| name.starts_with(p)) || names.contains(&name))
-                })
-            });
-        }
+    {
+        methods.retain(|m| {
+            m.as_str().is_none_or(|name| {
+                !(prefixes.iter().any(|p| name.starts_with(p)) || names.contains(&name))
+            })
+        });
     }
     hello
 }

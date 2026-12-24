@@ -558,7 +558,7 @@ impl Dispatcher {
         // Counted only when admitted, so a refused request never crowds out another.
         let before = self
             .active
-            .fetch_update(SeqCst, SeqCst, |n| (n < max).then(|| n + 1))
+            .try_update(SeqCst, SeqCst, |n| (n < max).then(|| n + 1))
             .map_err(|_| JobError::retryable("busy", "too many requests are running at once"))?;
         let _active = ActiveGuard(&self.active);
         self.active_peak.fetch_max(before + 1, SeqCst);

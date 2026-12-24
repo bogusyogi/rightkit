@@ -570,6 +570,18 @@ fn remove_entry(
     }
 }
 
+/// [`remove_tree`] with default options, where an entry left behind is an error.
+pub fn remove_tree_fully(path: &Path) -> std::io::Result<()> {
+    let report = remove_tree(path, &RemoveOptions::new()).map_err(std::io::Error::from)?;
+    if report.retained > 0 {
+        return Err(std::io::Error::other(format!(
+            "{} entries could not be removed",
+            report.retained
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -791,16 +803,4 @@ mod tests {
         let mode = std::fs::metadata(&dst).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
     }
-}
-
-/// [`remove_tree`] with default options, where an entry left behind is an error.
-pub fn remove_tree_fully(path: &Path) -> std::io::Result<()> {
-    let report = remove_tree(path, &RemoveOptions::new()).map_err(std::io::Error::from)?;
-    if report.retained > 0 {
-        return Err(std::io::Error::other(format!(
-            "{} entries could not be removed",
-            report.retained
-        )));
-    }
-    Ok(())
 }

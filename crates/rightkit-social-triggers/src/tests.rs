@@ -188,7 +188,7 @@ impl TriggerStore for MemStore {
             .proposals
             .borrow()
             .iter()
-            .filter(|r| state.map_or(true, |s| r.proposal.state == s))
+            .filter(|r| state.is_none_or(|s| r.proposal.state == s))
             .take(limit as usize)
             .cloned()
             .collect())

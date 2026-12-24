@@ -254,7 +254,7 @@ impl KeyManager {
         // Pointer last, create-only: a concurrent first enable keeps the earlier pointer.
         let _ = self.store.put(
             &self.pointer_name(),
-            &Secret::from_string(&version.to_string()),
+            &Secret::from_string(version.to_string()),
             WriteIntent::CreateOnly,
         )?;
         let key = self.current()?.ok_or(Error::Corrupt)?;

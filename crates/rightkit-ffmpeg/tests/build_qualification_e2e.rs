@@ -510,7 +510,9 @@ fn frames_off(build: &Build, args: &[&str], select: &str, n: u32) -> Option<f64>
     let pixels = run(&build.ffmpeg, &build.out, &command).stdout;
     let red: Vec<usize> = pixels
         .get(..WIDTH * 3)?
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .enumerate()
         .filter(|(_, rgb)| rgb[0] > 150 && rgb[1] < 90 && rgb[2] < 90)
         .map(|(x, _)| x)

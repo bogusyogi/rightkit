@@ -3,10 +3,12 @@
 #![cfg(feature = "fs")]
 
 use std::fs;
+#[cfg(windows)]
 use std::path::Path;
 
 use rightkit_fs::atomic::atomic_write_creating_parents;
 
+#[cfg(windows)]
 fn leftovers(folder: &Path) -> Vec<String> {
     fs::read_dir(folder)
         .unwrap()

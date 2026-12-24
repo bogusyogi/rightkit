@@ -19,6 +19,9 @@ impl From<JobError> for CliFailure {
     }
 }
 
+/// Takes the scan limit options out of the arguments and answers the depth and entry limits.
+type ScanLimits<'a> = &'a dyn Fn(&mut Vec<String>) -> Result<(usize, usize), String>;
+
 /// What the app supplies to the `worker` verb.
 pub struct WorkerCli<'a> {
     pub names: WorkerNames,
@@ -26,7 +29,7 @@ pub struct WorkerCli<'a> {
     /// The subcommand under which the worker's child runs one operation.
     pub exec_op_subcommand: &'a str,
     /// Takes the scan limit options of `request scan`.
-    pub scan_limits: &'a dyn Fn(&mut Vec<String>) -> Result<(usize, usize), String>,
+    pub scan_limits: ScanLimits<'a>,
     /// The depth and entry limits of a request that names none.
     pub default_scan_limits: (usize, usize),
     /// Prints the answer of `request`.

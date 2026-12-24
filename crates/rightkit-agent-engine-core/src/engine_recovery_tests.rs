@@ -1149,7 +1149,7 @@ fn a_rewind_forgets_reads_and_the_old_context_size() {
     assert!(engine.read_cache.record("a.txt", "body"));
     // The kept image counts as one image, not as the text of its base64.
     let kept = engine.pressure_meter_tokens();
-    assert!(kept >= crate::compaction_policy::IMAGE_TOKEN_COST && kept < 1_000);
+    assert!((crate::compaction_policy::IMAGE_TOKEN_COST..1_000).contains(&kept));
 }
 
 #[test]

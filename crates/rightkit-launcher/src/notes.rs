@@ -276,7 +276,7 @@ mod age_tests {
 
     #[test]
     fn an_age_is_worded_in_its_largest_whole_unit() {
-        let words = |seconds| ago(100, 100 + seconds);
+        let words = |seconds: u64| ago(100, 100 + seconds);
         assert_eq!(words(59), "just now");
         assert_eq!(words(60), "1 min ago");
         assert_eq!(words(3_599), "59 min ago");

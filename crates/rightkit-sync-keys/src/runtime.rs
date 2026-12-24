@@ -805,10 +805,7 @@ impl SyncRuntime {
             Ok(store.all()?.iter().map(|i| i.id().to_owned()).collect())
         };
         let before = ids();
-        let out = delete();
-        if out.is_err() {
-            return out;
-        }
+        let out = delete()?;
         let queued = before.and_then(|before| {
             let after = ids()?;
             if before.len() > 1 && before.is_disjoint(&after) {
@@ -833,7 +830,7 @@ impl SyncRuntime {
                 failed(&error.to_string());
             }
         }
-        out
+        Ok(out)
     }
 
     /// The host's UI and command-line calls. Which of them need the owner is the host's to enforce before it calls.

@@ -727,7 +727,7 @@ fn a_store_not_open_yet_fails_its_erase_until_it_opens() {
     let open = Arc::new(AtomicBool::new(false));
     let seen = open.clone();
     let copy = LateCopy::new("late", "the store is not open", move || {
-        seen.load(Ordering::SeqCst).then(|| Ok(()))
+        seen.load(Ordering::SeqCst).then_some(Ok(()))
     });
     assert_eq!(copy.name(), "late");
     assert_eq!(

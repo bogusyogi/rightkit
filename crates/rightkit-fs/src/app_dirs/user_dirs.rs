@@ -66,26 +66,6 @@ fn profile_downloads_in(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Opt
         .map(|path| path.join("Downloads"))
 }
 
-#[cfg(test)]
-mod profile_downloads_tests {
-    use super::profile_downloads_in;
-
-    #[test]
-    fn downloads_sits_under_an_absolute_userprofile_and_nothing_else() {
-        let root = std::env::temp_dir();
-        let given = |wanted: &'static str, value: std::ffi::OsString| {
-            profile_downloads_in(&move |name| (name == wanted).then(|| value.clone()))
-        };
-        assert_eq!(
-            given("USERPROFILE", root.clone().into()),
-            Some(root.join("Downloads"))
-        );
-        assert_eq!(given("USERPROFILE", "relative".into()), None);
-        assert_eq!(given("USERPROFILE", "".into()), None);
-        assert_eq!(given("HOME", root.into()), None);
-    }
-}
-
 /// The Desktop folder.
 pub fn desktop() -> Option<PathBuf> {
     folder(Kind::Desktop)
@@ -199,4 +179,24 @@ fn parse_user_dirs(text: &str, key: &str, home: &std::path::Path) -> Option<Path
     }
     let path = PathBuf::from(&value);
     path.is_absolute().then_some(path)
+}
+
+#[cfg(test)]
+mod profile_downloads_tests {
+    use super::profile_downloads_in;
+
+    #[test]
+    fn downloads_sits_under_an_absolute_userprofile_and_nothing_else() {
+        let root = std::env::temp_dir();
+        let given = |wanted: &'static str, value: std::ffi::OsString| {
+            profile_downloads_in(&move |name| (name == wanted).then(|| value.clone()))
+        };
+        assert_eq!(
+            given("USERPROFILE", root.clone().into()),
+            Some(root.join("Downloads"))
+        );
+        assert_eq!(given("USERPROFILE", "relative".into()), None);
+        assert_eq!(given("USERPROFILE", "".into()), None);
+        assert_eq!(given("HOME", root.into()), None);
+    }
 }

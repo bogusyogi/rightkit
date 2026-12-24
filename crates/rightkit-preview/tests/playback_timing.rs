@@ -171,7 +171,9 @@ fn collect(session: &mut Session, wall: Duration) -> Vec<Sample> {
         let frame = delivered_frame(&payload);
         let lag = clock_frame(session) - frame;
         let blank = payload[24..]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .step_by(249)
             .all(|px| px[..3].iter().all(|b| *b == 0));
         out.push(Sample { frame, lag, blank });

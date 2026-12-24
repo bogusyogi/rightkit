@@ -494,22 +494,6 @@ impl NativeWindowOptions {
     }
 }
 
-#[cfg(test)]
-mod hidden_session_tests {
-    use super::*;
-
-    #[test]
-    fn only_a_hidden_session_turns_throttling_off() {
-        let shown = NativeWindowOptions::default().awake_when(false);
-        assert!(shown.background_throttling.is_none());
-        let hidden = NativeWindowOptions::default().awake_when(true);
-        assert!(matches!(
-            hidden.background_throttling,
-            Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
-        ));
-    }
-}
-
 fn route_ok(route: &str) -> bool {
     route.starts_with('/')
         && !route.starts_with("//")
@@ -678,4 +662,20 @@ pub fn retire_overlay<R: Runtime>(
     })?;
     sink("aux_overlay_retired", &format!("label={label}"));
     Ok(())
+}
+
+#[cfg(test)]
+mod hidden_session_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_hidden_session_turns_throttling_off() {
+        let shown = NativeWindowOptions::default().awake_when(false);
+        assert!(shown.background_throttling.is_none());
+        let hidden = NativeWindowOptions::default().awake_when(true);
+        assert!(matches!(
+            hidden.background_throttling,
+            Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        ));
+    }
 }

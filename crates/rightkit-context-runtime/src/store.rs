@@ -12892,7 +12892,7 @@ mod adapt_identity_tests {
         let store = MemoryStore::new();
         let (first, second) = (issue("cargo"), issue("rustfmt"));
         store
-            .try_put_verified_adapt_insights(&[first.clone()])
+            .try_put_verified_adapt_insights(std::slice::from_ref(&first))
             .unwrap();
         store.try_put_verified_adapt_insights(&[second]).unwrap();
         // The receipt an earlier build left for the same issue.

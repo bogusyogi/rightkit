@@ -535,7 +535,7 @@ fn a_file_the_build_leaves_out_does_not_fail_the_refresh() {
     {
         use std::os::unix::fs::PermissionsExt as _;
         let closed = root.join("src/closes.rs");
-        fs::set_permissions(&closed, fs::Permissions::from_mode(0)).expect("close file");
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).expect("close file");
         // Root reads everything, whatever the mode says.
         if fs::read(&closed).is_err() {
             let known = stored_hashes(&root)["src/closes.rs"].clone();
@@ -581,7 +581,8 @@ fn a_new_file_that_may_not_be_read_is_named_unread() {
     assert!(built.ok, "build failed: {:?}", built.error);
     let close = |path: &str| {
         write(&root, path, "pub fn fresh() {}\n");
-        fs::set_permissions(root.join(path), fs::Permissions::from_mode(0)).expect("close file");
+        fs::set_permissions(root.join(path), fs::Permissions::from_mode(0o000))
+            .expect("close file");
     };
     close("src/new.rs");
     // Root reads everything, whatever the mode says.

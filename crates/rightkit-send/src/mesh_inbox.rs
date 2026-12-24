@@ -114,10 +114,10 @@ impl<H: MeshHost> Mesh<H> {
     }
 
     pub(crate) fn plain_save_dir(&'static self) -> PathBuf {
-        if self.split_user_host() {
-            if let Some(inbox) = self.headless_inbox() {
-                return inbox;
-            }
+        if self.split_user_host()
+            && let Some(inbox) = self.headless_inbox()
+        {
+            return inbox;
         }
         self.host.save_dir()
     }

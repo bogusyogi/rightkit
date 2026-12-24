@@ -7,7 +7,7 @@
 
 - Additive, moved from a host, not compiled: `rule_admin::{call, MethodHost, Capability, capabilities, ExampleWords, examples}`, `rule_runner::{engine_prompt, PromptWords}`, the `rule.propose`, `rule.disable` and `rule.remove` names in `methods`, and feature `journal` with `rule_admin::JournalQueue`.
 - Moved from a host, not compiled: `owner_api::call` and `host_pass::{replay_signal, ReplayRun, ReplayRefusal, ReplayWords}`. The host supplies the refusal sentences.
-- Changed before its first release: `host_pass::reported_pass` takes `ready` and `duty` first and does nothing unless both allow. Not compiled.
+- Changed before its first release: `host_pass::reported_pass` takes `ready` and `duty` first and does nothing unless both allow. Its lock, state folder, clock (`fn() -> i64`) and sign-in code are passed as `host_pass::PassRun`. Not compiled.
 - Additive, written, not compiled: `methods` (the `assist.*`, `duty.*`, `schedule.*` and `rule.*` names, `changes_things`, `owner_ui_only`) and `rule_runner::{raise_run, FinishedRun}`.
 - Additive, moved from a host, not compiled: `cli`, the `assist` command (dispatch, engine methods, answer reading, the two-step brief, the tool each subcommand is admitted as).
 - Additive, from a host: `google`, `host_pass`, and additions to `rule_admin`, `rule_runner` and `synced`. Written, not compiled.

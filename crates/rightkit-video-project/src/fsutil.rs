@@ -220,7 +220,7 @@ mod tests {
             "exports/batches/b2/covers/main__youtube.jpg",
         ] {
             assert!(
-                !batch_names_stay_inside("b1", "main__youtube", Some(cover)),
+                !batch_names_stay_inside("b1", "main__youtube", Some(cover), None),
                 "{cover}"
             );
         }

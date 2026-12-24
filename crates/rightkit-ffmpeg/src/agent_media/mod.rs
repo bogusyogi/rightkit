@@ -922,7 +922,7 @@ mod tests {
                 "ffmpeg_extract",
             ]
         );
-        assert!(!names.iter().any(|n| *n == "tts"));
+        assert!(!names.contains(&"tts"));
     }
 
     #[test]

@@ -2343,9 +2343,8 @@ mod tests {
             .find(|path| path.is_file())
         else {
             eprintln!(
-                "skipped: {} not found; looked in {}",
-                "approved vendor/ffmpeg-lgpl/ffmpeg-win-x64.exe",
-                "vendor/ffmpeg-lgpl under ../../../ or ../../../../ from crates/rightkit-ffmpeg"
+                "skipped: approved vendor/ffmpeg-lgpl/ffmpeg-win-x64.exe not found; looked in \
+                 vendor/ffmpeg-lgpl under ../../../ or ../../../../ from crates/rightkit-ffmpeg"
             );
             return;
         };

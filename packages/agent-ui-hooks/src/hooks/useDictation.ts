@@ -61,6 +61,9 @@ export interface DictationController {
   canOpenSettings: boolean;
   openSettings: () => void;
   phase: DictationPhase;
+  recording: boolean;
+  /** Captured speech is still waiting or being turned into text. */
+  working: boolean;
   queue: DictationQueue | null;
   /** The status line to show; see `dictationStatus`. */
   status: DictationStatus | null;
@@ -237,7 +240,6 @@ export function useDictation({
     openSettings,
     phase,
     recording: phase === "recording",
-    /** Captured speech is still waiting or being turned into text. */
     working: phase === "transcribing" || phase === "queued",
     queue,
     status: dictationStatus(phase, queue),

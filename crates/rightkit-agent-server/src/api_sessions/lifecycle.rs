@@ -2672,12 +2672,13 @@ mod removed_session_shell_tests {
             assert!(found(&shell).status() == BgStatus::Running, "{way}");
             match way {
                 "delete" => {
-                    delete_session_handler(State(state.clone()), Path(id), HeaderMap::new())
-                        .await
-                        .expect("delete");
+                    let _ =
+                        delete_session_handler(State(state.clone()), Path(id), HeaderMap::new())
+                            .await
+                            .expect("delete");
                 }
                 "kill" => {
-                    kill_session(State(state.clone()), Path(id), HeaderMap::new())
+                    let _ = kill_session(State(state.clone()), Path(id), HeaderMap::new())
                         .await
                         .expect("kill");
                 }

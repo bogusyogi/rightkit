@@ -1407,7 +1407,7 @@ mod pending_and_remember_tests {
             mode_tx.send_replace(at_approval);
             let (tx, _rx) = tokio::sync::oneshot::channel();
             lock_recover(&live.pending_plans, "session.pending_plans").insert("p".to_string(), tx);
-            resolve_plan(
+            let _ = resolve_plan(
                 State(state.clone()),
                 Path("plan-approval".to_string()),
                 HeaderMap::new(),

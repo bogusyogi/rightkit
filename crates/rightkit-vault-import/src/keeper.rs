@@ -164,9 +164,9 @@ pub(crate) fn import(bytes: &[u8], limits: &Limits) -> Result<ImportBatch> {
             w.folder = Some(folder);
             w.custom_field("Shared Folder", &shared_folder);
         }
-        for (n, pair) in custom.chunks_exact(2).enumerate() {
-            let label = pair.first().map(|c| c.as_str()).unwrap_or("").trim();
-            let value = pair.get(1).map(|c| c.as_str()).unwrap_or("");
+        for (n, [name, value]) in custom.as_chunks::<2>().0.iter().enumerate() {
+            let label = name.as_str().trim();
+            let value = value.as_str();
             if is_totp(label) {
                 w.secret("totp_seed", value);
                 continue;

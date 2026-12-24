@@ -26,29 +26,44 @@ pub enum PassNote<'a> {
     SaveFailed(String),
 }
 
-/// One pass under `lock`; `after` runs, still under the lock, once a pass has ended. Nothing is
+/// What one [`reported_pass`] runs with.
+pub struct PassRun<'a> {
+    /// The lock a pass holds.
+    pub lock: &'a Mutex<()>,
+    pub dir: &'a Path,
+    /// Read once the lock is held.
+    pub now: fn() -> i64,
+    /// Handed to [`noticing::run_pass`] as its `sign_in`.
+    pub sign_in: &'a str,
+}
+
+/// One pass under `run.lock`; `after` runs, still under the lock, once a pass has ended. Nothing is
 /// done unless the assistant is `ready` and `duty`, asked only then, allows this computer.
 pub fn reported_pass<H: PollHost, S: AssistStore>(
     ready: bool,
     duty: impl FnOnce() -> bool,
-    lock: &Mutex<()>,
+    run: PassRun<'_>,
     host: &H,
     store: &S,
-    dir: &Path,
-    now: impl FnOnce() -> i64,
-    sign_in: &str,
     mut report: impl FnMut(PassNote<'_>),
     after: impl FnOnce(i64),
 ) {
     if !ready || !duty() {
         return;
     }
-    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let now = now();
-    let ran = noticing::run_pass(host, store, dir, now, sign_in, |mailed| match mailed {
-        Ok(counts) => report(PassNote::Polled(counts)),
-        Err(code) => report(PassNote::PollFailed(code)),
-    });
+    let _guard = run.lock.lock().unwrap_or_else(|e| e.into_inner());
+    let now = (run.now)();
+    let ran = noticing::run_pass(
+        host,
+        store,
+        run.dir,
+        now,
+        run.sign_in,
+        |mailed| match mailed {
+            Ok(counts) => report(PassNote::Polled(counts)),
+            Err(code) => report(PassNote::PollFailed(code)),
+        },
+    );
     let end = match ran {
         Ok(Some(end)) => end,
         Ok(None) => return,
@@ -388,12 +403,14 @@ mod replay_words_tests {
                     assert!(ready, "the duty is not asked before the host is ready");
                     duty
                 },
-                &Mutex::new(()),
+                PassRun {
+                    lock: &Mutex::new(()),
+                    dir: Path::new("no-such-state"),
+                    now: || unreachable!("the clock is not read"),
+                    sign_in: "",
+                },
                 &Unreached,
                 &MemoryAssistStore::default(),
-                Path::new("no-such-state"),
-                || unreachable!("the clock is not read"),
-                "",
                 |_| unreachable!("nothing is reported"),
                 |_| unreachable!("nothing runs after"),
             );
