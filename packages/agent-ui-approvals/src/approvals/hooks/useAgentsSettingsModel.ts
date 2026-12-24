@@ -36,6 +36,8 @@ function profileOf(p: string): AgentProfile {
   return isProfile(p) ? p : "read_only";
 }
 
+/** `rightkit-agent-gateway` refuses a longer name (registry.rs, `create_agent`). */
+const AGENT_NAME_MAX = 80;
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -240,6 +242,8 @@ export function useAgentsSettingsModel(o: { labels?: Partial<AgentLabels> } = {}
         chosen: chosen.includes(acct.id),
         toggle: () => toggle(acct.id),
       })),
+      /** The most characters an agent name may have, as the agent registry checks it. */
+      nameMaxLength: AGENT_NAME_MAX,
       canPair,
       pair: () => void pair(),
     },
