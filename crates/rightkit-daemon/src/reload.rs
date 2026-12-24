@@ -299,7 +299,7 @@ impl ActivationFence {
             let _ = rename(&self.target, &self.staged);
             rename(&self.backup, &self.target)?;
         }
-        match std::fs::remove_file(&self.journal) {
+        match rightkit_fs::transient::retry_transient(|| std::fs::remove_file(&self.journal)) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e),
@@ -309,7 +309,7 @@ impl ActivationFence {
     /// The reload succeeded: drop the backup and the journal.
     pub fn commit(&self) -> io::Result<()> {
         let _ = std::fs::remove_file(&self.backup);
-        match std::fs::remove_file(&self.journal) {
+        match rightkit_fs::transient::retry_transient(|| std::fs::remove_file(&self.journal)) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e),
