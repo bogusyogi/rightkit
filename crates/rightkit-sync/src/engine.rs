@@ -871,28 +871,16 @@ where
         }
     }
 
-    /// Where each key of the set-aside records stands, asked once per key with its latest record
-    /// (one without a server date counts as latest).
+    /// Where each key of the set-aside records stands, asked once per key.
     fn unreadable_keys(&self) -> SyncResult<BTreeMap<(u32, Option<String>), UnreadableKey>> {
-        let mut latest: BTreeMap<(u32, Option<String>), &UnreadableRecord> = BTreeMap::new();
+        let mut keys = BTreeMap::new();
         for record in self.store.ledger().unreadable.values() {
-            let seen = latest
-                .entry((record.key_version, record.key_id.clone()))
-                .or_insert(record);
-            if seen
-                .modified_ms
-                .is_some_and(|a| record.modified_ms.is_none_or(|b| b > a))
-            {
-                *seen = record;
+            let key = (record.key_version, record.key_id.clone());
+            if let std::collections::btree_map::Entry::Vacant(slot) = keys.entry(key) {
+                slot.insert(self.backend.unreadable_key(record)?);
             }
         }
-        latest
-            .into_iter()
-            .map(|(key, record)| {
-                let state = self.backend.unreadable_key(record);
-                state.map(|state| (key, state))
-            })
-            .collect()
+        Ok(keys)
     }
 
     /// Whether the zone's record of `id` is one set aside as unreadable.

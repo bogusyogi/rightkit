@@ -703,7 +703,7 @@ impl SyncRuntime {
     /// `sync.key.create` takes `replace` (a boolean, `false` when left out). Without it, no key is made for an account whose
     /// Drive holds sync records (`sync_key_elsewhere`). `true` makes one without asking Drive: the host sends it only after the
     /// owner confirmed that no computer holds the old key. It never replaces a key this computer holds, and removes nothing
-    /// from Drive; a record left there under the old key can still stop the new key's sync (CHANGELOG).
+    /// from Drive; a record left there under the old key is set aside and left as it is (CHANGELOG).
     pub fn call(&self, method: &str, params: &Value) -> Result<Value, Failure> {
         match method {
             "sync.status" => Ok(self.status_json()),
@@ -836,8 +836,12 @@ impl SyncRuntime {
                 ));
             }
         }
-        keys.create()
-            .map(|created| json!({ "created": created }))
+        let made = if replace {
+            keys.create_replacement()
+        } else {
+            keys.create()
+        };
+        made.map(|created| json!({ "created": created }))
             .map_err(|e| fail("sync_key_unavailable", e))
     }
 

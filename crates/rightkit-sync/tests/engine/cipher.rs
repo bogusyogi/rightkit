@@ -411,23 +411,10 @@ fn a_device_behind_a_rotation_receives_but_sends_nothing() {
     assert!(zone.record("n3").is_some());
 }
 
-/// The owner replaced a lost key with a new version 1: whatever is under a later one is lost.
-struct Replaced;
-impl VersionedKeyProvider for Replaced {
-    fn current_versioned(&self) -> SyncResult<(u32, CipherKey)> {
-        Ok((1, key(3)))
-    }
-    fn key_for_version(&self, version: u32) -> SyncResult<Option<CipherKey>> {
-        Ok((version == 1).then(|| key(3)))
-    }
-    fn key_is_lost(&self, _: u32, _: Option<i64>) -> SyncResult<bool> {
-        Ok(true)
-    }
-}
-
 #[test]
-fn records_under_a_replaced_key_do_not_hold_back_other_items() {
+fn records_under_a_replaced_key_wait_while_the_new_key_syncs_and_rotates() {
     let zone = MemoryBackend::new();
+    // The lost key: version 1, rotated once to 2.
     let mut first = device(enc_backend(&zone, keys(1, 7)), false);
     first.local.put("n1", "one", 100, 100);
     first.pass();
@@ -437,19 +424,50 @@ fn records_under_a_replaced_key_do_not_hold_back_other_items() {
     let n1 = zone.record("n1").unwrap();
     let n2 = zone.record("n2").unwrap();
 
-    let backend =
-        EncryptingBackend::new_versioned(Arc::new(zone.clone()), "notes", Arc::new(Replaced));
-    let mut c = device(Arc::new(backend), false);
+    // Its replacement starts far above both.
+    let provider = SwitchKeys::new(StaticKeys::new(129, key(3)));
+    let mut c = device(enc_backend(&zone, provider.clone()), false);
     c.local.put("n1", "own one", 100, 100);
-    c.local.put("n2", "own two", 101, 101);
     c.local.put("n4", "four", 103, 103);
     let r = c.pass();
-    // n1 is the new version number under the old key bytes (corrupt), n2 a version not held.
-    assert!(matches!(r.outcome, PassOutcome::Pending(_)), "{r:?}");
-    assert_eq!(r.uploaded, 1);
-    assert!(zone.record("n4").is_some());
+    assert_eq!(r.outcome, PassOutcome::Synced, "{r:?}");
+    assert_eq!((r.uploaded, r.quarantined), (1, 2));
+
+    // A deletion and a rotation of the replacement leave the lost records as they are.
+    c.engine.note_deleted("n2").unwrap();
+    let rotated = StaticKeys::new(130, key(4)).with_key(129, key(3));
+    provider.set(rotated.clone());
+    assert_eq!(c.pass().outcome, PassOutcome::Synced);
     assert_eq!(zone.record("n1").unwrap(), n1);
     assert_eq!(zone.record("n2").unwrap(), n2);
+    assert_eq!(c.engine.ledger().unreadable.len(), 2);
+    assert!(c.local.text("n2").is_none(), "never applied");
+
+    // A computer still on 129 after that rotation is behind, not replaced.
+    let mut other = device(enc_backend(&zone, Arc::new(rotated)), false);
+    other.local.put("n5", "five", 104, 104);
+    other.pass();
+    let held = Arc::new(StaticKeys::new(129, key(3)));
+    let mut behind = device(enc_backend(&zone, held), false);
+    behind.local.put("n6", "six", 105, 105);
+    let r = behind.pass();
+    assert!(matches!(r.outcome, PassOutcome::Unavailable(_)), "{r:?}");
+    assert!(zone.record("n6").is_none());
+}
+
+#[test]
+fn a_corrupt_server_record_does_not_hold_back_newer_items() {
+    let zone = MemoryBackend::new();
+    let mut a = device(enc_backend(&zone, keys(1, 7)), false);
+    a.local.put("n1", "one", 100, 100);
+    a.pass();
+    // The same version number over other key bytes: the record fails to open.
+    let mut c = device(enc_backend(&zone, keys(1, 3)), false);
+    c.local.put("n1", "own one", 100, 100);
+    c.local.put("n4", "four", 103, 103);
+    let r = c.pass();
+    assert!(matches!(r.outcome, PassOutcome::Pending(_)), "{r:?}");
+    assert!(zone.record("n4").is_some());
 }
 
 #[test]

@@ -394,6 +394,7 @@ fn the_owner_can_replace_a_lost_key() {
     // Drive is not asked: this computer is signed out, and without `replace` that refuses the key.
     assert_eq!(create(json!(true)).unwrap()["created"], true);
     let key = host.keys.manager().unwrap().require_current().unwrap();
+    assert_eq!(key.version(), 129, "above every version of the lost key");
     assert_eq!(create(json!(true)).unwrap()["created"], false);
     let kept = host.keys.manager().unwrap().require_current().unwrap();
     assert_eq!(kept.key_id(), key.key_id());
@@ -532,6 +533,26 @@ fn a_computer_approved_again_does_not_obey_the_revoke_it_wiped_for() {
     assert_eq!(tell(&json!({ "notice": b64(&later) }))["outcome"], "wiped");
     assert!(!has_data(target) && !target.keys.enrolled());
     clean(&[owner, target]);
+}
+
+#[test]
+fn a_paired_computer_gets_the_replacement_version_and_misses_no_older_key() {
+    let ((owner, _), (paired, _)) = (computer("new-line-owner"), computer("new-line"));
+    owner.keys.create_replacement().unwrap();
+    share_key(owner, paired);
+    let manager = paired.keys.manager().unwrap();
+    assert_eq!(manager.require_current().unwrap().version(), 129);
+    let report = crate::revoke_device(
+        &manager,
+        paired.device,
+        "gone",
+        1,
+        |_, _| true,
+        |_| Delivery::Unreached,
+    )
+    .unwrap();
+    assert!(report.published && !report.older_keys_missing);
+    clean(&[owner, paired]);
 }
 
 #[test]

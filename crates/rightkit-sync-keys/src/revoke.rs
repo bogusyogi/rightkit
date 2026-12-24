@@ -47,7 +47,7 @@
 
 use crate::error::{Error, Result};
 use crate::key::{check_component, DataKey, KEY_LEN};
-use crate::manager::KeyManager;
+use crate::manager::{first_version, KeyManager};
 use crate::util::{push_lp, random_array};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
@@ -217,9 +217,12 @@ pub fn revoke_device(
         )?;
         notices.push((key.version(), notice));
     }
-    let older_keys_missing = notices
-        .first()
-        .is_some_and(|(newest, _)| notices.len() < *newest as usize);
+    // Counted from where this line of keys starts: a replacement's line does not start at 1.
+    let older_keys_missing = notices.first().is_some_and(|(newest, _)| {
+        let first = first_version(*newest);
+        let held = notices.iter().filter(|(version, _)| *version >= first);
+        held.count() < (*newest - first + 1) as usize
+    });
     let mut published = !older_keys_missing;
     for (version, notice) in &notices {
         published &= publish(*version, notice);

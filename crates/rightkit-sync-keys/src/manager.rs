@@ -18,6 +18,22 @@ use crate::util::{hex_decode, hex_encode};
 use rightkit_credentials::{Secret, Store, WriteIntent};
 use zeroize::Zeroizing;
 
+/// The first version of a key that replaces a lost one. A lost key can have been rotated any
+/// number of times below it, so what is sealed under it is always older than the replacement and
+/// its rotations: never taken for a newer key this device has yet to receive, and never met by a
+/// later rotation. The version is what tells, so it holds after a restart and on every device
+/// the key is transferred to.
+pub(crate) const REPLACEMENT_VERSION: u32 = 129;
+
+/// The first version of the key line that `version` belongs to.
+pub(crate) fn first_version(version: u32) -> u32 {
+    if version >= REPLACEMENT_VERSION {
+        REPLACEMENT_VERSION
+    } else {
+        1
+    }
+}
+
 /// What [`KeyManager::install`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallOutcome {
@@ -207,19 +223,31 @@ impl KeyManager {
     /// First-device enable: return the current key, generating version 1 when none exists.
     /// `Ok((key, true))` when this call generated it. Concurrent callers adopt the winner.
     pub fn create_if_absent(&self) -> Result<(DataKey, bool)> {
+        self.create_at(1)
+    }
+
+    /// [`KeyManager::create_if_absent`] for a key that replaces one the owner gave up as lost:
+    /// it starts at version 129, above every version the lost key can have. A key this device
+    /// holds is returned unchanged, as there.
+    pub fn create_replacement(&self) -> Result<(DataKey, bool)> {
+        self.create_at(REPLACEMENT_VERSION)
+    }
+
+    fn create_at(&self, version: u32) -> Result<(DataKey, bool)> {
         if let Some(k) = self.current()? {
             return Ok((k, false));
         }
-        // No pointer. An orphan v1 (an interrupted first enable) is adopted, never replaced.
-        let fresh = DataKey::generate(1)?;
+        // No pointer. An orphan of this version (an interrupted first enable) is adopted, never
+        // replaced.
+        let fresh = DataKey::generate(version)?;
         let created = self.write_version(&fresh, WriteIntent::CreateOnly)?;
-        if !created && self.read_version(1)?.is_none() {
+        if !created && self.read_version(version)?.is_none() {
             return Err(Error::Corrupt);
         }
         // Pointer last, create-only: a concurrent first enable keeps the earlier pointer.
         let _ = self.store.put(
             &self.pointer_name(),
-            &Secret::from_string("1"),
+            &Secret::from_string(&version.to_string()),
             WriteIntent::CreateOnly,
         )?;
         let key = self.current()?.ok_or(Error::Corrupt)?;
@@ -425,6 +453,32 @@ mod tests {
         let k4 = DataKey::generate(4).unwrap();
         assert_eq!(m.install(&k4, false).unwrap(), InstallOutcome::Advanced);
         assert!(m.get_version(3).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_replacement_key_stays_marked_across_a_restart_a_transfer_and_a_rotation() {
+        let account = acct("replacement");
+        let (first, restarted) = pair(&account);
+        let (key, made) = first.create_replacement().unwrap();
+        assert!(made);
+        assert_eq!(key.version(), REPLACEMENT_VERSION);
+        assert_eq!(restarted.require_current().unwrap().version(), 129);
+
+        // A paired computer: what it installs is what the approver sends, version and bytes.
+        let paired = manager(&account);
+        assert_eq!(
+            paired.install(&key, false).unwrap(),
+            InstallOutcome::Advanced
+        );
+        assert_eq!(paired.rotate().unwrap().version(), 130);
+        assert!(paired.get_version(2).unwrap().is_none());
+
+        // A key already held is never replaced.
+        let held = manager(&acct("held"));
+        held.create_if_absent().unwrap();
+        let (kept, made) = held.create_replacement().unwrap();
+        assert!(!made);
+        assert_eq!(kept.version(), 1);
     }
 
     #[test]

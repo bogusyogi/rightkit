@@ -59,9 +59,10 @@
 //! - A record sealed with a key the provider answers it does not have: the engine applies the
 //!   other records and advances, remembers this one in the ledger (`Ledger::unreadable`), never
 //!   writes over it, and replays the zone once the key arrives. While such a key is not older
-//!   than the current one, this device may be behind a rotation and sends nothing
-//!   ([`VersionedKeyProvider::key_is_lost`]). A direct caller of `fetch_changes`, `fetch_record`
-//!   or `save_records` still gets the retryable error.
+//!   than the current one, this device may be behind a rotation and sends nothing. So a provider
+//!   that replaces a lost key must give the new one a version above every version the lost one
+//!   can have. A direct caller of `fetch_changes`, `fetch_record` or `save_records` still gets
+//!   the retryable error.
 //! - Tombstone without `enc` (a `deletedAt` date but no sealed field): quarantined like any
 //!   other unauthenticated record, never passed through as a deletion. A server may drop the
 //!   out-of-line body of an old tombstone when it compacts (`packages/sync-worker`) but must
@@ -177,15 +178,6 @@ pub trait VersionedKeyProvider: Send + Sync {
     /// Key for a version found on a downloaded record. `Ok(None)` = this device does not have
     /// that version (yet): the engine sets the record aside until it does.
     fn key_for_version(&self, version: u32) -> SyncResult<Option<CipherKey>>;
-    /// `true` only when the owner has confirmed that the key of this version is lost and no
-    /// computer holds it, as after a replacement: records under it then no longer stop this
-    /// device from sending. `written_ms` is the server's date of the newest such record, when
-    /// known, so that a provider vouches only for what was written before the replacement; a
-    /// later rotation must count as one this device is behind. The default is `false`.
-    fn key_is_lost(&self, version: u32, written_ms: Option<i64>) -> SyncResult<bool> {
-        let _ = (version, written_ms);
-        Ok(false)
-    }
     /// [`VersionedKeyProvider::current_versioned`] plus the id of that key (at most 255 bytes;
     /// `rightkit-sync-keys` `KeyId::as_str`). The cipher uses this one. A key id is written into
     /// the header of records sealed above version 255 (format 2) and authenticated; versions up
@@ -564,7 +556,6 @@ impl RecordCipher {
             record_name: record.record_name.clone(),
             key_version,
             key_id: key_id.map(str::to_string),
-            modified_ms: record.modified_ms,
         }))
     }
 }
@@ -972,14 +963,11 @@ impl Backend for EncryptingBackend {
             return Ok(UnreadableKey::Arrived);
         }
         let (current, _) = keys.current_versioned().map_err(key_error)?;
-        if record.key_version < current
-            || keys
-                .key_is_lost(record.key_version, record.modified_ms)
-                .map_err(key_error)?
-        {
-            return Ok(UnreadableKey::Missing);
-        }
-        Ok(UnreadableKey::Newer)
+        Ok(if record.key_version < current {
+            UnreadableKey::Missing
+        } else {
+            UnreadableKey::Newer
+        })
     }
 
     fn fetch_record(&self, record_name: &str) -> SyncResult<Option<RawRecord>> {

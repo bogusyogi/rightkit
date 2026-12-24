@@ -127,8 +127,6 @@ pub struct UnreadableRecord {
     pub record_name: String,
     pub key_version: u32,
     pub key_id: Option<String>,
-    /// Server modification date, when the transport knows it.
-    pub modified_ms: Option<i64>,
 }
 
 /// Where the key of an [`UnreadableRecord`] stands now.
@@ -139,7 +137,7 @@ pub enum UnreadableKey {
     /// Not older than this device's own key: this device may be behind a rotation, so the
     /// engine sends nothing to the zone.
     Newer,
-    /// Not held and not one this device can be behind: only this record waits.
+    /// Not held and older than this device's own key: only this record waits.
     Missing,
 }
 
