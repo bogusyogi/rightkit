@@ -280,6 +280,8 @@ pub enum ResultKind {
     Changed,
     Blocked,
     Failed,
+    /// Sent, with no proof either way: it may still take effect, so it must not be sent again.
+    Unconfirmed,
 }
 
 impl ResultKind {
@@ -289,6 +291,7 @@ impl ResultKind {
             ResultKind::Changed => "changed",
             ResultKind::Blocked => "blocked",
             ResultKind::Failed => "failed",
+            ResultKind::Unconfirmed => "unconfirmed",
         }
     }
 }

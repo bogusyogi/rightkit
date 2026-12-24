@@ -121,6 +121,11 @@ pub trait Platform: Send + Sync + 'static {
 
     // ---- clipboard transaction (tier 4 paste)
     fn clip_snapshot(&self) -> Option<ClipSnapshot>;
+    /// True when the clipboard's writer marked it concealed or transient, so no copy of it may
+    /// outlive the paste. Windows marks are formats a snapshot already counts as lossy.
+    fn clip_marked_private(&self) -> bool {
+        false
+    }
     /// Stage text; returns the change token after the write.
     fn clip_write(&self, text: &str) -> Option<u64>;
     /// Restore only if nobody wrote since `expected_change`.

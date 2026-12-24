@@ -91,13 +91,20 @@ pub enum DeliveryOutcome {
 }
 
 /// The clipboard an unconfirmed paste replaced. The paste may still be pending, so it is not put
-/// back here. Once the user has seen the field, a caller can give it back with
-/// `automation.platform().clip_restore(&held.snapshot, held.staged_change)`, which does nothing if
-/// anyone wrote the clipboard since. `Debug` does not show the contents.
+/// back here; a caller gives it back with [`HeldClipboard::restore`] once the user has seen the
+/// field. Nothing is held for a clipboard its writer marked concealed or transient. `Debug` does
+/// not show the contents.
 #[derive(Clone)]
 pub struct HeldClipboard {
-    pub snapshot: ClipSnapshot,
-    pub staged_change: u64,
+    snapshot: ClipSnapshot,
+    staged_change: u64,
+}
+
+impl HeldClipboard {
+    /// Put it back, unless anyone wrote the clipboard since the paste staged its text.
+    pub fn restore(self, platform: &impl Platform) -> bool {
+        platform.clip_restore(&self.snapshot, self.staged_change)
+    }
 }
 
 impl std::fmt::Debug for HeldClipboard {
@@ -232,19 +239,14 @@ impl<P: Platform> Automation<P> {
                 if let Some((epoch, seq)) = lease {
                     self.leases.ack(pin.pid, epoch, seq);
                 }
-                // `ResultKind` has no "unconfirmed": it is settled as not done, and `error` says
-                // that the text may still land.
-                let unconfirmed = match &out {
-                    DeliveryOutcome::SentUnconfirmed { reason, .. } => Some(format!(
-                        "sent_unconfirmed: {reason}; the text may still land, do not send it again"
-                    )),
-                    _ => None,
-                };
                 let result = match &out {
                     DeliveryOutcome::Inserted { .. } => crate::policy::ResultKind::Done,
                     DeliveryOutcome::NotDelivered(Why::Blocked(_))
                     | DeliveryOutcome::NotDelivered(Why::SecureTarget) => {
                         crate::policy::ResultKind::Blocked
+                    }
+                    DeliveryOutcome::SentUnconfirmed { .. } => {
+                        crate::policy::ResultKind::Unconfirmed
                     }
                     _ => crate::policy::ResultKind::Failed,
                 };
@@ -259,7 +261,7 @@ impl<P: Platform> Automation<P> {
                         &crate::admission::Settled {
                             result,
                             tier_used,
-                            error: unconfirmed,
+                            error: None,
                         },
                     );
                 }
@@ -609,6 +611,8 @@ impl<P: Platform> Automation<P> {
         if !snap.lossless {
             return Err(fail(Why::ClipboardLossy));
         }
+        // Asked before the text replaces what the marks are on.
+        let private = self.p.clip_marked_private();
         let Some(staged) = self.p.clip_write(text) else {
             return Err(fail(Why::ClipboardUnavailable));
         };
@@ -652,7 +656,7 @@ impl<P: Platform> Automation<P> {
             }
             Verdict::Unproven(why) => {
                 // Staged text stays on the clipboard so the user can recover it.
-                rec.held_clipboard = Some(HeldClipboard {
+                rec.held_clipboard = (!private).then(|| HeldClipboard {
                     snapshot: snap.clone(),
                     staged_change: staged,
                 });

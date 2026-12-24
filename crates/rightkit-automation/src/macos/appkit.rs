@@ -328,6 +328,25 @@ pub fn clip_change() -> u64 {
     })
 }
 
+/// The nspasteboard.org marks of a secret or a passing value.
+pub fn clip_marked_private() -> bool {
+    pool(|| unsafe {
+        let pb = msg0(class(c"NSPasteboard"), c"generalPasteboard");
+        let types = msg0(pb, c"types");
+        let n = if types.is_null() {
+            0
+        } else {
+            msg_i64(types, c"count")
+        };
+        (0..n as usize).any(|i| {
+            matches!(
+                ns_to_string(msg_idx(types, c"objectAtIndex:", i)).as_deref(),
+                Some("org.nspasteboard.ConcealedType" | "org.nspasteboard.TransientType")
+            )
+        })
+    })
+}
+
 pub fn clip_snapshot() -> Option<ClipSnapshot> {
     pool(|| unsafe {
         let pb = msg0(class(c"NSPasteboard"), c"generalPasteboard");

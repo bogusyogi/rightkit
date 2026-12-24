@@ -307,6 +307,9 @@ impl Platform for MacPlatform {
     fn clip_change(&self) -> u64 {
         appkit::clip_change()
     }
+    fn clip_marked_private(&self) -> bool {
+        appkit::clip_marked_private()
+    }
 
     fn resolve_launch(&self, spec: &str) -> Result<String> {
         appkit::resolve_launch(spec)
