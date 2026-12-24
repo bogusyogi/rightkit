@@ -533,6 +533,9 @@ fn a_path_on_a_drive_resolves_in_the_drives_own_root() {
     let file = s.add_child(drive, b"f", fd(2, 7, 0, 10, 10)).unwrap();
     assert_eq!(s.lookup(b"/Volumes/X/f"), Some(file));
     assert_eq!(s.root_containing(b"/Volumes/X/f"), Some(drive));
+    // Only an absolute path is below `/`.
+    assert_eq!(s.lookup(b""), None);
+    assert_eq!(s.lookup(b"f"), None);
 }
 
 #[test]

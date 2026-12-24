@@ -1656,7 +1656,7 @@ impl Store {
             .copied()
             .filter(|&r| {
                 let rp = self.name_of(r);
-                rp == b"/"
+                (rp == b"/" && path.starts_with(rp))
                     || path == rp
                     || (path.starts_with(rp) && path.get(rp.len()) == Some(&b'/'))
             })

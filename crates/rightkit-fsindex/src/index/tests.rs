@@ -3,6 +3,27 @@
 use super::*;
 
 #[test]
+fn a_mount_point_stays_out_unless_a_root_of_its_own_covers_it() {
+    let dir = |flags| EntryData {
+        kind: KIND_DIR,
+        flags,
+        ..EntryData::default()
+    };
+    let mut store = Store::create(None, Vec::new(), 1).unwrap();
+    let boot = store.add_root(b"/", dir(0)).unwrap();
+    let volumes = store.add_child(boot, b"Volumes", dir(0)).unwrap();
+    store.add_child(volumes, b"X", dir(FLAG_MOUNT)).unwrap();
+    assert_eq!(
+        mount_entry(&store, b"/Volumes/X/a"),
+        Some(&b"/Volumes/X"[..])
+    );
+    // A folder on the drive that is a root of its own is listed.
+    store.add_root(b"/Volumes/X/Photos", dir(0)).unwrap();
+    assert_eq!(mount_entry(&store, b"/Volumes/X/Photos/a"), None);
+    assert!(mount_entry(&store, b"/Volumes/X/other").is_some());
+}
+
+#[test]
 fn a_folder_swapped_for_another_of_the_same_name_is_listed_again() {
     let temp = tempfile::tempdir().unwrap();
     let base = std::fs::canonicalize(temp.path()).unwrap();

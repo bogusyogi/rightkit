@@ -459,7 +459,11 @@ fn mount_entry<'a>(store: &Store, path: &'a [u8]) -> Option<&'a [u8]> {
     while let Some(p) = cur {
         if let Some(slot) = store.lookup(p) {
             let entry = store.entry(slot);
-            if entry.parent != NONE && entry.d.flags & FLAG_MOUNT != 0 {
+            // A root covers what is below it, a mount point further up included.
+            if entry.parent == NONE {
+                return None;
+            }
+            if entry.d.flags & FLAG_MOUNT != 0 {
                 return Some(p);
             }
         }
