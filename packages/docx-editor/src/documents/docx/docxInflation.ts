@@ -16,11 +16,14 @@ interface Worker {
  *  promise on that read unsettled. The part is inflated here without that step and compared below.
  *  These are JSZip internals: the package pins one version of it. */
 type LoadedPart = JSZip.JSZipObject & {
-  _data: {
-    uncompressedSize: number;
-    compression: { uncompressWorker(): Worker };
-    getCompressedWorker(): Worker;
-  };
+  /** A plain promise of the empty string for a part that declares no bytes: JSZip never inflates it. */
+  _data:
+    | Promise<unknown>
+    | {
+        uncompressedSize: number;
+        compression: { uncompressWorker(): Worker };
+        getCompressedWorker(): Worker;
+      };
 };
 
 const refused = () => new DocxBudgetError("this Word document has a part that is not the size it declares; refusing to expand it");
@@ -38,11 +41,12 @@ export async function assertDocxSafeToExpand(buffer: ArrayBuffer): Promise<void>
     return;
   }
   for (const part of Object.values(zip.files) as LoadedPart[]) {
-    if (part.dir) continue;
-    const { uncompressedSize: declared, compression } = part._data;
+    if (part.dir || part._data instanceof Promise) continue;
+    const data = part._data;
+    const declared = data.uncompressedSize;
     await new Promise<void>((resolve, reject) => {
       let size = 0;
-      const worker = part._data.getCompressedWorker().pipe(compression.uncompressWorker());
+      const worker = data.getCompressedWorker().pipe(data.compression.uncompressWorker());
       worker
         .on("data", (chunk) => {
           size += chunk.data.length;

@@ -20,6 +20,14 @@ describe("docx budget against what JSZip really reads", () => {
     await expect(assertDocxSafeToExpand(buffer(await zipped()))).resolves.toBeUndefined();
   });
 
+  it("accepts a document with an empty part, which JSZip keeps in another form", async () => {
+    const zip = new JSZip();
+    zip.file("word/document.xml", "a");
+    zip.file("word/empty.xml", "");
+    const bytes = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+    await expect(assertDocxSafeToExpand(buffer(bytes))).resolves.toBeUndefined();
+  });
+
   it("refuses bytes before the archive, which JSZip would skip over", async () => {
     const bytes = await zipped();
     const shifted = new Uint8Array(bytes.length + 1);
