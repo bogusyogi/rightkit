@@ -20,8 +20,8 @@ use rightkit_agent_task_contract::{
     Thread,
 };
 use rightkit_db::{
-    migrate, migration_version, open_read_only, rollback_to_with_storage, stored_version_is_newer,
-    DbError, MigrateOptions, Migration, VersionStorage,
+    checkpoint_truncate, migrate, migration_version, open_read_only, rollback_to_with_storage,
+    stored_version_is_newer, DbError, MigrateOptions, Migration, VersionStorage,
 };
 use rightkit_job_queue::rusqlite::types::Type;
 use rightkit_job_queue::rusqlite::{
@@ -345,6 +345,38 @@ pub(crate) fn bump_epoch(conn: &Connection) -> JobResult<u64> {
     let next = current + 1;
     meta_set(conn, META_EPOCH, &next.to_string())?;
     Ok(next)
+}
+
+/// Tables that say how the journal works and hold nothing a person wrote: versions, counters, the owner epoch and the switches.
+const KEPT_BY_ERASE: [&str; 2] = ["pulse_journal_meta", rightkit_job_queue::OWNER_TABLE];
+
+/// Deletes every row but those of [`KEPT_BY_ERASE`], inside the caller's transaction. It goes by the tables the file has, so a table
+/// added later is erased too. No tombstone is written: sync must not carry this to another computer as deletions.
+pub(crate) fn erase_rows(conn: &Connection) -> JobResult<()> {
+    conn.execute_batch("PRAGMA defer_foreign_keys = ON")?;
+    let tables = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for table in tables {
+        if !KEPT_BY_ERASE.contains(&table.as_str()) {
+            conn.execute(&format!("DELETE FROM \"{table}\""), [])?;
+        }
+    }
+    Ok(())
+}
+
+/// Rewrites the file without the freed pages and empties the write-ahead log, so deleted rows cannot be read from the disk files.
+pub(crate) fn shrink(conn: &Connection) -> JobResult<()> {
+    conn.execute_batch("VACUUM")?;
+    let status = checkpoint_truncate(conn).map_err(schema_error)?;
+    if status.busy != 0 {
+        return Err(JobError::new(
+            "journal_busy",
+            "the journal is being read; the erased rows are not off the disk yet",
+        ));
+    }
+    Ok(())
 }
 
 // ---- events -------------------------------------------------------------------------------

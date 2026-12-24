@@ -922,6 +922,16 @@ impl Journal {
         Ok(next)
     }
 
+    /// Erases every task, record and event of the open journal, and their traces in its files: the wipe of a computer the owner
+    /// revoked. A running task is stopped by the loss of its row (`RunCtl::state`). Nothing is marked as deleted, so sync carries
+    /// none of it to another computer; stop the sync first. The versions, counters and switches stay, and the journal keeps working.
+    /// Safe to repeat: on an error the caller calls it again.
+    pub fn erase(&self) -> JobResult<()> {
+        let _gate = lock(&self.gate);
+        self.store.write(schema::erase_rows)?;
+        self.store.read(schema::shrink)
+    }
+
     /// `task.admission`: opens or closes admission (the drain switch a cutover uses before it
     /// replaces the engine or the host). It is persisted, so a restart keeps it. Closing
     /// refuses new tasks and leaves accepted ones running; it never interrupts one.
