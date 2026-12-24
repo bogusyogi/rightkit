@@ -1,6 +1,8 @@
 # Changelog
 ## 0.3.0
 
+- **Security:** an Allow such as `docs/*` let the agent write a link outside it, such as `CLAUDE.md` pointing into `docs`, and the write replaced the link. An Allow must now cover the link too. Not compiled.
+- **Security:** on Mac and Linux, `src/link/../key.png` was judged as `src/key.png` while a tool could open the file beside the link's target. Both are now judged: a Deny on either holds, an Allow must cover both. Not compiled.
 - **Security:** a file rule could be missed when the agent wrote the file another way: an absolute path for a relative rule or the reverse, `..`, `//`, `\`, a link, or a name Windows trims such as `private./key.txt`; an approval rule matching one way could hide a Deny matching another. Each rule is now judged on the file the disk opens, the first matching rule wins once, and the path as written can only make the answer stricter. Not compiled.
 - An Allow for a folder now covers its files however the call writes them (relative, absolute, `./`), and no longer a file a link there leads to, such as `src/link/key` when `src/link` points at `secrets`: the rules must allow that file too. Not compiled.
 - **Security:** a relative rule no longer counts the folders above the workspace when the call wrote a relative path. Not compiled.

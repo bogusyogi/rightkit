@@ -492,10 +492,30 @@ fn led_to(root: &std::path::Path, relative: &str) -> Option<String> {
     Some(collapsed(&disk_text(&led_to.to_string_lossy())))
 }
 
+/// Where `path` itself is, the folders above it followed, when its last name is a link.
+fn link_place(path: &std::path::Path) -> Option<String> {
+    // Without a closing slash, under which the link would be followed.
+    let path: std::path::PathBuf = path.components().collect();
+    if !std::fs::symlink_metadata(&path)
+        .ok()?
+        .file_type()
+        .is_symlink()
+    {
+        return None;
+    }
+    let folder = std::fs::canonicalize(path.parent()?).ok()?;
+    let place = folder.join(path.file_name()?);
+    Some(collapsed(&disk_text(&place.to_string_lossy())))
+}
+
 /// The ways to write `path`: the file the disk opens for it, links followed, and what the call
-/// wrote, each below the workspace and from the top of the disk. Nothing outside the workspace is
-/// looked up.
-fn path_names(root: &std::path::Path, path: &str) -> PathNames {
+/// wrote, each below the workspace and from the top of the disk. An absolute path outside the
+/// workspace is not looked up.
+///
+/// Also the other files the call may act on, each judged like a path of its own, so a Deny on any
+/// holds and an Allow must cover all: a link itself, which a write replaces, and, off Windows, the
+/// file a `..` after a link leads to when the tool hands the text to the disk.
+fn path_names(root: &std::path::Path, path: &str) -> (PathNames, Vec<PathNames>) {
     let configured = collapsed(&disk_text(&root.to_string_lossy()));
     let mut roots = vec![configured.clone()];
     if let Ok(real) = std::fs::canonicalize(root) {
@@ -546,7 +566,39 @@ fn path_names(root: &std::path::Path, path: &str) -> PathNames {
         Some(target) => spellings(target, None),
         None => spellings(&full, Some(&text)),
     };
-    PathNames { opened, named }
+    let mut others = Vec::new();
+    if !is_absolute(&text) || inside(&full, &roots).is_some() {
+        let mut written = vec![std::path::PathBuf::from(&full)];
+        // Windows takes `..` from the text, as `full` does.
+        if !cfg!(windows) && text.split('/').any(|part| part == "..") {
+            let walked = root.join(&text);
+            let real = |path: &std::path::Path| {
+                as_opened(path).map(|real| collapsed(&disk_text(&real.to_string_lossy())))
+            };
+            if let Some(there) = real(&walked) {
+                let here = real(&written[0]);
+                if here.is_none_or(|here| !same_name(&here, &there)) {
+                    others.push(there);
+                }
+            }
+            written.push(walked);
+        }
+        others.extend(
+            written
+                .iter()
+                .filter_map(|path| link_place(path))
+                .filter(|place| inside(place, &roots).is_some()),
+        );
+        others.dedup();
+    }
+    let others = others
+        .iter()
+        .map(|full| PathNames {
+            opened: spellings(full, None),
+            named: Vec::new(),
+        })
+        .collect();
+    (PathNames { opened, named }, others)
 }
 
 /// Whether an argument that usually names a command or a path names something else than the
@@ -605,7 +657,7 @@ impl RuleArguments {
             .iter()
             .filter_map(|path| {
                 let path = path.trim();
-                let names = path_names(workspace_root, path);
+                let (names, _) = path_names(workspace_root, path);
                 let below = names
                     .opened
                     .iter()
@@ -622,11 +674,28 @@ impl RuleArguments {
             .collect();
         self.read.paths.extend(linked);
         for values in [&mut self.read, &mut self.every] {
+            let mut others: Vec<PathNames> = Vec::new();
             values.names = values
                 .paths
                 .iter()
-                .map(|path| (path.clone(), path_names(workspace_root, path)))
+                .map(|path| {
+                    let (names, more) = path_names(workspace_root, path);
+                    others.extend(more);
+                    (path.clone(), names)
+                })
                 .collect();
+            for names in others {
+                let mut key = match names.opened.iter().find(|name| !is_absolute(name)) {
+                    Some(below) => format!("./{below}"),
+                    None => names.opened[0].clone(),
+                };
+                // A key of its own: `names_of` finds the names by it.
+                while values.paths.contains(&key) {
+                    key = format!("./{key}");
+                }
+                values.paths.push(key.clone());
+                values.names.push((key, names));
+            }
         }
     }
 

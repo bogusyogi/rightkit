@@ -206,6 +206,17 @@ impl Rule {
         tool_pattern_matches(pattern, &target.tool)
     }
 
+    /// Whether the rule matches the text of the call alone, a path without `.` and `..`.
+    fn holds_on_text(&self, target: &ToolRuleTarget, names: &PathNames) -> bool {
+        match self.file_argument(target) {
+            Some((arg_pattern, value)) => self.arg_matches(
+                &arg_pattern.replace('\\', "/"),
+                &crate::deny_globs::collapse_dots(value),
+            ),
+            None => self.holds(target, names),
+        }
+    }
+
     /// A deny or an ask that says nothing of the file that opens, and does of what the call wrote:
     /// the text itself, or another name of it.
     fn holds_only_as_written(&self, target: &ToolRuleTarget, names: &PathNames) -> bool {
@@ -727,6 +738,15 @@ impl RuleStore {
 
         // An ask for what the call wrote turns an allow, or no rule, into an ask.
         if found.is_none_or(|rule| rule.effect == PermissionDecision::Allow) {
+            // In the same order on the text alone: where that asks, the call still asks, also
+            // when the ask names the file that opens and the allow before it names only that.
+            let typed = precedence_order
+                .iter()
+                .flat_map(|source| self.rules.iter().filter(move |r| r.source == *source))
+                .find(|rule| compound_stages.is_none() && rule.holds_on_text(target, names));
+            if let Some(ask) = typed.filter(|rule| rule.effect == PermissionDecision::Ask) {
+                return Some(ask.clone());
+            }
             let ask = self.rules.iter().find(|r| {
                 r.effect == PermissionDecision::Ask && r.holds_only_as_written(target, names)
             });

@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.2.6
+- **Security:** through a linked folder, an earlier Allow for the file that opens hid a later Deny or Ask for what the call wrote, so it ran without a question. That Deny or Ask now holds, also an ABAC Deny of everything; an ABAC Allow written another way than the call (`./`, absolute) does not lift it. Not compiled.
+- **Security:** an ABAC Deny with a "not equal" exception was missed for a call through a link, such as `src/l` under a Deny on `src/`. It now holds. Not compiled.
+- An ABAC Deny or Ask on `src/` caught a link inside an earlier rule's `src/public/`. The earlier rule now comes first, as for other files. Not compiled.
 - **Security:** a Deny rule on a file was missed when the call wrote the file another way (`..`, `//`, `\`, another letter case, absolute for a relative rule or the reverse), and an approval rule that matched one way could hide it. File rules and ABAC `path`/`file` conditions are now judged on the spellings of the file that opens, first match once; what the call wrote can only make the answer stricter. New `PathNames`, `PolicyRequest::with_path_names` and `RuleStore::effective_match_for_file`. Not compiled.
 - **Security:** an Allow such as `src/*` covered `src/../secrets/key`. It now covers only the file that opens, however that file is written. Not compiled.
 - A relative rule or `contains` value such as `**/private/**` no longer counts folders above the workspace for a path written relative. Not compiled.

@@ -12,7 +12,8 @@ pub struct PathNames {
     /// Every rule is judged on these, and an Allow on nothing else.
     pub opened: Vec<String>,
     /// Other names for what the call wrote, such as the name of a link. A Deny or an Ask also
-    /// looks at these, so they can only make a decision stricter.
+    /// looks at these, so they can only make a decision stricter. Empty for a file the call did
+    /// not write: an ABAC rule then judges `opened` alone.
     pub named: Vec<String>,
 }
 

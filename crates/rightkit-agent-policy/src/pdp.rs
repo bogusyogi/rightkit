@@ -242,7 +242,7 @@ impl PolicyRule {
         match req.path_names() {
             Some((written, names)) => {
                 self.holds(req, written, &names.opened)
-                    || self.holds_only_as_written(req, written, &names)
+                    || self.holds_as_written(req, written, &names)
             }
             None => self.holds_as_text(req),
         }
@@ -287,20 +287,15 @@ impl PolicyRule {
             })
     }
 
-    /// A deny or an ask that says nothing of the file that opens, and does of what the call wrote:
-    /// the text itself, or another name of it. A rule without a path condition cannot, and a
-    /// "not equal" names no file.
-    fn holds_only_as_written(&self, req: &PolicyRequest, written: &str, names: &PathNames) -> bool {
-        let mut on_the_path = self
-            .conditions
-            .iter()
-            .filter(|condition| req.names_the_path(&condition.attribute, written))
-            .peekable();
+    /// A deny or an ask for what the call wrote: its text, whatever the file that opens says, or,
+    /// where the rule says nothing of that file, another name of it. A file the call did not
+    /// write has no name here, and no text to judge.
+    fn holds_as_written(&self, req: &PolicyRequest, written: &str, names: &PathNames) -> bool {
         self.effect != PermissionDecision::Allow
-            && on_the_path.peek().is_some()
-            && on_the_path.all(|condition| condition.op != CondOp::NotEq)
-            && !self.holds(req, written, &names.opened)
-            && (self.holds_as_typed(req, written) || self.holds(req, written, &names.named))
+            && !names.named.is_empty()
+            && (self.holds_as_typed(req, written)
+                || (!self.holds(req, written, &names.opened)
+                    && self.holds(req, written, &names.named)))
     }
 }
 
@@ -372,8 +367,9 @@ impl PolicyDecisionPoint {
     /// Return the rule that decides a request, if any.
     ///
     /// First-match-wins: the first rule whose tool and conditions match, each path condition
-    /// judged on the file the disk opens. What the call wrote can then only tighten: a path Deny
-    /// that matches it denies, and a path Ask turns an Allow (or no rule) into Ask. Used to
+    /// judged on the file the disk opens. What the call wrote can then only tighten: a Deny that
+    /// matches it denies, and such an Ask turns an Allow (or no rule) into Ask, unless an
+    /// earlier rule names what was written and so comes first. Used to
     /// surface `policy_source: "abac:<rule-id>"` in the permission verdict without losing the
     /// rule identity.
     pub fn matched_rule(&self, req: &PolicyRequest) -> Option<&PolicyRule> {
@@ -385,8 +381,11 @@ impl PolicyDecisionPoint {
             .iter()
             .find(|rule| rule.holds(req, written, &names.opened));
         let tighter = |effect| {
-            self.rules.iter().find(|rule| {
-                rule.effect == effect && rule.holds_only_as_written(req, written, &names)
+            self.rules.iter().enumerate().find_map(|(at, rule)| {
+                (rule.effect == effect
+                    && rule.holds_as_written(req, written, &names)
+                    && !self.shielded(at, req, written, &names))
+                .then_some(rule)
             })
         };
         match found.map(|rule| rule.effect) {
@@ -396,6 +395,22 @@ impl PolicyDecisionPoint {
                 .or_else(|| tighter(PermissionDecision::Ask))
                 .or(found),
         }
+    }
+
+    /// Whether what the call wrote never gets to the rule at `at`: an earlier Allow, or an Ask
+    /// that still asks, holds for each way of writing that the rule holds for.
+    fn shielded(&self, at: usize, req: &PolicyRequest, written: &str, names: &PathNames) -> bool {
+        let rule = &self.rules[at];
+        let typed = rule.holds_as_typed(req, written);
+        rule.holds(req, written, &names.named)
+            && self.rules[..at].iter().any(|earlier| {
+                let first = earlier.effect == PermissionDecision::Allow
+                    || (earlier.effect == PermissionDecision::Ask
+                        && earlier.holds_as_written(req, written, names));
+                first
+                    && earlier.holds(req, written, &names.named)
+                    && (!typed || earlier.holds_as_typed(req, written))
+            })
     }
 
     /// Evaluate and return the decision together with the matched rule id.
