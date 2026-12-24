@@ -122,12 +122,18 @@ fn v2_wire_reopens_and_retains_exact_ops_roster_and_checkpoint_floor() {
     let next_link = chain_link(&first_link, 2, &next.envelope_hash());
     {
         let host = client(scratch.db(), "rightpass", "synthetic-vault");
-        assert_eq!(host.roster_since(0).unwrap(), [root.clone()]);
+        assert_eq!(
+            host.roster_since(0).unwrap().as_slice(),
+            std::slice::from_ref(&root)
+        );
         assert_eq!(
             host.roster_append(&root).unwrap(),
             AppendOutcome::AlreadyPresent
         );
-        assert_eq!(host.checkpoints().unwrap(), [cp.clone()]);
+        assert_eq!(
+            host.checkpoints().unwrap().as_slice(),
+            std::slice::from_ref(&cp)
+        );
         host.checkpoint_put(&cp).unwrap();
         assert_eq!(
             host.ops_push(&[PushItem {
