@@ -13,6 +13,27 @@ pub struct Gate<'a> {
     pub read_only: bool,
 }
 
+/// Which engines serve a method of a family with its own rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Served {
+    /// The method changes things: [`Gate::changes`] refuses it on a read-only engine and refuses
+    /// a preview of it.
+    ByOwningEngineOnly,
+    /// The method only reads: a read-only engine serves it too, and a preview of it is the call.
+    AlsoByReadOnlyEngine,
+}
+
+impl Served {
+    /// By whether the method changes things.
+    pub fn by_effect(changes_things: bool) -> Served {
+        if changes_things {
+            Served::ByOwningEngineOnly
+        } else {
+            Served::AlsoByReadOnlyEngine
+        }
+    }
+}
+
 /// Method lists a bare call (no caller label, no origin) is refused for, in this order.
 #[derive(Clone, Copy, Debug)]
 pub struct Gated<'a> {
@@ -54,13 +75,13 @@ impl Gate<'_> {
     }
 
     /// The checks of a bare call in a method family with its own rules: `resident` names the
-    /// method only the resident engine serves and why, and a method that `changes` things passes
-    /// [`Gate::changes`].
+    /// method only the resident engine serves and why, and `served` says which engines serve
+    /// this one.
     pub fn family(
         &self,
         method: &str,
         resident: Option<(&str, &str)>,
-        changes: bool,
+        served: Served,
         dry_run: bool,
     ) -> JobResult<()> {
         if let Some((_, why)) = resident.filter(|(only, _)| *only == method) {
@@ -69,10 +90,10 @@ impl Gate<'_> {
                 format!("{method} is served only on the resident engine, {why}"),
             ));
         }
-        if changes {
-            return self.changes(method, dry_run);
+        match served {
+            Served::ByOwningEngineOnly => self.changes(method, dry_run),
+            Served::AlsoByReadOnlyEngine => Ok(()),
         }
-        Ok(())
     }
 
     /// The refusal of an owner-surface method.
@@ -196,18 +217,22 @@ mod tests {
             ..GATE
         };
         let resident = Some(("f.act", "which knows the caller"));
-        let refused = OWNER.family("f.act", resident, true, false).unwrap_err();
+        let (change, read) = (Served::by_effect(true), Served::by_effect(false));
+        assert_eq!(change, Served::ByOwningEngineOnly);
+        assert_eq!(read, Served::AlsoByReadOnlyEngine);
+        let refused = OWNER.family("f.act", resident, change, false).unwrap_err();
         assert_eq!(refused.code, "resident_required");
-        assert!(OWNER.family("f.list", resident, false, true).is_ok());
+        assert!(OWNER.family("f.list", resident, read, true).is_ok());
+        assert!(GATE.family("f.list", resident, read, false).is_ok());
         assert_eq!(
             OWNER
-                .family("f.set", resident, true, true)
+                .family("f.set", resident, change, true)
                 .unwrap_err()
                 .code,
             "dry_run_unsupported"
         );
         assert_eq!(
-            GATE.family("f.set", None, true, false).unwrap_err().code,
+            GATE.family("f.set", None, change, false).unwrap_err().code,
             "read_only"
         );
     }
