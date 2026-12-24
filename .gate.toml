@@ -1072,7 +1072,7 @@ dir = "packages/release"
 kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/ci"]
 b = ["node --check bin/rightkit-gate.mjs"]
-tests = ["node --test apple-profile-renew.test.mjs ios-package-recipe.test.mjs ios-testflight.test.mjs model-delivery-preflight.test.mjs release-refusals.e2e.test.mjs"]
+tests = ["node --test apple-profile-renew.test.mjs ios-package-recipe.test.mjs ios-testflight.test.mjs model-delivery-preflight.test.mjs release-refusals.e2e.test.mjs sign-half.test.mjs sign-half-review.test.mjs nsis-payload.test.mjs nsis-in-place-rollback.test.mjs private-dev-entry.test.mjs"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"%GATE_TARGET_DIR%\\rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"$GATE_TARGET_DIR/rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },

@@ -1,5 +1,8 @@
 # Changelog
 ## 0.6.120-rc.37
+- Fixed: `package` for Windows refuses a checkout whose `bundle.resources` are not the files `build-app` recorded (path and SHA-256). A stored app without that record needs `gate build` again.
+- Fixed: every member of the finished NSIS installer is opened before it is signed: the private dev entry is refused, and programs and DLLs with no valid signature are named in a warning and in the packaging evidence. Disk images held as bytes are opened on a Mac.
+- Fixed: the shipped NSIS template upgrades all or nothing: a file in use stops it before anything changes, and a failed, cancelled or killed install puts the previous files back.
 - Fixed: when the tag did not exist yet, a GitHub release was created on the branch head, not on the commit it was sealed from, so the tag and source archives could show other code than the binaries. It is now created at the sealed commit. A tag that already exists elsewhere is not yet refused. Not compiled. (audit rightpass-009-5)
 - Fixed: a `registryMax` in `ownership-mandatory-set.json` left behind its `min` was caught only by a unit test; RightKit's preflight now refuses it (`mandatory-floors`, bogusyogi/rightkit#2111). Not compiled.
 - Fixed: the RightKit drift report and `rightkit-drift.mjs --apply` skipped pre-release pins such as `0.6.120-rc.5`, and raising `0.6.120` could also rewrite an `-rc` pin of it. Pre-release pins are now read, ordered by their number and written whole. Not compiled.

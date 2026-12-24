@@ -102,8 +102,10 @@ test("every member of the installer is looked at: unsigned DLLs are named, NSIS'
   assert.match(result.said.join("\n"), /runtime\/vendor\.dll/);
 });
 
-test("an unsigned executable anywhere in the installer is refused by name", () => {
-  assert.throws(() => inspect({ "app.exe": "SIGNED", "runtime/whisper-cli.exe": "plain", "runtime/b.EXE": "plain" }), (error) => error.code === "TAURI_AUTHENTICODE_PAYLOAD_UNSIGNED_EXECUTABLE" && /runtime\/whisper-cli\.exe/.test(error.message) && /runtime\/b\.EXE/.test(error.message));
+test("an unsigned program anywhere in the installer is named in a warning and kept for the evidence", () => {
+  const result = inspect({ "app.exe": "SIGNED", "runtime/whisper-cli.exe": "plain", "runtime/b.EXE": "plain" });
+  assert.deepEqual(result.unsignedExes, ["runtime/b.EXE", "runtime/whisper-cli.exe"]);
+  assert.match(result.said.join("\n"), /WARNING.*runtime\/b\.EXE, runtime\/whisper-cli\.exe/);
 });
 
 test("a member that carries the private dev entry is refused, whatever it is called", () => {
