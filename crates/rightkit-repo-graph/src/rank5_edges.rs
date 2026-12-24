@@ -343,6 +343,8 @@ pub struct ExistingEdge {
     pub name: String,
     pub site_path: String,
     pub site_line: u32,
+    /// Zero-based column of the name, as [`Site::column`], when the store has it.
+    pub site_column: Option<u32>,
     pub rank: u8,
 }
 
@@ -403,6 +405,9 @@ pub fn reconcile(bound: &[BoundEdge], existing: &[ExistingEdge]) -> Reconciliati
             } else if held.rank < RANK
                 && edge.source.is_some()
                 && held.name == edge.target_name
+                && held
+                    .site_column
+                    .is_none_or(|column| column == edge.site.column)
                 && !held.target.as_deref().is_some_and(|target| {
                     confirmed_targets.contains(&(edge.site.path.as_str(), edge.site.line, target))
                 })
@@ -521,6 +526,7 @@ mod tests {
             name: "f".into(),
             site_path: "b.py".into(),
             site_line: 5,
+            site_column: None,
             rank: 2,
         }];
         assert_eq!(reconcile(&bound.edges, &promote).promote, vec!["e1"]);
@@ -556,6 +562,7 @@ mod tests {
             name: name.into(),
             site_path: "a.py".into(),
             site_line: 1,
+            site_column: None,
             rank: 2,
         });
         let outcome = reconcile(&bound, &held);
@@ -563,5 +570,21 @@ mod tests {
         assert!(outcome.remove.is_empty());
         // One confirmation alone says nothing about the other name.
         assert!(reconcile(&bound[..1], &held).remove.is_empty());
+
+        // `a.run(); b.run()` with only the first confirmed: the column tells
+        // the second `run` from the first.
+        let second = ExistingEdge {
+            name: "foo".into(),
+            site_column: Some(10),
+            ..held[1].clone()
+        };
+        assert!(reconcile(&bound[..1], std::slice::from_ref(&second))
+            .remove
+            .is_empty());
+        let first = ExistingEdge {
+            site_column: Some(0),
+            ..second
+        };
+        assert_eq!(reconcile(&bound[..1], &[first]).remove, vec!["bar"]);
     }
 }

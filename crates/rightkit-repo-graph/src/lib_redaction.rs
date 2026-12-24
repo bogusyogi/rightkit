@@ -26,7 +26,7 @@ fn secret_value() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r#"(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{30,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY[A-Z ]*-----|\z)|Bearer\s+[^\s"',}\]]+|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{3,}\.[A-Za-z0-9._~/+=-]{5,})"#,
+            r#"(?:gh[pousr]_[A-Za-z0-9_.-]{20,}|github_pat_[A-Za-z0-9_]{30,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY[A-Z ]*-----|\z)|Bearer\s+[^\s"',}\]]+|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{3,}\.[A-Za-z0-9._~/+=-]{5,})"#,
         )
         .unwrap()
     })
@@ -47,12 +47,13 @@ fn secret_raw_base64_40() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"\b[A-Za-z0-9/+=]{40}\b").unwrap())
 }
 
-/// An `Authorization:` header up to the end of its line, or to a quote that
-/// closes a string around the whole header.
+/// An `Authorization:` header up to the end of its line, a quote left open
+/// included, or to a quote that ends the line and so closes a string around the
+/// whole header.
 fn authorization_line() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r#"(?i)(\bauthorization:[ \t]*)(?:[^\r\n"']|"[^"\r\n]*"|'[^'\r\n]*')+"#).unwrap()
+        Regex::new(r#"(?i)(\bauthorization:[ \t]*)(?:[^\r\n"']|"[^"\r\n]*"|"[^"\r\n]+|'[^'\r\n]*'|'[^'\r\n]+)+"#).unwrap()
     })
 }
 
@@ -170,6 +171,16 @@ mod tests {
         );
         let run = format!("{}=", "a".repeat(39));
         assert_eq!(redacted(&format!("KEY_{run} end")), "KEY_[REDACTED] end");
+    }
+
+    #[test]
+    fn an_installation_token_and_an_unclosed_quote_keep_no_credential() {
+        let token = format!("ghs_{}_eyJhbGci.eyJpc3Mi.c2ln-bmF0", "1".repeat(20));
+        assert_eq!(redacted(&format!("use {token} now")), "use [REDACTED] now");
+        assert_eq!(
+            redacted("Authorization: \"Basic dXNlcg\nnext"),
+            "Authorization: [REDACTED]\nnext"
+        );
     }
 
     #[test]

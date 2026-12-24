@@ -583,13 +583,62 @@ fn note_ceiling(omissions: &mut Vec<Value>, reason: &str, count: Option<usize>) 
     }
 }
 
+/// The shortest `from -> to` path, visiting each node once and so spending no
+/// edge budget: the enumeration below can run out before it reaches the one
+/// child that leads to `to`.
+fn shortest_path<'a>(
+    by_source: &BTreeMap<&str, Vec<&'a GraphEdge>>,
+    from: &str,
+    to: &str,
+    limits: Limits,
+    context: &RequestContext,
+) -> Result<Option<(Vec<String>, Vec<&'a GraphEdge>)>, BlueprintError> {
+    let mut reached_by: HashMap<String, &'a GraphEdge> = HashMap::new();
+    let mut queue = VecDeque::from([(from.to_owned(), 0usize)]);
+    while let Some((node, hops)) = queue.pop_front() {
+        check(context)?;
+        if node == to {
+            let mut node_ids = vec![node];
+            let mut edges = Vec::new();
+            let mut at = to;
+            while at != from {
+                let Some(&edge) = reached_by.get(at) else {
+                    break;
+                };
+                edges.push(edge);
+                at = edge.source.as_str();
+                node_ids.push(at.to_owned());
+            }
+            node_ids.reverse();
+            edges.reverse();
+            return Ok(Some((node_ids, edges)));
+        }
+        if hops >= limits.path_len || hops + 1 >= limits.nodes {
+            continue;
+        }
+        let targeted = by_source
+            .get(node.as_str())
+            .into_iter()
+            .flatten()
+            .filter_map(|&edge| edge.target.as_ref().map(|next| (edge, next)));
+        for (edge, next) in targeted.take(limits.fanout) {
+            if next != from && !reached_by.contains_key(next) {
+                reached_by.insert(next.clone(), edge);
+                queue.push_back((next.clone(), hops + 1));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Bounded enumeration of alternative `from -> to` paths, mirroring the
 /// bound discipline of `blueprint/src/graph/recall-circuit.mjs`'s BFS
 /// (node/edge/fanout/path-length/path-count ceilings, each receipted as a
 /// typed omission) but targeted at a fixed destination instead of open
 /// frontier exploration, so more than the single BFS-first path can be
-/// collected and ranked. Breadth-first, so the shared edge budget is spent on
-/// short paths before long ones. `from == to` matches immediately with an empty
+/// collected and ranked. The shortest path is found first, then the search is
+/// breadth-first, so the shared edge budget is spent on short paths before long
+/// ones. `from == to` matches immediately with an empty
 /// edge list, exactly like the prior single-path BFS.
 fn enumerate_paths<'a>(
     generation: &'a GraphGeneration,
@@ -619,6 +668,7 @@ fn enumerate_paths<'a>(
         visited: BTreeSet<String>,
     }
     let max_paths = limits.paths.max(1);
+    results.extend(shortest_path(&by_source, from, to, limits, context)?);
     let mut queue = VecDeque::from([Frame {
         node: from.to_owned(),
         node_ids: vec![from.to_owned()],
@@ -629,6 +679,15 @@ fn enumerate_paths<'a>(
     while let Some(frame) = queue.pop_front() {
         check(context)?;
         if frame.node == to {
+            let listed = results.iter().any(|(_, edges)| {
+                edges
+                    .iter()
+                    .map(|edge| &edge.id)
+                    .eq(frame.edge_ids.iter().map(|edge| &edge.id))
+            });
+            if listed {
+                continue;
+            }
             if results.len() < max_paths {
                 results.push((frame.node_ids.clone(), frame.edge_ids.clone()));
             } else {
@@ -3728,7 +3787,7 @@ mod tests {
     fn node(id: &str) -> GraphNode {
         GraphNode {
             id: id.into(),
-            kind: "function".into(),
+            kind: "symbol".into(),
             path: Some("src/a.rs".into()),
             name: Some(id.into()),
             generation_id: GENERATION.into(),
@@ -3822,6 +3881,21 @@ mod tests {
             .filter(|item| item["reason"] == "edge_ceiling")
             .count();
         assert_eq!(ceilings, 1);
+    }
+
+    #[test]
+    fn a_short_path_is_found_when_the_budget_ends_before_its_middle_node() {
+        let generation = graph(
+            &["a", "b", "c", "d", "e"],
+            &[("a", "b"), ("a", "c"), ("b", "e"), ("c", "d")],
+        );
+        let answer = ask(
+            &generation,
+            Operation::Path,
+            json!({"from": "a", "to": "d", "maxEdges": 3}),
+        );
+        assert_eq!(answer["found"], json!(true));
+        assert_eq!(answer["edges"].as_array().expect("edges").len(), 2);
     }
 
     #[test]
