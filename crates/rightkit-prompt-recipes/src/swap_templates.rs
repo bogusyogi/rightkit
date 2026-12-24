@@ -122,22 +122,48 @@ fn load(ctx: &Context, id: &str) -> RecipeResult<Value> {
         .map_err(|e| RecipeError::new("template_invalid", format!("{id}: {e}")))
 }
 
+/// One stored template's document, or why its `template.json` cannot be read.
+fn read_template(path: &Path) -> Result<Value, String> {
+    let body =
+        fs::read_to_string(path).map_err(|e| format!("template.json could not be read: {e}"))?;
+    serde_json::from_str(&body).map_err(|e| format!("template.json is not valid JSON: {e}"))
+}
+
+/// Every stored template that reads, sorted, plus a diagnostic for each folder that does not: an
+/// unreadable template is listed under `unreadable`, never dropped without a word. A missing store
+/// is an empty list; any other failure to read the store is one diagnostic with no id.
 fn list(ctx: &Context) -> Value {
-    let mut out: Vec<Value> = fs::read_dir(root(ctx))
-        .map(|rd| {
-            rd.flatten()
-                .filter_map(|e| fs::read_to_string(e.path().join("template.json")).ok())
-                .filter_map(|b| serde_json::from_str(&b).ok())
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut out: Vec<Value> = Vec::new();
+    let mut unreadable: Vec<Value> = Vec::new();
+    match fs::read_dir(root(ctx)) {
+        Ok(rd) => {
+            for entry in rd.flatten() {
+                let folder = entry.path();
+                if !folder.is_dir() {
+                    continue;
+                }
+                let id = entry.file_name().to_string_lossy().into_owned();
+                match read_template(&folder.join("template.json")) {
+                    Ok(doc) => out.push(doc),
+                    Err(message) => unreadable
+                        .push(json!({"id": id, "code": "template_unreadable", "message": message})),
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => unreadable.push(json!({
+            "id": null,
+            "code": "templates_unreadable",
+            "message": format!("the templates folder could not be read: {e}"),
+        })),
+    }
     out.sort_by(|a, b| {
         a["created_at"]
             .as_str()
             .cmp(&b["created_at"].as_str())
             .then(a["id"].as_str().cmp(&b["id"].as_str()))
     });
-    json!({"ok": true, "templates": out, "unserved_routes": unserved()})
+    json!({"ok": true, "templates": out, "unreadable": unreadable, "unserved_routes": unserved()})
 }
 
 fn unserved() -> Value {
@@ -470,6 +496,12 @@ fn video_request(
 /// `templates.swap_preflight`: template + slot media -> a priced, unapproved template draft.
 /// Route: explicit `provider`+`model`, else the template's default model, else the cheapest
 /// candidate by the engine's dry-run estimate.
+/// The dry run's price in USD. A dry run without a numeric `est_usd` gives no price: such a route
+/// is not usable and never wins as the cheapest (it used to be priced at the largest number).
+fn priced_usd(estimate: &Value) -> Option<f64> {
+    estimate["est_usd"].as_f64()
+}
+
 fn swap_preflight(ctx: &Context, input: &Value) -> RecipeResult<Value> {
     let id = text(input, "template_id")
         .or_else(|| text(input, "id"))
@@ -551,11 +583,16 @@ fn swap_preflight(ctx: &Context, input: &Value) -> RecipeResult<Value> {
                 .map(|e| (r, e))
                 .map_err(|e| e.message)
         }) {
-            Ok((r, e)) => {
-                let usd = e["est_usd"].as_f64().unwrap_or(f64::MAX);
-                considered.push(json!({"route": label, "est_usd": e["est_usd"], "usable": true}));
-                priced.push((usd, r));
-            }
+            Ok((r, e)) => match priced_usd(&e) {
+                Some(usd) => {
+                    considered
+                        .push(json!({"route": label, "est_usd": e["est_usd"], "usable": true}));
+                    priced.push((usd, r));
+                }
+                None => considered.push(
+                    json!({"route": label, "usable": false, "reason": "the dry run gave no price"}),
+                ),
+            },
             Err(why) => considered.push(json!({"route": label, "usable": false, "reason": why})),
         }
     }
@@ -722,6 +759,45 @@ mod tests {
         )
         .unwrap();
         assert_eq!(local["template"]["name"], "a");
+    }
+
+    #[test]
+    fn an_unreadable_template_is_listed_under_unreadable_not_dropped() {
+        let c = ctx("unreadable");
+        let base = file(&c, "scene.png");
+        save(
+            &c,
+            &json!({"name": "Beach", "base": {"path": base}, "prompt": "p"}),
+        )
+        .unwrap();
+        let broken = root(&c).join("broken");
+        fs::create_dir_all(&broken).unwrap();
+        fs::write(broken.join("template.json"), b"{not json").unwrap();
+        fs::create_dir_all(root(&c).join("empty")).unwrap();
+        let listed = list(&c);
+        let ids: Vec<&str> = listed["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["id"].as_str())
+            .collect();
+        assert_eq!(ids, ["beach"], "the readable template is still listed");
+        let bad = listed["unreadable"].as_array().unwrap();
+        let mut bad_ids: Vec<&str> = bad.iter().filter_map(|d| d["id"].as_str()).collect();
+        bad_ids.sort_unstable();
+        assert_eq!(bad_ids, ["broken", "empty"]);
+        assert!(bad
+            .iter()
+            .all(|d| d["code"] == "template_unreadable"
+                && !d["message"].as_str().unwrap().is_empty()));
+    }
+
+    #[test]
+    fn a_candidate_without_a_price_is_not_usable() {
+        assert_eq!(priced_usd(&json!({"est_usd": 0.04})), Some(0.04));
+        assert_eq!(priced_usd(&json!({"est_usd": null})), None);
+        assert_eq!(priced_usd(&json!({"est_usd": "0.04"})), None);
+        assert_eq!(priced_usd(&json!({})), None);
     }
 
     #[test]

@@ -28,6 +28,9 @@
 
 ## Unreleased
 
+- Added `brand_commands` (feature `commands`): `studio.brands.list`, `studio.brands.get` and `studio.brands.infer` over the catalogue the host registers with `rightkit_media_gen::gallery::set_brand_catalog`; the host's own brand data and startup call stay in the app. Written, not compiled.
+- Fixed: a swap candidate whose dry run gave no `est_usd` was priced at the largest number and offered as usable; it is now `usable: false` with reason "the dry run gave no price". Written, not compiled.
+- Fixed: `templates.list` dropped a template whose `template.json` could not be read, with no word; it now lists such folders under `unreadable` (`code`, `message`) and still lists the rest. Written, not compiled.
 - Draft approvals (`issue`, `gate`, `consume`, `approval_fields`) come from `rightkit-media-gen-approvals` 0.1.0, where the GenRight approvals moved when `rightkit-approvals` 0.2.0 became the one approvals core (decision 3 of the 2026-11-11 shape review, taken on the recommended option, pending the owner's confirmation). Same calls, same records; a challenge issued before the move is not read (the app asks for a new one).
 - Unit tests and debug-assertion switches removed (Adrian, 2026-11-03: end-to-end tests only; no debug assertions). Release behaviour unchanged.
 
