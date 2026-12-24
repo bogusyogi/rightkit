@@ -462,7 +462,8 @@ async fn list_branches(workspace_root: &str) -> CommandRecord {
     list_git(workspace_root, &listing).await
 }
 
-/// One branch a line, as `git branch --all` prints it: `* main`, `  remotes/origin/main`.
+/// One branch a line, close to `git branch --all`: `* main`, `  remotes/origin/main`. No line for a
+/// detached HEAD, and no `+` for a branch checked out in another worktree.
 const BRANCH_LINE: &str = "--format=%(HEAD) %(if:equals=refs/heads)%(refname:rstrip=-2)%(then)%(refname:lstrip=2)%(else)%(refname:lstrip=1)%(end)";
 
 async fn list_branches_handler(
@@ -2225,7 +2226,9 @@ mod worktree_sandbox_tests {
 
 #[cfg(test)]
 mod worktree_listing_tests {
-    use super::{list_branches, list_git};
+    #[cfg(unix)]
+    use super::list_branches;
+    use super::list_git;
 
     #[tokio::test]
     async fn a_worktree_outside_the_folder_is_listed() {

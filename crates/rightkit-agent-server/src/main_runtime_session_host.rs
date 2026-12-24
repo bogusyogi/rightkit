@@ -1129,6 +1129,16 @@ pub(crate) fn governed_child_process_launcher_writing(
     governed_launcher(rightkit_agent_coding_tools::shell::WriteGrantSandboxAdapter::new(folder))
 }
 
+/// [`governed_child_process_launcher`] for a sandbox root that a worktree's `.git` file named: refused
+/// when a link took its place.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn governed_child_process_launcher_at_settled_root(
+) -> Result<Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>, String> {
+    governed_launcher(
+        rightkit_agent_coding_tools::shell::WriteGrantSandboxAdapter::at_settled_root(),
+    )
+}
+
 fn governed_launcher(
     adapter: impl rightkit_sandbox::execution::ProcessLaunchAdapter + 'static,
 ) -> Result<Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter>, String> {

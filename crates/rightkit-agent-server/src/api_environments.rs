@@ -1149,11 +1149,14 @@ pub(crate) struct ManagedProcessOutput {
 /// it fail with "not a git repository", so the sandbox root is the source repository (which
 /// contains the worktree) while the process still runs in the worktree.
 pub(crate) fn managed_sandbox_root(workspace_root: &str) -> String {
+    worktree_source(workspace_root).unwrap_or_else(|| workspace_root.to_string())
+}
+
+fn worktree_source(workspace_root: &str) -> Option<String> {
     rightkit_agent_coding_tools::repository_root::linked_worktree_source(std::path::Path::new(
         workspace_root,
     ))
     .map(|source| source.to_string_lossy().into_owned())
-    .unwrap_or_else(|| workspace_root.to_string())
 }
 
 pub(crate) async fn run_managed_process(
@@ -1177,9 +1180,17 @@ pub(crate) async fn run_managed_process_with_timeout(
     timeout: std::time::Duration,
 ) -> Result<ManagedProcessOutput, String> {
     use rightkit_sandbox::execution::{CommandLaunchSpec, ProcessLaunchContext};
-    let adapter = crate::main_runtime::governed_child_process_launcher()
-        .map_err(|error| format!("managed process launch policy unavailable: {error}"))?;
-    let sandbox_root = managed_sandbox_root(workspace_root);
+    let source = worktree_source(workspace_root);
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let adapter = match &source {
+        Some(_) => crate::main_runtime::governed_child_process_launcher_at_settled_root(),
+        None => crate::main_runtime::governed_child_process_launcher(),
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let adapter = crate::main_runtime::governed_child_process_launcher();
+    let adapter =
+        adapter.map_err(|error| format!("managed process launch policy unavailable: {error}"))?;
+    let sandbox_root = source.unwrap_or_else(|| workspace_root.to_string());
     let mut child = adapter
         .spawn(CommandLaunchSpec {
             program: program.to_string(),

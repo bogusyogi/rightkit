@@ -35,20 +35,22 @@ pub fn linked_worktree_data(worktree: &Path) -> Option<PathBuf> {
     (back.canonicalize().ok()? == marker.canonicalize().ok()?).then_some(data)
 }
 
-/// The repository a linked worktree belongs to: the folder that holds its `.git`. The sandbox of a
-/// process in the worktree is opened to this folder, so an agent must not be able to choose one it
-/// cannot write already. Where it can write, it can make the whole layout: there the shared folder has
-/// to be a `.git`, because the folder that holds that is writable too.
+/// The repository a linked worktree belongs to: the folder that holds its `.git`, or the shared folder
+/// itself when that is not a `.git` (a bare repository, a submodule). The sandbox of a process in the
+/// worktree is opened to this folder, and an agent can make the whole layout wherever it can write. So
+/// the parent of a folder that is not a `.git` is never named, nor a folder inside the worktree. An
+/// agent can still replace the folder with a link later: launch with
+/// `shell::WriteGrantSandboxAdapter::at_settled_root`, which refuses that.
 pub fn linked_worktree_source(workspace: &Path) -> Option<PathBuf> {
     let data = linked_worktree_data(workspace)?;
     let common = data.parent()?.parent()?;
     let own = rightkit_fs::canonicalize_plain(workspace).ok()?;
-    if common.file_name()? != ".git"
-        && (common.starts_with(own) || in_open_temporary_folder(common))
-    {
-        return None;
-    }
-    common.parent().map(Path::to_path_buf)
+    let source = if common.file_name()? == ".git" {
+        common.parent()?
+    } else {
+        common
+    };
+    (!source.starts_with(own)).then(|| source.to_path_buf())
 }
 
 /// The temporary folders `rightkit_sandbox::seatbelt` lets every write-confined process write to.
@@ -276,6 +278,16 @@ mod repository_root_tests {
         point_at(&own);
         std::fs::write(own.join("gitdir"), format!("{}\n", marker.display())).unwrap();
         assert_eq!(linked_worktree_source(&workspace), None);
+        // The same with a `.git` it made in the workspace.
+        let inner = workspace.join("x/.git/worktrees/evil");
+        point_at(&inner);
+        std::fs::write(inner.join("gitdir"), format!("{}\n", marker.display())).unwrap();
+        assert_eq!(linked_worktree_source(&workspace), None);
+        // A shared folder beside the workspace that is no `.git`: that folder, never its parent.
+        let beside = root.join("bare/worktrees/evil");
+        point_at(&beside);
+        std::fs::write(beside.join("gitdir"), format!("{}\n", marker.display())).unwrap();
+        assert_eq!(linked_worktree_source(&workspace), Some(root.join("bare")));
         // A real repository that does not know the workspace.
         let other = root.join("other/.git/worktrees/wt");
         point_at(&other);
