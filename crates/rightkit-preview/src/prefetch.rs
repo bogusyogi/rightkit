@@ -282,7 +282,6 @@ fn decode_worker(context: Worker) {
         } else {
             PREFETCH_AHEAD_PAUSED
         };
-        let mut produced = 0u32;
         for f in head..(head + ahead).min(total) {
             // The playhead may have moved mid-pass: don't feed pixels or
             // requests for frames already behind it. Pixels for the head
@@ -306,11 +305,8 @@ fn decode_worker(context: Worker) {
                     if bus.get(&texture_id).is_some() {
                         continue;
                     }
-                    let dt = Instant::now();
                     match decoder.produce_pixels(req, output_size, None) {
                         Ok((px, w, h)) => {
-                            produced += 1;
-                            eprintln!("decode f={f} req={texture_id} {:?}", dt.elapsed());
                             bus.insert(texture_id, BusPixels { px, w, h });
                         }
                         Err(e) => {
@@ -346,7 +342,6 @@ fn decode_worker(context: Worker) {
                 }
             }
         }
-        eprintln!("decode pass: head={head} produced={produced}");
         thread::sleep(Duration::from_millis(3));
     }
 }
@@ -389,11 +384,6 @@ fn render_worker(context: Worker) {
             thread::sleep(Duration::from_millis(3));
             continue;
         };
-        eprintln!(
-            "pop f={} head={}",
-            req.key.frame,
-            head_frame(&snapshot, &shared)
-        );
         let cached = cache
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -412,11 +402,9 @@ fn render_worker(context: Worker) {
                 .finish(req.key.frame, true);
             continue;
         }
-        let t = Instant::now();
         let ok =
             match block_on(compositor.render_frame_rgba(&snapshot, req.key.frame, &mut decoder)) {
                 Ok((px, _w, _h, _c)) => {
-                    eprintln!("render done f={} {:?}", req.key.frame, t.elapsed());
                     let byte_len = px.len();
                     cache
                         .lock()

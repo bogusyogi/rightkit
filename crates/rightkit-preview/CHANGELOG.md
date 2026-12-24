@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unpublished)
 
+- No trace line per frame on stderr any more (moved from CutRight, `claude/audit2-fix` 2cf94ff). Error lines stay.
+
 - New crate, moved from CutRight's desktop shell: the preview session, its frame prefetch and audio, the `playback_*`, `media_scope_allow` and `reveal_path` commands and the `rightkit-playback` host. Command names, payloads and the frame layout are unchanged. Not compiled.
 - Security fix: the page could grant itself any path, recursively, to the asset protocol, reveal and playback. A path is now granted only when the person picked or dropped it (or it is app data), or it lies in a project folder under the app's projects folder or one the person said yes to. Any other project folder is asked about once, in a dialog the app words and the page cannot answer. Nothing in a project file admits its folder. `playback_open` and `playback_refresh_finishing` need the same right.
 - Security fix: `playback_open` took a tools folder from the page, which chose the title font. It takes none now.
