@@ -230,7 +230,8 @@ export interface AppFields {
   savedSearches: SavedSearch[];
   counts: UnreadCounts;
   draftCount: number;
-  showImages: boolean;
+  /** The reader's choice for the open conversation; null while the rule for each sender decides. */
+  showImages: boolean | null;
   reloadKey: number;
   selected: globalThis.Set<string>;
   destructiveOn: boolean;

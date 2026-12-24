@@ -1,4 +1,4 @@
-import { resolveImageRule, imageBase } from "../../../lib/imageTrust.js";
+import { imageBase } from "../../../lib/imageTrust.js";
 import {
   getThread,
   inlineImageRefs,
@@ -7,9 +7,32 @@ import {
   threadLabels,
   trustCheck,
   unreadCounts,
+  type ThreadMessage,
+  type TrustLevel,
+  type TrustReport,
   type Thread,
 } from "../../../lib/ipc.js";
 import type { StoreGet } from "../../mk.js";
+
+const TRUST_RANK: Record<TrustLevel, number> = { info: 0, warn: 1, danger: 2 };
+
+/** The trust check of the newest message of every other sender, as one report: a later message in a
+ *  known conversation is checked like the first. Null when nothing could be checked. */
+async function trustOfSenders(msgs: ThreadMessage[], accountId: string): Promise<TrustReport | null> {
+  const newest = new Map<string, ThreadMessage>();
+  for (const m of msgs) {
+    if (!m.draft && m.from_addr.toLowerCase() !== accountId.toLowerCase()) newest.set(m.from_addr.toLowerCase(), m);
+  }
+  const reports = await Promise.all(
+    [...newest.values()].map((m) => trustCheck(m.from_addr, m.from_name, m.reply_to, m.body).catch(() => null)),
+  );
+  const found = reports.filter((r) => r !== null);
+  if (found.length === 0) return null;
+  return {
+    level: found.reduce<TrustLevel>((worst, r) => (TRUST_RANK[r.level] > TRUST_RANK[worst] ? r.level : worst), "info"),
+    findings: found.flatMap((r) => r.findings),
+  };
+}
 
 export async function openThreadAction(get: StoreGet, t: Thread) {
   const s = get();
@@ -21,7 +44,7 @@ export async function openThreadAction(get: StoreGet, t: Thread) {
     );
   };
   void s.loadSendAs(t.account_id);
-  s.setShowImages(s.imagePolicy);
+  s.setShowImages(null);
   s.setMoreOpenIdx(null);
   s.setLabelPickerOpen(false);
   s.setMsgAttach({});
@@ -73,23 +96,9 @@ export async function openThreadAction(get: StoreGet, t: Thread) {
           })
           .catch(() => {});
       });
-    const rule = msgs[0]?.from_addr
-      ? resolveImageRule(
-          msgs[0].from_addr,
-          s.senderImageTrust,
-          s.domainImageTrust,
-        )
-      : null;
-    if (rule === "show") s.setShowImages(true);
-    else if (rule === "block") s.setShowImages(false);
-    const m0 = msgs[0];
-    if (m0) {
-      trustCheck(m0.from_addr, m0.from_name, m0.reply_to, m0.body)
-        .then((report) => {
-          if (isCurrentThread()) s.setTrustReport(report);
-        })
-        .catch(() => {});
-    }
+    void trustOfSenders(msgs, t.account_id).then((report) => {
+      if (report && isCurrentThread()) s.setTrustReport(report);
+    });
     msgs
       .filter((m) => m.has_attachments)
       .forEach((m) => {

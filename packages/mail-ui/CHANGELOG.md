@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.0
+- Remote images are decided for each message by its own sender's rule, and the trust check covers every sender in the conversation, not only the first message's. Not compiled.
 - New message uses the chosen Default From only in an account that can send as it, and a message's signature comes from its own account: account B no longer sends from account A's address or with A's signature. Not compiled.
 - Leaving the search field without changing the search keeps the open conversation. Not compiled.
 - A Drive link put into a new message is a link; it used to appear and send as its HTML source. Not compiled.
