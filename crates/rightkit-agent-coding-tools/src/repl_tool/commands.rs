@@ -1,6 +1,6 @@
 use super::artifacts::{changed_artifacts, format_repl_artifacts, snapshot_workspace_artifacts};
 use super::helpers::{
-    host_named_helper, node_command, read_reply_bounded, NODE_HELPER, PYTHON_HELPER,
+    host_named_helper, node_command, read_reply_bounded, NODE_HELPER, PYTHON_ARGS, PYTHON_HELPER,
 };
 use super::session_tool::{ReplSession, ReplTool, MAX_REPL_FRAME_BYTES};
 use crate::context::ToolContext;
@@ -31,8 +31,10 @@ impl ReplTool {
     ) -> Result<(String, ReplSession), ToolResult> {
         let workspace_root = ctx.workspace_root.clone();
         let (cmd, args): (String, Vec<&str>) = match language {
-            "python" if cfg!(windows) => ("python".to_string(), vec!["-u", "-c", PYTHON_HELPER]),
-            "python" => ("python3".to_string(), vec!["-u", "-c", PYTHON_HELPER]),
+            "python" => (
+                if cfg!(windows) { "python" } else { "python3" }.to_string(),
+                [PYTHON_ARGS, &[PYTHON_HELPER]].concat(),
+            ),
             "node" => (node_command(), vec!["-e", NODE_HELPER]),
             _ => {
                 return Err(ToolResult::error(format!(

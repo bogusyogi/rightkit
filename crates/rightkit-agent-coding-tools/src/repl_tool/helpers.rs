@@ -54,6 +54,10 @@ pub(super) async fn read_reply_bounded(
     Ok(None)
 }
 
+/// The Python arguments before the helper. `-X utf8`: requests are UTF-8, and without it Windows
+/// Python reads a pipe with the ANSI code page.
+pub(super) const PYTHON_ARGS: &[&str] = &["-X", "utf8", "-u", "-c"];
+
 pub(super) fn node_command() -> String {
     if !crate::tool_options::node_env_disabled() {
         if let Ok(path) = std::env::var(rightkit_agent_config::env_name("NODE")) {
@@ -340,10 +344,12 @@ mod tests {
         if !executable_on_path(python) {
             return;
         }
-        let code = "import os\nos.write(1, b'raw')\n1";
-        let (reply, other) = evaluate(python, &["-u", "-c", PYTHON_HELPER], code).await;
+        let mut args = PYTHON_ARGS.to_vec();
+        args.push(PYTHON_HELPER);
+        let code = "import os\nos.write(1, b'raw')\nlen('\u{e9}')";
+        let (reply, other) = evaluate(python, &args, code).await;
         assert_eq!(reply["ok"], true, "{reply}");
-        assert_eq!(reply["result"], "1");
+        assert_eq!(reply["result"], "1", "non-ASCII code is read as UTF-8");
         assert_eq!(other.trim_end(), "raw");
     }
 
