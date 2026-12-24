@@ -11497,6 +11497,15 @@ name = "rightkit-content-proof"
 version = "0.1.1"
 
 [[package]]
+name = "rightkit-content-records"
+version = "0.1.0"
+dependencies = [
+ "rightkit-social-publish",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-context"
 version = "0.3.0"
 dependencies = [

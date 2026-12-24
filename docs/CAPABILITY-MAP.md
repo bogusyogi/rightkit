@@ -9,7 +9,7 @@ Owners come from `packages/release/rightkit-ownership.json`, which the ownership
 - Published availability: `published` means a registry version is recorded. `staged` means a version is prepared and unverified on the registry.
 - Hosted sync: the `rightkit-sync` `http` feature and `@rightkit/sync-worker` are live and supported (rightkit#967).
 
-Capabilities: 335 (57 with fingerprints, 278 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 336 (57 with fingerprints, 279 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -100,6 +100,7 @@ Capabilities: 335 (57 with fingerprints, 278 declaration-only). Internal owners 
 | content-contracts | `rightkit-contracts` | none | declaration-only | 0 | rightkit-contracts: published 0.1.11 (crates.io) |
 | content-plan | `rightkit-content-plan` | none | declaration-only | 0 | rightkit-content-plan: published 0.2.2 (crates.io) |
 | content-proof | `rightkit-content-proof` | none | declaration-only | 0 | rightkit-content-proof: published 0.1.1 (crates.io) |
+| content-records | `rightkit-content-records` | none | declaration-only | 0 | rightkit-content-records: staged 0.1.0, not published |
 | content-review | `rightkit-review` | none | declaration-only | 0 | rightkit-review: published 0.6.1 (crates.io) |
 | context | `rightkit-context` | none | declaration-only | 0 | rightkit-context: published 0.2.2 (crates.io) |
 | context-budget | `rightkit-context-core` | none | declaration-only | 0 | rightkit-context-core: published 0.2.0 (crates.io) |

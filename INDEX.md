@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (274)
+## Rust crates (275)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -97,6 +97,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-connector-gen` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | workflow-connector-gen | Generate workflow-automation connectors (n8n node, Zapier app, Make app) from an engine contract: one operation per engine method posting its params to the app's HTTP bridge. std only. |
 | `rightkit-content-plan` | crates.io | 0.2.2 | 0.2.2 | 0.2.2 | ok | content-plan | Store-free content planning rules: manual draft approval gate, first-sentence disclosure check and per-platform posted-link host table. |
 | `rightkit-content-proof` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | content-proof | Exact claim-number reading for content proof review: currency, thousands separators, k/m/bn suffixes, percentages and number words as exact decimals, with tokenization. |
+| `rightkit-content-records` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | content-records | Content records: reusable media with stable occurrence ids, per-platform cooldowns, expiry, withdrawal, caption and CTA variants, and experiment verdicts, over a host-implemented ContentStore. |
 | `rightkit-context` | crates.io | 0.3.0 | 0.2.2 | 0.3.0 | staged, not yet published | context | Context, memory and repository-graph commands for coding agents: the membrane CLI, hook entry points and the resident a host app supervises. |
 | `rightkit-context-client` | crates.io | 0.2.1 | 0.2.0 | 0.2.1 | staged, not yet published | context-client | Transport-injected client for canonical context v1 operation envelopes. |
 | `rightkit-context-core` | crates.io | 0.2.1 | 0.2.0 | 0.2.1 | staged, not yet published | context-budget | Context budget and lane reconciliation: one cross-provider attention budget whose explicit lanes reconcile every receipt's selected and delivered tokens. |
