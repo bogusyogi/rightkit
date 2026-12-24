@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Fixed, not compiled: `MessageLinkNormalizer` turned URLs and paths inside inline code, `~~~` fences and unclosed (still streaming) fences into Markdown links. Code now passes through as written; a code span that is wholly a path or URL still becomes a link.
 - Fixed, not compiled: ordinary dictation such as "Shortcut for this would be to press command K" or "start test" ran a command and lost the recording. Without a wake word, a launch target must now match exactly (no near matches) and a shortcut name has at most four words. A launch command saves its words before the audio is removed, and a forced action keeps the raw text.
 - Fixed, not compiled: when iOS ended a background transcription, the dictation pipeline treated it as a cancel and deleted the only saved audio. The audio stays and the session ends as a failure that can be retried. `DictationCaptureEnding` gains `interrupted` (source-breaking for code that switches over it).
 - Fixed, not compiled: `ToolInteractions.Approval.riskLevel` is the rating the engine sends with the request (`riskLabel`: low, medium or high), and high without one. Before, it guessed from a list of words, and `rm -fr` showed as low risk.
