@@ -293,7 +293,8 @@ pub struct Model<H: Host> {
     chat_until: Option<(Instant, bool)>,
     last_chat_ms: u64,
     pending: Option<Pending>,
-    held: Option<(Vec<PathBuf>, Option<String>, bool, f64)>,
+    /// Files, text, whether it is the clipboard, when, and the device the person named.
+    held: Option<(Vec<PathBuf>, Option<String>, bool, f64, Option<String>)>,
     last_choose: Option<Prompt>,
     choose_scroll: usize,
     send_peer: Option<Device>,
@@ -452,10 +453,13 @@ impl<H: Host> Model<H> {
         self.state = Some(state.clone());
         self.process(&state);
         if state.running
-            && let Some((files, text, clipboard, at)) = self.held.take()
+            && let Some((files, text, clipboard, at, named)) = self.held.take()
             && wall_ms() - at < 60_000.0
         {
-            self.send(files, text, clipboard);
+            let device = named
+                .as_deref()
+                .and_then(|id| self.named_for_paste(id, text.is_some()));
+            self.send_via(files, text, clipboard, named, device);
         }
     }
 
@@ -807,7 +811,14 @@ impl<H: Host> Model<H> {
     /// Sends files or text to the only device, or asks which.
     pub fn send(&mut self, paths: Vec<PathBuf>, text: Option<String>, clipboard: bool) {
         self.quick = None;
-        self.send_via(paths, text, clipboard, None);
+        self.send_via(paths, text, clipboard, None, None);
+    }
+
+    fn named_for_paste(&self, id: &str, text: bool) -> Option<Device> {
+        self.devices()
+            .into_iter()
+            .find(|d| d.fingerprint == id)
+            .filter(|d| d.takes_paste(text, self.host.mailbox_set()))
     }
 
     fn default_for_paste(&self, text: bool) -> Option<Device> {
@@ -857,6 +868,7 @@ impl<H: Host> Model<H> {
         paths: Vec<PathBuf>,
         text: Option<String>,
         clipboard: bool,
+        named: Option<String>,
         explicit: Option<Device>,
     ) {
         let files: Vec<PathBuf> = paths.into_iter().filter(|p| p.exists()).collect();
@@ -866,14 +878,15 @@ impl<H: Host> Model<H> {
         if !self.fresh().is_some_and(|s| s.running) {
             let error = self.state.as_ref().and_then(|s| s.error.clone());
             if error.is_none() {
-                self.held = Some((files, text, clipboard, wall_ms()));
+                self.held = Some((files, text, clipboard, wall_ms(), named));
                 self.show_note(Note::Starting);
                 return;
             }
             self.show_note(Note::Down { error });
             return;
         }
-        match explicit.or_else(|| self.target()) {
+        // A named device that cannot be reached is asked about, never swapped for another.
+        match explicit.or_else(|| self.target().filter(|_| named.is_none())) {
             Some(device) => self.deliver(files, text, clipboard, &device),
             None => {
                 self.pending = Some(Pending {
@@ -1217,13 +1230,13 @@ impl<H: Host> Model<H> {
         }
     }
 
-    /// Sends the clipboard to the named device, else the default, else asks.
+    /// Sends the clipboard to the named device, or with none named the default; else asks.
     pub fn paste(&mut self, to: Option<&str>, clip: Paste) {
         let is_text = matches!(clip, Paste::Text(_));
-        let chosen = to
-            .and_then(|id| self.devices().into_iter().find(|d| d.fingerprint == id))
-            .filter(|d| d.takes_paste(is_text, self.host.mailbox_set()));
-        let device = chosen.or_else(|| self.default_for_paste(is_text));
+        let device = match to {
+            Some(id) => self.named_for_paste(id, is_text),
+            None => self.default_for_paste(is_text),
+        };
         let (paths, text, kind) = match clip {
             Paste::Files(paths) => {
                 let kind = PasteKind::Files(paths.len());
@@ -1241,7 +1254,7 @@ impl<H: Host> Model<H> {
             path: d.path.clone(),
             kind,
         });
-        self.send_via(paths, text, true, device);
+        self.send_via(paths, text, true, to.map(str::to_owned), device);
     }
 
     pub fn ring(&self) -> Ring {

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.0
+- Fixed, not compiled: a paste to a device that had left the list, or could not take it, went to the default device. It now asks which device, and a paste held while the service starts keeps the device that was named. (audit mailright-012-4)
 - Fixed, not compiled: a file that takes longer than two minutes is no longer stopped when another device asks to send. A failed transfer no longer blocks the next one for two minutes, and one whose sender went away ends by itself within about two and a half minutes. A sender whose upload fails tells the receiver that it stops. A text over `Policy::max_message_chars` is refused with 413; before, it was cut and the sender was told that it had arrived.
 - Additive: `trust_request`, the device trust command words read into params; written, not compiled.
 - **Breaking:** `wake::Wake` is gone; use `rightkit_wait::Wake`. `hub_client::Hub::command` writes with `write_plain` itself and takes no writer. Not compiled.
