@@ -1015,7 +1015,8 @@ mod tests {
             begun: Result<u8, String>,
         ) -> (Result<Value, String>, Vec<&'static str>) {
             static STEPS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
-            let step = |name: &'static str| STEPS.lock().unwrap_or_else(|e| e.into_inner()).push(name);
+            let step =
+                |name: &'static str| STEPS.lock().unwrap_or_else(|e| e.into_inner()).push(name);
             let reply = tauri::async_runtime::block_on(ticketed(
                 resident,
                 async move {
