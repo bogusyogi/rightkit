@@ -50,6 +50,7 @@ mod origin;
 pub mod passphrase;
 pub mod policy;
 pub mod recovery_codes;
+pub mod revealable;
 pub mod search;
 mod secret;
 pub mod template;

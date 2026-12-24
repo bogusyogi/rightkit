@@ -209,7 +209,7 @@ fn deleted_secs(entry: &rightkit_fs::TrashEntry) -> i64 {
 /// read is unknown, never missing.
 #[cfg(windows)]
 pub fn bin_lookup(item: &cs::ActivityItem) -> cs::BinLookup {
-    let Ok(bin) = rightkit_fs::trash::list() else {
+    let Ok(bin) = rightkit_fs::trash::list_for(std::path::Path::new(&item.path)) else {
         return cs::BinLookup::Unknown;
     };
     let wanted = std::path::PathBuf::from(&item.path);
@@ -246,7 +246,8 @@ pub fn restore_from_bin(home: &std::path::Path, id: &str) -> Result<cs::RestoreR
         .into_iter()
         .find(|a| a.id == id)
         .ok_or("No such action")?;
-    let bin = rightkit_fs::trash::list().map_err(|e| e.to_string())?;
+    // Only items under `home` are restored, so only that drive's bin is read.
+    let bin = rightkit_fs::trash::list_for(home).map_err(|e| e.to_string())?;
     let mut journal = cs::RestoreJournal::open(home, id)?;
     let mut restored_items = Vec::new();
     let mut result = cs::RestoreResult::default();

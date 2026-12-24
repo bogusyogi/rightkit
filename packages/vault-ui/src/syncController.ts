@@ -12,10 +12,13 @@ export interface SyncViewWords {
   failed: string;
 }
 
+/** How often the sync screens read the engine while the window is visible. The engine decides when to sync; these only look. */
+export const SYNC_POLL_MS = 5_000;
+
 export interface SyncPollOptions {
   guard: ViewGuard;
-  /** How often the engine is read while the window is visible. */
-  pollMs: number;
+  /** How often the engine is read while the window is visible. `SYNC_POLL_MS` when omitted. */
+  pollMs?: number;
   host?: PollHost;
 }
 
@@ -37,7 +40,7 @@ export interface SyncStatusState {
   notice: string;
 }
 
-export function createSyncStatus({ sync, guard, words, pollMs, host = pageHost }: SyncStatusOptions) {
+export function createSyncStatus({ sync, guard, words, pollMs = SYNC_POLL_MS, host = pageHost }: SyncStatusOptions) {
   const store = createStore<SyncStatusState>({ status: undefined, busy: false, notice: "" });
   const load = async () => {
     const next = await guard(() => sync.status(), (notice) => store.set({ notice }));
@@ -77,6 +80,13 @@ export interface SyncSettingsState {
   done: "saved" | "token_stored" | "token_cleared" | undefined;
 }
 
+/** Which writes of the settings may be asked. An empty token is not saved: only `clearToken` removes the stored one. */
+export const syncSettingsReady = ({ loaded, busy, token, tokenPresent }: SyncSettingsState) => ({
+  saveHost: !busy && loaded,
+  saveToken: !busy && token.trim() !== "",
+  clearToken: !busy && tokenPresent,
+});
+
 export function createSyncSettings({ sync, guard, words }: SyncSettingsOptions) {
   const store = createStore<SyncSettingsState>({ host: "", token: "", tokenPresent: false, loaded: false, busy: false, notice: "", done: undefined });
   /** Bumped by `stop`, so a first read that arrives for an abandoned view is dropped. */
@@ -113,7 +123,11 @@ export function createSyncSettings({ sync, guard, words }: SyncSettingsOptions) 
       const status = await sync.configure(store.get().host.trim());
       store.set({ host: status.host ?? "", done: "saved" });
     }),
-    saveToken: () => writeToken(store.get().token.trim(), "token_stored"),
+    /** Does nothing with nothing typed: an empty write would clear the stored token. */
+    saveToken: async () => {
+      const token = store.get().token.trim();
+      if (token !== "") await writeToken(token, "token_stored");
+    },
     clearToken: () => writeToken("", "token_cleared"),
   };
 }
@@ -133,7 +147,7 @@ export interface SyncConflictsState {
   notice: string;
 }
 
-export function createSyncConflicts({ sync, guard, words, pollMs, host = pageHost }: SyncConflictsOptions) {
+export function createSyncConflicts({ sync, guard, words, pollMs = SYNC_POLL_MS, host = pageHost }: SyncConflictsOptions) {
   const store = createStore<SyncConflictsState>({ list: [], loaded: false, notice: "" });
   const load = async () => {
     const next = await guard(() => sync.conflicts(), (notice) => store.set({ notice }));
@@ -171,7 +185,7 @@ export interface SyncDevicesState {
   rotated: number | undefined;
 }
 
-export function createSyncDevices({ sync, guard, words, pollMs, host = pageHost }: SyncDevicesOptions) {
+export function createSyncDevices({ sync, guard, words, pollMs = SYNC_POLL_MS, host = pageHost }: SyncDevicesOptions) {
   const store = createStore<SyncDevicesState>({ list: [], loaded: false, off: false, notice: "", rotated: undefined });
   const load = async () => {
     const next = await guard(() => sync.devicesOrOff(), (notice) => store.set({ notice }));

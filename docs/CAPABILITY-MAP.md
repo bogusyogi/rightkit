@@ -9,7 +9,7 @@ Owners come from `packages/release/rightkit-ownership.json`, which the ownership
 - Published availability: `published` means a registry version is recorded. `staged` means a version is prepared and unverified on the registry.
 - Hosted sync: the `rightkit-sync` `http` feature and `@rightkit/sync-worker` are live and supported (rightkit#967).
 
-Capabilities: 339 (57 with fingerprints, 282 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 348 (57 with fingerprints, 291 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -100,6 +100,7 @@ Capabilities: 339 (57 with fingerprints, 282 declaration-only). Internal owners 
 | content-contracts | `rightkit-contracts` | none | declaration-only | 0 | rightkit-contracts: published 0.1.11 (crates.io) |
 | content-plan | `rightkit-content-plan` | none | declaration-only | 0 | rightkit-content-plan: published 0.2.2 (crates.io) |
 | content-proof | `rightkit-content-proof` | none | declaration-only | 0 | rightkit-content-proof: published 0.1.1 (crates.io) |
+| content-records | `rightkit-content-records` | none | declaration-only | 0 | rightkit-content-records: staged 0.1.0, not published |
 | content-review | `rightkit-review` | none | declaration-only | 0 | rightkit-review: published 0.6.1 (crates.io) |
 | context | `rightkit-context` | none | declaration-only | 0 | rightkit-context: published 0.2.2 (crates.io) |
 | context-budget | `rightkit-context-core` | none | declaration-only | 0 | rightkit-context-core: published 0.2.0 (crates.io) |
@@ -110,6 +111,7 @@ Capabilities: 339 (57 with fingerprints, 282 declaration-only). Internal owners 
 | context-runtime | `rightkit-context-runtime` | none | declaration-only | 0 | rightkit-context-runtime: published 0.1.10 (crates.io) |
 | control | `rightkit-control` | none | declaration-only | 0 | rightkit-control: published 0.6.12 (crates.io) |
 | crash-reporting | `rightkit-crash` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-crash: published 0.4.5 (crates.io) |
+| creator-acquisition | `rightkit-creator-acquisition` | none | declaration-only | 0 | rightkit-creator-acquisition: staged 0.1.0, not published |
 | crypto-primitives | `rightkit-crypto` | none | declaration-only | 0 | rightkit-crypto: published 0.1.4 (crates.io) |
 | daemon-remote | `rightkit-daemon-remote` | none | declaration-only | 0 | rightkit-daemon-remote: published 0.1.0 (crates.io) |
 | decimal-compare | `rightkit-decimal` | none | declaration-only | 0 | rightkit-decimal: published 0.1.0 (crates.io) |
@@ -154,6 +156,7 @@ Capabilities: 339 (57 with fingerprints, 282 declaration-only). Internal owners 
 | email-alias | `rightkit-email-alias` | none | declaration-only | 0 | rightkit-email-alias: published 0.1.0 (crates.io) |
 | embedded-content-views | `rightkit-content-views` | none | declaration-only | 0 | rightkit-content-views: staged 0.1.0, not published |
 | embeddings | `rightkit-embed` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-embed: published 0.7.2 (crates.io) |
+| engine-dispatch | `rightkit-engine-dispatch` | none | declaration-only | 0 | rightkit-engine-dispatch: staged 0.1.0, not published |
 | engine-host | `rightkit-engine-host` | none | declaration-only | 0 | rightkit-engine-host: published 0.2.2 (crates.io) |
 | env | `rightkit-env` | none | declaration-only | 0 | rightkit-env: staged 0.1.0, not published |
 | evidence | `rightkit-evidence` | none | declaration-only | 0 | rightkit-evidence: published 0.1.1 (crates.io) |
@@ -266,6 +269,7 @@ Capabilities: 339 (57 with fingerprints, 282 declaration-only). Internal owners 
 | prompt-recipes | `rightkit-prompt-recipes` | none | declaration-only | 0 | rightkit-prompt-recipes: published 0.2.1 (crates.io) |
 | qa-dev-entry | `rightkit-qa-host` | none | declaration-only | 0 | rightkit-qa-host: published 0.1.0 (crates.io) |
 | qa-evidence | `@rightkit/qa` | advise | fingerprinted | 2 (0 block, 2 advise) | @rightkit/qa: published 0.7.0 (npm) |
+| reddit-reader | `rightkit-reddit-reader` | none | declaration-only | 0 | rightkit-reddit-reader: staged 0.1.0, not published |
 | release-tooling | `@rightkit/release` | advise | fingerprinted | 10 (0 block, 10 advise) | @rightkit/release: published 0.6.118 (npm) |
 | remote-agent-gateway | `rightkit-remote-gateway` | none | declaration-only | 0 | rightkit-remote-gateway: published 0.1.11 (crates.io) |
 | remote-compute | `rightkit-remote-compute` | none | declaration-only | 0 | rightkit-remote-compute: published 0.2.2 (crates.io) |
@@ -273,6 +277,7 @@ Capabilities: 339 (57 with fingerprints, 282 declaration-only). Internal owners 
 | repo-graph | `rightkit-repo-graph` | none | declaration-only | 0 | rightkit-repo-graph: published 0.4.4 (crates.io) |
 | repo-graph-grammars | `rightkit-repo-graph-grammars` | none | declaration-only | 0 | rightkit-repo-graph-grammars: published 0.1.1 (crates.io) |
 | research | `rightkit-research` | none | declaration-only | 0 | rightkit-research: published 0.1.2 (crates.io) |
+| research-digest | `rightkit-research-digest` | none | declaration-only | 0 | rightkit-research-digest: staged 0.1.0, not published |
 | right-suite-api | `rightkit-license` | none | declaration-only | 0 | rightkit-license: published 0.3.6 (crates.io) |
 | rightkit-agent-engine | `rightkit-agent-engine` | none | declaration-only | 0 | rightkit-agent-engine: published 0.2.0 (crates.io) |
 | safe-filesystem | `rightkit-fs` | advise | fingerprinted | 3 (0 block, 3 advise) | rightkit-fs: published 0.5.5 (crates.io) |
@@ -291,8 +296,11 @@ Capabilities: 339 (57 with fingerprints, 282 declaration-only). Internal owners 
 | social-analytics | `rightkit-social-analytics` | none | declaration-only | 0 | rightkit-social-analytics: published 0.3.1 (crates.io) |
 | social-inbox | `rightkit-social-inbox` | none | declaration-only | 0 | rightkit-social-inbox: published 0.3.1 (crates.io) |
 | social-publish | `rightkit-social-publish` | none | declaration-only | 0 | rightkit-social-publish: published 0.2.1 (crates.io) |
+| social-store | `rightkit-social-store` | none | declaration-only | 0 | rightkit-social-store: staged 0.1.0, not published |
+| social-triggers | `rightkit-social-triggers` | none | declaration-only | 0 | rightkit-social-triggers: staged 0.1.0, not published |
 | social-ui | `@rightkit/social-ui` | none | declaration-only | 0 | @rightkit/social-ui: published 0.2.1 (npm) |
 | speech-recognition | `rightkit-asr` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-asr: published 0.5.4 (crates.io) |
+| spend-cost | `rightkit-spend-cost` | none | declaration-only | 0 | rightkit-spend-cost: staged 0.1.0, not published |
 | spend-ledger | `rightkit-spend` | none | declaration-only | 0 | rightkit-spend: published 0.2.4 (crates.io) |
 | spreadsheet | `rightkit-docs` | none | declaration-only | 0 | rightkit-docs: published 0.1.8 (crates.io) |
 | sqlite-storage | `rightkit-db` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-db: published 0.5.13 (crates.io) |
@@ -306,6 +314,7 @@ Capabilities: 339 (57 with fingerprints, 282 declaration-only). Internal owners 
 | tauri-host-adapters | `@rightkit/tauri`, `rightkit-device` | advise | fingerprinted | 2 (0 block, 2 advise) | @rightkit/tauri: published 0.4.8 (npm); rightkit-device: published 0.5.3 (crates.io) |
 | terminal-ui | `rightkit-terminal-ui` | none | declaration-only | 0 | rightkit-terminal-ui: published 0.2.1 (crates.io) |
 | terminal-ui-components | `@rightkit/terminal-ui` | none | declaration-only | 0 | @rightkit/terminal-ui: published 0.1.0 (npm) |
+| text-gate | `rightkit-text-gate` | none | declaration-only | 0 | rightkit-text-gate: staged 0.1.0, not published |
 | text-polish | `rightkit-text-polish` | none | declaration-only | 0 | rightkit-text-polish: published 0.1.4 (crates.io) |
 | text-to-speech | `rightkit-tts`, `rightkit-tts-qwen`, `rightkit-tts-qwen-sys` | advise | fingerprinted | 3 (0 block, 3 advise) | rightkit-tts: published 0.3.2 (crates.io); rightkit-tts-qwen: published 0.3.0 (crates.io); rightkit-tts-qwen-sys: published 0.1.5 (crates.io) |
 | theme-tokens | `rightkit-theme` | none | declaration-only | 0 | rightkit-theme: published 0.1.2 (crates.io) |

@@ -9,7 +9,7 @@
 
 - Security: `scan_file` refuses a network or device path from its text, before the disk is asked, unless it is written below a Downloads folder that is itself on a share.
 - **Breaking:** requires `rightkit-mail-engine` 0.2; the host registers itself on that crate, so it must use the same version.
-- Requires `rightkit-tauri-shell` =0.8.23.
+- Requires `rightkit-tauri-shell` =0.8.24.
 
 ## 0.2.3
 

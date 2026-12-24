@@ -116,6 +116,18 @@ export function flattenFolderSearchRows(hits: readonly FolderSearchFileHit[]): F
   return rows;
 }
 
+/** Results grouped by file for display. Each match carries its row index, the same one it has in
+ *  `flattenFolderSearchRows`, which keyboard movement and opening use. */
+export function groupFolderSearchHits(
+  hits: readonly FolderSearchFileHit[],
+): { path: string; matches: { match: FolderSearchMatch; index: number }[] }[] {
+  let next = 0;
+  return hits.map((hit) => ({
+    path: hit.path,
+    matches: hit.matches.map((match) => ({ match, index: next++ })),
+  }));
+}
+
 /** Split a match's text into before, highlighted and after parts. Offsets count code points. */
 export function splitHighlight(match: FolderSearchMatch): {
   before: string;

@@ -72,3 +72,17 @@ export function rolesArePerRole(draft: { roleModelSplitAvailable?: boolean; role
 export function followsPrimary(selection: InferenceSelection, primaryKey: string): boolean {
   return inferenceSelectionKey(selection) === primaryKey;
 }
+
+/** The roles a roles pane lists first, in the order a run uses them. */
+export const MAIN_ROLE_ORDER = ["planner", "coder", "signoff", "challenger", "auditor", "architect"] as const;
+
+/** The role that is the primary model itself, so it has no row of its own. */
+export const PRIMARY_ROLE_ID = "conductor";
+
+/** A role with no selection of its own uses the primary. */
+export function roleSelectionFor(
+  draft: { roleSelections?: Record<string, InferenceSelection | null> | null; primarySelection: InferenceSelection },
+  id: string,
+): InferenceSelection {
+  return draft.roleSelections?.[id] ?? draft.primarySelection;
+}

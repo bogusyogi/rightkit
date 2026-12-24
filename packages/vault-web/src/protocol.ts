@@ -30,7 +30,7 @@ export interface CommandMap {
   query_metadata: { params: { query: string; limit?: number }; result: SearchHit[] };
   get_item: { params: { id: string }; result: ItemSummary };
   collections: { params: Record<string, never>; result: { id: string; name: string; items: number }[] };
-  /** `keepSecrets` names stored secrets of an existing item to carry over; the worker reads them from the core, the UI never does. */
+  /** `keepSecrets` names stored secrets of an existing item to carry over; the core reads them itself, neither the worker nor the UI does. */
   save_item: { params: { draft: ItemDraft; keepSecrets?: readonly string[] }; result: ItemSummary };
   delete_item: { params: { id: string }; result: { deleted: true } };
   /** One secret field, on a deliberate user action. The caller shows it briefly, copies it, drops it. */

@@ -1,0 +1,31 @@
+[package]
+name = "rightkit-transcribe"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "A media file to a word-timed transcript: source hash, 16 kHz decode, voice activity, words from the shared speech service, validation, stage events, cancel and a run report."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_transcribe"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-speech-client = { version = "0.5.5", path = "../rightkit-speech-client" }
+rightkit-ffmpeg = { version = "0.3.6", path = "../rightkit-ffmpeg", default-features = false }
+rightkit-transcript = { version = "0.4.3", path = "../rightkit-transcript" }
+rightkit-vad = { version = "0.2.1", path = "../rightkit-vad", default-features = false }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["blake3"] }
+thiserror = "2.0.20"
+
+# The embedded Silero model and ONNX Runtime; other hosts get the energy detector.
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+rightkit-vad = { version = "0.2.1", path = "../rightkit-vad", default-features = false, features = ["silero", "bundled-model"] }
+rightkit-onnx = { version = "0.3.4", path = "../rightkit-onnx" }
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "one blocking call per file that loads and drops its own voice-activity session; no thread-spawn, task-spawn, sleep, timer, listener or watcher in src"

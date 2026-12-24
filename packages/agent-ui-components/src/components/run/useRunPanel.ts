@@ -23,5 +23,6 @@ export function useRunPanel({
   const run = useMemo(() => deriveRoleRuns(events, artifacts, wording).pop() ?? null, [events, artifacts, wording]);
   const roster = useRunRoster(config, sessionId, events, run !== null);
   const [picked, setPicked] = useState<string | null>(null);
-  return { run, roster, picked, setPicked };
+  const toggleStep = (key: string) => setPicked((current) => (current === key ? null : key));
+  return { run, roster, picked, setPicked, toggleStep };
 }

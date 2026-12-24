@@ -28,7 +28,7 @@ rightkit-onnx = { version = "0.3.2", default-features = false, path = "../rightk
 rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
 rightkit-browser = { version = "0.3.16", path = "../rightkit-browser" }
 rightkit-transcript = { version = "0.4.2", path = "../rightkit-transcript" }
-rightkit-speech-client = { version = "0.5.3", path = "../rightkit-speech-client" }
+rightkit-speech-client = { version = "0.5.5", path = "../rightkit-speech-client" }
 rightkit-models = { version = "0.7.8", path = "../rightkit-models" }
 rightkit-media-fetch = { version = "0.3.0", path = "../rightkit-media-fetch" }
 rightkit-http = { version = "0.4.2", default-features = false, features = ["gzip"], path = "../rightkit-http" }

@@ -33,6 +33,15 @@
     "src/**/__tests__/**",
     "src/**/__fixtures__/**",
     "src/test/**",
-    "src/tests/**"
+    "src/tests/**",
+    "src/list/LibraryChrome.tsx",
+    "src/list/LibraryRows.tsx",
+    "src/list/LibraryScreen.tsx",
+    "src/list/OriginIcon.tsx",
+    "src/list/RecoveryBanner.tsx",
+    "src/reader/LibraryReader.tsx",
+    "src/reader/ReaderChrome.tsx",
+    "src/reader/ReaderParts.tsx",
+    "src/ui.ts"
   ]
 }

@@ -1,5 +1,5 @@
-// The tab menu's facts and actions: what kind of document it is for, and the path, clipboard and
-// reveal calls behind its rows. No rows, no words.
+// The tab menu's facts, actions and offered entries: what kind of document it is for, the path,
+// clipboard and reveal calls behind its rows, and which rows there are. No words.
 import { useLatest } from "@rightkit/platform-ui/headless";
 import { useMemo } from "react";
 import type { LoadedDocument } from "@rightkit/document-core/documents/types";
@@ -13,6 +13,30 @@ import {
   relativePath,
 } from "../sidebar/SidebarPathUtils.js";
 
+export type TabMenuEntryId =
+  | "open"
+  | "close"
+  | "close-others"
+  | "close-right"
+  | "close-all"
+  | "pin-tab"
+  | "open-beside"
+  | "close-split"
+  | "pin-sidebar"
+  | "copy-path"
+  | "copy-relative"
+  | "copy-name"
+  | "copy-folder"
+  | "copy-breadcrumbs"
+  | "reveal";
+
+export interface TabMenuEntry {
+  id: TabMenuEntryId;
+  separatorBefore?: boolean;
+  disabled?: boolean;
+  run: () => unknown;
+}
+
 export function useTabContextMenuModel({
   doc,
   openLocalPaths,
@@ -25,6 +49,8 @@ export function useTabContextMenuModel({
   onToggleSidebarPin,
   onOpenBeside,
   onCloseSplit,
+  pinned = false,
+  pinLimitReached = false,
 }: {
   doc: LoadedDocument;
   openLocalPaths: string[];
@@ -37,6 +63,10 @@ export function useTabContextMenuModel({
   onToggleSidebarPin: (path: string) => void;
   onOpenBeside?: (path: string) => void;
   onCloseSplit?: (keepPath: string) => void;
+  /** The tab is pinned to the strip. */
+  pinned?: boolean;
+  /** Pinning another tab would pass the stored limit, so an unpinned tab's pin row is disabled. */
+  pinLimitReached?: boolean;
 }) {
   const local = isLocalFileDoc(doc);
   const pathText = doc.web?.url ?? doc.path;
@@ -76,5 +106,39 @@ export function useTabContextMenuModel({
     }),
     [pathText, docPath, openLocalPaths, cb],
   );
-  return { local, isWeb, docPath, pathText, actions };
+  const offersBeside = !!onOpenBeside;
+  const offersCloseSplit = !!onCloseSplit;
+  // Stable while the facts behind it are, so the menu's items can be memoized on it.
+  const entries = useMemo<TabMenuEntry[]>(
+    () => [
+      { id: "open", run: actions.open },
+      { id: "close", run: actions.close },
+      { id: "close-others", run: actions.closeOthers },
+      { id: "close-right", run: actions.closeRight },
+      { id: "close-all", run: actions.closeAll },
+      {
+        id: "pin-tab",
+        separatorBefore: true,
+        disabled: !pinned && pinLimitReached,
+        run: actions.togglePin,
+      },
+      ...(offersBeside ? [{ id: "open-beside" as const, run: actions.openBeside }] : []),
+      ...(offersCloseSplit ? [{ id: "close-split" as const, run: actions.closeSplit }] : []),
+      ...(local
+        ? [{ id: "pin-sidebar" as const, separatorBefore: true, run: actions.toggleSidebarPin }]
+        : []),
+      { id: "copy-path", separatorBefore: true, run: actions.copyPath },
+      ...(local
+        ? [
+            { id: "copy-relative" as const, run: actions.copyRelativePath },
+            { id: "copy-name" as const, run: actions.copyFileName },
+            { id: "copy-folder" as const, run: actions.copyFolderPath },
+            { id: "copy-breadcrumbs" as const, run: actions.copyBreadcrumbsPath },
+            { id: "reveal" as const, separatorBefore: true, run: actions.reveal },
+          ]
+        : []),
+    ],
+    [local, pinned, pinLimitReached, offersBeside, offersCloseSplit, actions],
+  );
+  return { local, isWeb, docPath, pathText, actions, entries };
 }

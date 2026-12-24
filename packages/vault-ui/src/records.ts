@@ -23,9 +23,15 @@ export type RecordCommand =
   | "vault.versions"
   | "vault.versions.clear";
 
-/** The secret names that get plain Reveal and Copy rows: every stored name the engine does not mark as hidden. */
+/** The names no reveal answers: `revealable::is_revealable` in `rightkit-password-vault`, which this must match. */
+const NEVER_SHOWN: readonly string[] = ["totp_seed", "totp", "hotp_seed", "passkey_record"];
+
+/**
+ * The secret names that get plain Reveal and Copy rows: every stored name the engine does not mark as hidden. Seeds, the
+ * passkey record and attachment keys never get one, whatever the caller marks.
+ */
 export const shownSecrets = (secretFields: readonly string[], hiddenFields: readonly string[]): string[] =>
-  secretFields.filter((field) => !hiddenFields.includes(field));
+  secretFields.filter((field) => !hiddenFields.includes(field) && !NEVER_SHOWN.includes(field) && !field.startsWith("attachment."));
 
 export interface VersionInfo {
   revision: string;

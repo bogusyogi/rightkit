@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-social-store",
+  "capabilities": [
+    {
+      "capability": "social-store",
+      "summary": "The social channel store: its numbered schema migrations and open path, and verified backup and restore of the store.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

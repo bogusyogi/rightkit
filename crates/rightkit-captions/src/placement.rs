@@ -27,6 +27,14 @@ pub fn band_edges(gray: &[u8], width: usize, height: usize) -> Option<[f64; 2]> 
     ])
 }
 
+/// Whether captions belong in the upper band, from the totals of [`band_edges`] and
+/// [`band_text_rows`] over the sampled frames (`[upper, lower]`). The ordinary lower placement
+/// stays unless UI-like text is measured there and the upper band is materially clearer: edge
+/// texture alone is insufficient.
+pub fn prefers_upper_band(edges: [f64; 2], text_rows: [usize; 2]) -> bool {
+    text_rows[1] > text_rows[0] && edges[0] < edges[1] * 0.8
+}
+
 /// Count rows of small, bright neutral components distributed across a band.
 /// Texture alone is not UI evidence: a row needs at least twelve text-sized
 /// components spanning half the frame. Input is fitted, tightly packed RGB8.

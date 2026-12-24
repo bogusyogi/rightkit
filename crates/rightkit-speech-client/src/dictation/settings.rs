@@ -1,3 +1,5 @@
+use super::{VoiceCode, VoiceFailure};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettingsTarget {
     pub program: &'static str,
@@ -22,4 +24,16 @@ pub const fn mic_privacy_target() -> Option<SettingsTarget> {
     } else {
         None
     }
+}
+
+/// Open the microphone privacy page through the host's `launch`.
+///
+/// # Errors
+///
+/// `Unsupported` when this system has no such page or `launch` could not start it.
+pub fn open_mic_privacy<E>(
+    launch: impl FnOnce(&'static str, &'static [&'static str]) -> Result<(), E>,
+) -> Result<(), VoiceFailure> {
+    let target = mic_privacy_target().ok_or_else(|| VoiceFailure::from(VoiceCode::Unsupported))?;
+    launch(target.program, target.args).map_err(|_| VoiceCode::Unsupported.into())
 }

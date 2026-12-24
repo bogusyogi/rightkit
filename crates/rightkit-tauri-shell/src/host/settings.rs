@@ -69,6 +69,29 @@ impl SettingsHostService {
         )))
     }
 
+    /// [`Self::open_static`] where the renderer may set or reset only the top-level `keys`. An empty list
+    /// allows none.
+    ///
+    /// # Errors
+    ///
+    /// The document could not be opened.
+    pub fn open_keyed<I, S>(
+        path: std::path::PathBuf,
+        namespace: &str,
+        schema_version: u32,
+        keys: I,
+    ) -> Result<Self, StoreError>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let document = Document::open_path(path, namespace)?;
+        Ok(Self::new(SettingsBridge::new(
+            document,
+            StaticSchema::new(schema_version).keys(keys),
+        )))
+    }
+
     pub fn new(bridge: SettingsBridge) -> Self {
         Self {
             bridge: Arc::new(bridge),
@@ -231,4 +254,23 @@ pub async fn rightkit_settings_unsubscribe(webview: Webview<Wry>) -> Result<(), 
     let service = settings_service(&webview, "subscribe")?;
     service.unsubscribe_window(webview.label());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn open_keyed_refuses_a_key_outside_its_list() {
+        let dir = tempfile::tempdir().expect("dir");
+        let service =
+            SettingsHostService::open_keyed(dir.path().join("settings.json"), "demo", 1, ["theme"])
+                .expect("service");
+        assert!(service.bridge().patch(&json!({"other": 1}), None).is_err());
+        assert!(service
+            .bridge()
+            .patch(&json!({"theme": "dark"}), None)
+            .is_ok());
+    }
 }

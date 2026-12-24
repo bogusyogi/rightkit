@@ -22,7 +22,7 @@
 //! `invalid_request` rejection is recorded on the journaled request.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::engine::{GenerateSpec, MediaKind};
 use crate::error::Error;
@@ -218,6 +218,36 @@ impl From<SpecViolation> for Error {
             field: v.field,
             message: v.message,
         }
+    }
+}
+
+impl ModelCatalog {
+    /// Flat rows for a model picker: `{models: [{provider, model, kind, label, est_usd, then
+    /// `durations_s`, or `min_duration_s` and `max_duration_s`, or `default_duration_s`}],
+    /// structured_durations}`.
+    pub fn rows(&self) -> Value {
+        let rows: Vec<Value> = self
+            .models
+            .iter()
+            .map(|m| {
+                let mut row = json!({"provider": m.provider, "model": m.model, "kind": m.kind,
+                    "label": m.label, "est_usd": m.est_usd});
+                match &m.durations {
+                    DurationRule::Set { secs } => row["durations_s"] = json!(secs),
+                    DurationRule::Range { min, max } => {
+                        row["min_duration_s"] = json!(min);
+                        row["max_duration_s"] = json!(max);
+                    }
+                    DurationRule::Default { secs } => row["default_duration_s"] = json!(secs),
+                    DurationRule::Unspecified => {}
+                }
+                if let Some(d) = m.default_duration_s {
+                    row["default_duration_s"] = json!(d);
+                }
+                row
+            })
+            .collect();
+        json!({"models": rows, "structured_durations": self.structured_durations})
     }
 }
 

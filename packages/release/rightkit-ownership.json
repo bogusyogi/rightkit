@@ -1470,6 +1470,17 @@
       ]
     },
     {
+      "package": "rightkit-content-records",
+      "capability": "content-records",
+      "summary": "Content records: reusable media with stable occurrence ids, per-platform cooldowns, expiry, withdrawal, caption and CTA variants and experiment verdicts, over a host store port.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-content-views",
       "capability": "embedded-content-views",
       "summary": "Remote pages as child web views of an app window, with per-slot profiles and an origin rule",
@@ -1615,6 +1626,17 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "Fingerprints identify review candidates; published two-host replacement qualification is not recorded."
+      ]
+    },
+    {
+      "package": "rightkit-creator-acquisition",
+      "capability": "creator-acquisition",
+      "summary": "Creator acquisition rules: approved catalogue runs, counter provenance, media retention and reference-media refusal, grounded labels, correlation, playbook medians and the staged run, over a host store port.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
     {
@@ -2346,6 +2368,17 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "Fingerprints identify review candidates; published two-host replacement qualification is not recorded."
+      ]
+    },
+    {
+      "package": "rightkit-engine-dispatch",
+      "capability": "engine-dispatch",
+      "summary": "An outgoing content brief run by an external editor engine as an owned process: attempt rows behind a host port, an identity-checked leftover sweep and the delivery judge.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
     {
@@ -4614,6 +4647,17 @@
       ]
     },
     {
+      "package": "rightkit-reddit-reader",
+      "capability": "reddit-reader",
+      "summary": "Reddit thread reader rules: anonymous listing read, per-thread checks, scoped store and list over a host port; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-reframe",
       "capability": "video-reframe",
       "summary": "Tracked 9:16 reframe for Right Suite video apps: ONNX face detection (YuNet; CoreML, DirectML or CPU), subject tracking, a smoothed crop path, and approval-gated crop plans.; declaration-only detection (no precise implementation fingerprint)",
@@ -4683,6 +4727,17 @@
       "package": "rightkit-research",
       "capability": "research",
       "summary": "Research pipeline: sources, claims and evidence with provenance; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-research-digest",
+      "capability": "research-digest",
+      "summary": "Research digest rules: put, plan onto free slots, apply as draft calendar entries, slot reservations, over a host store port; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -5037,6 +5092,28 @@
       ]
     },
     {
+      "package": "rightkit-social-store",
+      "capability": "social-store",
+      "summary": "The social channel store: its numbered schema migrations and open path, and verified backup and restore of the store.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-social-triggers",
+      "capability": "social-triggers",
+      "summary": "Engagement-triggered actions: comment-keyword rules, proposals a person approves, per-account approval pacing and outcome recording, over host store, text gate and private-reply ports.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-speech-client",
       "capability": "shared-speech-service",
       "summary": "Client and contract for the Orthic Labs shared speech service (one resident engine per machine), built on rightkit-daemon. Wire-compatible with HeardRight's v1 host.",
@@ -5093,6 +5170,17 @@
       "policyNotes": [
         "Declaration-only: the ledger tables and reservation state machine are not an ownership fingerprint.",
         "Price rows live in rightkit-llm; the ledger stores opaque route and price-version text; an allowance holds no currency and a reservation holds only the currency text the caller passes."
+      ]
+    },
+    {
+      "package": "rightkit-spend-cost",
+      "capability": "spend-cost",
+      "summary": "The cost model over the spend ledger: versioned price rows, the allowance currency, per-route safety factors and ceilings, variance flags, dispatch actuals and the refusal order.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
     {
@@ -5256,6 +5344,17 @@
       "package": "rightkit-terminal-ui",
       "capability": "terminal-ui",
       "summary": "Terminal UI for agent sessions: ratatui chat transcript, composer, approvals, diffs and status widgets; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-text-gate",
+      "capability": "text-gate",
+      "summary": "The deterministic gate a text passes before it is published: review text rules, claim citation and unannotated-number rules, a versioned per-scope policy and stored verdict records.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [

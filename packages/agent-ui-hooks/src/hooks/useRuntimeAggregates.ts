@@ -149,3 +149,4 @@ export function useRuntimeAggregates({
 }
 
 export type UseRuntimeAggregatesReturn = ReturnType<typeof useRuntimeAggregates>;
+export { DEFAULT_SPEC_CONSTITUTION_DRAFT } from "./runtime/useSpecsRuntime.js";

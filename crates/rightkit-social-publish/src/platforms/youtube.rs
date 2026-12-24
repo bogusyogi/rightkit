@@ -236,13 +236,7 @@ pub fn prepare(payload: &crate::wire::PublishPayload) -> Result<Prepared, Fail> 
         }
     };
     let title = match settings.get("title") {
-        None | Some(Value::Null) => payload
-            .caption
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .unwrap_or("")
-            .to_string(),
+        None | Some(Value::Null) => caption_title(&payload.caption).to_string(),
         Some(Value::String(text)) => text.trim().to_string(),
         Some(_) => return Err(("bad_input", "settings.title must be text".to_string())),
     };
@@ -284,6 +278,15 @@ pub fn prepare(payload: &crate::wire::PublishPayload) -> Result<Prepared, Fail> 
         made_for_kids,
         url,
     })
+}
+
+/// The title sent when `settings.title` is not given: the first non-blank line of the caption.
+pub(crate) fn caption_title(caption: &str) -> &str {
+    caption
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("")
 }
 
 /// `publish.enqueue` check: the payload must be one this module can upload.
@@ -643,7 +646,7 @@ fn refused(code: &'static str, message: String, calls: i64) -> Step {
 
 /// The one step of a YouTube job (see the module comment). `base` is the validated base URL; `token` goes only
 /// in the `Authorization` header.
-pub fn send(job: &Job<'_>, client: &Client, base: &str, token: &str) -> Step {
+pub(crate) fn send(job: &Job<'_>, client: &Client, base: &str, token: &str) -> Step {
     if job.phase == "read_permalink" {
         return read(job, client, base, token);
     }

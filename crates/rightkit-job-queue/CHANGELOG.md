@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.6
+- Additive, moved from a host, not compiled: `run_cli_framed`, `run_cli` answering one bounded JSON line with the contract's exit-code classes, bounded by a `Framing` value.
+
 ## 0.6.5
 - Fix: boot-stage notes were sent as lifecycle events, so during a restart a host read the old crash as a failed start, and could then miss a real crash. They are no longer sent; only transitions are. Not compiled.
 - Additive, moved from a host: `Dispatcher::with_max_in_flight` (a request past the cap answers a retryable `busy`; `shutdown` and `ping` are never refused) and `Dispatcher::with_init_method` (it succeeds at most once, then `already_initialised`). Both off by default. Written, not compiled.

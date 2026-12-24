@@ -681,6 +681,17 @@ impl ChainReport {
 /// whole environment block to 32 Ki characters; 120 KiB leaves room for the variable name.
 const MAX_HOOK_ARGS_ENV_BYTES: usize = if cfg!(windows) { 32 * 1024 } else { 120 * 1024 };
 
+/// Largest staged diff passed to a hook in `RIGHTKIT_HOOK_DIFF`: under Windows' limit for one
+/// variable and Linux's `MAX_ARG_STRLEN`, and within the 1 MiB macOS gives arguments and
+/// environment together.
+const MAX_DIFF_ENV_BYTES: usize = if cfg!(windows) {
+    32 * 1024 - 1
+} else if cfg!(target_os = "macos") {
+    768 * 1024
+} else {
+    120 * 1024
+};
+
 /// Events whose target is a tool name (`tool_name` in the event JSON).
 const TOOL_EVENTS: &[&str] = &[
     "PreToolUse",
@@ -823,7 +834,30 @@ pub async fn run_chain(
                 continue;
             }
         }
-        envs.extend(extra_envs.iter().cloned());
+        // A diff too large for the environment reaches only a hook that reads it as `diff` in the
+        // event JSON. Any other would pass a commit it never saw.
+        let large_diff = extra_envs
+            .iter()
+            .find(|(name, diff)| *name == "RIGHTKIT_HOOK_DIFF" && diff.len() > MAX_DIFF_ENV_BYTES)
+            .map(|(_, diff)| diff.len());
+        if let Some(bytes) = large_diff.filter(|_| !(spec.stdin && launcher.accepts_stdin())) {
+            let message = format!(
+                "{event} hook `{}` cannot inspect a {bytes}-byte diff (limit {MAX_DIFF_ENV_BYTES} bytes); declare \"stdin\": true and read `diff` from standard input",
+                hook_label(&spec.command),
+            );
+            if closed {
+                return report.deny(format!("{message} ({closed_note})"));
+            }
+            report.unrunnable.push(message.clone());
+            report.errors.push(message);
+            continue;
+        }
+        envs.extend(
+            extra_envs
+                .iter()
+                .filter(|(name, _)| large_diff.is_none() || *name != "RIGHTKIT_HOOK_DIFF")
+                .cloned(),
+        );
         for (name, _) in envs.iter_mut() {
             *name = crate::agent_hooks::host_env_name(name);
         }

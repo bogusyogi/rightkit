@@ -74,6 +74,7 @@ use rightkit_media_gen::{Context, GenError, GenResult};
 pub use rightkit_media_gen::host::approval as token;
 
 pub mod eyes;
+pub mod shell;
 
 pub const COMMANDS: &[&str] = &[
     "studio.approvals.challenge",

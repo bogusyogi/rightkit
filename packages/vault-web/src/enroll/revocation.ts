@@ -7,6 +7,7 @@
 //  - On a verified revocation: the marker is written, the keys and the passkey record are erased, the vault ciphertext is
 //    wiped, the vault is locked and every other tab is told to lock. The marker keeps the browser from unlocking.
 //  - A roster that omits this device, or is older than the pin, is a refusal (`roster_invalid`, `rollback`): no wipe.
+import type { EnrollClient } from "./client.js";
 import type { RosterState } from "./types.js";
 
 export type Reconciled = RosterState | "not_enrolled";
@@ -35,8 +36,9 @@ export interface Revocation {
   serverSaysRevoked(fetchRosterJson: () => Promise<string>, lock: (reason?: string) => void): Promise<Reconciled | "unverified">;
 }
 
-/** The revocation handling, over the worker's `reconcile_roster` call. */
-export function createRevocation(reconcile: (entriesJson: string) => Promise<ReconcileReply>): Revocation {
+/** The revocation handling, over the worker's `reconcile_roster` call: give the enroll client, or the call itself. */
+export function createRevocation(source: Pick<EnrollClient, "call"> | ((entriesJson: string) => Promise<ReconcileReply>)): Revocation {
+  const reconcile = typeof source === "function" ? source : (entriesJson: string) => source.call("reconcile_roster", { entriesJson });
   const listeners = new Set<() => void>();
 
   const reconcileRoster = async (entriesJson: string, lock: (reason?: string) => void): Promise<Reconciled> => {

@@ -76,6 +76,15 @@ public final class RoleModelRoutingStore<Role: Hashable & Codable & Sendable> {
         persist()
     }
 
+    /// Makes a picked model the orchestrator, unless there is no account or it is `excluded`.
+    /// False when nothing was changed.
+    @discardableResult
+    public func chooseOrchestrator(accountID: String?, modelID: String, excluding excluded: String) -> Bool {
+        guard let accountID, accountID != excluded else { return false }
+        setOrchestrator(ModelReference(accountID: accountID, modelID: modelID))
+        return true
+    }
+
     public func setOrchestrator(_ reference: ModelReference?) {
         payload.orchestrator = validated(reference)
         persist()

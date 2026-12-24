@@ -1,7 +1,7 @@
 /**
  * Explicit capability gating between the editor gestures and what the live
  * engine actually accepts. Every gesture resolves through `supports()`;
- * unsupported controls render inert with a reason, never toast-only success.
+ * unsupported controls render inert, never toast-only success.
  *
  * `extensions` is the optional list of negotiated engine extensions that the
  * engine advertises (rightkit-video-project, project.rs). A capability
@@ -36,23 +36,6 @@ const ALWAYS_SUPPORTED = new Set<EditorCapability>([]);
 export function supports(cap: EditorCapability, report?: CapabilityReport | null): boolean {
   if (ALWAYS_SUPPORTED.has(cap)) return true;
   return report?.extensions?.includes(cap) ?? false;
-}
-
-export type UnsupportedReason = { capability: EditorCapability; reason: string };
-
-const REASONS: Record<EditorCapability, string> = {
-  "edit.expect_cursor": "Engine does not yet guard edits by revision cursor",
-  "edit.batch": "Engine applies one action per revision; grouped undo needs an engine update",
-  "edit.split": "Clip split is not yet a timeline action",
-  "edit.slip": "Slip editing is not yet a timeline action",
-  "edit.ripple_delete": "Range ripple-delete is not yet a timeline action",
-  "media.waveform": "No waveform data endpoint on the engine yet",
-  "edit.captions": "Caption-track editing is not yet on the timeline contract",
-  "preview.frames": "No revision-bound preview host is connected",
-};
-
-export function unsupported(capability: EditorCapability): UnsupportedReason {
-  return { capability, reason: REASONS[capability] };
 }
 
 // Compatibility shim for the in-flight editor refactor: builds a report from

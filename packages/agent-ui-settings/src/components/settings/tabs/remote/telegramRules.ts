@@ -38,3 +38,22 @@ export function setClearTelegramToken<
     },
   };
 }
+
+/** The binding store path, or why it could not be read. */
+export function telegramBindingDetail(status: TelegramRemoteStatus) {
+  return status.bindingStoreReadable ? status.bindingStorePath : status.bindingStoreError || status.bindingStorePath;
+}
+
+export function telegramHasActiveChats(status: TelegramRemoteStatus): boolean {
+  return (status.runtime?.activeChatCount ?? 0) > 0;
+}
+
+/** A readiness check's detail, followed by its fix when it has one. */
+export function telegramCheckDetail(check: { detail: string; fix?: string | null }): string {
+  return check.fix ? `${check.detail} - ${check.fix}` : check.detail;
+}
+
+/** A token about to be cleared is not used to look users up. */
+export function canDiscoverTelegramUsers(loading: boolean, clearToken: boolean): boolean {
+  return !loading && !clearToken;
+}

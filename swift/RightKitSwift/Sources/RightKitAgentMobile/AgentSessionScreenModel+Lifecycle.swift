@@ -129,6 +129,10 @@ extension AgentSessionScreenModel {
         _ record: AgentSessionRecord<TranscriptMessage, UsageState>, model modelID: String,
         account: ProviderAccount, workspace: LocalWorkspace, credentials: Credentials, host: AgentSessionScreenHost
     ) async throws {
+        let root = host.workspaces.url(for: workspace)
+        let trust = host.workspaceTrust.decision(for: workspace.id) ?? LocalWorkspaceTrustStore.untrusted
+        // A connector that cannot be loaded stops the launch.
+        let mcpServers = try await host.makeConnectors().runtimeConfigurations(gate: host.lockGate)
         try await host.launch(AgentSessionLaunch(
             account: account,
             model: modelID,
@@ -137,8 +141,9 @@ extension AgentSessionScreenModel {
             githubToken: credentials.githubToken,
             cloudflare: credentials.cloudflare,
             record: record,
-            workspace: host.workspaces.url(for: workspace),
-            workspaceTrust: host.workspaceTrust.decision(for: workspace.id) ?? LocalWorkspaceTrustStore.untrusted
+            workspace: root,
+            workspaceTrust: trust,
+            mcpServers: mcpServers
         ))
     }
 

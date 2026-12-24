@@ -414,14 +414,9 @@ async fn run_dry_run_command(
                 // Kill the tree first so the readers see EOF instead of waiting out the grace.
                 let _ = child.cancel().await;
             }
-            let (stdout, _stderr) = tokio::join!(finish_capped(stdout), finish_capped(stderr));
+            let (stdout, stderr) = tokio::join!(finish_capped(stdout), finish_capped(stderr));
             match result {
-                Ok(Ok(code)) => hook_exit_outcome(
-                    Some(code),
-                    &stdout,
-                    "Hook denied execution",
-                    "Hook exited with error",
-                ),
+                Ok(Ok(code)) => dry_run_outcome(code, &stdout, &stderr),
                 Ok(Err(_)) => HookOutcome::Error("hook process I/O failed".into()),
                 Err(_) => HookOutcome::Error(format!(
                     "hook timed out after {} seconds",
@@ -433,28 +428,37 @@ async fn run_dry_run_command(
     }
 }
 
-fn hook_exit_outcome(
-    code: Option<i32>,
-    stdout: &[u8],
-    default_deny: &str,
-    default_error: &str,
-) -> HookOutcome {
-    let message = String::from_utf8_lossy(stdout).trim().to_string();
-    match code {
-        Some(0) | None => HookOutcome::Proceed,
-        Some(2) => HookOutcome::Deny(if message.is_empty() {
-            default_deny.into()
-        } else {
-            message
+/// What a session would make of this answer: the chain's reading of the exit code and the JSON.
+fn dry_run_outcome(code: i32, stdout: &[u8], stderr: &[u8]) -> HookOutcome {
+    use crate::agent_hooks::chain::{parse_hook_output, HookDecision, ParsedHook};
+    const DENIED: &str = "Hook denied execution";
+    let parsed = parse_hook_output(
+        Some(code),
+        &String::from_utf8_lossy(stdout),
+        &String::from_utf8_lossy(stderr),
+        DENIED,
+        "Hook exited with error",
+    );
+    let result = match parsed {
+        ParsedHook::Result(result) => result,
+        ParsedHook::Error(message) | ParsedHook::Terminated(message) => {
+            return HookOutcome::Error(message)
+        }
+    };
+    if !result.continue_ {
+        let reason = result.stop_reason.or(result.reason);
+        return HookOutcome::Deny(reason.unwrap_or_else(|| DENIED.into()));
+    }
+    match result.decision {
+        Some(HookDecision::Deny) => {
+            HookOutcome::Deny(result.reason.unwrap_or_else(|| DENIED.into()))
+        }
+        // The call would wait for the operator, which is not a plain proceed.
+        Some(HookDecision::Ask | HookDecision::Defer) => HookOutcome::Error(match result.reason {
+            Some(reason) => format!("hook asks for approval: {reason}"),
+            None => "hook asks for approval".into(),
         }),
-        Some(1) => HookOutcome::Error(if message.is_empty() {
-            default_error.into()
-        } else {
-            message
-        }),
-        Some(other) => HookOutcome::Error(format!(
-            "hook exited with unexpected code {other}: {message}"
-        )),
+        Some(HookDecision::Allow) | None => HookOutcome::Proceed,
     }
 }
 
@@ -633,6 +637,24 @@ mod tests {
         assert!(!report.ran);
         assert!(report.no_match);
         assert!(report.invoked.is_empty());
+    }
+
+    #[tokio::test]
+    async fn dry_run_reads_a_denial_given_as_json_with_exit_0() {
+        let command = cmd(
+            r#"echo '{"decision":"deny","reason":"not this"}'"#,
+            r#"echo {"decision":"deny","reason":"not this"}"#,
+        );
+        let report = dry_run_hook_with_adapter(
+            "Notification",
+            None,
+            None,
+            &[notification_hook(&command)],
+            &ShellAdapter,
+            &context(),
+        )
+        .await;
+        assert_eq!(report.outcome, HookOutcome::Deny("not this".into()));
     }
 
     #[tokio::test]

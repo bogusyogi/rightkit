@@ -680,6 +680,8 @@ export interface UpdateFlow {
   createUpdatesAdapter(onChange?: () => void): {
     check(): Promise<AutoUpdateStatus>;
     install(): Promise<AutoUpdateStatus>;
+    /** The staged manual download, for a settings section to offer. */
+    manualDownload: { pending(): boolean; open(): Promise<void> };
   };
 }
 
@@ -932,6 +934,11 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
     return 'install-failed';
   };
 
+  const openPendingExternalUpdate = async (): Promise<void> => {
+    if (pendingExternalUpdateUrl) await options.openExternal(pendingExternalUpdateUrl);
+  };
+  const hasPendingExternalUpdate = (): boolean => pendingExternalUpdateUrl !== null;
+
   const createUpdatesAdapter: UpdateFlow['createUpdatesAdapter'] = (onChange) => {
     let version = '';
     let tier: UpdateTier | null = null;
@@ -975,6 +982,7 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
           onChange?.();
         }
       },
+      manualDownload: { pending: hasPendingExternalUpdate, open: openPendingExternalUpdate },
     };
   };
 
@@ -982,10 +990,8 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
     appVersion,
     checkForUpdate,
     installPendingUpdate,
-    async openPendingExternalUpdate() {
-      if (pendingExternalUpdateUrl) await options.openExternal(pendingExternalUpdateUrl);
-    },
-    hasPendingExternalUpdate: () => pendingExternalUpdateUrl !== null,
+    openPendingExternalUpdate,
+    hasPendingExternalUpdate,
     async checkForBackgroundUpdate() {
       let view: UpdateCheckView;
       try {

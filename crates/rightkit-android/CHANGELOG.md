@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.10
+
+- Fixed: the autofill and Credential Manager activities now keep their windows out of screenshots, screen recordings and the recents thumbnail. A dialog has its own window: show it with the new `unlock.ScreenProtection.show`.
+- `unlock.SecretFields.harden` sets the password input type after single line, so the field stays masked.
+- New `vault.NativeVaultEngine` and, with `vault-jni`, `export_vault_jni!(layout)`: the vault's JNI surface and its exports, under `com.orthiclabs.rightkit.android.vault.NativeVault`. New `provider.VaultBinding` and `VaultBound`, so an app says its configuration once; the members it defaults are now `open` instead of `abstract`. New `RightKitApplication`, and an opt-in `launcher` package (`-Prightkit.launcher=true`, adds `androidx.appcompat` 1.7.0) with `VaultLauncherActivity`. Moved out of the app; names, views and wording come from the app. Not compiled or run yet.
+
 ## 0.3.9
 - `android-agent-client`: the live answer did not appear while it was being written, and a stored event could be lost after it. `TranscriptReducer` now reads the event kind from `$kind`, as the daemon sends it, and live events no longer move the cursor. Not compiled.
 - `mesh`: new `MeshChatClient` (with `MeshChatConfiguration` and `MeshChatWording`), the `MeshClient` over `MeshLink` and `MeshPhoneClient`; `ChatThread`, `PairingNumber`, `MeshModel.openLink`, `MeshState.chatsOn` and `chat`, and `MeshDevice.appVersion`. `applock`: new `AppLockController`. Moved out of the app; names, keys and wording come from the app. Not compiled or run yet.

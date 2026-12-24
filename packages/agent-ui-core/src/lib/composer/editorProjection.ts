@@ -105,3 +105,17 @@ export function growComposerTextarea(
 export function composerMaxHeight(maxRows = 8, lineHeightPx = 22): string {
   return `calc(${Math.max(1, Math.round(maxRows))} * ${lineHeightPx}px)`;
 }
+
+/**
+ * The composer's text with `added` after the unsent draft, so that nothing typed is lost.
+ *
+ * While prompt history is shown, the draft is held in promptHistoryDraft. clear() empties the
+ * composer and leaves both history fields behind, so an empty composer holds nothing.
+ */
+export function keptDraft(
+  state: { composer: string; promptHistoryIndex: number | null; promptHistoryDraft: string },
+  added: string,
+): string {
+  const held = state.promptHistoryIndex !== null && state.composer ? state.promptHistoryDraft : "";
+  return [held, state.composer, added].filter(Boolean).join("\n\n");
+}

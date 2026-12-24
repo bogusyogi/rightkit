@@ -94,3 +94,16 @@ export function openUtilityTarget(
   setRightPanelTab?.(tab);
   setSidePanelOpen(true);
 }
+
+/** The terminal tool follows the terminal dock; every other tool follows the open right panel. */
+export function titleBarToolPressed(id: string, activePanel: string | null, terminalOpen: boolean): boolean {
+  return id === "terminal" ? terminalOpen : activePanel === id;
+}
+
+export function activateTitleBarTool<Panel extends string>(
+  id: Panel | "terminal",
+  actions: { toggleTerminal: () => void; togglePanel: (panel: Panel) => void },
+): void {
+  if (id === "terminal") actions.toggleTerminal();
+  else actions.togglePanel(id as Panel);
+}

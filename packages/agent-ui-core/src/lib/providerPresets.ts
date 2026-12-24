@@ -155,3 +155,10 @@ export function shouldShowKeyValidation(
 ): validation is KeyFormatCheck {
   return draftValue.length > 0 && validation !== undefined && validation.status !== "empty";
 }
+
+/** Whether the onboarding key step is saving, and whether there is a typed key it can save now. */
+export function providerDraftSaveState(drafts: Record<string, string>, saving: string | null) {
+  const busy = saving === "onboarding";
+  const hasDraft = hasProviderDraft(drafts);
+  return { busy, hasDraft, canSave: hasDraft && !busy };
+}

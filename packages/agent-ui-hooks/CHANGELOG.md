@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Added `deleteSessionAndQueue`, `openIncomingDeeplinks`, `railTasks` and `workspaceStartupTaskPhase`, moved from the desktop app. Not compiled.
+- `hooks/useRuntimeAggregates` exports `DEFAULT_SPEC_CONSTITUTION_DRAFT`. Not compiled.
 - A steered message left the queue while it waited for a mode pick, and was lost if the pick never answered and the app closed; it now stays queued until the pick is written, and is steered only if the run is still working. Not compiled.
 - A prompt to Claude Code could run in the old mode when another was picked while it was starting; `useDriverConductor` now waits for the pick again just before the prompt, and does not send it if the pick failed. Not compiled.
 - A queued message steered during a run could later go out in the old mode after a failed pick; it is now held with the rest of the queue. Not compiled.
@@ -9,6 +11,8 @@
 - A failed mode pick could put one chat's mode on another, and picking the shown mode did nothing; only the chat that picked is restored, and every pick is written. Not compiled.
 - After a failed save, Save stayed disabled until another edit; `useEditorBuffer` returns `saveFailed` so it can be tried again. Not compiled.
 
+- Editing a sent or queued message keeps the unsent draft, its attachments and references: the message goes ahead of it instead of replacing it. Not compiled.
+- `useDictation` stops at the ten minute recording limit and hands over the text. It stayed on "recording" while nothing more was recorded.
 - One edit turned every CRLF of a memory file into LF; a file that is all CRLF now stays so. Not compiled.
 - A save the server refused (403, 404, 413, 415) said nothing; `useEditorBuffer` now keeps the reason in `status` and `reason` until the next edit. Not compiled.
 - A file that stopped being text under an open draft was set "ready"; it is now flagged. Not compiled.

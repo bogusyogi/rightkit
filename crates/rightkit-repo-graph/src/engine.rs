@@ -689,7 +689,7 @@ fn digest_delta(stored: &[(String, String)], files: &[graph::FileRecord]) -> Vec
 }
 
 /// A stored file the walk may not read keeps what the graph knows of it. Dropping it would lose it
-/// until its next edit, for the watcher saw no change; it reports the file once it can be read.
+/// until its next edit, for the watcher saw no change.
 fn keep_unread_files(root: &Path, stored: &[(String, String)], scan: &mut graph::ScanReport) {
     let kept: Vec<graph::FileRecord> = {
         let read: HashSet<&str> = scan.files.iter().map(|file| file.path.as_str()).collect();
@@ -707,9 +707,7 @@ fn keep_unread_files(root: &Path, stored: &[(String, String)], scan: &mut graph:
 
 /// True for a file that is there and that this user may not read.
 fn read_denied(path: &Path) -> bool {
-    !path.is_dir()
-        && fs::File::open(path)
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
+    !path.is_dir() && fs::File::open(path).is_err_and(|error| crate::watch::refused(&error))
 }
 
 /// A file record that carries identity only: path and stored hash, no bytes.
@@ -923,6 +921,23 @@ fn incremental_refresh_locked(
     }
     let stored_hashes = view.file_hashes()?;
     keep_unread_files(root, &stored_hashes, &mut scan);
+    // The event's own paths are named first: past the cap, the watcher is not told of the rest.
+    let own: Vec<String> = pending
+        .iter()
+        .chain(request.input.get("renameTo"))
+        .filter_map(Value::as_str)
+        .map(graph::normalize_path)
+        .collect();
+    let mut unread: Vec<&str> = scan.unread().collect();
+    unread.sort_by_key(|entry| {
+        !own.iter()
+            .any(|path| graph::at_or_under(path, entry) || graph::at_or_under(entry, path))
+    });
+    let unread: Vec<String> = unread
+        .into_iter()
+        .take(MAX_UNREAD_PATHS)
+        .map(str::to_owned)
+        .collect();
     let changed = digest_delta(&stored_hashes, &scan.files);
     if parse_event_kind(request).is_none() {
         return Err(unsupported("event kind lacks incremental implementation"));
@@ -941,7 +956,8 @@ fn incremental_refresh_locked(
                 repair: HashSet::new(),
             },
             RefreshMode::Whole,
-        );
+        )
+        .map(|response| with_unread_paths(request, response, &unread));
     }
     let observation = crate::git_source_observation::git_source_observation(
         &root.to_string_lossy(),
@@ -978,7 +994,8 @@ fn incremental_refresh_locked(
                 "counts":{"nodes":stored_nodes,"edges":stored_edges,"files":stored_files},
                 "sourceObservation":stored.observation.clone().unwrap_or(Value::Null)
             }),
-        );
+        )
+        .map(|response| with_unread_paths(request, response, &unread));
     }
     let observation =
         observation.ok_or_else(|| unsupported("git source observation unavailable"))?;
@@ -1004,6 +1021,32 @@ fn incremental_refresh_locked(
             "sourceObservation": status.source_observation,
         }),
     )
+    .map(|response| with_unread_paths(request, response, &unread))
+}
+
+/// More unread entries than this are not named in a response; `scope.skipped.unreadable` counts all.
+const MAX_UNREAD_PATHS: usize = 64;
+
+/// Name the files and folders the discovery could not read, so the service has the watcher look at
+/// them again. Left out where the response has no room for it: the refresh itself succeeded.
+fn with_unread_paths(request: &BlueprintRequest, response: Value, unread: &[String]) -> Value {
+    if unread.is_empty() || !response.is_object() {
+        return response;
+    }
+    let mut named = response.clone();
+    named["unreadPaths"] = json!(unread);
+    let fits = crate::api::BlueprintResponse::success(
+        request.request_id.clone(),
+        request.generation.clone(),
+        named.clone(),
+    )
+    .validate(crate::api::Bounds::default())
+    .is_ok();
+    if fits {
+        named
+    } else {
+        response
+    }
 }
 
 /// Changed paths and the post-change file set after HEAD moved, from Git alone (02.4). `None`
@@ -1059,8 +1102,8 @@ fn head_move_delta(
         if let Some(file) = stable_explicit_file(root, path)? {
             files.push(file);
         } else if read_denied(&root.join(path)) {
-            let stored = stored_hashes.iter().find(|(stored, _)| stored == path);
-            files.extend(stored.map(|(path, hash)| identity_file_record(root, path, hash)));
+            // Full discovery keeps what is stored of it and reports it unread.
+            return Ok(None);
         }
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -3383,7 +3426,10 @@ fn names_left_out_source(
         };
     }
     for path in named {
-        if view.file_hash(&path)?.is_some() && stable_explicit_file(root, &path)?.is_none() {
+        // A new file that may not be read is not gone either: discovery names it unread.
+        if read_denied(&root.join(&path))
+            || view.file_hash(&path)?.is_some() && stable_explicit_file(root, &path)?.is_none()
+        {
             return Ok(true);
         }
     }

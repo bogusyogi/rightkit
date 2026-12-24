@@ -45,3 +45,38 @@ extension AgentSessionStore {
         return current.parentSessionId ?? current.id
     }
 }
+
+/// Removal that waits for a confirmation and keeps the last removed item for one undo.
+public struct ConfirmedRemoval<Item> {
+    /// The item waiting to be confirmed.
+    public var pending: Item?
+    public private(set) var removed: Item?
+
+    public init() {}
+
+    /// The confirmed item, once.
+    public mutating func confirm() -> Item? {
+        defer { pending = nil }
+        return pending
+    }
+
+    public mutating func didRemove(_ item: Item) {
+        removed = item
+    }
+
+    public mutating func undo(_ restore: (Item) -> Void) {
+        guard let item = removed else { return }
+        restore(item)
+        removed = nil
+    }
+}
+
+extension AgentSessionRecord where Message == TranscriptMessage {
+    /// The line under a recent chat: `working` while its turn runs, else the start of its last message.
+    public func recentPreview(
+        currentSessionID: String?, isTurnActive: Bool, working: String, empty: String, limit: Int = 85
+    ) -> String {
+        if id == currentSessionID && isTurnActive { return working }
+        return String((messages.last?.text ?? empty).prefix(limit))
+    }
+}

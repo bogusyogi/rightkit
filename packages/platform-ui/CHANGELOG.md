@@ -1,7 +1,7 @@
 # Changelog
 
-## Unreleased
-
+## 0.4.8
+- Additive. `formatUnixDateTime(unix)` and `formatUnixDate(unix)` (root, `./headless`, `src/stamp.ts`): the locale's date text for a time in Unix seconds. Moved from RightPass's views.
 - `useRectReporter(ref, report, active?)` and `elementRect(box)` (`./react`): report an element's rectangle in window pixels on element or window resize, only when it changes. Additive.
 
 ## 0.4.7

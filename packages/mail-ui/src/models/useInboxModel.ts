@@ -330,6 +330,8 @@ export function useInboxModel({ scrollRef, rowSize = ROW_SIZE }: InboxModelOptio
     labelNameOf,
     focusIdx,
     isSelected: (t: Thread) => selected.has(keyOf(t)),
+    /** Whether the row at this index holds the keyboard focus. */
+    isFocused: (rowIndex: number) => rowIndex === focusIdx,
     selected,
     virtual: {
       /** Give the list's own element this ref, the height totalSize() and relative position. */

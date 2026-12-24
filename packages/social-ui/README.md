@@ -1,6 +1,6 @@
 # @rightkit/social-ui
 
-Social media management UI: accounts, drafts, approvals and analytics screens with their data layer.
+The data layer of a social media management app: types, engine protocol and mapping, hooks and the shell seam. Screens stay in each app.
 
 | Item | Value |
 |---|---|
@@ -12,9 +12,8 @@ Social media management UI: accounts, drafts, approvals and analytics screens wi
 
 | Import | Contents |
 |---|---|
-| `@rightkit/social-ui` | Every module whose exported names do not collide (generated barrel). |
-| `@rightkit/social-ui/<path>` | Any module under `src/` by path without extension, e.g. `@rightkit/social-ui/appName`. |
-| `@rightkit/social-ui/<path>.css` | Stylesheets shipped next to their components. |
+| `@rightkit/social-ui` | Data layer, hooks, shell seam and the app-name setters. No screens, components or mock data. |
+| `@rightkit/social-ui/data`, `/data/source` | Data source selection (mock data only behind the dev/QA guard). |
 
 ## Peer dependencies
 
@@ -36,6 +35,3 @@ such as `?raw`). Tailwind hosts add `node_modules/@rightkit/social-ui/dist/**/*.
 ```sh
 pnpm --dir packages/social-ui test
 ```
-
-Modules left out of the root barrel because an export name collides with an earlier module
-(import them by subpath, `@rightkit/social-ui/data` and `@rightkit/social-ui/data/source`): `data/index.ts`, `data/source.ts`

@@ -67,6 +67,52 @@ final class FileViewerDocumentTests: XCTestCase {
         XCTAssertEqual(document.etag, "e2")
     }
 
+    func testTextTypedWhileSavingStaysUnsaved() {
+        var document = Document()
+        document.content = "b"
+        let steps = document.handle(.saveAndExitTapped, rootPath: "/w", keptCache: { $0 })
+        guard case let .write(_, request)? = steps.first else { return XCTFail("no write") }
+        document.content = "bc"
+        let response = FileWriteResponse(
+            data: FileWritePayload(path: "/w/notes.md", size: 1, modifiedAt: "", etag: "e2"))
+        let after = document.handle(
+            .writtenContent(sent: request.content, .success(response)), rootPath: "/w", keptCache: { $0 })
+        XCTAssertEqual(document.originalContent, "b")
+        XCTAssertTrue(document.isDirty)
+        XCTAssertTrue(document.isEditing)
+        guard case let .recordSaved(_, _, recorded)? = after.first else { return XCTFail("not recorded") }
+        XCTAssertEqual(recorded, "b")
+    }
+
+    func testLateLoadKeepsUnsavedText() {
+        var document = Document()
+        document.content = "b"
+        document.loaded(payload("z", etag: "e2"))
+        XCTAssertEqual(document.content, "b")
+        XCTAssertEqual(document.beginSave(andExit: false)?.expectedEtag, "e1")
+
+        var emptied = Document()
+        emptied.content = ""
+        emptied.received(revisions: [CachedFileRevision(path: "/w/notes.md", etag: "e2", content: "z", fetchedAtMs: 1)])
+        XCTAssertEqual(emptied.content, "")
+        XCTAssertEqual(emptied.etag, "e1")
+
+        var early = Document()
+        early.etag = ""
+        early.originalContent = ""
+        early.content = "typed"
+        early.loaded(payload("file", etag: "e2"))
+        XCTAssertEqual(early.content, "typed")
+        XCTAssertEqual(early.originalContent, "file")
+        XCTAssertEqual(early.conflict?.actualEtag, "e2")
+    }
+
+    private func payload(_ text: String, etag: String) -> FileContentPayload {
+        FileContentPayload(
+            path: "/w/notes.md", language: "text", etag: etag, totalLines: 1, fromLine: 1, toLine: 1,
+            truncated: false, lines: [FileContentLine(line: 1, text: text)])
+    }
+
     func testSimpleDiffMarksRemovedAndInsertedLines() {
         XCTAssertEqual(makeSimpleDiff(oldText: "a\nb", newText: "a\nc"), "  a\n- b\n+ c")
     }

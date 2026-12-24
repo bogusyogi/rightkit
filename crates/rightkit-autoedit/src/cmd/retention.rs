@@ -1,4 +1,4 @@
-//! Retention feedback: `retention.import`, `retention.list`,
+//! Retention feedback: `retention.import`, `retention.list`, `retention.show`,
 //! `retention.proposals`, `retention.apply`.
 //!
 //! An imported audience-retention CSV is bound to ONE exact render: the render
@@ -347,6 +347,59 @@ pub fn m_retention_list(dir: &Path) -> Result<Value, ProjectError> {
         }
     }
     Ok(json!({"retention": out}))
+}
+
+/// One import with its stored points, for drawing the retention curve. A render that changed or
+/// is gone is not an error here: the answer says so with `stale` and `render_exists`.
+pub fn m_retention_show(dir: &Path, params: &Value) -> Result<Value, ProjectError> {
+    #[derive(Deserialize)]
+    struct P {
+        name: String,
+    }
+    let q: P =
+        serde_json::from_value(params.clone()).map_err(|e| bad(format!("invalid params: {e}")))?;
+    if q.name.is_empty() || q.name.contains('/') || q.name.contains('\\') {
+        return Err(bad("invalid retention name"));
+    }
+    let path = retention_path(dir, &q.name);
+    if !path.is_file() {
+        return Err(bad(format!(
+            "no retention import {:?}; import a retention CSV first",
+            q.name
+        )));
+    }
+    let doc: Value = read_json(&path)?;
+    let render = doc["render"].as_str().unwrap_or_default().to_string();
+    // Stale: the bound render no longer exists or no longer hashes the same.
+    let list = m_renders_list(dir)?;
+    let rec = list["renders"].as_array().and_then(|rs| {
+        rs.iter()
+            .find(|r| r["name"].as_str() == Some(render.as_str()))
+    });
+    let (render_exists, stale) = match rec {
+        Some(r) => {
+            let path = r["path"].as_str().map(PathBuf::from);
+            let now: Option<Result<String, ProjectError>> = path.filter(|p| p.is_file()).map(|p| {
+                rightkit_fs::digest::blake3_file(&p)
+                    .map_err(io_err(format!("hashing {}", p.display())))
+            });
+            match now {
+                Some(Ok(h)) => (true, doc["render_hash"].as_str() != Some(h.as_str())),
+                _ => (true, true),
+            }
+        }
+        None => (false, true),
+    };
+    Ok(json!({
+        "name": doc["name"],
+        "render": render,
+        "revision": doc["revision"],
+        "drop_min": doc["drop_min"],
+        "points": doc["rows"],
+        "drop_offs": doc["drop_offs"],
+        "render_exists": render_exists,
+        "stale": stale,
+    }))
 }
 
 /// The stored proposals for one import (recomputed when the render record

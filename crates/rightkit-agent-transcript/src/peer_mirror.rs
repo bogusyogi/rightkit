@@ -250,9 +250,9 @@ pub fn mirror(
             let answer = match host.pull(&device_id, &Value::Object(cursor.clone())) {
                 Ok(answer) => answer,
                 Err(PullFailure::Refused) => {
-                    if root.join(&label).exists() || cursor_file.exists() {
-                        revoke(host, root, &label);
-                    }
+                    // Told also when nothing of the mirror is left here: a host may still keep
+                    // what was read from it.
+                    revoke(host, root, &label);
                     break;
                 }
                 Err(PullFailure::Unavailable) => break,
@@ -395,7 +395,16 @@ mod tests {
     }
 
     #[test]
-    fn an_unpaired_and_a_refusing_device_are_each_recorded_once_and_removed() {
+    fn a_refusing_device_is_told_also_when_nothing_of_its_mirror_is_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::default();
+        host.refuse.set(true);
+        mirror(&host, dir.path(), &peers("Dell"), &[], true, 1);
+        assert_eq!(*host.revoked.borrow(), ["dell-abcdef"]);
+    }
+
+    #[test]
+    fn an_unpaired_and_a_refusing_device_are_recorded_and_removed() {
         for (listed, ended, on) in [
             (vec![], ended(), true),
             (vec![], ended(), false),
@@ -408,7 +417,9 @@ mod tests {
             for _ in 0..2 {
                 mirror(&host, dir.path(), &listed, &ended, on, 1);
             }
-            assert_eq!(*host.revoked.borrow(), ["dell-abcdef"]);
+            // A device that refuses is told again on every pull; an ended one only once.
+            let told = if listed.is_empty() { 1 } else { 2 };
+            assert_eq!(*host.revoked.borrow(), vec!["dell-abcdef"; told]);
             assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
         }
     }

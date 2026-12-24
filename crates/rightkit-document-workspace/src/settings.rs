@@ -16,6 +16,45 @@ pub const SETTINGS_KEY: &str = "vr.settings.v1";
 /// builds read the file unchanged.
 const DOCUMENT_VERSION: u32 = 1;
 
+/// The version of the native settings document served over the shell's settings bridge; the bridge
+/// refuses a document stored under a higher one. The frontend's `migrate()` works on fields inside
+/// the object, so this stays 1.
+pub const BRIDGE_SCHEMA_VERSION: u32 = 1;
+
+/// The top-level keys the renderer may set or reset in that document: the `Settings` fields of
+/// `settings/settings.tsx` in `@rightkit/document-core` (a unit test compares this list with its
+/// `DEFAULTS`).
+pub const BRIDGE_KEYS: &[&str] = &[
+    "themeId",
+    "primaryAccentId",
+    "secondaryAccentId",
+    "customPrimary",
+    "customSecondary",
+    "fontFamily",
+    "fontSizePx",
+    "sourceFontSizePx",
+    "lineHeight",
+    "readingWidthPx",
+    "readingWidthMode",
+    "markdownReadingWidthPx",
+    "markdownFontSizePx",
+    "markdownLineHeight",
+    "contrast",
+    "motion",
+    "wordWrap",
+    "spellcheck",
+    "formatOnSave",
+    "markdownSafeHtml",
+    "autoSave",
+    "restoreSession",
+    "diagnostics",
+    "autoCheckUpdates",
+    "legalAcceptanceVersion",
+    "legalAcceptedAt",
+    "legalEligibilityBasis",
+    "legalMaterialSha256",
+];
+
 fn parse_object(raw: &str) -> Option<Map<String, Value>> {
     match serde_json::from_str::<Value>(raw) {
         Ok(Value::Object(map)) => Some(map),
@@ -292,6 +331,38 @@ fn settings_error(error: SettingsError) -> WorkspaceError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The native side refuses a key it does not list, so a setting missing here would never be
+    /// saved. The renderer's defaults are read from the `@rightkit/document-core` source.
+    #[test]
+    fn the_bridge_key_list_matches_the_renderer_defaults() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/document-core/src/settings/settings.tsx");
+        let source = std::fs::read_to_string(&file)
+            .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+        let block = source
+            .split("const DEFAULTS: Settings = {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n};").next())
+            .expect("the DEFAULTS block of settings.tsx");
+        let mut declared: Vec<&str> = block
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("//"))
+            .map(|line| {
+                line.split_once(':')
+                    .map(|(name, _)| name)
+                    .filter(|name| {
+                        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric())
+                    })
+                    .unwrap_or_else(|| panic!("a line of DEFAULTS this test cannot read: {line}"))
+            })
+            .collect();
+        declared.sort_unstable();
+        let mut listed = BRIDGE_KEYS.to_vec();
+        listed.sort_unstable();
+        assert_eq!(listed, declared);
+    }
 
     #[test]
     fn settings_round_trip_with_revision() {

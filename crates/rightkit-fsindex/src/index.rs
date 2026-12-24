@@ -452,6 +452,26 @@ fn under_excluded_entry(store: &Store, path: &[u8]) -> bool {
     false
 }
 
+/// The mount point at or above `path` that no root of its own covers. Listing it, or anything
+/// below it, would take the drive into the index of the volume it is mounted on.
+fn mount_entry<'a>(store: &Store, path: &'a [u8]) -> Option<&'a [u8]> {
+    let mut cur = Some(path);
+    while let Some(p) = cur {
+        if let Some(slot) = store.lookup(p) {
+            let entry = store.entry(slot);
+            // A root covers what is below it, a mount point further up included.
+            if entry.parent == NONE {
+                return None;
+            }
+            if entry.d.flags & FLAG_MOUNT != 0 {
+                return Some(p);
+            }
+        }
+        cur = parent_of(p);
+    }
+    None
+}
+
 /// Whether `path` is `dir` or below it, on a component boundary. `dir` may be `/`.
 fn within_dir(path: &[u8], dir: &[u8]) -> bool {
     let d = trim_trailing_slash(dir);
@@ -2008,6 +2028,10 @@ impl Worker {
         if sh.excludes.matches(path) {
             return;
         }
+        if mount_entry(&rd(&sh), path).is_some() {
+            self.sync_path(path, &mut HashSet::new());
+            return;
+        }
         let slot = {
             let st = rd(&sh);
             if under_excluded_entry(&st, path) {
@@ -2053,6 +2077,14 @@ impl Worker {
         // Directories excluded by a CACHEDIR.TAG are flagged in the store, not matched by
         // name: skip them and everything below.
         if under_excluded_entry(&rd(&sh), path) {
+            return;
+        }
+        let mount = mount_entry(&rd(&sh), path);
+        if let Some(mount) = mount {
+            // The mount point's own row comes from its parent's listing; nothing below it is indexed.
+            if let (true, Some(parent)) = (mount == path, parent_of(path)) {
+                self.sync_path(parent, done);
+            }
             return;
         }
         sh.reads
@@ -2214,7 +2246,10 @@ fn apply_dir_listing(
         let mut add = true;
         if let Some(s) = existing.remove(name) {
             let old = store.entry(s).d;
-            if old.kind == d.kind {
+            // Another folder under the same name (an update swapped it in) has other contents.
+            let other_folder =
+                d.kind == KIND_DIR && old.fileid != 0 && d.fileid != 0 && old.fileid != d.fileid;
+            if old.kind == d.kind && !other_folder {
                 add = false;
                 keep.insert(s);
                 if changed(&old, &d) {

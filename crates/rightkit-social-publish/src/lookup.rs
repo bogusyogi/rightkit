@@ -289,12 +289,16 @@ fn answer(
 }
 
 /// `publish.lookup_unknown`: see the module comment. A 401 is refreshed once where a refresh grant exists.
+///
+/// Refused by [`PublishJobStore::require_role`](crate::jobs::PublishJobStore::require_role) before anything
+/// else: the refresh can rotate the account's refresh token.
 pub fn lookup_unknown(
     store: &dyn MachineStore,
     scope: &Scope,
     job_id: &str,
     d: &Drive,
 ) -> Result<PublishLookupUnknownOutput, Fail> {
+    store.require_role()?;
     let job = store
         .load_job(scope, job_id)?
         .ok_or_else(|| not_found(job_id))?;

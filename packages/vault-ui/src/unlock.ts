@@ -145,6 +145,18 @@ export function unlockEligibility(status: VaultStatus | undefined, typed: Pick<U
   };
 }
 
+/** What the unlock screen offers besides unlocking. */
+export function unlockOffers(status: VaultStatus | undefined) {
+  const creating = status !== undefined && !status.exists;
+  return {
+    /** The device unlock of an existing vault stopped working and has to be set up again. */
+    deviceInvalidated: !creating && status?.device_unlock?.state === "invalidated",
+    /** Joining an account and restoring a backup are only possible on a device with no vault. */
+    joinOffered: creating,
+    restoreOffered: creating,
+  };
+}
+
 /** `createUnlock` for a React view. `status` is read once, when the view opens. */
 export function useUnlock(sources: UnlockSources) {
   const unlockedRef = useRef(sources.onUnlocked);
@@ -154,5 +166,5 @@ export function useUnlock(sources: UnlockSources) {
   const [unlock] = useState(() => createUnlock({ ...sources, onUnlocked: () => unlockedRef.current() }));
   const state = useSyncExternalStore(unlock.subscribe, unlock.getState);
   const { setPassword, setConfirm, setSecretKey, submit, unlockWithDevice, acknowledgeKit } = unlock;
-  return { ...state, ...unlockEligibility(sources.status, state), setPassword, setConfirm, setSecretKey, submit, unlockWithDevice, acknowledgeKit };
+  return { ...state, ...unlockEligibility(sources.status, state), ...unlockOffers(sources.status), setPassword, setConfirm, setSecretKey, submit, unlockWithDevice, acknowledgeKit };
 }

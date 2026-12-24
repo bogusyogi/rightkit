@@ -19,7 +19,11 @@ public struct UsageCost: Equatable, Sendable {
 
     public func label(unreported: String) -> String {
         guard let known else { return hasUnknown ? unreported : "$0.0000" }
-        return String(format: "$%.4f", known) + (hasUnknown ? "+" : "")
+        return UsageCost.amount(known) + (hasUnknown ? "+" : "")
+    }
+
+    public static func amount(_ value: Double) -> String {
+        String(format: "$%.4f", value)
     }
 }
 
@@ -54,6 +58,17 @@ public struct UsageSnapshot: Identifiable, Equatable, Sendable {
 
     public var totalTokens: Int {
         usage.promptTokens + usage.completionTokens + usage.cacheReadTokens + usage.cacheCreationTokens
+    }
+}
+
+extension UsageSnapshot {
+    /// Provider, tokens and, only when some were read from cache, cached tokens.
+    public func detailLine(
+        separator: String, tokens: (_ count: Int) -> String, cached: (_ count: Int) -> String
+    ) -> String {
+        var parts = [providerLabel, tokens(totalTokens)].compactMap { $0 }
+        if usage.cacheReadTokens > 0 { parts.append(cached(usage.cacheReadTokens)) }
+        return parts.joined(separator: separator)
     }
 }
 
@@ -92,6 +107,11 @@ public struct UsageLedger {
         return totals
             .map { UsageProviderTotal(provider: $0.key, cost: $0.value.cost, totalTokens: $0.value.tokens) }
             .sorted { ($0.cost.known ?? -1, $0.totalTokens) > ($1.cost.known ?? -1, $1.totalTokens) }
+    }
+
+    /// The providers with a reported cost, the ones a spend chart can draw.
+    public var pricedProviders: [(provider: String, cost: Double)] {
+        perProvider.compactMap { total in total.cost.known.map { (provider: total.provider, cost: $0) } }
     }
 
     public var grandTotalCost: UsageCost {

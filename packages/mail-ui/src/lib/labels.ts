@@ -50,6 +50,8 @@ export interface MailLabels {
   previewSheetNameTsv: string;
   previewTruncated: string;
   previewPdfTruncated(shown: number, total: number): string;
+  /** The spreadsheet preview's note when it shows less than the sheet holds; `columnLimit` is null when no columns were cut. */
+  previewSheetRows(shown: number, total: number, columnLimit: number | null): string;
 
   emailShowQuoted: string;
 
@@ -208,6 +210,8 @@ export const defaultMailLabels: Readonly<MailLabels> = {
   previewSheetNameTsv: "Sheet 1 (TSV)",
   previewTruncated: "[Preview truncated]",
   previewPdfTruncated: (shown, total) => `Showing first ${shown} of ${total} pages.`,
+  previewSheetRows: (shown, total, columnLimit) =>
+    `Showing ${shown} of ${total} rows${columnLimit ? `, first ${columnLimit} columns` : ""}`,
 
   emailShowQuoted: "Show quoted text",
 

@@ -11,6 +11,9 @@ const DEFAULT_UNAVAILABLE_TEXT =
 
 export type DictationPhase = "idle" | "recording" | "transcribing" | "queued";
 
+/** The recorder stops by itself here (`MAX_RECORDING` in `rightkit-speech-client`). */
+const MAX_RECORDING_MS = 10 * 60 * 1000;
+
 export interface DictationQueue {
   position: number;
   reason: string;
@@ -157,6 +160,13 @@ export function useDictation({
       fail(error);
     }
   }, [fail, updatePhase]);
+
+  // Ask for what was heard at the limit: the screen would stay on "recording" while nothing more is recorded.
+  useEffect(() => {
+    if (phase !== "recording") return;
+    const limit = setTimeout(() => void stop(), MAX_RECORDING_MS);
+    return () => clearTimeout(limit);
+  }, [phase, stop]);
 
   const toggle = useCallback(() => {
     if (availability === "hidden") return;

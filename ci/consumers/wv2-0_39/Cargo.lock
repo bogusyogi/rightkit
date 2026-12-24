@@ -3167,7 +3167,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.11"
+version = "0.9.12"
 dependencies = [
  "core-foundation",
  "getrandom 0.4.3",
@@ -3226,7 +3226,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-job-queue"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "rightkit-child-process",
  "rightkit-sidecar",
@@ -3291,7 +3291,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-roots"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",
@@ -3323,7 +3323,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.23"
+version = "0.8.24"
 dependencies = [
  "block2",
  "libc",

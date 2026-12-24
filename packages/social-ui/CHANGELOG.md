@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Screens, components, `labels` and mock modules are no longer exported: a host keeps its own screens.
+- `setEngineCallTagPrefix()` names the host in engine call tags (default `host-ui-`).
+
 ## 0.2.1
 
 - Fixed: three mock fixtures (a draft body, an inbox comment, a publish error message) named "App" instead of the host app name; they read `hostAppName()` when used now. Mock data source only (dev and QA builds).

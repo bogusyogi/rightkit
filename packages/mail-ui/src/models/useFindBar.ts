@@ -73,6 +73,10 @@ export function useFindBar({ provider, onClose }: { provider: SearchProvider | n
     count: result.count,
     /** 1-based position of the current match; 0 when there is none. */
     position: result.count > 0 ? result.activeIndex + 1 : 0,
+    /** "position/count", for the bar's counter. */
+    countLabel: `${result.count > 0 ? result.activeIndex + 1 : 0}/${result.count}`,
+    /** False when there is no match to step to: the previous and next buttons are disabled. */
+    canStep: result.count > 0,
     next: () => step("next"),
     previous: () => step("prev"),
     close: onClose,

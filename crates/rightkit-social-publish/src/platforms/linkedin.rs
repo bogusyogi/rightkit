@@ -377,7 +377,7 @@ fn check_kind_rules(item: &crate::wire::PublishMedia, url: &str) -> Result<(), F
 /// The title sent with a video or document: `settings.media_title` when given (a string of 1 to 100 characters
 /// with no control character), else for a document the first line of the caption cut to 60 characters (a
 /// document needs a title, UNVERIFIED), else none.
-fn media_title(payload: &crate::wire::PublishPayload) -> Result<Option<String>, Fail> {
+pub(crate) fn media_title(payload: &crate::wire::PublishPayload) -> Result<Option<String>, Fail> {
     match payload.settings.get("media_title") {
         None | Some(Value::Null) => {}
         Some(Value::String(t))

@@ -62,6 +62,50 @@ export function useMailSidebar(options: MailSidebarOptions = {}) {
 
   const viewQueries = sidebarViewQueries();
   const inMailboxView = view === "inbox" && !activeLabel;
+  // A count shows as a badge only when it is above zero.
+  const badgeOf = (n: number) => (n > 0 ? n : undefined);
+  const labelRows = treeLabels.map((l) => {
+    const name = l.name.split("/").pop() || l.name;
+    return {
+      id: l.id,
+      /** The last path part. */
+      name,
+      path: l.name,
+      depth: l.name.split("/").length - 1,
+      /** The label's own colour or the one the user picked. */
+      color: l.color ?? labelColors[l.id],
+      unread: l.unread,
+      badge: badgeOf(l.unread),
+      hasChildren: parentNames.has(l.name),
+      collapsed: collapsedLabels.has(l.name),
+      active: view === "inbox" && activeLabel === l.id,
+      dropTarget: dropLabelId === l.id,
+      open: () => openLabel(l.id),
+      toggleCollapsed: () => toggleLabelCollapsed(l.name),
+      /** Drag handlers for the row's button, so a thread can be dropped on the label. */
+      dropProps: labelDropHandlers(l.id, name),
+      openContextMenu(e: MouseEvent) {
+        e.preventDefault();
+        e.stopPropagation();
+        setCtx({ x: e.clientX, y: e.clientY, kind: "label", labelId: l.id });
+      },
+    };
+  });
+  const labelRowById = new Map(labelRows.map((r) => [r.id, r] as const));
+  const folderRows = FOLDERS.map((f) => {
+    /** Unread on the inbox, the count on drafts, 0 elsewhere. */
+    const count = f.key === "inbox" && activeAccount ? accountUnread(activeAccount) : f.key === "drafts" ? draftCount : 0;
+    return {
+      id: f.key,
+      name: f.name,
+      count,
+      badge: badgeOf(count),
+      active: inMailboxView && folder === f.key,
+      open: () => openFolderItem(f.key),
+    };
+  });
+  const viewIds = ["unread", "attachments", "today"] as const;
+  const allInboxesUnread = counts.total;
   return {
     /** Whose navigation belongs here: "mail", "drive", "calendar", "contacts", "tasks" or "settings". */
     app: APP_OF[view],
@@ -73,60 +117,49 @@ export function useMailSidebar(options: MailSidebarOptions = {}) {
     activeLabelId: treeLabels.find((l) => view === "inbox" && activeLabel === l.id)?.id ?? "",
     allInboxes: {
       id: "all" as const,
-      unread: counts.total,
+      unread: allInboxesUnread,
+      /** The unread count, or undefined when there is none to show. */
+      badge: badgeOf(allInboxesUnread),
       active: inMailboxView && folder === "all",
       open: () => openFolderItem("all"),
     },
-    folders: FOLDERS.map((f) => ({
-      id: f.key,
-      /** Unread on the inbox, the count on drafts, 0 elsewhere. */
-      count:
-        f.key === "inbox" && activeAccount ? accountUnread(activeAccount) : f.key === "drafts" ? draftCount : 0,
-      active: inMailboxView && folder === f.key,
-      open: () => openFolderItem(f.key),
-    })),
+    folders: folderRows,
     /** Preset searches; none until an account is connected. */
     views: accounts.length > 0
-      ? (["unread", "attachments", "today"] as const).map((id) => ({
-          id: id as "unread" | "attachments" | "today",
+      ? viewIds.map((id) => ({
+          id,
           open: () => apply(viewQueries[id]),
         }))
       : [],
+    /** Open the mailbox row with this id ("all" or a folder key); nothing for any other id. */
+    openMailbox(id: string) {
+      if (id === "all" || FOLDERS.some((f) => f.key === id)) openFolderItem(id);
+    },
+    /** Open the preset view with this id, while accounts are connected. */
+    openView(id: string) {
+      const known = accounts.length > 0 ? viewIds.find((v) => v === id) : undefined;
+      if (known) apply(viewQueries[known]);
+    },
     savedSearches: savedSearches.map((s) => ({
       name: s.name,
       query: s.query,
       open: () => apply(s.query),
       remove: () => removeSavedSearch(s.query),
     })),
+    /** Run the saved search with this query, if it is saved. */
+    openSavedSearch(query: string) {
+      if (savedSearches.some((s) => s.query === query)) apply(query);
+    },
+    /** Remove the saved search with this query, if it is saved. */
+    dropSavedSearch(query: string) {
+      if (savedSearches.some((s) => s.query === query)) removeSavedSearch(query);
+    },
     /** True when there is a label section, even if every row in it is collapsed. */
     hasLabels: visibleLabels.length > 0,
     createLabel: options.createLabelUi ?? own.createLabelUi,
     openLabel,
-    labels: treeLabels.map((l) => {
-      const name = l.name.split("/").pop() || l.name;
-      return {
-        id: l.id,
-        /** The last path part. */
-        name,
-        path: l.name,
-        depth: l.name.split("/").length - 1,
-        /** The label's own colour or the one the user picked. */
-        color: l.color ?? labelColors[l.id],
-        unread: l.unread,
-        hasChildren: parentNames.has(l.name),
-        collapsed: collapsedLabels.has(l.name),
-        active: view === "inbox" && activeLabel === l.id,
-        dropTarget: dropLabelId === l.id,
-        open: () => openLabel(l.id),
-        toggleCollapsed: () => toggleLabelCollapsed(l.name),
-        /** Drag handlers for the row's button, so a thread can be dropped on the label. */
-        dropProps: labelDropHandlers(l.id, name),
-        openContextMenu(e: MouseEvent) {
-          e.preventDefault();
-          e.stopPropagation();
-          setCtx({ x: e.clientX, y: e.clientY, kind: "label", labelId: l.id });
-        },
-      };
-    }),
+    labels: labelRows,
+    /** The label row with this id, if it is shown. */
+    labelRow: (id: string) => labelRowById.get(id),
   };
 }

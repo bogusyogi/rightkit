@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.12
+- Additive, moved from a host: `suite_peer_policy`, `SUITE_MAC_TEAM_ID` and `SUITE_WINDOWS_SIGNER_COMMON_NAME`, the one signer policy for a host that admits only suite-signed peers. Same two signers as before. Not compiled or run.
+
 ## 0.9.11
 - The answer and tool output did not appear while they were being written, and a stored event could be lost after one. Live events now pass through without moving the resume position. Not compiled.
 - A quiet session showed "Event stream reconnecting" and then a failed stream, because keepalives did not count. Silence is now measured in bytes, and a working connection clears earlier failures. Not compiled.
@@ -158,6 +161,7 @@
 
 ## Unreleased (rightkit#1222)
 
+- Additive, moved from a host, not compiled: `switched_host` (`SwitchedHost`, `LocalCallError`, `HostFailure`: a sibling host behind an off switch, with the failure codes) and `loopback::app_client::{PORT_FILE, port_file_in}`. (bogusyogi/coderight#567)
 - Added: `event_log` module, moved from the Pulse engine: `EventLog` (`push`, `poll(after, topics, wait)`, `close`), a bounded (512 events, 4 MiB) log of recent service events with process-unique sequence numbers and bounded waits, for clients that poll instead of streaming. Additive.
 - Test: no source change. `Suite::resolve` in a `test-mode` build already honours `RIGHTKIT_SUITE_ROOT` and otherwise follows the real HOME/LOCALAPPDATA, and `mode::decide` returns `Mode::Release` when neither selector is set; the refusal was in `rightkit-models`. Release builds still read no selector. Added a test that pins both.
 

@@ -7,7 +7,7 @@ use std::time::Duration;
 use rightkit_audio::capture::{CaptureSession, OutDType, SessionConfig};
 
 use super::code::VoiceCode;
-use super::session::{Captured, Recorder};
+use super::session::{Captured, Recorder, MIN_RECORDING_MS};
 
 pub const CAPTURE_RATE: u32 = 16_000;
 
@@ -18,11 +18,15 @@ const POLL: Duration = Duration::from_millis(100);
 
 type Outcome = Result<Captured, VoiceCode>;
 
+/// The recording, and why it ended early when it did.
+type Recorded = Result<(Captured, Option<VoiceCode>), VoiceCode>;
+
 pub struct CpalRecorder {
     thread_name: String,
     stop: Arc<AtomicBool>,
     keep: Arc<AtomicBool>,
-    worker: Option<JoinHandle<Outcome>>,
+    worker: Option<JoinHandle<Recorded>>,
+    cut_short: Option<VoiceCode>,
 }
 
 impl CpalRecorder {
@@ -32,14 +36,18 @@ impl CpalRecorder {
             stop: Arc::new(AtomicBool::new(false)),
             keep: Arc::new(AtomicBool::new(true)),
             worker: None,
+            cut_short: None,
         }
     }
 
     fn finish(&mut self) -> Option<Outcome> {
         self.stop.store(true, Ordering::SeqCst);
-        self.worker
-            .take()
-            .map(|w| w.join().unwrap_or(Err(VoiceCode::MicFailed)))
+        let worker = self.worker.take()?;
+        let recorded = worker.join().unwrap_or(Err(VoiceCode::MicFailed));
+        Some(recorded.map(|(captured, cut_short)| {
+            self.cut_short = cut_short;
+            captured
+        }))
     }
 }
 
@@ -74,6 +82,10 @@ impl Recorder for CpalRecorder {
         self.finish().unwrap_or(Err(VoiceCode::MicFailed))
     }
 
+    fn cut_short(&self) -> Option<VoiceCode> {
+        self.cut_short
+    }
+
     fn cancel(&mut self) {
         self.keep.store(false, Ordering::SeqCst);
         let _ = self.finish();
@@ -84,7 +96,7 @@ fn run(
     stop: Arc<AtomicBool>,
     keep: Arc<AtomicBool>,
     opened: mpsc::Sender<Result<(), VoiceCode>>,
-) -> Outcome {
+) -> Recorded {
     let config = SessionConfig {
         device_id: None,
         device_platform_id: None,
@@ -126,15 +138,40 @@ fn run(
     }
     session.stop();
     drop(session);
-    match failure {
-        Some(code) => Err(code),
-        None if !keep.load(Ordering::SeqCst) => Ok(Captured {
-            samples: Vec::new(),
-            sample_rate: CAPTURE_RATE,
-        }),
-        None => Ok(Captured {
-            samples,
-            sample_rate: CAPTURE_RATE,
-        }),
+    recorded(samples, failure, keep.load(Ordering::SeqCst))
+}
+
+/// A microphone lost while recording does not take what it had heard with it.
+fn recorded(mut samples: Vec<f32>, failure: Option<VoiceCode>, keep: bool) -> Recorded {
+    if let Some(code) = failure {
+        let worth_keeping = MIN_RECORDING_MS as usize * CAPTURE_RATE as usize / 1000;
+        if samples.len() < worth_keeping {
+            return Err(code);
+        }
+    }
+    if !keep {
+        samples = Vec::new();
+    }
+    let captured = Captured {
+        samples,
+        sample_rate: CAPTURE_RATE,
+    };
+    Ok((captured, failure))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lost_microphone_keeps_what_it_heard() {
+        let (captured, cut_short) =
+            recorded(vec![0.5; 16_000], Some(VoiceCode::MicMissing), true).unwrap();
+        assert_eq!(captured.samples.len(), 16_000);
+        assert_eq!(cut_short, Some(VoiceCode::MicMissing));
+        let nothing = recorded(vec![0.5; 100], Some(VoiceCode::MicMissing), true);
+        assert_eq!(nothing.unwrap_err(), VoiceCode::MicMissing);
+        let cancelled = recorded(vec![0.5; 16_000], None, false).unwrap();
+        assert!(cancelled.0.samples.is_empty());
     }
 }

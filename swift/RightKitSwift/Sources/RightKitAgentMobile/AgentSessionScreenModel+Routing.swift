@@ -16,6 +16,18 @@ public enum AgentSessionLink: Equatable, Sendable {
     case project(ref: String)
     case git(ref: String)
     case pullRequests(ref: String)
+
+    public init(_ route: WorkspaceDeepLinkRoute) {
+        switch route {
+        case .pairing: self = .pairing
+        case .sessions: self = .sessions
+        case .session: self = .session
+        case .newSession: self = .newSession
+        case .localProject(let ref): self = .project(ref: ref)
+        case .localGit(let ref): self = .git(ref: ref)
+        case .localPullRequests(let ref): self = .pullRequests(ref: ref)
+        }
+    }
 }
 
 /// The screen changes a link can ask for.
@@ -52,6 +64,15 @@ public struct AgentSessionLinkActions {
 }
 
 extension AgentSessionScreenModel {
+    /// Acts on a waiting route. It stays waiting while the connected sessions are on screen.
+    public func openPending(
+        _ route: WorkspaceDeepLinkRoute?, showingConnectedSessions: Bool, hasPairedComputer: Bool,
+        host: AgentSessionScreenHost, actions: AgentSessionLinkActions
+    ) {
+        guard let route, !showingConnectedSessions else { return }
+        open(AgentSessionLink(route), hasPairedComputer: hasPairedComputer, host: host, actions: actions)
+    }
+
     public func open(
         _ link: AgentSessionLink, hasPairedComputer: Bool,
         host: AgentSessionScreenHost, actions: AgentSessionLinkActions

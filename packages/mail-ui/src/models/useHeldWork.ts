@@ -25,6 +25,8 @@ export interface HeldItem {
   account: string;
   /** Null for a mail or label change, which has no recipient. */
   recipient: string | null;
+  /** The recipient line as the host words it: null with no recipient field, else the address or the no-recipient wording. */
+  recipientLine: string | null;
   subject: string;
   /** The original scheduled time of a message; when a change was queued. */
   when: string;
@@ -167,11 +169,14 @@ export function useHeldWork() {
     rest: Pick<HeldItem, "account" | "recipient" | "subject" | "when" | "change">,
   ): HeldItem {
     const key = keyFor(kind, id);
+    const wording = mailLabels();
     return {
       key,
       kind,
       id,
       ...rest,
+      recipientLine:
+        rest.recipient === null ? null : rest.recipient ? wording.heldRecipient(rest.recipient) : wording.heldNoRecipient,
       busy: status[key]?.busy ?? false,
       error: status[key]?.error ?? null,
       sendAgain: () =>
@@ -231,6 +236,8 @@ export function useHeldWork() {
     messages: listed.messages.length,
     changes: listed.changes.length,
     items,
+    /** The bar shows only while something is held. */
+    visible: items.length > 0,
     open: open && items.length > 0,
     review: () => setOpen(true),
     close: () => setOpen(false),

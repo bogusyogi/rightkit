@@ -383,6 +383,14 @@ export function isLicensed(view: LicenseView | null): boolean {
 }
 /** True when the native side has registered licensing: only then does a status, licensed or not, mean something. */
 export function isLicenseConfigured(view: LicenseView | null): boolean { return !!view && view.mode !== 'disabled'; }
+/**
+ * The start-up question "is there licensing to show?". Without a native host there is none and the client is not asked;
+ * a failed status read rejects. The host passes its own check, for example `isTauri`.
+ */
+export async function licensingEnabled(client: { status(): Promise<LicenseView> }, hasHost: () => boolean): Promise<boolean> {
+  if (!hasHost()) return false;
+  return isLicenseConfigured(await client.status());
+}
 export function tier(view: LicenseView | null): string | null { return view?.tier ?? null; }
 export function hasFeature(view: LicenseView | null, feature: string): boolean { return isLicensed(view) && !!view?.features.includes(feature); }
 function tierRank(value: string | null): number { return value === 'pro' ? 2 : value === 'plus' ? 1 : 0; }

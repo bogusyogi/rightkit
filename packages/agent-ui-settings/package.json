@@ -95,6 +95,10 @@
       "types": "./dist/hooks/useDirectConnections.d.ts",
       "import": "./dist/hooks/useDirectConnections.js"
     },
+    "./hooks/useTelegramRemote": {
+      "types": "./dist/hooks/useTelegramRemote.d.ts",
+      "import": "./dist/hooks/useTelegramRemote.js"
+    },
     "./hooks/useProvidersTab": {
       "types": "./dist/hooks/useProvidersTab.d.ts",
       "import": "./dist/hooks/useProvidersTab.js"

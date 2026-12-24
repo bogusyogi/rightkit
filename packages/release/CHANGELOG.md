@@ -1,8 +1,16 @@
 # Changelog
+## 0.6.120-rc.38
+- Added: `strictStaticPolicy` in `web-csp.mjs`, the strict Content-Security-Policy and hardening headers of a static web app, moved from RightPass. The app supplies its origins, the permissions it keeps and the comment of `_headers`. Not run.
+- Added `templates/nsis-preserve-documents.nsh`: installer hooks for an app with open documents, for the shipped in-place upgrade template. A running app is asked to save its recovery data through `--prepare-setup` instead of being killed, and the app is relaunched after a failure, an abort or an update. The template's own rollback puts the files back. It reads the program name from `RK_MAIN_EXE`, never from the path the template passes, and the installer build fails when the two disagree. The app passes its words. Moved from an app. An installer build with it: not run.
+- Added `release-truth.mjs`: `releaseVersionProblems` (one version in package.json, release config, Tauri config and Cargo manifests) and `releaseChannelProblems` (installer and updater key prefixes, `.sig` pairing, installer names, DMG and Windows signing inclusion). Moved from an app. Not run.
+
 ## 0.6.120-rc.37
 - Fixed: `package` for Windows refuses a checkout whose `bundle.resources` are not the files `build-app` recorded (path and SHA-256). A stored app without that record needs `gate build` again.
 - Fixed: every member of the finished NSIS installer is opened before it is signed, also one that an app packs with its own script (Pulse): the private dev entry is refused, and programs and DLLs with no valid signature are named in a warning and in the packaging evidence. Disk images held as bytes are opened on a Mac.
 - Fixed: the shipped NSIS template upgrades all or nothing: a file in use stops it before anything changes, and a failed, cancelled or killed install puts the previous files back.
+- Fixed: the manifest a `runtime-manifest` sidecar writes for a bundle with FFmpeg now carries `ffmpeg`, `license`, `provenance` and `components` from the staged catalog rows; it listed only files and the ONNX identity. Not run.
+- Added `templates/nsis-kill-tree.nsh`: opt-in `installerHooks` file that ends the app's process tree before install. Moved from a host; an app that does not name it installs as before. Not compiled with makensis or run.
+- Fixed, not tested: `license-notices npm` takes a `LICENCE` file as well as a `LICENSE` one, and reads the files of every installed version, not only the first. An app's committed notices change on its next run. (audit mailright-014-1)
 - Fixed: when the tag did not exist yet, a GitHub release was created on the branch head, not on the commit it was sealed from, so the tag and source archives could show other code than the binaries. It is now created at the sealed commit. A tag that already exists elsewhere is not yet refused. Not compiled. (audit rightpass-009-5)
 - Fixed: a `registryMax` in `ownership-mandatory-set.json` left behind its `min` was caught only by a unit test; RightKit's preflight now refuses it (`mandatory-floors`, bogusyogi/rightkit#2111). Not compiled.
 - Fixed: the RightKit drift report and `rightkit-drift.mjs --apply` skipped pre-release pins such as `0.6.120-rc.5`, and raising `0.6.120` could also rewrite an `-rc` pin of it. Pre-release pins are now read, ordered by their number and written whole. Not compiled.

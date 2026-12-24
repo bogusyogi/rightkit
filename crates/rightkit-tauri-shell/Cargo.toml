@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-tauri-shell"
-version = "0.8.23"
+version = "0.8.24"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Shared Tauri desktop shell for Right Suite apps: webview hardening, window state, native menu, tray, single instance, deep links, autostart, rich clipboard, watchdog and engine wiring."
@@ -78,7 +78,7 @@ image-pixels = ["dep:image"]
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico"] }
-rightkit-daemon = { version = "0.9.9", path = "../rightkit-daemon" }
+rightkit-daemon = { version = "0.9.10", path = "../rightkit-daemon" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait", optional = true }
 rightkit-env = { version = "0.1.0", path = "../rightkit-env", optional = true }
 rightkit-job-queue = { version = "0.6.0", path = "../rightkit-job-queue", default-features = false, features = ["supervisor"], optional = true }
@@ -171,6 +171,11 @@ harness = false
 # A real Wry event loop: it must own the main thread on macOS.
 [[test]]
 name = "close_approval"
+harness = false
+
+# A real app asked to reopen as the Dock asks it: a real event loop too.
+[[test]]
+name = "reveal_after_event"
 harness = false
 
 # A real app that restarts itself: also a real event loop.

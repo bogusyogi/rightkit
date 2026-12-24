@@ -14,8 +14,11 @@ export function primarySecretField(item: ItemSummary): string | undefined {
   return shown.includes("password") ? "password" : shown[0];
 }
 
+/** An engine identifier as words: `card_number` reads `card number`. */
+export const identifierWords = (id: string): string => id.replace(/_/g, " ");
+
 /** The label of a secret field. `passwordLabel` is the app's word for the `password` field; others show their name. */
-export const secretLabel = (field: string, passwordLabel: string): string => (field === "password" ? passwordLabel : field.replace(/_/g, " "));
+export const secretLabel = (field: string, passwordLabel: string): string => (field === "password" ? passwordLabel : identifierWords(field));
 
 /** The plural name of an item's kind from the app's `names`. An unnamed kind shows as the engine's own word. */
 export const kindLabel = (kind: string, names: Readonly<Record<string, string | undefined>>): string => names[kind] ?? kind;

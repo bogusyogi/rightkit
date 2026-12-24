@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.12
+
+- Additive, security: `exposure::refuse_fields` refuses tool arguments that carry a named field at any depth, for hosts that looked at the top level only. The refusal code is `tool_not_allowed`: a host that answered `not_allowed` maps it. Written, not compiled.
+- Additive, moved from a host, not compiled: `file_open::OpenService`, the app's local service for the open command (caller list, gate, path check, delivery).
+- Additive, moved from a host, not compiled: feature `file-commands` with `file_commands::FileCommands`, the `info` and `open` command set of an app's command line.
+
 ## 0.4.11
 - Fixed: on Windows, `right-ctl qa close` starts the restore with no console window.
 

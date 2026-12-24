@@ -30,11 +30,14 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
+use std::time::Duration;
 
+use rightkit_fs::FileLock;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::batch_rules::{lut_may_be_read, project_relative, put_cover, Cover, Frame};
 use crate::render::parse_preset;
 use crate::{Access, Project, ProjectError};
 
@@ -150,12 +153,14 @@ const COVER_WIDTH: u32 = 1280;
 /// characters: 6 + id + 1 + 48 (longest variant name) + 2 + 6 (longest preset) leaves 37.
 const MAX_ID_LEN: usize = 32;
 
-/// Serialises state-file read-modify-write cycles inside this process, so `batch.cover`
-/// during a `batch.run` of the same batch cannot lose either write.
-static STATE_LOCK: Mutex<()> = Mutex::new(());
+/// How long a state-file write waits for another writer before it fails.
+const STATE_LOCK_WAIT: Duration = Duration::from_secs(30);
 
-fn lock() -> MutexGuard<'static, ()> {
-    STATE_LOCK.lock().unwrap_or_else(|p| p.into_inner())
+fn lock(dir: &Path) -> Result<FileLock, BatchError> {
+    Ok(crate::fsutil::lock_batch_state(
+        &batches_dir(dir),
+        STATE_LOCK_WAIT,
+    )?)
 }
 
 // ------------------------------------------------------------------ state
@@ -186,15 +191,6 @@ struct QaRef {
     status: String,
     /// Project-relative path of the QA receipt.
     receipt: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Cover {
-    at_ms: i64,
-    /// Project-relative path of the cover image.
-    path: String,
-    blake3: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -241,6 +237,14 @@ impl Batch {
             .find(|o| o.key == key)
             .ok_or_else(|| BatchError::bad(format!("batch {} has no output {key:?}", self.id)))
     }
+
+    fn output_mut(&mut self, key: &str) -> Result<&mut Output, BatchError> {
+        let id = &self.id;
+        self.outputs
+            .iter_mut()
+            .find(|o| o.key == key)
+            .ok_or_else(|| internal(format!("batch {id} lost output {key}")))
+    }
 }
 
 /// What `batch.create` takes for one output.
@@ -262,15 +266,8 @@ fn io(context: impl Into<String>, e: std::io::Error) -> BatchError {
 }
 
 /// Project-relative path with `/` separators; absolute when `path` is outside `dir`.
-fn rel(dir: &Path, path: &Path) -> String {
-    match path.strip_prefix(dir) {
-        Ok(r) => r
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/"),
-        Err(_) => path.display().to_string(),
-    }
+pub fn rel(dir: &Path, path: &Path) -> String {
+    project_relative(dir, path)
 }
 
 fn now() -> String {
@@ -285,17 +282,83 @@ fn file_matches(path: &Path, expected: &str) -> Result<bool, BatchError> {
             == expected)
 }
 
-/// File extension of the image the bytes start as.
-fn image_ext(bytes: &[u8]) -> Option<&'static str> {
+/// `(mime type, extension)` of the image the bytes start as.
+fn image_kind(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some("jpg")
+        Some(("image/jpeg", "jpg"))
     } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        Some("png")
+        Some(("image/png", "png"))
     } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Some("webp")
+        Some(("image/webp", "webp"))
     } else {
         None
     }
+}
+
+/// An image copied out of a cache.
+pub struct KeptImage {
+    pub path: PathBuf,
+    pub mime: &'static str,
+    pub blake3: String,
+    pub bytes: u64,
+}
+
+/// Copies the image at `cached` to `<folder>/<stem>.<ext>`, with the extension its bytes call for,
+/// so the cache may evict the original.
+pub fn keep_image(cached: &Path, folder: &Path, stem: &str) -> Result<KeptImage, BatchError> {
+    let bytes =
+        std::fs::read(cached).map_err(|e| io(format!("reading {}", cached.display()), e))?;
+    let (mime, ext) = image_kind(&bytes).ok_or_else(|| {
+        internal(format!(
+            "{} is not a PNG, JPEG or WebP image",
+            cached.display()
+        ))
+    })?;
+    let path = folder.join(format!("{stem}.{ext}"));
+    rightkit_fs::atomic_write_with(
+        &path,
+        rightkit_fs::AtomicOptions {
+            create_parents: true,
+            ..Default::default()
+        },
+        |file| file.write_all(&bytes),
+    )
+    .map_err(|e| ProjectError::io(format!("writing {}", path.display()), e.into()))?;
+    Ok(KeptImage {
+        mime,
+        blake3: rightkit_fs::digest::blake3_bytes(&bytes),
+        bytes: bytes.len() as u64,
+        path,
+    })
+}
+
+/// A render's BLAKE3, size and `.render.json` record, checked to agree.
+pub struct VerifiedRender {
+    pub blake3: String,
+    pub bytes: u64,
+    pub record: Value,
+}
+
+pub fn verify_render(output: &Path) -> Result<VerifiedRender, BatchError> {
+    let (blake3, bytes) = rightkit_fs::digest::blake3_file_with_len(output)
+        .map_err(|e| io(format!("hashing {}", output.display()), e))?;
+    let record_file = record_path(output);
+    let record: Value = serde_json::from_slice(
+        &std::fs::read(&record_file)
+            .map_err(|e| io(format!("reading {}", record_file.display()), e))?,
+    )
+    .map_err(|e| internal(format!("{} is not JSON: {e}", record_file.display())))?;
+    if record["output_blake3"].as_str() != Some(blake3.as_str()) {
+        return Err(internal(format!(
+            "the render record disagrees with the BLAKE3 of {}",
+            output.display()
+        )));
+    }
+    Ok(VerifiedRender {
+        blake3,
+        bytes,
+        record,
+    })
 }
 
 fn valid_id(id: &str) -> Result<(), BatchError> {
@@ -332,24 +395,38 @@ fn corrupt(path: &Path, detail: impl std::fmt::Display) -> BatchError {
     )
 }
 
-fn read_batch(schema: &str, path: &Path, id: &str) -> Result<Batch, BatchError> {
+/// An output whose key, render or cover a batch may not use. Checked on the way in and on the
+/// way out, so a state file this code saves always loads.
+fn refused_output(batch: &Batch) -> Option<&Output> {
+    batch.outputs.iter().find(|o| {
+        o.key != output_key(o.variant.as_deref(), &o.preset)
+            || !crate::fsutil::batch_names_stay_inside(
+                &batch.id,
+                &o.key,
+                o.cover.as_ref().map(|c| c.path.as_str()),
+                o.output.as_deref(),
+            )
+    })
+}
+
+fn read_batch(schema: &str, dir: &Path, path: &Path, id: &str) -> Result<Batch, BatchError> {
     let bytes = std::fs::read(path).map_err(|e| io(format!("reading {}", path.display()), e))?;
-    let batch: Batch = serde_json::from_slice(&bytes).map_err(|e| corrupt(path, e))?;
+    let mut batch: Batch = serde_json::from_slice(&bytes).map_err(|e| corrupt(path, e))?;
     if batch.schema != schema {
         return Err(corrupt(path, format!("schema {:?}", batch.schema)));
     }
     if batch.id != id {
         return Err(corrupt(path, format!("it names id {:?}", batch.id)));
     }
-    if let Some(o) = batch.outputs.iter().find(|o| {
-        o.key != output_key(o.variant.as_deref(), &o.preset)
-            || !crate::fsutil::batch_names_stay_inside(
-                id,
-                &o.key,
-                o.cover.as_ref().map(|c| c.path.as_str()),
-                o.output.as_deref(),
-            )
-    }) {
+    // An absolute render path inside this project (an older save) is this project's own file.
+    for o in &mut batch.outputs {
+        if let Some(saved) = o.output.as_mut() {
+            if Path::new(saved.as_str()).is_absolute() {
+                *saved = project_relative(dir, Path::new(saved.as_str()));
+            }
+        }
+    }
+    if let Some(o) = refused_output(&batch) {
         return Err(corrupt(
             path,
             format!("output {:?} names a file outside the batch", o.key),
@@ -364,11 +441,17 @@ fn load(schema: &str, dir: &Path, id: &str) -> Result<Batch, BatchError> {
     if !path.is_file() {
         return Err(BatchError::bad(format!("no batch {id:?} in this project")));
     }
-    read_batch(schema, &path, id)
+    read_batch(schema, dir, &path, id)
 }
 
 fn save(dir: &Path, batch: &Batch) -> Result<(), BatchError> {
     let path = state_path(dir, &batch.id);
+    if let Some(o) = refused_output(batch) {
+        return Err(internal(format!(
+            "batch {} was not saved: output {:?} names a file outside the batch",
+            batch.id, o.key
+        )));
+    }
     let mut bytes = serde_json::to_vec_pretty(batch)
         .map_err(|e| internal(format!("serialising batch {}: {e}", batch.id)))?;
     bytes.push(b'\n');
@@ -393,14 +476,9 @@ fn mutate(
     key: &str,
     change: impl FnOnce(&mut Output),
 ) -> Result<(), BatchError> {
-    let _guard = lock();
+    let _guard = lock(dir)?;
     let mut batch = load(schema, dir, id)?;
-    let output = batch
-        .outputs
-        .iter_mut()
-        .find(|o| o.key == key)
-        .ok_or_else(|| internal(format!("batch {id} lost output {key}")))?;
-    change(output);
+    change(batch.output_mut(key)?);
     save(dir, &batch)
 }
 
@@ -484,7 +562,7 @@ fn finishing_hash(snapshot: &Value) -> String {
     rightkit_fs::digest::blake3_bytes(text.as_bytes())
 }
 
-fn finishing_snapshot(input: BatchFinishing) -> Value {
+fn finishing_snapshot(dir: &Path, input: BatchFinishing) -> Result<Value, BatchError> {
     let recipe = input.settings.get("recipe");
     let recipe_part = |key: &str| {
         recipe
@@ -513,9 +591,13 @@ fn finishing_snapshot(input: BatchFinishing) -> Value {
                 .and_then(|finish| finish.get("lut_path"))
                 .and_then(Value::as_str)
         })
-        .filter(|path| !path.is_empty())
-        .map(Path::new)
-        .filter(|path| path.is_file());
+        .filter(|path| !path.is_empty());
+    if lut.is_some_and(|path| !lut_may_be_read(dir, path)) {
+        return Err(BatchError::bad(
+            "lut_path leads to a network location outside the project folder, which is not read",
+        ));
+    }
+    let lut = lut.map(Path::new).filter(|path| path.is_file());
     snapshot.insert(
         "lut_blake3".into(),
         match lut {
@@ -523,12 +605,12 @@ fn finishing_snapshot(input: BatchFinishing) -> Value {
             None => Value::Null,
         },
     );
-    Value::Object(snapshot)
+    Ok(Value::Object(snapshot))
 }
 
 /// The current snapshot and its hash.
 fn finishing_now(dir: &Path, host: &impl BatchHost) -> Result<(Value, String), BatchError> {
-    let snapshot = finishing_snapshot(host.finishing(dir)?);
+    let snapshot = finishing_snapshot(dir, host.finishing(dir)?)?;
     let hash = finishing_hash(&snapshot);
     Ok((snapshot, hash))
 }
@@ -628,10 +710,11 @@ fn create(
     });
     valid_id(&id)?;
 
-    let _guard = lock();
+    // A dry run writes nothing, the lock file included.
+    let _guard = if dry_run { None } else { Some(lock(dir)?) };
     let path = state_path(dir, &id);
     if path.is_file() {
-        let existing = read_batch(schema, &path, &id)?;
+        let existing = read_batch(schema, dir, &path, &id)?;
         let mut existing_keys: Vec<&str> =
             existing.outputs.iter().map(|o| o.key.as_str()).collect();
         existing_keys.sort_unstable();
@@ -821,7 +904,7 @@ fn run(
     let (_guard, cancel) = host.register_job(&run_job)?;
     // Record the pin before any render, so an interruption resumes under the same look.
     if matches!(pin, Pin::First | Pin::Repin(_)) {
-        let _guard = lock();
+        let _guard = lock(dir)?;
         let mut fresh = load(schema, dir, id)?;
         fresh.finishing = Some(now_snapshot.clone());
         fresh.finishing_blake3 = Some(now_hash.clone());
@@ -984,21 +1067,8 @@ fn process(
             },
             progress,
         )?;
-        let hash = rightkit_fs::digest::blake3_file(&output)
-            .map_err(|e| io(format!("hashing {}", output.display()), e))?;
-        let record_file = record_path(&output);
-        let record: Value = serde_json::from_slice(
-            &std::fs::read(&record_file)
-                .map_err(|e| io(format!("reading {}", record_file.display()), e))?,
-        )
-        .map_err(|e| internal(format!("{} is not JSON: {e}", record_file.display())))?;
-        if record["output_blake3"].as_str() != Some(hash.as_str()) {
-            return Err(internal(format!(
-                "the render record disagrees with the BLAKE3 of {}",
-                output.display()
-            )));
-        }
-        let output_rel = rel(dir, &output);
+        let hash = verify_render(&output)?.blake3;
+        let output_rel = project_relative(dir, &output);
         mutate(schema, dir, id, key, |x| {
             x.state = State::Rendered;
             x.output = Some(output_rel);
@@ -1056,20 +1126,30 @@ fn process(
         return Err(ProjectError::RenderCancelled.into());
     }
     emit(progress, id, key, "cover", "running", fraction, None);
-    let cover = match &current.cover {
-        Some(c) if file_matches(&dir.join(&c.path), &c.blake3)? => c.clone(),
-        // A cover that was chosen keeps its frame time when its image has to be remade.
-        Some(c) => make_cover(ctx, &current, &output, c.at_ms, progress)?,
-        None => {
-            let at_ms = render_duration_ms(&output)? / 5;
-            make_cover(ctx, &current, &output, at_ms, progress)?
+    // QA and the frame grab take long enough for a cover to be chosen meanwhile: read it now,
+    // and go again if it has changed by the time the state lock is held.
+    loop {
+        let seen = load(schema, dir, id)?.output(key)?.cover.clone();
+        let frame = match &seen {
+            Some(c) if file_matches(&dir.join(&c.path), &c.blake3)? => None,
+            // A cover that was chosen keeps its frame time when its image has to be remade.
+            Some(c) => Some(grab_frame(ctx, &output, c.at_ms, progress)?),
+            None => {
+                let at_ms = render_duration_ms(&output)? / 5;
+                Some(grab_frame(ctx, &output, at_ms, progress)?)
+            }
+        };
+        let _guard = lock(dir)?;
+        let mut batch = load(schema, dir, id)?;
+        let x = batch.output_mut(key)?;
+        let covers = covers_dir(dir, id);
+        if put_cover(dir, &covers, key, &mut x.cover, &seen, frame)?.is_some() {
+            x.state = State::Qualified;
+            x.error = None;
+            save(dir, &batch)?;
+            break;
         }
-    };
-    mutate(schema, dir, id, key, |x| {
-        x.cover = Some(cover);
-        x.state = State::Qualified;
-        x.error = None;
-    })?;
+    }
     emit(progress, id, key, "cover", "done", fraction, None);
     emit(progress, id, key, "output", "qualified", fraction, None);
     Ok(rendered)
@@ -1104,15 +1184,14 @@ fn qualify(
     Ok(report)
 }
 
-/// `media.thumbnail` of the render at `at_ms`, copied to this output's cover file so the
-/// thumbnail cache may evict the original.
-fn make_cover(
+/// `media.thumbnail` of the render at `at_ms`, read at once so the thumbnail cache may evict
+/// the original.
+fn grab_frame(
     ctx: &Ctx<'_, impl BatchHost>,
-    o: &Output,
     output: &Path,
     at_ms: i64,
     progress: &mut dyn FnMut(&Value),
-) -> Result<Cover, BatchError> {
+) -> Result<Frame, BatchError> {
     let file_name = output
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -1122,27 +1201,13 @@ fn make_cover(
         .thumbnail(ctx.dir, &file_name, at_ms, COVER_WIDTH, progress)?;
     let bytes =
         std::fs::read(&cached).map_err(|e| io(format!("reading {}", cached.display()), e))?;
-    let ext = image_ext(&bytes).ok_or_else(|| {
+    let (_, ext) = image_kind(&bytes).ok_or_else(|| {
         internal(format!(
             "{} is not a PNG, JPEG or WebP image",
             cached.display()
         ))
     })?;
-    let path = covers_dir(ctx.dir, ctx.id).join(format!("{}.{ext}", o.key));
-    rightkit_fs::atomic_write_with(
-        &path,
-        rightkit_fs::AtomicOptions {
-            create_parents: true,
-            ..Default::default()
-        },
-        |file| file.write_all(&bytes),
-    )
-    .map_err(|e| ProjectError::io(format!("writing {}", path.display()), e.into()))?;
-    Ok(Cover {
-        at_ms,
-        path: rel(ctx.dir, &path),
-        blake3: rightkit_fs::digest::blake3_bytes(&bytes),
-    })
+    Ok(Frame { at_ms, ext, bytes })
 }
 
 // ------------------------------------------------------------------ cover, status, list
@@ -1195,11 +1260,18 @@ fn cover(
         stage_job: String::new(),
         cancel: Arc::new(AtomicBool::new(false)),
     };
-    let chosen = make_cover(&ctx, &o, &output, at_ms, progress)?;
-    let record = chosen.clone();
-    mutate(schema, dir, id, key, |x| x.cover = Some(record))?;
+    let frame = grab_frame(&ctx, &output, at_ms, progress)?;
+    // The image and its record change together, so a run never sees one without the other.
+    let _guard = lock(dir)?;
+    let mut batch = load(schema, dir, id)?;
+    let x = batch.output_mut(key)?;
+    let old = x.cover.clone();
+    let covers = covers_dir(dir, id);
+    let chosen = put_cover(dir, &covers, key, &mut x.cover, &old, Some(frame))?
+        .ok_or_else(|| internal(format!("batch {id} lost the cover of {key}")))?;
+    save(dir, &batch)?;
     // The old image is only a leftover when the new one has a different extension.
-    if let Some(old) = o.cover.as_ref().filter(|c| c.path != chosen.path) {
+    if let Some(old) = old.filter(|c| c.path != chosen.path) {
         let _ = std::fs::remove_file(dir.join(&old.path));
     }
     Ok(json!({"status": "saved", "id": id, "key": key, "cover": chosen}))
@@ -1247,7 +1319,7 @@ fn list(schema: &str, dir: &Path) -> Result<Value, BatchError> {
             let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
-            match read_batch(schema, &path, id) {
+            match read_batch(schema, dir, &path, id) {
                 Ok(batch) => batches.push(batch),
                 Err(e) => invalid.push(json!({"id": id, "error": e.message})),
             }

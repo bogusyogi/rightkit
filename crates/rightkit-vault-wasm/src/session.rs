@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 use data_encoding::HEXLOWER;
+use rightkit_password_vault::revealable::{has_totp_seed, is_revealable};
 use rightkit_password_vault::{
     generate_password as vault_generate_password, Error as VaultError, ImportOutcome, ItemDraft,
     ItemKind, ItemSummary, KdfParams, PasswordOptions, RevisionEnvelope, RootKey, SecretKey, Vault,
@@ -289,6 +290,7 @@ fn summary_wire(item: ItemSummary, revision: String) -> SummaryWire {
         username: item.username,
         origins: item.origins,
         fields: item.fields,
+        has_code: has_totp_seed(&item.secret_fields),
         secret_fields: item.secret_fields,
         revision,
         updated_at: item.updated_at,
@@ -844,11 +846,17 @@ impl Core {
         to_json(&summary_wire(item, revision))
     }
 
-    /// One secret field of one item. The only call that returns a secret value besides `totp` and `generate_password`.
+    /// One secret field of one item. The only call that returns a secret value besides `generate_password`. The names
+    /// the vault uses itself (`revealable::is_revealable`) are refused.
     pub fn reveal(&self, item_id: &str, field: &str) -> Result<Zeroizing<String>> {
         self.ready()?;
         check_id(item_id)?;
         check_field(field)?;
+        if !is_revealable(field) {
+            return Err(CoreError::invalid(
+                "That secret is used by the vault and is never shown.",
+            ));
+        }
         let secret = self.vault.reveal(item_id, field).map_err(from_vault)?;
         Ok(Zeroizing::new(secret.expose().to_string()))
     }
@@ -856,10 +864,9 @@ impl Core {
     /// The item's current one-time code and the seconds it stays valid, as JSON.
     pub fn totp(&self, item_id: &str, now_seconds: f64) -> Result<String> {
         let now = seconds(now_seconds)?;
-        let seed = self.reveal(item_id, totp::SEED_FIELD)?;
-        let params = totp::parse(&seed)?;
-        drop(seed);
-        let (code, valid_for_seconds) = totp::code(&params, now)?;
+        self.ready()?;
+        check_id(item_id)?;
+        let (code, valid_for_seconds) = totp::current(&self.vault, item_id, now)?;
         to_json(&TotpWire {
             code,
             valid_for_seconds,
@@ -946,6 +953,7 @@ impl Core {
         let draft: DraftWire = serde_json::from_str(&draft_json)
             .map_err(|_| CoreError::invalid("The item could not be read."))?;
         drop(draft_json);
+        let draft = self.carry_over(draft)?;
         check_draft(&draft)?;
         let DraftWire {
             id,
@@ -956,6 +964,7 @@ impl Core {
             origins,
             fields,
             secrets,
+            keep_secrets: _,
         } = draft;
         let before = match &id {
             Some(existing) => self.head_set(existing)?,
@@ -984,6 +993,28 @@ impl Core {
             }
         };
         self.seal(&result)
+    }
+
+    /// Put the stored secrets `keep_secrets` names into the draft of an existing item, read here so that none crosses
+    /// the boundary. A secret the draft sets wins over the stored one; a new item has nothing to keep.
+    fn carry_over(&self, mut draft: DraftWire) -> Result<DraftWire> {
+        let Some(id) = draft.id.as_deref() else {
+            return Ok(draft);
+        };
+        check_id(id)?;
+        if draft.keep_secrets.len() > MAX_SECRETS {
+            return Err(CoreError::invalid("Too many secret fields."));
+        }
+        for name in &draft.keep_secrets {
+            check_field(name)?;
+            if !draft.secrets.map().contains_key(name) {
+                let stored = self.vault.reveal(id, name).map_err(from_vault)?;
+                draft
+                    .secrets
+                    .insert(name.clone(), stored.expose().to_string());
+            }
+        }
+        Ok(draft)
     }
 
     fn finish_save(

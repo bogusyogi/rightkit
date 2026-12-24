@@ -13,3 +13,8 @@ export function orderModels<M extends { provider: string; modelSlug: string }>(
       return true;
     });
 }
+
+export function modelEntryBadge(current: boolean, supportsTools: boolean): "current" | "tools" | "text" {
+  if (current) return "current";
+  return supportsTools ? "tools" : "text";
+}

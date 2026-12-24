@@ -398,14 +398,21 @@ fn sync_hooks() {
     *LAST_ERROR.lock().unwrap_or_else(PoisonError::into_inner) = error;
 }
 
-fn install_keyboard() -> Result<LowLevelHooks, HookError> {
-    // Keys already held when the hook goes in are not seen going down: start from the system's
-    // view, which is the physical one until something is injected.
+/// Keys held when the hook goes in are not seen going down, and keys let go while it was out
+/// (at the lock screen) are not seen going up: take every modifier from `held`.
+fn seed_modifiers(held: impl Fn(u32) -> bool) {
     for (at, flag) in SIDES.iter().enumerate() {
-        // SAFETY: a plain key-state query with no pointers.
-        let state = unsafe { GetAsyncKeyState((VK_LSHIFT as usize + at) as i32) };
-        flag.store((state as u16 & 0x8000) != 0, Ordering::Relaxed);
+        flag.store(held(VK_LSHIFT + at as u32), Ordering::Relaxed);
     }
+    CTRL_DOWN.store(held(VK_LCONTROL) || held(VK_RCONTROL), Ordering::Relaxed);
+    SHIFT_DOWN.store(held(VK_LSHIFT) || held(VK_RSHIFT), Ordering::Relaxed);
+    WIN_DOWN.store(held(VK_LWIN) || held(VK_RWIN), Ordering::Relaxed);
+}
+
+fn install_keyboard() -> Result<LowLevelHooks, HookError> {
+    // The system's view is the physical one until something is injected.
+    // SAFETY: a plain key-state query with no pointers.
+    seed_modifiers(|vk| (unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000) != 0);
     let hooks = LowLevelHooks::install(HookConfig::new().keyboard(key_event))?;
     KEYBOARD_UP.store(true, Ordering::Release);
     Ok(hooks)
@@ -507,4 +514,20 @@ fn mouse_event(event: &MouseEvent) -> HookDecision {
         }
     }
     HookDecision::Pass
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_let_go_while_the_hook_was_out_is_not_held_after_it_goes_in() {
+        WIN_DOWN.store(true, Ordering::Relaxed);
+        CTRL_DOWN.store(true, Ordering::Relaxed);
+        SHIFT_DOWN.store(true, Ordering::Relaxed);
+        seed_modifiers(|vk| vk == VK_RCONTROL);
+        assert!(!WIN_DOWN.load(Ordering::Relaxed));
+        assert!(!SHIFT_DOWN.load(Ordering::Relaxed));
+        assert!(CTRL_DOWN.load(Ordering::Relaxed));
+    }
 }

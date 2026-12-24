@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { useAppInteractionActions } from "@rightkit/agent-ui-hooks/hooks/app/useAppInteractionActions";
 import { useComposerStore } from "@rightkit/agent-ui-core/state/composerStore";
 import { useReferenceStore } from "@rightkit/agent-ui-core/state/referenceStore";
+import { restoreQueuedMessage } from "@rightkit/agent-ui-hooks/hooks/app/restoreQueuedMessage";
 import { setPermissionMode } from "@rightkit/agent-ui-core/lib/daemon";
 
 const config = { url: "http://127.0.0.1:9171", token: "fake-token" };
@@ -56,7 +57,7 @@ afterEach(() => {
   useReferenceStore.setState({ references: [] });
 });
 
-function mount() {
+function mount(overrides = {}) {
   const seen = { rows: [], log: [] };
   const note = (name) => (...args) => {
     seen.log.push([name, ...args]);
@@ -96,6 +97,7 @@ function mount() {
     newSession: async () => null,
     newSessionDriverKind: "native",
     readySessionId: "s1",
+    ...overrides,
   };
   let actions;
   renderToStaticMarkup(createElement(function Probe() {
@@ -197,4 +199,38 @@ test("typed references go into the optimistic row and the request before they ar
   assert.deepEqual(seen.rows[0].attachments.map((reference) => reference.id), ["repo:example/tool"]);
   assert.deepEqual(useReferenceStore.getState().references, []);
   assert.equal(useComposerStore.getState().composer, "");
+});
+
+test("editing a sent message keeps the unsent draft and its references", async () => {
+  const reference = (id) => ({
+    id,
+    kind: "repository",
+    destination: `https://example.invalid/${id}`,
+    filename: id,
+    provenance: { source: "composer", createdAt: "2026-01-01T00:00:00Z", trust: "user" },
+  });
+  useComposerStore.setState({ composer: "half typed", promptHistoryIndex: null, attachments: [] });
+  useReferenceStore.setState({ references: [reference("draft-ref")] });
+  const { actions } = mount({
+    messages: [{ $kind: "user", id: "u1", content: "sent before", attachments: [reference("sent-ref")] }],
+  });
+  await actions.editMessage("u1");
+  assert.equal(useComposerStore.getState().composer, "sent before\nhalf typed");
+  assert.deepEqual(useReferenceStore.getState().references.map((item) => item.id), ["draft-ref", "sent-ref"]);
+});
+
+test("editing a queued message keeps the draft held behind a recalled prompt", () => {
+  const image = (data) => ({ type: "image", data, mimeType: "image/png" });
+  useComposerStore.setState({
+    composer: "older",
+    promptHistory: ["older"],
+    promptHistoryIndex: 0,
+    promptHistoryDraft: "half typed",
+    attachments: [image("draft")],
+  });
+  restoreQueuedMessage({ id: "q1", text: "queued", attachments: [image("queued")] });
+  const state = useComposerStore.getState();
+  assert.equal(state.composer, "queued\nhalf typed");
+  assert.deepEqual(state.attachments.map((item) => item.data), ["queued", "draft"]);
+  assert.equal(state.promptHistoryIndex, null);
 });

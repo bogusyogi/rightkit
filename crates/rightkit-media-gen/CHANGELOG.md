@@ -2,6 +2,10 @@
 
 ## 0.3.0
 
+- Fixed, not compiled: one unreadable entry ended the gallery walk of its folder and the rest was missing. The walk goes on, and each such entry counts in `skipped_path_count`. (audit mailright-015-3)
+- Fixed, not compiled: with a cap below what was already spent, free local work (estimate 0) was refused. A zero estimate is no longer checked against any limit; its attempt row is still kept. (audit mailright-015-2)
+- Fixed, not compiled, money: cancelling a paid request before its reply came released its reservation. The reply then failed with `spend_already_settled`, so a charged result counted in no cap and got no asset row. The reservation now stays until the reply settles it; if the process dies first, the next start (`recoverable_jobs`) counts it as spent at its estimate. A provider job id that arrives after the cancel is written in a job event. (audit mailright-015-1)
+- Added `reference_sources` (configured image folders: a newest-first listing over every file, network and device paths refused before disk access) and `reference_run` (one locked image run with dry run, the one-time upload approval, and at most one job per request even when its record cannot be written). The host supplies folders, project rules, styles, prompt and locks. Written, not compiled.
 - Fixed, money: a stored request that cannot be read is refused at the spend reservation (`invalid_caller_budget`) and by `CallerBudget::from_request_json`; it was read as having no caller budget. Jobs stored without a budget are unchanged, and `job.status` still shows such a job. Written, not compiled.
 - Fixed: a local Blender video without transparency (turntable, exploded view, film) failed to encode, because it asked for `libx264`, which the bundled ffmpeg does not carry. It now uses the platform H.264 encoder by `rightkit_ffmpeg::h264_rule`. Not compiled. (audit viewright-012-2)
 - Fixed, security: a network path in `params.image_path` of `wan2gp-i2v` was looked up on disk, which on Windows contacts that server. It is now refused from its text. Not compiled. (audit viewright-012-3)

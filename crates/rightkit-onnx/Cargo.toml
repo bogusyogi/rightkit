@@ -117,6 +117,14 @@ release = "process exit (ONNX Runtime allows one environment per process and a d
 static_note = "ENVIRONMENT is one OnceLock holding the single ORT environment handle and PENDING is one Mutex<Option<options>> holding a small options struct until it is built: neither is a collection and neither grows; sessions built from the environment are released by their own Drop"
 
 [[package.metadata.rightkit.resources]]
+api = "bind_app_runtime"
+file = "src/app_runtime.rs"
+holds = ["memory"]
+scale = "one Option<PathBuf> naming the runtime library this app ships, once bound; a few hundred bytes"
+release = "process exit"
+static_note = "BOUND is one Mutex<Option<PathBuf>> set on the first successful bind; it holds no thread and cannot grow"
+
+[[package.metadata.rightkit.resources]]
 api = "configured_runtime"
 file = "src/lib.rs"
 holds = ["memory"]

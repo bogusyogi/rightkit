@@ -36,7 +36,7 @@ fn credential_store(service: &str) -> Result<Store, String> {
 
 /// Creates the licence directory owner-only. An existing directory is hardened to owner-only too
 /// (`rightkit_fs::private::ensure_private_dir` re-applies the mode to the leaf and refuses a symlink).
-fn ensure_license_dir(license_dir: &Path) -> Result<(), String> {
+pub(super) fn ensure_license_dir(license_dir: &Path) -> Result<(), String> {
     rightkit_fs::private::ensure_private_dir(license_dir)
         .map_err(|error| format!("could not create the licence directory: {error}"))
 }

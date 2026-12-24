@@ -32,6 +32,8 @@ pub mod b64;
 pub mod background_update;
 pub mod boot;
 pub mod broker;
+#[cfg(feature = "engine")]
+pub mod bundled_program;
 pub mod caller_gate;
 pub mod carry_on;
 #[cfg(feature = "cli-accounts")]
@@ -63,6 +65,8 @@ pub mod darwin_notices;
 pub mod devtools;
 #[cfg(feature = "engine")]
 pub mod engine;
+#[cfg(feature = "logs")]
+pub mod engine_log;
 pub mod entitlement_backend;
 mod entropy;
 pub mod error;
@@ -871,6 +875,26 @@ impl ShellBuilder {
     ) -> Self {
         self.on_second_instance = Some(Arc::new(f));
         self
+    }
+    /// The second-launch behaviour of an app whose installer asks the running instance to save
+    /// before it replaces files. A second launch carrying [`lifecycle::PREPARE_SETUP_ARG`] emits
+    /// [`lifecycle::EVENT_PREPARE_SETUP`] to the page and shows nothing; any other reveals the main
+    /// window. `sent` receives the result of that emit.
+    ///
+    /// This is an [`ShellBuilder::on_second_instance`] callback: it replaces the default behaviour,
+    /// and a later `on_second_instance` call replaces it.
+    pub fn prepare_setup_on_second_instance(
+        self,
+        sent: impl Fn(tauri::Result<()>) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_second_instance(move |app, argv, _cwd| {
+            use tauri::Emitter;
+            if lifecycle::wants_prepare_setup(argv) {
+                sent(app.emit(lifecycle::EVENT_PREPARE_SETUP, ()));
+                return;
+            }
+            windows::reveal_with(app, None, lifecycle::RevealSource::SecondInstance);
+        })
     }
     /// Let the app veto or defer a window close (for example while work is unsaved). `f` runs first in
     /// every close request, before the window-state save and close-to-tray: [`CloseDecision::Allow`]

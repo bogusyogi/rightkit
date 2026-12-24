@@ -14,6 +14,11 @@ pub struct SetupState {
     pub version: u32,
 }
 
+/// Whether setup is still to be done. A state that cannot be read counts as not done.
+pub fn setup_pending<E>(state: Result<SetupState, E>) -> bool {
+    !state.is_ok_and(|state| state.complete)
+}
+
 /// What [`SetupFlag::finish`] tells the host's log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetupFinish {

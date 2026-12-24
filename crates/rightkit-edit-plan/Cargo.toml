@@ -1,0 +1,30 @@
+[package]
+name = "rightkit-edit-plan"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Edit plans for video projects: a hash-chained decision ledger, an edit plan applied as one revision group with crash recovery, and the plan commands over them."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_edit_plan"
+path = "src/lib.rs"
+
+[dependencies]
+chrono = { version = "0.4", features = ["clock"] }
+rightkit-fs = { version = "0.5.3", default-features = false, features = ["fs", "lock", "blake3"], path = "../rightkit-fs" }
+rightkit-timeline = { version = "0.1.2", path = "../rightkit-timeline" }
+rightkit-video-project = { version = "0.1.4", path = "../rightkit-video-project" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+
+[dev-dependencies]
+tempfile = "3"
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "Reads and writes project files when called; spawns nothing and holds no resource between calls."

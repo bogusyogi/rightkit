@@ -12,6 +12,25 @@ export function recentRowsFor(
   return recents && recents.length > 0 && canOpen ? recents.slice(0, RECENT_LIMIT) : null;
 }
 
+/** Rows the collapsed sidebar's Recent menu shows at most. */
+const RECENT_MENU_LIMIT = 12;
+
+/** The recent entries that menu lists. */
+export function recentMenuRows(recents: FileEntry[]): FileEntry[] {
+  return recents.slice(0, RECENT_MENU_LIMIT);
+}
+
+/** What the document plane shows: the open document, the restore indicator (session restore has made
+ *  tabs but none is active yet), or the start page. */
+export function contentPlaneState(
+  active: unknown,
+  restoringSession: boolean,
+  openDocs: readonly unknown[],
+): "document" | "restoring" | "start" {
+  if (active) return "document";
+  return restoringSession && openDocs.length > 0 ? "restoring" : "start";
+}
+
 // aria-keyshortcuts wants UI Events key names — "Ctrl" isn't one, and the actual modifier on
 // macOS is Meta (the same mapping shortcutLabel renders as ⌘).
 // Hints are authored in Windows vocabulary ("Ctrl+Shift+V"); convert to a canonical chord.
