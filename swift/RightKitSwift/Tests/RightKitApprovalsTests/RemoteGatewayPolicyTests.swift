@@ -67,5 +67,22 @@ final class RemoteGatewayPolicyTests: XCTestCase {
         XCTAssertNil(rules.refusal(["command": "set", "key": "free.one"], verified: false))
         XCTAssertNotNil(rules.refusal(["command": "set", "key": "chatUnlock"], verified: true))
     }
+
+    @MainActor
+    func testASigningCommandBindsOrSignsWithTheSentenceOfItsOperation() async {
+        let reasons = OwnerSigningReasons(bind: "b", device: "d", savePushKey: "s", removePushKey: "r")
+        var asked: [String] = []
+        var answers: [[String: String]] = []
+        for op in ["join", "push.key:ab12", "push.key.clear", "bind"] {
+            answers.append(await OwnerApprovalSigning.answer(["op": op], reasons: reasons) { reason in
+                asked.append(reason)
+                return ["status": "signed"]
+            })
+        }
+        XCTAssertEqual(asked, ["d", "s", "r"])
+        XCTAssertEqual(answers.prefix(3).map { $0["status"] }, ["signed", "signed", "signed"])
+        // An incomplete bind is refused before any prompt, and is never handed on to be signed.
+        XCTAssertEqual(answers.last, ["status": "rejected", "reason": "invalid"])
+    }
     #endif
 }

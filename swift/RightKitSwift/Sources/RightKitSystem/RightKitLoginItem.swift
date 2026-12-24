@@ -186,12 +186,16 @@ extension RightKitLoginItem {
 /// Follows a login item that waits for the person's approval until it is settled.
 @MainActor
 public final class RightKitLoginItemWatch {
-    private let item: RightKitLoginItem
+    private let read: @Sendable () -> RightKitLoginItemStatus
     private let lasting: TimeInterval
     private let loop: RightKitPollLoop
 
-    public init(_ item: RightKitLoginItem, every interval: TimeInterval = 3, lasting: TimeInterval = 600) {
-        self.item = item
+    public convenience init(_ item: RightKitLoginItem, every interval: TimeInterval = 3, lasting: TimeInterval = 600) {
+        self.init(every: interval, lasting: lasting, read: { item.status })
+    }
+
+    init(every interval: TimeInterval, lasting: TimeInterval, read: @escaping @Sendable () -> RightKitLoginItemStatus) {
+        self.read = read
         self.lasting = lasting
         loop = RightKitPollLoop(every: interval, tolerance: 0)
     }
@@ -202,8 +206,8 @@ public final class RightKitLoginItemWatch {
         loop.stop()
         loop.start { [weak self] in
             self?.loop.run { [weak self] in
-                guard let item = self?.item else { return }
-                let status = await Task.detached(priority: .utility) { item.status }.value
+                guard let read = self?.read else { return }
+                let status = await Task.detached(priority: .utility) { read() }.value
                 seen(status)
                 if status != .requiresApproval || Date() > until { self?.loop.stop() }
             }

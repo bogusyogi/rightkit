@@ -258,7 +258,7 @@ let package = Package(
         .target(name: "RightKitAIUsage", dependencies: ["CRightKitZstd", "RightKitAgentSessions", "RightKitAppleCredentials", "RightKitCredentials", "RightKitHTTP", "RightKitSystem", .target(name: "RightKitApprovals", condition: .when(platforms: [.macOS]))], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitAIUsageTests", dependencies: ["RightKitAIUsage", "RightKitAgentSessions", "RightKitSystem", .target(name: "RightKitApprovals", condition: .when(platforms: [.macOS]))]),
         .target(name: "RightKitHubQA", dependencies: ["RightKitHub"]),
-        .testTarget(name: "RightKitEngineClientTests", dependencies: ["RightKitEngineClient"]),
+        .testTarget(name: "RightKitEngineClientTests", dependencies: ["RightKitEngineClient", .target(name: "RightKitSystem", condition: .when(platforms: [.macOS]))]),
         .testTarget(name: "RightKitHubTests", dependencies: ["RightKitHub", "RightKitHubQA"]),
         // Line-JSON `rightkit-sync-helper/1` CloudKit helper over RightKitCloudSync (macOS only; empty elsewhere).
         .executableTarget(name: "rightkit-cloudkit-helper", dependencies: ["RightKitCloudSync"]),

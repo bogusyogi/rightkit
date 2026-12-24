@@ -187,9 +187,14 @@ public final class RightKitHubSupervisor {
         app.spawned()
     }
 
+    /// Opens the hub through the system; the tests record the call instead of launching an app.
+    var openThroughSystem: @MainActor (RightKitWindowAppSupervisor, [String]) -> Void = {
+        $0.openThroughSystem(extra: $1)
+    }
+
     private func openWithoutOwnerChannel() {
         owner.abandon()
-        app.openThroughSystem(extra: [configuration.flags.tied])
+        openThroughSystem(app, [configuration.flags.tied])
     }
 
     private func failed(_ outcome: RightKitRestartState.Outcome, code: Int32, exits: Int) {
@@ -205,7 +210,11 @@ public final class RightKitHubSupervisor {
     }
 
     private func restartIfChatStalled() {
-        switch configuration.health.chatVerdict(hubRunning: app.isRunning) {
+        act(on: configuration.health.chatVerdict(hubRunning: app.isRunning))
+    }
+
+    func act(on verdict: RightKitHeartbeatWatch.Verdict) {
+        switch verdict {
         case .fine:
             break
         case .writtenByOther(let age, let writer, let hub):
