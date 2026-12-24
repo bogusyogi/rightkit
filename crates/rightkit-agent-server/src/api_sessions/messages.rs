@@ -1373,6 +1373,9 @@ async fn rewind_session_once(
                     serde_json::json!({"path": path, "reason": reason})
                 }).collect::<Vec<_>>(),
             });
+            if let Some(kept_dir) = report.kept_dir {
+                answer["keptDir"] = serde_json::Value::String(kept_dir);
+            }
             if !report.background_shells_running.is_empty() {
                 answer["backgroundShellsRunning"] = serde_json::Value::Array(
                     report
@@ -1486,6 +1489,7 @@ pub(crate) async fn redo_session(
             "fileConflicts": report.file_conflicts.into_iter().map(|(path, reason)| {
                 serde_json::json!({"path": path, "reason": reason})
             }).collect::<Vec<_>>(),
+            "keptDir": report.kept_dir,
         }))),
         Err(refusal) => Err((
             StatusCode::CONFLICT,

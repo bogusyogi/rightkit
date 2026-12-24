@@ -39,17 +39,6 @@ function triggerExpression(kind: TriggerKind, expression: string) {
   return expression.trim();
 }
 
-export function splitTrigger(expression: string | null | undefined): {
-  kind: TriggerKind;
-  expression: string;
-} {
-  const value = expression?.trim() ?? "";
-  for (const kind of ["once", "interval", "monitor"] as const) {
-    if (value.startsWith(`${kind}:`)) return { kind, expression: value.slice(kind.length + 1) };
-  }
-  return { kind: "cron", expression: value };
-}
-
 export interface BotsPaneLabels {
   loadFailed: string;
   loadOneFailed: string;

@@ -228,7 +228,16 @@ pub(super) fn restore_lines(
             "Not restored (changed since the agent wrote it): {path} \u{2014} {reason}"
         ));
     }
+    lines.extend(kept_line(report));
     lines
+}
+
+/// Where what the rewind replaced can be found when it can no longer be redone.
+fn kept_line(report: &crate::api_sessions::rewind::RewindReport) -> Option<String> {
+    report
+        .kept_dir
+        .as_ref()
+        .map(|dir| format!("Replaced files are kept, once they cannot be redone, in {dir}"))
 }
 
 fn report_restore(
@@ -287,6 +296,9 @@ async fn perform(
                             "Not restored (changed since the agent wrote it): {path} — {reason}"
                         ),
                     );
+                }
+                if let Some(line) = kept_line(&report) {
+                    session.notice(transcript, line);
                 }
             }
         }
