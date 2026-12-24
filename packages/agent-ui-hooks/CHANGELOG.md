@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- `useDictation` returns `status` (see `dictationStatus`) and `useConductorSelection` returns `driverSend`, moved from the desktop app. Not compiled.
 - Added `workspaceStartupPhase` and `workspaceStartupNeedsUser`; `useDictation` returns `recording` and `working`. Not compiled.
 - Added `deleteSessionAndQueue`, `openIncomingDeeplinks`, `railTasks` and `workspaceStartupTaskPhase`, moved from the desktop app. Not compiled.
 - `hooks/useRuntimeAggregates` exports `DEFAULT_SPEC_CONSTITUTION_DRAFT`. Not compiled.

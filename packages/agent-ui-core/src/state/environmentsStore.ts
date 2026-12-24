@@ -90,6 +90,12 @@ export function selectedEnvironment(state: EnvironmentsStoreState) {
   return state.list?.environments.find((entry) => entry.id === state.selectedId);
 }
 
+/** The selected environment's label when it is worth showing: null with none selected, or for the one the host leaves unsaid. */
+export function environmentChipLabel(state: EnvironmentsStoreState, unsaidLabel: string): string | null {
+  const label = selectedEnvironment(state)?.label;
+  return label !== undefined && label !== unsaidLabel ? label : null;
+}
+
 export const useEnvironmentsStore = create<EnvironmentsStoreState>((set, get) => {
   let listRequest = 0;
   let scriptsRequest = 0;

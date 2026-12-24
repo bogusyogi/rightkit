@@ -146,3 +146,20 @@ export function contentHitCount(hits: readonly { kind: string }[]): number {
 export function matchStart(snippet: string, query: string): number {
   return query ? snippet.toLocaleLowerCase().indexOf(query.toLocaleLowerCase()) : -1;
 }
+
+/** A file's match count, or null when only its path matched. */
+export function groupMatchCount(group: { hits: readonly { kind: string }[]; hasPathMatch: boolean }): number | null {
+  const count = contentHitCount(group.hits);
+  return count === 0 && group.hasPathMatch ? null : count;
+}
+
+/** A hit's line and the text shown for it: a path match shows the path and has no line. */
+export function searchHitRow(hit: Pick<WorkspaceSearchHit, "kind" | "line" | "path" | "snippet">): {
+  line: number | null;
+  text: string;
+} {
+  return {
+    line: hit.kind === "content" ? hit.line : null,
+    text: hit.kind === "file" ? hit.path : hit.snippet,
+  };
+}

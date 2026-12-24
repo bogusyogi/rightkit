@@ -68,6 +68,7 @@ export * from "./lib/remote/remoteClient.js";
 export * from "./lib/secureStore.js";
 export * from "./lib/sessionShareCode.js";
 export * from "./lib/sessionTitle.js";
+export * from "./lib/trust.js";
 export * from "./lib/shellWindow.js";
 export * from "./lib/shortcuts/bindings.js";
 export * from "./lib/shortcuts/config.js";

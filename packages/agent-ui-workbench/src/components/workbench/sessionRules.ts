@@ -1,3 +1,5 @@
+import type { DriverKind, ExternalDriverKind } from "@rightkit/agent-ui-core/lib/types";
+
 /** A queued message can steer the running turn only when it is plain text. */
 export function queuedMessageSteers(
   working: boolean,
@@ -19,6 +21,34 @@ export function describeExecutionTarget(
     workspaceId,
     label: backend && backend !== "local" ? backend : (workspaceId ?? "runtime"),
   };
+}
+
+/** Which external-conductor surfaces a session has; only Claude reports a sign-in method and a harness. */
+export function driverSurfaces(driverKind: DriverKind | null | undefined): {
+  external: ExternalDriverKind | null;
+  authMethod: boolean;
+  harnessStatus: boolean;
+} {
+  return {
+    external: driverKind && driverKind !== "native" ? driverKind : null,
+    authMethod: driverKind === "claude",
+    harnessStatus: driverKind === "claude",
+  };
+}
+
+/** The value a session badge shows: trimmed, or null when there is nothing to show. */
+export function sessionBadgeValue(value: string | null | undefined): string | null {
+  return value?.trim() || null;
+}
+
+/** What a return digest has to say; null hides it, with no summary held and none to ask for. */
+export function awaySummaryState(
+  summary: { hasActivity: boolean } | null | undefined,
+  available: boolean,
+): "updates" | "ready" | "quiet" | null {
+  if (!summary && !available) return null;
+  if (summary?.hasActivity) return "updates";
+  return available ? "ready" : "quiet";
 }
 
 /** How a goal check ended; anything the engine has not settled reads as unverified. */
