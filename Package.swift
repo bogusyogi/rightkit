@@ -314,7 +314,7 @@ let package = Package(
         // Zstandard's single-file decoder (BSD-3-Clause; provenance in its README), for Claude Desktop's cache.
         .target(name: "CRightKitZstd", path: "swift/RightKitSwift/Sources/CRightKitZstd", exclude: ["LICENSE", "README.md"]),
         // AI subscription usage readings: the sources, their credentials, response parsing and the account book. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
-        .target(name: "RightKitAIUsage", dependencies: ["CRightKitZstd", "RightKitAgentSessions", "RightKitAppleCredentials", "RightKitCredentials", "RightKitHTTP", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitAIUsage", swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "RightKitAIUsageTests", dependencies: ["RightKitAIUsage"], path: "swift/RightKitSwift/Tests/RightKitAIUsageTests"),
+        .target(name: "RightKitAIUsage", dependencies: ["CRightKitZstd", "RightKitAgentSessions", "RightKitAppleCredentials", "RightKitCredentials", "RightKitHTTP", "RightKitSystem", .target(name: "RightKitApprovals", condition: .when(platforms: [.macOS]))], path: "swift/RightKitSwift/Sources/RightKitAIUsage", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitAIUsageTests", dependencies: ["RightKitAIUsage", "RightKitAgentSessions", .target(name: "RightKitApprovals", condition: .when(platforms: [.macOS]))], path: "swift/RightKitSwift/Tests/RightKitAIUsageTests"),
     ],
 )
