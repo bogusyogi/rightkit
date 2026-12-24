@@ -92,3 +92,8 @@ public enum CredentialRequestAction: Sendable {
     case supply(SecretString)
     case decline
 }
+
+extension CredentialRequestState {
+    /// A secret can be sent once anything at all is typed. It is not trimmed.
+    public func canSupply(_ input: String) -> Bool { canSubmit && !input.isEmpty }
+}

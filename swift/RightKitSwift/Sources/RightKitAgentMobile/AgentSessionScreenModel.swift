@@ -97,6 +97,14 @@ extension AgentSessionScreenModel {
         return activeWorkspace.source == labels.generalChatSource ? labels.generalChatTitle : activeWorkspace.name
     }
 
+    /// Clears the last start failure and returns the name a fork of the open chat starts with.
+    public func prepareFork(
+        _ sessions: AgentSessionStore<TranscriptMessage, UsageState>, suffix: String
+    ) -> String {
+        startError = nil
+        return conversationTitle(sessions) + suffix
+    }
+
     public func runtimeStorageDirectory(_ workspaces: LocalWorkspaceStore) -> String? {
         activeWorkspace.map {
             workspaces.url(for: $0).appendingPathComponent(labels.runtimeDirectory).path
@@ -151,7 +159,13 @@ extension AgentSessionScreenModel {
         )
     }
 
-    /// Saves the open chat's draft and shows the launcher with its own draft.
+    /// Keeps the open turn safe and stops voice when the app leaves the screen.
+    public func didEnterBackground(host: AgentSessionScreenHost) {
+        Task { await model.didEnterBackground() }
+        host.stopVoice()
+    }
+
+    /// Saves the open chat's draft, shows the launcher with its own draft and stops voice.
     public func returnHome(host: AgentSessionScreenHost) {
         if let id = model.currentSessionId, !homeVisible {
             host.drafts.save(composer, scope: host.draftScope(id))
@@ -159,6 +173,7 @@ extension AgentSessionScreenModel {
         }
         homeVisible = true
         Task { await model.checkpointNow() }
+        host.stopVoice()
     }
 
     /// Deletes a chat with its draft, closing it first when it is open, and returns it as last saved so the
@@ -249,6 +264,22 @@ extension AgentSessionScreenModel {
             startError = labels.exportFailed(error.localizedDescription)
             return nil
         }
+    }
+}
+
+extension AgentSessionScreenModel {
+    public var canChooseModel: Bool { selectedAccountId != nil && !isLoadingModels }
+
+    /// What the launcher reports: a failed start first, then a failed model list.
+    public var launcherFailureMessage: String? { failureMessage ?? modelFetchError }
+
+    public func canReadReply(whileReading isReading: Bool) -> Bool {
+        latestCompletedAssistantReply != nil && !isReading
+    }
+
+    /// The open workspace when it is a project, not the folder general chat keeps.
+    public var activeProject: LocalWorkspace? {
+        activeWorkspace.flatMap { $0.source == labels.generalChatSource ? nil : $0 }
     }
 }
 #endif

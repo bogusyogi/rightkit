@@ -44,6 +44,9 @@ extension GitHubCheckRun {
         default: return status == "completed" ? .unknown : .running
         }
     }
+
+    /// GitHub's word for the run: how it concluded, else where it stands.
+    public var outcome: String { conclusion ?? status }
 }
 
 /// One pull request with its diff, checks, files and comments, and the actions taken on it.
@@ -211,4 +214,8 @@ public final class GitHubPullRequestDetailModel {
             self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }
+}
+
+extension GitHubPullRequestDetailModel {
+    public var isBusy: Bool { isActing || isLoading }
 }

@@ -48,3 +48,8 @@ public enum ProviderPreset: String, CaseIterable, Identifiable, Sendable {
         }
     }
 }
+
+extension ProviderPreset {
+    /// The preset's name for a host, else the host itself.
+    public static func displayName(forHost host: String) -> String { label(forHost: host) ?? host }
+}
