@@ -58,6 +58,8 @@ export interface DeveloperTools<F extends ExperimentalFlagStatus> {
   sendDiagnostics(): Promise<void>;
   exportDiagnostics(): Promise<void>;
   capturedAudioPresent: boolean;
+  /** Recordings are being captured or some are on disk, so there is a folder to open. */
+  showCaptures: boolean;
   captureNotice: string;
   openCapturesFolder(): void;
   routeTestOpen: boolean;
@@ -202,6 +204,7 @@ export function useDeveloperTools<F extends ExperimentalFlagStatus>(
     sendDiagnostics,
     exportDiagnostics,
     capturedAudioPresent,
+    showCaptures: captureAudio || capturedAudioPresent,
     captureNotice,
     openCapturesFolder,
     routeTestOpen,

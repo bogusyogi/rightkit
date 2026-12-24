@@ -4,6 +4,7 @@
 
 ## 0.3.7
 
+- `./react`: `linkCodeRole`, `formatLinkCodeExpiry`, and the submit rules of the settings, account and device hooks (`canActivate`, `canRequestTrial`, `canRedeemLinkCode`, `canSendLink`, `canCompleteToken`, `canRename`). Additive. Not compiled.
 - `isDeviceRemoved` (`./react`) and `formatLinkCodeInput`; `redeemWindowsLinkCode` drops surrounding space from the code.
 - `licenseClientWithProBridge(client, bridge)`: a licence client that applies the bridge rule after each activation. Additive.
 - `isLicenseConfigured(view)`. Additive.

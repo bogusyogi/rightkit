@@ -57,6 +57,8 @@ export interface Vocabulary<E extends VocabularyTerm, S extends VocabularySugges
   error: string;
   setError: (next: string) => void;
   busy: boolean;
+  /** A term is typed and nothing is being saved: `add` would act. */
+  canAdd: boolean;
   loaded: boolean;
   refresh: () => Promise<void>;
   add: () => Promise<void>;
@@ -240,6 +242,7 @@ export function useVocabulary<E extends VocabularyTerm, S extends VocabularySugg
     error,
     setError,
     busy,
+    canAdd: !busy && newTerm.trim().length > 0,
     loaded,
     refresh,
     add,

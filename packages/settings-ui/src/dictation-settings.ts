@@ -67,6 +67,13 @@ export const dictationChoices = (s: DictationSettingsBlob) => ({
   screenshots: s.screenshot_destination === "disk" || s.screenshot_destination === "both" ? ("disk" as const) : ("clipboard" as const),
 });
 
+/** The cleanup mode to save for an advanced-cleanup switch. */
+export const transcriptCleanupFor = (aggressive: boolean) => (aggressive ? "aggressive" : "clean");
+
+/** The AI modes a trigger word starts run only with Pro, AI polish switched on and a provider key saved. */
+export const smartPolishAvailable = (now: { pro: boolean | null; enabled: boolean; hasKey: boolean }): boolean =>
+  now.pro === true && now.enabled && now.hasKey;
+
 /** The push-to-talk key in effect, with the setting that holds it on this platform. */
 export const pushToTalkKeyOf = (s: DictationSettingsBlob | null, mac: boolean) =>
   mac
