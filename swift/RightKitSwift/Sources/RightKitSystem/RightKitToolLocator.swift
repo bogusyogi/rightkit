@@ -41,10 +41,12 @@ public enum RightKitToolLocator {
         return dirs.contains { FileManager.default.isExecutableFile(atPath: "\($0)/\(binary)") }
     }
 
+    /// The name goes to the shell as an argument, never as part of the script: it can come from a folder
+    /// name, and a name such as `$(…)` would run.
     private static func loginShellFinds(_ binary: String) -> Bool {
         let result = RightKitBoundedProcess.run(
             executable: URL(fileURLWithPath: "/bin/zsh"),
-            arguments: ["-lc", "command -v \(binary) >/dev/null 2>&1"],
+            arguments: ["-lc", "command -v -- \"$1\" >/dev/null 2>&1", "zsh", binary],
             timeout: 3, drainWait: 0, killAfter: 0.1)
         return !result.timedOut && result.status == 0
     }

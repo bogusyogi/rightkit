@@ -6,6 +6,14 @@ import XCTest
 /// Pure logic and process-table reads only. Nothing here touches Notification Center, a login item
 /// or a privacy grant, so it runs unattended.
 final class RightKitSystemTests: XCTestCase {
+    // MARK: Tools
+
+    func testAToolNameIsNeverRunByTheShell() {
+        let ran = FileManager.default.temporaryDirectory.appendingPathComponent("tool-name-\(UUID().uuidString)")
+        XCTAssertFalse(RightKitToolLocator.isInstalled(command: "$(:>\(ran.path))", home: "/nonexistent"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path))
+    }
+
     // MARK: Processes
 
     func testDockAppsFilterAndSort() {
