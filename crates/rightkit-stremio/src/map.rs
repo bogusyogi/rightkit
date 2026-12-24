@@ -1,14 +1,8 @@
-//! stremio-core types to the crate's stable camelCase JSON, and stream classification.
-//!
-//! Mapping goes through each type's own serialisation (the Stremio protocol's JSON), so a field stremio-core
-//! renames internally does not change what the app receives.
+//! The Stremio protocol's JSON to the app's stable camelCase JSON, and stream classification.
 
 use std::collections::HashSet;
 
 use serde_json::{json, Map, Value};
-use stremio_core::types::addon::Descriptor;
-use stremio_core::types::library::LibraryItem;
-use stremio_core::types::resource::{MetaItem, MetaItemPreview};
 
 fn pick(from: &Value, keys: &[&str]) -> Map<String, Value> {
     let mut out = Map::new();
@@ -39,7 +33,8 @@ fn links_named(raw: &Value, category: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn preview_value(raw: &Value) -> Value {
+/// A catalogue entry, from the protocol's meta preview.
+pub fn preview(raw: &Value) -> Value {
     let mut out = pick(
         raw,
         &[
@@ -59,21 +54,17 @@ fn preview_value(raw: &Value) -> Value {
     Value::Object(out)
 }
 
-pub fn preview(item: &MetaItemPreview) -> Value {
-    preview_value(&serde_json::to_value(item).unwrap_or(Value::Null))
-}
-
-pub fn meta(item: &MetaItem) -> Value {
-    let raw = serde_json::to_value(item).unwrap_or(Value::Null);
-    let mut out = match preview_value(&raw) {
+/// A title's details and videos, from the protocol's meta item.
+pub fn meta(raw: &Value) -> Value {
+    let mut out = match preview(raw) {
         Value::Object(map) => map,
         _ => Map::new(),
     };
     if let Some(runtime) = raw.get("runtime").filter(|v| !v.is_null()) {
         out.insert("runtime".into(), runtime.clone());
     }
-    out.insert("genres".into(), Value::Array(links_named(&raw, "Genres")));
-    out.insert("cast".into(), Value::Array(links_named(&raw, "Cast")));
+    out.insert("genres".into(), Value::Array(links_named(raw, "Genres")));
+    out.insert("cast".into(), Value::Array(links_named(raw, "Cast")));
     let videos: Vec<Value> = raw
         .get("videos")
         .and_then(Value::as_array)
@@ -97,43 +88,6 @@ pub fn meta(item: &MetaItem) -> Value {
         .unwrap_or_default();
     out.insert("videos".into(), Value::Array(videos));
     Value::Object(out)
-}
-
-pub fn addon(d: &Descriptor) -> Value {
-    let catalogs: Vec<Value> = d
-        .manifest
-        .catalogs
-        .iter()
-        .map(|c| {
-            let required: Vec<String> = c.extra.iter().filter(|p| p.is_required).map(|p| p.name.clone()).collect();
-            json!({ "type": c.r#type, "id": c.id, "name": c.name.clone().unwrap_or_else(|| c.id.clone()), "extraRequired": required })
-        })
-        .collect();
-    json!({
-        "transportUrl": d.transport_url.as_str(),
-        "id": d.manifest.id,
-        "name": d.manifest.name,
-        "version": d.manifest.version.to_string(),
-        "description": d.manifest.description,
-        "logo": d.manifest.logo.as_ref().map(|u| u.as_str()),
-        "types": d.manifest.types,
-        "catalogs": catalogs,
-        "official": d.flags.official,
-        "protected": d.flags.protected,
-    })
-}
-
-pub fn library_item(item: &LibraryItem) -> Value {
-    json!({
-        "id": item.id,
-        "type": item.r#type,
-        "name": item.name,
-        "poster": item.poster.as_ref().map(|u| u.as_str()),
-        "lastWatched": item.state.last_watched.map(|t| t.to_rfc3339()),
-        "timeOffsetSec": item.state.time_offset / 1000,
-        "durationSec": item.state.duration / 1000,
-        "videoId": item.state.video_id,
-    })
 }
 
 /// Merge result lists by type and id, never by title. The first list to carry a title wins.

@@ -1,27 +1,36 @@
-//! The Stremio account: sign-in, the add-on collection and the library. The session key and its email live in the OS
+//! The signed-in Stremio account. The session key and its email live in the OS
 //! credential store as one item; the account record keeps the email and says that someone is signed in.
 
-use futures::executor::block_on;
+use std::sync::Mutex;
+
 use rightkit_credentials::Store;
-use serde_json::{json, Value};
-use stremio_core::runtime::EnvError;
-use stremio_core::types::api::{
-    fetch_api, APIRequest, APIResult, AuthRequest, AuthResponse, CollectionResponse,
-    DatastoreCommand, DatastoreRequest, LibraryItemsResponse,
-};
-use stremio_core::types::profile::AuthKey;
 
-use crate::env::DesktopEnv;
-use crate::{addons, map, store_get, store_set, Result, Stremio, StremioError};
+use crate::{HostError, Result, Storage, StremioError};
 
+/// A signed-in account: the session key and the email it belongs to. It has no `Debug`, so the key reaches no log.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Account {
+pub struct Account {
     /// Empty in the stored record once the key is in the credential store. A record written before that still holds it.
     auth_key: String,
     email: String,
 }
 
 impl Account {
+    pub fn new(auth_key: impl Into<String>, email: impl Into<String>) -> Self {
+        Account {
+            auth_key: auth_key.into(),
+            email: email.into(),
+        }
+    }
+
+    pub fn auth_key(&self) -> &str {
+        &self.auth_key
+    }
+
+    pub fn email(&self) -> &str {
+        &self.email
+    }
+
     fn without_key(&self) -> Account {
         Account {
             auth_key: String::new(),
@@ -69,36 +78,69 @@ fn restore(
     (account, None)
 }
 
-pub(crate) fn restore_stored(
+fn storage_error(e: HostError) -> StremioError {
+    StremioError::new("storage", e.message())
+}
+
+fn restore_stored(
+    storage: &Storage,
     record_key: &str,
     store: Option<&Store>,
     slot: &str,
 ) -> Result<Option<Account>> {
-    let Some(record) = store_get::<Account>(record_key)? else {
+    let Some(record) = storage.get::<Account>(record_key).map_err(storage_error)? else {
         return Ok(None);
     };
     let (account, rewrite) = restore(record, store, slot);
     if let Some(record) = rewrite {
         // The store already holds the key. A record that cannot be rewritten still holds it too, so the next open
         // moves it again.
-        let _ = store_set(record_key, Some(&record));
+        let _ = storage.set(record_key, Some(&record));
     }
     Ok(account)
 }
 
-impl Stremio {
-    // ---- account -------------------------------------------------------------------------------------------
+/// Who is signed in. The session key and its email are one item in the app's credential store; the record in
+/// `storage` keeps the email. The app talks to the account API; this decides what is kept, and in which order.
+pub struct AccountKeeper {
+    storage: Storage,
+    record_key: String,
+    credentials: Option<Store>,
+    slot: String,
+    current: Mutex<Option<Account>>,
+}
 
-    /// The signed-in account. While there is none, the record and the key are read again, so one failed or timed-out
-    /// key read does not sign the user out until restart.
-    fn current_account(&self) -> Option<Account> {
-        let mut account = self.account.lock().unwrap_or_else(|p| p.into_inner());
+impl AccountKeeper {
+    /// Load the signed-in account, moving a key still held in the record to the store. Without a durable store
+    /// nobody can sign in. Fails when the record cannot be read.
+    pub fn open(
+        storage: Storage,
+        record_key: impl Into<String>,
+        credentials: Option<Store>,
+        slot: impl Into<String>,
+    ) -> Result<Self> {
+        let (record_key, slot) = (record_key.into(), slot.into());
+        let account = restore_stored(&storage, &record_key, credentials.as_ref(), &slot)?;
+        Ok(AccountKeeper {
+            storage,
+            record_key,
+            credentials,
+            slot,
+            current: Mutex::new(account),
+        })
+    }
+
+    /// The signed-in account. While there is none, the record and the key are read again, so one failed or
+    /// timed-out key read does not sign the user out until restart.
+    pub fn current(&self) -> Option<Account> {
+        let mut account = self.current.lock().unwrap_or_else(|p| p.into_inner());
         if account.is_none() {
             // A record that cannot be read already failed `open`; here it only means no account for this call.
             *account = restore_stored(
-                &self.keys.account,
+                &self.storage,
+                &self.record_key,
                 self.credentials.as_ref(),
-                &self.session_key_slot,
+                &self.slot,
             )
             .ok()
             .flatten();
@@ -106,23 +148,9 @@ impl Stremio {
         account.clone()
     }
 
-    pub fn account_status(&self) -> Value {
-        match self.current_account() {
-            Some(a) => json!({ "signedIn": true, "email": a.email }),
-            None => json!({ "signedIn": false }),
-        }
-    }
-
-    /// Sign in with email and password. The password is sent to the Stremio API once and never stored; the
-    /// session key is kept in the OS credential store. Then the add-on collection is adopted from the account.
-    pub fn login(&self, email: &str, password: &str) -> Result<Value> {
-        if email.trim().is_empty() || password.is_empty() {
-            return Err(StremioError::new(
-                "invalid_credentials",
-                "email and password are required",
-            ));
-        }
-        // Refused before the password leaves this computer when the session key could not be kept.
+    /// `send` asks the account API for a session and is the only place the password goes. It is not called when the
+    /// session key could not be kept, so the password never leaves this computer for nothing.
+    pub fn sign_in(&self, send: impl FnOnce() -> Result<Account>) -> Result<Account> {
         let store = self
             .credentials
             .as_ref()
@@ -130,124 +158,36 @@ impl Stremio {
             .ok_or_else(|| {
                 StremioError::new("storage", "the OS credential store is not available")
             })?;
-        let request = APIRequest::Auth(AuthRequest::Login {
-            email: email.trim().to_owned(),
-            password: password.to_owned(),
-            facebook: false,
-        });
-        let result: APIResult<AuthResponse> = block_on(fetch_api::<DesktopEnv, _, _, _>(&request))?;
-        let auth = result
-            .into_result()
-            .map_err(|e| StremioError::new("sign_in_refused", e.message))?;
-        let account = Account {
-            auth_key: auth.key.0.clone(),
-            email: auth.user.email.clone(),
-        };
-        keep_key(store, &self.session_key_slot, &account)?;
-        store_set(&self.keys.account, Some(&account.without_key()))?;
-        *self.account.lock().unwrap_or_else(|p| p.into_inner()) = Some(account.clone());
-        // The account's add-ons replace the local list when it has any. A failed pull leaves sign-in in place and is
-        // reported as `addonSyncError` so the app can say why the list did not change.
-        let mut signed_in = json!({ "signedIn": true, "email": account.email });
-        if let Err(e) = self.pull_addons(&account) {
-            signed_in["addonSyncError"] = Value::String(e.to_string());
-        }
-        Ok(signed_in)
+        let account = send()?;
+        keep_key(store, &self.slot, &account)?;
+        self.storage
+            .set(&self.record_key, Some(&account.without_key()))
+            .map_err(storage_error)?;
+        *self.current.lock().unwrap_or_else(|p| p.into_inner()) = Some(account.clone());
+        Ok(account)
     }
 
-    pub fn logout(&self) -> Result<Value> {
-        let account = self.current_account();
-        let mut out = json!({ "signedIn": false });
-        if let Some(account) = account {
-            let request = APIRequest::Logout {
-                auth_key: AuthKey(account.auth_key),
-            };
-            // Best effort: the local session ends even if the server cannot be reached. The server's answer is
-            // reported as `serverSignedOut` rather than dropped.
-            let outcome: std::result::Result<APIResult<Value>, EnvError> =
-                block_on(fetch_api::<DesktopEnv, _, _, _>(&request));
-            out["serverSignedOut"] = Value::Bool(match outcome {
-                Ok(result) => result.into_result().is_ok(),
-                Err(_) => false,
-            });
+    /// Delete the key, then the record. Ending the session on the server is the app's, before this call, with the
+    /// account from [`AccountKeeper::current`].
+    pub fn sign_out(&self) -> Result<()> {
+        // Held over both deletions, so no other call reads the account back between them.
+        let mut current = self.current.lock().unwrap_or_else(|p| p.into_inner());
+        // The key goes before the record: a failed delete leaves the account signed in, not a key nothing shows.
+        if let Some(store) = self.credentials.as_ref().filter(|s| s.is_durable()) {
+            store
+                .delete(&self.slot)
+                .map_err(|e| StremioError::new("storage", e.to_string()))?;
         }
-        {
-            // Held over both deletions, so no other call reads the account back between them.
-            let mut current = self.account.lock().unwrap_or_else(|p| p.into_inner());
-            // The key goes before the record: a failed delete leaves the account signed in, not a key nothing shows.
-            if let Some(store) = self.credentials.as_ref().filter(|s| s.is_durable()) {
-                store
-                    .delete(&self.session_key_slot)
-                    .map_err(|e| StremioError::new("storage", e.to_string()))?;
-            }
-            *current = None;
-            store_set::<Account>(&self.keys.account, None)?;
-        }
-        store_set::<Vec<Value>>(&self.keys.library, None)?;
-        Ok(out)
-    }
-
-    fn pull_addons(&self, account: &Account) -> Result<()> {
-        let request = APIRequest::AddonCollectionGet {
-            auth_key: AuthKey(account.auth_key.clone()),
-            update: true,
-        };
-        let result: APIResult<CollectionResponse> =
-            block_on(fetch_api::<DesktopEnv, _, _, _>(&request))?;
-        let collection = result
-            .into_result()
-            .map_err(|e| StremioError::new("sync_failed", e.message))?;
-        let synced = addons::adoptable(collection.addons, self.limits.synced_addons);
-        if synced.is_empty() {
-            return Ok(());
-        }
-        let mut addons = self.addons.lock().unwrap_or_else(|p| p.into_inner());
-        *addons = synced;
-        store_set(&self.keys.addons, Some(&*addons))
-    }
-
-    /// `{ items: LibraryItem[] }`: the account's library, fetched when signed in, else the last copy (empty when
-    /// signed out). Removed and temporary items are left out.
-    pub fn library(&self) -> Result<Value> {
-        let Some(account) = self.current_account() else {
-            return Ok(json!({ "items": [] }));
-        };
-        let request = DatastoreRequest {
-            auth_key: AuthKey(account.auth_key.clone()),
-            collection: "libraryItem".to_owned(),
-            command: DatastoreCommand::Get {
-                ids: vec![],
-                all: true,
-            },
-        };
-        let fetched: std::result::Result<APIResult<LibraryItemsResponse>, EnvError> =
-            block_on(fetch_api::<DesktopEnv, _, _, _>(&request));
-        let items: Vec<Value> = match fetched.map_err(StremioError::from).and_then(|r| {
-            r.into_result()
-                .map_err(|e| StremioError::new("sync_failed", e.message))
-        }) {
-            Ok(LibraryItemsResponse(items)) => {
-                let views: Vec<Value> = items
-                    .iter()
-                    .filter(|i| !i.removed && !i.temp)
-                    .map(map::library_item)
-                    .collect();
-                store_set(&self.keys.library, Some(&views))?;
-                views
-            }
-            Err(e) => match store_get::<Vec<Value>>(&self.keys.library)? {
-                Some(cached) => cached,
-                None => return Err(e),
-            },
-        };
-        Ok(json!({ "items": items }))
+        *current = None;
+        self.storage
+            .set::<Account>(&self.record_key, None)
+            .map_err(storage_error)
     }
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use std::collections::HashMap;
-    use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
@@ -373,52 +313,86 @@ pub(crate) mod tests {
         );
     }
 
-    /// Run by the one test that opens an engine (`streams.rs`): the environment is set once per process. Nothing here
-    /// reaches the network, because no sign-out below has an account to report to the server.
-    pub(crate) fn account_faults_are_survived(engine: &mut Stremio, data_dir: &Path) {
+    fn keeper(dir: &std::path::Path, credentials: Option<Store>) -> AccountKeeper {
+        let storage = Storage::open(dir.join("stremio")).expect("storage");
+        AccountKeeper::open(storage, "account", credentials, "session").expect("keeper")
+    }
+
+    // rk-test: contract
+    #[test]
+    fn the_password_is_not_sent_when_the_key_could_not_be_kept() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        for credentials in [None, Some(store(false))] {
+            let refused = keeper(dir.path(), credentials)
+                .sign_in(|| panic!("the password was sent"))
+                .err()
+                .expect("refused");
+            assert_eq!(refused.code, "storage");
+        }
+    }
+
+    // rk-test: contract
+    #[test]
+    fn account_faults_are_survived() {
+        let dir = tempfile::tempdir().expect("temp dir");
         let backend = Arc::new(Memory {
             durable: true,
             ..Memory::default()
         });
-        engine.credentials = Some(open(&backend));
-        let slot = engine.session_key_slot.clone();
-        let key = engine.keys.account.clone();
-        let stored = || store_get::<Account>(&key).expect("read record");
+        let accounts = keeper(dir.path(), Some(open(&backend)));
+        let stored = || {
+            accounts
+                .storage
+                .get::<Account>("account")
+                .expect("read record")
+        };
+        accounts
+            .sign_in(|| Ok(record("secret")))
+            .expect("signed in");
+        assert!(stored().expect("record").auth_key.is_empty());
 
         // One failed key read does not sign the user out for the rest of the run.
-        store_set(&key, Some(&record(""))).expect("record");
-        keep_key(&open(&backend), &slot, &record("secret")).expect("kept");
+        *accounts.current.lock().expect("account") = None;
         backend.fail_next_read.store(true, Ordering::SeqCst);
-        assert_eq!(engine.account_status()["signedIn"], false);
-        assert_eq!(engine.account_status()["signedIn"], true);
+        assert!(accounts.current().is_none());
+        assert!(accounts.current().is_some());
 
-        // A key that cannot be deleted keeps its record.
-        backend.items.lock().expect("items").clear();
-        *engine.account.lock().expect("account") = None;
+        // A key that cannot be deleted keeps its record and stays signed in.
         backend.refuse_delete.store(true, Ordering::SeqCst);
-        assert_eq!(engine.logout().expect_err("refused").code, "storage");
-        assert!(stored().is_some());
+        assert_eq!(accounts.sign_out().expect_err("refused").code, "storage");
+        assert!(stored().is_some() && accounts.current().is_some());
         backend.refuse_delete.store(false, Ordering::SeqCst);
-        engine.logout().expect("signed out");
-        assert!(stored().is_none());
+        accounts.sign_out().expect("signed out");
+        assert!(stored().is_none() && accounts.current().is_none());
 
         // A record that cannot be rewritten does not fail the restore, and is moved by a later one.
-        store_set(&key, Some(&record("secret"))).expect("legacy record");
+        let restored = || {
+            restore_stored(
+                &accounts.storage,
+                "account",
+                accounts.credentials.as_ref(),
+                "session",
+            )
+            .expect("restored")
+        };
+        accounts
+            .storage
+            .set("account", Some(&record("secret")))
+            .expect("legacy record");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            let data_dir = dir.path().join("stremio");
             let mode = |bits| {
-                std::fs::set_permissions(data_dir, std::fs::Permissions::from_mode(bits))
+                std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(bits))
                     .expect("permissions")
             };
             mode(0o500);
-            let restored = restore_stored(&key, engine.credentials.as_ref(), &slot);
+            let account = restored();
             mode(0o700);
-            assert!(restored.expect("restored").is_some());
+            assert!(account.is_some());
         }
-        #[cfg(not(unix))]
-        let _ = data_dir;
-        restore_stored(&key, engine.credentials.as_ref(), &slot).expect("restored");
+        restored();
         assert!(stored().expect("record").auth_key.is_empty());
     }
 }

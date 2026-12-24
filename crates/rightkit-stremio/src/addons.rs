@@ -1,13 +1,8 @@
-//! The installed add-on collection: the URL rule, the default add-on and the list the user changes.
+//! Which add-on URLs may be installed, typed by the user or taken from the account.
 
-use futures::executor::block_on;
-use serde_json::{json, Value};
-use stremio_core::addon_transport::AddonTransport;
-use stremio_core::constants::CINEMETA_URL;
-use stremio_core::types::addon::{Descriptor, DescriptorFlags};
 use url::Url;
 
-use crate::{map, store_set, transport, Result, Stremio, StremioError};
+use crate::{Result, StremioError};
 
 /// Validate an add-on URL from the user: https and ending in `/manifest.json`.
 pub fn parse_transport_url(raw: &str) -> Result<Url> {
@@ -39,96 +34,18 @@ pub fn parse_transport_url(raw: &str) -> Result<Url> {
     Ok(url)
 }
 
-/// The add-ons of an account's collection that may be installed: the rule of a URL the user types, no more than `limit`.
-pub(crate) fn adoptable(collection: Vec<Descriptor>, limit: usize) -> Vec<Descriptor> {
+/// The add-ons of an account's collection that may be installed: the rule of a URL the user types, no more than
+/// `limit`. `url` points at an item's transport URL, which is replaced by the normalised one.
+pub fn adoptable<T>(collection: Vec<T>, limit: usize, url: impl Fn(&mut T) -> &mut Url) -> Vec<T> {
     collection
         .into_iter()
-        .filter_map(|mut descriptor| {
-            descriptor.transport_url =
-                parse_transport_url(descriptor.transport_url.as_str()).ok()?;
-            Some(descriptor)
+        .filter_map(|mut item| {
+            let transport_url = url(&mut item);
+            *transport_url = parse_transport_url(transport_url.as_str()).ok()?;
+            Some(item)
         })
         .take(limit)
         .collect()
-}
-
-impl Stremio {
-    fn ensure_default_addons(&self) -> Result<()> {
-        if !self
-            .addons
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .is_empty()
-        {
-            return Ok(());
-        }
-        let manifest = block_on(transport(&CINEMETA_URL).manifest())?;
-        let descriptor = Descriptor {
-            manifest,
-            transport_url: CINEMETA_URL.clone(),
-            flags: DescriptorFlags {
-                official: true,
-                protected: false,
-            },
-        };
-        let mut addons = self.addons.lock().unwrap_or_else(|p| p.into_inner());
-        if addons.is_empty() {
-            addons.push(descriptor);
-            store_set(&self.keys.addons, Some(&*addons))?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn installed(&self) -> Result<Vec<Descriptor>> {
-        self.ensure_default_addons()?;
-        Ok(self
-            .addons
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone())
-    }
-
-    /// `{ addons: Addon[] }`
-    pub fn list_addons(&self) -> Result<Value> {
-        let addons = self.installed()?;
-        Ok(json!({ "addons": addons.iter().map(map::addon).collect::<Vec<_>>() }))
-    }
-
-    /// Fetch the manifest and add the add-on. Installing an installed add-on refreshes its manifest.
-    pub fn install_addon(&self, transport_url: &str) -> Result<Value> {
-        let url = parse_transport_url(transport_url)?;
-        // The default goes in first: a list holding only the new add-on would never receive it.
-        self.ensure_default_addons()?;
-        let manifest = block_on(transport(&url).manifest())?;
-        let descriptor = Descriptor {
-            manifest,
-            transport_url: url.clone(),
-            flags: DescriptorFlags::default(),
-        };
-        let view = map::addon(&descriptor);
-        let mut addons = self.addons.lock().unwrap_or_else(|p| p.into_inner());
-        match addons.iter_mut().find(|d| d.transport_url == url) {
-            Some(existing) => existing.manifest = descriptor.manifest,
-            None => addons.push(descriptor),
-        }
-        store_set(&self.keys.addons, Some(&*addons))?;
-        Ok(json!({ "addon": view }))
-    }
-
-    pub fn remove_addon(&self, transport_url: &str) -> Result<()> {
-        let url = parse_transport_url(transport_url)?;
-        let mut addons = self.addons.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(d) = addons.iter().find(|d| d.transport_url == url) {
-            if d.flags.protected {
-                return Err(StremioError::new(
-                    "addon_protected",
-                    "this add-on cannot be removed",
-                ));
-            }
-        }
-        addons.retain(|d| d.transport_url != url);
-        store_set(&self.keys.addons, Some(&*addons))
-    }
 }
 
 #[cfg(test)]
@@ -151,14 +68,6 @@ mod tests {
         assert!(parse_transport_url("file:///etc/manifest.json").is_err());
     }
 
-    fn descriptor(url: &str) -> Descriptor {
-        serde_json::from_value(json!({
-            "manifest": { "id": "a", "version": "1.0.0", "name": "A", "types": [], "resources": [], "catalogs": [] },
-            "transportUrl": url,
-        }))
-        .expect("descriptor")
-    }
-
     // rk-test: pure
     #[test]
     fn a_synced_collection_keeps_only_installable_addons() {
@@ -170,11 +79,11 @@ mod tests {
             "https://b.example/manifest.json",
             "https://c.example/manifest.json",
         ]
-        .map(descriptor)
+        .map(|raw| Url::parse(raw).expect("url"))
         .to_vec();
-        let kept: Vec<String> = adoptable(collection, 2)
+        let kept: Vec<String> = adoptable(collection, 2, |url| url)
             .iter()
-            .map(|d| d.transport_url.to_string())
+            .map(Url::to_string)
             .collect();
         assert_eq!(
             kept,

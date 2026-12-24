@@ -3,10 +3,8 @@ name = "rightkit-stremio"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.98.0"
-# Not publishable: stremio-core has no crates.io release and is taken from git at a pinned commit.
-publish = false
 license = "MIT OR Apache-2.0"
-description = "Stremio add-on engine: stremio-core behind an Env on rightkit-http, add-on collection, catalogues, meta, typed stream candidates and account sync"
+description = "Neutral parts of a Stremio add-on client: bounded public-web requests, add-on URL rules, typed stream candidates and the account key in the OS credential store"
 readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
 include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
@@ -16,13 +14,10 @@ name = "rightkit_stremio"
 path = "src/lib.rs"
 
 [dependencies]
-stremio-core = { git = "https://github.com/Stremio/stremio-core", rev = "59be1830c26bb8a14ea11177a0a97930a2f44095" }
 rightkit-credentials = { version = "0.5.18", path = "../rightkit-credentials" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs"] }
 rightkit-http = { version = "0.4.2", path = "../rightkit-http", default-features = false }
-chrono = "0.4"
-futures = "0.3"
 http = "1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -33,6 +28,6 @@ tempfile = "3"
 
 [package.metadata.rightkit]
 continuous = false
-continuous_reason = "thread-spawn: run_bounded starts at most Limits::max_concurrent scoped threads per call and joins all of them before the call returns; resident-static: env::STATE is a OnceLock holding one HTTP client and two strings for the process; no listener, timer or watcher"
+continuous_reason = "thread-spawn: run_bounded starts at most max_concurrent scoped threads per call and joins all of them before the call returns; no listener, timer or watcher"
 
 # One Cargo workspace and lock per crate (rightkit#1285).

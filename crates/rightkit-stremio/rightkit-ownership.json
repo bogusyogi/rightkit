@@ -3,7 +3,7 @@
   "capabilities": [
     {
       "capability": "stremio-addons",
-      "summary": "Stremio add-on engine on stremio-core: add-on collection, catalogues, meta, opaque stream candidates and account sync.",
+      "summary": "Neutral parts of a Stremio add-on client: add-on URL rules, opaque stream candidates with private addresses refused, and the account key in the OS credential store.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
