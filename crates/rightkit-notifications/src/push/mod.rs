@@ -2,8 +2,8 @@
 //!
 //! Everything here is a pure function or a trait the host implements: the alert shape, the provider
 //! token, the request description, the response classification and the device token registry. The
-//! HTTP/2 connection itself is the host's [`PushTransport`]; it waits on the rightkit-http HTTP/2
-//! decision and is not in this crate.
+//! HTTP/2 connection itself is a [`PushTransport`]: the host's own, or `HttpPushTransport`
+//! (feature `apns-http`).
 //!
 //! Content rule: an alert carries a short title and an opaque item id and nothing else. There is no
 //! body field, so message text can never reach Apple's servers through this crate.
