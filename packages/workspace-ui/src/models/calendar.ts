@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CalEvent, EventForm } from "../client.js";
 import { useWorkspaceClient, useWorkspaceHost, useWorkspaceState } from "../host.js";
-import { calendarDays, eventFormModel, eventPatch, eventTimes, eventWhen, repeatRule, slotAt, splitGuests } from "../lib/calendarLayout.js";
+import { calendarDays, eventFormModel, eventPatch, eventTimes, eventWhen, repeatRule, shiftDay, slotAt, splitGuests } from "../lib/calendarLayout.js";
 import { addDays, rangeFor, startOfDay, startOfWeek } from "../lib/calendarUtils.js";
 import { latestFor } from "../lib/latest.js";
 import { useWorkspaceLabels, type WorkspaceModelOptions } from "./labels.js";
@@ -93,6 +93,11 @@ export function useCalendarModel(o: WorkspaceModelOptions = {}) {
       return "";
     }
   }
+  /** Google ends an all-day event on the day after its last one. */
+  function lastDay(ev: CalEvent) {
+    const last = shiftDay(ev.end, -1);
+    return last > ev.start.slice(0, 10) ? last : ev.start.slice(0, 10);
+  }
   function fillEditForm(ev: CalEvent, targetId: string) {
     setRecurScope(null);
     freeBusyAsks.take();
@@ -101,7 +106,7 @@ export function useCalendarModel(o: WorkspaceModelOptions = {}) {
       calendarId: ev.calendar_id || selectedCal,
       summary: ev.summary,
       start: ev.all_day ? `${ev.start.slice(0, 10)}T09:00` : toLocalInput(ev.start),
-      end: ev.all_day ? `${ev.end.slice(0, 10)}T10:00` : toLocalInput(ev.end),
+      end: ev.all_day ? `${lastDay(ev)}T10:00` : toLocalInput(ev.end),
       allDay: ev.all_day,
       attendees: ev.attendees.map((a) => a.email).join(", "),
       reminderMinutes: "",

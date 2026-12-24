@@ -4,7 +4,7 @@ mod mutations;
 mod patch;
 pub use invite::*;
 pub use mutations::*;
-pub use patch::{EventPatch, ShownTimes};
+pub use patch::{EventPatch, SeriesMove};
 // Google Calendar v3 REST client. Builds on the shared `google` client for
 // auth, retry, and backoff.
 //

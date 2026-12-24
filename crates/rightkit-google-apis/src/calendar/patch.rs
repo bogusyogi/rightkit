@@ -18,9 +18,8 @@ pub struct EventPatch {
     /// How to read the two times above.
     pub all_day: bool,
     pub time_zone: Option<String>,
-    /// For an edit of a whole series: the times of the occurrence the user saw. The series moves by
-    /// the difference; its first event keeps its own date.
-    pub series_shown: Option<ShownTimes>,
+    /// Set for an edit of a whole series, which has no use for the two times above.
+    pub series: Option<SeriesMove>,
     pub add_attendees: Vec<String>,
     pub remove_attendees: Vec<String>,
     pub reminder_minutes: Option<i64>,
@@ -30,31 +29,38 @@ pub struct EventPatch {
     pub recurrence: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ShownTimes {
-    pub start_rfc3339: String,
-    pub end_rfc3339: String,
+/// How far the user moved the occurrence they saw, in seconds on the clock on the wall: three days
+/// later at the same hour is 72 hours, also when summer time starts in between. The whole series moves
+/// as far, and its first event keeps its place in it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct SeriesMove {
+    pub start_shift: i64,
+    pub end_shift: i64,
 }
 
 impl EventPatch {
     pub fn is_empty(&self) -> bool {
-        // Neither field changes anything by itself.
+        // None of these changes anything by itself.
         *self
             == Self {
                 all_day: self.all_day,
                 time_zone: self.time_zone.clone(),
-                series_shown: self.series_shown.clone(),
+                series: self.series.clone(),
                 ..Self::default()
             }
+            && !self.moves_series()
+    }
+
+    pub(super) fn moves_series(&self) -> bool {
+        self.series
+            .as_ref()
+            .is_some_and(|series| series.start_shift != 0 || series.end_shift != 0)
     }
 
     /// Whether the body needs the event as it is on Google now.
     pub(super) fn needs_current(&self) -> bool {
-        let times = self.start_rfc3339.is_some() || self.end_rfc3339.is_some();
-        !self.add_attendees.is_empty()
-            || !self.remove_attendees.is_empty()
-            || (times && self.series_shown.is_some())
+        !self.add_attendees.is_empty() || !self.remove_attendees.is_empty() || self.moves_series()
     }
 }
 
@@ -70,33 +76,28 @@ pub(super) fn patch_body(patch: &EventPatch, current: &Value) -> Result<Value, S
             body[key] = json!(value);
         }
     }
-    for (key, value, shown) in [
-        (
-            "start",
-            &patch.start_rfc3339,
-            patch.series_shown.as_ref().map(|s| &s.start_rfc3339),
-        ),
-        (
-            "end",
-            &patch.end_rfc3339,
-            patch.series_shown.as_ref().map(|s| &s.end_rfc3339),
-        ),
-    ] {
-        let Some(value) = value else { continue };
-        body[key] = match shown {
-            Some(shown) => moved(&current[key], shown, value, patch.all_day)?,
-            None if patch.all_day => json!({ "date": value, "dateTime": null, "timeZone": null }),
-            None => {
-                let mut block = json!({ "dateTime": value, "date": null });
-                if let Some(zone) = &patch.time_zone {
-                    block["timeZone"] = json!(zone);
-                }
-                block
+    if let Some(series) = &patch.series {
+        if patch.moves_series() {
+            let shifts = [("start", series.start_shift), ("end", series.end_shift)];
+            for (key, shift) in shifts {
+                body[key] = moved(current, key, shift, patch)?;
             }
-        };
+        }
+    } else {
+        for (key, value) in [("start", &patch.start_rfc3339), ("end", &patch.end_rfc3339)] {
+            let Some(value) = value else { continue };
+            body[key] = if patch.all_day {
+                json!({ "date": value, "dateTime": null, "timeZone": null })
+            } else {
+                json!({ "dateTime": value, "date": null })
+            };
+            if let (Some(zone), false) = (&patch.time_zone, patch.all_day) {
+                body[key]["timeZone"] = json!(zone);
+            }
+        }
     }
     if !patch.add_attendees.is_empty() || !patch.remove_attendees.is_empty() {
-        body["attendees"] = json!(guests(&current["attendees"], patch));
+        body["attendees"] = json!(guests(&current["attendees"], patch)?);
     }
     if let Some(minutes) = patch.reminder_minutes {
         body["reminders"] = reminders(minutes);
@@ -113,43 +114,66 @@ pub(super) fn patch_body(patch: &EventPatch, current: &Value) -> Result<Value, S
 }
 
 /// The guests on Google with their answers, without the removed ones and with the new ones.
-fn guests(current: &Value, patch: &EventPatch) -> Vec<Value> {
-    let is = |guest: &Value, email: &String| {
+fn guests(current: &Value, patch: &EventPatch) -> Result<Vec<Value>, String> {
+    let is = |guest: &Value, email: &str| {
         guest["email"]
             .as_str()
             .is_some_and(|known| known.eq_ignore_ascii_case(email))
     };
     let mut guests: Vec<Value> = current.as_array().cloned().unwrap_or_default();
-    guests.retain(|guest| !patch.remove_attendees.iter().any(|email| is(guest, email)));
+    for email in &patch.remove_attendees {
+        let before = guests.len();
+        guests.retain(|guest| !is(guest, email));
+        if guests.len() == before && patch.series.is_some() {
+            return Err(format!(
+                "{email} is invited to single events of this series only. Open that event to remove them."
+            ));
+        }
+    }
     for email in &patch.add_attendees {
         if !guests.iter().any(|guest| is(guest, email)) {
             guests.push(json!({ "email": email }));
         }
     }
-    guests
+    Ok(guests)
 }
 
-/// One end of a series, moved by as much as the user moved the occurrence.
-fn moved(current: &Value, shown: &str, wanted: &str, all_day: bool) -> Result<Value, String> {
-    let key = if all_day { "date" } else { "dateTime" };
-    let Some(first) = current[key].as_str() else {
+/// One end of a series, moved by `shift`. `current` was read in the time zone of its start.
+fn moved(current: &Value, key: &str, shift: i64, patch: &EventPatch) -> Result<Value, String> {
+    let kind = if patch.all_day { "date" } else { "dateTime" };
+    let Some(first) = current[key][kind].as_str() else {
         return Err("A whole series cannot change between all day and set times.".into());
     };
-    let secs = |value: &str| {
-        let full = match value.contains('T') {
-            true => value.to_string(),
-            false => format!("{value}T00:00:00Z"),
-        };
-        DateTime::parse_rfc3339(&full)
-            .map(|time| time.unix_seconds())
-            .ok_or_else(|| format!("bad event time '{value}'"))
+    let bad = || format!("bad event time '{first}'");
+    // The clock on the wall, without its offset: summer time may differ at the new date.
+    let wall = match patch.all_day {
+        true => format!("{first}T00:00:00"),
+        false => first.get(..19).ok_or_else(bad)?.to_string(),
     };
-    let at = secs(first)? + secs(wanted)? - secs(shown)?;
-    let time = DateTime::from_unix(at, 0)
-        .ok_or_else(|| format!("bad event time '{wanted}'"))?
+    let at = DateTime::parse_rfc3339(&format!("{wall}Z"))
+        .ok_or_else(bad)?
+        .unix_seconds();
+    let time = DateTime::from_unix(at + shift, 0)
+        .ok_or_else(bad)?
         .format_rfc3339();
-    Ok(match all_day {
-        true => json!({ "date": time.chars().take(10).collect::<String>() }),
-        false => json!({ "dateTime": time, "timeZone": current["timeZone"] }),
-    })
+    let (day, time) = (
+        time.get(..10).ok_or_else(bad)?,
+        time.get(..19).ok_or_else(bad)?,
+    );
+    let on_named_days = current["recurrence"].as_array().is_some_and(|rules| {
+        rules
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|rule| rule.contains("BYDAY=") || rule.contains("BYMONTHDAY="))
+    });
+    if key == "start" && !wall.starts_with(day) && on_named_days && patch.recurrence.is_none() {
+        return Err("This series repeats on fixed days. Set its repeat days to move it.".into());
+    }
+    Ok(
+        match (patch.all_day, current["start"]["timeZone"].as_str()) {
+            (true, _) => json!({ "date": day }),
+            (false, Some(zone)) => json!({ "dateTime": time, "timeZone": zone }),
+            (false, None) => json!({ "dateTime": format!("{time}{}", &first[19..]) }),
+        },
+    )
 }

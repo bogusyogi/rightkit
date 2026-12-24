@@ -213,10 +213,21 @@ export function repeatRule(f: EventForm): string | null {
   return `RRULE:${parts.join(";")}`;
 }
 
-/** The form's times as the calendar takes them: dates for an all-day event, instants otherwise. */
+const DAY_MS = 86_400_000;
+/** Milliseconds of a form value read as the clock on the wall, whatever the time zone. */
+const wallMs = (value: string) => Date.parse(`${value.length === 10 ? `${value}T00:00` : value}Z`);
+/** `YYYY-MM-DD` moved by whole days. */
+export const shiftDay = (day: string, days: number) => new Date(wallMs(day.slice(0, 10)) + days * DAY_MS).toISOString().slice(0, 10);
+
+/** The form's times as the calendar takes them: instants, or dates for an all-day event, whose end is the
+ *  day after its last one. */
 export function eventTimes(form: EventForm): { startRfc3339: string; endRfc3339: string } {
-  const at = (value: string) => (form.allDay ? value.slice(0, 10) : new Date(value).toISOString());
-  return { startRfc3339: at(form.start), endRfc3339: at(form.end || form.start) };
+  if (!form.allDay) {
+    return { startRfc3339: new Date(form.start).toISOString(), endRfc3339: new Date(form.end || form.start).toISOString() };
+  }
+  const start = form.start.slice(0, 10);
+  const last = form.end.slice(0, 10);
+  return { startRfc3339: start, endRfc3339: shiftDay(last > start ? last : start, 1) };
 }
 
 /** What an edit changed against the form as it opened; empty when nothing did. */
@@ -228,12 +239,21 @@ export function eventPatch(form: EventForm, timeZone: string): EventPatch {
 
   const now = eventTimes(form);
   const then = eventTimes(before);
-  if (now.startRfc3339 !== then.startRfc3339) patch.startRfc3339 = now.startRfc3339;
-  if (now.endRfc3339 !== then.endRfc3339) patch.endRfc3339 = now.endRfc3339;
-  if (patch.startRfc3339 || patch.endRfc3339) {
-    patch.allDay = form.allDay;
-    patch.timeZone = timeZone;
-    if (series) patch.seriesShown = then;
+  const startMoved = now.startRfc3339 !== then.startRfc3339;
+  const endMoved = now.endRfc3339 !== then.endRfc3339;
+  if (startMoved || endMoved) patch.allDay = form.allDay;
+  if (series) {
+    const at = (f: EventForm, value: string) => wallMs(f.allDay ? value.slice(0, 10) : value) / 1000;
+    if (startMoved || endMoved) {
+      patch.series = {
+        startShift: at(form, form.start) - at(before, before.start),
+        endShift: at(form, form.end || form.start) - at(before, before.end || before.start),
+      };
+    }
+  } else {
+    if (startMoved) patch.startRfc3339 = now.startRfc3339;
+    if (endMoved) patch.endRfc3339 = now.endRfc3339;
+    if (before.allDay && !form.allDay) patch.timeZone = timeZone;
   }
 
   const guests = splitGuests(form.attendees);
@@ -249,5 +269,6 @@ export function eventPatch(form: EventForm, timeZone: string): EventPatch {
   if (form.addMeet !== before.addMeet) patch.addMeet = form.addMeet;
   const rule = repeatRule(form);
   if (rule) patch.recurrence = rule;
+  if (series && Object.keys(patch).length > 0) patch.series ??= { startShift: 0, endShift: 0 };
   return patch;
 }

@@ -409,26 +409,57 @@ fn a_switch_between_all_day_and_set_times_clears_the_other_form() {
     );
 }
 
+fn weekly(rule: &str) -> Value {
+    json!({
+        "start": { "dateTime": "2026-01-05T10:00:00+01:00", "timeZone": "Europe/Berlin" },
+        "end": { "dateTime": "2026-01-05T11:00:00+01:00", "timeZone": "Europe/Berlin" },
+        "recurrence": [rule],
+        "attendees": [{ "email": "me@x.com" }],
+    })
+}
+
 #[test]
-fn a_series_moves_by_the_difference_and_keeps_its_first_date() {
-    let series = json!({
-        "start": { "dateTime": "2026-01-05T10:00:00+05:30", "timeZone": "Asia/Kolkata" },
-        "end": { "dateTime": "2026-01-05T11:00:00+05:30", "timeZone": "Asia/Kolkata" },
-    });
-    let mut patch = edit(json!({
-        "startRfc3339": "2026-05-25T06:00:00.000Z",
-        "timeZone": "Europe/Berlin",
-        "seriesShown": {
-            "startRfc3339": "2026-05-25T04:30:00.000Z", "endRfc3339": "2026-05-25T05:30:00.000Z"
-        }
-    }));
-    assert!(patch.needs_current());
+fn a_series_moves_by_the_clock_on_the_wall_and_keeps_its_first_date() {
+    let series = weekly("RRULE:FREQ=DAILY");
+    let hour = edit(json!({ "series": { "startShift": 3600, "endShift": 3600 } }));
+    assert!(hour.needs_current() && !hour.is_empty());
     assert_eq!(
-        patch::patch_body(&patch, &series).unwrap(),
-        json!({ "start": { "dateTime": "2026-01-05T06:00:00Z", "timeZone": "Asia/Kolkata" } })
+        patch::patch_body(&hour, &series).unwrap(),
+        json!({
+            "start": { "dateTime": "2026-01-05T11:00:00", "timeZone": "Europe/Berlin" },
+            "end": { "dateTime": "2026-01-05T12:00:00", "timeZone": "Europe/Berlin" },
+        })
     );
-    patch.all_day = true;
-    assert!(patch::patch_body(&patch, &series).is_err());
+    // Over the start of summer time: still ten o'clock.
+    let days = edit(json!({ "series": { "startShift": 90 * 86_400, "endShift": 90 * 86_400 } }));
+    let body = patch::patch_body(&days, &series).unwrap();
+    assert_eq!(body["start"]["dateTime"], "2026-04-05T10:00:00");
+}
+
+#[test]
+fn a_series_is_refused_what_it_cannot_do() {
+    let series = weekly("RRULE:FREQ=WEEKLY;BYDAY=MO");
+    let refused = |patch| patch::patch_body(&edit(patch), &series).is_err();
+    let day = json!({ "startShift": 86_400, "endShift": 86_400 });
+    assert!(refused(json!({ "series": day })));
+    assert!(!refused(
+        json!({ "series": day, "recurrence": "RRULE:FREQ=WEEKLY;BYDAY=TU" })
+    ));
+    assert!(refused(
+        json!({ "series": { "endShift": 86_400 }, "allDay": true })
+    ));
+    assert!(refused(
+        json!({ "series": {}, "removeAttendees": ["guest-of-one-event@x.com"] })
+    ));
+    assert!(!refused(json!({ "removeAttendees": ["gone@x.com"] })));
+    assert_eq!(
+        patch::patch_body(
+            &edit(json!({ "series": {}, "summary": "New" })),
+            &Value::Null
+        )
+        .unwrap(),
+        json!({ "summary": "New" })
+    );
 }
 
 #[test]

@@ -54,9 +54,11 @@ export interface EventPatch {
   endRfc3339?: string;
   /** How to read the two times above. */
   allDay?: boolean;
+  /** Only for an event that had no set times before. */
   timeZone?: string;
-  /** For a whole series: the times of the occurrence the user saw. The series moves by the difference. */
-  seriesShown?: { startRfc3339: string; endRfc3339: string };
+  /** Set for a whole series, in place of the two times: how far the user moved the occurrence they saw, in
+   *  seconds on the clock on the wall. */
+  series?: { startShift: number; endShift: number };
   addAttendees?: string[];
   removeAttendees?: string[];
   reminderMinutes?: number;
@@ -159,6 +161,7 @@ export type EventForm = {
   calendarId?: string;
   summary: string;
   start: string;
+  /** The last day of an all-day event, not the day after it. */
   end: string;
   allDay: boolean;
   attendees: string;

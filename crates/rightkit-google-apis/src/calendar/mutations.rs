@@ -48,11 +48,18 @@ pub async fn update_event(
         refresh_token.to_string(),
     );
     let url = format!("{BASE}/calendars/{calendar_id}/events/{event_id}");
-    let current: Value = if patch.needs_current() {
-        g.get_json(&url, &[]).await.map_err(String::from)?
-    } else {
-        Value::Null
-    };
+    let mut current = Value::Null;
+    if patch.needs_current() {
+        current = g.get_json(&url, &[]).await.map_err(String::from)?;
+    }
+    // Google answers in the calendar's time zone; a series moves by the clock of its own.
+    let zone = current["start"]["timeZone"].as_str().map(str::to_owned);
+    if let (true, Some(zone)) = (patch.moves_series(), zone) {
+        current = g
+            .get_json(&url, &[("timeZone", zone)])
+            .await
+            .map_err(String::from)?;
+    }
     let body = patch::patch_body(&patch, &current)?;
     // PATCH returns the updated event; we discard it (frontend reloads).
     let _: Value = g
