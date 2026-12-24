@@ -27,6 +27,7 @@ rightkit-app-host = { version = "0.1.0", path = "../rightkit-app-host" }
 rightkit-owner-approvals = { version = "0.1.4", path = "../rightkit-owner-approvals" }
 rightkit-approvals = { version = "0.2.0", default-features = false, path = "../rightkit-approvals" }
 rightkit-agent-gateway = { version = "0.4.1", default-features = false, path = "../rightkit-agent-gateway" }
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 rightkit-chat-bridge = { version = "0.3.0", path = "../rightkit-chat-bridge" }
 rightkit-device-link-types = { version = "0.1.5", path = "../rightkit-device-link-types" }
 # The phone service's chat types and request parameters (`chat_phone`, `screen::spot_call`).

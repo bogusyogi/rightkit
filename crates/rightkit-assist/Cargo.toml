@@ -24,6 +24,7 @@ rightkit-sync = { version = "0.4.7", path = "../rightkit-sync", default-features
 rightkit-agent-task-contract = { version = "0.1.5", path = "../rightkit-agent-task-contract" }
 rightkit-agent-engine-attention = { version = "0.2.1", path = "../rightkit-agent-engine-attention" }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "digest"] }
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-time = { version = "0.1.4", path = "../rightkit-time" }
 serde = { version = "1.0.229", features = ["derive"] }

@@ -61,6 +61,7 @@ pub mod tagged;
 pub mod transport;
 #[cfg(feature = "transport")]
 pub mod trust;
+pub mod trust_request;
 #[cfg(feature = "transport")]
 pub mod wake;
 #[cfg(feature = "transport")]
