@@ -2741,7 +2741,7 @@
       "pkId": "PK12",
       "id": "ci/consumers/rightkit-http/src/main.rs",
       "files": {
-        "Cargo.toml": "905fc29c00c3023f426eb569f25872703901fbd3f190858f4896121c116d97cb",
+        "Cargo.toml": "a7fb3aaef595c3676803aef7c4020884ef0dba1ad5945ee725d45c3f3250e522",
         "README.md": "acc7418ea97ef234347c2def02056d097c38a65d1b62b63619b1280d4e822fa7",
         "src/main.rs": "75d84361f4e8fbc2a326f2a97c88805233e7104e74b5cc5b8c8721055b426a25"
       }
