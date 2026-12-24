@@ -147,6 +147,15 @@ fn a_secret_under_a_joined_or_quoted_name_is_flagged() {
         "DB_PASSWORD=abcdef123456",
         "client_secret: abcdef123456",
         r#"{"token": "abcdef123456"}"#,
+        r#"{\"token\": \"abcdef123456\"}"#,
+        "SECRET_KEY_BASE=abcdef123456",
+        "API_KEY_PROD=abcdef123456",
+        "DB_PASSWD=abcdef123456",
+        "DB_PASSPHRASE=abcdef123456",
+        "password: SuperSecretPassword",
+        "token = myHardcodedKey",
+        r#"token: "MyLiteralToken""#,
+        "cancel_token: CancellationToken, token: abcdef123456",
     ] {
         let mut text = template_text();
         text.push_str(line);
@@ -156,6 +165,28 @@ fn a_secret_under_a_joined_or_quoted_name_is_flagged() {
             errors
                 .iter()
                 .any(|e| e.contains("literal secret assignment")),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_type_or_variable_name_is_not_a_secret() {
+    for line in [
+        "cancel_token: CancellationToken,",
+        "api_key: SecretString",
+        "cancel_token: cancellation_token",
+        "api_key = OPENAI_API_KEY",
+        r#""api_key": "OPENAI_API_KEY""#,
+    ] {
+        let mut text = template_text();
+        text.push_str(line);
+        text.push('\n');
+        let errors = validate_handoff(&text, false);
+        assert!(
+            !errors
+                .iter()
+                .any(|e| e.contains("possible secret detected")),
             "{line}"
         );
     }

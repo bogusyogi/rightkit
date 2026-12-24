@@ -169,6 +169,19 @@ fn secrets_under_joined_or_quoted_names_are_redacted() {
         ("GITHUB_TOKEN=ghvalue123456", "ghvalue123456"),
         ("DB_PASSWORD=dbvalue123456", "dbvalue123456"),
         (r#"{"token": "jsonvalue123456"}"#, "jsonvalue123456"),
+        (r#"{\"token\": \"escvalue123456\"}"#, "escvalue123456"),
+        ("SECRET_KEY_BASE=basevalue123456", "basevalue123456"),
+        ("API_KEY_PROD=prodvalue123456", "prodvalue123456"),
+        ("DB_PASSWD=pwdvalue123456", "pwdvalue123456"),
+        ("DB_PASSWORD=ab,commatail123", "commatail123"),
+        (
+            "JWT_SECRET=\"-----BEGIN PRIVATE KEY-----\nMIIEfakebody\n-----END PRIVATE KEY-----\"",
+            "MIIEfakebody",
+        ),
+        (
+            "\"secret\": \"-----BEGIN PRIVATE KEY-----\nMIIEfakebody\n-----END PRIVATE KEY-----\"",
+            "MIIEfakebody",
+        ),
     ] {
         let row = serde_json::json!({
             "type": "user",
@@ -181,6 +194,37 @@ fn secrets_under_joined_or_quoted_names_are_redacted() {
         let context = normalize(&input(&path, Platform::Claude, cutoff, &digest)).unwrap();
         let text = &context.user_requests[0].text;
         assert!(!text.contains(value), "{content}: {text}");
+    }
+}
+
+#[test]
+fn redaction_leaves_the_rest_of_compact_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session-1.jsonl");
+    for (content, expected) in [
+        (
+            r#"{"next_token":null,"path":"/a/b","cmd":"ls x"}"#,
+            r#"{"next_token":null,"path":"/a/b","cmd":"ls x"}"#,
+        ),
+        (
+            r#"{"next_token":"abcdef123456","cmd":"ls x"}"#,
+            r#"{"next_[REDACTED],"cmd":"ls x"}"#,
+        ),
+        (
+            r#"{"cmd":"export TOKEN=abcdef123456","path":"/a"}"#,
+            r#"{"cmd":"export [REDACTED]","path":"/a"}"#,
+        ),
+    ] {
+        let row = serde_json::json!({
+            "type": "user",
+            "sessionId": "session-1",
+            "cwd": "/repo",
+            "message": {"content": content},
+        })
+        .to_string();
+        let (cutoff, digest) = write_rows(&path, &[row.as_str()], &[]);
+        let context = normalize(&input(&path, Platform::Claude, cutoff, &digest)).unwrap();
+        assert_eq!(context.user_requests[0].text, expected);
     }
 }
 

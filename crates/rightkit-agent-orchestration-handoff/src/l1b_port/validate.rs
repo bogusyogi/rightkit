@@ -9,7 +9,7 @@
 //! this module exposes the pure validation core (`validate`, `storage_errors`,
 //! path normalization) as a library so a caller wires its own I/O.
 
-use regex::Regex;
+use regex::{Captures, Regex};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -517,18 +517,86 @@ fn banned_patterns() -> &'static [(&'static str, Regex)] {
     &RE
 }
 
-pub(crate) fn secret_patterns() -> &'static [(&'static str, Regex)] {
-    static RE: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
-        vec![
-            ("OpenAI-like key", Regex::new(r"\bsk-[A-Za-z0-9_-]{20,}\b").unwrap()),
-            ("GitHub token", Regex::new(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b").unwrap()),
-            ("Slack token", Regex::new(r"\bxox[a-z]-[A-Za-z0-9-]{10,}\b").unwrap()),
-            ("AWS access key", Regex::new(r"\bAKIA[0-9A-Z]{16}\b").unwrap()),
-            ("private key", Regex::new(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----").unwrap()),
-            ("literal secret assignment", Regex::new(r#"(?i)(password|api[_-]?key|secret|token)(?:[_-]?(?:access[_-]?)?key)?["']?\s*[:=]\s*[`"']?[A-Za-z0-9+/=_-]{12,}"#).unwrap()),
-            ("authorization header", Regex::new(r"(?i)\bAuthorization\s*:\s*(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}").unwrap()),
-            ("bearer credential", Regex::new(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{20,}").unwrap()),
-        ]
+/// One secret rule. Where a rule captures a `value`, a value that only names a
+/// token or key (a type or variable after `:`, an environment variable) passes.
+pub(crate) struct SecretRule(Regex);
+
+impl SecretRule {
+    pub(crate) fn is_match(&self, text: &str) -> bool {
+        self.0
+            .captures_iter(text)
+            .any(|found| !names_no_secret(&found))
+    }
+}
+
+fn names_no_secret(found: &Captures<'_>) -> bool {
+    static ENV_NAME: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[A-Z]+(?:_[A-Z]+)*_(?:TOKEN|KEY|SECRET|PASSWORD|PASSWD|PASSPHRASE)$").unwrap()
+    });
+    static TYPE_OR_VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"^(?:[A-Za-z]*[a-z](?:Token|TokenSource|Key|String)|[a-z]+(?:_[a-z]+)*_(?:token|key))$",
+        )
+        .unwrap()
+    });
+    let Some(value) = found.name("value") else {
+        return false;
+    };
+    let value = value.as_str();
+    ENV_NAME.is_match(value)
+        || (found.name("quote").is_none()
+            && &found["separator"] == ":"
+            && TYPE_OR_VARIABLE.is_match(value))
+}
+
+pub(crate) fn secret_patterns() -> &'static [(&'static str, SecretRule)] {
+    static RE: LazyLock<Vec<(&'static str, SecretRule)>> = LazyLock::new(|| {
+        let rules = vec![
+            (
+                "OpenAI-like key",
+                Regex::new(r"\bsk-[A-Za-z0-9_-]{20,}\b").unwrap(),
+            ),
+            (
+                "GitHub token",
+                Regex::new(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b").unwrap(),
+            ),
+            (
+                "Slack token",
+                Regex::new(r"\bxox[a-z]-[A-Za-z0-9-]{10,}\b").unwrap(),
+            ),
+            (
+                "AWS access key",
+                Regex::new(r"\bAKIA[0-9A-Z]{16}\b").unwrap(),
+            ),
+            (
+                "private key",
+                Regex::new(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----").unwrap(),
+            ),
+            (
+                "literal secret assignment",
+                Regex::new(concat!(
+                    r"(?i)(?:password|passwd|passphrase|api[_-]?key|secret|token)",
+                    r"(?:[_-]?(?:access[_-]?)?key(?:[_-]?base)?)?",
+                    r"(?:[_-](?:prod|production|stage|staging|dev|test|live))?",
+                    r#"(?:\\*["'])?\s*(?P<separator>[:=])\s*(?P<quote>\\*[`"'])?"#,
+                    r"(?P<value>[A-Za-z0-9+/=_-]{12,})",
+                ))
+                .unwrap(),
+            ),
+            (
+                "authorization header",
+                Regex::new(r"(?i)\bAuthorization\s*:\s*(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}")
+                    .unwrap(),
+            ),
+            (
+                "bearer credential",
+                Regex::new(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{20,}").unwrap(),
+            ),
+        ];
+        rules
+            .into_iter()
+            .map(|(name, regex)| (name, SecretRule(regex)))
+            .collect()
     });
     &RE
 }

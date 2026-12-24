@@ -1047,6 +1047,14 @@ fn redact(value: &str) -> String {
     static PATTERNS: OnceLock<Vec<(Regex, bool)>> = OnceLock::new();
     let patterns = PATTERNS.get_or_init(|| {
         vec![
+            // First: a later rule that took `-----BEGIN` would leave the key body.
+            (
+                Regex::new(
+                    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
+                )
+                .unwrap(),
+                true,
+            ),
             (Regex::new(r"\bsk-[A-Za-z0-9_-]{16,}\b").unwrap(), false),
             (
                 Regex::new(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b").unwrap(),
@@ -1070,17 +1078,21 @@ fn redact(value: &str) -> String {
                     .unwrap(),
                 false,
             ),
+            // A secret under a name. After a quoted name (JSON) a bare value ends at a
+            // comma or brace. After a bare name it keeps commas, which a password may
+            // hold, and ends where a string closes (`",`, `"}`).
             (
-                Regex::new(r#"(?i)(password|passphrase|api[_-]?key|secret|token)(?:[_-]?(?:access[_-]?)?key)?["']?\s*[:=]\s*\S{6,}"#)
-                    .unwrap(),
-                false,
-            ),
-            (
-                Regex::new(
-                    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
-                )
+                Regex::new(concat!(
+                    r"(?i)(?:password|passwd|passphrase|api[_-]?key|secret|token)",
+                    r"(?:[_-]?(?:access[_-]?)?key(?:[_-]?base)?)?",
+                    r"(?:[_-](?:prod|production|stage|staging|dev|test|live))?",
+                    r#"(?:\\*["']\s*[:=]\s*"#,
+                    r#"(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}'|[^\s,}]{6,})"#,
+                    r"|\s*[:=]\s*",
+                    r#"(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}'|(?:[^\s"]|"[^\s,}\]]){6,}))"#,
+                ))
                 .unwrap(),
-                true,
+                false,
             ),
         ]
     });
