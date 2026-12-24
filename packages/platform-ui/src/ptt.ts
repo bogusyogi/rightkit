@@ -63,6 +63,13 @@ function pttNames(labels: PushToTalkLabels) {
   };
 }
 
+/** The name of the push-to-talk key on a platform; an unknown alias names the key `pushToTalkChord` falls back to. */
+export function pushToTalkKeyName(os: Platform, alias: string = "ralt", labels: PushToTalkLabels = {}): string {
+  const names = pttNames(labels);
+  if (os === "macos") return alias === "lalt" ? names.mac.lalt : alias === "ralt" ? names.mac.ralt : names.mac.control;
+  return alias === "rctrl" ? names.win.rctrl : alias === "lalt" ? names.win.lalt : names.win.ralt;
+}
+
 /** The key that, added to the push-to-talk key on Windows and Linux, sends: Right Alt with `rctrl`, else Right Ctrl. */
 function nonMacSendKey(alias: string, win: { ralt: string; rctrl: string }): string {
   return alias === "rctrl" ? win.ralt : win.rctrl;

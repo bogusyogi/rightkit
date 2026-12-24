@@ -10,6 +10,8 @@ export interface UseHostReadOptions {
    * function stable (module level): a new one restarts the schedule.
    */
   every?: (run: () => void) => () => void;
+  /** Read once when the page opens. */
+  onOpen?: boolean;
 }
 
 /** `load` reads now. A failed read keeps the last reply and reports the error; a good one clears it. */
@@ -31,6 +33,10 @@ export function useHostRead<T>(read: () => Promise<T>, options: UseHostReadOptio
     }
   }, []);
   const every = options.every;
+  const onOpen = options.onOpen === true;
+  useEffect(() => {
+    if (onOpen) void load();
+  }, [onOpen, load]);
   useEffect(() => {
     if (!every) return;
     void load();

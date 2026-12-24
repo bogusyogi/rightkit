@@ -79,6 +79,10 @@ export interface ShortcutBinding<Id extends string, Key extends string> {
 export const chordOf = <Key extends string>(def: { key: Key | null; fallback: string }, values: Partial<Record<Key, string>> | null): string =>
   (def.key && values?.[def.key]) || def.fallback;
 
+/** Whether a chord of the person's own is saved for a shortcut. */
+export const isCustomChord = <Key extends string>(def: { key: Key | null }, values: Partial<Record<Key, string>> | null): boolean =>
+  !!def.key && !!values?.[def.key];
+
 export type ShortcutProblem<Id extends string> = { kind: "inUse"; chord: string; by: Id } | { kind: "failed"; reason: unknown };
 
 /** Rebinding a table of shortcuts: which one is recording, refusing a chord another one has, saving, and what went wrong. */
