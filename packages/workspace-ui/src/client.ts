@@ -227,6 +227,8 @@ export interface WorkspaceClient {
   listAllContacts(accountId: string): Promise<ContactFull[]>;
   createContact(accountId: string, name: string, emails: string[], phones: string[]): Promise<void>;
   updateContact(accountId: string, resourceName: string, etag: string, name: string, emails: string[], phones: string[]): Promise<void>;
+  /** Puts everything `duplicates` (resource names) hold into `resourceName`, then deletes them. */
+  mergeContacts(accountId: string, resourceName: string, duplicates: string[]): Promise<void>;
   deleteContact(accountId: string, resourceName: string): Promise<void>;
   listContactGroups(accountId: string): Promise<ContactGroup[]>;
   // Meet

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Added: `people.merge_contacts` (account, contact, duplicates). `people.update_contact` keeps the labels of numbers and addresses. Not compiled. (audit 029-1)
 - Fix: `workspace.update_event` takes only the changed fields (`EventPatch`). Editing an event emptied its description and location on Google.
 - Fix: queuing or scheduling a message and removing its local copy is one transaction. A copy that cannot be removed answers `not queued`; it used to stay beside the queued message. (bogusyogi/mailright#81)
 

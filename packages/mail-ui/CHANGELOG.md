@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.0
+- Fix: merging contacts calls the new `merge_contacts` command, which carries over everything the duplicates hold.
 - The `@rightkit/workspace-ui` peer is `>=0.5.0`.
 - **Breaking**, fix: `updateEvent` sends an `EventPatch`, only what the user changed in a calendar event.
 - Fix: Delete on a received conversation that holds an unsent reply deleted the reply for good and left the conversation. The conversation goes to Trash now, with Undo; only a thread of drafts alone is discarded. One trashed message no longer stops Delete on the rest.

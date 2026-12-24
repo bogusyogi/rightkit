@@ -21,19 +21,21 @@ pub(crate) const WARM_CACHE: &str = "people.warm_cache";
 pub(crate) const LIST_ALL_CONTACTS: &str = "people.list_all_contacts";
 pub(crate) const CREATE_CONTACT: &str = "people.create_contact";
 pub(crate) const UPDATE_CONTACT: &str = "people.update_contact";
+pub(crate) const MERGE_CONTACTS: &str = "people.merge_contacts";
 pub(crate) const DELETE_CONTACT: &str = "people.delete_contact";
 pub(crate) const LIST_CONTACT_GROUPS: &str = "people.list_contact_groups";
 pub(crate) const EXPAND_CONTACT_GROUP: &str = "people.expand_contact_group";
 
 /// Register every method of this group. One line in `method_table` calls it.
 pub(super) fn register(table: &mut HashMap<&'static str, Handler>) {
-    let methods: [(&'static str, Handler); 9] = [
+    let methods: [(&'static str, Handler); 10] = [
         (LOOKUP_CONTACT, lookup_contact as Handler),
         (SEARCH_RECIPIENTS, search_recipients as Handler),
         (WARM_CACHE, warm_cache as Handler),
         (LIST_ALL_CONTACTS, list_all_contacts as Handler),
         (CREATE_CONTACT, create_contact as Handler),
         (UPDATE_CONTACT, update_contact as Handler),
+        (MERGE_CONTACTS, merge_contacts as Handler),
         (DELETE_CONTACT, delete_contact as Handler),
         (LIST_CONTACT_GROUPS, list_contact_groups as Handler),
         (EXPAND_CONTACT_GROUP, expand_contact_group as Handler),
@@ -64,6 +66,13 @@ struct Create {
     name: String,
     emails: Vec<String>,
     phones: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Merge {
+    account_id: String,
+    resource_name: String,
+    duplicates: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -191,7 +200,7 @@ fn create(ctx: &EngineCtx, p: &Create) -> Result<(), String> {
     ))
 }
 
-/// Update an existing contact (used by merge). Requires its current etag. SafeMutation.
+/// Update an existing contact. Requires its current etag. SafeMutation.
 fn update_contact(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
     let p: Update = parse(UPDATE_CONTACT, params)?;
     finish(
@@ -212,8 +221,26 @@ fn update_contact(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> 
     )
 }
 
-/// Delete a personal contact (used by merge to remove duplicates). ReversibleMutation (Google
-/// keeps a 30-day undo).
+/// Put duplicates into one contact, then delete them. ReversibleMutation (Google keeps a 30-day
+/// undo).
+fn merge_contacts(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
+    let p: Merge = parse(MERGE_CONTACTS, params)?;
+    finish(
+        guard_and_creds(ctx, ReversibleMutation, "merge_contacts", &p.account_id).and_then(
+            |(cid, secret, refresh)| {
+                block_on(crate::people::merge_contacts(
+                    &cid,
+                    &secret,
+                    &refresh,
+                    &p.resource_name,
+                    &p.duplicates,
+                ))
+            },
+        ),
+    )
+}
+
+/// Delete a personal contact. ReversibleMutation (Google keeps a 30-day undo).
 fn delete_contact(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
     let p: Resource = parse(DELETE_CONTACT, params)?;
     finish(
