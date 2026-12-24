@@ -87,6 +87,45 @@ impl ProcessIdentity {
     }
 }
 
+/// This process was started by Cargo (`cargo run`, `cargo test`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartedUnderCargo;
+
+impl std::fmt::Display for StartedUnderCargo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("started under Cargo: access to the per-user suite is refused")
+    }
+}
+
+impl std::error::Error for StartedUnderCargo {}
+
+/// For a host that keeps a Cargo-started process away from the real per-user data: refused when
+/// `CARGO` or `CARGO_MANIFEST_DIR` is set, empty or not. Call it before resolving a root; [`mode`]
+/// never does.
+pub fn refuse_under_cargo() -> Result<(), StartedUnderCargo> {
+    refuse_when_set(|name| std::env::var_os(name).is_some())
+}
+
+fn refuse_when_set(set: impl Fn(&str) -> bool) -> Result<(), StartedUnderCargo> {
+    if set("CARGO") || set("CARGO_MANIFEST_DIR") {
+        return Err(StartedUnderCargo);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod cargo_refusal_tests {
+    use super::*;
+
+    #[test]
+    fn either_cargo_variable_refuses() {
+        for name in ["CARGO", "CARGO_MANIFEST_DIR"] {
+            assert_eq!(refuse_when_set(|n| n == name), Err(StartedUnderCargo));
+        }
+        assert_eq!(refuse_when_set(|_| false), Ok(()));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,44 +164,5 @@ mod tests {
             "org.example.sample-dev"
         );
         assert_ne!(latch.get().service("vault"), INSTALLED.service("vault"));
-    }
-}
-
-/// This process was started by Cargo (`cargo run`, `cargo test`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StartedUnderCargo;
-
-impl std::fmt::Display for StartedUnderCargo {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("started under Cargo: access to the per-user suite is refused")
-    }
-}
-
-impl std::error::Error for StartedUnderCargo {}
-
-/// For a host that keeps a Cargo-started process away from the real per-user data: refused when
-/// `CARGO` or `CARGO_MANIFEST_DIR` is set, empty or not. Call it before resolving a root; [`mode`]
-/// never does.
-pub fn refuse_under_cargo() -> Result<(), StartedUnderCargo> {
-    refuse_when_set(|name| std::env::var_os(name).is_some())
-}
-
-fn refuse_when_set(set: impl Fn(&str) -> bool) -> Result<(), StartedUnderCargo> {
-    if set("CARGO") || set("CARGO_MANIFEST_DIR") {
-        return Err(StartedUnderCargo);
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod cargo_refusal_tests {
-    use super::*;
-
-    #[test]
-    fn either_cargo_variable_refuses() {
-        for name in ["CARGO", "CARGO_MANIFEST_DIR"] {
-            assert_eq!(refuse_when_set(|n| n == name), Err(StartedUnderCargo));
-        }
-        assert_eq!(refuse_when_set(|_| false), Ok(()));
     }
 }

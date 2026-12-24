@@ -81,6 +81,13 @@ impl CommandSet for ModuleCommands {
         }
     }
 
+    fn dry_run_input(&self, method: &str, params: &Value) -> JobResult<Option<Value>> {
+        if self.module.methods().contains(&method) {
+            return Ok(None);
+        }
+        self.inner.dry_run_input(method, params)
+    }
+
     fn call(&self, method: &str, params: &Value, dry_run: bool, emit: &Sink) -> JobResult<Value> {
         if !self.module.methods().contains(&method) {
             return self.inner.call(method, params, dry_run, emit);
