@@ -315,13 +315,20 @@ export function LibraryScreen({
   );
 
   const changeRetention = useCallback(
-    async (next: string) => {
+    async (next: string, mayDelete = 0) => {
       if (!source.retention) return;
       const previous = retention;
       setRetentionState(next);
       setRetentionSaving(true);
       try {
-        const deleted = await source.retention.set(next);
+        const change = await source.retention.set(next, mayDelete);
+        if (change.state === "needsConfirm") {
+          setRetentionState(previous);
+          setDontAskAgain(false);
+          setPendingConfirm({ kind: "retention", value: next, count: change.wouldDelete });
+          return;
+        }
+        const { deleted } = change;
         setNotice(
           deleted > 0
             ? `${deleted} expired ${deleted === 1 ? labels.item : labels.items} deleted.`
@@ -451,10 +458,12 @@ export function LibraryScreen({
       const ids = pendingDeleteAllIds.current;
       pendingDeleteAllIds.current = [];
       await deleteMany(ids);
+    } else if (pending.kind === "retention") {
+      await changeRetention(pending.value, pending.count);
     } else {
       await deleteMany(pending.ids);
     }
-  }, [pendingConfirm, dontAskAgain, deleteItem, deleteMany]);
+  }, [pendingConfirm, dontAskAgain, deleteItem, deleteMany, changeRetention]);
 
   const toggleExpand = useCallback((id: string) => {
     setExpandedId((cur) => (cur === id ? "" : id));

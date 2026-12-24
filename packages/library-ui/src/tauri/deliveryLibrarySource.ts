@@ -5,7 +5,7 @@
 //
 //   import { deliveryLibrarySource } from "@rightkit/library-ui/tauri";
 //   const source = deliveryLibrarySource({ invoke, row: historyRowOf, changeEvents, pickSavePath, ... });
-import type { LibraryOrigin, LibraryPageResult, LibraryQuery, LibraryRecoveryStatus, LibraryRow, LibrarySource, LibraryRetention, Unsubscribe } from "../contract.js";
+import type { LibraryOrigin, LibraryPageResult, LibraryQuery, LibraryRecoveryStatus, LibraryRow, LibrarySource, LibraryRetention, LibraryRetentionChange, Unsubscribe } from "../contract.js";
 import { originExePath } from "../history/delivery-row.js";
 
 /** The native command names; each can be overridden. */
@@ -23,7 +23,7 @@ export interface DeliveryLibraryCommands {
   /** `{ path, contents }`: the generic text-file writer behind "Export selected". */
   writeText: string;
   getRetention: string;
-  /** `{ retention }`; resolves the number of rows removed. */
+  /** `{ retention, mayDelete }`; resolves a `LibraryRetentionChange`. */
   setRetention: string;
   /** Resolves a `DeliveryRecoveryStatus`, or null when nothing was set aside. */
   recoveryStatus: string;
@@ -156,7 +156,7 @@ export function deliveryLibrarySource<Item>(options: DeliveryLibrarySourceOption
     retention: {
       options: options.retention.options,
       get: () => invoke<string>(cmd.getRetention),
-      set: (value) => invoke<number>(cmd.setRetention, { retention: value }),
+      set: (value, mayDelete) => invoke<LibraryRetentionChange>(cmd.setRetention, { retention: value, mayDelete }),
     },
     recovery: {
       async status(): Promise<LibraryRecoveryStatus | null> {

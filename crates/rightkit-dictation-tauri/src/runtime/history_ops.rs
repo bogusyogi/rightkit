@@ -471,9 +471,19 @@ impl EngineRuntime {
             .map_err(|err| err.to_string())
     }
 
+    pub fn count_history_before(&mut self, cutoff_ms: u64) -> Result<usize, String> {
+        Ok(self.own_history_ids_before(cutoff_ms)?.len())
+    }
+
     pub fn prune_history_before(&mut self, cutoff_ms: u64) -> Result<usize, String> {
+        let expired_ids = self.own_history_ids_before(cutoff_ms)?;
+        self.delete_ids_and_resync(expired_ids)
+    }
+
+    /// Rows older than the cutoff that this device may delete.
+    fn own_history_ids_before(&mut self, cutoff_ms: u64) -> Result<Vec<String>, String> {
         self.ensure_history_loaded()?;
-        let deleted_ids = self
+        Ok(self
             .all_history_records()?
             .iter()
             .filter(|record| record.delivered_at_ms < cutoff_ms)
@@ -482,8 +492,7 @@ impl EngineRuntime {
                     .contains(&rightkit_transcript_library::history::record_origin(record))
             })
             .map(|record| record.delivery_id.clone())
-            .collect::<Vec<_>>();
-        self.delete_ids_and_resync(deleted_ids)
+            .collect())
     }
 
     pub fn update_history_item(

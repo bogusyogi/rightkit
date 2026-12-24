@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.8.3
+- **Breaking**, fix: `useHistoryKey` asks before a shorter period deletes records: `confirmRetention`, `acceptRetention` and `cancelRetention`. `HistoryKeyClient.setRetention` takes `mayDelete` and resolves a `HistoryRetentionChange`.
 - `mergeSections` throws when the standard sections repeat an id, as it already did for the app's sections. An app section that repeats a standard id still replaces it.
 - `createStoredPrefs` gives `subscribe`: a mounted screen hears of preferences saved in the same window. Additive.
 - `headsetReplacement`: the microphone used in place of a Bluetooth headset. Moved from an app. Additive.
