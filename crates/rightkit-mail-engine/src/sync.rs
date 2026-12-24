@@ -33,6 +33,9 @@ pub(crate) fn take_due_snoozes(app: &crate::engine_api::StateRef) -> Vec<db::Due
     })
 }
 pub(crate) const MAX_PENDING_OP_ATTEMPTS: i64 = 5;
+/// 5xx answers after which a queued change is given up on like a refused one, so that it stops holding back its
+/// thread's later changes. Far above the refusals' cap: an outage of Google's must not drop changes.
+pub(crate) const MAX_PENDING_OP_SERVER_FAILURES: u32 = 300;
 const PENDING_OP_BATCH: i64 = 50;
 /// Replay durable offline mutations that were queued when the network was down.
 /// Runs each poll pass after send retries. For each account, fetches due ops,
@@ -192,10 +195,15 @@ pub(crate) async fn drain_pending_ops_with<F>(
                         break;
                     }
                     held.insert(op.thread_id.clone());
-                    if failure == OpFailure::Server {
-                        continue;
-                    }
-                    if let Err(e) = repos.write.pending_ops_bump_attempt(&op.id) {
+                    // A 5xx uses up no attempt until there have been too many, then all of them.
+                    let attempts = match failure {
+                        OpFailure::Server if !server_failures_spent(&repos, &op.id) => continue,
+                        OpFailure::Server => MAX_PENDING_OP_ATTEMPTS,
+                        _ => 1,
+                    };
+                    if let Err(e) =
+                        (0..attempts).try_for_each(|_| repos.write.pending_ops_bump_attempt(&op.id))
+                    {
                         crate::write_perf_diag(&format!(
                             "SYNC pending_op_bump_failed op={} reason={e}",
                             op.id
@@ -208,13 +216,33 @@ pub(crate) async fn drain_pending_ops_with<F>(
         }
     }
 }
+/// Counts one more 5xx for a queued change and says whether it has now had too many. A count that cannot be kept
+/// leaves the change queued.
+fn server_failures_spent(repos: &crate::runtime::repos::sqlite::SqliteRepos, op_id: &str) -> bool {
+    let key = format!("pending_op_server_failures:{op_id}");
+    let counted = repos.settings.setting_get(&key).and_then(|seen| {
+        let count = seen.and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+        let count = count.saturating_add(1);
+        let kept = repos.settings.setting_set(&key, &count.to_string());
+        kept.map(|()| count)
+    });
+    match counted {
+        Ok(count) => count >= MAX_PENDING_OP_SERVER_FAILURES,
+        Err(e) => {
+            crate::write_perf_diag(&format!(
+                "SYNC pending_op_count_failed op={op_id} reason={e}"
+            ));
+            false
+        }
+    }
+}
 /// Why Gmail did not take a queued label change, read from the text of a `GoogleError`.
 #[derive(Debug, PartialEq, Eq)]
 enum OpFailure {
     /// Offline, throttled or signed out: every change of this account waits for a later pass.
     Account,
     /// Google failed on its side (5xx): this change and its thread's later ones wait, the
-    /// other threads go on.
+    /// other threads go on. Given up on after [`MAX_PENDING_OP_SERVER_FAILURES`].
     Server,
     /// Google refused this change.
     Refused,

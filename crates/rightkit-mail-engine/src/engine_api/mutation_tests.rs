@@ -474,3 +474,40 @@ fn a_queued_change_gmail_does_not_take_holds_the_later_ones_of_its_thread() {
         assert_eq!(count(&e, "pending_ops"), 2, "{error}");
     }
 }
+
+#[test]
+fn a_change_gmail_never_stops_failing_on_is_given_up_and_the_later_one_goes() {
+    let e = ctx(FakeRemote::new(Some("rt")));
+    let nearly = (crate::sync::MAX_PENDING_OP_SERVER_FAILURES - 2).to_string();
+    e.ctx()
+        .write(|c| {
+            crate::db::pending_ops_enqueue(c, "a", ACCT, "read", "t1", &[], &["UNREAD"])?;
+            crate::db::pending_ops_enqueue(c, "b", ACCT, "unread", "t1", &["UNREAD"], &[])?;
+            crate::db::set_setting(c, "pending_op_server_failures:a", &nearly)
+        })
+        .unwrap();
+    let sent = Mutex::new(Vec::new());
+    for _ in 0..3 {
+        block_on(async {
+            crate::sync::drain_pending_ops_with(
+                &e.ctx().state,
+                |_| Some("rt".into()),
+                |_, _, _, remove| {
+                    let older = !remove.is_empty();
+                    sent.lock().unwrap().push(older);
+                    std::future::ready(if older {
+                        Err("http 500: down".to_string())
+                    } else {
+                        Ok(())
+                    })
+                },
+            )
+            .await;
+        })
+        .unwrap();
+    }
+    // Two more 5xx for the older change, then only the later one.
+    assert_eq!(*sent.lock().unwrap(), vec![true, true, false]);
+    // The older one stays in the queue as given up.
+    assert_eq!(count(&e, "pending_ops"), 1);
+}
