@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Caption-rule check (`caption::check_caption`): one finished caption against the sourced catalog, caption length and hashtag maximum, `rule_missing` for a platform with no record. Built on `variants::check_catalog`, now public, with `variants::slug` and `variants::platform_ok` public.
+- Caption signatures and account sets (`signatures`, payloads in `protocol::signatures`): `signature.put|get|list|delete|apply` and `account_set.put|get|list|delete|targets` over a host-implemented `SignatureStore` (its catalog, compare-and-swap writes and the scope's channel check), `TextGate` for the scope's `gate.check`, and `AccountStore` for the set targets.
+- Fixed: `signature.apply` treats a caption as already signed only when the signature is its whole ending, set off by whitespace (or the caption is the signature). A caption ending in "OpenAI" with signature "AI" now gets the signature appended.
+- Not changed (reported): hashtags are counted as caption words that start with `#`; a caption below its minimum reports `duration_too_short`; the length check is skipped for a rule whose unit is not characters.
+
 ## 0.2.2
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.2.1 requires 0.4.8. The 0.2.1 manifest on crates.io stays as published; this version carries the new requirements.
