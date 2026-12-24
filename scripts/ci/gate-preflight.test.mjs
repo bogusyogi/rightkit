@@ -45,15 +45,19 @@ function history(t) {
     git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid", "-c", "commit.gpgsign=false",
       "commit", "--allow-empty", "-qm", message);
   }
-  return { dir, git, commit: git("rev-parse", "HEAD"), parent: git("rev-parse", "HEAD^1") };
+  const commit = git("rev-parse", "HEAD");
+  git("update-ref", "refs/remotes/origin/main", commit);
+  return { dir, git, commit, parent: git("rev-parse", "HEAD^1") };
 }
 
 
 test("a selected check compares its own first parent and refuses a foreign or missing head", (t) => {
-  const { dir, commit, parent } = history(t);
+  const { dir, git, commit, parent } = history(t);
   assert.deepEqual(selectedRange(dir, commit), { commit, parent });
   assert.throws(() => selectedRange(dir, parent), /GATE_COMMIT/);
   assert.throws(() => selectedRange(dir, ""), /GATE_COMMIT/);
+  git("update-ref", "-d", "refs/remotes/origin/main");
+  assert.throws(() => selectedRange(dir, commit), /needs origin\/main/);
 });
 
 test("uncommitted files are checked as their exact tree without creating a commit or modifying the index", (t) => {
@@ -122,6 +126,39 @@ test("a dirty source check keeps frozen contents, manifest and waiver guards, wh
   }
 });
 
+test("committing an unrelated edit cannot hide an earlier frozen-package violation", (t) => {
+  const { dir, git } = history(t);
+  const write = (name, text) => { const file = path.join(dir, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+  const stage = (name) => {
+    git("add", ".");
+    git("-c", "user.name=Preflight", "-c", "user.email=preflight@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", name);
+    return git("rev-parse", "HEAD");
+  };
+  const manifest = '[package]\nname = "probe"\nversion = "0.1.0"\ninclude = ["src/**"]\n[dependencies]\nrightkit-fs = "0.4"\n';
+  write("crates/probe/Cargo.toml", manifest);
+  write("crates/probe/src/lib.rs", "pub fn answer() -> u32 { 1 }\n");
+  write("packages/release/rightkit-versions.json", '{"registry":{"cargo":{"probe":"0.1.0"}}}\n');
+  const base = stage("published baseline");
+  git("update-ref", "refs/remotes/origin/main", base);
+  write("crates/probe/Cargo.toml", manifest.replace('0.4', '0.5'));
+  write("crates/probe/src/lib.rs", "pub fn answer() -> u32 { 2 }\n");
+  stage("changed published package");
+  write("README.md", "unrelated committed work\n");
+  const head = stage("unrelated commit");
+  write("another.md", "unrelated uncommitted work\n");
+  git("add", ".");
+  const tree = git("write-tree");
+  git("reset", "-q");
+  for (const selected of [head, tree]) {
+    const range = selectedRange(dir, selected);
+    assert.deepEqual(range, { commit: selected, parent: base });
+    const input = { root: dir, repo: dir, commit: selected, files: [] };
+    for (const id of ["published-manifest-frozen", "published-contents-frozen"]) {
+      assert.equal(sourceRulesFor(range.parent).find((r) => r.id === id).run(input).length, 1, `${id}: ${selected}`);
+    }
+  }
+});
+
 test("G34 freezes packaged non-Rust bytes without needing to read them as source", (t) => {
   const { dir, git } = history(t);
   const write = (name, bytes) => { const file = path.join(dir, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes); };
@@ -166,13 +203,15 @@ test("the managed executable resolves the source parser and rejects a tree-only 
   fs.mkdirSync(path.join(copy, ".git", "refs"), { recursive: true });
   fs.mkdirSync(path.dirname(path.join(copy, link)), { recursive: true });
   fs.writeFileSync(path.join(copy, ".git", "HEAD"), commit + "\n");
+  fs.mkdirSync(path.join(copy, ".git", "refs", "remotes", "origin"), { recursive: true });
+  fs.writeFileSync(path.join(copy, ".git", "refs", "remotes", "origin", "main"), commit + "\n");
   fs.writeFileSync(path.join(copy, link), objects + "\n");
   const env = { ...process.env, GATE_COMMIT: commit, GATE_LANE: "check" };
   // A depth-one checkout cannot support a committed diff. At depth two
   // Git can answer the same HEAD^ and merge-base queries as pushRange.
   const boundary = path.join(copy, ".git", "shallow");
   fs.writeFileSync(boundary, commit + "\n");
-  assert.throws(() => managedInputs(copy, env), /first parent/);
+  assert.throws(() => managedInputs(copy, env), /first parent|complete merge base/);
   fs.writeFileSync(boundary, parent + "\n");
   execFileSync("git", ["merge-base", "--is-ancestor", parent, commit], { cwd: copy });
   assert.deepEqual(managedInputs(copy, env), { commit, parent, release: path.resolve(objects, "../../packages/release") });

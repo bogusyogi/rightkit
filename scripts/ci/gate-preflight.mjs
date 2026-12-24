@@ -41,26 +41,29 @@ function diskTree(dir) {
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }
 
-/** The selected commit or verified working tree, and the base for content checks. Never create a commit for local checks (OD-20). */
+/** Compare verified source to the branch's accepted baseline, without creating a commit. */
 export function selectedRange(dir, selected) {
-  const git = (rev) => execFileSync("git", ["rev-parse", "--verify", rev], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  const isTree = () => spawnSync("git", ["cat-file", "-t", selected], { cwd: dir, encoding: "utf8" }).stdout?.trim() === "tree";
+  const line = (at, args) => {
+    const r = spawnSync("git", args, { cwd: at, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    return r.status === 0 ? r.stdout.trim() : "";
+  };
+  const head = line(dir, ["rev-parse", "--verify", "HEAD^{commit}"]);
   const named = /^[0-9a-f]{40}$/.test(selected ?? "");
-  const isHead = named && git("HEAD") === selected;
-  if (!isHead && !(named && isTree() && diskTree(dir) === selected)) throw new Error("GATE_COMMIT must match the selected checkout HEAD or the tree of the files on disk");
-  if (!isHead) return { commit: selected, parent: git("HEAD^{commit}") };
-  // Only a checked merge needs to identify which side came from main. A working tree compares directly with HEAD.
-  const onMain = (rev, main) => Boolean(main) && spawnSync("git", ["merge-base", "--is-ancestor", rev, main], { cwd: dir, stdio: "ignore" }).status === 0;
-  let parent;
-  try {
-    const first = git("HEAD^1^{commit}");
-    let second = null;
-    try { second = git("HEAD^2^{commit}"); } catch { /* not a merge */ }
-    // A merge is compared with main's side of it: main merged into a branch is its second parent, and what main changed is not this branch's change.
-    const main = second && [dir, sourceCheckout(dir)].map((at) => spawnSync("git", ["rev-parse", "--verify", "-q", "refs/remotes/origin/main"], { cwd: at, encoding: "utf8" }).stdout?.trim()).find(Boolean);
-    parent = second && !onMain(first, main) && onMain(second, main) ? second : first;
-  } catch { throw new Error("preflight requires the selected commit's first parent. Fetch checkout history before starting the gate"); }
-  return { commit: selected, parent };
+  const isHead = named && !!head && head === selected;
+  if (!isHead && !(named && head && line(dir, ["cat-file", "-t", selected]) === "tree" && diskTree(dir) === selected)) {
+    throw new Error("GATE_COMMIT must match the selected checkout HEAD or the tree of the files on disk");
+  }
+  const trunkRef = ["rev-parse", "--verify", "-q", "refs/remotes/origin/main^{commit}"];
+  const main = line(dir, trunkRef) || line(sourceCheckout(dir), trunkRef);
+  if (!main) throw new Error("preflight needs origin/main to check the whole change; fetch the trusted main ref and retry");
+  const bases = line(dir, ["merge-base", "--all", head, main]).split(/\s+/).filter(Boolean);
+  if (bases.length !== 1) throw new Error("preflight needs one complete merge base with origin/main; fetch its history and retry");
+  if (bases[0] === head && isHead) {
+    const parent = line(dir, ["rev-parse", "--verify", "HEAD^1^{commit}"]);
+    if (!parent) throw new Error("preflight requires the selected main commit's first parent; fetch checkout history and retry");
+    return { commit: selected, parent };
+  }
+  return { commit: selected, parent: bases[0] };
 }
 
 // Reuse the production selector, shard planner and secret scanner without
