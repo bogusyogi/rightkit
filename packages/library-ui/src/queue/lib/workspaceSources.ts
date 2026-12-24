@@ -31,6 +31,13 @@ export const kindOf = (source: WorkspaceSource) =>
 export const activeOf = (source: WorkspaceSource) =>
   source.type === "queue" && isActiveStage(source.job.stage, { includeQueued: true });
 
+export const failedOf = (source: WorkspaceSource) =>
+  source.type === "queue" && source.job.stage === "error";
+
+/** The letters of a plain file's badge: its extension, four at most. */
+export const fileBadgeCode = (extension: string | undefined) =>
+  (extension ?? "TXT").toUpperCase().slice(0, 4);
+
 export function isStatusFilter(filter: WorkspaceSourceFilter): filter is WorkspaceStatusFilter {
   return ["all", "active", "attention", "saved"].includes(filter);
 }

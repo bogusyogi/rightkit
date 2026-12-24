@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openJobSignIn } from "../../src/queue/controllers/useJobSignIn.ts";
 import { historyEmptyReason, loadedRowsNotice } from "../../src/queue/lib/historyPage.ts";
+import { videoQualityOptions } from "../../src/queue/lib/mediaSelection.ts";
+import { accountState, speechRuntimeState } from "../../src/queue/lib/statusState.ts";
+import { failedOf, fileBadgeCode } from "../../src/queue/lib/workspaceSources.ts";
+import { findKeyDown, findPosition } from "../../src/reader/find.ts";
 import { entitledAction, truncatedAtMinutes } from "../../src/queue/lib/transcriptActions.ts";
 
 test("an empty list says why only once a load has ended well", () => {
@@ -47,4 +51,56 @@ test("a job's sign-in is opened with its own link and a failure is reported", as
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(calls, [["instagram", "b"]]);
   assert.deepEqual(errors, ["no browser"]);
+});
+
+test("4K and source quality are locked without Pro", () => {
+  const locked = (pro: boolean) => videoQualityOptions(pro).filter((o) => o.locked).map((o) => o.value);
+  assert.deepEqual(locked(false), ["p2160", "source"]);
+  assert.deepEqual(locked(true), []);
+});
+
+test("an account row is checking until its status arrives", () => {
+  assert.equal(accountState(undefined), "checking");
+  const account = { platform: "x", profile_dir: "", profile_present: false, exported_cookies_present: false };
+  assert.equal(accountState(account), "signed-out");
+  assert.equal(accountState({ ...account, profile_present: true, exported_cookies_present: true }), "signed-in");
+});
+
+test("the speech row keeps the last report while a new one loads", () => {
+  assert.equal(speechRuntimeState(null, true), "checking");
+  assert.equal(speechRuntimeState(null, false), "unreported");
+  const report = { tdt_model_ok: true } as Parameters<typeof speechRuntimeState>[0];
+  assert.equal(speechRuntimeState(report, true), "running");
+});
+
+test("a failed queue job is marked, a saved item is not", () => {
+  type Source = Parameters<typeof failedOf>[0];
+  assert.equal(failedOf({ type: "queue", job: { stage: "error" } } as Source), true);
+  assert.equal(failedOf({ type: "history" } as Source), false);
+});
+
+test("a file badge shows up to four letters of the extension", () => {
+  assert.equal(fileBadgeCode("docx"), "DOCX");
+  assert.equal(fileBadgeCode("pages"), "PAGE");
+  assert.equal(fileBadgeCode(undefined), "TXT");
+});
+
+test("a find field steps on Enter and closes on Escape without the window seeing it", () => {
+  const seen: unknown[] = [];
+  const press = (key: string, shiftKey = false) =>
+    findKeyDown(
+      { key, shiftKey, preventDefault: () => seen.push("default"), stopPropagation: () => seen.push("stop") },
+      { onStep: (delta) => seen.push(delta), onClose: () => seen.push("close") },
+    );
+  press("Enter");
+  press("Enter", true);
+  press("Escape");
+  press("a");
+  assert.deepEqual(seen, ["default", 1, "default", -1, "default", "stop", "close"]);
+});
+
+test("the find position counts from one and is absent for an empty query", () => {
+  assert.equal(findPosition("  ", 3, 0), null);
+  assert.deepEqual(findPosition("ab", 0, 0), { current: 0, total: 0 });
+  assert.deepEqual(findPosition("ab", 3, 1), { current: 2, total: 3 });
 });
