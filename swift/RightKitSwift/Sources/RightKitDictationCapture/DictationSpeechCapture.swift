@@ -119,7 +119,9 @@ extension DictationSpeechCaptureHost where Self: DictationCaptureOwner<CommandKi
         await incrementalStatic15Decoder.cancel(generation: generation)
     }
 
-    public func finishLongForm(samples: [Float]) async { await longFormLifecycle.finish(samples: samples) }
+    public func finishLongForm(samples: [Float], seal: Bool) async {
+        await longFormLifecycle.finish(samples: samples, seal: seal)
+    }
     public func cancelLongForm() { longFormLifecycle.cancel() }
 
     public func finishRealtimeTranscript(sessionID: String, finalText: String) {
