@@ -68,9 +68,14 @@ impl EngineLog {
 
 /// Delete `<dir>/<name>`, the engine log file an app wrote itself before its engine events moved
 /// into the shell runtime's log. Diagnostic data only, so a file that is absent or cannot be
-/// removed is left as it is.
+/// removed is left as it is. A `name` that is not a plain file name (absolute, `..`, or holding a
+/// separator) is refused, so nothing outside `dir` is deleted.
 pub fn remove_retired_log(dir: &Path, name: &str) {
-    let _ = std::fs::remove_file(dir.join(name));
+    let plain = !name.contains(['/', '\\'])
+        && Path::new(name).file_name() == Some(std::ffi::OsStr::new(name));
+    if plain {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
 }
 
 fn redacted(level: Level, event: &str, source: &str, key: &str, text: &str) -> EventRecord {
@@ -89,6 +94,22 @@ fn redacted(level: Level, event: &str, source: &str, key: &str, text: &str) -> E
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_plain_file_name_is_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("logs");
+        std::fs::create_dir(&dir).unwrap();
+        let outside = root.path().join("keep.log");
+        std::fs::write(&outside, b"x").unwrap();
+        std::fs::write(dir.join("engine.log"), b"x").unwrap();
+        for name in ["../keep.log", "..\\keep.log", outside.to_str().unwrap()] {
+            remove_retired_log(&dir, name);
+            assert!(outside.exists(), "{name}");
+        }
+        remove_retired_log(&dir, "engine.log");
+        assert!(!dir.join("engine.log").exists());
+    }
 
     #[test]
     fn an_engine_line_is_scrubbed_before_it_is_recorded() {

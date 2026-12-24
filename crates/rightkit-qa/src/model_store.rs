@@ -231,8 +231,10 @@ fn private_models(run_dir: &Path, config: &IsolatedSuite<'_>) -> Result<PathBuf>
             if config.skip(&n) {
                 continue;
             }
+            // `-L` copies what a symlink points at: a kept link would let the app under test
+            // write into the real store.
             let ok = Command::new("cp")
-                .args(["-c", "-R"])
+                .args(["-c", "-R", "-L"])
                 .arg(e.path())
                 .arg(models.join(&n))
                 .status()
@@ -357,6 +359,26 @@ mod tests {
         });
         assert!(changed.unwrap_err().0.contains("changed: model.bin"));
         let _ = std::fs::remove_dir_all(store);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_symlinked_model_is_cloned_as_its_own_copy() {
+        let root = scratch("symlinked");
+        let store = root.join("store");
+        std::fs::create_dir_all(store.join("model")).unwrap();
+        std::fs::write(root.join("weights"), b"1").unwrap();
+        std::os::unix::fs::symlink(root.join("weights"), store.join("model/weights")).unwrap();
+        let config = IsolatedSuite {
+            store: Some(&store),
+            workspace_key: "sample",
+            cache_dir: &root,
+            keep: &|_| true,
+        };
+        let models = private_models(&root.join("run"), &config).unwrap();
+        std::fs::write(models.join("model/weights"), b"22").unwrap();
+        assert_eq!(std::fs::read(root.join("weights")).unwrap(), b"1");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

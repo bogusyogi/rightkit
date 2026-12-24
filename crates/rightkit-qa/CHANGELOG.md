@@ -5,6 +5,7 @@
 - Breaking: removed `capture_journey`, `desktop_delivery`, `event_log`, `frametrace`, `journey`, `onboarding_qa`, `page_audit`, `proof`, `soak` and `tart`. No app used them; QA is written in Go (`qa/go`). The unused script `qa/go/measure/channel_priority.py` went with them.
 - `Scenario::load` refuses a step with `always` or `when` and names the file and the step. Both were ignored: a restore step marked `always` did not run after a failure, and a `when` step ran every time (bogusyogi/prana#774).
 - More journey pieces moved out of an app, additive. Names, selectors and words come from the caller:
+- Fix, not compiled or run: on macOS `model_store::isolate` copies what a symlink in the store points at, so the app under test cannot write into the real store through a cloned link.
   - `app_driver::dom`: reads, presses, waits, page-text checks, ticking a drawn control, screenshots, pointer, palette command, control-layout and tooltip asserts, native window frames. `AppDriver::press` and `count` use it.
   - `app_driver::public_command`: one command on an app's public control door.
   - `desktop_capture::Rect`: `from_bounds`, `overlaps`, `inside`, `within_width`.
