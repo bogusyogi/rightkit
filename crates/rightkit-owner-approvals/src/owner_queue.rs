@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::pending::{Request, Waiting, requests_of, waiting_of};
 use crate::pending_queue::{CardQueue, Present, UnlockWays};
 use crate::unlock::{self, PinAnswer, PinStep};
-use crate::worker::{Choice, PinAsk, Shell, first, locked, spawn};
+use crate::worker::{CardKind, CardRef, Choice, PinAsk, Shell, first, locked, spawn};
 
 const PENDING: &str = "remote.approvals.pending";
 const ADMIN: &str = "admin.pending";
@@ -38,11 +38,12 @@ pub trait OwnerHost: Shell {
     fn sign_recover(&self, challenge: &str, client: &str, pin: &str) -> Result<Value, String>;
     /// A setting the owner changed elsewhere, to be applied here.
     fn owner_change(&self, key: &str, value: Option<&Value>);
-    fn show_unlock(&self, card: &UnlockCard);
+    fn show_unlock(&self, of: &CardRef, card: &UnlockCard);
     /// `open` is not empty; the first is the one described.
-    fn show_requests(&self, open: &[&Request]);
+    fn show_requests(&self, of: &CardRef, open: &[&Request]);
     /// `open` is not empty; the first is the one described.
-    fn show_waiting(&self, open: &[&Waiting]);
+    fn show_waiting(&self, of: &CardRef, open: &[&Waiting]);
+    /// Takes down an unlock, requests or waiting card; another queue's card stays.
     fn close(&self);
     /// Opens where approvals are listed.
     fn open_approvals(&self);
@@ -116,29 +117,44 @@ impl OwnerQueue {
         state.requests.is_shown() || state.admin.is_shown()
     }
 
-    /// Answers whichever of this queue's cards is up.
-    pub fn choose(&'static self, host: &'static impl OwnerHost, choice: Option<Choice>) {
-        if locked(&self.state).admin.is_shown() {
-            self.choose_admin(host, choice);
-            return;
-        }
-        let unlock = locked(&self.state).unlock.clone();
-        if let Some(unlock) = unlock {
-            match choice {
-                Some(Choice::Accept) => self.authenticate(host, unlock, Way::Pin),
-                Some(Choice::Decline) => self.authenticate(host, unlock, Way::Deny),
-                Some(Choice::Retry) => self.authenticate(host, unlock, Way::Reset),
-                _ => {}
+    /// Answers the drawn card `of`; nothing happens unless this queue still shows it.
+    pub fn choose(
+        &'static self,
+        host: &'static impl OwnerHost,
+        of: &CardRef,
+        choice: Option<Choice>,
+    ) {
+        match of.kind {
+            CardKind::Unlock => {
+                let unlock = locked(&self.state).unlock.clone();
+                let Some(unlock) = unlock.filter(|unlock| unlock.id == of.id) else {
+                    return;
+                };
+                match choice {
+                    Some(Choice::Accept) => self.authenticate(host, unlock, Way::Pin),
+                    Some(Choice::Decline) => self.authenticate(host, unlock, Way::Deny),
+                    Some(Choice::Retry) => self.authenticate(host, unlock, Way::Reset),
+                    _ => {}
+                }
             }
-            return;
-        }
-        if !matches!(choice, Some(Choice::Accept | Choice::Close)) {
-            return;
-        }
-        locked(&self.state).requests.dismiss_shown();
-        host.close();
-        if choice == Some(Choice::Accept) {
-            host.open_approvals();
+            CardKind::Waiting => self.choose_admin(host, &of.id, choice),
+            CardKind::Requests => {
+                if !matches!(choice, Some(Choice::Accept | Choice::Close)) {
+                    return;
+                }
+                {
+                    let mut state = locked(&self.state);
+                    if !state.requests.shows(&of.id) {
+                        return;
+                    }
+                    state.requests.dismiss_shown();
+                }
+                host.close();
+                if choice == Some(Choice::Accept) {
+                    host.open_approvals();
+                }
+            }
+            _ => {}
         }
     }
 
@@ -178,12 +194,22 @@ impl OwnerQueue {
         match state.admin.present(&ids) {
             Present::Keep => {}
             Present::Close => host.close(),
-            Present::Show => host.show_waiting(&open),
+            Present::Show => {
+                let of = CardRef::new(CardKind::Waiting, CardQueue::listing(&ids));
+                host.show_waiting(&of, &open);
+            }
         }
     }
 
-    fn choose_admin(&self, host: &'static impl OwnerHost, choice: Option<Choice>) {
-        let Some(ids) = locked(&self.state).admin.dismiss_shown() else {
+    fn choose_admin(&self, host: &'static impl OwnerHost, listing: &str, choice: Option<Choice>) {
+        let ids = {
+            let mut state = locked(&self.state);
+            if !state.admin.shows(listing) {
+                return;
+            }
+            state.admin.dismiss_shown()
+        };
+        let Some(ids) = ids else {
             return;
         };
         host.close();
@@ -262,11 +288,12 @@ impl OwnerQueue {
                 },
                 error: None,
             };
-            host.show_unlock(&unlock);
+            host.show_unlock(&CardRef::new(CardKind::Unlock, &*unlock.id), &unlock);
             state.unlock = Some(unlock);
         } else {
             state.unlock = None;
-            host.show_requests(&open);
+            let of = CardRef::new(CardKind::Requests, CardQueue::listing(&ids));
+            host.show_requests(&of, &open);
         }
     }
 
@@ -366,7 +393,7 @@ impl OwnerQueue {
         }
         let mut updated = unlock.clone();
         updated.error = Some(text);
-        host.show_unlock(&updated);
+        host.show_unlock(&CardRef::new(CardKind::Unlock, &*updated.id), &updated);
         state.unlock = Some(updated);
     }
 }
@@ -398,4 +425,73 @@ fn now_seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worker::scripted::Scripted;
+
+    impl OwnerHost for Scripted {
+        fn alerts_on(&self) -> bool {
+            true
+        }
+        fn owner_key_enrolled(&self) -> bool {
+            false
+        }
+        fn sign_unlock(&self, _: &str, _: &str, _: &str) -> Result<Value, String> {
+            Err("no key".to_string())
+        }
+        fn sign_recover(&self, _: &str, _: &str, _: &str) -> Result<Value, String> {
+            Err("no key".to_string())
+        }
+        fn owner_change(&self, _: &str, _: Option<&Value>) {}
+        fn show_unlock(&self, of: &CardRef, _: &UnlockCard) {
+            self.draw(of);
+        }
+        fn show_requests(&self, of: &CardRef, _: &[&Request]) {
+            self.draw(of);
+        }
+        fn show_waiting(&self, of: &CardRef, _: &[&Waiting]) {
+            self.draw(of);
+        }
+        fn close(&self) {
+            self.take_down(&[CardKind::Unlock, CardKind::Requests, CardKind::Waiting]);
+        }
+        fn open_approvals(&self) {}
+        fn confirm_repair(&self) -> bool {
+            false
+        }
+        fn unconfirmed_text(&self) -> String {
+            String::new()
+        }
+    }
+
+    fn unlock_request(id: &str) -> Request {
+        Request {
+            id: id.to_string(),
+            origin: String::new(),
+            summary: String::new(),
+            client: String::new(),
+            digest: "d".to_string(),
+            unlock: true,
+            payment: None,
+        }
+    }
+
+    #[test]
+    fn a_press_answers_only_the_card_it_was_drawn_on() {
+        let queue: &'static OwnerQueue = Box::leak(Box::default());
+        let host = Scripted::new();
+        queue.apply(host, &[unlock_request("a")]);
+        let old = CardRef::new(CardKind::Unlock, "a");
+        assert_eq!(host.drawn(), Some(old.clone()));
+        queue.apply(host, &[unlock_request("b")]);
+        queue.choose(host, &old, Some(Choice::Decline));
+        let other = CardRef::new(CardKind::Browser, "b");
+        queue.choose(host, &other, Some(Choice::Accept));
+        assert!(!queue.busy.load(Ordering::SeqCst));
+        assert!(!host.called("remote.unlock.decide"));
+        assert_eq!(host.drawn(), Some(CardRef::new(CardKind::Unlock, "b")));
+    }
 }

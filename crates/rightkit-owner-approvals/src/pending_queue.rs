@@ -36,6 +36,18 @@ impl CardQueue {
         self.shown.is_some()
     }
 
+    /// Names a listed card, so a press can be matched to the list it was drawn with.
+    pub fn listing(ids: &[String]) -> String {
+        ids.join("\n")
+    }
+
+    /// Whether the card shown lists exactly `listing`.
+    pub fn shows(&self, listing: &str) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|ids| Self::listing(ids) == listing)
+    }
+
     /// Another card has the slot: nothing is closed, and what was listed is offered again later.
     pub fn yield_slot(&mut self) {
         self.shown = None;

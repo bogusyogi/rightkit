@@ -16,6 +16,37 @@ pub enum Choice {
     Always,
 }
 
+/// Whose card is in a card slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardKind {
+    Unlock,
+    Requests,
+    Waiting,
+    Browser,
+    Phone,
+    Pairing,
+    Join,
+    Inbox,
+}
+
+/// What a drawn card answers. A host keeps it with the card and hands the drawn card's own back on
+/// a press, never the one of whatever holds the slot by then. A queue acts only on an id it still
+/// shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardRef {
+    pub kind: CardKind,
+    pub id: String,
+}
+
+impl CardRef {
+    pub(crate) fn new(kind: CardKind, id: impl Into<String>) -> Self {
+        Self {
+            kind,
+            id: id.into(),
+        }
+    }
+}
+
 /// Which PIN window a queue wants; the host words it.
 pub enum PinAsk<'a> {
     /// Allow the unlock request described by `summary`.
@@ -67,5 +98,82 @@ pub(crate) fn spawn(
             host.log(failed, &[("reason", error.to_string().as_str())]);
             false
         }
+    }
+}
+
+/// A host for the queue tests: a scripted engine that keeps the methods called and one card slot.
+#[cfg(test)]
+pub(crate) mod scripted {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::unlock::CallFailure;
+
+    #[derive(Default)]
+    pub(crate) struct Scripted {
+        replies: Mutex<BTreeMap<&'static str, Value>>,
+        calls: Mutex<Vec<String>>,
+        slot: Mutex<Option<CardRef>>,
+    }
+
+    impl Scripted {
+        pub(crate) fn new() -> &'static Self {
+            Box::leak(Box::default())
+        }
+
+        pub(crate) fn reply(&self, method: &'static str, reply: Value) {
+            locked(&self.replies).insert(method, reply);
+        }
+
+        pub(crate) fn called(&self, method: &str) -> bool {
+            locked(&self.calls).iter().any(|call| call == method)
+        }
+
+        /// The card in the slot.
+        pub(crate) fn drawn(&self) -> Option<CardRef> {
+            locked(&self.slot).clone()
+        }
+
+        pub(crate) fn draw(&self, of: &CardRef) {
+            *locked(&self.slot) = Some(of.clone());
+        }
+
+        /// Takes the card down when it is one of `kinds`, as a host's `close` must.
+        pub(crate) fn take_down(&self, kinds: &[CardKind]) {
+            let mut slot = locked(&self.slot);
+            if slot.as_ref().is_some_and(|of| kinds.contains(&of.kind)) {
+                *slot = None;
+            }
+        }
+    }
+
+    impl Engine for Scripted {
+        fn call(&self, method: &str, _: Value) -> Result<Value, CallFailure> {
+            locked(&self.calls).push(method.to_string());
+            Ok(locked(&self.replies)
+                .get(method)
+                .cloned()
+                .unwrap_or_else(|| json!({})))
+        }
+    }
+
+    impl Shell for Scripted {
+        fn thread_prefix(&self) -> &'static str {
+            "test"
+        }
+        fn engine_running(&self) -> bool {
+            true
+        }
+        fn log(&self, _: &str, _: &[(&str, &str)]) {}
+        fn owner_mode(&self) -> &'static str {
+            "pin"
+        }
+        fn signing_path(&self) -> bool {
+            false
+        }
+        fn pin_dialog(&self, _: PinAsk<'_>, _: PinSubmit) {}
     }
 }

@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::pending::text;
-use crate::worker::{Choice, Shell, first, locked, spawn};
+use crate::worker::{CardKind, CardRef, Choice, Shell, first, locked, spawn};
 
 const EVERY: Duration = Duration::from_secs(5);
 
@@ -59,7 +59,8 @@ pub trait BrowserHost: Shell {
     fn slot_taken(&self) -> bool;
     fn sign(&self, request: &str, action: &str, nonce: &str) -> Result<Value, String>;
     /// `signing`: this computer can approve; `error`: why the last approval of it failed.
-    fn show(&self, card: &BrowserCard, signing: bool, error: Option<&str>);
+    fn show(&self, of: &CardRef, card: &BrowserCard, signing: bool, error: Option<&str>);
+    /// Takes down a browser card; another queue's card stays.
     fn close(&self);
     fn open_live_view(&self);
 }
@@ -184,7 +185,8 @@ impl BrowserQueue {
         if state.shown.as_ref().is_some_and(|(shown, _)| *shown == key) {
             return;
         }
-        host.show(&card, state.signing, error.as_deref());
+        let of = CardRef::new(CardKind::Browser, key.as_str());
+        host.show(&of, &card, state.signing, error.as_deref());
         state.shown = Some((key, card));
     }
 
@@ -199,10 +201,17 @@ impl BrowserQueue {
         }
     }
 
-    pub fn choose(&'static self, host: &'static impl BrowserHost, choice: Option<Choice>) {
+    /// `id` is the drawn card's; nothing happens unless that card is still shown.
+    pub fn choose(
+        &'static self,
+        host: &'static impl BrowserHost,
+        id: &str,
+        choice: Option<Choice>,
+    ) {
         let card = {
             let mut state = locked(&self.state);
-            let Some((_, card)) = state.shown.clone() else {
+            let shown = state.shown.clone().filter(|(key, _)| key == id);
+            let Some((_, card)) = shown else {
                 return;
             };
             match (&card, choice) {
