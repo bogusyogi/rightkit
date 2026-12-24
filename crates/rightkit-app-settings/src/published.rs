@@ -183,6 +183,60 @@ impl StatePublisher {
     }
 }
 
+/// Appends `text` as a JSON string. A control character other than newline, return and tab is
+/// written as `\u00xx`.
+pub fn push_json_string(out: &mut String, text: &str) {
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+/// Appends a JSON string, or `null`.
+pub fn push_json_optional(out: &mut String, value: Option<&str>) {
+    match value {
+        Some(text) => push_json_string(out, text),
+        None => out.push_str("null"),
+    }
+}
+
+/// Appends a JSON array of strings.
+pub fn push_json_strings<S: AsRef<str>>(out: &mut String, items: impl IntoIterator<Item = S>) {
+    out.push('[');
+    for (index, item) in items.into_iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        push_json_string(out, item.as_ref());
+    }
+    out.push(']');
+}
+
+/// Appends `[{"id":..,"name":..},..]`.
+pub fn push_json_named<S: AsRef<str>>(out: &mut String, items: &[(S, S)]) {
+    out.push('[');
+    for (index, (id, name)) in items.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"id\":");
+        push_json_string(out, id.as_ref());
+        out.push_str(",\"name\":");
+        push_json_string(out, name.as_ref());
+        out.push('}');
+    }
+    out.push(']');
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

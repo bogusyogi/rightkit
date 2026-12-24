@@ -295,3 +295,236 @@ pub fn set_keyed<T: Copy + PartialEq>(
     }
     map.insert(key.to_string(), value) != Some(value)
 }
+
+// ------------------------------------------------------------------ setters
+//
+// Each takes the value a command carries and says whether it was accepted. A refused value leaves
+// the slot as it was.
+
+/// `text`, or empty when it is the default: what a setting stores when the default is left out.
+pub fn stored_unless(text: &str, default: &str) -> String {
+    if text == default {
+        String::new()
+    } else {
+        text.to_string()
+    }
+}
+
+pub fn set_flag(value: &CommandArg, slot: &mut bool) -> bool {
+    match value {
+        CommandArg::Bool(on) => {
+            *slot = *on;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Text of at most `max_bytes`, trimmed; blank text or `null` clears it.
+pub fn set_optional_text(value: &CommandArg, slot: &mut Option<String>, max_bytes: usize) -> bool {
+    match value {
+        CommandArg::Text(text) if text.len() <= max_bytes => {
+            let trimmed = text.trim();
+            *slot = (!trimmed.is_empty()).then(|| trimmed.to_string());
+            true
+        }
+        CommandArg::Null => {
+            *slot = None;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// One of `allowed`, after trimming.
+pub fn set_word(value: &CommandArg, slot: &mut &'static str, allowed: &[&'static str]) -> bool {
+    let CommandArg::Text(text) = value else {
+        return false;
+    };
+    match allowed.iter().find(|word| **word == text.trim()) {
+        Some(word) => {
+            *slot = word;
+            true
+        }
+        None => false,
+    }
+}
+
+/// Exactly one of `allowed`; the default is stored as empty.
+pub fn set_stored_word(
+    value: &CommandArg,
+    slot: &mut String,
+    allowed: &[&str],
+    default: &str,
+) -> bool {
+    match value {
+        CommandArg::Text(text) if allowed.contains(&text.as_str()) => {
+            *slot = stored_unless(text, default);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Exactly one of `allowed`, stored as written.
+pub fn set_listed_word(value: &CommandArg, slot: &mut String, allowed: &[&str]) -> bool {
+    match value {
+        CommandArg::Text(text) if allowed.contains(&text.as_str()) => {
+            slot.clone_from(text);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// An answer that may be taken back: one of `allowed` stores it; empty text or `null` clears it.
+pub fn set_answer(value: &CommandArg, slot: &mut Option<String>, allowed: &[&str]) -> bool {
+    match value {
+        CommandArg::Text(text) if allowed.contains(&text.as_str()) => {
+            *slot = Some(text.clone());
+            true
+        }
+        CommandArg::Text(text) if text.is_empty() => {
+            *slot = None;
+            true
+        }
+        CommandArg::Null => {
+            *slot = None;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Text `parse` knows.
+pub fn set_parsed<T>(
+    value: &CommandArg,
+    slot: &mut T,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> bool {
+    let CommandArg::Text(text) = value else {
+        return false;
+    };
+    match parse(text) {
+        Some(parsed) => {
+            *slot = parsed;
+            true
+        }
+        None => false,
+    }
+}
+
+/// A list, cleaned as [`bounded_list`] does.
+pub fn set_list(
+    value: &CommandArg,
+    slot: &mut Vec<String>,
+    max_items: usize,
+    max_item_bytes: usize,
+) -> bool {
+    match value {
+        CommandArg::List(ids) => {
+            *slot = bounded_list(ids, max_items, max_item_bytes);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The members of `known` that the list names, in the order of `known`.
+pub fn set_known<'a>(
+    value: &CommandArg,
+    slot: &mut Vec<String>,
+    known: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    let CommandArg::List(ids) = value else {
+        return false;
+    };
+    *slot = known
+        .into_iter()
+        .filter(|name| ids.iter().any(|id| id == name))
+        .map(str::to_string)
+        .collect();
+    true
+}
+
+/// A finite number, rounded into `low..=high` and handed to `store`.
+pub fn set_number(value: &CommandArg, low: f64, high: f64, store: impl FnOnce(f64)) -> bool {
+    clamped_number(value, low, high).map(store).is_some()
+}
+
+/// Any finite number, handed to `store` as it is.
+pub fn set_finite(value: &CommandArg, store: impl FnOnce(f64)) -> bool {
+    match value {
+        CommandArg::Number(n) if n.is_finite() => {
+            store(*n);
+            true
+        }
+        _ => false,
+    }
+}
+
+// ------------------------------------------------------------------ switches
+
+/// A switch table holds each switch's name and default; only a difference is stored. A name that
+/// is not in the table reads as on.
+pub fn switch_value(stored: &BTreeMap<String, bool>, table: &[(&str, bool)], key: &str) -> bool {
+    stored.get(key).copied().unwrap_or_else(|| {
+        table
+            .iter()
+            .find(|(name, _)| *name == key)
+            .is_none_or(|(_, default)| *default)
+    })
+}
+
+/// False when `key` is not a switch of the table.
+pub fn set_switch(
+    stored: &mut BTreeMap<String, bool>,
+    table: &[(&str, bool)],
+    key: &str,
+    on: bool,
+) -> bool {
+    let Some((name, default)) = table.iter().find(|(name, _)| *name == key) else {
+        return false;
+    };
+    if on == *default {
+        stored.remove(*name);
+    } else {
+        stored.insert((*name).to_string(), on);
+    }
+    true
+}
+
+// ------------------------------------------------------------------ scaled values
+
+/// `value` in thousandths, rounded into `low..=high`.
+pub fn per_mille(value: f64, low: u16, high: u16) -> u16 {
+    (value * 1000.0)
+        .round()
+        .clamp(f64::from(low), f64::from(high)) as u16
+}
+
+/// Two thresholds on one scale that must stay `gap` apart, the lower one at least `gap`.
+#[derive(Clone, Copy, Debug)]
+pub struct OrderedPair {
+    pub gap: u16,
+    pub max: u16,
+}
+
+impl OrderedPair {
+    /// Both values made valid; the higher one wins.
+    pub fn normalized(self, low: u16, high: u16) -> (u16, u16) {
+        let high = high.clamp(2 * self.gap, self.max);
+        (low.clamp(self.gap, high - self.gap), high)
+    }
+
+    /// The lower value set to `wanted`, kept below `high`.
+    pub fn low_below(self, wanted: u16, high: u16) -> u16 {
+        let highest = high.saturating_sub(self.gap);
+        wanted.clamp(self.gap, highest.max(self.gap))
+    }
+
+    /// The higher value set to `wanted`, kept above `low`.
+    pub fn high_above(self, wanted: u16, low: u16) -> u16 {
+        wanted.clamp((low + self.gap).min(self.max), self.max)
+    }
+}

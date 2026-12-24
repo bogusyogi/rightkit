@@ -311,6 +311,45 @@ impl<T: Serialize + DeserializeOwned + Default + Clone> StoreHandle<T> {
     }
 }
 
+/// The last settings the owner published in this process, for readers on any thread. `None` until
+/// the first publish; a reader keeps the value it got while later ones replace it.
+pub struct PublishedCopy<T>(std::sync::RwLock<Option<Arc<T>>>);
+
+impl<T: Clone> PublishedCopy<T> {
+    pub const fn new() -> Self {
+        Self(std::sync::RwLock::new(None))
+    }
+
+    pub fn set(&self, value: T) {
+        *self
+            .0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(value));
+    }
+
+    pub fn get(&self) -> Option<Arc<T>> {
+        self.0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Changes the published value alone, starting from `empty` when nothing was published.
+    pub fn change(&self, empty: impl FnOnce() -> T, edit: impl FnOnce(&mut T)) {
+        let mut slot = self
+            .0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        edit(Arc::make_mut(slot.get_or_insert_with(|| Arc::new(empty()))));
+    }
+}
+
+impl<T: Clone> Default for PublishedCopy<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

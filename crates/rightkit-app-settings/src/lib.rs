@@ -2,7 +2,9 @@
 
 mod atomic;
 mod backend;
+mod checked;
 pub mod cli;
+mod command_channel;
 #[cfg(feature = "credentials-probe")]
 mod credentials_probe;
 mod document;
@@ -27,11 +29,16 @@ pub use backend::{
     read_rebuildable_snapshot, replace_rebuildable_snapshot, Edit, FileBackend, KeyLayout,
     SettingsBackend, Stored,
 };
+pub use checked::{persist_change, CheckedFile, LoadOutcome, Persisted, SettingsPaths};
+pub use command_channel::{
+    ChannelFault, CommandChannel, CommandHost, CommandPolicy, CommandQueues, Outcome,
+};
 pub use document::{Document, DocumentState};
+pub use fields::{FileStoreError, ParseError};
 pub use handle::{
-    error_tag, parse_revision, EventSink, HandleConfig, RevisionedSnapshot, StoreHandle,
-    EVENT_LOCK_ERROR, EVENT_UNREADABLE_AT_LOAD, MAX_OPEN_ATTEMPTS, MAX_OPEN_RETRY_DELAY,
-    REVISION_CONFLICT_PREFIX,
+    error_tag, parse_revision, EventSink, HandleConfig, PublishedCopy, RevisionedSnapshot,
+    StoreHandle, EVENT_LOCK_ERROR, EVENT_UNREADABLE_AT_LOAD, MAX_OPEN_ATTEMPTS,
+    MAX_OPEN_RETRY_DELAY, REVISION_CONFLICT_PREFIX,
 };
 pub use hub_commands::{
     close_matches, command_stamp_is_fresh, edit_distance, has_duplicate_keys, is_command_stamp,
@@ -45,12 +52,14 @@ pub use options::{
     StoreOptions, Validator, WriteSecurity,
 };
 pub use owner_change::{
-    check_order, handed_from_reply, leading, published_gauges, settle_shown, settle_value,
-    BadOrder, ChangeOutcome, Gauge, Handed,
+    check_order, handed_from_reply, in_saved_order, insert_after, known_order, leading,
+    published_gauges, save_order, set_shown, settle_shown, settle_value, BadOrder, ChangeOutcome,
+    Gauge, Handed,
 };
 pub use published::{
     document_snapshot, load_frontend_document, needs_confirmation, open_frontend_document,
-    open_published_state, patch_frontend_document, read_published_state, read_published_state_of,
+    open_published_state, patch_frontend_document, push_json_named, push_json_optional,
+    push_json_string, push_json_strings, read_published_state, read_published_state_of,
     read_published_state_strict, StatePublisher, PUBLISHED_MAX_BYTES,
 };
 pub use request::{ChangeRequest, ChangeRequestQueue, RequestOutcome, RequestPolicy};
