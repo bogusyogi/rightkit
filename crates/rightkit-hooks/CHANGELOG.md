@@ -2,6 +2,7 @@
 
 ## 0.4.1
 
+- `forward`: a sibling program is found through the links on the located one; `Program::installed_first` takes the installed binary before `PATH`; `Route::quiet` discards the program's standard error. Breaking for `Program` and `Route` literals. Not compiled or run.
 - Fixed: a large staged diff no longer keeps every `PreCommit` hook from starting. The diff is `diff` in the event JSON; one too large for the environment reaches a hook that declares `"stdin": true`, and any other denies the commit naming the size. On Windows `RIGHTKIT_HOOK_RESULT` is cut to the size a variable may have. Not compiled.
 - Fixed: the hook dry run (`POST /hooks/test`) reads the answer as a session does: a denial or stop given as JSON with exit 0 was shown as proceeding. Not compiled.
 - Added to `forward`, moved from a host: `Route`, `dispatch` and `started_as`. Not compiled or run.
