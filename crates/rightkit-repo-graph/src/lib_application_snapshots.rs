@@ -93,13 +93,13 @@ fn run_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, ()> {
 }
 
 /// Native port of `treeishSemanticGraph`. Materialises `treeish`'s full tree
-/// into a detached worktree, builds an in-memory graph body over it with the
+/// into a temporary folder, builds an in-memory graph body over it with the
 /// crate's own graph builder (the same function `engine::build_and_publish`
 /// calls for the live repository, never publishing this one to the store),
 /// and projects it through the same `semantic_graph_from_generation` used
 /// for the `snapshot`/`generation` reference kinds.
 fn treeish_semantic_graph(repo_root: &Path, treeish: &str) -> Result<Value, BlueprintError> {
-    crate::delta_store::with_treeish_worktree(repo_root, treeish, |worktree| {
+    crate::delta_store::with_treeish_files(repo_root, treeish, |worktree| {
         let historical_store = crate::graph_dir::graph_db_path(worktree);
         let authorization = crate::engine::verified_construction_reason(&historical_store)
             .map_err(|error| error.to_string())?;
@@ -752,6 +752,13 @@ fn git_treeish_changes(
     } else {
         head.trim()
     };
+    // Git would read such a name as an option: `--output=<file>` replaces that file.
+    if [base, head]
+        .iter()
+        .any(|name| name.starts_with('-') || name.chars().any(char::is_control))
+    {
+        return Err(fail("treeish_refused", "not a tree-ish"));
+    }
     let output = run_git(
         &PathBuf::from(root_of(repo_root)),
         &[
@@ -957,4 +964,19 @@ pub fn changes_since_reference(
         "receipt": {"total": total, "limit": cap, "truncated": total > cap},
         "omissions": omissions,
     }))
+}
+
+#[cfg(test)]
+mod treeish_option_tests {
+    use super::*;
+
+    #[test]
+    fn a_treeish_shaped_like_an_option_never_reaches_git() {
+        for (base, head) in [("--output=x", "HEAD"), ("HEAD", "--output=x")] {
+            let error = git_treeish_changes(Path::new("."), base, head)
+                .err()
+                .expect("refused");
+            assert_eq!(error.code, "treeish_refused");
+        }
+    }
 }

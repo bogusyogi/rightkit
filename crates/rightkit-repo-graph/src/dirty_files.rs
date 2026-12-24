@@ -139,7 +139,7 @@ pub fn parse_porcelain(bytes: &[u8]) -> Vec<DirtyEntry> {
 pub(crate) fn run_git_text(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let root = plain_path(root);
     let output = run_git(
-        Some(&root),
+        &root,
         args.iter().map(OsStr::new),
         Some(GIT_TIMEOUT),
         GIT_OUTPUT_BYTES,

@@ -1380,10 +1380,19 @@ pub(crate) async fn prepare_subagent_workspace(
             Some(format!("{POOLED_WORKTREE_CLEANUP_PREFIX}{workspace}")),
         ));
     }
-    if let Some(parent_dir) = PathBuf::from(&path).parent() {
+    // Git reads a relative named path from the parent's workspace, so everything here does.
+    let named = worktree.path.as_ref().map(|named| parent.join(named));
+    if let Some(parent_dir) = named
+        .as_deref()
+        .unwrap_or(std::path::Path::new(&path))
+        .parent()
+    {
         std::fs::create_dir_all(parent_dir)
             .map_err(|e| format!("failed to create worktree parent directory: {e}"))?;
     }
+    let path = named
+        .as_deref()
+        .map_or(path.clone(), resolved_worktree_path);
 
     let output = if let Some(branch) = worktree.branch.as_deref().filter(|s| !s.trim().is_empty()) {
         crate::api_environments::run_managed_process(
@@ -1412,6 +1421,19 @@ pub(crate) async fn prepare_subagent_workspace(
         )),
         Err(e) => Err(format!("failed to run git worktree: {e}")),
     }
+}
+
+/// A worktree path the caller named, as git is given it and the session stores it: the links above
+/// its last folder resolved. That folder is left as named, so a link put there later still shows.
+fn resolved_worktree_path(path: &std::path::Path) -> String {
+    if let (Some(above), Some(name)) = (path.parent(), path.file_name()) {
+        if let Some(real) = above.canonicalize().ok().filter(|real| real != above) {
+            return crate::api_permissions::strip_verbatim_prefix(
+                &real.join(name).to_string_lossy(),
+            );
+        }
+    }
+    path.to_string_lossy().into_owned()
 }
 
 /// Where a sub-agent's own worktree goes when the caller names no path: inside the project,

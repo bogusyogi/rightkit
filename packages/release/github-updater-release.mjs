@@ -7,6 +7,7 @@ import { inspectRemoteAsset, runCommand } from "./github-release.mjs";
 import { RIGHT_SUITE_APP_KEYS, RIGHT_SUITE_UPDATER_PUBLIC_KEYS, RIGHT_SUITE_UPDATER_SIGNING_KEY_ID } from "./suite-api.generated.mjs";
 
 const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const COMMIT_RE = /^[0-9a-f]{40}$/;
 const SEMVER_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
 const ASSET_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$/;
 const PLATFORM_RE = /^(?:windows|darwin|linux)-(?:x86_64|aarch64|i686|armv7)(?:-(?:nsis|msi|app|appimage|deb|rpm))?$/;
@@ -159,7 +160,7 @@ export function mergeLatestJson(existing, next) {
   return buildLatestJson({ version: next.version, notes: next.notes, pubDate: next.pub_date, platforms: { ...(existing.platforms ?? {}), ...next.platforms } });
 }
 
-export function publishGitHubUpdaterRelease({ repo, tag, title, notes, assets, latest, stateDir, dryRun = false, run = runCommand }) {
+export function publishGitHubUpdaterRelease({ repo, tag, title, notes, assets, latest, stateDir, commit, dryRun = false, run = runCommand }) {
   assertGitHubRepository(repo);
   const byName = new Map();
   for (const asset of assets) {
@@ -174,8 +175,9 @@ export function publishGitHubUpdaterRelease({ repo, tag, title, notes, assets, l
   mkdirSync(stateDir, { recursive: true });
   if (!existing.ok) {
     const notesFile = path.join(stateDir, "release-notes.md");
+    if (!COMMIT_RE.test(commit ?? "")) throw new PublicationError("PUBLICATION_COMMIT_INVALID", "updater release needs the full sealed commit to tag");
     writeFileSync(notesFile, `${notes}\n`);
-    try { run("gh", ["release", "create", tag, "--repo", repo, "--title", title, "--notes-file", notesFile]); }
+    try { run("gh", ["release", "create", tag, "--repo", repo, "--target", commit, "--title", title, "--notes-file", notesFile]); }
     finally { rmSync(notesFile, { force: true }); }
   }
   const missing = [...byName.values()].filter((asset) => inspectRemoteAsset(tag, repo, asset.file, run, asset.evidence) === "missing");

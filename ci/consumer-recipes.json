@@ -2742,7 +2742,7 @@
       "pkId": "PK12",
       "id": "ci/consumers/rightkit-http/src/main.rs",
       "files": {
-        "Cargo.toml": "905fc29c00c3023f426eb569f25872703901fbd3f190858f4896121c116d97cb",
+        "Cargo.toml": "a7fb3aaef595c3676803aef7c4020884ef0dba1ad5945ee725d45c3f3250e522",
         "README.md": "acc7418ea97ef234347c2def02056d097c38a65d1b62b63619b1280d4e822fa7",
         "src/main.rs": "75d84361f4e8fbc2a326f2a97c88805233e7104e74b5cc5b8c8721055b426a25"
       }
@@ -2820,12 +2820,12 @@
     "rightkit-db": {
       "pkId": "PK03",
       "id": "ci/consumers/rightkit-db/src/main.rs",
-      "dependency": "rightkit-db = { version = \"=0.5.13\", features = [\"bundled\"] }",
+      "dependency": "rightkit-db = { version = \"=0.5.14\", features = [\"bundled\"] }",
       "extraDependencies": [],
       "gateEvidence": "no OS keychain or SQLCipher key: bundled SQLite only; temp directory removed on exit; encrypted lifecycle (sqlcipher, ProtectedKeyStore, rotation, relocation) not exercised and needs its own PK03-3..6 gate rows",
       "consumes": "PK03 plan (docs/plans/2026-10-20-rightkit-implementation/01-packages.md:131-146) db 0.5.x surface; public items exercised: DbOptions::new, open_writer_migrated, open_read_pool_with (crates/rightkit-db/src/migrate.rs:788, src/lib.rs:217,383), write_txn (src/lib.rs:735), open_read_only, open_existing_writer, open_in_memory (src/lib.rs:524-534), ReadPoolOptions::with_read_only (src/lib.rs:823), migrate::Migration::sql (src/migrate.rs:31), MigrateOptions (src/migrate.rs:111), user_version (src/migrate.rs:191)",
       "files": {
-        "Cargo.toml": "4b20aea41ce05298b3228d74d543a11581bf2313f0b76d45db2d67b85dca3097",
+        "Cargo.toml": "a182f284e8d68248b5ef3e41c2bf53552348838d922fc4d1f392f862afb90484",
         "README.md": "2435f1ae580b70e8571c62e4bbc1bfc9bf49c1e81b513f6aca0574316ae13b00",
         "src/main.rs": "e226a1f357c4a1ffb121fede0a8e07757b68816f39a04e5847965b260e8c595b"
       },
@@ -3616,7 +3616,7 @@
       "pkId": "PK68",
       "id": "ci/consumers/rightkit-agent-engine-history/src/main.rs",
       "files": {
-        "Cargo.toml": "6f86c512619f65ee367ce6ef5ff6e9b0538b424e84046f887fccb898abccfa90",
+        "Cargo.toml": "013682db8c8db785c8f5d8f4a1cdad961a74f12bbf8d91d0cb3d92acecc63880",
         "README.md": "792d487a563eb985a94bf339938bc8f3d658eaa5d13c04fca0ade259cd1c49e3",
         "src/main.rs": "bf24f1c0a20ec358d107769d0f90cff46736a18304dcbe2543b8b419f300c452"
       }
@@ -4579,7 +4579,7 @@
       "files": {
         "Cargo.toml": "b05602368765f1f7299b6a46f7aa9078e428c3d85f02f9a09498a5fe921e8b51",
         "README.md": "8661cfeda25868fcb2fa8fb45d287871c199938ee460067b6aa73f3bc8c43f8b",
-        "src/main.rs": "d08e3088050bd0e411a5c2fcf51e9a911ef55898d84d48016d8e2ed0dc7649d1"
+        "src/main.rs": "9534ab2c932c7e1e017e8d5f1f189ba151614981e4926be88a238f4f51d5c756"
       },
       "aggregateSha256": "5cdcf5c0957106baa214d75be444b4166654c2cbe01864fd7eaba4c3e269788e"
     },

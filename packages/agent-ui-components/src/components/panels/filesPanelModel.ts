@@ -242,12 +242,29 @@ export function useLiveFilesTree(props: FilesPanelProps) {
     setActiveIndex((current) => Math.min(current, Math.max(rows.length - 1, 0)));
   }, [rows.length]);
 
+  // The row that takes focus (Tab, or a click where buttons take it) is the active row, so Enter opens it.
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  useEffect(() => {
+    const tree = treeRef.current;
+    if (!tree) return;
+    const follow = (event: FocusEvent) => {
+      const id = (event.target as HTMLElement).id;
+      const index = rowsRef.current.findIndex((row) => rowElementId(row.path) === id);
+      if (index >= 0) setActiveIndex(index);
+    };
+    tree.addEventListener("focusin", follow);
+    return () => tree.removeEventListener("focusin", follow);
+  }, []);
+
   const handleFilterChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     setFilter(event.target.value);
   }, []);
 
   const activateDirectory = useCallback(
     (row: FlatRow) => {
+      const clicked = rows.findIndex((candidate) => candidate.path === row.path);
+      if (clicked >= 0) setActiveIndex(clicked);
       if (row.kind !== "directory") {
         setSelection({ path: row.path, fingerprint: null });
         props.onActivate?.({ path: row.path, name: row.name });
@@ -273,6 +290,7 @@ export function useLiveFilesTree(props: FilesPanelProps) {
       rememberPath,
       setSelection,
       props,
+      rows,
       workspaceRoot,
     ],
   );
@@ -360,9 +378,7 @@ export function useLiveFilesTree(props: FilesPanelProps) {
     [props, workspaceRoot],
   );
 
-  const activeRowId = rows[activeIndex]
-    ? `files-row-${encodeURIComponent(rows[activeIndex].path)}`
-    : undefined;
+  const activeRowId = rows[activeIndex] ? rowElementId(rows[activeIndex].path) : undefined;
 
   const reload = () => {
     setReloadToken((token) => token + 1);
@@ -422,11 +438,11 @@ export function useFilesTreeWindow(rows: FlatRow[], activeIndex: number) {
     };
   }, []);
 
+  // Only a move of the active row scrolls: new rows (a folder opened, a file changed) leave the view alone.
+  const hasActive = activeIndex < rows.length;
   useEffect(() => {
     const node = scrollRef.current;
-    if (!node) return;
-    const active = rows[activeIndex];
-    if (!active) return;
+    if (!node || !hasActive) return;
     const top = activeIndex * FILES_ROW_HEIGHT;
     const bottom = top + FILES_ROW_HEIGHT;
     if (top < node.scrollTop) {
@@ -434,7 +450,7 @@ export function useFilesTreeWindow(rows: FlatRow[], activeIndex: number) {
     } else if (bottom > node.scrollTop + node.clientHeight) {
       node.scrollTop = bottom - node.clientHeight;
     }
-  }, [activeIndex, rows]);
+  }, [activeIndex, hasActive]);
 
   const total = rows.length * FILES_ROW_HEIGHT;
   const startIndex = Math.max(0, Math.floor(scrollTop / FILES_ROW_HEIGHT) - OVERSCAN);
@@ -480,6 +496,11 @@ export function useStaticFileRow(entry: FileEntry, query: string) {
   }, [entry.name, query]);
 
   return { open, setOpen, hasChildren, visibleChildren, matchSelf };
+}
+
+/** The id the host gives a row's element. */
+function rowElementId(path: string): string {
+  return `files-row-${encodeURIComponent(path)}`;
 }
 
 export function basenameOf(path: string): string {

@@ -146,7 +146,7 @@
         "reason": "ci/asset-gated.json: editing FFmpeg (RIGHTKIT_FFMPEG) and a font (RIGHTKIT_FONT) for the variants compare render in tests/variants_variants.rs; a missing build prints SKIP, RIGHTKIT_REQUIRE_ASSETS=1 makes it fail; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
       },
       "rightkit-reframe": {
-        "version": "0.2.1",
+        "version": "0.3.0",
         "allow": [
           "allow_missing_assets"
         ],
