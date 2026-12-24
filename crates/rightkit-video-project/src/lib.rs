@@ -9,6 +9,7 @@
 //! - [`ingest`]: robust multi-file import of raw recordings (deep probe, CFR proxy when needed).
 //! - [`worker`]: FFmpeg execution with progress, cancellation and timeout.
 //! - [`loudness`]: two-pass loudnorm measurement for final renders.
+//! - [`relink`]: verify every registered source by BLAKE3, and repoint one only at identical bytes.
 //! - [`reframe_track`]: portable crop-path smoothing (anchor points in, typed path out).
 //! - [`render`]: render orchestration (source reverification, encoder choice, partial rename).
 //! - `batch` (feature `engine-commands`): durable delivery, resume, finishing pins, and covers.
@@ -35,6 +36,7 @@ pub mod loudness;
 pub mod probe;
 pub mod project;
 pub mod reframe_track;
+pub mod relink;
 pub mod render;
 pub mod source;
 pub mod still;

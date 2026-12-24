@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.5 (unpublished)
+- New, moved from CutRight: `relink` (verify every registered source, relink only to identical bytes, append-only history) and, under `engine-commands`, `cmd::project` (`project.init`/`show`, `source.add`, `edit`, `undo`, `redo`, request parsing; the host runs `render` and supplies `ProjectHost`), `cmd::sources` (`source.list`/`verify`/`relink`) and `cmd::projects::m_projects_list` with its card index (adds optional `rightkit-db`). Not compiled.
 
 - Security: a batch state file, which an imported project can carry, could name a cover or output key outside the batch, so choosing a new cover deleted or wrote that file. Such a state file is now refused. Not compiled.
 

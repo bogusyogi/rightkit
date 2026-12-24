@@ -14623,6 +14623,7 @@ dependencies = [
  "rightkit-captions",
  "rightkit-child-process",
  "rightkit-color",
+ "rightkit-db",
  "rightkit-engine-host",
  "rightkit-ffmpeg",
  "rightkit-fs",
