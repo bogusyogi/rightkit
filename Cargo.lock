@@ -13477,7 +13477,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-passkeys"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "base64ct",
  "getrandom 0.4.3",
@@ -14170,7 +14170,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.23"
+version = "0.8.24"
 dependencies = [
  "block2",
  "futures-util",
