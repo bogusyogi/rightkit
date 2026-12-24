@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.1
+- `requestTimeoutMs`, `pollMinutes`, `maxMatches`, `maxChoices` and `maxItemIdChars` of `startBackground` are optional and default to the new `BACKGROUND_DEFAULTS` (15000, 0.5, 50, 50, 128), moved from the RightPass extension. Not built.
+
 ## 0.3.0
 
 - New `startPopup` with `POPUP_MESSAGES`: the popup's state, actions and refusals as data. A second click on a fill, or on a save or dismiss, is ignored while the first runs; a fill still goes out while a save waits.

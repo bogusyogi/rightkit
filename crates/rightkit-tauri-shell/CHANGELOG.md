@@ -1,7 +1,7 @@
 # Changelog
 
-## Unreleased
-
+## 0.8.24
+- Additive, not compiled: `bundled_program::bundled_program_path` (feature `engine`) finds a bundled `externalBin` program beside the executable, else in the resource folder, and `host::SettingsHostService::open_keyed` opens a settings document that allows only the listed keys. Moved from RightPass. Requires `rightkit-daemon` 0.9.10.
 - Fix: saving a protocol consent grant failed when its fixed temp name was taken or a scanner held the file. It is now written through `rightkit-fs`, flushed to disk under a unique temp name, with a short Windows retry. Not compiled.
 - Fix: on macOS, memory could build up on long-lived threads that read or set file associations or published menu bar helper state. Those calls now drain their own autorelease pool. Not compiled.
 - Test (feature `update`): no test showed the shipped updater accepting a TLS connection, only refusing one. `update_transport_tls` now completes the manifest check and the release-status read against a certificate made for the run, trusted through `SSL_CERT_FILE` in the test process (Linux only; no production change). Not compiled.

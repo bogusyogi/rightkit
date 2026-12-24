@@ -32,6 +32,8 @@ pub mod b64;
 pub mod background_update;
 pub mod boot;
 pub mod broker;
+#[cfg(feature = "engine")]
+pub mod bundled_program;
 pub mod caller_gate;
 pub mod carry_on;
 #[cfg(feature = "cli-accounts")]

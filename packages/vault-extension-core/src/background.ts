@@ -99,22 +99,39 @@ export interface BackgroundOptions {
   hostName: string;
   // The extension page whose messages count as the person's own gesture.
   popupPage: string;
-  requestTimeoutMs: number;
   pollAlarm: string;
-  pollMinutes: number;
-  maxMatches: number;
-  maxChoices: number;
-  maxItemIdChars: number;
+  // The limits below default to BACKGROUND_DEFAULTS.
+  requestTimeoutMs?: number;
+  pollMinutes?: number;
+  maxMatches?: number;
+  maxChoices?: number;
+  maxItemIdChars?: number;
   // Toolbar badge text: a confirmed agent session, no confirmation, and a capture waiting on a tab.
   badge: { locked: string; unconfirmed: string; pending: string };
   cardLabels: CardLabels;
   addressLabels: AddressLabels;
 }
 
+export const BACKGROUND_DEFAULTS = {
+  requestTimeoutMs: 15000,
+  pollMinutes: 0.5,
+  maxMatches: 50,
+  maxChoices: 50,
+  maxItemIdChars: 128,
+} as const;
+
 // The wire version rightkit-vault-native-host answers.
 const HOST_PROTOCOL = 1;
 
-export function startBackground(api: BackgroundBrowser, options: BackgroundOptions): void {
+export function startBackground(api: BackgroundBrowser, given: BackgroundOptions): void {
+  const options = {
+    ...given,
+    requestTimeoutMs: given.requestTimeoutMs ?? BACKGROUND_DEFAULTS.requestTimeoutMs,
+    pollMinutes: given.pollMinutes ?? BACKGROUND_DEFAULTS.pollMinutes,
+    maxMatches: given.maxMatches ?? BACKGROUND_DEFAULTS.maxMatches,
+    maxChoices: given.maxChoices ?? BACKGROUND_DEFAULTS.maxChoices,
+    maxItemIdChars: given.maxItemIdChars ?? BACKGROUND_DEFAULTS.maxItemIdChars,
+  };
   // A monotonic clock for the freshness rules. It restarts with the worker, as does every state that uses it.
   const now = (): number => performance.now();
 
