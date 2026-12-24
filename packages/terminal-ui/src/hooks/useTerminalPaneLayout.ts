@@ -154,11 +154,19 @@ export function useTerminalPaneLayout({
     Math.min(MAX_PANE_WIDTH, safeViewportWidth() * MAX_PANE_WIDTH_FRACTION),
   );
 
+  // The output as last drawn. The pane follows new output unless the reader has scrolled up.
+  const drawn = useRef<{ node: HTMLDivElement; processId: string | undefined; text: string | null; height: number } | null>(null);
   useEffect(() => {
     const node = outputRef.current;
     if (!node) return;
-    node.scrollTop = node.scrollHeight;
-  }, []);
+    const processId = selectedProcess?.id;
+    const before = drawn.current;
+    const other = !before || before.node !== node || before.processId !== processId;
+    if (other || (before.text !== node.textContent && node.scrollTop + node.clientHeight >= before.height - 8)) {
+      node.scrollTop = node.scrollHeight;
+    }
+    drawn.current = { node, processId, text: node.textContent, height: node.scrollHeight };
+  });
 
   return {
     ...terminalControls({
