@@ -14,6 +14,10 @@ pub fn bundled_program_path(
     program: &str,
     package: &tauri::PackageInfo,
 ) -> std::io::Result<PathBuf> {
+    // A name, not a path: `../x` or an absolute path would leave both folders.
+    if std::path::Path::new(program).file_name() != Some(std::ffi::OsStr::new(program)) {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
     rightkit_daemon::locate_program(program, || {
         tauri::utils::platform::resource_dir(package, &tauri::utils::Env::default())
             .map_err(std::io::Error::other)
@@ -39,5 +43,6 @@ mod tests {
             crate_name: "synthetic",
         };
         assert_eq!(bundled_program_path(program, &package).expect("path"), exe);
+        assert!(bundled_program_path("../engine", &package).is_err());
     }
 }
