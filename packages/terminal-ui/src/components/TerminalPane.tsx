@@ -2,7 +2,7 @@ import { EmptyState } from "@rightkit/react-shell/react";
 import { ActionDialog } from "@rightkit/react-shell/react";
 import Icon from "@rightkit/agent-ui-core/components/Icon";
 import type { ExecutionProcessLogs, ExecutionProcessRow, SessionRow } from "@rightkit/agent-ui-core/lib/types";
-import { MIN_PANE_WIDTH, useTerminalPaneLayout } from "../hooks/useTerminalPaneLayout.js";
+import { useTerminalPaneLayout } from "../hooks/useTerminalPaneLayout.js";
 
 const TERMINAL_PANE_WIDTH_KEY = "cr.terminalPane.width.v1";
 export default function TerminalPane({
@@ -44,9 +44,11 @@ export default function TerminalPane({
     stopCandidate,
     setStopCandidate,
     paneWidth,
-    maxPaneWidth,
+    separatorValues,
     handleSeparatorPointerDown,
     handleSeparatorKeyDown,
+    handleInputKeyDown,
+    confirmStop,
     creating,
     sending,
     stopping,
@@ -61,6 +63,8 @@ export default function TerminalPane({
     input,
     actionPending,
     hasSession: Boolean(selectedSession),
+    onSendInput,
+    onStopProcess,
   });
 
   if (!workspaceRoot.trim()) {
@@ -145,10 +149,10 @@ export default function TerminalPane({
       <hr
         aria-orientation="vertical"
         aria-label="Resize terminal panel"
-        aria-valuenow={Math.round(paneWidth)}
-        aria-valuemin={MIN_PANE_WIDTH}
-        aria-valuemax={Math.round(maxPaneWidth)}
-        aria-valuetext={`${Math.round(paneWidth)} pixels wide`}
+        aria-valuenow={separatorValues.now}
+        aria-valuemin={separatorValues.min}
+        aria-valuemax={separatorValues.max}
+        aria-valuetext={`${separatorValues.now} pixels wide`}
         tabIndex={0}
         className="m-0 h-auto w-1 shrink-0 cursor-col-resize touch-none self-stretch border-0 bg-line/60 outline-none hover:bg-accent/40 focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-accent/60"
         onPointerDown={handleSeparatorPointerDown}
@@ -235,12 +239,7 @@ export default function TerminalPane({
                 value={input}
                 disabled={!canType}
                 onChange={(e) => onInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    onSendInput();
-                  }
-                }}
+                onKeyDown={handleInputKeyDown}
               />
             </label>
             <button
@@ -275,10 +274,7 @@ export default function TerminalPane({
               label: "Stop process",
               variant: "danger",
               disabled: stopLocked,
-              onClick: () => {
-                onStopProcess(stopCandidate.id);
-                setStopCandidate(null);
-              },
+              onClick: confirmStop,
             },
           ]}
         />

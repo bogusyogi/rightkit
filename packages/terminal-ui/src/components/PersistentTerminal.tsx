@@ -58,6 +58,8 @@ export function PersistentTerminal({
     ghostHostRef,
     handleInputKeyDown,
     addSelection,
+    confirmStop,
+    busy,
   } = useTerminalOverlay({
     terminal,
     ready: Boolean(config && sessionId),
@@ -148,7 +150,7 @@ export function PersistentTerminal({
             </div>
           </footer>
           {selectedProcess ? (
-            <button type="button" className="absolute right-4 top-16 rounded border border-line bg-panel px-2 py-1 text-[11px] text-text-2" disabled={Boolean(terminal.actionPending)} onClick={() => setStopCandidate(selectedProcess)}>
+            <button type="button" className="absolute right-4 top-16 rounded border border-line bg-panel px-2 py-1 text-[11px] text-text-2" disabled={busy} onClick={() => setStopCandidate(selectedProcess)}>
               Stop
             </button>
           ) : null}
@@ -174,10 +176,7 @@ export function PersistentTerminal({
               label: "Stop process",
               variant: "danger",
               disabled: stopLocked,
-              onClick: () => {
-                void terminal.stopProcess(stopCandidate.id);
-                setStopCandidate(null);
-              },
+              onClick: confirmStop,
             },
           ]}
         />

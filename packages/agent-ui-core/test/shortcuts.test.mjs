@@ -188,3 +188,8 @@ test("stored overrides, unassigned bindings and conflicts apply to the registry"
   add(registry, calls, { id: "shell.k", chord: "mod+k" });
   assert.deepEqual(registry.conflicts().map((c) => c.kind), ["exact"]);
 });
+
+test("a host can join the keys of a shortcut its own way", () => {
+  assert.equal(formatShortcutForDisplay("mod+n", "Unassigned", "macos", " "), "⌘ N");
+  assert.equal(formatShortcutForDisplay("mod+n", "Unassigned", "other", " "), "Ctrl N");
+});

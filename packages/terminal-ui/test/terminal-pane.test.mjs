@@ -165,3 +165,35 @@ test("in the overlay Tab accepts the ghost text, Enter sends, and five suggestio
   press("x");
   assert.deepEqual(calls, [`git ${overlay.ghostSuggestion}`, "send"]);
 });
+
+test("Enter in the pane sends and no other key does", () => {
+  const sent = [];
+  let layout;
+  renderToStaticMarkup(createElement(function Probe() {
+    layout = useTerminalPaneLayout({ storageKey: KEY, processes: [], selectedProcessId: null, onSendInput: () => sent.push("send") });
+    return null;
+  }));
+  layout.handleInputKeyDown({ key: "x", preventDefault: () => sent.push("prevented") });
+  layout.handleInputKeyDown({ key: "Enter", preventDefault: () => sent.push("prevented") });
+  assert.deepEqual(sent, ["prevented", "send"]);
+});
+
+test("confirming a stop ends the chosen process and closes the question", () => {
+  const stopped = [];
+  const candidates = [];
+  renderToStaticMarkup(createElement(function Probe() {
+    const [step, setStep] = useState(0);
+    const layout = useTerminalPaneLayout({ storageKey: KEY, processes: [running], selectedProcessId: "proc-1", onStopProcess: (id) => stopped.push(id) });
+    candidates[step] = layout.stopCandidate?.id ?? null;
+    if (step === 0) {
+      layout.setStopCandidate(running);
+      setStep(1);
+    } else if (step === 1) {
+      layout.confirmStop();
+      setStep(2);
+    }
+    return null;
+  }));
+  assert.deepEqual(stopped, ["proc-1"]);
+  assert.deepEqual(candidates, [null, "proc-1", null]);
+});
