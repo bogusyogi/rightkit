@@ -83,6 +83,17 @@ export function sitesList(sites: string[] | undefined): string | null {
   return sites && sites.length > 0 ? sites.join(", ") : null;
 }
 
+/** A session the agent has stopped on: the owner has to drive the page. */
+export const needsOwner = (session: Pick<BrowserSession, "state">): boolean => session.state === "needs-owner";
+
+/** The line under a paired device: why it could not be read, else how many sign-ins wait or are open. */
+export function deviceLoginsSummary(state: DeviceLogins | undefined): { kind: "problem"; problem: LoginProblem } | { kind: "reading" } | { kind: "none" } | { kind: "open"; count: number } {
+  if (state?.problem) return { kind: "problem", problem: state.problem };
+  if (state === undefined) return { kind: "reading" };
+  const count = state.requests.length + state.sessions.length;
+  return count === 0 ? { kind: "none" } : { kind: "open", count };
+}
+
 /** The devices' sign-ins, read every few seconds, and approve or deny on each request. */
 export function useBrowserLogins(client: BrowserLoginsClient, devices: BrowserDevice[]) {
   const [logins, setLogins] = useState<Record<string, DeviceLogins>>({});

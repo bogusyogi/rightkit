@@ -56,6 +56,9 @@ public struct StructuredOperation: Sendable, Hashable {
             self.size = size
             self.sha256 = sha256
         }
+
+        /// The start of the digest, as much as an approval screen shows.
+        public var shortDigest: String { String(sha256.prefix(16)) + "..." }
     }
 
     public let app: String

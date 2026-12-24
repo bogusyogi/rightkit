@@ -167,6 +167,12 @@ export function useFactProfile<S extends { enabled: boolean }, L, Q extends Fact
     [drafts, load],
   );
 
+  /** An answer can be saved: something is typed and it is not already on its way. */
+  const canAnswer = (question: Q): boolean => {
+    const id = factId(question);
+    return busy !== id && (drafts[id] ?? "").trim() !== "";
+  };
+
   const reject = useCallback(
     async (proposalId: string) => {
       setBusy(proposalId);
@@ -223,5 +229,5 @@ export function useFactProfile<S extends { enabled: boolean }, L, Q extends Fact
     );
   }, [filings, finish]);
 
-  return { status, list, questions, error, loading, load, drafts, setDrafts, busy, filings, answer, reject, requestConfirm };
+  return { status, list, questions, error, loading, load, drafts, setDrafts, busy, filings, answer, canAnswer, reject, requestConfirm };
 }

@@ -57,10 +57,41 @@ pub fn window_error_log_line(report: &Value) -> String {
     format!("kind={kind}")
 }
 
+/// The event and fields a host logs for a renderer report: `web.unhandled_rejection` for a
+/// rejected promise, else `web.uncaught_error`. `surface` names the host's window.
+pub fn window_log_entry(report: &Value, surface: &str) -> (&'static str, Value) {
+    let name = match report["kind"].as_str() {
+        Some("window_rejection") => "web.unhandled_rejection",
+        _ => "web.uncaught_error",
+    };
+    let fields = serde_json::json!({
+        "surface": surface,
+        "kind": report["kind"],
+        "location": report["location"],
+    });
+    (name, fields)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_renderer_report_is_logged_by_kind_without_its_message() {
+        let report = json!({"kind": "window_rejection", "location": "a.js:1", "message": "secret"});
+        assert_eq!(
+            window_log_entry(&report, "main"),
+            (
+                "web.unhandled_rejection",
+                json!({"surface": "main", "kind": "window_rejection", "location": "a.js:1"})
+            )
+        );
+        assert_eq!(
+            window_log_entry(&json!({"kind": "window_error"}), "main").0,
+            "web.uncaught_error"
+        );
+    }
 
     #[test]
     fn lines_carry_no_message_text() {

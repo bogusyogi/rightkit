@@ -185,6 +185,26 @@ test("right-release qa writes the receipt through the runner path and fails clos
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("right-release qa refuses a placeholder this run does not know before it starts the runner", async () => {
+  const root = fixture();
+  try {
+    const config = { ...qa, args: { installed: ["--ui-binary", "{installedBinary}"] } };
+    writeFileSync(path.join(root, "right-release.config.mjs"), `export default { app: "demo", version: "1.0.0", qa: ${JSON.stringify(config)} };\n`);
+    writeFileSync(path.join(root, "rightkit-qa.toml"), "app = 'demo'\n");
+    writeFileSync(path.join(root, "rightkit-qa"), "#!/bin/sh\n");
+    sh(root, ["add", "-A"]); sh(root, ["commit", "-q", "-m", "qa"]);
+    let started = 0, cleaned = 0;
+    await assert.rejects(runQa({ stage: "installed", platform: "mac", releaseIdArg: "demo-1.0.0-abcd1234", configPath: path.join(root, "right-release.config.mjs"), deps: {
+      verifySealedRelease: () => ({ sealedDir: root, manifest: { commit: sourceIdentity(root).commit, files: [{ name: "demo.dmg", sha256: SHA("a"), sizeBytes: 3 }] } }),
+      skipPrimaryCheckout: true, quiet: true, credentialStore: store, policyBundleDigest: BUNDLE, runnerFile: path.join(root, "rightkit-qa"),
+      shouldUseAquaQaRunner: () => false, shouldUseWindowsDesktopQaRunner: () => false,
+      prepareInstalled: () => ({ kind: "dmg", sealed: APP_EXECUTABLES, env: {}, cleanup: () => { cleaned += 1; } }),
+      spawnRunner: () => { started += 1; return { status: 0, stdout: "", stderr: "" }; },
+    } }), /qa\.args uses \{installedBinary\}, but this run does not know it/);
+    assert.deepEqual({ started, cleaned }, { started: 0, cleaned: 1 });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("app QA config cannot drop a floor-required check", () => {
   const { floor } = floorFixture();
   assert.deepEqual(validateAppQaConfig(qa, floor, "installed"), []);

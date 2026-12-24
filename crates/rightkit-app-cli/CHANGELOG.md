@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0 (unpublished)
+- Additive, moved from an app, not compiled: `account_cmd::{AccountCommand, BadAccount}`, `args::help_asked`, `health::{Standing, standing}` and `engine::Failure::coded_line`.
 
 - Additive, moved from an app, not compiled: `args::bad_argument`, the sentences for a refused argument.
 - Moved from an app, written, not compiled:

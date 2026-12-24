@@ -2,6 +2,8 @@ use super::token;
 use super::OwnerSession;
 use crate::pass;
 use rightkit_daemon::{CallContext, HostExpectation};
+use std::ffi::OsString;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::SystemTime;
 
@@ -51,6 +53,38 @@ pub fn admit_dev_entry() -> Result<OwnerSession, String> {
         .set(Some(opened))
         .map_err(|_| "a control session is already decided in this process".to_string())?;
     Ok(session)
+}
+
+/// The variable that gives a test session its own suite folder, apart from the installed apps.
+const SUITE_ROOT_ENV: &str = "RIGHTKIT_SUITE_ROOT";
+
+/// The engine a private dev entry attaches to, named by `engine_env` as an absolute path to a file.
+/// Refused unless the session has its own suite folder, without which it would meet the running
+/// `product`.
+pub fn isolated_engine(engine_env: &str, product: &str) -> Result<PathBuf, String> {
+    engine_in(engine_env, product, |name| std::env::var_os(name))
+}
+
+fn engine_in(
+    engine_env: &str,
+    product: &str,
+    var: impl Fn(&str) -> Option<OsString>,
+) -> Result<PathBuf, String> {
+    let absolute = |name: &str| match var(name).map(PathBuf::from) {
+        Some(path) if path.is_absolute() => Ok(Some(path)),
+        Some(_) => Err(format!("{name} is not an absolute path")),
+        None => Ok(None),
+    };
+    if absolute(SUITE_ROOT_ENV)?.is_none() {
+        return Err(format!(
+            "{SUITE_ROOT_ENV} is not set, so this session would meet the running {product}"
+        ));
+    }
+    match absolute(engine_env)? {
+        Some(engine) if engine.is_file() => Ok(engine),
+        Some(engine) => Err(format!("no engine at {}", engine.display())),
+        None => Err(format!("set {engine_env}")),
+    }
 }
 
 fn opened(launch: token::Launch) -> Opened {
@@ -126,6 +160,32 @@ fn decide(app: &str, token_var: Option<&str>) -> Result<Opened, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dev_entry_engine_needs_its_own_suite_folder_and_a_real_file() {
+        let here = std::env::current_exe().unwrap();
+        let root = here.parent().unwrap().to_path_buf();
+        let run = |suite: Option<&PathBuf>, engine: Option<&str>| {
+            engine_in("APP_ENGINE", "App", |name| match name {
+                SUITE_ROOT_ENV => suite.map(|p| p.clone().into_os_string()),
+                _ => engine.map(OsString::from),
+            })
+        };
+        let file = here.to_str().unwrap();
+        assert!(run(None, Some(file)).is_err_and(|e| e.ends_with("meet the running App")));
+        assert_eq!(
+            run(Some(&PathBuf::from("relative")), Some(file)),
+            Err("RIGHTKIT_SUITE_ROOT is not an absolute path".to_string())
+        );
+        assert_eq!(run(Some(&root), None), Err("set APP_ENGINE".to_string()));
+        assert_eq!(
+            run(Some(&root), Some("relative")),
+            Err("APP_ENGINE is not an absolute path".to_string())
+        );
+        assert!(run(Some(&root), Some(root.to_str().unwrap()))
+            .is_err_and(|e| e.starts_with("no engine at ")));
+        assert_eq!(run(Some(&root), Some(file)), Ok(here.clone()));
+    }
 
     // One test: the environment and the process-wide session are shared by every test here.
     #[test]

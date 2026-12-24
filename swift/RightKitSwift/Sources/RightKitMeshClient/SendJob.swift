@@ -82,6 +82,8 @@ public final class SendJob {
     }
 
     public private(set) var phase: Phase = .idle
+    /// The text being written for the computer.
+    public var draft = ""
     public private(set) var successes = 0
     public private(set) var failures = 0
     private var task: Task<Void, Never>?
@@ -116,6 +118,16 @@ public final class SendJob {
         } else {
             phase = .confirmText(text)
         }
+    }
+
+    public var canSendDraft: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// Sends the draft and empties it. A blank draft stays and nothing is sent.
+    public func sendDraft(to computer: Computer, client: any SendClient) {
+        guard canSendDraft else { return }
+        let text = draft
+        draft = ""
+        sendText(text, to: computer, client: client)
     }
 
     public func sendText(_ text: String, to computer: Computer, client: any SendClient) {

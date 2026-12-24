@@ -39,7 +39,7 @@ portable-pty = "=0.9.0"
 rightkit-agent-task-contract = { version = "0.1.6", path = "../rightkit-agent-task-contract", optional = true }
 rightkit-agent-task-journal = { version = "0.2.0", path = "../rightkit-agent-task-journal", default-features = false, optional = true }
 rightkit-app-host = { version = "0.1.0", path = "../rightkit-app-host" }
-rightkit-owner-approvals = { version = "0.1.4", path = "../rightkit-owner-approvals" }
+rightkit-owner-approvals = { version = "0.1.6", path = "../rightkit-owner-approvals" }
 rightkit-approvals = { version = "0.2.0", default-features = false, path = "../rightkit-approvals" }
 rightkit-agent-gateway = { version = "0.4.1", default-features = false, path = "../rightkit-agent-gateway" }
 rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }

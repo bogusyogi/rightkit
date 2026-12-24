@@ -2,6 +2,7 @@
 
 ## 0.1.6
 
+- Additive, moved from an app, not compiled: `task_cli::tool_name` and `TaskHost::admit`, asked before a command runs.
 - Fix: `task ask -- <text>` and `act` printed the help and sent nothing, with exit 0, when the text held `-h` or `--help`. Text after `--` is sent. Not compiled.
 - Additive, written, not compiled: `relay_task::{direct_envelope, direct_body, DirectAsk}` and `Principal::local_client`.
 - `task_cli::{CliError, Failure}` are now `rightkit-app-cli`'s `args::CliFailure` and `engine::Failure`, with the same fields and variants. Written, not compiled.

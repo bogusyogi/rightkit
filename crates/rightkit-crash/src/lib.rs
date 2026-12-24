@@ -75,6 +75,7 @@ pub use report::{CrashReport, CRASH_SCHEMA_VERSION};
 pub use retention::{prune, Retention};
 pub use summary::{
     contain_panics, panic_location, panic_log_line, report_place, window_error_log_line,
+    window_log_entry,
 };
 #[cfg(feature = "window-errors")]
 pub use window::{

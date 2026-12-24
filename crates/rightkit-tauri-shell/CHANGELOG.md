@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.8.24
+- Additive, moved from a host, not compiled: what a tester's or a hidden session changes. `session_launch::launch` (the main window at launch), `ShellBuilder::owner_session`, `CarryOn::focus_unless_hidden`, `FirstRun::skip_when`, `OwnedView::{only_when_hidden, owned_or_live}`, `owned_view::live_window_unless_hidden`, `NativeWindowOptions::awake_in_hidden_session`, `macos_dock::show_in_dock_with_icon`, `Notices::on_while_window_visible`, `lifecycle::{activation_in_session, takes_notices}`.
+- Additive, moved from a host, not compiled: `start_refusal::{Refusal, admit}` (feature `start-refusal`, which leaves `rk_shell_pick_file` and `rk_shell_pick_folder` unsupported) and `HostServicesBuilder::license_client_or_free` (feature `license`).
 - Additive, moved from a host, not compiled: `startup::{ParkMode::for_platform, hidden_run_needs_hub, exit_after_helper, exit_unless_started}`, `run_support::report_surface_ready_in`, `close_policy::DESKTOP_MAIN_HIDES_TO_TRAY`, `ForwardedLaunch::page_load_ready`, `Presentation::owner_reveal`, `LaunchHandoff::splash_closed` (macOS) and `HostServicesBuilder::update_or_log`.
 - Additive, moved from a host, not compiled: `blocking_task::{run, run_value}`, a command's work on the blocking pool with the join error named.
 - Security (feature `engine`): a failed `rk_shell_engine_call` or `rk_shell_engine_call_tagged` sent the engine's message to the webview unscrubbed. It is now scrubbed, and left out without feature `logs`. `details`, engine event frames and `hello` are unchanged. Not compiled or run.

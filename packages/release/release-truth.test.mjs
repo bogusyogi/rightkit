@@ -1,6 +1,34 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
-import { releaseChannelProblems, releaseIdentityProblems, releaseVersionProblems } from "./release-truth.mjs";
+import { localAppDataPath, releaseChannelProblems, releaseIdentityProblems, releaseVersionProblems, requireAppReleaseVersion } from "./release-truth.mjs";
+
+test("a module release config's version must be the app's package.json and Tauri one", (t) => {
+  const appRoot = mkdtempSync(path.join(os.tmpdir(), "rk-release-version-"));
+  t.after(() => rmSync(appRoot, { recursive: true, force: true }));
+  mkdirSync(path.join(appRoot, "src-tauri"));
+  const write = (file, version) => writeFileSync(path.join(appRoot, file), JSON.stringify({ version }));
+  const check = () => requireAppReleaseVersion({ appRoot, product: "Example", app: "example", version: "1.2.3" });
+  write("package.json", "1.2.3");
+  write("src-tauri/tauri.conf.json", "../package.json");
+  check();
+  write("src-tauri/tauri.conf.json", "1.2.2");
+  assert.throws(check, /right-release\.config\.mjs version 1\.2\.3: Tauri must use the package version/);
+  write("src-tauri/tauri.conf.json", "1.2.3");
+  write("package.json", "1.2.4");
+  assert.throws(check, /Release identity disagrees with package\.json/);
+});
+
+test("a path under %LOCALAPPDATA% takes the variable, else the Windows profile default under the home folder", (t) => {
+  const before = process.env.LOCALAPPDATA;
+  t.after(() => { if (before === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = before; });
+  process.env.LOCALAPPDATA = path.join(os.tmpdir(), "local");
+  assert.equal(localAppDataPath("Example", "example.exe"), path.join(os.tmpdir(), "local", "Example", "example.exe"));
+  delete process.env.LOCALAPPDATA;
+  assert.equal(localAppDataPath("Example"), path.join(os.homedir(), "AppData", "Local", "Example"));
+});
 
 const facts = (over = {}) => ({
   product: "Example",

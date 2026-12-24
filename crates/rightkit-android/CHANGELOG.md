@@ -2,6 +2,7 @@
 
 ## 0.3.10
 
+- Added, not compiled (bogusyogi/rightkit#2960): `applock.AppLockController.follow(activity)` locks on stop and asks once for each lock; `mesh.ChatThreadState.status(receiptWords)` and `statusIsError`; new `permission.PermissionRequest` with `PermissionState`, one runtime permission with its refusal. Moved out of an app; the words and views stay there. The gate now also runs the unit tests with `-Prightkit.mesh=true`.
 - `dictation`: new `Context.hasRecordPermission`, `Context.copyPlainText`, `DictationController.requestRecordFrom(intent, extra)` and `DictationController.follow(owner)`, moved out of HeardRight; the extra name and clip label come from the app. Not compiled or run yet.
 - Fixed: the autofill and Credential Manager activities now keep their windows out of screenshots, screen recordings and the recents thumbnail. A dialog has its own window: show it with the new `unlock.ScreenProtection.show`.
 - `unlock.SecretFields.harden` sets the password input type after single line, so the field stays masked.

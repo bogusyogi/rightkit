@@ -58,6 +58,10 @@ export interface DeviceKeySyncClient<S, D> {
   revoke(device: string): Promise<KeyRevokeAnswer>;
 }
 
+/** A lost key is replaced only where another computer holds it and this one does not. */
+export const offersKeyReplace = (keyElsewhere: boolean, status: { keyEnrolled: boolean } | null): boolean =>
+  keyElsewhere && status?.keyEnrolled === false;
+
 export function useDeviceKeySync<S, D>(client: DeviceKeySyncClient<S, D>) {
   const latest = useRef(client);
   latest.current = client;

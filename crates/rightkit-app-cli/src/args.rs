@@ -222,6 +222,14 @@ impl std::fmt::Display for BadArgument {
     }
 }
 
+/// Whether a command line asks for help: nothing at all, the word `help` first, or `--help` or
+/// `-h` anywhere.
+pub fn help_asked(args: &[String]) -> bool {
+    args.is_empty()
+        || args.first().is_some_and(|a| a == "help")
+        || args.iter().any(|a| a == "--help" || a == "-h")
+}
+
 /// The value of the option `name` as a whole number.
 pub fn whole_number(name: &str, text: &str) -> Result<i64, BadArgument> {
     text.parse().map_err(|_| BadArgument::NotNumber {
@@ -345,4 +353,24 @@ pub fn take_machine_flag(arguments: &mut Vec<String>, literal_commands: &[&str])
         position > literal_from || a != "--json"
     });
     machine
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn help_is_asked_by_an_empty_line_the_first_word_or_a_flag() {
+        let words = |line: &str| {
+            line.split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        for asked in ["", "help", "read a.txt --help", "-h"] {
+            assert!(help_asked(&words(asked)), "{asked}");
+        }
+        for not_asked in ["read a.txt", "find help"] {
+            assert!(!help_asked(&words(not_asked)), "{not_asked}");
+        }
+    }
 }

@@ -239,6 +239,21 @@ impl Dock {
     }
 }
 
+/// [`set_policy_with_icon`] for an app that has just shown a window: a regular app with its Dock
+/// icon, except in a hidden session.
+#[cfg(feature = "companion")]
+pub fn show_in_dock_with_icon<R: Runtime>(
+    app: &AppHandle<R>,
+    icon: &'static str,
+    failed: fn(&str, tauri::Error),
+) {
+    let policy = match crate::lifecycle::activation_in_session(crate::lifecycle::qa_hidden()) {
+        crate::lifecycle::Activation::Accessory => tauri::ActivationPolicy::Accessory,
+        crate::lifecycle::Activation::Regular => tauri::ActivationPolicy::Regular,
+    };
+    set_policy_with_icon(app, policy, icon, failed);
+}
+
 /// Sets the activation policy on the GUI thread, unchanged or not, and gives a regular app the
 /// Dock icon from the resource `icon` (an unbundled binary has none of its own).
 #[cfg(feature = "companion")]

@@ -15,10 +15,15 @@ use crate::{Allowance as SpendAllowance, Ledger, ReserveOptions, SpendError};
 
 mod approval;
 mod cli;
+mod command_approval;
 mod host;
 mod mandates;
 
 pub use cli::{engine_code, run, Cli};
+pub use command_approval::{
+    EngineApproval, Unapproved, APPROVE_COMMIT_METHOD, APPROVE_OUTCOME_METHOD,
+    APPROVE_REQUEST_METHOD,
+};
 pub use host::{BudgetHost, SWITCH_DEFAULT};
 pub use mandates::{Mandates, Payable, MANDATE_SIGNATURE_KIND};
 

@@ -10,4 +10,13 @@ final class ScrollFollowTests: XCTestCase {
         XCTAssertEqual(BottomDistance.isNear(away, after: old, within: 80), false)
         XCTAssertNil(BottomDistance.isNear(BottomDistance(distance: 300, contentHeight: 800), after: old, within: 80))
     }
+
+    func testTheConversationFollowsTheReaderWhoIsAtTheEnd() {
+        XCTAssertTrue(ConversationEnd.followsTurns(previousCount: 0, atEnd: false))
+        XCTAssertFalse(ConversationEnd.followsTurns(previousCount: 3, atEnd: false))
+        XCTAssertTrue(ConversationEnd.followsTurns(previousCount: 3, atEnd: true))
+        XCTAssertTrue(ConversationEnd.followsReply(underWay: true, atEnd: true))
+        XCTAssertFalse(ConversationEnd.followsReply(underWay: true, atEnd: false))
+        XCTAssertFalse(ConversationEnd.followsReply(underWay: false, atEnd: true))
+    }
 }

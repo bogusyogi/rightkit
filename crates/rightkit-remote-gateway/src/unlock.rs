@@ -921,6 +921,88 @@ pub fn recovery_action(repair: bool, new_pin: Option<&str>) -> String {
     ))
 }
 
+/// The hub's PIN recovery: nothing is asked without an attached engine (`resident`; `detached` is
+/// that refusal); `sign` is given the action the
+/// signature commits to ([`recovery_action`] for this new PIN, nothing repaired) and the PIN, and
+/// answers the parameters of `remote.security.recover`, which `send` carries.
+pub async fn hub_pin_recovery<T, Signed, Sent>(
+    resident: bool,
+    detached: &str,
+    pin: String,
+    sign: impl FnOnce(String, String) -> Signed,
+    send: impl FnOnce(Value) -> Sent,
+) -> std::result::Result<T, String>
+where
+    Signed: Future<Output = std::result::Result<Value, String>>,
+    Sent: Future<Output = std::result::Result<T, String>>,
+{
+    if !resident {
+        return Err(detached.to_string());
+    }
+    let action = recovery_action(false, Some(&pin));
+    let params = sign(action, pin).await?;
+    send(params).await
+}
+
+#[cfg(test)]
+mod hub_recovery_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    fn ready<F: Future>(future: F) -> F::Output {
+        match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(output) => output,
+            Poll::Pending => panic!("the steps of this test never wait"),
+        }
+    }
+
+    fn recover(resident: bool, signs: bool) -> (Vec<String>, std::result::Result<Value, String>) {
+        let order = RefCell::new(Vec::new());
+        let done = ready(hub_pin_recovery(
+            resident,
+            "no engine",
+            "1234".to_string(),
+            |action, pin| {
+                order.borrow_mut().push(format!("sign {action} {pin}"));
+                async move {
+                    if signs {
+                        Ok(Value::from("signed"))
+                    } else {
+                        Err("declined".to_string())
+                    }
+                }
+            },
+            |params| {
+                order.borrow_mut().push("send".to_string());
+                async move { Ok(params) }
+            },
+        ));
+        (order.into_inner(), done)
+    }
+
+    #[test]
+    fn recovery_is_gated_then_signed_then_sent() {
+        let signed = format!("sign {} 1234", recovery_action(false, Some("1234")));
+        assert_eq!(
+            recover(true, true),
+            (
+                vec![signed.clone(), "send".to_string()],
+                Ok(Value::from("signed"))
+            )
+        );
+        assert_eq!(
+            recover(true, false),
+            (vec![signed], Err("declined".to_string()))
+        );
+        assert_eq!(
+            recover(false, true),
+            (Vec::new(), Err("no engine".to_string()))
+        );
+    }
+}
+
 /// The engine's `remote.security.recover.challenge`: a fresh single-use challenge, valid
 /// `RECOVERY_VALID` seconds, for owner app to sign (`approval_sig` v1, kind `recover`, request the
 /// challenge, action `recovery_action`, client the `client` returned here). Engine only.

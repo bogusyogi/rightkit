@@ -68,6 +68,17 @@ public struct RightKitSettingAccess<Owner: AnyObject> {
         return Self(get: one.get, set: { one.set($0, $1 is NSNull ? "" : $1) }, options: allowed)
     }
 
+    /// Either `fallback` or one id, for a host that keeps it as an optional: writing `fallback` chooses nil.
+    public static func idOr(
+        _ fallback: String, get chosen: @escaping (Owner) -> String?, set choose: @escaping (Owner, String?) -> Void
+    ) -> Self {
+        Self(get: { chosen($0) ?? fallback }, set: { owner, value in
+            guard let id = value as? String else { return false }
+            choose(owner, id == fallback ? nil : id)
+            return true
+        })
+    }
+
     public static func choice<Choice: RawRepresentable & CaseIterable>(
         _ path: ReferenceWritableKeyPath<Owner, Choice>
     ) -> Self where Choice.RawValue == String {

@@ -363,6 +363,25 @@ impl HostServicesBuilder {
         self.service(ServiceId::LICENSE, trust, LicenseHostService::new(client))
     }
 
+    /// [`HostServicesBuilder::license_client`] for a client that may not have started: the failure
+    /// goes to `unavailable`, no licence service is registered, so its commands answer
+    /// `unsupported`, and the app still runs as a free install.
+    #[cfg(feature = "license")]
+    pub fn license_client_or_free(
+        self,
+        trust: ServiceTrust,
+        client: Result<rightkit_license::LicenseClient, String>,
+        unavailable: impl FnOnce(String),
+    ) -> Self {
+        match client {
+            Ok(client) => self.license_client(trust, client),
+            Err(error) => {
+                unavailable(error);
+                self
+            }
+        }
+    }
+
     /// Register the Pro bridge behind the five `pro_bridge_*` commands (feature `pro-bridge`); the
     /// trust's actions are the command names without the `pro_bridge_` prefix. Trust the window that
     /// shows the Apple-devices setting; a registered content webview is refused regardless. The app
@@ -688,6 +707,19 @@ mod host_services_tests {
 
     fn values(snapshot: &SettingsSnapshot) -> &serde_json::Map<String, Value> {
         snapshot.values.as_object().unwrap()
+    }
+
+    #[cfg(feature = "license")]
+    #[test]
+    fn a_licence_client_that_did_not_start_registers_nothing_and_is_reported() {
+        let mut said = None;
+        let builder = crate::host::HostServices::builder().license_client_or_free(
+            crate::host::ServiceTrust::for_labels(["main"]),
+            Err("no store".to_string()),
+            |error| said = Some(error),
+        );
+        assert_eq!(said.as_deref(), Some("no store"));
+        assert!(!builder.slots.contains_key(&crate::host::ServiceId::LICENSE));
     }
 
     // ---- settings bridge ----------------------------------------------------------------------
