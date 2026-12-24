@@ -19,6 +19,11 @@ public final class RightKitClaudeAccountWatcher {
         self.onSwitch = onSwitch
     }
 
+    /// Where Claude Desktop keeps the signed-in account, under `home`.
+    public nonisolated static func defaultConfigURL(home: URL) -> URL {
+        RightKitClaudeDesktopSessionIndex.supportFolder(home: home).appendingPathComponent("config.json")
+    }
+
     public func start() {
         guard timer == nil else { return }
         lastAccount = Self.account(at: configURL)
