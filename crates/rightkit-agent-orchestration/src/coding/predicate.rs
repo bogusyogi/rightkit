@@ -10,12 +10,23 @@ use regex::Regex;
 use rightkit_agent_engine_protocol::{CompletionPredicateResult, DoneWhenPredicate};
 
 /// A count of no failures, as test and build summaries print it. What may stand before the `0`
-/// is listed so that `10 failed`, `1.0 failed` and `shard 0 failed` stay failures.
+/// is listed so that `10 failed`, `1.0 failed`, `:0 failed` and `shard 0 failed` stay failures.
 static ZERO_FAILURES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?m)(^|[;,:(|]|\.[ \t]|\b(?:found|with|passed(?: and)?|errors and))[ \t]*0 (?:failed\b|errors\b|error\(s\))",
+        r"(?m)(^|[;,:][ \t]|[(|]|\.[ \t]|\b(?:found|with|passed(?: and)?))[ \t]*0 (?:(?:tests )?failed\b|errors\b|error\(s\))",
     )
     .expect("static regex")
+});
+
+/// The same count written `Failed: 0`. It must also end there: `write failed: 0 bytes` stays.
+static ZERO_FAILED_LABEL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)(^|[;,.|-][ \t]+|\()[ \t]*failed:[ \t]+0([,;|)]|\.?[ \t\r]*$)")
+        .expect("static regex")
+});
+
+/// A count of one or more errors, which "tests pass" refuses even beside `0 failed`.
+static SOME_ERRORS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b[1-9][0-9,]* errors?\b|\berrors?:[ \t]*0*[1-9]").expect("static regex")
 });
 
 /// Context available to predicate evaluation.
@@ -46,10 +57,14 @@ impl PredicateEvaluator {
         if let Some(needle) = p.strip_prefix("contains:") {
             return out.contains(needle.trim());
         }
-        let failures = ZERO_FAILURES.replace_all(&out, "${1}");
+        let counts = ZERO_FAILURES.replace_all(&out, "${1}");
+        let failures = ZERO_FAILED_LABEL.replace_all(&counts, "${1}${2}");
         match p.as_str() {
             "tests pass" | "tests_pass" | "tests passing" => {
-                ctx.success && !failures.contains("failed") && !failures.contains("error[")
+                ctx.success
+                    && !failures.contains("failed")
+                    && !failures.contains("error[")
+                    && !SOME_ERRORS.is_match(&out)
             }
             "exit 0" | "exit_zero" | "exit code 0" => {
                 ctx.exit_code.map(|c| c == 0).unwrap_or(ctx.success)
@@ -227,6 +242,10 @@ mod tests {
             "Found 0 errors.",
             "0 errors, 2 warnings",
             "    0 Error(s)",
+            "100% tests passed, 0 tests failed out of 12",
+            "0 tests failed",
+            "Failed: 0",
+            "Passed!  - Failed:     0, Passed:    12",
         ] {
             for predicate in ["tests pass", "no_errors"] {
                 assert!(
@@ -240,6 +259,12 @@ mod tests {
             "shard 0 failed",
             "release 1.0 failed",
             "0 failed; 1 failed",
+            "bind 127.0.0.1:0 failed: address in use",
+            "3 errors and 0 failed",
+            "2 passed, 0 failed, 3 errors",
+            "Tests run: 5, Failures: 0, Errors: 2",
+            "write failed: 0 bytes written",
+            "Failed: 10",
         ] {
             for predicate in ["tests pass", "no_errors"] {
                 assert!(

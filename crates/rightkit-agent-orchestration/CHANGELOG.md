@@ -2,7 +2,7 @@
 
 ## 0.2.0
 
-- A task whose done condition was "tests pass" or "no errors" failed on a summary such as "12 passed; 0 failed" or "0 errors". A count of no failures is now read as a pass. Not compiled.
+- A task whose done condition was "tests pass" or "no errors" failed on a summary such as "12 passed; 0 failed" or "0 errors". A count of no failures is now read as a pass, and "tests pass" refuses a count of errors. Not compiled.
 - Data loss fixed: `coding::supervision::enter_worktree` no longer resets an existing branch (`git worktree add -B`), which left its unpushed commits in the reflog alone. An existing branch is checked out where it stands. A `base_ref` for one is refused, and so is a name that differs from an existing branch only in case.
 - Data loss fixed: `exit_worktree` with `cleanup` no longer forces the removal. A checkout is kept when `unsaved_work` (new) finds something in it: changed or untracked files, an unfinished rebase or merge, commits it made that are on no branch, tag or remote, or another worktree. When the folder is gone already, git's entry for it goes too, unless it is the last name of such a commit or of an unfinished operation. Files git ignores are still removed with it.
 - Breaking: `enter_worktree` returns `EnteredWorktree` (`created` is false for a checkout that was already there), `exit_worktree` returns `WorktreeExit`, `plan_enter` takes `branch_exists`, `GitWorktreeExecutor::run` returns `GitOutput`; `plan_exit` and `WorktreeExitPlan` are gone.

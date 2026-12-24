@@ -9,7 +9,8 @@
 //!   was not ticking: `Skip` drops them, `Coalesce` runs once for all of them, `CatchUp` runs each.
 //! * Cron times are matched on the zone's wall clock. A wall time that falls in a clock gap
 //!   (spring forward) runs once, at the first minute after the gap; a wall time that occurs twice
-//!   (fall back) runs once, at its first occurrence.
+//!   (fall back) runs once, at its first occurrence, unless the hour field is a wildcard: such a
+//!   schedule runs through both hours.
 //! * Nothing is scheduled until the host confirms it: a schedule with `confirmed == false` is
 //!   never claimed and its cursor never moves.
 //!
@@ -480,6 +481,11 @@ pub fn cron_due(expr: &str, zone: &str, after: i64, through: i64) -> Result<Vec<
     let zone = normalize_time_zone(zone)?;
     // A malformed expression fails even when no minute is in range.
     cron_matches_local_minute(expr, 0)?;
+    // "Every hour" counts real hours, so a wildcard hour also runs in the repeated one.
+    let every_hour = expr
+        .split_whitespace()
+        .nth(1)
+        .is_some_and(|hour| hour.starts_with('*'));
     let mut out = Vec::new();
     let mut prev = time_zone_offset_minutes_at(&zone, after)?;
     for u in (after + 1)..=through {
@@ -494,11 +500,11 @@ pub fn cron_due(expr: &str, zone: &str, after: i64, through: i64) -> Result<Vec<
             if hit {
                 out.push(u);
             }
-        } else if !is_second_occurrence(&zone, u, cur)?
+        } else if (every_hour || !is_second_occurrence(&zone, u, cur)?)
             && cron_matches_local_minute(expr, u + i64::from(cur))?
         {
-            // Overlap: the second pass through a repeated wall minute is skipped above, so a time
-            // that occurs twice runs once, at its first occurrence.
+            // Overlap: the second pass through a repeated wall minute is skipped above, so a set
+            // time that occurs twice runs once, at its first occurrence.
             out.push(u);
         }
         prev = cur;
@@ -509,6 +515,18 @@ pub fn cron_due(expr: &str, zone: &str, after: i64, through: i64) -> Result<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_set_hour_skips_the_repeated_hour() {
+        // New York, 7 November 2027: 05:45 UTC is the first 01:45, and 06:00 the second 01:00.
+        let at_0545 = 1_825_565_400 / 60 + 15;
+        let due = |expr| cron_due(expr, "America/New_York", at_0545, at_0545 + 75).expect(expr);
+        assert_eq!(
+            due("*/15 * * * *"),
+            [15, 30, 45, 60, 75].map(|minutes| at_0545 + minutes)
+        );
+        assert!(due("30 1 * * *").is_empty());
+    }
 
     #[test]
     fn a_zone_the_service_accepts_is_one_the_runner_runs() {
