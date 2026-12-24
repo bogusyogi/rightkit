@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -95,6 +95,73 @@ test("an upgrade replaces a symlinked completion file without writing through it
   assert.ok(!lstatSync(completion).isSymbolicLink());
   assert.ok(!existsSync(stale));
   assert.ok(existsSync(outside));
+});
+
+test("a listed path under a folder link that leads out of the prefix survives upgrade and uninstall", onLinux, () => {
+  const { prefix, script, manifest } = installed();
+  const outside = temp();
+  const kept = join(outside, "keep");
+  writeFileSync(kept, "mine");
+  symlinkSync(outside, join(prefix, "lib"));
+  writeFileSync(manifest, `${prefix}/lib/keep\n`);
+  const upgraded = sh(script, ["--prefix", prefix]);
+  assert.equal(upgraded.status, 0, upgraded.stderr);
+  assert.ok(existsSync(kept));
+  writeFileSync(manifest, `${prefix}/lib/keep\n`);
+  const removed = sh(script, ["--uninstall", "--prefix", prefix]);
+  assert.equal(removed.status, 0, removed.stderr);
+  assert.match(removed.stdout, /skipping/);
+  assert.ok(existsSync(kept));
+});
+
+test("install refuses a destination folder that leads out of the prefix and writes nothing", onLinux, () => {
+  const prefix = join(temp(), "prefix");
+  const outside = temp();
+  mkdirSync(join(prefix, "share"), { recursive: true });
+  symlinkSync(outside, join(prefix, "share", "zsh"));
+  const result = sh(join(unpacked(), "install.sh"), ["--prefix", prefix]);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /leads outside/);
+  assert.deepEqual(readdirSync(outside), []);
+  assert.ok(!existsSync(join(prefix, "bin")));
+});
+
+test("uninstall refuses a manifest folder that leads out of the prefix", onLinux, () => {
+  const { prefix, script } = installed();
+  const moved = join(temp(), "demo");
+  renameSync(join(prefix, "share", "demo"), moved);
+  symlinkSync(moved, join(prefix, "share", "demo"));
+  const result = sh(script, ["--uninstall", "--prefix", prefix]);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /leads outside/);
+  assert.ok(existsSync(join(moved, "install-manifest")));
+  assert.ok(existsSync(join(prefix, "bin", "demo")));
+});
+
+test("a prefix that is itself a link installs and uninstalls", onLinux, () => {
+  const real = temp();
+  const prefix = join(temp(), "link");
+  symlinkSync(real, prefix);
+  const script = join(unpacked(), "install.sh");
+  const result = sh(script, ["--prefix", prefix]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(existsSync(join(real, "bin", "demo")));
+  assert.equal(sh(script, ["--uninstall", "--prefix", prefix]).status, 0);
+  assert.ok(!existsSync(join(real, "bin", "demo")));
+});
+
+test("a destination that is a link to a folder is replaced, not written into", onLinux, () => {
+  const { prefix, script, manifest } = installed();
+  const outside = temp();
+  const destinations = [join(prefix, "share", "zsh", "site-functions", "_demo"), join(prefix, "bin", "demo"), manifest];
+  for (const destination of destinations) {
+    rmSync(destination);
+    symlinkSync(outside, destination);
+  }
+  const result = sh(script, ["--prefix", prefix]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readdirSync(outside), []);
+  for (const destination of destinations) assert.ok(lstatSync(destination).isFile(), destination);
 });
 
 test("a wrong or empty checksum stops before anything is written", onLinux, () => {

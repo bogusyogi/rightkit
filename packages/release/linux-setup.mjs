@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
@@ -109,6 +109,8 @@ export function setup({ root, home = homedir(), arch = process.arch, run, fetchT
   if (pins.pnpm && probe("pnpm", ["--version"]) !== pins.pnpm) {
     log(`pnpm ${pins.pnpm}`);
     if (dryRun || probe("corepack", ["--version"])) {
+      // corepack resolves the folder's real path and fails when it is absent.
+      if (!dryRun) mkdirSync(bin, { recursive: true });
       sh("corepack", ["enable", "--install-directory", bin]);
       sh("corepack", ["prepare", `pnpm@${pins.pnpm}`, "--activate"]);
     } else sh("npm", ["install", "-g", `pnpm@${pins.pnpm}`, "--prefix", join(home, ".local")]);
@@ -116,7 +118,7 @@ export function setup({ root, home = homedir(), arch = process.arch, run, fetchT
   if (pins.rust) {
     if (!probe("rustup", ["--version"])) {
       log("rustup");
-      sh("sh", ["-c", "curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path"]);
+      sh("sh", ["-c", "curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none"]);
     }
     log(`Rust ${pins.rust}`);
     sh("rustup", ["toolchain", "install", "--profile", "minimal"]);

@@ -668,7 +668,7 @@ enforcement. D4 is ratified; pending activation does not mean pending ratificati
 
 ## Linux install tarball (`linux-installer.mjs`)
 
-`node linux-installer.mjs --config <installer.json> --binary <file> [--out <dir>]` writes `<name>-<version>-linux-<arch>.tar.gz` and its `.sha256`, holding `bin/<name>`, `install.sh`, `LICENSE` and `README.txt`. The config is closed: `name`, `title`, `kept` (what an uninstall leaves), `next` (the command to run after installing), `docs`, `completions` (the program answers `completion bash|zsh|fish`), `license` and `out` (both relative to the config). `install.sh` installs, upgrades and uninstalls by its manifest, and never removes a path outside its prefix.
+`node linux-installer.mjs --config <installer.json> --binary <file> [--out <dir>]` writes `<name>-<version>-linux-<arch>.tar.gz` and its `.sha256`, holding `bin/<name>`, `install.sh`, `LICENSE` and `README.txt`. The config is closed: `name`, `title`, `kept` (what an uninstall leaves), `next` (the command to run after installing), `docs`, `completions` (the program answers `completion bash|zsh|fish`), `license` and `out` (both relative to the config). `install.sh` installs, upgrades and uninstalls by its manifest. It writes and removes nothing in a folder whose real path is outside the real prefix: a folder link that leads out of it is refused, while a prefix that is itself a link works.
 
 `rightkit-linux-setup --config <json> [--no-apt]` reads `packageDir` (the folder whose `package.json` pins Node and pnpm), `apt`, `systemNode` and `chromiumFrom`.
 
