@@ -125,12 +125,14 @@ export function reducer(state: RunChangesState, action: RunChangesAction): RunCh
       for (const entry of action.payload.entries) {
         stages.set(entry.mutationId, entry.stage);
       }
+      // A diff already shown stays until the pane has read it again.
+      const listed = new Set(action.payload.entries.map((entry) => entry.path));
       return {
         ...state,
         inventory: action.payload,
         summary: action.summary,
         stages,
-        diffByPath: new Map(),
+        diffByPath: new Map([...state.diffByPath].filter(([path]) => listed.has(path))),
         loading: false,
         lastError: null,
         cardExpanded: false,

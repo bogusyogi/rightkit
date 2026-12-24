@@ -228,3 +228,12 @@ fn macos_media_key_maps_catalog_tokens() {
     );
     assert_eq!(macos_media_key("cmd+c"), None);
 }
+
+#[test]
+fn the_detail_names_the_chords() {
+    let chords = ["shift+end".to_string(), "ctrl+c".to_string()];
+    assert_eq!(
+        key_detail(2, &chords, Some("Copy line")),
+        r#"2 chord(s)  chords=shift+end|ctrl+c  desc=Some("Copy line")"#
+    );
+}

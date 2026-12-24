@@ -288,6 +288,11 @@ pub(super) fn session_qualification(s: &Session) -> Result<QualificationReport, 
     Ok(qualify(&snapshot(&w, s.spi)?, Platform::Mac))
 }
 
+/// Whether this thread may message the session's window.
+pub(super) fn thread_check() -> Result<(), OffscreenError> {
+    main_thread()
+}
+
 pub(super) fn end(s: Session) -> Result<(), OffscreenError> {
     main_thread()?;
     let mut w = MacWindow(s.window);

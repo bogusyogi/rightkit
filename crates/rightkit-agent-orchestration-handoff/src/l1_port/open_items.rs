@@ -105,6 +105,24 @@ fn run(program: &str, args: &[&str], dir: Option<&Path>) -> Result<String, Strin
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// A read that can start no program the repository's config names.
+fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
+    let options = rightkit_child_process::CaptureOptions::new()
+        .timeout(std::time::Duration::from_secs(60))
+        .stdout_cap(16 * 1024 * 1024)
+        .stderr_cap(64 * 1024);
+    let output = rightkit_child_process::run_git_read(repo, args, &options)
+        .map_err(|error| format!("cannot run git: {error}"))?;
+    if output.timed_out || !output.status.success() {
+        return Err(format!(
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr.bytes).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout.bytes).into_owned())
+}
+
 fn repo_name(repo: &Path) -> String {
     let canonical = repo.canonicalize().unwrap_or_else(|_| repo.to_path_buf());
     let name = canonical
@@ -117,13 +135,12 @@ fn repo_name(repo: &Path) -> String {
 fn git_rows(repo: &Path) -> Result<Vec<OpenItem>, String> {
     let shown = repo.display().to_string();
     let name = repo_name(repo);
-    let status = run("git", &["status", "--porcelain=v1"], Some(repo))
-        .map_err(|e| format!("repository {shown}: {e}"))?;
+    let status =
+        git(repo, &["status", "--porcelain=v1"]).map_err(|e| format!("repository {shown}: {e}"))?;
     let dirty = status.lines().filter(|l| !l.trim().is_empty()).count();
-    let unpushed = run(
-        "git",
+    let unpushed = git(
+        repo,
         &["log", "--branches", "--not", "--remotes", "--oneline"],
-        Some(repo),
     )
     .map_err(|e| format!("repository {shown}: {e}"))?;
     let unpushed = unpushed.lines().filter(|l| !l.trim().is_empty()).count();

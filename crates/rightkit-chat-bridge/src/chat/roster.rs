@@ -1453,6 +1453,12 @@ pub fn local_session_by_id(store: &Store, id: &str) -> Option<LocalSession> {
         let hook = super::codex_hook::valid_hook_harness(&record.kind);
         if !hook || store.harness_chats(&record.kind) {
             let mut session = registered_row(&record);
+            if record.kind == super::antigravity::KIND {
+                // As the listing: the index's row, held by the registered process.
+                let mut found = vec![session];
+                super::antigravity::add_sessions(&mut found, terminal);
+                return found.into_iter().next();
+            }
             if hook {
                 apply_hook_state(&mut session);
             }
