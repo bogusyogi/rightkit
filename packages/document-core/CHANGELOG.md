@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- Added: `localOnlyPrintMarkup` strips script and every network load from a file's content before it is printed.
 - **Breaking**: themes, accents, fonts and text sizes come from the host: `configureDocumentAppearance()` once at startup, then `documentThemes()`, `accentPresets()`, `bundledFonts()`, `fontSizes()` and `defaultThemeId()`. `THEMES`, `BASE_THEME_IDS`, `ACCENT_PRESETS`, `BUNDLED_FONTS`, `FONT_SIZES`, `DEFAULT_DARK` and `DEFAULT_LIGHT` are gone. Without configuration there is one neutral light and one dark theme with system fonts.
 - `writeDocumentBytes` takes the digest of the file the edit started from and answers the digest of what it wrote; `FileFingerprint` has `sourceSha256`; new `fileFingerprintWithDigest`. Needs the `rightkit-document-workspace` 0.4.0 crate: an older host answers nothing and the call fails.
 

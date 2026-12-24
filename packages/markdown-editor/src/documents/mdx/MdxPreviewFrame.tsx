@@ -28,7 +28,7 @@ import { formatFromPath } from "@rightkit/document-core/documents/types";
 import { logEvent, logError } from "@rightkit/document-core/state/diagnostics";
 import { errorMessage } from "@rightkit/document-core/state/errors";
 import { toast } from "@rightkit/platform-ui/headless";
-import { printHtmlMarkup } from "@rightkit/document-core/app/documentPrinting";
+import { localOnlyPrintMarkup, printHtmlMarkup } from "@rightkit/document-core/app/documentPrinting";
 import { acquireResource } from "@rightkit/document-core/app/resourceCensus";
 import { usePreviewFrameSrc } from "@rightkit/document-core/documents/preview/usePreviewFrameSrc";
 import { documentEvent } from "@rightkit/document-core/host";
@@ -152,6 +152,9 @@ export function MdxPreviewFrame({
     modules: Record<string, CompiledMdxModule>;
   } | null>(null);
   const [frameLoaded, setFrameLoaded] = useState(false);
+  // The frame runs the file's own script and can post print content whenever it likes, so a reply
+  // counts only while the app's own print request is waiting, and only once.
+  const printRequestedRef = useRef(false);
 
   const debouncedSource = useDebouncedValue(source, 150);
   const builtSrcDoc = useMemo(() => buildIframeSrcDoc(sessionId), [sessionId]);
@@ -171,6 +174,7 @@ export function MdxPreviewFrame({
     const onPrint = (event: Event) => {
       if (!active || !printPreview || !iframeRef.current) return;
       event.preventDefault();
+      printRequestedRef.current = true;
       // Ask the frame for its rendered markup rather than printing it directly: the iframe is pinned
       // to the on-screen content-pane box, so contentWindow.print() would paginate against that fixed
       // viewport, not the full document (the isMdxPrintContent branch above handles the reply).
@@ -183,6 +187,7 @@ export function MdxPreviewFrame({
   // ── Compile: debounce source → call mdxCompiler → post the function-body to the iframe.
   useEffect(() => {
     let cancelled = false;
+    printRequestedRef.current = false;
     setCompileState({ phase: "compiling" });
     setRuntimeError(null);
     setCompiledBundle(null);
@@ -279,7 +284,9 @@ export function MdxPreviewFrame({
       // The frame replied to postMdxPrint with its own serialized document — print THAT in-flow
       // instead of the frame's viewport-sized iframe box (see mdxProtocol.ts for the rationale).
       if (isMdxPrintContent(data, sessionId)) {
-        void printHtmlMarkup(data.html).then((printed) => {
+        if (!printRequestedRef.current) return;
+        printRequestedRef.current = false;
+        void printHtmlMarkup(localOnlyPrintMarkup(data.html)).then((printed) => {
           if (printed) return;
           logError("print:failed");
           toast("Couldn't open print dialog", "error");
