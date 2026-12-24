@@ -86,6 +86,7 @@ pub mod bounded;
 mod browser_address;
 pub mod browser_tools;
 pub mod chat;
+pub mod chat_phone;
 pub mod chat_start;
 pub mod chat_term;
 pub mod clipboard;

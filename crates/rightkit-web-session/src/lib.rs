@@ -21,7 +21,9 @@
 //! Written, not compiled, not run (added 2026-10-23, #460).
 
 pub mod agent_tools;
+pub mod cli;
 mod driver;
+mod phone_call;
 mod watchdog;
 
 use std::path::{Path, PathBuf};

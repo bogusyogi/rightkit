@@ -2,6 +2,7 @@
 
 ## 0.1.3
 - Data loss fixed: `Service::sync_rows` is refused while the profile may not be used. It answered an empty list, which sync took for the deletion of every entry on every computer.
+- `cli`: the `profile card` and `profile propose` options as request params, from the app; written, not compiled.
 
 - Additive, from Prana. The `service` module: the `profile.*` methods, sync rows and card text over an app's profile folder. The app implements `Host` (folder, switches, owner approval, specialist grants) and passes its wording, client labels and interview questions (`ServiceConfig`).
 
