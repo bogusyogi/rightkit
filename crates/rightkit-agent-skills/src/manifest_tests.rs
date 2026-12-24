@@ -293,8 +293,50 @@ body\n";
             "disallowed_tools:\n  - name: shell",
             "disallowed_tools:\n  shell",
             "disallowed_tools: [shell,",
+            "disallowed_tools: [shell] [write_file]",
+            "disallowed_tools: [\"shell\" \"write_file\"]",
+            "disallowed_tools: \"shell\", \"write_file\"",
+            "disallowed_tools: \"shell",
+            "disallowed_tools: shell,\n  write_file",
+            "disallowed_tools: |\n  shell\n  write_file",
+            "disallowed_tools:\n  - \"shell\" \"write_file\"",
         ] {
             assert!(skill(unreadable).is_err(), "{unreadable}");
+        }
+    }
+
+    #[test]
+    fn a_quoted_list_over_several_lines_keeps_every_name() {
+        for limits in [
+            "disallowed_tools: [\n\"shell\",\n\"write_file\"\n]",
+            "disallowed_tools: [ # no writes\n  'shell', # one\n  'write_file' # two\n] # end",
+            "disallowed_tools: [\"shell\", \"write_file\"] # never",
+        ] {
+            let m = SkillManifest::from_markdown(&format!(
+                "---\nname: s\ndescription: d\n{limits}\n---\nbody"
+            ))
+            .unwrap();
+            assert_eq!(
+                m.effects.disallowed_tools,
+                vec!["shell", "write_file"],
+                "{limits}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_value_above_a_deny_list_does_not_take_it_in() {
+        for above in [
+            "argument-hint: [pr] or all",
+            "argument-hint: \"pr\" or all",
+            "argument-hint: [pr",
+            "argument-hint: \"pr",
+        ] {
+            let text = format!(
+                "---\nname: s\ndescription: d\n{above}\ndisallowed_tools: [shell]\nauthor: \"me]\"\n---\nbody"
+            );
+            let m = SkillManifest::from_markdown(&text).unwrap();
+            assert_eq!(m.effects.disallowed_tools, vec!["shell"], "{above}");
         }
     }
 

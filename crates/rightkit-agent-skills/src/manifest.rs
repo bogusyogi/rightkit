@@ -13,7 +13,7 @@ use thiserror::Error;
 
 use crate::trigger::{TriggerBinder, TriggerError};
 use parser::{
-    default_skill_priority, extract_frontmatter, fold_yaml_multiline, parse_gate_mode,
+    default_skill_priority, extract_frontmatter, fold_yaml_multiline, is_whole, parse_gate_mode,
     parse_inline_list, parse_known_lifecycle, parse_skill_category, parse_skill_lifecycle,
     split_yaml, strip_comment, unquote,
 };
@@ -290,20 +290,22 @@ impl SkillManifest {
                 continue;
             };
             let key = k.trim();
-            let v = unquote(v.trim());
-            // A tool or path limit that cannot be read must not become an empty one.
-            if is_limit_key(key) {
+            let limit = is_limit_key(key);
+            // A limit loses its comment before its quotes.
+            let written = if limit { strip_comment(v) } else { v.trim() };
+            let v = unquote(written);
+            // A tool or path limit that cannot be read must not become an empty or partial one.
+            if limit {
                 let value = strip_comment(&v);
-                let unclosed = value.starts_with('[') && !value.ends_with(']');
-                let nested = value.is_empty()
-                    && lines[at + 1..]
-                        .iter()
-                        .find(|next| !next.trim().is_empty() && !next.trim_start().starts_with('#'))
-                        .is_some_and(|next| {
-                            next.trim_start().starts_with('-')
-                                || next.chars().take_while(|ch| ch.is_whitespace()).count() > indent
-                        });
-                if unclosed || nested {
+                let broken = !is_whole(written) || !is_whole(value) || v.contains('\n');
+                let unread = lines[at + 1..]
+                    .iter()
+                    .find(|next| !next.trim().is_empty() && !next.trim_start().starts_with('#'))
+                    .is_some_and(|next| {
+                        next.trim_start().starts_with('-')
+                            || next.chars().take_while(|ch| ch.is_whitespace()).count() > indent
+                    });
+                if broken || unread {
                     return Err(SkillError::Frontmatter(format!(
                         "'{key}' is not a list of names, so the skill is not loaded"
                     )));

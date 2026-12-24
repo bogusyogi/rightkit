@@ -50,30 +50,93 @@ pub(super) fn unquote(s: &str) -> String {
     }
 }
 
-/// A plain YAML value without its trailing `# comment`. A quoted value ends at its closing quote.
+/// Where the quotes and brackets of a YAML value stand, over as many lines as it takes. A quote
+/// opens only where a name starts, so an apostrophe inside a plain value hides nothing.
+#[derive(Default)]
+struct Scan {
+    first: Option<char>,
+    last: Option<char>,
+    quote: Option<char>,
+    depth: usize,
+    spaced: bool,
+    after_quote: bool,
+    /// The quote or `[` that opens the value has closed.
+    closed: bool,
+    /// Something follows that close.
+    trailing: bool,
+    /// Something that cannot follow a closing quote does.
+    junk: bool,
+}
+
+impl Scan {
+    /// Read the next part of the value and give it back up to its `# comment`.
+    fn read<'a>(&mut self, part: &'a str) -> &'a str {
+        let mut chars = part.char_indices().peekable();
+        while let Some((at, ch)) = chars.next() {
+            if let Some(open) = self.quote {
+                if open == '"' && ch == '\\' {
+                    chars.next();
+                } else if ch == open
+                    && !(open == '\'' && chars.next_if(|&(_, next)| next == '\'').is_some())
+                {
+                    self.quote = None;
+                    self.last = Some(ch);
+                    self.after_quote = true;
+                    self.spaced = false;
+                    self.closed |= self.depth == 0 && self.first == Some(open);
+                }
+                continue;
+            }
+            if ch.is_whitespace() {
+                self.spaced = true;
+                continue;
+            }
+            if ch == '#' && (self.spaced || self.last.is_none()) {
+                return &part[..at];
+            }
+            self.junk |= self.after_quote && !matches!(ch, ',' | ']' | '}' | ':' | ')');
+            self.after_quote = false;
+            self.trailing |= self.closed;
+            self.first.get_or_insert(ch);
+            match ch {
+                '"' | '\'' if matches!(self.last, None | Some('[' | '{' | ',')) => {
+                    self.quote = Some(ch);
+                }
+                '[' => self.depth += 1,
+                ']' => {
+                    self.depth = self.depth.saturating_sub(1);
+                    self.closed |= self.depth == 0 && self.first == Some('[');
+                }
+                _ => {}
+            }
+            self.last = Some(ch);
+            self.spaced = false;
+        }
+        part
+    }
+
+    /// The quote or bracket closes, and ends the value.
+    fn is_whole(&self) -> bool {
+        self.closed && !self.trailing && !self.junk
+    }
+}
+
+/// A YAML value without its trailing `# comment`. A `#` inside quotes is text.
 pub(super) fn strip_comment(value: &str) -> &str {
-    let value = value.trim();
-    if let Some(quote @ ('"' | '\'')) = value.chars().next() {
-        return value[1..]
-            .find(quote)
-            .map_or(value, |close| &value[..close + 2]);
-    }
-    if value.starts_with('#') {
-        return "";
-    }
-    value.find(" #").map_or(value, |at| value[..at].trim_end())
+    Scan::default().read(value.trim()).trim_end()
+}
+
+/// Whether a quoted or bracketed value closes, and at its end. A plain value has nothing to close.
+pub(super) fn is_whole(value: &str) -> bool {
+    let mut scan = Scan::default();
+    scan.read(value);
+    !value.starts_with(['"', '\'', '[']) || scan.is_whole()
 }
 
 /// Parse a simple inline YAML list `[a, b, c]` into its elements. A comma inside quotes or
 /// brackets belongs to its element.
 pub(super) fn parse_inline_list(s: &str) -> Vec<String> {
-    let s = s.trim();
-    // A comment follows the closing bracket of a bracketed list, or a plain value.
-    let s = match s.rfind(']') {
-        Some(end) if s.starts_with('[') && s[end + 1..].trim_start().starts_with('#') => &s[..=end],
-        _ if !s.starts_with(['[', '"', '\'']) => strip_comment(s),
-        _ => s,
-    };
+    let s = strip_comment(s);
     let inner = s
         .strip_prefix('[')
         .and_then(|rest| rest.strip_suffix(']'))
@@ -122,7 +185,7 @@ fn block_list(lines: &[&str], key_indent: usize) -> Option<(String, usize)> {
             break;
         };
         let item = strip_comment(item);
-        if item.starts_with(['{', '[']) || item.ends_with(':') {
+        if item.starts_with(['{', '[']) || item.ends_with(':') || !is_whole(item) {
             return None;
         }
         if !item.starts_with(['"', '\'']) && item.contains(": ") {
@@ -142,6 +205,11 @@ fn block_list(lines: &[&str], key_indent: usize) -> Option<(String, usize)> {
 pub(super) fn fold_yaml_multiline(front: &str) -> Vec<String> {
     fn indent_of(line: &str) -> usize {
         line.chars().take_while(|ch| ch.is_whitespace()).count()
+    }
+    // A line that sets a tool or path limit is never taken into the value above it.
+    fn sets_limit(line: &str) -> bool {
+        line.split_once(':')
+            .is_some_and(|(key, _)| super::is_limit_key(key.trim()))
     }
     let lines: Vec<&str> = front.lines().collect();
     let mut out = Vec::new();
@@ -218,41 +286,20 @@ pub(super) fn fold_yaml_multiline(front: &str) -> Vec<String> {
                 continue;
             }
         }
-        if value.starts_with('[') && !strip_comment(value).ends_with(']') {
-            let mut joined = strip_comment(value).to_string();
+        // A quoted or bracketed value that has not closed on its line goes on in the next ones.
+        if value.starts_with(['[', '"', '\'']) {
+            let mut scan = Scan::default();
+            let mut joined = scan.read(value).trim_end().to_string();
             let mut j = i;
-            while j < lines.len() && !joined.ends_with(']') {
-                joined.push(' ');
-                joined.push_str(strip_comment(lines[j]));
+            while !scan.closed && j < lines.len() && !sets_limit(lines[j]) {
+                let part = format!(" {}", lines[j].trim());
+                joined.push_str(scan.read(&part).trim_end());
                 j += 1;
-                joined.truncate(joined.trim_end().len());
             }
-            if joined.ends_with(']') {
+            if j > i && scan.is_whole() {
                 i = j;
                 out.push(format!("{key}: {joined}"));
                 continue;
-            }
-        }
-        if let Some(quote) = value.chars().next().filter(|ch| matches!(*ch, '"' | '\'')) {
-            if !(value.len() >= 2 && value.ends_with(quote)) {
-                let mut joined = value.to_string();
-                let mut j = i;
-                let mut closed = false;
-                while j < lines.len() {
-                    let piece = lines[j].trim();
-                    j += 1;
-                    joined.push(' ');
-                    joined.push_str(piece);
-                    if piece.ends_with(quote) {
-                        closed = true;
-                        break;
-                    }
-                }
-                if closed {
-                    i = j;
-                    out.push(format!("{key}: {joined}"));
-                    continue;
-                }
             }
         }
         out.push(line.to_string());
