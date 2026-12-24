@@ -200,6 +200,60 @@ impl Prompt {
     }
 }
 
+/// The mark a prompt's card leads with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// Something went wrong.
+    Problem,
+    /// Finished, with nothing left to do about it.
+    Finished,
+    /// The package itself.
+    Package,
+}
+
+impl Prompt {
+    /// The buttons it offers, in order. Closing the card is always offered besides.
+    pub fn choices(&self) -> Vec<Choice> {
+        match self {
+            Self::Ask(_) | Self::Untrusted(_) => vec![Choice::Install],
+            Self::Replace(_) => vec![Choice::Replace],
+            Self::QuitAndUpdate(_) | Self::StillOpen(_) => vec![Choice::QuitAndUpdate],
+            Self::Unverifiable(_) | Self::Several(_) | Self::Failed { .. } => {
+                vec![Choice::ShowFile]
+            }
+            Self::Installer(_) => vec![Choice::OpenInstaller],
+            Self::Installing { cancel: true, .. } => vec![Choice::Cancel],
+            Self::Installed { .. } => vec![Choice::Open, Choice::Undo, Choice::Recycle],
+            Self::Recycled { undoable: true, .. } => vec![Choice::Open, Choice::Undo],
+            Self::Installing { .. }
+            | Self::Closing(_)
+            | Self::Undoing(_)
+            | Self::Undone { .. }
+            | Self::Cancelled(_)
+            | Self::Recycling(_)
+            | Self::Recycled { .. } => Vec::new(),
+        }
+    }
+
+    /// Whether the card has a button row: work that cannot be stopped has none.
+    pub fn has_buttons(&self) -> bool {
+        self.stage() != Stage::Working || !self.choices().is_empty()
+    }
+
+    pub fn mark(&self) -> Mark {
+        match self.stage() {
+            Stage::Problem => Mark::Problem,
+            Stage::Done if self.choices().is_empty() => Mark::Finished,
+            _ => Mark::Package,
+        }
+    }
+
+    /// The package asked about, for its icon.
+    pub fn package_path(&self) -> Option<&Path> {
+        self.item().map(|item| item.path.as_path())
+    }
+}
+
 /// Timings and thread names.
 #[derive(Clone, Copy, Debug)]
 pub struct FlowConfig {
@@ -1175,6 +1229,30 @@ mod tests {
             replaces: false,
             auto: true,
         }
+    }
+
+    #[test]
+    fn open_and_undo_are_offered_only_while_an_install_can_be_undone() {
+        let recycled = |undoable| Prompt::Recycled {
+            name: "App".into(),
+            undoable,
+        };
+        assert_eq!(recycled(true).choices(), [Choice::Open, Choice::Undo]);
+        assert_eq!(recycled(false).choices(), []);
+        assert_eq!(recycled(false).mark(), Mark::Finished);
+        assert_eq!(recycled(true).mark(), Mark::Package);
+    }
+
+    #[test]
+    fn only_work_that_can_be_stopped_has_buttons() {
+        let installing = |cancel| Prompt::Installing {
+            name: "App".into(),
+            cancel,
+        };
+        assert!(installing(true).has_buttons());
+        assert!(!installing(false).has_buttons());
+        assert!(Prompt::Cancelled("App".into()).has_buttons());
+        assert_eq!(Prompt::StillOpen("App".into()).mark(), Mark::Problem);
     }
 
     #[test]
