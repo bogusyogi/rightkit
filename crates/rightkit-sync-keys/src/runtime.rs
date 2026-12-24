@@ -565,10 +565,9 @@ impl SyncRuntime {
             }
             Revocation::NotRevoked | Revocation::Unreached => {}
         }
-        // A family can wait for the owner's consent in every round while the account is reached. A computer that was not approved for
-        // the new key reaches the account too, and is cut off all the same.
-        let reached = self.round(run, now_ms)
-            || (revocation == Revocation::NotRevoked && !self.status.lock().consent.is_empty());
+        // A family can fail in every round (it waits for the owner's consent or for a new key) while the account is reached. That is not
+        // the silence the owner chose the wipe for, and entries that were never uploaded would go with it.
+        let reached = self.round(run, now_ms) || revocation == Revocation::NotRevoked;
         if reached {
             self.deadman().record_heard(now_ms);
         } else if switches.deadman && self.deadman().count_failed_round(now_ms) {
