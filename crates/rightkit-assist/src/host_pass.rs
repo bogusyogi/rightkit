@@ -11,8 +11,8 @@ use rightkit_agent_engine_attention::inbox::{
 use serde_json::{json, Value};
 
 use crate::instruction::FireOutcome;
-use crate::noticing::{self, Recheck};
-use crate::owner_api;
+use crate::noticing::{self, Recheck, ReplayError};
+use crate::owner_api::{self, ApiError};
 use crate::pipeline::RunReport;
 use crate::poll::{category_word, state_word, Counts, Outcome, PollHost, PollState};
 use crate::state::{AssistState, AssistStore};
@@ -26,8 +26,11 @@ pub enum PassNote<'a> {
     SaveFailed(String),
 }
 
-/// One pass under `lock`; `after` runs, still under the lock, once a pass has ended.
+/// One pass under `lock`; `after` runs, still under the lock, once a pass has ended. Nothing is
+/// done unless the assistant is `ready` and `duty`, asked only then, allows this computer.
 pub fn reported_pass<H: PollHost, S: AssistStore>(
+    ready: bool,
+    duty: impl FnOnce() -> bool,
     lock: &Mutex<()>,
     host: &H,
     store: &S,
@@ -37,6 +40,9 @@ pub fn reported_pass<H: PollHost, S: AssistStore>(
     mut report: impl FnMut(PassNote<'_>),
     after: impl FnOnce(i64),
 ) {
+    if !ready || !duty() {
+        return;
+    }
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let now = now();
     let ran = noticing::run_pass(host, store, dir, now, sign_in, |mailed| match mailed {
@@ -200,6 +206,77 @@ pub fn status_reply(host: StatusHost, poll: &PollState, state: &AssistState, now
         "factCount": state.facts.len(),
         "senderCount": state.sender_lists.entries.len(),
     })
+}
+
+/// Why [`replay_signal`] did not replay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplayRefusal {
+    BadInput(String),
+    Refused {
+        code: String,
+        message: String,
+    },
+    /// The store's own message, which the host logs and does not show.
+    Storage(String),
+}
+
+impl From<ApiError> for ReplayRefusal {
+    fn from(error: ApiError) -> Self {
+        match error {
+            ApiError::BadInput(message) => Self::BadInput(message),
+            ApiError::Refused { code, message } => Self::Refused {
+                code: code.to_string(),
+                message,
+            },
+            ApiError::Storage(message) => Self::Storage(message),
+        }
+    }
+}
+
+impl From<ReplayError> for ReplayRefusal {
+    fn from(error: ReplayError) -> Self {
+        match error {
+            ReplayError::NotFound => Self::Refused {
+                code: "not_found".to_string(),
+                message: "no signal has that id".to_string(),
+            },
+            ReplayError::Fetch(code) => Self::Refused {
+                message: format!("the message could not be read again ({code})"),
+                code,
+            },
+            ReplayError::Storage(message) => Self::Storage(message),
+        }
+    }
+}
+
+/// What one [`replay_signal`] runs with.
+pub struct ReplayRun<'a> {
+    /// The lock a pass holds.
+    pub lock: &'a Mutex<()>,
+    pub dir: &'a Path,
+    /// Read once the lock is held.
+    pub now: fn() -> i64,
+}
+
+/// Reads one signal's message again: the `signal` param, then `ready` (whether the host allows the
+/// assistant), then the replay under the pass lock. A finished run is delivered before the reply.
+pub fn replay_signal<H: PollHost, S: AssistStore>(
+    run: ReplayRun<'_>,
+    host: &H,
+    store: &S,
+    params: &Value,
+    ready: impl FnOnce() -> Result<(), ReplayRefusal>,
+    save_failed: impl FnOnce(String),
+    deliver: impl FnOnce(RunReport) -> usize,
+) -> Result<Value, ReplayRefusal> {
+    let signal_id = owner_api::id_param(params, "signal")?;
+    ready()?;
+    let _guard = run.lock.lock().unwrap_or_else(|e| e.into_inner());
+    let replayed = noticing::replay(host, store, run.dir, &signal_id, (run.now)())?;
+    if let Some(error) = replayed.save_error {
+        save_failed(error);
+    }
+    Ok(replay_reply(&signal_id, replayed.outcome, deliver))
 }
 
 /// The reply of a replayed signal; a finished run is delivered first.
