@@ -9302,7 +9302,7 @@ impl MemoryStore {
             MemoryBatchError::Invalid(format!("Insight ids serialize: {error}"))
         })?;
         let batch_id = format!(
-            "adapt-insights-{}",
+            "{ADAPT_INSIGHTS_BATCH_PREFIX}{}",
             rightkit_adapt::canonical::sha256_canonical(&batch_material)
         );
         let items = issues
@@ -12275,6 +12275,10 @@ fn atomic_review_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     result
 }
 
+/// The number moves when the shape of an insight item does, so that a batch
+/// applied in an older shape can be applied again.
+pub(crate) const ADAPT_INSIGHTS_BATCH_PREFIX: &str = "adapt-insights-v2-";
+
 pub(crate) fn refuse_secret_material(content: &str, keywords: &[String]) -> Result<(), String> {
     let found = crate::pull::secret_check::detect(content).or_else(|| {
         keywords.iter().find_map(|keyword| {
@@ -12896,6 +12900,25 @@ mod adapt_identity_tests {
             .try_put_verified_adapt_insights(&[first.clone()])
             .unwrap();
         store.try_put_verified_adapt_insights(&[second]).unwrap();
+        // The receipt an earlier build left for the same issue.
+        let old_batch = format!(
+            "adapt-insights-{}",
+            rightkit_adapt::canonical::sha256_canonical(&serde_json::json!(
+                [issue("fmt").issue_id]
+            ))
+        );
+        store
+            .db()
+            .lock()
+            .execute(
+                "INSERT INTO memory_batch_receipt (batch_id, request_sha256, item_count, created_at)
+                 VALUES (?1, 'earlier-shape', 1, '2026-01-01T00:00:00Z')",
+                [&old_batch],
+            )
+            .unwrap();
+        store
+            .try_put_verified_adapt_insights(&[issue("fmt")])
+            .unwrap();
         store
             .try_put_verified_adapt_insights(&[first, issue("clippy")])
             .unwrap();
@@ -12904,6 +12927,6 @@ mod adapt_identity_tests {
             .lock()
             .query_row("SELECT COUNT(*) FROM memories", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(count, 3);
+        assert_eq!(count, 4);
     }
 }
