@@ -46,6 +46,13 @@ public struct HostCommandRules: Sendable {
         reason == needsOwnerReason || reason == protectedReason
     }
 
+    /// The reason a `set` command was not applied, empty when none was given, or nil when `result` refused no `set`.
+    public static func refusedSetReason(_ command: [String: Any], result: [String: String]) -> String? {
+        guard result["status"] == "rejected" || result["status"] == "not_saved",
+              command["command"] as? String == "set" else { return nil }
+        return result["reason"] ?? ""
+    }
+
     /// Why the command may not run, or nil.
     public func refusal(_ command: [String: Any], verified: Bool) -> [String: String]? {
         if !verified, needsOwner(command) { return ["status": "rejected", "reason": Self.needsOwnerReason] }

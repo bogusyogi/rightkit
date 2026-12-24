@@ -48,6 +48,8 @@ public enum UpdateError: Error, Equatable, Sendable {
     /// The feed host limits requests (HTTP 403/429).
     case rateLimited
     case network(String)
+    /// The feed host answered with an HTTP status that is not a rate limit.
+    case httpStatus(Int)
     /// The feed answered something that is not a usable release.
     case invalidFeed(String)
     /// The release has no installable artifact.
@@ -85,7 +87,7 @@ public protocol UpdateFeed: Sendable {
 func mapFeedError(_ error: HTTPError) -> UpdateError {
     switch error {
     case let .status(code, _) where code == 403 || code == 429: return .rateLimited
-    case let .status(code, _): return .network("HTTP \(code)")
+    case let .status(code, _): return .httpStatus(code)
     case .insecureURL, .blockedDestination: return .insecureURL
     case let .transport(text): return .network(text)
     case .timeout: return .network("timeout")

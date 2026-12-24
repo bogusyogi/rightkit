@@ -2,6 +2,15 @@ package com.orthiclabs.rightkit.android.mesh
 
 /** The agent that owns a chat, named by the computer's `kind` word. The host words it. */
 public data class ChatHarness(public val kind: String) {
+    /** The harness's own name. A kind this build does not know is shown with its first letter raised. */
+    public val displayName: String
+        get() = when (kind) {
+            "claude" -> "Claude"
+            "codex" -> "Codex"
+            "muse" -> "Muse"
+            else -> kind.replaceFirstChar { it.uppercase() }
+        }
+
     public companion object {
         public val Claude: ChatHarness = ChatHarness("claude")
         public val Codex: ChatHarness = ChatHarness("codex")
@@ -34,6 +43,9 @@ public enum class SendReceipt(public val wire: String) {
     Refused("refused"), Unsupported("unsupported"), Unknown("unknown");
 
     public val didNotArrive: Boolean get() = this == Refused || this == Unsupported
+
+    /** The wire word with its first letter raised. */
+    public val displayName: String get() = wire.replaceFirstChar { it.uppercase() }
 
     public companion object {
         public fun of(wire: String): SendReceipt = entries.firstOrNull { it.wire == wire } ?: Unknown

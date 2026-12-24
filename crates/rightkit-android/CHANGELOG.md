@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.10
+- Added, not compiled (bogusyogi/rightkit#2960): `mesh.ChatHarness.displayName`, `SendReceipt.displayName`, `ChatsEmptyReason` with `MeshState.chatsEmptyReason`, and `PairingInput.code`. `MeshModel.pair` ignores a blank code.
 
 - Fix: two live screens asking for one permission shared a registry key, so the later one took the earlier one's answer. `PermissionRequest.register` takes a `caller` that names the screen. Not compiled.
 - Added, not compiled (bogusyogi/rightkit#2960): `applock.AppLockController.follow(activity)` locks on stop and asks once for each lock; `mesh.ChatThreadState.status(receiptWords)` and `statusIsError`; new `permission.PermissionRequest` with `PermissionState`, one runtime permission with its refusal. Moved out of an app; the words and views stay there. The gate now also runs the unit tests with `-Prightkit.mesh=true`.
