@@ -4,10 +4,7 @@
 - `place`: append, narration, music bed, B-roll splice and silent windows for media under `media/`, with host-named tracks, `short_hash` and `bounded_source_end`. A still refuses a hash that is not 64 hex digits and an image outside `media/`. Not compiled.
 ## 0.1.5 (unpublished)
 - New, moved from CutRight: `relink` (verify every registered source, relink only to identical bytes, append-only history) and, under `engine-commands`, `cmd::project` (`project.init`/`show`, `source.add`, `edit`, `undo`, `redo`, request parsing; the host runs `render` and supplies `ProjectHost`), `cmd::sources` (`source.list`/`verify`/`relink`) and `cmd::projects::m_projects_list` with its card index (adds optional `rightkit-db`). Not compiled.
-
-## 0.1.5 (unpublished)
 - Additive, from a host: `doctor_rows` (feature `doctor-rows`), the `data_dir`, `resource_dir`, `editing_ffmpeg` and `hdr_to_sdr` rows of a video engine's doctor report. Written, not compiled.
-
 - New, additive (feature `bundle`, off by default): `bundle` owns `bundle.export` and `bundle.import`, portable project bundles moved from CutRight. The host supplies the manifest kind, engine version, staging prefix and `BundleLimits`. Requires `rightkit-fs` 0.5.6. Not compiled.
 - Security (`bundle`, against the code it replaces): import accepted members export never writes, including `exports/batches/*.json`, `renders/`, `qa/` and lock files; two members that land on one file; and source records naming files the bundle does not carry. All are refused.
 - Security (`bundle`): a member named by another name of an earlier file, such as the Windows 8.3 short name `project/PROJEC~1.JSO` or `SETTIN~1.JSO`, replaced the checked `project.json` or `settings.json` in staging, passing the overwrite and source-record refusals. A staged file is never replaced: a later member landing on it with other bytes is refused. Not compiled.
@@ -22,9 +19,6 @@
 - Security: a batch state file, which an imported project can carry, could name a cover or output key outside the batch, so choosing a new cover deleted or wrote that file. Such a state file is now refused. Not compiled.
 - `captions` under `engine-commands`, moved from the CutRight engine: timeline cue track, `captions.*` and `caption_styles.*` commands, caption sets and automatic caption band. `captions.preview` no longer gives ffmpeg the host's stdin or stdout, which let it read an engine's request pipe. `burn_track` returns cues with their words and honours the captions-off rule, so a CutRight clip export no longer drops styled captions or burns them when turned off.
 - `finishing` and, under `engine-commands`, `cmd::colour` (`colour.get`, `colour.set`, `colour.scopes`, `colour.chain`), moved from CutRight: settings precedence (project, recipe, app), the burn and caption-style rules, framing approval, the saved encoder and the finishing filters. The application passes its app-wide keys, default presets, refusal words and cache cap. `engine-commands` now adds `rightkit-color`.
-- Requires `rightkit-fs` 0.5.6: the sweep of 0.5.3 to 0.5.5 does not check the computer, so it could remove a temp another computer on a shared folder was still writing.
-- A render, ingest or still render killed midway left its temp file, which can be very large, in the project for good. The next run into that folder now removes it, unless the computer was restarted in between: then it stays. Temps left by earlier versions stay. A project copy or bundle that skips temp files must also skip names with `.rkowned-`. Not compiled.
-- Security: a batch state file, which an imported project can carry, could name a cover or output key outside the batch, so choosing a new cover deleted or wrote that file. Such a state file is now refused. Not compiled.
 - Security: `colour.chain` saved its FFmpeg filter text under the project's `.cache`, which an imported project can carry, and `media.thumbnail` passed it to FFmpeg. The chain is now saved under the application's data folder, keyed by project folder; a project's own `.cache/colour-chains` is ignored. Not compiled.
 
 ## 0.1.4 (unpublished)

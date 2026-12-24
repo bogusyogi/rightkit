@@ -10819,7 +10819,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "getrandom 0.4.3",
  "object",
@@ -10828,7 +10828,9 @@ dependencies = [
  "rightkit-child-process",
  "rightkit-daemon",
  "rightkit-db",
+ "rightkit-docs",
  "rightkit-fs",
+ "rightkit-job-queue",
  "rightkit-logs",
  "rightkit-mcp",
  "rightkit-speech-client",
@@ -11500,6 +11502,14 @@ name = "rightkit-content-proof"
 version = "0.1.1"
 
 [[package]]
+name = "rightkit-content-views"
+version = "0.1.0"
+dependencies = [
+ "tauri",
+ "url",
+]
+
+[[package]]
 name = "rightkit-context"
 version = "0.3.0"
 dependencies = [
@@ -11676,7 +11686,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-crash"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "rightkit-crypto",
  "rightkit-fs",
@@ -12222,7 +12232,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-document-workspace"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "base64 0.23.1",
  "dirs",
@@ -12728,7 +12738,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-job-queue"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-child-process",
@@ -13139,7 +13149,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-gen-client"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "rightkit-engine-host",
  "rightkit-fs",
@@ -13158,6 +13168,18 @@ dependencies = [
  "rightkit-media-gen",
  "rightkit-models",
  "serde_json",
+]
+
+[[package]]
+name = "rightkit-media-library"
+version = "0.1.0"
+dependencies = [
+ "rightkit-credentials",
+ "rightkit-db",
+ "rightkit-http",
+ "serde_json",
+ "tempfile",
+ "url",
 ]
 
 [[package]]
@@ -13182,6 +13204,15 @@ dependencies = [
  "serde_json",
  "time",
  "tokio",
+]
+
+[[package]]
+name = "rightkit-media-services"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -13315,6 +13346,21 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "rightkit-mpv"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "rightkit-child-process",
+ "rightkit-fs",
+ "rightkit-sidecar",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -13919,7 +13965,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-roots"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",
@@ -14171,7 +14217,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.23"
+version = "0.8.24"
 dependencies = [
  "block2",
  "futures-util",
@@ -14641,8 +14687,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-video-gen"
+version = "0.1.0"
+dependencies = [
+ "rightkit-engine-host",
+ "rightkit-job-queue",
+ "rightkit-media-gen-client",
+ "rightkit-timeline",
+ "rightkit-video-project",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "rightkit-video-project"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "chrono",
  "rightkit-app-settings",
@@ -14651,6 +14711,7 @@ dependencies = [
  "rightkit-captions",
  "rightkit-child-process",
  "rightkit-color",
+ "rightkit-db",
  "rightkit-doctor",
  "rightkit-engine-host",
  "rightkit-ffmpeg",

@@ -1,10 +1,7 @@
 # Changelog
 
 ## 0.2.2
-
 - The 16 kHz decode is `rightkit_ffmpeg::mono16k::decode_16k_mono`; the private copy is gone. A spawn or read failure now reads `could not start ffmpeg: …` or `reading ffmpeg output: …`. Not compiled.
-## 0.2.2 (unpublished)
-
 - `cmd::retention::m_retention_show` (`retention.show`), moved from CutRight. Not compiled.
 
 ## 0.2.1
