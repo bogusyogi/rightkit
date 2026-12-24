@@ -53,17 +53,22 @@ pub enum IntroOutcome {
 
 /// The device-link trust the mesh depends on. Implementations answer from the registry file on
 /// every call, so a revocation made by another process takes effect on the next connection.
+///
+/// A lookup that could not be answered (the registry is unreadable or lost) is `Err`, never "no such
+/// device". A gate refuses on it; whatever would delete, skip or settle something stops instead.
 pub trait PeerTrust: Debug + Send + Sync + 'static {
-    /// The active paired device with this key, or `None` (unknown, revoked or unreadable registry).
-    fn peer(&self, endpoint: &[u8; 32]) -> Option<PeerInfo>;
+    /// The active paired device with this key; `None` when it is unknown, revoked or lapsed.
+    fn peer(&self, endpoint: &[u8; 32]) -> Result<Option<PeerInfo>, MeshError>;
 
     /// The active paired device with this id.
-    fn peer_by_device(&self, device_id: &str) -> Option<PeerInfo>;
+    fn peer_by_device(&self, device_id: &str) -> Result<Option<PeerInfo>, MeshError>;
 
     /// Every active paired device.
-    /// Also empty when the registry cannot be read, so never delete anything because a device is
-    /// missing here: a deletion needs the revoked record itself.
-    fn members(&self) -> Vec<PeerInfo>;
+    fn members(&self) -> Result<Vec<PeerInfo>, MeshError>;
+
+    /// Whether this key was revoked here and not paired again. `false` for a key nobody knows: only a
+    /// revoked sender's waiting mail is deleted unread.
+    fn is_revoked(&self, endpoint: &[u8; 32]) -> Result<bool, MeshError>;
 
     /// Add a device a circle member introduced (D4): active, NO grants. `from` is the verified
     /// introducer. Must never grant anything and must not reactivate a revoked record.

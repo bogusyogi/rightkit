@@ -14,6 +14,7 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
 import { useTranslation } from '../../i18n';
+import { enterConfirms } from './enterConfirms';
 
 // ============================================================================
 // TYPES
@@ -693,7 +694,7 @@ export function InsertSymbolDialog({
     (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
-      } else if (e.key === 'Enter' && selectedSymbol) {
+      } else if (selectedSymbol && enterConfirms(e)) {
         e.preventDefault();
         handleInsert();
       }

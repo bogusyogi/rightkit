@@ -83,17 +83,20 @@ export async function press(on: Element, key: string, shiftKey = false) {
   await pause(20);
 }
 
-export async function openWord(buffer: ArrayBuffer) {
+export async function openWord(buffer: ArrayBuffer, { reading = false } = {}) {
   const ref = createRef<DocxEditorRef>();
   const comments: { current: Comment[]; set: (list: Comment[]) => void } = { current: [], set: () => {} };
   let changes = 0;
   let toolbar: DocxHostToolbarContext;
+  let setReading: (on: boolean) => void;
   function Pane() {
+    const [viewing, setViewing] = useState(reading);
+    setReading = setViewing;
     const [list, setList] = useState<Comment[]>([]);
     comments.current = list;
     comments.set = setList;
     return (
-      <DocxEditor ref={ref} documentBuffer={buffer} comments={list} onCommentsChange={setList} onChange={() => (changes += 1)} renderToolbar={(context) => { toolbar = context; return null; }} />
+      <DocxEditor ref={ref} documentBuffer={buffer} mode={viewing ? "viewing" : "editing"} comments={list} onCommentsChange={setList} onChange={() => (changes += 1)} renderToolbar={(context) => { toolbar = context; return null; }} />
     );
   }
   const { container } = render(<Pane />);
@@ -115,6 +118,8 @@ export async function openWord(buffer: ArrayBuffer) {
       await pause(50);
     },
     typeInHeader: (text: string) => paste(headerEditor(), text),
+    read: async (on: boolean) => { act(() => setReading(on)); await pause(50); },
+    openLink: async () => { act(() => toolbar.format("insertLink")); await pause(200); },
     comments,
     view,
     ref,

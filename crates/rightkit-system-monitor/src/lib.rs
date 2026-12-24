@@ -7,6 +7,7 @@
 //! drives. Without one nothing is written.
 
 pub mod child_cap;
+pub mod cli;
 pub mod drive_health;
 #[cfg(windows)]
 pub mod drive_health_windows;

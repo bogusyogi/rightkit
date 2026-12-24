@@ -43,6 +43,7 @@ import type {
   SettingsToolsetsResponse,
   SkillGovernanceResponse,
   SkillItem,
+  SkillReadResponse,
   SkillOptimizationRun,
   SkillProvenanceReviewResponse,
   SupportBundle,
@@ -145,6 +146,8 @@ export interface SettingsPaneProps<PaneTab extends RuntimeTab = RuntimeTab> {
   skills: SkillItem[];
   selectedSkillSlug: string | null;
   selectedSkillContent: string;
+  /** The skill as another writer left it, after a save on an older version was refused. */
+  skillConflict: SkillReadResponse | null;
   skillGovernance: SkillGovernanceResponse | null;
   skillOptimizationRuns: SkillOptimizationRun[];
   skillDraftProvenanceReview: SkillProvenanceReviewResponse | null;
@@ -255,6 +258,8 @@ export interface SettingsPaneProps<PaneTab extends RuntimeTab = RuntimeTab> {
   onSkillTrainingEpochDraft: (draft: SkillTrainingEpochDraft) => void;
   onInstallSkill: () => void;
   onSaveSkill: () => void;
+  onReReadSkill: () => void;
+  onKeepSkillDraft: () => void;
   onToggleSkill: () => void;
   onDeleteSkill: () => void;
   onQuarantineSkillProposal: () => void;

@@ -17,7 +17,7 @@ path = "src/lib.rs"
 [features]
 default = []
 # `task_cli`: the task command line over a host trait (stdin, stdout and a poll loop; no transport of its own).
-cli = []
+cli = ["dep:rightkit-app-cli"]
 
 [dependencies]
 serde_json = "1.0"
@@ -25,5 +25,7 @@ serde = { version = "1.0", features = ["derive"] }
 thiserror = { version = "2.0" }
 # The approvals core's `Binding` inside `ApprovalBinding`; no store, no file IO.
 rightkit-approvals = { version = "0.2.0", default-features = false, path = "../rightkit-approvals" }
+# `task_cli`: the failures and exits it shares with other command lines.
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli", optional = true }
 # sha256 and hex_encode for act_params, engine_source and relay_task; rightkit-crypto does not depend on this crate.
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }

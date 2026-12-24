@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- **Breaking:** `useSkillsRuntime` never saves over a skill that changed since it was read: the draft stays, `skillConflict` has the newer skill, and `keepSkillDraft` or `inspectSkill` settles it. `SettingsPaneProps` requires `skillConflict`, `onReReadSkill` and `onKeepSkillDraft`. Text typed while a save runs stays, and a late answer for one skill no longer lands in another.
 
 - `useTelegramState` also returns `failures` and `reset`; `useSessionLifecycle` uses the shared `parseToolList`.
 - New `useFixedRowWindow`, `fixedRowWindow` and `FIXED_ROW_THRESHOLD`; `useVirtualRows` takes a gap, a threshold and an outer scroll container.

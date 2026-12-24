@@ -15,7 +15,9 @@ Files here differ from the published release and are kept in upstream formatting
 | Comments the engine cannot mark stay in the list and the file; removed ones return on undo | `components/DocxEditor/commentPlaces.ts`, `hooks/useCommentManagement.ts`, `useDocumentLoader.ts` |
 | An empty comment list empties the file's comment parts | `components/DocxEditor/emptyComments.ts` |
 | Editor-wide keys need the focus in this editor | `components/DocxEditor/hooks/useKeyboardShortcuts.ts` |
-| The view follows a later change of `readOnly` | `components/DocxEditor/HiddenProseMirror.tsx` |
+| The view follows a later change of `readOnly`, and refuses every change of the document while it is on; cards and menus leave out what would change it | `components/DocxEditor/HiddenProseMirror.tsx`, `hooks/useContextMenus.ts`, `components/sidebar/*Card.tsx` |
+| Enter on a button of a dialog presses that button | `components/dialogs/enterConfirms.ts` |
+| Link addresses are completed by one rule, and the link under the cursor is the one edited | `components/dialogs/linkAddress.ts`, `components/ui/HyperlinkPopup.tsx`, `hooks/useHyperlinkActions.ts` |
 | Lists started from the toolbar get their own number and a definition in the saved file | `components/DocxEditor/newLists.ts` |
 
 `compiled/styles.css` is the adapter's stylesheet as built upstream from `styles/editor.css` with

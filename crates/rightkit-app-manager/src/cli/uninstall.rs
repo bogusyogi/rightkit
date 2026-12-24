@@ -3,8 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
+use rightkit_app_cli::paths::resolve_path;
 use serde_json::{Value, json};
 
+use super::apps::resolve_app;
 use super::{CliFailure, take_flag};
 use crate::app_manager;
 use crate::app_manager::uninstall_plan::{self as plans, PlanWording};
@@ -15,9 +17,6 @@ pub struct UninstallCli<'a> {
     pub command: &'a str,
     pub plan_help: &'a str,
     pub apply_help: &'a str,
-    /// The bundle path for an `<app-path|bundle-id>` argument.
-    pub resolve_app: &'a dyn Fn(&str) -> Result<String, String>,
-    pub resolve_path: &'a dyn Fn(&str) -> Result<PathBuf, String>,
     pub home: &'a dyn Fn() -> PathBuf,
     /// Refuses a command the app has switched off.
     pub admit: &'a dyn Fn(&str) -> Result<(), CliFailure>,
@@ -26,7 +25,6 @@ pub struct UninstallCli<'a> {
 
 /// The app `args` names and the paths its flags select for removal.
 fn selection(
-    app: &UninstallCli<'_>,
     mut args: Vec<String>,
     verb: &str,
 ) -> Result<(String, app_manager::AppDetail, Vec<String>), CliFailure> {
@@ -47,7 +45,7 @@ fn selection(
     if args.len() != 1 {
         return Err(format!("{verb} requires exactly one <app-path|bundle-id>").into());
     }
-    let path = (app.resolve_app)(&args[0])?;
+    let path = resolve_app(&args[0])?;
     let detail = app_manager::app_detail(&path)?;
     if let Some(reason) = &detail.app.protected {
         return Err(format!("{} is not removable here: {reason}", detail.app.name).into());
@@ -59,7 +57,7 @@ fn selection(
         .map(|i| i.path.clone())
         .collect();
     for include in includes {
-        let include = (app.resolve_path)(&include)?.to_string_lossy().into_owned();
+        let include = resolve_path(&include)?.to_string_lossy().into_owned();
         if !detail.items.iter().any(|i| i.path == include) {
             return Err(format!("not a related item of this app: {include}").into());
         }
@@ -84,9 +82,9 @@ pub enum Uninstalled {
 }
 
 /// `apps uninstall`: the same selection as a plan, carried out at once with `--yes`.
-pub fn now(app: &UninstallCli<'_>, mut args: Vec<String>) -> Result<Uninstalled, CliFailure> {
+pub fn now(mut args: Vec<String>) -> Result<Uninstalled, CliFailure> {
     let yes = take_flag(&mut args, "--yes");
-    let (path, detail, items) = selection(app, args, "apps uninstall")?;
+    let (path, detail, items) = selection(args, "apps uninstall")?;
     if !yes {
         return Ok(Uninstalled::DryRun(json!({
             "dry_run": true,
@@ -126,7 +124,7 @@ pub fn plan(app: &UninstallCli<'_>, mut args: Vec<String>, state: &Path) -> Resu
     }
     (app.admit)("uninstall_plan")?;
     let _ = take_flag(&mut args, "--yes");
-    let (_, detail, items) = selection(app, args, "uninstall-plan")?;
+    let (_, detail, items) = selection(args, "uninstall-plan")?;
     let (planned_app, planned) = app_manager::plan_uninstall(&detail, &items)?;
     let home = (app.home)();
     let id = plans::save_plan(state, &home, &planned_app, &planned)?;

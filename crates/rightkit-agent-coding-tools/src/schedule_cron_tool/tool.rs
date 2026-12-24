@@ -7,11 +7,12 @@
 
 use crate::context::ToolContext;
 use crate::tool_trait::{Tool, ToolResult};
+use rightkit_scheduler::store::{set_entry, ScheduleStore};
+pub use rightkit_scheduler::ScheduleLifecycleState;
+use rightkit_scheduler::{DeliveryTarget, ScheduleEntry};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
 const SCHEDULE_ADMIN_TOOLSET: &str = "schedule-admin";
 
@@ -34,28 +35,6 @@ pub enum ScheduleTrigger {
         topic: String,
         filter: Option<String>,
     },
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ScheduleLifecycleState {
-    pub paused: bool,
-    pub overlap: String,
-    pub misfire: String,
-    pub idempotency_key: Option<String>,
-    pub retry_limit: u32,
-}
-
-impl Default for ScheduleLifecycleState {
-    fn default() -> Self {
-        Self {
-            paused: false,
-            overlap: "skip".into(),
-            misfire: "skip".into(),
-            idempotency_key: None,
-            retry_limit: 0,
-        }
-    }
 }
 
 impl ScheduleTrigger {
@@ -111,50 +90,7 @@ impl ScheduleTrigger {
 }
 
 pub struct ScheduleCronTool {
-    schedules: Arc<Mutex<HashMap<String, ScheduleEntry>>>,
     description: std::sync::OnceLock<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct ScheduleEntry {
-    id: String,
-    cron_expr: String,
-    prompt: String,
-    #[serde(default = "default_time_zone")]
-    time_zone: String,
-    #[serde(default)]
-    skills: Vec<String>,
-    #[serde(default)]
-    workdir: Option<String>,
-    #[serde(default)]
-    toolset: Option<String>,
-    #[serde(default)]
-    execution_backend: Option<String>,
-    #[serde(default)]
-    delivery: Vec<DeliveryTarget>,
-    #[serde(default)]
-    script_allowlist: Vec<String>,
-    #[serde(default = "default_job_mode")]
-    mode: String,
-    #[serde(default)]
-    paused: bool,
-    /// Maximum runtime in seconds for scriptOnly schedules.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    max_runtime_seconds: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    trigger: Option<ScheduleTrigger>,
-    #[serde(default)]
-    lifecycle: ScheduleLifecycleState,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DeliveryTarget {
-    kind: String,
-    #[serde(default)]
-    target: Option<String>,
-    #[serde(default)]
-    allow_private_network: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -170,7 +106,6 @@ struct CronSchedule {
 impl ScheduleCronTool {
     pub fn new() -> Self {
         Self {
-            schedules: Arc::new(Mutex::new(HashMap::new())),
             description: std::sync::OnceLock::new(),
         }
     }
@@ -309,8 +244,7 @@ impl Tool for ScheduleCronTool {
                     Some(p) => p,
                     None => return ToolResult::error("Missing prompt for register"),
                 };
-                let time_zone = args["time_zone"].as_str().unwrap_or("UTC");
-                self.register_schedule(cron_expr, prompt, time_zone, &args, ctx)
+                self.register_schedule(cron_expr, prompt, args["time_zone"].as_str(), &args, ctx)
             }
             "preview" => {
                 let trigger = match args
@@ -357,7 +291,7 @@ impl ScheduleCronTool {
         &self,
         cron_expr: &str,
         prompt: &str,
-        time_zone: &str,
+        time_zone: Option<&str>,
         args: &Value,
         ctx: &ToolContext,
     ) -> ToolResult {
@@ -368,7 +302,7 @@ impl ScheduleCronTool {
             },
             None => ScheduleTrigger::Cron {
                 expression: cron_expr.to_string(),
-                time_zone: time_zone.to_string(),
+                time_zone: time_zone.unwrap_or("UTC").to_string(),
             },
         };
         if let Err(error) = trigger.validate() {
@@ -404,7 +338,13 @@ impl ScheduleCronTool {
             })
         } {
             Ok(_) => {
-                let time_zone = match normalize_time_zone(time_zone) {
+                // Without a zone of its own the call keeps the one its trigger names.
+                let wanted = match (time_zone, &trigger) {
+                    (Some(zone), _) => zone,
+                    (None, ScheduleTrigger::Cron { time_zone, .. }) => time_zone,
+                    (None, _) => "UTC",
+                };
+                let time_zone = match normalize_time_zone(wanted) {
                     Ok(tz) => tz,
                     Err(e) => return ToolResult::error(format!("Invalid time zone: {e}")),
                 };
@@ -463,20 +403,25 @@ impl ScheduleCronTool {
                         "agent".to_string()
                     },
                     paused: false,
+                    source_recipe_id: None,
+                    recipe_params: Default::default(),
                     max_runtime_seconds,
-                    trigger: Some(trigger),
-                    lifecycle: ScheduleLifecycleState::default(),
                 };
 
-                let mut schedules = match self.load_effective_schedules(ctx) {
-                    Ok(s) => s,
-                    Err(e) => return ToolResult::error(e),
-                };
-                schedules.insert(id.clone(), entry);
-                if let Err(e) = save_workspace_schedules(ctx, &schedules) {
-                    return ToolResult::error(e);
+                let stored = schedule_store(ctx).update(|records| {
+                    if records.contains_key(&id) {
+                        return Err(format!("Schedule '{id}' already exists; try again"));
+                    }
+                    let mut record = json!({});
+                    set_entry(&mut record, &entry);
+                    record["trigger"] = json!(trigger);
+                    record["lifecycle"] = json!(ScheduleLifecycleState::conservative());
+                    records.insert(id.clone(), record);
+                    Ok(())
+                });
+                if let Err(error) = stored.map_err(String::from).and_then(|result| result) {
+                    return ToolResult::error(error);
                 }
-                *self.schedules.lock().unwrap() = schedules;
 
                 ToolResult::ok(format!(
                     "Registered schedule '{}' with cron expression '{}' in {}",
@@ -488,9 +433,9 @@ impl ScheduleCronTool {
     }
 
     fn list_schedules(&self, ctx: &ToolContext) -> ToolResult {
-        let schedules = match self.load_effective_schedules(ctx) {
+        let schedules = match schedule_store(ctx).entries() {
             Ok(s) => s,
-            Err(e) => return ToolResult::error(e),
+            Err(e) => return ToolResult::error(e.to_string()),
         };
 
         if schedules.is_empty() {
@@ -510,31 +455,15 @@ impl ScheduleCronTool {
     }
 
     fn cancel_schedule(&self, id: &str, ctx: &ToolContext) -> ToolResult {
-        let mut schedules = match self.load_effective_schedules(ctx) {
-            Ok(s) => s,
-            Err(e) => return ToolResult::error(e),
-        };
-
-        if schedules.remove(id).is_some() {
-            if let Err(e) = save_workspace_schedules(ctx, &schedules) {
-                return ToolResult::error(e);
-            }
-            *self.schedules.lock().unwrap() = schedules;
-            ToolResult::ok(format!("Cancelled schedule '{}'", id))
-        } else {
-            ToolResult::error(format!("Schedule '{}' not found", id))
+        let store = schedule_store(ctx);
+        if !store.exists() {
+            return ToolResult::error(format!("Schedule '{}' not found", id));
         }
-    }
-
-    fn load_effective_schedules(
-        &self,
-        ctx: &ToolContext,
-    ) -> Result<HashMap<String, ScheduleEntry>, String> {
-        let mut merged = self.schedules.lock().unwrap().clone();
-        for (id, entry) in load_workspace_schedules(ctx)? {
-            merged.insert(id, entry);
+        match store.update(|records| records.remove(id).ok_or(())) {
+            Ok(Ok(_)) => ToolResult::ok(format!("Cancelled schedule '{}'", id)),
+            Ok(Err(())) => ToolResult::error(format!("Schedule '{}' not found", id)),
+            Err(error) => ToolResult::error(error.to_string()),
         }
-        Ok(merged)
     }
 }
 
@@ -678,6 +607,100 @@ mod schedule_cron_tests {
         assert!(!listed.is_error);
         assert!(listed.content.contains("morning"));
         assert!(listed.content.contains("0 9 * * *"));
+    }
+
+    /// A bot's schedule as the daemon writes it, with a field of a build to come.
+    fn bot_record() -> Value {
+        json!({
+            "id": "bot-1", "cron_expr": "0 9 * * *", "prompt": "p", "time_zone": "UTC",
+            "source_recipe_id": "r", "recipe_params": {"a": "b"},
+            "botProfile": {"id": "b", "enabled": true},
+            "trigger": {"kind": "cron", "expression": "0 9 * * *", "time_zone": "UTC"},
+            "lifecycle": {"paused": false, "overlap": "skip", "misfire": "skip", "retryLimit": 2},
+            "fromTomorrow": {"a": [1, 2]}
+        })
+    }
+
+    #[tokio::test]
+    async fn register_and_cancel_leave_every_other_schedule_as_it_was() {
+        let tool = ScheduleCronTool::new();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::new(
+            "test",
+            temp_dir.path(),
+            PermissionMode::Plan,
+            WorkspaceTrust::Trusted,
+        );
+        std::fs::create_dir_all(schedules_path(&ctx).parent().unwrap()).unwrap();
+        std::fs::write(
+            schedules_path(&ctx),
+            json!({"bot-1": bot_record()}).to_string(),
+        )
+        .unwrap();
+
+        let registered = tool
+            .execute(
+                json!({"operation": "register", "cron_expr": "0 7 * * *", "prompt": "mine"}),
+                &ctx,
+            )
+            .await;
+        assert!(!registered.is_error, "{}", registered.content);
+        let records = schedule_store(&ctx).records().unwrap();
+        assert_eq!(records["bot-1"], bot_record());
+        let mine = records.keys().find(|id| *id != "bot-1").unwrap().clone();
+
+        let cancelled = tool
+            .execute(json!({"operation": "cancel", "id": mine}), &ctx)
+            .await;
+        assert!(!cancelled.is_error, "{}", cancelled.content);
+        let records = schedule_store(&ctx).records().unwrap();
+        assert_eq!(Value::Object(records), json!({"bot-1": bot_record()}));
+    }
+
+    #[tokio::test]
+    async fn a_schedule_deleted_elsewhere_does_not_come_back() {
+        let tool = ScheduleCronTool::new();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::new(
+            "test",
+            temp_dir.path(),
+            PermissionMode::Plan,
+            WorkspaceTrust::Trusted,
+        );
+        let register = |prompt: &str| json!({"operation": "register", "cron_expr": "0 9 * * *", "prompt": prompt});
+        assert!(!tool.execute(register("first"), &ctx).await.is_error);
+        std::fs::write(schedules_path(&ctx), "{}").unwrap();
+        assert!(!tool.execute(register("second"), &ctx).await.is_error);
+        let raw = std::fs::read_to_string(schedules_path(&ctx)).unwrap();
+        assert!(!raw.contains("first"), "{raw}");
+        assert!(raw.contains("second"), "{raw}");
+    }
+
+    #[tokio::test]
+    async fn a_trigger_keeps_the_time_zone_it_names() {
+        let tool = ScheduleCronTool::new();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let ctx = ToolContext::new(
+            "test",
+            temp_dir.path(),
+            PermissionMode::Plan,
+            WorkspaceTrust::Trusted,
+        );
+        let result = tool
+            .execute(
+                json!({
+                    "operation": "register",
+                    "prompt": "morning",
+                    "trigger": {"kind": "cron", "expression": "0 9 * * *", "time_zone": "Asia/Kolkata"}
+                }),
+                &ctx,
+            )
+            .await;
+        assert!(!result.is_error, "{}", result.content);
+        let records = schedule_store(&ctx).records().unwrap();
+        let record = records.values().next().unwrap();
+        assert_eq!(record["time_zone"], "Asia/Kolkata");
+        assert_eq!(record["trigger"]["time_zone"], "Asia/Kolkata");
     }
 
     #[tokio::test]
@@ -890,8 +913,7 @@ mod schedule_cron_tests {
             .await;
 
         assert!(!result.is_error, "{}", result.content);
-        let raw = std::fs::read_to_string(schedules_path(&ctx)).unwrap();
-        let schedules: HashMap<String, ScheduleEntry> = serde_json::from_str(&raw).unwrap();
+        let schedules = schedule_store(&ctx).entries().unwrap();
         let entry = schedules.values().next().unwrap();
         assert_eq!(entry.skills, vec!["review", "qa"]);
         assert_eq!(entry.toolset.as_deref(), Some("review"));
@@ -973,8 +995,7 @@ mod schedule_cron_tests {
             .await;
 
         assert!(!result.is_error, "{}", result.content);
-        let raw = std::fs::read_to_string(schedules_path(&ctx)).unwrap();
-        let schedules: HashMap<String, ScheduleEntry> = serde_json::from_str(&raw).unwrap();
+        let schedules = schedule_store(&ctx).entries().unwrap();
         let entry = schedules.values().next().unwrap();
         assert!(entry.delivery[0].allow_private_network);
     }

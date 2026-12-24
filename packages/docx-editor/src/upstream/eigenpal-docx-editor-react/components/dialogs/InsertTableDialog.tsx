@@ -14,6 +14,7 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
 import { useTranslation } from '../../i18n';
+import { enterConfirms } from './enterConfirms';
 
 // ============================================================================
 // TYPES
@@ -331,7 +332,7 @@ export function InsertTableDialog({
     (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
-      } else if (e.key === 'Enter' && !e.shiftKey) {
+      } else if (enterConfirms(e)) {
         e.preventDefault();
         handleManualInsert();
       }

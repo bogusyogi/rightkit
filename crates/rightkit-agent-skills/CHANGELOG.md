@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (unpublished)
+- Fixed: the first skill folder that has a skill decides about it. One the user edited or retired no longer fires, with its tool limits, from a later folder. Not compiled.
 - `/tree` answers on the daemon's slash API like every other interactive command: it says the command runs in the terminal session. Before, the API did not know it.
 
 - **Breaking:** requires `rightkit-agent-config` 0.2. The names a host sets are read from that copy; a host that sets them on 0.1 gets the defaults.
