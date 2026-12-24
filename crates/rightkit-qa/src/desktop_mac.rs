@@ -9,7 +9,6 @@
 //! deliberately no `quit` and no select-all helper in this module.
 #![cfg(target_os = "macos")]
 
-use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -256,36 +255,6 @@ pub fn read_active_browser_url(app: &str) -> String {
         "tell application \"Google Chrome\" to get URL of active tab of front window"
     };
     osascript(expression).unwrap_or_default()
-}
-
-/// The text on the pasteboard (`pbpaste`), or empty.
-pub fn read_clipboard() -> String {
-    Command::new("pbpaste")
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default()
-}
-
-/// Put `value` on the pasteboard (`pbcopy`).
-pub fn copy_clipboard(value: &str) -> Result<(), String> {
-    let mut child = Command::new("pbcopy")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("pbcopy: {e}"))?;
-    child
-        .stdin
-        .take()
-        .ok_or_else(|| "pbcopy: no stdin".to_string())?
-        .write_all(value.as_bytes())
-        .map_err(|e| format!("pbcopy: {e}"))?;
-    let status = child.wait().map_err(|e| format!("pbcopy: {e}"))?;
-    status
-        .success()
-        .then_some(())
-        .ok_or_else(|| format!("pbcopy exited with {status}"))
 }
 
 /// The bundle identifier of the `.app` at `app_path`: Spotlight first, then the Info.plist.
