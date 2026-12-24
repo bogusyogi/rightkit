@@ -29,6 +29,7 @@ const ISSUE = /^[A-Za-z0-9][A-Za-z0-9._/#-]*$/;
 const WORDS = /^[^"'`$\\%@\r\n]+$/;
 const PORT = /^[1-9][0-9]{0,4}$/;
 const HOSTS = { each: HOST };
+const IPV4 = /^(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$/;
 const CONTAINER = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
 export const SERVER_SCRIPT_SETS = Object.freeze({
@@ -66,6 +67,14 @@ export const SERVER_SCRIPT_SETS = Object.freeze({
       sites: HOSTS,
       admissionHint: WORDS,
       mailboxCommand: WORDS,
+      vendor: TITLE,
+      relayIssue: ISSUE,
+      admissionIssue: ISSUE,
+      admitUser: NOT_ROOT_ACCOUNT,
+      nginxUpstream: IPV4,
+      // The two folders as the web server sees them.
+      nginxCertMount: PATH,
+      nginxChallengeMount: PATH,
     }),
     scripts: Object.freeze([
       Object.freeze({ template: "relay-revoke.sh", file: () => "relay-revoke.sh" }),
@@ -75,6 +84,16 @@ export const SERVER_SCRIPT_SETS = Object.freeze({
       // unit files and relay.nginx.conf.
       Object.freeze({ template: "harden-live-relay.sh", file: () => "harden-live-relay.sh" }),
       Object.freeze({ template: "mailbox-setup.sh", file: () => "mailbox-setup.sh" }),
+      Object.freeze({ template: "iroh-relay.service", file: () => "iroh-relay.service" }),
+      Object.freeze({ template: "rightkit-mesh-admission.service", file: () => "rightkit-mesh-admission.service" }),
+      Object.freeze({ template: "rightkit-mesh-mailbox.service", file: () => "rightkit-mesh-mailbox.service" }),
+      Object.freeze({ template: "relay-revoke.path", file: () => "relay-revoke.path" }),
+      Object.freeze({ template: "relay-revoke.service", file: () => "relay-revoke.service" }),
+      Object.freeze({ template: "relay-revoke.timer", file: () => "relay-revoke.timer" }),
+      Object.freeze({ template: "relay-cutoff.service", file: () => "relay-cutoff.service" }),
+      Object.freeze({ template: "relay-cutoff.timer", file: () => "relay-cutoff.timer" }),
+      Object.freeze({ template: "relay.nginx.conf", file: () => "relay.nginx.conf" }),
+      Object.freeze({ template: "relay.toml.example", file: () => "relay.toml.example" }),
     ]),
   }),
   engine: Object.freeze({
@@ -130,6 +149,8 @@ export function checkServerScriptValues(set, values) {
 const DERIVED = Object.freeze({
   nameUpper: ["name", (name) => name.toUpperCase()],
   unitName: ["unit", (unit) => unit.replace(/\.service$/, "")],
+  revokeStateName: ["revokeStateDir", (dir) => path.posix.basename(dir)],
+  cutoffStateName: ["cutoffStateDir", (dir) => path.posix.basename(dir)],
   nginxConfFolder: ["nginxConf", (file) => path.posix.dirname(file)],
 });
 
@@ -161,7 +182,7 @@ export function writeServerScripts({ set, values, out, fs = nodeFs }) {
   fs.mkdirSync(out, { recursive: true });
   return rendered.map(({ file, text }) => {
     fs.writeFileSync(file, text);
-    fs.chmodSync(file, 0o755);
+    fs.chmodSync(file, file.endsWith(".sh") ? 0o755 : 0o644);
     return file;
   });
 }

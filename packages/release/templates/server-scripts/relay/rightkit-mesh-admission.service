@@ -1,0 +1,30 @@
+[Unit]
+Description=@PRODUCT@ relay admission callback (loopback; operator allowlist + engine grants, @ADMISSION_ISSUE@)
+After=network-online.target
+
+[Service]
+User=@ADMIT_USER@
+Group=@ADMIT_USER@
+SupplementaryGroups=@ADMIT_GROUP@
+EnvironmentFile=@CONFIG_DIR@/relay-admission.env
+ExecStart=@BIN_DIR@/rightkit-mesh-admission --allow-file @ALLOW_LIST@ --grant-file @GRANTS@ --bind 127.0.0.1:@CALLBACK_PORT@
+Restart=on-failure
+RestartSec=2
+MemoryMax=64M
+CPUQuota=20%
+TasksMax=128
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictNamespaces=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

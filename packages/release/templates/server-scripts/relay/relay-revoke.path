@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the relay admission files for a removed key
+
+[Path]
+PathChanged=@ALLOW_LIST@
+PathChanged=@GRANTS@
+
+[Install]
+WantedBy=paths.target

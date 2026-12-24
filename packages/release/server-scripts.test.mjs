@@ -37,6 +37,13 @@ const RELAY = Object.freeze({
   sites: ["one.example.com", "two.example.com"],
   admissionHint: "switch admission first",
   mailboxCommand: "tool settings set mailbox",
+  vendor: "Vendor",
+  relayIssue: "owner/tool#3",
+  admissionIssue: "owner/tool#4",
+  admitUser: "admitter",
+  nginxUpstream: "10.0.0.1",
+  nginxCertMount: "/etc/certs/relay",
+  nginxChallengeMount: "/var/www/challenge",
 });
 
 const ENGINE = Object.freeze({
@@ -98,6 +105,7 @@ test("both sets carry the app's values and leave no token", (t) => {
 test("every rendered script parses", onWindows, (t) => {
   for (const [set, values] of [["relay", RELAY], ["engine", ENGINE]]) {
     for (const file of render(t, set, values).files) {
+      if (!file.endsWith(".sh")) continue;
       const result = spawnSync("bash", ["-n", file], { encoding: "utf8" });
       assert.equal(result.status, 0, `${file}: ${result.stderr}`);
     }
@@ -105,7 +113,7 @@ test("every rendered script parses", onWindows, (t) => {
 });
 
 test("root and unsafe text are refused", () => {
-  for (const key of ["relayUser", "mailboxUser", "admitGroup", "siteUser"]) {
+  for (const key of ["relayUser", "mailboxUser", "admitGroup", "admitUser", "siteUser"]) {
     assert.throws(() => checkServerScriptValues("relay", { ...RELAY, [key]: "root" }), new RegExp(key));
   }
   assert.throws(() => checkServerScriptValues("relay", { ...RELAY, container: "a; id" }), /container/);
@@ -302,4 +310,21 @@ test("an api key is read only from a private file and is never written into the 
   assert.match(run({ ROUTE: "api-key", CRED_FILE: "", CRED_NAME: "tool-key" }).stderr, /needs CRED_FILE/);
   assert.match(run({ ROUTE: "api-key", CRED_FILE: key, CRED_NAME: "tool-key" }).stderr, /mode 400 or 600/);
   assert.match(route, /ROUTE_LINE="LoadCredentialEncrypted=\$CRED_NAME:\/etc\/tool\/credentials\/\$CRED_NAME\.cred"/);
+});
+
+test("the units, the limits and the admission config keep their rules", (t) => {
+  const rendered = render(t, "relay", RELAY);
+  const has = (file, ...rules) => {
+    const all = rendered.text(file).split("\n").map((line) => line.trim());
+    for (const rule of rules) assert.ok(all.includes(rule), `${file}: ${rule}`);
+  };
+  has("relay.toml.example", 'access = { http = { url = "http://127.0.0.1:9081/admit" } }', "accept_conn_limit = 50.0", "accept_conn_burst = 200", 'metrics_bind_addr = "127.0.0.1:9090"       # never public');
+  has("relay.nginx.conf", "limit_req_zone $binary_remote_addr zone=relay_req:10m rate=30r/m;", "limit_conn relay_conn 32;", "limit_req zone=relay_req burst=60 nodelay;");
+  has("rightkit-mesh-admission.service", "User=admitter", "IPAddressDeny=any", "IPAddressAllow=localhost", "ProtectSystem=strict", "NoNewPrivileges=true", "RestrictAddressFamilies=AF_INET AF_INET6");
+  has("rightkit-mesh-mailbox.service", "--allow-file /etc/mesh/allowed-endpoints \\", "--ttl-days 7 \\", "--queue-mb 50 \\", "--global-mb 2048", "UMask=0077", "ProtectSystem=strict");
+  has("iroh-relay.service", "User=relayer", "NoNewPrivileges=yes", "ProtectSystem=strict", "ReadOnlyPaths=/etc/relay");
+  has("relay-revoke.path", "PathChanged=/etc/mesh/allowed-endpoints", "PathChanged=/var/lib/admit/grants");
+  has("relay-revoke.service", "StateDirectory=revoke", "StateDirectoryMode=0700");
+  has("relay-revoke.timer", "OnUnitActiveSec=1min");
+  has("relay-cutoff.timer", "OnUnitActiveSec=5min");
 });
