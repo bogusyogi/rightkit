@@ -1085,11 +1085,30 @@ pub fn spend_acknowledge_overrun(ctx: &Context, input: &Value) -> GenResult<Valu
     ledger::acknowledge_overruns(&store::open(ctx)?, note)
 }
 
+/// A cancelled job keeps its reservation while its runner waits for a paid reply (`job_cancel`).
+/// With the job's lock free that runner is gone and no reply will come: count the attempt as spent
+/// at its estimate, because the provider may have run it.
+fn settle_dead_cancels(ctx: &Context, db: &mut store::Db) -> GenResult<()> {
+    for id in ledger::cancelled_with_open_attempts(db)? {
+        let Some(_lock) = jobs::try_lock(ctx, &id)? else {
+            continue;
+        };
+        // Read again under the lock: the runner may have settled it before letting go.
+        for attempt in ledger::open_attempts(db, &id)? {
+            if let Some(reserved) = ledger::attempt_reserved(db, &id, attempt)? {
+                ledger::reconcile(db, &id, attempt, reserved)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Jobs that are not terminal, are not held as `outcome_unknown` and whose
 /// lock is free; the sidecar and any engine process start call this, then
 /// spawn `job.run` for each.
 pub fn recoverable_jobs(ctx: &Context) -> GenResult<Vec<String>> {
-    let db = store::open(ctx)?;
+    let mut db = store::open(ctx)?;
+    settle_dead_cancels(ctx, &mut db)?;
     let mut out = Vec::new();
     for id in store::runnable_ids(&db)? {
         // Holding the lock briefly proves nobody else is running it.
@@ -2230,7 +2249,28 @@ mod tests {
             // A result that came with the reply is indexed.
             let assets = store::open(&e.ctx).unwrap().artifacts(&id).unwrap();
             assert_eq!(assets.len(), usize::from(sync));
+            // An id the provider gave after the cancel stays on record.
+            let events = store::events(&store::open(&e.ctx).unwrap(), &id).unwrap();
+            let kept = events
+                .iter()
+                .any(|ev| ev["message"].as_str().is_some_and(|m| m.contains("job p1")));
+            assert_eq!(kept, !sync);
         }
+    }
+
+    #[test]
+    fn a_cancelled_job_whose_runner_died_is_counted_as_spent_at_the_next_start() {
+        let e = env();
+        let id = new_job(&e, None);
+        crash_after_reserve(&e, &id);
+        let runner = jobs::try_lock(&e.ctx, &id).unwrap();
+        job_cancel_with(&e.ctx, &e.providers, &json!({"job_id": id})).unwrap();
+        // The runner still holds the job: its reservation is left to the reply.
+        recoverable_jobs(&e.ctx).unwrap();
+        assert_eq!(ledger_row(&e, &id, 1), (1.0, None));
+        drop(runner);
+        recoverable_jobs(&e.ctx).unwrap();
+        assert_eq!(ledger_row(&e, &id, 1), (1.0, Some(1.0)));
     }
 
     #[test]

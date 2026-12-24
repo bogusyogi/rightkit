@@ -51,3 +51,20 @@ private func configuration() -> IngestConfiguration {
     #expect(store.jobs.first?.importedFileName?.hasSuffix(".m4a") == true)
     #expect(!store.addImportedFile(at: folder.appendingPathComponent("gone.m4a")))
 }
+
+@Test @MainActor func aSharedFileTheQueueCannotStoreLeavesNothingBehind() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let root = try RightKitAppRoot(root: folder, name: "Test")
+    let store = QueueStore(root: root, artifacts: ArtifactStore(root: root), configuration: configuration()) { _ in nil }
+    let source = folder.appendingPathComponent("staged.m4a")
+    try Data("audio".utf8).write(to: source)
+    // A folder where queue.json belongs makes every write of the queue fail.
+    try FileManager.default.createDirectory(at: store.queueFileURL, withIntermediateDirectories: true)
+
+    #expect(!store.addImportedFile(at: source))
+    #expect(!store.addImportedFile(at: source))
+    #expect(store.jobs.isEmpty)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: store.importsDirectory.path).isEmpty)
+    #expect(FileManager.default.fileExists(atPath: source.path))
+}

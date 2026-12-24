@@ -441,8 +441,6 @@ pub fn validate_plugin_id(id: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.')
 }
 
-/// Copy a plugin folder. Files and folders only: a symlink in a plugin is not followed, so a
-/// plugin cannot copy files from outside its own folder into the plugin directory.
 /// Writes the manifest text `raw` to `path` with `enabled` set; its other keys stay as written.
 fn write_enabled(path: &Path, raw: &str, enabled: bool) -> std::io::Result<()> {
     let mut json: serde_json::Value = serde_json::from_str(raw)?;
@@ -450,6 +448,8 @@ fn write_enabled(path: &Path, raw: &str, enabled: bool) -> std::io::Result<()> {
     fs::write(path, serde_json::to_vec_pretty(&json)?)
 }
 
+/// Copy a plugin folder. Files and folders only: a symlink in a plugin is not followed, so a
+/// plugin cannot copy files from outside its own folder into the plugin directory.
 fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {

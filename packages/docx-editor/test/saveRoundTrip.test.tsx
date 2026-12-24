@@ -1,6 +1,6 @@
 // Each case edits a real Word file in the mounted editor, saves it and reads the saved file again.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import JSZip from "jszip";
 import { DocxCommentsPanel } from "../src/documents/docx/DocxCommentsPanel";
 import { openWord, para, pause, press, readHeaders, readPart, run, wordFile } from "./wordFile";
@@ -122,8 +122,11 @@ describe("a saved file holds", () => {
     const left = screen.getByRole("dialog").querySelectorAll<HTMLInputElement>('input[type="number"]')[2];
     expect(left.value).toBe("0.5");
     fireEvent.change(left, { target: { value: "2" } });
+    const focus = vi.spyOn(word.view(), "focus");
     fireEvent.click(screen.getByText("Apply"));
     await pause(50);
+    // Undo works from the keyboard: the editor has the focus back.
+    expect(focus).toHaveBeenCalled();
     const saved = await readPart(await word.save(), DOC);
     expect(saved).toContain('w:left="2880"');
     expect(saved).toContain('w:left="1440"');

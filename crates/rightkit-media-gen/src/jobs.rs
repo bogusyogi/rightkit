@@ -336,6 +336,12 @@ pub fn run_job_with(
                         if provider.needs_key()
                             && store::get_job(&db, job_id)?.status == "cancelled"
                         {
+                            // A cancelled row takes no provider id: the event keeps it.
+                            let kept = format!(
+                                "{} accepted the request as job {provider_job_id} after the cancel",
+                                job.provider
+                            );
+                            emit(&db, opts, job_id, "cancelled", Some(&kept));
                             let stopped = provider.can_cancel()
                                 && provider
                                     .cancel_job(&req, Some(&provider_job_id), job_id)

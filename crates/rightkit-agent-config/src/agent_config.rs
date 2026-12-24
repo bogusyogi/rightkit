@@ -95,8 +95,14 @@ impl AgentMcpConfig {
 /// ([`crate::is_workspace_trusted`]), falls back to `~/<state-dir>/agents/`: these files choose a
 /// sub-agent's model and MCP servers, so a repository nobody trusted does not supply them.
 pub fn find_agents_dir(workspace: &Path) -> PathBuf {
+    find_agents_dir_granted(workspace, false)
+}
+
+/// [`find_agents_dir`] for a session whose user granted trust to it alone (`granted`), as
+/// [`crate::ConfigLoader::load_files_for_workspace_granted`] reads the config layer.
+pub fn find_agents_dir_granted(workspace: &Path, granted: bool) -> PathBuf {
     let local = workspace.join(crate::state_dir_name()).join("agents");
-    if local.is_dir() && crate::is_workspace_trusted(workspace) {
+    if local.is_dir() && (granted || crate::is_workspace_trusted(workspace)) {
         return local;
     }
     crate::state_root::state_root()

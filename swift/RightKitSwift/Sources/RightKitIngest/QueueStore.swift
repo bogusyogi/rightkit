@@ -175,10 +175,17 @@ public final class QueueStore: ObservableObject {
 
     private func enqueue(_ job: Job) -> Bool {
         jobs.insert(job, at: 0)
-        let stored = persist()
+        guard persist() else {
+            // The caller keeps its own copy and offers it again: nothing of this one stays.
+            jobs.removeAll { $0.id == job.id }
+            if let name = job.importedFileName {
+                try? FileManager.default.removeItem(at: importsDirectory.appendingPathComponent(name))
+            }
+            return false
+        }
         configuration.record("job_enqueued", ["kind": job.kind.rawValue])
         pump()
-        return stored
+        return true
     }
 
     /// The copy's temporary file adds 45 bytes to a name the file system caps at 255, and the copy

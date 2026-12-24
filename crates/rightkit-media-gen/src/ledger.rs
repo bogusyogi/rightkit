@@ -1327,6 +1327,18 @@ pub fn open_attempts(db: &Db, job_id: &str) -> GenResult<Vec<i64>> {
     .map_err(je)
 }
 
+/// Cancelled jobs that still have an open reservation.
+pub fn cancelled_with_open_attempts(db: &Db) -> GenResult<Vec<String>> {
+    db.read(|c| {
+        let mut st = c.prepare("SELECT DISTINCT a.job_id FROM media_gen_spend_attempts a JOIN jobs j ON j.job_id=a.job_id WHERE a.state='open' AND j.status='cancelled'")?;
+        let ids = st
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
+    })
+    .map_err(je)
+}
+
 /// Release every reservation of a job that was never reconciled (a cancelled
 /// job owes nothing for attempts that are still only reserved).
 pub fn release_unreconciled(db: &mut Db, job_id: &str) -> GenResult<()> {

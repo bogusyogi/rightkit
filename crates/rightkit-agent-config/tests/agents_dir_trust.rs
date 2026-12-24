@@ -25,5 +25,15 @@ fn an_untrusted_workspace_does_not_supply_agent_files() {
 
     let (workspace, agents) = local("trusted");
     assert_eq!(rightkit_agent_config::find_agents_dir(&workspace), agents);
+    // A session the user trusted alone (`--trust-workspace`) reads them too.
+    let (workspace, agents) = local("granted");
+    assert_ne!(
+        rightkit_agent_config::find_agents_dir_granted(&workspace, false),
+        agents
+    );
+    assert_eq!(
+        rightkit_agent_config::find_agents_dir_granted(&workspace, true),
+        agents
+    );
     let _ = std::fs::remove_dir_all(&base);
 }

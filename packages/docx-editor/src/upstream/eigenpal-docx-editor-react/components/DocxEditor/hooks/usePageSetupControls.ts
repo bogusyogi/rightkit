@@ -116,6 +116,8 @@ export function usePageSetupControls({
           tr.step(DocumentStep.between(document, next));
         }
         view.dispatch(closeHistory(tr).setMeta(COMMITS_EDIT, true));
+        // The dialog is gone: undo must find the editor under the cursor. An open header keeps it.
+        if (getActiveEditorView() === view) view.focus();
         return;
       }
       const newDoc = {
@@ -133,7 +135,7 @@ export function usePageSetupControls({
       };
       pushDocument(newDoc);
     },
-    [document, readOnly, pushDocument, getBodyView]
+    [document, readOnly, pushDocument, getBodyView, getActiveEditorView]
   );
 
   const handleIndentLeftChange = useCallback(
