@@ -1,0 +1,38 @@
+[Unit]
+Description=@VENDOR@ mesh mailbox (end-to-end encrypted store and forward, @PRODUCT@ Route B)
+After=@UNIT@ network-online.target
+Wants=network-online.target
+
+[Service]
+User=@MAILBOX_USER@
+Group=@MAILBOX_USER@
+# Only endpoints in the allowlist may connect; it is the same file the relay admission reads.
+ExecStart=@BIN_DIR@/rightkit-mesh-mailbox \
+    --data-dir /var/lib/rightkit-mesh-mailbox \
+    --relay-url https://<RELAY_HOST>:@HTTPS_PORT@ \
+    --allow-file @ALLOW_LIST@ \
+    --ttl-days 7 \
+    --queue-mb 50 \
+    --global-mb 2048
+Restart=always
+RestartSec=3
+StateDirectory=rightkit-mesh-mailbox
+StateDirectoryMode=0700
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=512
+IPAccounting=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=true
+LockPersonality=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
