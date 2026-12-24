@@ -52,7 +52,6 @@ pub fn write_median(values: &[i64], minimum: i64) -> Result<Value, Fail> {
 }
 
 /// Builds and stores one playbook inside an open transaction. `now` is the stored instant text.
-#[allow(clippy::too_many_arguments)]
 pub fn playbook_in(
     tx: &dyn AcqTxn,
     scope: &Scope,

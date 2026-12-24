@@ -196,19 +196,32 @@ fn build_plan(
     })
 }
 
+/// What every stage of one `acquisition.stage_run` call shares.
+#[derive(Clone, Copy)]
+struct RunContext<'a> {
+    engine: Engine<'a>,
+    scope: &'a Scope,
+    run_id: &'a str,
+    niche: Option<&'a str>,
+    minimum: i64,
+    now: &'a str,
+}
+
 /// Does the work of one stage whose record is missing. Returns the stage status and its detail record.
-#[allow(clippy::too_many_arguments)]
 fn exec_stage<S: AcquisitionStore>(
     store: &mut S,
-    engine: Engine<'_>,
-    scope: &Scope,
-    run_id: &str,
+    run: RunContext<'_>,
     plan: &Plan,
     p: &Planned,
-    niche: Option<&str>,
-    minimum: i64,
-    now: &str,
 ) -> Result<(&'static str, Value), Fail> {
+    let RunContext {
+        engine,
+        scope,
+        run_id,
+        niche,
+        minimum,
+        now,
+    } = run;
     let mut status: &'static str = "ok";
     let mut errors: Vec<Value> = Vec::new();
     let mut work = json!({ "rows": p.rows });
@@ -312,6 +325,14 @@ pub fn stage_run<S: AcquisitionStore>(
     let (mut ran, mut skipped, mut log): (Vec<&'static str>, Vec<&'static str>, Vec<Value>) =
         (Vec::new(), Vec::new(), Vec::new());
     let (mut halted, mut stopped) = (false, Value::Null);
+    let run = RunContext {
+        engine,
+        scope: &req.scope,
+        run_id: &req.request_id,
+        niche: req.niche.as_deref(),
+        minimum,
+        now: &now,
+    };
     for (idx, p) in plan.stages.iter().enumerate() {
         if idx > upto {
             break;
@@ -329,17 +350,7 @@ pub fn stage_run<S: AcquisitionStore>(
             skipped.push(p.stage);
             "skipped"
         } else {
-            let (status, detail) = exec_stage(
-                store,
-                engine,
-                &req.scope,
-                &req.request_id,
-                &plan,
-                p,
-                req.niche.as_deref(),
-                minimum,
-                &now,
-            )?;
+            let (status, detail) = exec_stage(store, run, &plan, p)?;
             let row = StageRow {
                 run_id: req.request_id.clone(),
                 stage: p.stage,
