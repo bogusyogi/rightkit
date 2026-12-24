@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5 (unpublished)
+
+- New, additive (feature `bundle`, off by default): `bundle` owns `bundle.export` and `bundle.import`, portable project bundles moved from CutRight. The host supplies the manifest kind, engine version, staging prefix and `BundleLimits`. Requires `rightkit-fs` 0.5.6. Not compiled.
+- Security (`bundle`, against the code it replaces): import accepted members export never writes, including `exports/batches/*.json`, `renders/`, `qa/` and lock files; two members that land on one file; and source records naming files the bundle does not carry. All are refused.
+- Security (`bundle`): import opened and hashed whatever path the manifest named, so a network path handed the person's sign-in to that server; such a path is reported `network_path` and not opened.
+- Security (`bundle`): no bound on the manifest, on JSON members read whole, on member count or on total size; `BundleLimits` bounds each.
+
 ## 0.1.4 (unpublished)
 
 - `batch` under `engine-commands` owns delivery state, resume, finishing pins, QA evidence matching, and covers. Hosts keep their existing schema string and supply settings, render, QA, and thumbnail integrations. Manifests written before finishing pins still load.

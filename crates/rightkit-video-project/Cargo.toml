@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-video-project"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Video project layer for Right Suite apps: project files, sources and their integrity, revisions on the timeline, render jobs, and portable project bundles."
@@ -22,6 +22,8 @@ engine-commands = ["dep:rightkit-engine-host", "dep:rightkit-transcript", "dep:r
 # Channel recipe validation (`channel_recipe`): checks a recipe body against the presets a render accepts (cut
 # presets, formats, caption styles, colour and audio ids). Moved from rightkit-pipeline. Adds rightkit-color.
 channel-recipe = ["dep:rightkit-color"]
+# Portable project bundles (`bundle`): export and import of a project as a folder.
+bundle = ["dep:rightkit-media-gen-client", "dep:tempfile", "rightkit-fs/digest"]
 
 [dependencies]
 chrono = { version = "0.4", features = ["serde", "clock"] }
@@ -30,7 +32,7 @@ rightkit-timeline = { version = "0.1.0", path = "../rightkit-timeline" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0" }
 thiserror = { version = "2.0" }
-rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "blake3"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.6", default-features = false, features = ["fs", "lock", "json", "blake3"], path = "../rightkit-fs" }
 rightkit-child-process = { version = "0.5.7", default-features = false, path = "../rightkit-child-process" }
 rightkit-audio = { version = "0.4.0", default-features = false, path = "../rightkit-audio" }
 rightkit-ffmpeg = { version = "0.3.0", default-features = false, features = ["native"], path = "../rightkit-ffmpeg" }
@@ -39,6 +41,8 @@ rightkit-transcript = { version = "0.4.0", path = "../rightkit-transcript", opti
 rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings", optional = true }
 rightkit-cache = { version = "0.2.3", path = "../rightkit-cache", optional = true }
 rightkit-color = { version = "0.1.0", path = "../rightkit-color", optional = true }
+rightkit-media-gen-client = { version = "0.1.1", path = "../rightkit-media-gen-client", optional = true }
+tempfile = { version = "3", optional = true }
 
 # rightkit-typeset's citationberg 0.7.0 pins quick-xml 0.38.4 (RUSTSEC-2026-0194, RUSTSEC-2026-0195); a [patch] does not reach
 # dependents, so every workspace that links rightkit-typeset carries the same vendored fix (vendor/citationberg/VENDORED.md).

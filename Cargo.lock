@@ -14599,7 +14599,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-video-project"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "rightkit-app-settings",
@@ -14611,6 +14611,7 @@ dependencies = [
  "rightkit-engine-host",
  "rightkit-ffmpeg",
  "rightkit-fs",
+ "rightkit-media-gen-client",
  "rightkit-timeline",
  "rightkit-transcript",
  "serde",

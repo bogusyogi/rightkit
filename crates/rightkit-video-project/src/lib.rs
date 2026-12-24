@@ -21,6 +21,7 @@
 pub mod audio_sync;
 #[cfg(feature = "engine-commands")]
 pub mod batch;
+pub mod bundle;
 #[cfg(feature = "channel-recipe")]
 pub mod channel_recipe;
 #[cfg(feature = "engine-commands")]
