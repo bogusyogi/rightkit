@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.7
+- Additive, moved from a host, not compiled: `log_line_config`, a crash configuration whose record is one scrubbed line handed to the host's log, with no report file or backtrace.
+
 ## 0.4.6
 
 - Additive, moved from a host, not compiled: `panic_location`, `run_off_thread` and `dump_helper::run_if_requested`. (bogusyogi/prana#774)

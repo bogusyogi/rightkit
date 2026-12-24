@@ -4,6 +4,7 @@
 
 - Additive, moved from an app, written, not compiled: `ShellBuilder::prepare_setup_on_second_instance` with `lifecycle::{PREPARE_SETUP_ARG, EVENT_PREPARE_SETUP, wants_prepare_setup}`; `startup_extension::{begin_session, apply_hidden_session}`; the document-preview preset `preview::{document_preview_store, interactive_csp, MDX_CSP, KIND_MDX, KIND_INTERACTIVE}`; `webview2_menu::{install_preview_menu, PreviewMenu, classify_preview_frame}`; and `pdf_host::claim_document_keys` (feature `pdf-host`).
 
+- Additive (features `license` and `update-license`), moved from a host, not compiled: `host::license_suite::SuiteLicense` builds a suite app's licence client (interactive stores, anti-rollback clock, owner-only licence directory) and update host from its product values and registers both.
 - Fix: saving a protocol consent grant failed when its fixed temp name was taken or a scanner held the file. It is now written through `rightkit-fs`, flushed to disk under a unique temp name, with a short Windows retry. Not compiled.
 - Fix: on macOS, memory could build up on long-lived threads that read or set file associations or published menu bar helper state. Those calls now drain their own autorelease pool. Not compiled.
 - Test (feature `update`): no test showed the shipped updater accepting a TLS connection, only refusing one. `update_transport_tls` now completes the manifest check and the release-status read against a certificate made for the run, trusted through `SSL_CERT_FILE` in the test process (Linux only; no production change). Not compiled.

@@ -24,8 +24,8 @@ use std::time::{Duration, Instant};
 
 use rightkit_sidecar::wire::{Frame, WireError};
 use rightkit_sidecar::{
-    encode_json_line, read_json_line_or_oversized, write_json_line, FrameError, Incoming,
-    ReadLimits,
+    encode_json_line, read_json_line_or_oversized, write_json_line, write_json_line_flush,
+    FrameError, Incoming, ReadLimits,
 };
 use serde_json::{json, Value};
 
@@ -1223,6 +1223,32 @@ pub fn run_cli_delivered(
     }
 }
 
+/// [`run_cli`] for a command line that speaks a helper's framing: a JSON result goes to `out` as one
+/// line of at most `limit` bytes (plain text, such as usage, as it is), and the exit code is
+/// [`exit_code_for`] with the contract's `refusal_codes` and `unknown_codes`. An error is a result
+/// that was not written, a line over `limit` included: the caller never saw what the command did.
+#[allow(clippy::too_many_arguments)]
+pub fn run_cli_framed(
+    d: &Dispatcher,
+    args: impl Iterator<Item = String>,
+    stdin: &mut dyn Read,
+    mut out: &mut dyn Write,
+    err_out: &mut (dyn Write + Send),
+    limit: usize,
+    refusal_codes: &[&str],
+    unknown_codes: &[&str],
+) -> io::Result<i32> {
+    let mut printed = Vec::new();
+    let code = run_cli(d, args, stdin, &mut printed, err_out);
+    match serde_json::from_slice::<Value>(&printed) {
+        Ok(value) => {
+            write_json_line_flush(&mut out, &value, limit).map_err(io::Error::other)?;
+        }
+        Err(_) => out.write_all(&printed)?,
+    }
+    Ok(exit_code_for(code, &printed, refusal_codes, unknown_codes))
+}
+
 /// The answers that open no store, for a host whose `run_cli` needs one opened first: `--version` / `-V` writes
 /// `{"version": ...}` to `out`, and `--help` / `-h` / `help` writes the host's `usage` to `usage_out`. `None` for
 /// any other invocation; else the exit code (0, or 3 when the answer could not be written).
@@ -1409,6 +1435,48 @@ mod serve_reap_tests {
                 _ => Ok(json!({})),
             }
         }
+    }
+
+    #[test]
+    fn a_framed_run_writes_one_bounded_line_and_answers_the_contracts_exit_code() {
+        struct Locked;
+        impl CommandSet for Locked {
+            fn methods(&self) -> Vec<String> {
+                vec!["open".into()]
+            }
+            fn call(&self, _: &str, _: &Value, _: bool, _: &Sink) -> JobResult<Value> {
+                Err(JobError::new("locked", "not yet"))
+            }
+        }
+        let run = |args: &[&str], limit: usize| {
+            let (d, _release) = dispatcher();
+            let d = d.with(Arc::new(Locked));
+            let mut out = Vec::new();
+            let code = run_cli_framed(
+                &d,
+                args.iter().map(|a| a.to_string()),
+                &mut io::empty(),
+                &mut out,
+                &mut io::sink(),
+                limit,
+                &["locked"],
+                &["unreachable"],
+            );
+            (code.ok(), String::from_utf8(out).unwrap())
+        };
+
+        let (code, printed) = run(&["quick"], 64);
+        assert_eq!((code, printed.as_str()), (Some(0), "{}\n"));
+
+        // The runner answers 1 for a refusal; the contract's code list makes it 2.
+        let (code, printed) = run(&["open"], 1024);
+        assert_eq!((code, printed.lines().count()), (Some(2), 1));
+
+        let (code, printed) = run(&["--help"], 4);
+        assert_eq!(code, Some(0));
+        assert!(printed.lines().count() > 1);
+
+        assert_eq!(run(&["open"], 4), (None, String::new()));
     }
 
     fn dispatcher() -> (Dispatcher, Arc<AtomicBool>) {
