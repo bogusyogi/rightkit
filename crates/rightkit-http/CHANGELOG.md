@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3
+
+- A caller that needs HTTP/2 could not have it; `ClientConfig::http2` with the new `http2` feature now offers it on the async client, off by default. A `ClientConfig` literal without `..` must add the field. Not compiled.
+- An HTTP/2 connection that died (sleep, network change) could be reused by every retry; one that does not answer a ping is now closed. Not compiled.
+
 ## 0.4.2
 
 Behaviour fixes (audit R2 W2-02; findings F05 and F16b; Adrian, 7 December 2026: "F05: never retry before the server's Retry-After. Over the cap, return the error with the wait time. Validate the retry config. Minor bump."; bogusyogi/rightkit#2099).

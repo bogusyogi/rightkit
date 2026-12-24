@@ -3,6 +3,7 @@ export * from "./daemon/workspace-health.js";
 export * from "./daemon/execution-recipes-local.js";
 export * from "./daemon/specs.js";
 export * from "./daemon/sessions-permissions.js";
+export * from "./daemon/permissionModeWrites.js";
 export * from "./daemon/drivers.js";
 export * from "./daemon/settings-plugins-remote.js";
 export * from "./daemon/schedules-mcp-skills.js";

@@ -20,7 +20,7 @@ export interface UseProvidersTabOptions {
   sessionId?: string | null;
   /** Models the host has configured, counted per provider. */
   settings: { models: readonly { provider: string }[] } | null;
-  onLoginCliProvider?: (provider: string) => void;
+  onLoginCliProvider?: (provider: string) => void | Promise<void>;
 }
 
 /** The sign-in button verifies an unqualified harness and signs in otherwise. */
@@ -94,7 +94,7 @@ export function useProvidersTab({
     try {
       const snapshot = await mutateCliProvider(config, provider, action);
       setProviders(snapshot.providers);
-      if (action === "login") onLoginCliProvider?.(provider);
+      if (action === "login") await onLoginCliProvider?.(provider);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Provider action failed");
     } finally {

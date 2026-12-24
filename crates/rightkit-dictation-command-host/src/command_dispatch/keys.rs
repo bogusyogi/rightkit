@@ -13,6 +13,14 @@ const MODIFIER_RELEASE_DRAIN_MS: u64 = 30;
 // Key sequence — list of chord strings sent in order via SendInput
 // ---------------------------------------------------------------------------
 
+/// The result detail of a sent key sequence. The shell names the command from the `chords=`
+/// field (`rightkit-dictation-tauri` `command_outcome`), never from the description.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn key_detail(sent: usize, chords: &[String], description: Option<&str>) -> String {
+    let chords = chords.join("|");
+    format!("{sent} chord(s)  chords={chords}  desc={description:?}")
+}
+
 #[cfg(target_os = "windows")]
 pub(super) fn dispatch_key_sequence(
     chords: &[String],
@@ -46,7 +54,7 @@ pub(super) fn dispatch_key_sequence(
     }
     Ok(DispatchOutcome::new(
         "key_sequence",
-        format!("{} chord(s)  desc={:?}", chords.len(), description),
+        key_detail(chords.len(), chords, description),
     ))
 }
 
@@ -128,7 +136,7 @@ pub(super) fn dispatch_key_sequence(
     }
     Ok(DispatchOutcome::new(
         "key_sequence",
-        format!("{sent} chord(s)  desc={description:?}"),
+        key_detail(sent, chords, description),
     ))
 }
 

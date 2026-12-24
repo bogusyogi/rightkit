@@ -169,6 +169,9 @@ impl RuntimeApp {
 
     /// Offline file transcription (free-tier feature). The shell sends only the
     /// selected file path; the sidecar owns decode + ASR.
+    ///
+    /// Never call this from a UI thread, and prefer [`crate::runtime::transcribe_file`]: this
+    /// method keeps the runtime lock for the whole job, so dictation and Quit wait.
     pub fn transcribe_file(
         &mut self,
         path: std::path::PathBuf,
@@ -545,6 +548,12 @@ impl RuntimeApp {
                 .as_ref()
                 .map(|record| record.delivery_id.clone()),
         }
+    }
+
+    /// The record of the most recent delivery.
+    pub(crate) fn last_delivery(&self) -> Option<&DeliveryRecord> {
+        let Self::Engine(runtime) = self;
+        runtime.last_delivery.as_ref()
     }
 
     pub fn pasted_transcript(&mut self, delivery_id: &str) -> Result<String, String> {
