@@ -37,6 +37,17 @@ public struct TieredProOwnership: Equatable, Sendable {
 }
 
 public extension TieredProStoreController {
+    /// The full-tier product this owner is offered: the upgrade, else the full purchase.
+    var offeredFullProductID: String {
+        ownership.fullProductID(upgrade: productIDs.fullUpgrade, direct: productIDs.fullLifetime)
+    }
+
+    /// Nil until the store has loaded it.
+    var offeredFullProduct: ProductInfo? {
+        let id = offeredFullProductID
+        return products.first { $0.id == id }
+    }
+
     var ownership: TieredProOwnership {
         TieredProOwnership(
             ownsMobileLifetime: ownsMobileLifetime, ownsFullUpgrade: ownsFullUpgrade,
