@@ -7,6 +7,7 @@ mod capture;
 mod child_usage;
 #[cfg(unix)]
 mod descriptors;
+mod detached_run;
 #[cfg(unix)]
 mod exit_watch;
 mod foreign;
@@ -86,6 +87,7 @@ pub use owned::{
 pub use owned_tokio::{AsyncStderr, AsyncStdin, AsyncStdout, OwnedTokioChild};
 pub use parent_tie::{tie_group_to_parent, tie_session_to_parent};
 pub use power::{PowerAssertion, PowerKind};
+pub use detached_run::{limit_for, output_detached_within, status_detached_within, ArgLimit};
 pub use process_handle::ProcessHandle;
 pub use process_table::{process_table, ProcessEntry};
 pub use registry::{owned_count, terminate_all_owned, TerminateAllReport};

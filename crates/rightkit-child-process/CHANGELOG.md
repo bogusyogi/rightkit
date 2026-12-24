@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.5.20
+- Additive, moved from a host, written, not compiled: `ArgLimit`, `limit_for`, `status_detached_within`, `output_detached_within` and `sibling::find_beside`; `Cooldown::new` is now `const`.
 
 - Moved from a host, written, not compiled: `sibling::launch`, an alias launcher for the program beside this one.
 - Fixed (macOS and Linux): the parent-death watchdog could keep a pipe that another thread opened just before the fork, so the reader of that pipe saw no end until the watched child left. It now closes those too.
