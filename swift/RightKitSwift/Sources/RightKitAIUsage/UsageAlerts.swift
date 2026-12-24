@@ -178,6 +178,9 @@ public struct UsageThresholdAlert: Equatable, Sendable {
     public let glyphName: String
     public let usedPercent: Int
     public let resetsAt: Date?
+
+    /// A threshold of the whole limit is the limit reached, not a share of it used.
+    public var isLimitReached: Bool { threshold >= 100 }
 }
 
 @MainActor

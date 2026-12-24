@@ -151,6 +151,59 @@ final class UsageRulesTests: XCTestCase {
         XCTAssertEqual(store.snapshots.first { $0.id == "b" }?.hasReading, false)
     }
 
+    func testLookingAtTheDrivesDropsTheCachedCapacitiesThenReadsAgain() async throws {
+        let suite = "usage-drives-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = StubSource(id: "d")
+        let store = UsageStore(
+            providers: [source],
+            host: UsageStoreHost(
+                claudeID: "claude", firstID: "d", livelySystemIDs: [],
+                languageDidChange: Notification.Name("usage-drives-tests"), failure: { "\($0)" },
+                liveAccountName: { $0 }, isCommandInstalled: { _ in false }, runInTerminal: { _, _ in },
+                isDetailWanted: { false }, setDetailWanted: { _, _ in }, onTick: { _ in },
+                log: UsageLog(write: { _, _ in }, record: { _, _ in })),
+            archive: UsageArchive(defaults: defaults, key: "k", backoffKey: "b", primaryID: "p",
+                                  isKnownGlyph: { _ in true }, isCodex: { _ in false }))
+        var forgotten = 0
+        XCTAssertNil(store.lookAtDrives(false, gaugeID: "d") { forgotten += 1 })
+        XCTAssertEqual(forgotten, 0)
+        var readsWhenForgotten: Int?
+        await store.lookAtDrives(true, gaugeID: "d") { readsWhenForgotten = source.reads }?.value
+        XCTAssertEqual(readsWhenForgotten, 0)
+        XCTAssertEqual(source.reads, 1)
+    }
+
+    func testAStaleOrMissingDriveReadingSaysNothing() {
+        func reading(_ status: UsageStatus) -> UsageSnapshot {
+            UsageSnapshot(id: "d", displayName: "d", glyphName: "d", fidelity: .official, status: status, windows: [])
+        }
+        XCTAssertNotNil(RightKitDiskGauge.current("d", in: [reading(.ok)]))
+        XCTAssertNil(RightKitDiskGauge.current("d", in: [reading(.stale(since: Date()))]))
+        XCTAssertNil(RightKitDiskGauge.current("other", in: [reading(.ok)]))
+    }
+
+    func testOnlyMeasuredDrivesThatAreNotImagesAreListed() {
+        let windows = [
+            UsageLimitWindow(id: RightKitDiskGauge.rowID(volume: "a"), label: "", usedFraction: 0.5),
+            UsageLimitWindow(id: RightKitDiskGauge.rowID(volume: "unread"), label: ""),
+            UsageLimitWindow(id: RightKitDiskGauge.rowID(volume: "image"), label: "", usedFraction: 0.5),
+        ]
+        let drives = RightKitDiskGauge.measuredDrives(in: windows) { $0.hasSuffix("image") }
+        XCTAssertEqual(drives.map(\.id), [RightKitDiskGauge.rowID(volume: "a")])
+    }
+
+    func testTheWholeLimitIsTheLimitReached() {
+        func alert(_ threshold: Int) -> UsageThresholdAlert {
+            UsageThresholdAlert(threshold: threshold, providerID: "a", providerName: "a", windowLabel: "",
+                                glyphName: "a", usedPercent: threshold, resetsAt: nil)
+        }
+        XCTAssertFalse(alert(99).isLimitReached)
+        XCTAssertTrue(alert(100).isLimitReached)
+        XCTAssertTrue(alert(120).isLimitReached)
+    }
+
     func testPublishedChangesFireForAStatusAndNotForTheSameStatusReadAgain() async throws {
         let suite = "usage-changes-tests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -217,6 +270,7 @@ final class UsageRememberedReadingTests: XCTestCase {
 private final class StubSource: UsageSource {
     let id: String
     var error: UsageSourceError?
+    var reads = 0
     var displayName: String { id }
     var glyphName: String { id }
     var signInRoute: UsageSignInRoute { .modal(name: "") }
@@ -224,6 +278,7 @@ private final class StubSource: UsageSource {
     init(id: String) { self.id = id }
 
     func fetchSnapshot() async throws -> UsageSnapshot {
+        reads += 1
         if let error { throw error }
         return UsageSnapshot(id: id, displayName: id, glyphName: id, fidelity: .official, status: .ok,
                              windows: [UsageLimitWindow(id: "w", label: "", usedFraction: 0.4)])
