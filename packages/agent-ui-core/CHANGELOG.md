@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- Fixed: a command or skill whose long description starts with or holds the typed words was not listed.
 - Fixed: a goal action finishing after a switch of session no longer shows the other session's goal there, or blanks the goal shown.
 - Fixed: `describeDriverRecovery` called every failed driver read through the agent runtime an unsupported version. It now goes by the daemon's `failureReason`, which `DriverBindingStatus` now declares.
 - **Breaking:** `saveSkill` and `updateMarketplaceSkill` take `expectedFingerprint`; `SkillReadResponse` and `SkillSaveResponse` have `fingerprint`.

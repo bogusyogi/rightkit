@@ -35,9 +35,11 @@ export function fuzzyCompletionScore(value: string, query: string): number {
   const needle = normalizeCompletionText(query);
   if (!needle) return 1;
   if (haystack === needle) return 300;
-  if (haystack.startsWith(needle)) return 220 - haystack.length;
+  // Rows scoring 0 or less are dropped, so a long text or a late match keeps a floor above
+  // every scattered-letter score.
+  if (haystack.startsWith(needle)) return Math.max(100, 220 - haystack.length);
   const included = haystack.indexOf(needle);
-  if (included >= 0) return 160 - included;
+  if (included >= 0) return Math.max(100, 160 - included);
 
   let score = 0;
   let cursor = 0;
@@ -47,7 +49,7 @@ export function fuzzyCompletionScore(value: string, query: string): number {
     score += found === cursor ? 12 : 4;
     cursor = found + 1;
   }
-  return score;
+  return Math.min(99, score);
 }
 
 function activeSkill(skill: SkillItem): boolean {
