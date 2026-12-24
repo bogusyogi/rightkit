@@ -115,7 +115,7 @@ impl PluginLoader {
                 source.display()
             ))
         })?;
-        let manifest = PluginManifest::from_json(&raw).map_err(|e| {
+        let mut manifest = PluginManifest::from_json(&raw).map_err(|e| {
             PluginError::Refused(format!(
                 "plugin.json in {} is not a valid plugin manifest: {e}",
                 source.display()
@@ -175,6 +175,19 @@ impl PluginLoader {
             return Err(PluginError::Io(format!(
                 "copying the plugin failed ({e}); the installed version is unchanged"
             )));
+        }
+        // Whether the plugin is enabled is the person's choice, stored in the manifest being
+        // replaced: the new version keeps it.
+        if let Some(enabled) = previous.as_ref().map(|previous| previous.enabled) {
+            if enabled != manifest.enabled {
+                if let Err(e) = write_enabled(&staging.join("plugin.json"), &raw, enabled) {
+                    let _ = fs::remove_dir_all(&staging);
+                    return Err(PluginError::Io(format!(
+                        "keeping the enabled setting failed ({e}); the installed version is unchanged"
+                    )));
+                }
+                manifest.enabled = enabled;
+            }
         }
         if overwritten {
             let retired = self.dir.join(format!(".retired-{}-{nonce}", manifest.id));
@@ -430,6 +443,13 @@ pub fn validate_plugin_id(id: &str) -> bool {
 
 /// Copy a plugin folder. Files and folders only: a symlink in a plugin is not followed, so a
 /// plugin cannot copy files from outside its own folder into the plugin directory.
+/// Writes the manifest text `raw` to `path` with `enabled` set; its other keys stay as written.
+fn write_enabled(path: &Path, raw: &str, enabled: bool) -> std::io::Result<()> {
+    let mut json: serde_json::Value = serde_json::from_str(raw)?;
+    json["enabled"] = enabled.into();
+    fs::write(path, serde_json::to_vec_pretty(&json)?)
+}
+
 fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
@@ -634,5 +654,29 @@ mod tests {
         let enabled = loader.enabled_plugins();
         assert_eq!(enabled.len(), 1);
         assert_eq!(enabled[0].id, "plugin1");
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn an_update_keeps_a_plugin_the_person_turned_off() {
+        let temp = tempfile::TempDir::new().expect("temp dir");
+        let source = temp.path().join("source");
+        fs::create_dir(&source).expect("source");
+        let manifest = r#"{"id":"p","name":"P","version":"1","description":"d","entry":"p.py","enabled":true}"#;
+        fs::write(source.join("plugin.json"), manifest).expect("manifest");
+
+        let mut loader = PluginLoader::new(temp.path().join("plugins"));
+        loader.install(&source, false).expect("install");
+        loader.discover().expect("discover");
+        loader.disable("p").expect("disable");
+
+        let updated = loader.install(&source, true).expect("update");
+        assert!(!updated.manifest.enabled);
+        let stored = fs::read_to_string(updated.path.join("plugin.json")).expect("stored");
+        assert!(!PluginManifest::from_json(&stored).expect("parse").enabled);
     }
 }

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Fixed, not compiled: updating a plugin the person had turned off could turn it on again, and the reverse. The new version keeps the installed `enabled` setting. (audit mailright-017-2)
 
 - **Breaking:** requires `rightkit-agent-config` 0.2. The names a host sets are read from that copy; a host that sets them on 0.1 gets the defaults.
 - Requires `rightkit-agent-config` 0.2.0.
