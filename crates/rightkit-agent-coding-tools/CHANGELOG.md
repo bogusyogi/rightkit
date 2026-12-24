@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Data loss fixed: with a command in the background, a late or unrelated turn end could end the running turn, and a turn start abandoned half-way lost the command's tracking. A turn now ends by its own id (`new_file_tracking_turn`, `begin_turn_file_tracking(session, turn)`, new `settle_turn_file_tracking`), and a start or end that is abandoned still finishes. Not compiled.
+- Data loss fixed, not compiled: after `cp big.mp4 assets/ && rm big.mp4` (or a cross-volume move, or gzip) a rewind deleted the only copy. When content a command removed or overwrote cannot be put back, no new file is removed; they are named. Not compiled.
+- Data loss fixed, not compiled: a driver's background command could let a rewind undo your own edit, also for a driver with no turns (new `settle_file_tracking_outside_turn`). Not compiled.
+- Fixed, not compiled: `rm -r conf && echo x > conf` lost the removal of the files in `conf`; a workspace that is a link had no new files removed by a rewind. Not compiled.
+- Fixed, not compiled: a retired skill copy in a later folder served its files; with more than 400 configuration files the guard could rewrite an unchanged script and drop its executable bit. Not compiled.
+- Data loss fixed, not compiled: a rewind after a shell command could delete a file the command had not created (one that only stopped being ignored, or a moved file too large to hold). Only a file that was absent before and was created, or comes back elsewhere, is removed; the others are named.
+- Data loss fixed, not compiled: with a command in the background, a rewind could undo earlier turns' work and your own edits. Each turn is recorded from its own start; what changes between turns is named and left alone. Hosts must call `begin_turn_file_tracking`, `background_changes_since_turn` and `rebase_background_file_tracking`.
+- Data loss fixed, not compiled: with more than 400 configuration files the guard could remove one that had always been there.
+- Fixed, not compiled: a PTY command's changes are recorded; the verifier's read-only shell and the configuration guard refuse background and PTY commands; a command does not run when its `workdir` cannot be entered; a retired skill serves none of its files.
+
 ## 0.3.0
 - **Security:** resolving a merge conflict at a path that is a link wrote to the file the link led to, also outside the workspace. The link is now replaced by the resolved file. Not compiled.
 - **Security:** `browser_act action=upload` gives a page no file that the agent may not read. The read deny list (`.env`, keys, configured globs) did not hold there, so a page could be handed such a file and send it on. A path relative to the workspace now works too. Not compiled.

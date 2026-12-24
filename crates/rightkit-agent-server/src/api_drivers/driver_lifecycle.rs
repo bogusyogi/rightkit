@@ -271,6 +271,129 @@ pub(crate) async fn start_driver(
     })))
 }
 
+/// The file-tracking turns of one driver binding that no end event has closed yet.
+#[derive(Default)]
+struct BindingTurns {
+    /// Which of the binding's processes is running.
+    process: u64,
+    /// Oldest first: a binding's end events come in the order of its prompts.
+    open: std::collections::VecDeque<u64>,
+}
+
+fn binding_turns() -> std::sync::MutexGuard<'static, HashMap<String, BindingTurns>> {
+    static TURNS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, BindingTurns>>> =
+        std::sync::OnceLock::new();
+    TURNS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn push_binding_turn(binding_id: &str, turn: u64) {
+    binding_turns()
+        .entry(binding_id.to_string())
+        .or_default()
+        .open
+        .push_back(turn);
+}
+
+fn remove_binding_turn(binding_id: &str, turn: u64) {
+    if let Some(turns) = binding_turns().get_mut(binding_id) {
+        turns.open.retain(|open| *open != turn);
+    }
+}
+
+/// The turn an end event of `binding_id` closes.
+fn next_ended_turn(binding_id: &str) -> Option<u64> {
+    binding_turns().get_mut(binding_id)?.open.pop_front()
+}
+
+/// A process of `binding_id` started: its number, and the turns the one before took with it.
+fn start_binding_process(binding_id: &str) -> (u64, Vec<u64>) {
+    let mut all = binding_turns();
+    let turns = all.entry(binding_id.to_string()).or_default();
+    turns.process += 1;
+    (turns.process, turns.open.drain(..).collect())
+}
+
+/// The turns that ended with process `process`: none once a newer one has started.
+fn ended_process_turns(binding_id: &str, process: u64) -> Vec<u64> {
+    binding_turns()
+        .get_mut(binding_id)
+        .filter(|turns| turns.process == process)
+        .map(|turns| turns.open.drain(..).collect())
+        .unwrap_or_default()
+}
+
+async fn settle_turns(session_id: &str, turns: Vec<u64>) {
+    for turn in turns {
+        rightkit_agent_coding_tools::shell::settle_turn_file_tracking(session_id, turn).await;
+    }
+}
+
+/// The file tracking of one prompt's turn. Made before the turn starts, so a request that is
+/// dropped at any point still ends it.
+pub(crate) struct PromptTurn {
+    session_id: String,
+    binding_id: String,
+    turn: u64,
+    /// A driver's turn is closed by its end event, and a prompt that was not sent gets none.
+    /// The agent runtime's request ends its turn itself; its entry stays for the event on the way,
+    /// which then closes no later turn.
+    forget_on_end: bool,
+    armed: bool,
+}
+
+impl PromptTurn {
+    pub(crate) fn new(session_id: &str, binding_id: &str, forget_on_end: bool) -> Self {
+        Self {
+            session_id: session_id.to_string(),
+            binding_id: binding_id.to_string(),
+            turn: rightkit_agent_coding_tools::shell::new_file_tracking_turn(),
+            forget_on_end,
+            armed: true,
+        }
+    }
+
+    pub(crate) async fn begin(&self) {
+        rightkit_agent_coding_tools::shell::begin_turn_file_tracking(&self.session_id, self.turn)
+            .await;
+        push_binding_turn(&self.binding_id, self.turn);
+    }
+
+    /// The prompt was sent: the driver's end event closes the turn.
+    fn leave_to_end_event(mut self) {
+        self.armed = false;
+    }
+
+    pub(crate) async fn end(mut self) {
+        if self.forget_on_end {
+            remove_binding_turn(&self.binding_id, self.turn);
+        }
+        rightkit_agent_coding_tools::shell::settle_turn_file_tracking(&self.session_id, self.turn)
+            .await;
+        self.armed = false;
+    }
+}
+
+impl Drop for PromptTurn {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if self.forget_on_end {
+            remove_binding_turn(&self.binding_id, self.turn);
+        }
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let (session_id, turn) = (self.session_id.clone(), self.turn);
+            runtime.spawn(async move {
+                rightkit_agent_coding_tools::shell::settle_turn_file_tracking(&session_id, turn)
+                    .await;
+            });
+        }
+    }
+}
+
 pub(crate) async fn prompt_driver(
     State(state): State<DaemonState>,
     Path(session_id): Path<String>,
@@ -305,19 +428,35 @@ pub(crate) async fn prompt_driver(
     {
         return Err(StatusCode::CONFLICT.into());
     }
-    let request_id = if body.attachments.is_empty() {
-        state
-            .driver_host
-            .send_prompt(&body.binding_id, &body.vendor_session_id, &body.text)
-            .await
+    let content = if body.attachments.is_empty() {
+        None
     } else {
-        let content = claude_turn_content(&body.text, &body.attachments)?;
-        state
-            .driver_host
-            .send_content(&body.binding_id, &body.vendor_session_id, &content)
-            .await
-    }
-    .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        Some(claude_turn_content(&body.text, &body.attachments)?)
+    };
+    let turn_files = PromptTurn::new(&session_id, &body.binding_id, true);
+    turn_files.begin().await;
+    let sent = match &content {
+        None => {
+            state
+                .driver_host
+                .send_prompt(&body.binding_id, &body.vendor_session_id, &body.text)
+                .await
+        }
+        Some(content) => {
+            state
+                .driver_host
+                .send_content(&body.binding_id, &body.vendor_session_id, content)
+                .await
+        }
+    };
+    let request_id = match sent {
+        Ok(request_id) => request_id,
+        Err(_) => {
+            turn_files.end().await;
+            return Err(StatusCode::BAD_GATEWAY.into());
+        }
+    };
+    turn_files.leave_to_end_event();
     if let Some(live) = state.get_session(&session_id) {
         let created_at = now_iso();
         let visible_text = body
@@ -744,7 +883,9 @@ pub(crate) fn spawn_driver_event_consumer(
     binding: rightkit_agent_engine_storage::DriverBindingRow,
     mut events: crate::driver_host_runtime::DriverEventReceiver,
 ) {
+    let (process, left_over) = start_binding_process(&binding.id);
     tokio::spawn(async move {
+        settle_turns(&binding.session_id, left_over).await;
         while let Some(event) = events.recv().await {
             match event {
                 crate::driver_host_runtime::DriverRuntimeEvent::Normalized(event) => {
@@ -797,6 +938,12 @@ pub(crate) fn spawn_driver_event_consumer(
                     ).await;
                 }
                 crate::driver_host_runtime::DriverRuntimeEvent::ProtocolError { message } => {
+                    // Before the failure is published: a rewind may follow it at once.
+                    settle_turns(
+                        &binding.session_id,
+                        ended_process_turns(&binding.id, process),
+                    )
+                    .await;
                     record_driver_rate_limit_probe_failure(&binding.id, &message);
                     mark_driver_failed(&state, &binding.id).await;
                     publish_driver_failure(&state, &binding.session_id, message);
@@ -805,6 +952,11 @@ pub(crate) fn spawn_driver_event_consumer(
                 crate::driver_host_runtime::DriverRuntimeEvent::Exited { success, code }
                     if !success =>
                 {
+                    settle_turns(
+                        &binding.session_id,
+                        ended_process_turns(&binding.id, process),
+                    )
+                    .await;
                     record_driver_rate_limit_probe_failure(
                         &binding.id,
                         &format!("driver exited with code {code:?}"),
@@ -820,6 +972,12 @@ pub(crate) fn spawn_driver_event_consumer(
                 _ => {}
             }
         }
+        // A process that ended or was stopped took its turns with it.
+        settle_turns(
+            &binding.session_id,
+            ended_process_turns(&binding.id, process),
+        )
+        .await;
     });
 }
 
@@ -1060,6 +1218,13 @@ pub(crate) fn ensure_runtime_session_events(state: &DaemonState) {
                 let Some(live) = state.get_session(&session_id) else {
                     continue;
                 };
+                if ends_turn(&event.kind) {
+                    settle_turns(
+                        &session_id,
+                        next_ended_turn(&binding_id).into_iter().collect(),
+                    )
+                    .await;
+                }
                 publish_driver_event_to_session(
                     &state,
                     &binding_id,
@@ -1073,6 +1238,17 @@ pub(crate) fn ensure_runtime_session_events(state: &DaemonState) {
         });
         sender
     });
+}
+
+/// Whether a driver's turn is over with this event.
+fn ends_turn(kind: &NormalizedEventKind) -> bool {
+    matches!(
+        kind,
+        NormalizedEventKind::TurnCompleted
+            | NormalizedEventKind::TurnCompletedWithUsage { .. }
+            | NormalizedEventKind::TurnInterrupted
+            | NormalizedEventKind::TurnFailed { .. }
+    )
 }
 
 pub(crate) async fn mark_driver_failed(state: &DaemonState, binding_id: &str) {
@@ -1130,6 +1306,14 @@ pub(crate) async fn apply_normalized_driver_event(
     let live = state
         .get_session(session_id)
         .ok_or("session no longer live")?;
+    // Before the status changes or the end is published: a next prompt or a rewind may follow.
+    if ends_turn(&event.kind) {
+        settle_turns(
+            session_id,
+            next_ended_turn(binding_id).into_iter().collect(),
+        )
+        .await;
+    }
     let now = crate::api::now_iso();
     let existing = storage
         .lock()
@@ -1718,6 +1902,34 @@ mod withdrawal_tests {
         assert_eq!(turn_failure_kind(&reason), "budget");
         reason.error = Some(AssistantError::RateLimit);
         assert_eq!(turn_failure_kind(&reason), "rate_limited");
+    }
+}
+
+#[cfg(test)]
+mod binding_turn_tests {
+    use super::{
+        ended_process_turns, next_ended_turn, push_binding_turn, remove_binding_turn,
+        start_binding_process,
+    };
+
+    #[test]
+    fn an_end_closes_only_the_turn_it_belongs_to() {
+        let binding = "binding-turn-order";
+        let (old, _) = start_binding_process(binding);
+        push_binding_turn(binding, 1);
+        push_binding_turn(binding, 2);
+        // A prompt that was not sent leaves nothing for a later end event to close.
+        push_binding_turn(binding, 3);
+        remove_binding_turn(binding, 3);
+        // The end event of the first turn, arriving after the second began.
+        assert_eq!(next_ended_turn(binding), Some(1));
+
+        let (new, left_over) = start_binding_process(binding);
+        assert_eq!(left_over, [2]);
+        push_binding_turn(binding, 4);
+        // The old process ending late takes none of the new one's turns.
+        assert!(ended_process_turns(binding, old).is_empty());
+        assert_eq!(ended_process_turns(binding, new), [4]);
     }
 }
 
