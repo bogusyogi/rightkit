@@ -155,7 +155,7 @@ export function useTerminalPaneLayout({
   );
 
   // The output as last drawn. The pane follows new output unless the reader has scrolled up.
-  const drawn = useRef<{ node: HTMLDivElement; processId: string | undefined; text: string | null; height: number } | null>(null);
+  const drawn = useRef<{ node: HTMLPreElement; processId: string | undefined; text: string | null; height: number } | null>(null);
   useEffect(() => {
     const node = outputRef.current;
     if (!node) return;
