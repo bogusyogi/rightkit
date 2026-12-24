@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-spend-cost",
+  "capabilities": [
+    {
+      "capability": "spend-cost",
+      "summary": "The cost model over the spend ledger: versioned price rows, the allowance currency, per-route safety factors and ceilings, variance flags, dispatch actuals and the refusal order.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

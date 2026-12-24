@@ -1005,6 +1005,7 @@
     "rightkit-social-publish": "0.2.2",
     "rightkit-speech-client": "0.5.5",
     "rightkit-spend": "0.2.5",
+    "rightkit-spend-cost": "0.1.0",
     "rightkit-sync": "0.4.7",
     "rightkit-sync-keys": "0.1.1",
     "rightkit-sys": "0.1.0",

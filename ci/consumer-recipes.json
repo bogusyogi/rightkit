@@ -5203,6 +5203,15 @@
         "README.md": "dc58e116c0bbae8481e3866ede790db147cd20aa4155619cfe42872ea9f3531d",
         "src/main.rs": "27437b51c3ea9627018c9194fce3739e1dfe28d1b782b282b2fdb4c8b3bb2fa5"
       }
+    },
+    "rightkit-spend-cost": {
+      "pkId": "PK298",
+      "id": "ci/consumers/rightkit-spend-cost/src/main.rs",
+      "files": {
+        "Cargo.toml": "da0bcd20888295be801135f54090cb81203b83c3966f4cebbdb6d3a7b6d06eac",
+        "README.md": "1bf510e8230fe73e1a6de16bbd9f509294aa9cc174c884854dd2654993927d34",
+        "src/main.rs": "7e0028128887e57960cefc1c1770c97e1f297169b7adbad59cfbbdd0f6685f5b"
+      }
     }
   }
 }

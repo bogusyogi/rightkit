@@ -14096,6 +14096,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-spend-cost"
+version = "0.1.0"
+dependencies = [
+ "rightkit-db",
+ "rightkit-spend",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rightkit-sync"
 version = "0.4.7"
 dependencies = [

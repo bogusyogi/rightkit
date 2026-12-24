@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (274)
+## Rust crates (275)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -250,6 +250,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-social-publish` | crates.io | 0.2.2 | 0.2.1 | 0.2.2 | staged, not yet published | social-publish | Social platform publish adapters (X, Bluesky, Mastodon, Threads, Instagram, Facebook, LinkedIn, Pinterest, TikTok, YouTube) with a no-retry HTTP layer, Retry-After parsing, media checks, pinned API versions and error-text redaction. |
 | `rightkit-speech-client` | crates.io | 0.5.5 | 0.5.3 | 0.5.5 | staged, not yet published | shared-speech-service | Client and contract for the Orthic Labs shared speech service (one resident engine per machine), built on rightkit-daemon. Wire-compatible with HeardRight's v1 host. |
 | `rightkit-spend` | crates.io | 0.2.5 | 0.2.4 | 0.2.5 | staged, not yet published | spend-ledger | Spend reservation, allowance and compare-and-swap ledger on SQLite: integer micro-units, idempotent reserve, atomic multi-cap reserve, carry-over, budgets, reconciliation, cap audit. |
+| `rightkit-spend-cost` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | spend-cost | Cost model over rightkit-spend: versioned price rows and their qualification, per-route safety factors and ceilings, allowance currency, variance flags and the guarded reserve, commit and release flow. |
 | `rightkit-sync` | crates.io | 0.4.7 | 0.4.6 | 0.4.7 | staged, not yet published | cloud-sync | Brand-neutral desktop/mobile cloud sync engine: change tokens, tombstones, last-writer-wins conflicts, resumable batches, offline queue, retry/backoff. |
 | `rightkit-sync-keys` | crates.io | 0.1.1 | 0.1.0 | 0.1.1 | staged, not yet published | sync-key-management | End-to-end sync key management for Right Suite apps: account data key, versioned rotation, per-zone key derivation, OS credential storage, and device-approval key transfer (X25519 + short code + AEAD). |
 | `rightkit-sys` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | sys | Safe functions over small platform calls: tagged heap accounting, process and thread calls, console and stop signals, Windows windows, events and tokens, and macOS notifications, polling and permissions. |
