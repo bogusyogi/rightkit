@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- The 16 kHz decode is `rightkit_ffmpeg::mono16k::decode_16k_mono`; the private copy is gone. A spawn or read failure now reads `could not start ffmpeg: …` or `reading ffmpeg output: …`. Not compiled.
+
 ## 0.2.1
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.2.0 requires 0.4.9. The 0.2.0 manifest on crates.io stays as published; this version carries the new requirements.

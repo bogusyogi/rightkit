@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.6
+- Additive: module `mono16k` (`decode_16k_mono`, `mono16k_duration_ms`, `Mono16kError`): the first audio stream as 16 kHz mono `f32`, moved from CutRight's speech crate. `rightkit-autoedit` uses it. Not compiled.
 
 - Fix: `reencode_args` gives a video even sides also when the source has an odd one (641x480 with `MaxDimension(1280)`, or `Keep`). The software and Media Foundation H.264 encoders refused it. Stills keep their size. Not compiled. (audit 040-1)
 - **Security:** `ocr`, `web_extract`, `media_fetch` and `ffmpeg_extract` always refuse a path, URL, format or language that starts with `-`, not only with the hardened argument rules. A `url` such as `--config-locations=…` started a program under a rule that allowed only the output folder. Options belong in `extra_args`. `ocr_onnx` no longer hands `binary` and `extra_args` to `ocr` when that stands in for it. Not compiled.

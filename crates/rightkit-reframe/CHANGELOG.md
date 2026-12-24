@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- Breaking: `ort_rt::dylib_candidates` is removed. `ort_rt::configure` binds through `rightkit_onnx::bind_app_runtime`, the one list of places an app's bundled runtime sits, and on Windows its folder now goes on `PATH`. Not compiled.
+
 ## 0.2.1
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.2.0 requires 0.4.9. The 0.2.0 manifest on crates.io stays as published; this version carries the new requirements.
