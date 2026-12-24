@@ -10895,7 +10895,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ai-keys"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rightkit-credentials",
  "rightkit-http",
@@ -14247,7 +14247,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-text-polish"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "regex",
  "rightkit-fs",

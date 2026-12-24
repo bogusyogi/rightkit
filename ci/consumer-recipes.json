@@ -4051,7 +4051,7 @@
       "pkId": "PK120",
       "id": "ci/consumers/rightkit-text-polish/src/main.rs",
       "files": {
-        "Cargo.toml": "e87ffa4707d29b3d3d9eaed50095c1cef3ea9e4c7332a9554826ef48c92d2418",
+        "Cargo.toml": "abdc96ed59d539d6c70a0270e51ccaa254c93aec940eecce3d68ef76a8053642",
         "README.md": "d515951235d11b8f43da37d3a6a7f985ab3543d8a9d36605c18077f703569411",
         "src/main.rs": "b8a75a1cd619f5c93075e4ae20da2184e52cc09c3f4a5b8ec84a243dd60dc4c9"
       }
@@ -4123,7 +4123,7 @@
       "pkId": "PK255",
       "id": "ci/consumers/rightkit-ai-keys/src/main.rs",
       "files": {
-        "Cargo.toml": "c4aede1415a1d6555dead85c6c4f7313652c9ae827de0129bf0d8aed10c30d04",
+        "Cargo.toml": "d437b4b777113f1b8c3f0975c6bfb3b2e85ed5af2dfae41925122d8ff7aefba6",
         "README.md": "969c6d39fd38a65bf266fa311e44e4f1801211851640317be94ac692e522aee5",
         "src/main.rs": "c9567fdecec000edf806ec458059eba29045f3fd768af8e4e1aa71c5354acbce"
       }

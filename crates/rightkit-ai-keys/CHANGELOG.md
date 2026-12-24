@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
 - `GROQ`, `OPENROUTER`, `NVIDIA` and `open_keyring_store`: three providers and the store whose Windows entries keep the `keyring` crate's names. Moved from a host app. Additive. Written, not compiled.
 
