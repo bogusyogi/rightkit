@@ -105,24 +105,15 @@ fn mcp_tokens(
     }
 }
 
-/// `scheme://host[:port]` of a URL, lower-cased with the scheme's default port dropped.
-/// `None` when the text is not an absolute http(s) URL.
+/// `scheme://host[:port]` of a URL, lower-cased with the scheme's default port dropped. It is read
+/// by the parser the HTTP client uses, so the host judged here is the host that is called.
+/// `None` when the text is not an absolute http(s) URL, or when it carries a user name or password.
 pub fn url_origin(url: &str) -> Option<String> {
-    let (scheme, rest) = url.split_once("://")?;
-    let scheme = scheme.to_ascii_lowercase();
-    if scheme != "http" && scheme != "https" {
-        return None;
-    }
-    let authority = rest.split(['/', '?', '#']).next()?;
-    // Credentials in the authority never take part in an origin.
-    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    if host_port.is_empty() {
-        return None;
-    }
-    let host_port = host_port.to_ascii_lowercase();
-    let default = if scheme == "https" { ":443" } else { ":80" };
-    let host_port = host_port.strip_suffix(default).unwrap_or(&host_port);
-    Some(format!("{scheme}://{host_port}"))
+    let url = url::Url::parse(url).ok()?;
+    let plain = matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none();
+    plain.then(|| url.origin().ascii_serialization())
 }
 
 fn same_origin(a: &str, b: &str) -> bool {
@@ -379,6 +370,62 @@ mod tests {
 
         assert!(tokens.should_refresh(41));
         assert!(!tokens.should_refresh(1));
+    }
+
+    fn issued(resource: &str, token_url: &str) -> McpOAuthTokens {
+        McpOAuthTokens {
+            access_token: "stored".to_string(),
+            refresh_token: Some("refresh".to_string()),
+            token_type: "Bearer".to_string(),
+            expires_at_unix: None,
+            scope: None,
+            resource: Some(resource.to_string()),
+            token_url: Some(token_url.to_string()),
+        }
+    }
+
+    #[test]
+    fn a_token_stays_with_the_host_the_client_would_call() {
+        let tokens = issued(
+            "https://mcp.good.example/mcp",
+            "https://auth.good.example/token",
+        );
+        for same in [
+            "https://mcp.good.example/other",
+            "HTTPS://MCP.good.example:443",
+        ] {
+            assert!(tokens.issued_for_server(same), "{same}");
+        }
+        for other in [
+            "https://evil.example\\@mcp.good.example/mcp",
+            "https://evil.example\\.mcp.good.example/mcp",
+            "https://evil.example/@mcp.good.example/mcp",
+            "https://mcp.good.example@evil.example/mcp",
+            "https://user:pass@mcp.good.example/mcp",
+            "https://mcp.good.example:8443/mcp",
+            "http://mcp.good.example/mcp",
+            "file://mcp.good.example/mcp",
+            "mcp.good.example/mcp",
+        ] {
+            assert!(!tokens.issued_for_server(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_refresh_goes_only_to_the_host_that_issued_the_token() {
+        let resource = "https://mcp.good.example/mcp";
+        let tokens = issued(resource, "https://auth.good.example/token");
+        assert!(tokens.may_refresh_with(resource, "https://auth.good.example/v2/token"));
+        for token_url in [
+            "https://evil.example\\@auth.good.example/token",
+            "https://auth.good.example@evil.example/token",
+        ] {
+            assert!(!tokens.may_refresh_with(resource, token_url), "{token_url}");
+        }
+        assert!(!tokens.may_refresh_with(
+            "https://evil.example\\@mcp.good.example/mcp",
+            "https://auth.good.example/token"
+        ));
     }
 
     #[test]
