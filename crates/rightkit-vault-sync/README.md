@@ -20,8 +20,9 @@ An immediate transaction binds accepted roster changes, unique operation IDs, lo
 durable commits. An identical retry returns its original position. Conflicting revisions remain separate operations.
 The current TypeScript Worker and Node + SQLite self-host stay the reference and are unchanged. The native slice does
 not implement device sign-in, pairing, recovery, key-wrap records, attachments, account erase or compaction and is not a
-drop-in backend. It applies the existing Rust revision-shape check and enforces the documented accepted-prefix policy;
-before cutover, compare normal and refused cases against the real reference server. No transport or cryptographic
+drop-in backend. It applies the existing Rust revision-shape check. A refused operation does not advance the log or suppress a later
+stored duplicate or independently valid position in the same batch. Before cutover, compare all other results against
+the real reference server. No transport or cryptographic
 format changes are made.
 
 ## What it builds on

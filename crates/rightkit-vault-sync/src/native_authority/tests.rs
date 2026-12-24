@@ -279,7 +279,7 @@ fn two_real_connections_admit_one_sequence_then_other_retries_at_next_head() {
 }
 
 #[test]
-fn quota_refusal_stops_the_batch_and_leaves_verified_prefix() {
+fn quota_refusal_does_not_advance_verified_head() {
     let scratch = Scratch::new();
     let keys = DeviceKeys::generate().unwrap();
     let host = client(scratch.db(), "rightpass", "synthetic-vault");
@@ -444,4 +444,64 @@ fn signed_revocation_survives_restart_and_refuses_a_fresh_write() {
         })
     ));
     assert_eq!(host.ops_since(1, 20, owner.id()).unwrap().head_seq, 1);
+}
+
+#[test]
+fn mixed_push_matches_worker_order_without_advancing_on_refusal() {
+    let scratch = Scratch::new();
+    let keys = DeviceKeys::generate().unwrap();
+    let host = client(scratch.db(), "rightpass", "synthetic-vault");
+    host.roster_append(&RosterEntry::bootstrap("synthetic-vault", &keys))
+        .unwrap();
+    let first = op(&keys, 1);
+    let first_link = chain_link(&ZERO_HASH, 1, &first.envelope_hash());
+    host.ops_push(&[PushItem {
+        seq: 1,
+        prev_link: ZERO_HASH,
+        op: first.clone(),
+    }])
+    .unwrap();
+    let wrong_position = op(&keys, 2);
+    let valid = op(&keys, 3);
+    let valid_link = chain_link(&first_link, 2, &valid.envelope_hash());
+    let mixed = host
+        .ops_push(&[
+            PushItem {
+                seq: 8,
+                prev_link: ZERO_HASH,
+                op: wrong_position.clone(),
+            },
+            PushItem {
+                seq: 8,
+                prev_link: ZERO_HASH,
+                op: first,
+            },
+            PushItem {
+                seq: 2,
+                prev_link: first_link,
+                op: valid,
+            },
+            PushItem {
+                seq: 3,
+                prev_link: valid_link,
+                op: wrong_position,
+            },
+        ])
+        .unwrap();
+    assert!(matches!(
+        mixed.as_slice(),
+        [
+            PushOutcome::Rejected {
+                code: RefusalCode::SeqTaken,
+                ..
+            },
+            PushOutcome::Duplicate { server_seq: 1, .. },
+            PushOutcome::Accepted { server_seq: 2, .. },
+            PushOutcome::Rejected {
+                code: RefusalCode::InvalidOp,
+                ..
+            },
+        ]
+    ));
+    assert_eq!(host.ops_since(0, 20, keys.id()).unwrap().head_seq, 2);
 }

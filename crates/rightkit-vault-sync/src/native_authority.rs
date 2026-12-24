@@ -263,31 +263,17 @@ impl NativeAuthority {
         let mut head = log_head(&tx, scope)?;
         require_floor(&tx, scope, &head)?;
         let mut outcomes = Vec::with_capacity(batch.len());
-        let mut stopped = false;
-        let mut accepted_ids = std::collections::BTreeSet::new();
+        let mut seen_ids = std::collections::BTreeSet::new();
         for item in batch {
-            let outcome = if stopped {
-                rejection(
-                    false,
-                    "chain_mismatch",
-                    "earlier operation refused; pull before retry",
-                )
-            } else {
-                append_one(
-                    &tx,
-                    scope,
-                    roster.as_ref(),
-                    cap,
-                    &mut head,
-                    &accepted_ids,
-                    item,
-                )?
-            };
-            stopped = matches!(outcome, LogOutcome::Rejected { .. });
-            if matches!(outcome, LogOutcome::Accepted { .. }) {
-                accepted_ids.insert(item.op.op_id.as_str());
-            }
-            outcomes.push(outcome);
+            outcomes.push(append_one(
+                &tx,
+                scope,
+                roster.as_ref(),
+                cap,
+                &mut head,
+                &mut seen_ids,
+                item,
+            )?);
         }
         tx.commit()?;
         Ok(LogWrite {
@@ -625,7 +611,7 @@ fn append_one<'a>(
     roster: Option<&Roster>,
     cap: u64,
     head: &mut Head,
-    accepted_ids: &std::collections::BTreeSet<&'a str>,
+    seen_ids: &mut std::collections::BTreeSet<&'a str>,
     item: &'a PushItem,
 ) -> Result<LogOutcome> {
     let op = &item.op;
@@ -651,14 +637,7 @@ fn append_one<'a>(
             "operation id does not bind the envelope",
         ));
     }
-    if op.account != scope.account {
-        return Ok(rejection(
-            true,
-            "account_mismatch",
-            "operation is for another account",
-        ));
-    }
-    if accepted_ids.contains(op.op_id.as_str()) {
+    if seen_ids.contains(op.op_id.as_str()) {
         return Ok(rejection(
             true,
             "invalid_op",
@@ -677,6 +656,16 @@ fn append_one<'a>(
             server_seq: from_sql_u64(server_seq)?,
             link: link.try_into().map_err(|_| AuthorityError::Corrupt)?,
         });
+    }
+    // The Worker processes each proposed position in order. A refusal does not move the
+    // head, stop a stored duplicate, or prevent a different operation from naming that head.
+    seen_ids.insert(op.op_id.as_str());
+    if op.account != scope.account {
+        return Ok(rejection(
+            true,
+            "account_mismatch",
+            "operation is for another account",
+        ));
     }
     let Some(device) = roster.and_then(|r| r.device(&op.device)) else {
         return Ok(rejection(false, "device_unknown", "device is not enrolled"));
