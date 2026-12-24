@@ -24,14 +24,16 @@ pub fn editor_command() -> String {
 pub fn edit_text(initial: &str) -> io::Result<String> {
     let draft = Draft::create(&std::env::temp_dir(), initial)?;
     let path = draft.path();
-    run_editor(&path)?;
-    let text = std::fs::read_to_string(&path)?;
-    Ok(text.trim_end_matches(['\n', '\r']).to_string())
+    match run_editor(&path).and_then(|()| std::fs::read_to_string(&path)) {
+        Ok(text) => Ok(text.trim_end_matches(['\n', '\r']).to_string()),
+        Err(error) => Err(draft.remove_after_failure(error)),
+    }
 }
 
 /// The text while the editor has it: a file in a new folder that only this user can open, because
 /// the temporary folder can be shared by every user of the computer. The folder also covers the
-/// swap and backup files an editor writes beside the text. Dropping it removes the folder.
+/// swap and backup files an editor writes beside the text. Dropping it removes the folder, except
+/// for the recovery files of an editor that failed.
 struct Draft {
     folder: PathBuf,
 }
@@ -58,6 +60,20 @@ impl Draft {
     fn path(&self) -> PathBuf {
         self.folder.join("prompt.md")
     }
+
+    /// Removes the text. Files the failed editor left beside it, such as a swap file, may hold the
+    /// only copy of the user's edits: they stay, and the error says where.
+    fn remove_after_failure(mut self, error: io::Error) -> io::Error {
+        let _ = std::fs::remove_file(self.path());
+        if std::fs::remove_dir(&self.folder).is_ok() {
+            return error;
+        }
+        let folder = std::mem::take(&mut self.folder);
+        io::Error::new(
+            error.kind(),
+            format!("{error}; the editor left files in {}", folder.display()),
+        )
+    }
 }
 
 #[cfg(unix)]
@@ -66,7 +82,7 @@ fn create_private_folder(path: &Path) -> io::Result<()> {
     std::fs::DirBuilder::new().mode(0o700).create(path)
 }
 
-/// The temporary folder is the user's own here, so a new folder in it is private already.
+/// The temporary folder is normally the user's own here, and a new folder takes over its access.
 #[cfg(not(unix))]
 fn create_private_folder(path: &Path) -> io::Result<()> {
     std::fs::create_dir(path)
@@ -74,7 +90,9 @@ fn create_private_folder(path: &Path) -> io::Result<()> {
 
 impl Drop for Draft {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.folder);
+        if !self.folder.as_os_str().is_empty() {
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
     }
 }
 
@@ -141,5 +159,24 @@ mod tests {
         std::fs::write(draft.folder.join(".prompt.md.swp"), "my prompt").unwrap();
         drop(draft);
         assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
+    }
+    #[test]
+    fn a_failed_editor_leaves_only_its_recovery_files() {
+        let parent = tempfile::tempdir().unwrap();
+        let entries = || std::fs::read_dir(parent.path()).unwrap().count();
+
+        let draft = Draft::create(parent.path(), "my prompt").unwrap();
+        let error = draft.remove_after_failure(io::Error::other("editor exited with 1"));
+        assert_eq!(error.to_string(), "editor exited with 1");
+        assert_eq!(entries(), 0);
+
+        let draft = Draft::create(parent.path(), "my prompt").unwrap();
+        let (text, folder) = (draft.path(), draft.folder.clone());
+        let recovery = folder.join(".prompt.md.swp");
+        std::fs::write(&recovery, "my edits").unwrap();
+        let error = draft.remove_after_failure(io::Error::other("editor exited with 1"));
+        assert!(error.to_string().contains(&folder.display().to_string()));
+        assert!(!text.exists());
+        assert_eq!(std::fs::read_to_string(&recovery).unwrap(), "my edits");
     }
 }
