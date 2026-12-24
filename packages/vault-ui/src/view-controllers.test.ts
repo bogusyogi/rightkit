@@ -263,6 +263,18 @@ test("a captured login with no collection is not saved and says why", async () =
   assert.deepEqual(confirm.getState(), { busy: false, error: { reason: "no_collection" } });
 });
 
+test("a saved login leaves the controller free for the next one", async () => {
+  const saved: string[] = [];
+  const confirm = createCaptureConfirm(
+    { update: async () => assert.fail("no update"), save: async () => itemSummary(), newItemCollection: async () => "c1" },
+    () => { saved.push(confirm.getState().busy ? "while busy" : "free"); },
+  );
+  await confirm.confirm(capture, [], []);
+  assert.deepEqual([saved, confirm.getState()], [["while busy"], { busy: false, error: undefined }]);
+  await confirm.confirm(capture, [], []);
+  assert.equal(saved.length, 2);
+});
+
 test("the list controller selects what was saved and reports a refused new vault", async () => {
   let changes = 0;
   const list = createVaultList({ addCollection: async () => { throw refused(); }, guard, onChanged: () => { changes += 1; } });

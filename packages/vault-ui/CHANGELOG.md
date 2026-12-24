@@ -2,6 +2,7 @@
 
 ## 0.2.0
 
+- Fixed: after a captured login was saved, `useCaptureConfirm` stayed busy, so the next captured login could be neither saved nor dismissed.
 - `EngineCommand`: every command of the package's clients as one union, plus `doctor`; `createDoctorClient`, `useDoctor`.
 - View controllers and their hooks: `useVaultList`, `useItemForm`, `useTrash`, `useOwnerEvents`, `useBrowsers`, `useItemVersions`, `useItemAttachments`, `useItemAgents`, `useSecretField`, `useCopyAction`, `useHotp`, `useCaptureConfirm`, `quickAccessCommands`, `keepRanked`, `formatTotpCode`, `totpExpiring`.
 - `VaultSessionProvider` and `useVaultGuard`. `useVaultSession` also returns `phase` and `activeCapture`, and takes a `clipboard` that it clears on every drop.
