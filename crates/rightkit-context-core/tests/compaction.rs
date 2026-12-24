@@ -263,3 +263,24 @@ fn an_earlier_unprotected_item_leaves_room_for_protected_ones() {
     assert!(projection.budget_met);
     assert!(projection.output_tokens <= 16);
 }
+
+#[test]
+fn commit_refuses_a_parsed_decision_that_was_not_approved_or_is_incomplete() {
+    let good = golden_decision();
+    let mut ledger = FederationCommitLedger::new(good.restart_epoch);
+    let now = good.issued_monotonic_elapsed_ms;
+    let changes: [fn(&mut CompactionFederationDecision); 3] = [
+        |decision| decision.decision = "rejected".into(),
+        |decision| decision.schema = "compaction-federation-v2".into(),
+        |decision| decision.fence = " ".into(),
+    ];
+    for change in changes {
+        let mut bad = good.clone();
+        change(&mut bad);
+        assert_eq!(
+            ledger.commit(&bad, now),
+            Err(FederationLivenessError::InvalidDecision)
+        );
+    }
+    assert_eq!(ledger.commit(&good, now), Ok(()));
+}
