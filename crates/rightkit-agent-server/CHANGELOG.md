@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0
+- Fixed: the terminal's live shell output stopped updating after 64 KiB. It now follows the command to its end. Not compiled.
 - Fixed: `--oss` and `--local-provider` without a subcommand were usage errors. They now start the session, also with `-p`. Not compiled.
 - Fixed: on Windows, `-p "text"` dropped piped input without saying so. A piped or redirected input is now appended to the prompt. Not compiled.
 - Fixed: `run --continue` continued the newest session of any workspace, running it against this one. It now takes the newest session of the run's workspace. Not compiled.

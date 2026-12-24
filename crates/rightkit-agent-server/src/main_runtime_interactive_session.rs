@@ -7200,11 +7200,6 @@ mod interactive_session {
     static UNPRICED_MODEL_NOTED: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
 
-    /// Cumulative live output per running tool call (see `toolOutputDelta`).
-    static LIVE_TOOL_TAILS: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<String, String>>,
-    > = std::sync::OnceLock::new();
-
     /// One-line, user-facing notice for an UNEXPECTED prompt-cache break
     /// (expected ones are suppressed; the durable event and `/usage` keep them).
     fn prompt_cache_break_notice(event: &serde_json::Value) -> String {
@@ -7428,32 +7423,17 @@ fn hook_error_notice(event: &serde_json::Value) -> String {
                     cache_ttl_ms: event.get("cacheTtlMs").and_then(serde_json::Value::as_u64),
                 }
             }
-            // Live shell tail: the exec cell consumes a CUMULATIVE preview,
-            // so chunks accumulate per call here (bounded) and the settled
-            // `toolResultAdded` replaces them with the authoritative output.
-            "toolOutputDelta" => {
-                let call_id = id("callId");
-                let chunk = event
+            // Live shell output: each update carries the new text only; the exec cell appends
+            // it and bounds what it keeps. The settled `toolResultAdded` replaces it.
+            "toolOutputDelta" => DaemonEvent::ToolUpdated {
+                call_id: id("callId"),
+                status: ToolStatus::Running,
+                output_preview: event
                     .get("text")
                     .and_then(serde_json::Value::as_str)
-                    .unwrap_or("");
-                let mut tails = LIVE_TOOL_TAILS
-                    .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                if tails.len() > 64 && !tails.contains_key(&call_id) {
-                    tails.clear();
-                }
-                let tail = tails.entry(call_id.clone()).or_default();
-                if tail.len() < 64 * 1024 {
-                    tail.push_str(chunk);
-                }
-                DaemonEvent::ToolUpdated {
-                    call_id,
-                    status: ToolStatus::Running,
-                    output_preview: tail.clone(),
-                }
-            }
+                    .unwrap_or_default()
+                    .to_string(),
+            },
             // A live view of a call whose arguments are still streaming (never replayed).
             "toolArgumentsPartial" => DaemonEvent::ToolArgumentsPartial {
                 call_id: id("callId"),
@@ -7632,14 +7612,6 @@ fn hook_error_notice(event: &serde_json::Value) -> String {
                 //   isError } }`. Flat `toolCallId`/`status`/`content` fields
                 // remain as a fallback for legacy `toolExecutionCompleted` /
                 // `toolResult` producers.
-                if let Some(tails) = LIVE_TOOL_TAILS.get() {
-                    if let Some(done) = event
-                        .pointer("/result/toolCallId")
-                        .and_then(serde_json::Value::as_str)
-                    {
-                        tails.lock().unwrap_or_else(|e| e.into_inner()).remove(done);
-                    }
-                }
                 let result = event.get("result");
                 let result_str = |field: &str| {
                     result
@@ -8472,6 +8444,25 @@ fn hook_error_notice(event: &serde_json::Value) -> String {
     #[cfg(test)]
     mod session_view_tests {
         use super::*;
+
+        #[test]
+        fn live_shell_output_goes_on_past_the_first_64_kib() {
+            let delta = |text: String| {
+                let event =
+                    serde_json::json!({"$kind": "toolOutputDelta", "callId": "c", "text": text});
+                match daemon_event_to_timeline_event(&event) {
+                    Some(
+                        rightkit_terminal_ui::transcript::timeline::DaemonEvent::ToolUpdated {
+                            output_preview,
+                            ..
+                        },
+                    ) => output_preview,
+                    other => panic!("not a tool update: {other:?}"),
+                }
+            };
+            delta("x".repeat(64 * 1024));
+            assert_eq!(delta("last line".into()), "last line");
+        }
 
         #[test]
         fn continue_in_a_workspace_passes_over_sessions_of_another() {
