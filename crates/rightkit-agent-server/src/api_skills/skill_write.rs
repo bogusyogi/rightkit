@@ -2,6 +2,7 @@
 /// `SKILL.md` included, is the user's and answers 409; the same text again is no change.
 fn create_skill_file(dir: &FsPath, slug: &str, content: &str) -> Result<PathBuf, StatusCode> {
     use rightkit_fs::{AtomicOptions, AtomicWriteOptions, FsError, ReplaceMode};
+    refuse_oversized_skill(content)?;
     refuse_skill_folder(dir, slug)?;
     let path = dir.join(format!("{slug}.md"));
     let mut options: AtomicWriteOptions = AtomicOptions::default().into();
@@ -19,6 +20,14 @@ fn create_skill_file(dir: &FsPath, slug: &str, content: &str) -> Result<PathBuf,
         }
         Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
     }
+}
+
+/// A longer text would be written and then never read again: no request could show, change or delete it.
+fn refuse_oversized_skill(content: &str) -> Result<(), StatusCode> {
+    if content.len() > rightkit_agent_skills::registry_install::MAX_SKILL_SOURCE_BYTES {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    Ok(())
 }
 
 /// `<dir>/<slug>/SKILL.md` would be hidden by a `<dir>/<slug>.md` beside it.
@@ -108,6 +117,7 @@ fn quarantine_proposal(
     let proposal = store.proposals[index].clone();
     let previous = replaceable_skill_text(dir, &proposal.slug, store)?;
     let content = proposal_content_for_quarantine(&proposal);
+    refuse_oversized_skill(&content)?;
     let now = unix_timestamp_secs();
     let next_version = next_skill_version(store, &proposal.slug);
     let version = SkillVersionRecord {
@@ -213,6 +223,20 @@ mod skill_write_tests {
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), USER_TEXT);
         assert_eq!(create_skill_file(dir.path(), "notes", USER_TEXT), Ok(path));
+    }
+
+    #[test]
+    fn a_text_too_long_to_be_read_again_is_not_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let store_path = dir.path().join("governance.json");
+        let limit = rightkit_agent_skills::registry_install::MAX_SKILL_SOURCE_BYTES;
+        let long = "x".repeat(limit + 1);
+        let refused = Err(StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(create_skill_file(dir.path(), "notes", &long), refused);
+        let mut store = store_with("notes", &[&long]);
+        let quarantined = quarantine_proposal(dir.path(), &store_path, &mut store, 0, None);
+        assert_eq!(quarantined.err(), refused.err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]
