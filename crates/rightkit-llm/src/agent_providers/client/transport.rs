@@ -13,16 +13,16 @@ use super::retry::{
     record_stream_establishment_outcome, retry_after_secs,
 };
 use super::wire::{
-    admit_terminal_tool_calls, can_continue_incomplete, continuation_messages,
+    Chunk, StreamAccum, admit_terminal_tool_calls, can_continue_incomplete, continuation_messages,
     incomplete_output_error, is_incomplete_finish_reason, merge_continuation, strip_think_tags,
-    validate_complete_tool_calls, Chunk, StreamAccum,
+    validate_complete_tool_calls,
 };
 use super::{
     CompletedTurn, OpenAiCompatClient, ProviderRequestMetadata, ProviderResponseStream,
     ProviderStreamEvent,
 };
 use crate::agent_providers::transport::{
-    semantic_progress_error, ProtocolFamily, ProviderError, SEMANTIC_PROGRESS_SECS,
+    ProtocolFamily, ProviderError, SEMANTIC_PROGRESS_SECS, semantic_progress_error,
 };
 use crate::reassembler::ToolCallChunkReassembler;
 use futures::StreamExt;
@@ -1857,7 +1857,8 @@ mod parser_effect_tests {
             }
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(), body
+                body.len(),
+                body
             );
             socket.write_all(response.as_bytes()).await.unwrap();
         });
@@ -1982,7 +1983,8 @@ mod parser_effect_tests {
             let _ = captured_tx.send(request);
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(), body
+                body.len(),
+                body
             );
             socket.write_all(response.as_bytes()).await.unwrap();
         });
@@ -2111,9 +2113,11 @@ mod parser_effect_tests {
             "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"late failure\"}}}\n\n"
         );
         let events = codex_collect(body).await;
-        assert!(!events
-            .iter()
-            .any(|e| matches!(e, Ok(ProviderStreamEvent::ToolCall(_)))));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Ok(ProviderStreamEvent::ToolCall(_))))
+        );
         assert!(matches!(
             events.last(),
             Some(Err(ProviderError::Provider(_)))
@@ -2496,9 +2500,11 @@ mod parser_effect_tests {
             .position(|bytes| bytes == b"\r\n\r\n")
             .unwrap();
         let headers = String::from_utf8_lossy(&request[..headers_end]);
-        assert!(headers
-            .lines()
-            .any(|line| line.eq_ignore_ascii_case("content-type: application/json")));
+        assert!(
+            headers
+                .lines()
+                .any(|line| line.eq_ignore_ascii_case("content-type: application/json"))
+        );
         assert_eq!(&request[headers_end + 4..], expected.as_slice());
     }
 
@@ -3003,8 +3009,8 @@ mod parser_effect_tests {
     async fn openai_chat_non_stream_error_object_fails_the_turn() {
         crate::agent_providers::model_metadata::CatalogSource::use_embedded_for_tests();
         let body = sse(&[CHAT_ONE, CHAT_ERROR, CHAT_THREE, "[DONE]"]);
-        let client =
-            OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", serve_sse(body).await);
+        let (endpoint, served) = serve_sse_counting(body).await;
+        let client = OpenAiCompatClient::new("test-key", "moonshotai/kimi-k2.6", endpoint);
         let result = client
             .complete_with_tools_metadata(vec![], vec![], &Default::default())
             .await;
@@ -3015,6 +3021,11 @@ mod parser_effect_tests {
                     if partial_text == "one " && finish_reason == "error: upstream exploded"
             ),
             "a failure the provider reports inside the stream must fail the turn: {result:?}"
+        );
+        assert_eq!(
+            served.await.unwrap(),
+            1,
+            "a reported failure is not asked for again"
         );
     }
 

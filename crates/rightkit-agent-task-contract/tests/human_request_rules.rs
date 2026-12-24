@@ -2,12 +2,12 @@
 //! see, and when a receipt may wake the waiting task. Pure values, no store and no IO.
 
 use rightkit_agent_task_contract::human_request::{
-    dedup_key, is_legal_request_transition, ActionBinding, DeliveryPolicy, FieldType,
-    FieldVisibility, HumanReceipt, HumanRequest, HumanRequestError, HumanResponse, InputField,
+    ActionBinding, DeliveryPolicy, FieldType, FieldVisibility, HUMAN_RECEIPT_SCHEMA_VERSION,
+    HUMAN_REQUEST_SCHEMA_VERSION, HUMAN_RESPONSE_SCHEMA_VERSION, HumanReceipt, HumanRequest,
+    HumanRequestError, HumanResponse, InputField, MAX_INLINE_VALUE_BYTES, MAX_PURPOSE_BYTES,
     ModelField, ModelVisibleResult, ReceiptOutcome, RequestKind, RequestState, ResponseField,
-    ResponseValue, Retention, Sensitivity, VersionedInputSchema, HUMAN_RECEIPT_SCHEMA_VERSION,
-    HUMAN_REQUEST_SCHEMA_VERSION, HUMAN_RESPONSE_SCHEMA_VERSION, MAX_INLINE_VALUE_BYTES,
-    MAX_PURPOSE_BYTES,
+    ResponseValue, Retention, Sensitivity, VersionedInputSchema, dedup_key,
+    is_legal_request_transition,
 };
 use rightkit_agent_task_contract::principal::PersonScope;
 use serde_json::json;
