@@ -1861,21 +1861,27 @@ impl RunChangeStore {
     }
 
     pub fn revise(&self, run_id: &str, request: RevisionUpdateRequest) -> RevisionUpdateResponse {
-        let mut record = self.inner.write().expect("run_changes lock poisoned");
-        let run_key = resolve_run_key(&record, run_id).unwrap_or_else(|| run_id.to_string());
-        let rec = record.entry(run_key.clone()).or_default();
-        let expected_fingerprint = rec
-            .entries
-            .get(&request.mutation_id)
-            .filter(|entry| entry.path == request.path)
-            .map(|entry| entry.fingerprint.as_str())
-            .filter(|fingerprint| !fingerprint.is_empty());
+        // The file is read and hashed before the store lock is taken, so a large file
+        // does not hold every other run-changes call.
+        let expected_fingerprint = {
+            let record = self.inner.read().expect("run_changes lock poisoned");
+            let run_key = resolve_run_key(&record, run_id).unwrap_or_else(|| run_id.to_string());
+            record
+                .get(&run_key)
+                .and_then(|rec| rec.entries.get(&request.mutation_id))
+                .filter(|entry| entry.path == request.path)
+                .map(|entry| entry.fingerprint.clone())
+                .filter(|fingerprint| !fingerprint.is_empty())
+        };
         let anchor = refresh_anchor(
             &request.workspace_root,
             &request.path,
             request.anchor_offset,
-            expected_fingerprint,
+            expected_fingerprint.as_deref(),
         );
+        let mut record = self.inner.write().expect("run_changes lock poisoned");
+        let run_key = resolve_run_key(&record, run_id).unwrap_or_else(|| run_id.to_string());
+        let rec = record.entry(run_key.clone()).or_default();
         let comment_id = format!("cmt-{}", short_hex(&request.body));
         let created_at = now_iso();
         rec.comments.push(RevisionComment {
@@ -2302,12 +2308,9 @@ fn bincode_deserialize<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, 
 }
 
 fn fingerprint_path(path: &Path) -> Option<String> {
-    let metadata = std::fs::metadata(path).ok()?;
-    if metadata.len() > MAX_UNDO_BYTES {
-        return Some(format!("size:{}", metadata.len()));
-    }
-    let bytes = std::fs::read(path).ok()?;
-    Some(rightkit_fs::digest::sha256_bytes(&bytes))
+    // Streamed, so a large file is hashed whole: a size-only token let an
+    // in-place edit that kept the length pass the undo check.
+    rightkit_fs::digest::sha256_file(path).ok()
 }
 
 fn short_hex(value: &str) -> String {
@@ -2591,6 +2594,8 @@ fn apply_undo_with_service(
     // authority for "has anything landed since?". The caller-supplied
     // `observed_fingerprint` checked earlier reflects only what the CLIENT
     // last saw, so it cannot by itself protect newer bytes.
+    // Taken before the hash: an edit after it makes the mutation below refuse.
+    let observed = files.observe_preimage(&path);
     let live_fingerprint = fingerprint_path(&path);
     if let Some(actual) = live_fingerprint.as_deref() {
         if !entry.fingerprint.is_empty() && actual != entry.fingerprint {
@@ -2622,7 +2627,7 @@ fn apply_undo_with_service(
     let result = (|| -> Result<(), String> {
         if undo.body == undo_marker("DELETE") {
             // Reverse of a create: remove the file the agent added.
-            return match files.observe_preimage(&path) {
+            return match observed {
                 // Already absent: the reversal is a no-op, not a failure.
                 Ok(ExpectedPreimage::Missing) => Ok(()),
                 Ok(ExpectedPreimage::Revision(expected)) => files
@@ -2639,7 +2644,7 @@ fn apply_undo_with_service(
                 .as_deref()
                 .ok_or_else(|| "rename undo is missing the original path".to_string())?;
             let destination = resolve_relative_within(workspace_root, original)?;
-            let expected_source = match files.observe_preimage(&path) {
+            let expected_source = match observed {
                 Ok(ExpectedPreimage::Revision(revision)) => revision,
                 Ok(ExpectedPreimage::Missing) => {
                     return Err(format!(
@@ -2674,7 +2679,7 @@ fn apply_undo_with_service(
         }
 
         // Reverse of a modify or a delete: restore the captured pre-image.
-        let intent = match files.observe_preimage(&path) {
+        let intent = match observed {
             Ok(ExpectedPreimage::Revision(expected)) => MutationIntent::restore(&path, expected),
             // The agent deleted it; recreating is a create, and Create
             // refuses to overwrite anything that appeared meanwhile.
@@ -3439,8 +3444,14 @@ async fn post_undo_handler(
 ) -> impl IntoResponse {
     let store = run_changes_store(&state);
     let run_id = body.run_id.clone();
-    let response = store.undo(&run_id, body);
-    (StatusCode::OK, Json(response))
+    // Undo reads the live file and hashes it; keep that off the async runtime workers.
+    match tokio::task::spawn_blocking(move || store.undo(&run_id, body)).await {
+        Ok(response) => (StatusCode::OK, Json(json!(response))),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "run_changes_task_failed", "message": error.to_string()})),
+        ),
+    }
 }
 
 async fn post_proposal_handler(
@@ -3457,8 +3468,14 @@ async fn post_hunk_handler(
     Json(body): Json<HunkDecisionRequest>,
 ) -> impl IntoResponse {
     let store = run_changes_store(&state);
-    let (status, response) = store.decide_hunk(body);
-    (status, Json(response))
+    // Applying a hunk reads and hashes the live file; keep that off the async runtime workers.
+    match tokio::task::spawn_blocking(move || store.decide_hunk(body)).await {
+        Ok((status, response)) => (status, Json(json!(response))),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "run_changes_task_failed", "message": error.to_string()})),
+        ),
+    }
 }
 
 async fn post_revise_handler(
@@ -3467,8 +3484,14 @@ async fn post_revise_handler(
 ) -> impl IntoResponse {
     let store = run_changes_store(&state);
     let run_id = body.run_id.clone();
-    let response = store.revise(&run_id, body);
-    (StatusCode::OK, Json(response))
+    // Revision reads the anchored file; keep that off the async runtime workers.
+    match tokio::task::spawn_blocking(move || store.revise(&run_id, body)).await {
+        Ok(response) => (StatusCode::OK, Json(json!(response))),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "run_changes_task_failed", "message": error.to_string()})),
+        ),
+    }
 }
 
 async fn post_diff_body_handler(
@@ -3564,3 +3587,22 @@ impl SnakeCaseExt for String {
 }
 
 // ── Tests (executed by the final integration lane) ───────────────────────────
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::*;
+
+    #[test]
+    fn a_large_file_edited_in_place_at_the_same_length_has_a_new_fingerprint() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("big.csv");
+        let mut bytes = vec![b'a'; MAX_UNDO_BYTES as usize + 1];
+        std::fs::write(&path, &bytes).expect("write large file");
+        let before = fingerprint_path(&path).expect("fingerprint");
+        bytes[0] = b'b';
+        std::fs::write(&path, &bytes).expect("edit in place");
+        let after = fingerprint_path(&path).expect("fingerprint");
+        assert_ne!(before, after);
+        assert!(!before.starts_with("size:"));
+    }
+}

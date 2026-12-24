@@ -229,9 +229,13 @@ pub fn emit_observed_states(shell: &dyn DictationShell, observed: &[AppState]) {
 
 /// Announce a delivery recorded in history and, when the state leaves the transcript on the
 /// clipboard without a confirmed insertion, offer the clipboard-recovery popup.
-pub fn emit_delivery_recorded(shell: &dyn DictationShell, state: &AppState) {
+pub fn emit_delivery_recorded(
+    shell: &dyn DictationShell,
+    state: &AppState,
+    target: Option<&TargetSnapshot>,
+) {
     if let Some(delivery_id) = crate::state_decisions::delivered_record_id(state) {
-        emit_delivery_recorded_from_id(shell, delivery_id, None);
+        emit_delivery_recorded_from_id(shell, delivery_id, target);
     }
     // The mini-clipboard fallback popup is NOT gated on onboarding: if the pill is alive, the
     // clipboard fallback is fully active (a dropped dictation must always be recoverable).

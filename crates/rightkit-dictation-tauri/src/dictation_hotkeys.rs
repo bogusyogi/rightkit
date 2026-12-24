@@ -68,6 +68,13 @@ fn chord_event_sink(event: &str, message: &str) {
     }
 }
 
+/// A taken optional chord leaves the set registered: register again to take the chord.
+fn reopen_for_optional_conflict(optional_conflict: &ConflictState) {
+    if optional_conflict.snapshot().is_some() {
+        wiring::forget_hotkey_registration();
+    }
+}
+
 pub(crate) fn run_on_main<R: Runtime>(app: &AppHandle<R>) -> RunOnMain {
     let app = app.clone();
     Arc::new(move |job: Box<dyn FnOnce() + Send + 'static>| {
@@ -200,6 +207,9 @@ impl<R: Runtime> DictationHotkeys<R> {
         self.app.get_or_init(|| app.clone());
         OPTIONAL_CHORD_UNAVAILABLE
             .get_or_init(|| Box::new(move || self.publish_optional_conflict(true)));
+        // Before the clear below, which would hide what has to be retried. A chord that is still
+        // taken is reported again by this registration.
+        reopen_for_optional_conflict(&self.optional_conflict);
         self.publish_optional_conflict(false);
         wiring::register_hotkeys_if_needed(
             || {
@@ -232,6 +242,38 @@ impl<R: Runtime> DictationHotkeys<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_taken_optional_chord_is_registered_again() {
+        let registrations = std::cell::Cell::new(0);
+        let attempt = || {
+            wiring::register_hotkeys_if_needed(
+                || {
+                    registrations.set(registrations.get() + 1);
+                    Ok(())
+                },
+                |_| {},
+            )
+            .unwrap();
+        };
+        let optional = ConflictState::new();
+        attempt();
+        reopen_for_optional_conflict(&optional);
+        attempt();
+        assert_eq!(registrations.get(), 1);
+
+        optional.publish(
+            Some(HotkeyConflict {
+                shortcuts: vec!["Ctrl+Alt+Space".to_string()],
+                message: "taken".to_string(),
+            }),
+            |_| {},
+            || {},
+        );
+        reopen_for_optional_conflict(&optional);
+        attempt();
+        assert_eq!(registrations.get(), 2);
+    }
 
     #[test]
     fn conflict_payload_names_shortcuts_and_message() {

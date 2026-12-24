@@ -14,6 +14,7 @@ import type {
   StoredAnnotation,
   ViewportInfo,
 } from "../../types/browserWorkspace.js";
+import { permissionModeSettled } from "./permissionModeWrites.js";
 import { daemonFetch } from "./transport.js";
 
 export interface BrowserWorkspaceClient {
@@ -244,6 +245,8 @@ export function createBrowserWorkspaceClient(
       });
     },
     async sendAnnotation(sessionId, annId) {
+      // The daemon sends the annotation into the chat as a message.
+      await permissionModeSettled(sessionId);
       return call<AnnotationSent>(`${sessionId}/browser/workspace/annotations/${annId}/send`, {
         method: "POST",
       });

@@ -79,6 +79,8 @@ pub struct LiveSession {
     /// Prompts being accepted: from before they enter `transcript` until they are handed to the
     /// engine (then counted in `pending_admissions`) or refused. See [`Self::accept_prompt`].
     pub(crate) accepting_prompts: Arc<std::sync::atomic::AtomicUsize>,
+    /// Why this session was refused. It then has no engine, and this answers every prompt.
+    pub(crate) isolation_refusal: Option<String>,
     pub workspace_root: String,
     pub role: Option<String>,
     pub parent_session_id: Option<String>,
@@ -300,6 +302,13 @@ impl Drop for AcceptingPrompt {
 }
 
 impl LiveSession {
+    /// What a prompt is answered with when this session has no engine.
+    pub(crate) fn no_engine_reply(&self) -> String {
+        self.isolation_refusal
+            .clone()
+            .unwrap_or_else(crate::api::missing_provider_key_message)
+    }
+
     /// Take this before a prompt enters `transcript`, and hold it until the engine has it.
     pub(crate) fn accept_prompt(&self) -> AcceptingPrompt {
         self.accepting_prompts
@@ -313,6 +322,16 @@ impl LiveSession {
         [&self.accepting_prompts, &self.pending_admissions]
             .into_iter()
             .any(|count| count.load(std::sync::atomic::Ordering::Acquire) > 0)
+    }
+
+    /// Nothing can reach a removed or killed session's shells, and its interrupt spares those of
+    /// finished turns: end them here. Interactive terminals are the operator's and are left alone.
+    pub(crate) fn kill_background_shells(&self) {
+        for shell in lock_recover(&self.background_shells, "live.background_shells").values() {
+            if shell.process_kind() != "terminalSession" {
+                shell.kill();
+            }
+        }
     }
 
     /// Tell the engine task this session was removed, so its loop ends.

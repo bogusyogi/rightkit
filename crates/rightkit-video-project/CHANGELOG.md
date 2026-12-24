@@ -1,7 +1,10 @@
 # Changelog
 
 ## 0.1.5 (unpublished)
+
 - `finishing` and, under `engine-commands`, `cmd::colour` (`colour.get`, `colour.set`, `colour.scopes`, `colour.chain`), moved from CutRight: settings precedence (project, recipe, app), the burn and caption-style rules, framing approval, the saved encoder and the finishing filters. The application passes its app-wide keys, default presets, refusal words and cache cap. `engine-commands` now adds `rightkit-color`.
+- Requires `rightkit-fs` 0.5.6: the sweep of 0.5.3 to 0.5.5 does not check the computer, so it could remove a temp another computer on a shared folder was still writing.
+- A render, ingest or still render killed midway left its temp file, which can be very large, in the project for good. The next run into that folder now removes it, unless the computer was restarted in between: then it stays. Temps left by earlier versions stay. A project copy or bundle that skips temp files must also skip names with `.rkowned-`. Not compiled.
 - Security: a batch state file, which an imported project can carry, could name a cover or output key outside the batch, so choosing a new cover deleted or wrote that file. Such a state file is now refused. Not compiled.
 - Security: `colour.chain` saved its FFmpeg filter text under the project's `.cache`, which an imported project can carry, and `media.thumbnail` passed it to FFmpeg. The chain is now saved under the application's data folder, keyed by project folder; a project's own `.cache/colour-chains` is ignored. Not compiled.
 

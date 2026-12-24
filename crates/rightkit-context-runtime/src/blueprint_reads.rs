@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rightkit_child_process::{run_command_capture, CaptureOptions, OwnedCommand};
+use rightkit_child_process::{run_git_read, CaptureOptions};
 use rightkit_repo_graph::analysis_scope::{is_secret_file, RepositoryExclude};
 use rightkit_repo_graph::certificate::{
     admit_exact, refusal_value, Basis, Certificate, TRUSTED_ISSUERS,
@@ -187,18 +187,11 @@ pub fn list(root: &Path, words: &[String]) -> Result<Value, String> {
 }
 
 pub(crate) fn git(root: &Path, args: &[&str]) -> Option<String> {
-    let mut command = OwnedCommand::new("git");
-    // A read that is killed at its deadline must not leave `.git/index.lock` behind.
-    command
-        .command_mut()
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .args(args)
-        .current_dir(root);
     let options = CaptureOptions::new()
         .stdout_cap(GIT_OUTPUT_CAP)
         .stderr_cap(0)
         .timeout(GIT_DEADLINE);
-    let output = run_command_capture(command, None, &options).ok()?;
+    let output = run_git_read(root, args, &options).ok()?;
     if output.timed_out || !output.status.success() {
         return None;
     }

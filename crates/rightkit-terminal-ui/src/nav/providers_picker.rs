@@ -298,22 +298,15 @@ impl ProvidersPicker {
         else {
             return;
         };
-        let Some(checked) = self
-            .picker
-            .items()
-            .get(item_idx)
-            .and_then(|item| item.checked)
-        else {
-            return;
-        };
-        let hidden = !checked;
         let Some(provider) = self.providers.get_mut(provider_idx) else {
             return;
         };
         let provider_id = provider.id.clone();
+        // `item_idx` counts all models; the picker's own items are only the filtered rows.
         let Some(model) = provider.models.get_mut(item_idx) else {
             return;
         };
+        let hidden = !model.hidden;
         model.hidden = hidden;
         self.intents.push(NavIntent::ToggleModelVisibility {
             provider: provider_id,
@@ -580,6 +573,24 @@ mod tests {
             }]
         );
         assert!(!picker.is_done(), "a toggle keeps the checklist open");
+    }
+
+    #[test]
+    fn space_toggles_the_row_left_by_a_search() {
+        let mut picker = ProvidersPicker::new(3, providers());
+        open_models(&mut picker, 0, 2);
+        for c in "hid".chars() {
+            picker.handle(&key(KeyCode::Char(c)));
+        }
+        picker.handle(&key(KeyCode::Char(' ')));
+        assert_eq!(
+            picker.drain_intents(),
+            vec![NavIntent::ToggleModelVisibility {
+                provider: "openai".to_string(),
+                model: "m-hidden".to_string(),
+                hidden: false,
+            }]
+        );
     }
 
     #[test]

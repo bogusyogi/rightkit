@@ -36,7 +36,7 @@ rightkit-embed = { version = "0.7.2", path = "../rightkit-embed" }
 rightkit-logs = { version = "0.4.0", default-features = false, path = "../rightkit-logs" }
 rightkit-fs = { version = "0.5.0", features = ["lock", "digest", "app-dirs"], path = "../rightkit-fs" }
 rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
-rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
+rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
 rightkit-daemon = { version = "0.9.9", path = "../rightkit-daemon" }
 rightkit-sync = { version = "0.4.7", path = "../rightkit-sync" }
 rightkit-file-watch = { version = "0.4.2", path = "../rightkit-file-watch" }

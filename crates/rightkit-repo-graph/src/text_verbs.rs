@@ -16,7 +16,9 @@ use crate::graph_dir::graph_db_path;
 use crate::model::Operation;
 use crate::security::{canonical_root, is_confined_path};
 use crate::store;
-use rightkit_child_process::{run_command_capture, CaptureOptions, OwnedCommand};
+use rightkit_child_process::{
+    run_command_capture, run_git_read, CaptureOptions, OwnedCommand, RunOutput,
+};
 use rightkit_db::rusqlite::{self, Connection};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -368,18 +370,22 @@ fn run_tool(
         inner.args(args);
         inner.current_dir(cwd);
     }
-    let options = CaptureOptions::new()
+    tool_answer(run_command_capture(command, None, &tool_options(timeout)))
+}
+
+fn tool_options(timeout: Duration) -> CaptureOptions {
+    CaptureOptions::new()
         .stdout_cap(GREP_OUTPUT_CAP)
         .stderr_cap(0)
-        .timeout(timeout);
-    let output =
-        run_command_capture(command, None, &options).map_err(|error| match error.kind() {
-            std::io::ErrorKind::TimedOut => ToolFailure::Timeout,
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
-                ToolFailure::Missing
-            }
-            _ => ToolFailure::Failed(error.to_string()),
-        })?;
+        .timeout(timeout)
+}
+
+fn tool_answer(run: std::io::Result<RunOutput>) -> Result<(i32, Vec<u8>, bool), ToolFailure> {
+    let output = run.map_err(|error| match error.kind() {
+        std::io::ErrorKind::TimedOut => ToolFailure::Timeout,
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => ToolFailure::Missing,
+        _ => ToolFailure::Failed(error.to_string()),
+    })?;
     if output.timed_out {
         return Err(ToolFailure::Timeout);
     }
@@ -477,7 +483,11 @@ pub fn grep(repo_root: &str, args: &[String]) -> Result<Value, BlueprintError> {
             if in_repository {
                 (
                     "git grep",
-                    run_tool("git", &cwd, &with_args(git_base), timeout),
+                    tool_answer(run_git_read(
+                        &cwd,
+                        with_args(git_base),
+                        &tool_options(timeout),
+                    )),
                 )
             } else {
                 let grep_base: &[&str] = if listing {

@@ -42,13 +42,20 @@ pub struct InlineShellMarker {
     pub command: String,
 }
 
-/// Find `!{cmd}` (brace-balanced) and backtick-form markers, left to right.
+/// Find `!{cmd}` (brace-balanced) and backtick-form markers, left to right. A marker starts the
+/// text or follows whitespace, so the `!` that ends a macro name in prose is not one.
 pub fn find_markers(template: &str) -> Vec<InlineShellMarker> {
     let bytes = template.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
     while i + 1 < bytes.len() {
-        if bytes[i] == b'!' && (bytes[i + 1] == b'{' || bytes[i + 1] == b'`') {
+        let starts_word = |at: usize| {
+            template[..at]
+                .chars()
+                .next_back()
+                .is_none_or(char::is_whitespace)
+        };
+        if bytes[i] == b'!' && (bytes[i + 1] == b'{' || bytes[i + 1] == b'`') && starts_word(i) {
             let open = bytes[i + 1];
             let body = i + 2;
             let end = if open == b'`' {
@@ -128,6 +135,13 @@ mod tests {
         let out = expand("a !{git status} b !`ls -la` c", &mut runner);
         assert_eq!(out, "a <git status> b <ls -la> c");
         assert_eq!(seen, vec!["git status", "ls -la"]);
+    }
+
+    #[test]
+    fn a_macro_name_in_backticks_is_prose() {
+        assert!(find_markers("Replace `println!` with `tracing::info!` here").is_empty());
+        assert!(find_markers("use `!` to negate, or vec!{1}").is_empty());
+        assert_eq!(find_markers("!`ls`\nthen !`pwd`").len(), 2);
     }
 
     #[test]

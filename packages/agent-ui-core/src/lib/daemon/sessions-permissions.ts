@@ -27,6 +27,11 @@ import type {
 import { requestDaemonApi } from "../generated/daemon-openapi.js";
 import { tokenHeaders, trimUrl } from "./messages-stream-readiness.js";
 import { daemonFetch } from "./transport.js";
+import {
+  permissionModeSettled,
+  requestPermissionModeRead,
+  trackPermissionModeWrite,
+} from "./permissionModeWrites.js";
 
 export async function deleteSession(config: DaemonConfig, sessionId: string): Promise<void> {
   await requestDaemonApi(config, "deleteSessionsById", {
@@ -83,6 +88,7 @@ export async function executeCommand(
   sessionId?: string,
   timeoutMs?: number,
 ): Promise<CommandResult> {
+  if (sessionId) await permissionModeSettled(sessionId);
   return requestDaemonApi<CommandResult>(config, "postCommandsExecute", {
     body: { input, sessionId },
     timeoutMs,
@@ -143,7 +149,10 @@ export async function runCommand(
   handlers: CommandActionHandlers,
   timeoutMs?: number,
 ): Promise<{ success: boolean; output: string | null }> {
-  const { action, output, success } = await executeCommand(config, input, sessionId, timeoutMs);
+  // A command may change the mode, also one that then fails.
+  const { action, output, success } = await executeCommand(config, input, sessionId, timeoutMs).finally(
+    requestPermissionModeRead,
+  );
   const { kind, value } = commandActionParts(action);
   await applyCommandAction(kind, value, handlers);
   const silent = !output.trim() || kind === "clear_chat" || kind === "submit_message";
@@ -155,10 +164,12 @@ export async function setPermissionMode(
   sessionId: string,
   mode: PermissionMode,
 ): Promise<void> {
-  await requestDaemonApi(config, "postSessionsByIdPermissionMode", {
-    pathParams: { id: sessionId },
-    body: { mode },
-  });
+  await trackPermissionModeWrite(sessionId, () =>
+    requestDaemonApi(config, "postSessionsByIdPermissionMode", {
+      pathParams: { id: sessionId },
+      body: { mode },
+    }),
+  );
 }
 
 export async function listPermissionRules(
@@ -621,8 +632,12 @@ export async function resolvePlan(
   planId: string,
   approved: boolean,
 ): Promise<void> {
+  // Approving also sets the mode at the daemon, so a pick on its way must land first.
+  if (approved) await permissionModeSettled(sessionId);
   await requestDaemonApi(config, "postSessionsByIdResolvePlan", {
     pathParams: { id: sessionId },
     body: { planId, approved },
   });
+  // Approving a plan leaves Plan mode at the daemon.
+  requestPermissionModeRead();
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
-import { sendMessage, setPermissionMode, steerMessage } from "@rightkit/agent-ui-core/lib/daemon";
+import { permissionModeSettled, sendMessage, steerMessage } from "@rightkit/agent-ui-core/lib/daemon";
 import type { Attachment, PermissionMode } from "@rightkit/agent-ui-core/lib/daemon";
 import { removeStored, reportFailure, writeStored } from "@rightkit/agent-ui-core/lib/failures";
 import { DaemonApiError } from "@rightkit/agent-ui-core/lib/generated/daemon-openapi";
@@ -30,7 +30,8 @@ interface UseQueuedMessagesOptions {
   readySessionId: string | null;
   isWorking: boolean;
   hasPendingApproval: boolean;
-  permissionMode: PermissionMode;
+  /** No longer read: only the mode picker writes a session's permission mode. */
+  permissionMode?: PermissionMode | null;
   messages: TranscriptMessage[];
   addPendingUserNonce: (nonce: string) => void;
   dropPendingUserNonce: (nonce: string) => boolean;
@@ -143,7 +144,6 @@ export function useQueuedMessages({
   readySessionId,
   isWorking,
   hasPendingApproval,
-  permissionMode,
   messages,
   addPendingUserNonce,
   dropPendingUserNonce,
@@ -159,6 +159,8 @@ export function useQueuedMessages({
   queuesRef.current = queues;
   const sessionRef = useRef<string | null>(sessionId);
   sessionRef.current = sessionId;
+  const workingRef = useRef(isWorking);
+  workingRef.current = isWorking;
   const flightsRef = useRef<Record<string, QueuedMessage>>({});
   const blockedRef = useRef(new Set<string>());
   const retriesRef = useRef(new Map<string, number>());
@@ -198,6 +200,27 @@ export function useQueuedMessages({
         }
         return;
       }
+      try {
+        await permissionModeSettled(sessionId);
+      } catch (err) {
+        // Held, as after a failed send: the queue would send it in the old mode.
+        setQueues((prev) =>
+          withSession(
+            prev,
+            sessionId,
+            (prev[sessionId] ?? []).map((message) => ({ ...message, held: true })),
+          ),
+        );
+        onStatus(formatError(err, "Steer failed"));
+        return;
+      }
+      // The wait has no time limit: the message may be gone by now, or the run over.
+      const queue = queuesRef.current[sessionId] ?? [];
+      if (!queue.some((message) => message.id === id)) return;
+      if (sessionRef.current !== sessionId || !workingRef.current) return;
+      const rest = queue.filter((message) => message.id !== id);
+      // Out of the ref at once, so a second press that waited too does not send it again.
+      queuesRef.current = withSession(queuesRef.current, sessionId, rest);
       setQueues((prev) =>
         withSession(
           prev,
@@ -359,12 +382,6 @@ export function useQueuedMessages({
     };
     const dispatch = async () => {
       try {
-        await setPermissionMode(activeConfig, sid, permissionMode);
-      } catch (err) {
-        fail(err);
-        return;
-      }
-      try {
         await sendMessage(
           activeConfig,
           sid,
@@ -393,8 +410,7 @@ export function useQueuedMessages({
     onMessagesChanged,
     onStatus,
     onWorking,
-    permissionMode,
-    queues,
+      queues,
     readySessionId,
     sessionId,
     settledCount,
