@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- Fix: a microphone lost while dictating (unplugged, a read error, a failed recovery after sleep) no longer throws the recording away. What was said before is transcribed and kept in History with the reason as its warning; a recording without any sound still reports the failure.
 - With the default input setting, a Bluetooth default microphone gives way to a better one through `rightkit-audio`; a replacement that does not open, errors or delivers no frames falls back to the system default, and one whose finished recording is all zeros is not used for the next. The choice is logged as `capture_input`.
 - Breaking: the re-exported inference modules come from `rightkit-dictation-inference` 0.3.0 and `WorkerEvent` gains `VadStatus`. A host that also depends on the inference crate moves to 0.3.0 with this release.
 - A headless speech service (`--speech-service`) started for an app that configured its own non-HeardRight speech role takes `HostRole::Neutral`, so that app's own engine can take over from it. HeardRight and hosts that configure no role keep `HeardRightHeadless`.

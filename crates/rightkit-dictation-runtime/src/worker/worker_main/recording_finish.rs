@@ -646,16 +646,16 @@ impl Worker {
         });
     }
 
-    /// Post-speech silence, the duration cap, or a failed zero-capture
-    /// recovery ends the recording and transcribes it.
+    /// Post-speech silence, the duration cap, or a lost microphone ends the
+    /// recording and transcribes it.
     pub(super) fn finish_auto_stop(
         &mut self,
         mut session: RecordingSession,
         final_generation: u64,
         duration_cap_hit: bool,
     ) {
-        let stop_reason: &'static str = if session.capture_zero_failure.is_some() {
-            "capture_zero_recovery_failed"
+        let stop_reason: &'static str = if session.capture_failure.is_some() {
+            "capture_failed"
         } else if duration_cap_hit {
             "max_duration_cap"
         } else {
@@ -666,6 +666,11 @@ impl Worker {
                 total_samples = session.buffer.len(),
                 max_seconds = MAX_RECORDING_SECONDS,
                 "recording duration cap reached: auto-stopping and transcribing recording"
+            );
+        } else if session.capture_failure.is_some() {
+            tracing::warn!(
+                total_samples = session.buffer.len(),
+                "microphone lost: transcribing what was captured"
             );
         } else {
             tracing::info!("post-speech silence: auto-stopping and transcribing recording");
@@ -698,7 +703,7 @@ impl Worker {
             false,
         );
         owner_diagnostics::capture_audio_parts(&sid, &session.buffer, &diagnostic_tail);
-        if session.capture_zero_failure.is_some() {
+        if session.capture_failure.is_some() {
             let _ = self.event_tx.send(WorkerEvent::AutoCancelBegin {
                 session_id: sid.clone(),
             });
@@ -711,11 +716,11 @@ impl Worker {
         }
         if let Err(error) = self.wait_for_reload_generation(final_generation, &sid) {
             let result = Err(error);
-            let final_event = if session.capture_zero_failure.is_some() {
+            let final_event = if session.capture_failure.is_some() {
                 WorkerEvent::TranscriptFinal {
                     session_id: sid,
                     result,
-                    capture_warning: session.capture_zero_failure.take(),
+                    capture_warning: session.capture_failure.take(),
                     audio_secs: Some(audio_secs(&session.buffer)),
                     stage_metrics: RecordingStageMetrics::default(),
                 }
@@ -764,11 +769,11 @@ impl Worker {
             asr_elapsed_ms: Some(asr_elapsed_ms),
             polish_elapsed_ms: None,
         };
-        let final_event = if session.capture_zero_failure.is_some() {
+        let final_event = if session.capture_failure.is_some() {
             WorkerEvent::TranscriptFinal {
                 session_id: sid,
                 result,
-                capture_warning: session.capture_zero_failure.take(),
+                capture_warning: session.capture_failure.take(),
                 audio_secs: Some(final_audio_secs),
                 stage_metrics,
             }
