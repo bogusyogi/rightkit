@@ -8,6 +8,7 @@ import (
 
 	"github.com/bogusyogi/rightkit/qa/go/desktopinput"
 	"github.com/bogusyogi/rightkit/qa/go/eventlog"
+	"github.com/bogusyogi/rightkit/qa/go/journeys"
 )
 
 const captureSeal = `"event":"capture_seal`
@@ -36,6 +37,9 @@ func ReadSeal(log string) Seal {
 
 // SealRun is one recording, started and stopped by the global hotkey, that only has to seal. No words are expected.
 type SealRun struct {
+	// OptIn is the environment variable that must be 1 for the recording to run; without it the test is skipped as
+	// BLOCKED.
+	OptIn string
 	// Chord is the dictation hotkey and Hold how long it is held down.
 	Chord string
 	Hold  time.Duration
@@ -53,6 +57,7 @@ type SealRun struct {
 // its history tracked; it runs once the hotkey is known to be good.
 func RecordToSeal(t testing.TB, open func() App, run SealRun) {
 	t.Helper()
+	journeys.Gate(t, run.OptIn, "this records through the computer's global hotkey and microphone")
 	keys, err := desktopinput.ParseChord(run.Chord)
 	if err != nil {
 		t.Fatalf("the dictation hotkey: %v", err)

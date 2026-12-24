@@ -57,9 +57,8 @@ func (c Cancellations) Added(t testing.TB, minimum int, record func()) string {
 		if err != nil {
 			return "", false, err
 		}
-		if len(after) == len(before)+1 && slices.Equal(after[1:], before) &&
-			!slices.Contains(before, after[0]) && len(strings.Fields(after[0])) >= minimum {
-			return after[0], true, nil
+		if added, ok := addedTo(before, after, minimum); ok {
+			return added, true, nil
 		}
 		c.Screen.Click(c.Home)
 		return "", false, nil
@@ -74,8 +73,22 @@ func (c Cancellations) WaitRemoved(t testing.TB, rows []string, keep, remove str
 		if err != nil {
 			return struct{}{}, false, err
 		}
-		return struct{}{}, slices.Equal(now, rows[1:]) && slices.Contains(now, keep) && !slices.Contains(now, remove), nil
+		return struct{}{}, removedNewest(now, rows, keep, remove), nil
 	})
+}
+
+// addedTo is the transcript that after adds to before: exactly one new one, at the top, of at least minimum words.
+func addedTo(before, after []string, minimum int) (string, bool) {
+	if len(after) == len(before)+1 && slices.Equal(after[1:], before) &&
+		!slices.Contains(before, after[0]) && len(strings.Fields(after[0])) >= minimum {
+		return after[0], true
+	}
+	return "", false
+}
+
+// removedNewest says whether now is rows without its newest, remove, with keep still in it.
+func removedNewest(now, rows []string, keep, remove string) bool {
+	return slices.Equal(now, rows[1:]) && slices.Contains(now, keep) && !slices.Contains(now, remove)
 }
 
 // NewestFirst says whether newest heads rows and older, another transcript, is listed too.

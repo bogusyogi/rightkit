@@ -5,9 +5,11 @@ package appdriver
 
 import (
 	"encoding/json"
+	"testing"
 
 	"github.com/bogusyogi/rightkit/qa/go/daemon"
 	"github.com/bogusyogi/rightkit/qa/go/desktopcapture"
+	"github.com/bogusyogi/rightkit/qa/go/journeys"
 	"github.com/bogusyogi/rightkit/qa/go/owner"
 )
 
@@ -18,8 +20,11 @@ type Door struct {
 	service, client string
 }
 
-// ReadDoor connects to service as client on the user's suite, reads the process it names and hangs up.
-func ReadDoor(service, client string) (Door, error) {
+// ReadDoor connects to service as client on the user's suite, where the real app listens, reads the process it names and
+// hangs up. It skips the test as BLOCKED unless the environment variable optIn is 1.
+func ReadDoor(t testing.TB, optIn, service, client string) (Door, error) {
+	t.Helper()
+	journeys.Gate(t, optIn, "this connects to the service on the user's own suite")
 	suite, err := daemon.PerUserDefault()
 	if err != nil {
 		return Door{}, err

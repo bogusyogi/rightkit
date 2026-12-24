@@ -3,10 +3,19 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
+	"os"
 )
 
-// ConnectDefault is Connect on the user's own suite.
-func ConnectDefault(service, app string) (*Client, error) {
+// ConnectDefault is Connect on the user's own suite, where the real app listens. It skips the test as BLOCKED unless the
+// environment variable optIn is 1; t is a *testing.T or a testing.TB.
+func ConnectDefault(t interface {
+	Helper()
+	Skip(...any)
+}, optIn, service, app string) (*Client, error) {
+	t.Helper()
+	if os.Getenv(optIn) != "1" {
+		t.Skip("BLOCKED: this connects to the service on the user's own suite; set " + optIn + "=1")
+	}
 	suite, err := PerUserDefault()
 	if err != nil {
 		return nil, err

@@ -263,6 +263,9 @@ function validateReleaseSections(config, file) {
     if (Object.hasOwn(target, recipe) && !isObject(target[recipe])) {
       fail("RELEASE_CONFIG_SCHEMA", `${file}: ${name}.${recipe} must declare a package producer`, { file });
     }
+    if (Object.hasOwn(target, "requiredPins") && !Object.hasOwn(target, recipe)) {
+      fail("RELEASE_CONFIG_SCHEMA", `${file}: ${name}.requiredPins is read only with winPackage or macPackage; nothing would check it here`, { file });
+    }
   }
   section(config.modelDelivery, "modelDelivery", ["r2", "worker"]);
   section(config.modelDelivery?.r2, "modelDelivery.r2", ["accountId", "bucket", "objects"]);

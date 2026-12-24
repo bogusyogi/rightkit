@@ -81,6 +81,17 @@ export function evidencePathFromOutput(stdout) {
 
 export const SOURCE_QA_REMOVED = "source QA is removed (GATE-CONTRACT GC-A07): QA journeys run after the build against the installed dev copy";
 
+/**
+ * A `qa.args` value with its `{name}` placeholders filled from `known`. It refuses, by name, one the value uses and this
+ * run does not know, so the runner is never handed an empty path.
+ */
+export function expandQaArg(value, known) {
+  return String(value).replace(/\{(sealedDir|releaseId|installedApp|installedDir|installedBinary|qaRoot)\}/g, (placeholder, name) => {
+    if (!known[name]) throw new Error(`qa.args uses ${placeholder}, but this run does not know it`);
+    return String(known[name]);
+  });
+}
+
 export async function runQa({ stage, platform, releaseIdArg, configPath, deps = {} }) {
   if (stage === "source") throw new Error(SOURCE_QA_REMOVED);
   if (stage !== "installed") throw new Error(`--stage must be installed (${SOURCE_QA_REMOVED})`);
@@ -153,9 +164,8 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
   try {
     if (installedQa?.kind === "nsis" && !installedQa.installedApp) throw new Error("the sealed NSIS install did not identify its main executable, refusing to launch another installation");
     installedBefore = typeof installedQa?.hashExecutables === "function" ? installedQa.hashExecutables() : (installedQa?.installed ?? installedQa?.sealed ?? null);
-    const expand = (value) => String(value).replaceAll("{sealedDir}", sealed?.sealedDir ?? "").replaceAll("{releaseId}", releaseId)
-      .replaceAll("{installedApp}", installedQa?.installedApp ?? "").replaceAll("{installedDir}", installedQa?.installedDir ?? "").replaceAll("{qaRoot}", installedQa?.qaRoot ?? "")
-      .replaceAll("{installedBinary}", installedQa?.binary ?? "");
+    const known = { sealedDir: sealed?.sealedDir, releaseId, installedApp: installedQa?.installedApp, installedDir: installedQa?.installedDir, installedBinary: installedQa?.binary, qaRoot: installedQa?.qaRoot };
+    const expand = (value) => expandQaArg(value, known);
     const installedDirs = installedDirNames(config, deps.env ?? process.env);
     const sourceListing = split && journeysConfig && !journeysConfig.receipt
       ? (deps.writeSourceListing ?? writeQaSourceListing)({ source: release, dir: path.join(repoRoot, ".right-release", "qa-source"), git: gitRunner })
@@ -173,6 +183,8 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
       ...(sealed ? { RIGHT_RELEASE_QA_SEALED_DIR: sealed.sealedDir } : {}), ...(installedDirs.length ? { RIGHTKIT_QA_INSTALLED_DIRS: installedDirs.join(";") } : {}), ...(installedQa?.env ?? {}),
     };
     const args = ["run", "--config", qaConfig, ...((config.qa.args?.[stage] ?? []).map(expand))];
+    // Both runners' arguments are filled before either starts, so an unknown placeholder stops the run.
+    const journeysArgs = journeysConfig && !journeysConfig.receipt ? (journeysConfig.args?.[stage] ?? []).map(expand) : [];
     const installedApp = installedQa?.env?.RIGHT_RELEASE_QA_INSTALLED_APP;
     const envApp = installedQa?.env?.RIGHTKIT_QA_APP_BINARY ?? runEnv.RIGHTKIT_QA_APP_BINARY;
     const binarySource = installedApp ? "installed" : envApp ? "env" : "runner-default";
@@ -194,7 +206,6 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     }
     if (journeysConfig && !journeysConfig.receipt) {
       const journeysStart = clock();
-      const journeysArgs = (journeysConfig.args?.[stage] ?? []).map(expand);
       // Journeys run only from the gate's stored build: the gate derives their build step from journeys.toml (the manifest's own
       // `rustright` build has no broker under the Go gate). QA finds the workspace that kept them and compiles nothing.
       {

@@ -75,6 +75,7 @@ export function requiredPinsProblems(spec) {
   if (spec.values !== undefined && !(Array.isArray(spec.values) && spec.values.every((entry) => isObject(entry) && pointer(entry.at) && ["string", "number", "boolean"].includes(typeof entry.equals)))) {
     problems.push("requiredPins.values must list { at, equals }");
   }
+  if (names === undefined && !spec.files?.length && !spec.values?.length) problems.push("requiredPins has nothing to check: declare names, files or values");
   return problems;
 }
 

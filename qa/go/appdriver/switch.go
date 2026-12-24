@@ -23,12 +23,15 @@ func (w Switch) Open(s Screen) {
 	s.Wait(w.Selector, "present", w.Within)
 }
 
-// Read is the toggle's aria-checked, empty when it has none.
+// Read is the toggle's aria-checked, "true" or "false"; it fails the test on any other value, or none.
 func (w Switch) Read(t owner.TB, s Doer) string {
 	t.Helper()
 	checked, err := Attribute(s, w.Selector, "aria-checked")
 	if err != nil {
 		t.Fatalf("the %s: %v", w.What, err)
+	}
+	if checked != "true" && checked != "false" {
+		t.Fatalf("the %s has aria-checked %q", w.What, checked)
 	}
 	return checked
 }
