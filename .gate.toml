@@ -264,6 +264,7 @@ extra_reads = ["crates/rightkit-android/android", "crates/rightkit-android/andro
 timeout_s = 3600
 setup = [
   { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 dependencies" },
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 -Prightkit.mesh=true dependencies" },
   { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android-agent-client dependencies" },
 ]
 build = [
@@ -272,6 +273,7 @@ build = [
 ]
 tests = [
   { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 test" },
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 -Prightkit.mesh=true test" },
   { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android-agent-client test" },
 ]
 

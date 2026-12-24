@@ -9,6 +9,11 @@ public enum LiquidState: Hashable, Sendable {
     case listening
     case done
 
+    /// The state of the owner's work: what waits for them comes before work under way.
+    public init(waiting: Int, busy: Bool) {
+        self = waiting > 0 ? .needsYou(waiting) : busy ? .working : .resting
+    }
+
     /// From a row id such as `<prefix>needs:2`. A word it does not know rests; an id without the prefix is nil.
     public init?(rowID: String, prefix: String) {
         guard rowID.hasPrefix(prefix) else { return nil }
