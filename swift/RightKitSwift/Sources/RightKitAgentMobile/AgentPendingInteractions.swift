@@ -203,11 +203,15 @@ public struct AgentAskUserDraft: Equatable, Sendable {
         }
     }
 
+    public func canSubmit(_ questions: [LocalAskUserQuestion], isSubmitting: Bool) -> Bool {
+        answersAll(questions) && !isSubmitting
+    }
+
     /// The answers to send; nil while a question is unanswered or a send is already under way.
     public func submission(
         for questions: [LocalAskUserQuestion], isSubmitting: Bool
     ) -> [LocalAskUserAnswer]? {
-        guard answersAll(questions), !isSubmitting else { return nil }
+        guard canSubmit(questions, isSubmitting: isSubmitting) else { return nil }
         return answers(to: questions)
     }
 

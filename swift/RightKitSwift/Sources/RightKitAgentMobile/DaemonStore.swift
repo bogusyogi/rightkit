@@ -130,3 +130,7 @@ public final class DaemonStore {
         return DaemonClientFactory.client(for: active)
     }
 }
+
+extension DaemonStore {
+    public func isActive(_ config: DaemonConfig) -> Bool { active?.base == config.base }
+}

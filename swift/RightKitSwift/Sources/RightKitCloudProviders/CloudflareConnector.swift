@@ -312,4 +312,9 @@ struct CloudflareFailure: LocalizedError {
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
 }
+
+extension CloudflareSignInModel {
+    /// A failed sign-in first, then the account's last failure.
+    public func notice(_ store: CloudflareAccountStore) -> String? { error ?? store.lastError }
+}
 #endif

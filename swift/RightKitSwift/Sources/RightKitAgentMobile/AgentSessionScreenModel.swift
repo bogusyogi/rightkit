@@ -266,4 +266,20 @@ extension AgentSessionScreenModel {
         }
     }
 }
+
+extension AgentSessionScreenModel {
+    public var canChooseModel: Bool { selectedAccountId != nil && !isLoadingModels }
+
+    /// What the launcher reports: a failed start first, then a failed model list.
+    public var launcherFailureMessage: String? { failureMessage ?? modelFetchError }
+
+    public func canReadReply(whileReading isReading: Bool) -> Bool {
+        latestCompletedAssistantReply != nil && !isReading
+    }
+
+    /// The open workspace when it is a project, not the folder general chat keeps.
+    public var activeProject: LocalWorkspace? {
+        activeWorkspace.flatMap { $0.source == labels.generalChatSource ? nil : $0 }
+    }
+}
 #endif

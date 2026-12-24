@@ -215,3 +215,7 @@ public final class GitHubPullRequestDetailModel {
         }
     }
 }
+
+extension GitHubPullRequestDetailModel {
+    public var isBusy: Bool { isActing || isLoading }
+}

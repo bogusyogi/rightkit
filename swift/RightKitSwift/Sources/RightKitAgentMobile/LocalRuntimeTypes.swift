@@ -38,6 +38,8 @@ public struct LocalGoalStatus: Decodable, Equatable, Sendable {
 extension LocalGoalStatus {
     public var isStopped: Bool { state == "stopped" }
     public var canAudit: Bool { state != "auditing" && !isStopped }
+
+    public func canStartAudit(whileAuditing isInFlight: Bool) -> Bool { canAudit && !isInFlight }
 }
 
 public struct LocalRuntimeMCPConfiguration: Encodable, Sendable {

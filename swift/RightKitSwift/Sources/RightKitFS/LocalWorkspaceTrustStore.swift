@@ -42,3 +42,7 @@ public final class LocalWorkspaceTrustStore {
         defaults.set(data, forKey: Self.defaultsKey)
     }
 }
+
+extension LocalWorkspaceTrustStore {
+    public func isTrusted(_ workspaceId: String) -> Bool { decision(for: workspaceId) == Self.trusted }
+}

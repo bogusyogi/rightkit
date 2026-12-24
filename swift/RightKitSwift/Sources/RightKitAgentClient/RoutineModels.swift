@@ -208,3 +208,13 @@ extension Routine {
         return text
     }
 }
+
+extension RoutineListModel {
+    public var showsFirstLoad: Bool { isLoading && !didLoad }
+    public var showsEmptyState: Bool { didLoad && routines.isEmpty && errorText == nil }
+}
+
+extension RoutineRunsModel {
+    public var showsFirstLoad: Bool { isLoading && !didLoad }
+    public var showsEmptyState: Bool { didLoad && runs.isEmpty && errorText == nil }
+}

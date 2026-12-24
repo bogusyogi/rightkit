@@ -58,6 +58,17 @@ public extension ToolInteractions {
         /// Approving with a changed exec policy is offered only when the request proposes one.
         public var offersAmendedApproval: Bool { proposedExecpolicyAmendment?.isEmpty == false }
 
+        /// The working folder and reason as shown: trimmed, and absent when blank.
+        public var shownCwd: String? { Self.shown(cwd) }
+        public var shownReason: String? { Self.shown(reason) }
+
+        private static func shown(_ text: String?) -> String? {
+            guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+                return nil
+            }
+            return trimmed
+        }
+
         public init(
             approvalId: String,
             jobId: String,

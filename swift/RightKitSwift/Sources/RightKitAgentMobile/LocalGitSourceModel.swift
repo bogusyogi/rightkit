@@ -42,6 +42,8 @@ public final class LocalGitSourceModel {
 
     public func canPush(isConnected: Bool) -> Bool { isConnected }
 
+    public func canHydrateLFS(isConnected: Bool) -> Bool { isConnected }
+
     /// A pull request needs a branch to come from and a signed-in GitHub account.
     public func canOpenPullRequest(isConnected: Bool) -> Bool { isConnected && status?.branch != nil }
 

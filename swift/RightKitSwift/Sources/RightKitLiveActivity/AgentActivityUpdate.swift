@@ -126,3 +126,7 @@ extension AgentActivityContent {
             requestId: requestId, options: options.map { .init(label: $0, refuses: $0 == refusal) })
     }
 }
+
+extension AgentActivityBot {
+    public static func face(busy: Bool) -> String { busy ? "focused" : "idle" }
+}
