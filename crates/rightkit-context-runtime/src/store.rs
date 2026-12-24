@@ -765,7 +765,7 @@ pub enum MemoryPriorityError {
     Persist(#[from] rusqlite::Error),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct MemoryRecordMetadata {
     artifact_family: String,
     producer: String,
@@ -3985,7 +3985,7 @@ impl MemoryStore {
                      source_ids, authority, influence_class, lifecycle_state, effective_from_ms,
                      effective_until_ms, expires_at_ms, review_after_ms, superseded_by,
                      priority_class, confidence, confidence_basis, quarantined_at, reason,
-                     sensitivity, derivation)
+                     sensitivity, derivation, artifact_family, producer, record_type)
                  SELECT id, tier, content, keywords, score, created_at, updated_at, access_count,
                         embedding_q, scope_id, inject_count, content_hash, embed_model,
                         source_ids, authority, influence_class, lifecycle_state, effective_from_ms,
@@ -3996,7 +3996,7 @@ impl MemoryStore {
                         -- to `restricted` (the row is now withheld from recall);
                         -- `derivation` carries the row's existing lineage
                         -- forward verbatim rather than being re-guessed.
-                        ?4, derivation
+                        ?4, derivation, artifact_family, producer, record_type
                    FROM memories WHERE id = ?1
                  ON CONFLICT(id) DO UPDATE SET
                     tier=excluded.tier, content=excluded.content, keywords=excluded.keywords,
@@ -4013,7 +4013,9 @@ impl MemoryStore {
                     confidence=excluded.confidence, confidence_basis=excluded.confidence_basis,
                     quarantined_at=excluded.quarantined_at,
                     reason=excluded.reason,
-                    sensitivity=excluded.sensitivity, derivation=excluded.derivation",
+                    sensitivity=excluded.sensitivity, derivation=excluded.derivation,
+                    artifact_family=excluded.artifact_family, producer=excluded.producer,
+                    record_type=excluded.record_type",
                 rusqlite::params![id, quarantined_at, reason, classify_sensitivity(true)],
             )
             .map_err(|e| {
@@ -4100,7 +4102,39 @@ impl MemoryStore {
     pub fn restore_quarantined(&self, id: &str) -> Result<bool, String> {
         let lock = MtimeLock::acquire(self.db_path.clone());
         lock.verify()?;
-        let restored_metadata = self
+        let recorded_metadata = self
+            .db
+            .lock()
+            .query_row(
+                "SELECT artifact_family, producer, record_type
+                   FROM memory_quarantine WHERE id = ?1",
+                rusqlite::params![id],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|error| {
+                self.persist_error(format!(
+                    "quarantine restore metadata lookup failed: {error}"
+                ))
+            })?
+            .and_then(|recorded| match recorded {
+                (Some(artifact_family), Some(producer), Some(record_type)) => {
+                    Some(MemoryRecordMetadata {
+                        artifact_family,
+                        producer,
+                        record_type,
+                    })
+                }
+                _ => None,
+            });
+        // A row quarantined without them has only the event log to go by.
+        let logged_metadata = self
             .db
             .lock_events()
             .query_row(
@@ -4122,6 +4156,7 @@ impl MemoryStore {
                 ))
             })?
             .unwrap_or_default();
+        let restored_metadata = recorded_metadata.unwrap_or(logged_metadata);
 
         let quarantine_origin: Option<(String, String, String, String, String)> = self
             .db
@@ -8621,7 +8656,7 @@ impl MemoryStore {
                     return Err(format!("memory {:?} not found", request.memory_id));
                 }
                 let now = crate::time::now_iso();
-                tx.execute("INSERT INTO memory_quarantine (id,tier,content,keywords,score,created_at,updated_at,access_count,embedding_q,scope_id,inject_count,content_hash,embed_model,source_ids,authority,influence_class,lifecycle_state,effective_from_ms,effective_until_ms,expires_at_ms,review_after_ms,superseded_by,priority_class,confidence,confidence_basis,quarantined_at,reason,sensitivity,derivation) SELECT id,tier,content,keywords,score,created_at,updated_at,access_count,embedding_q,scope_id,inject_count,content_hash,embed_model,source_ids,authority,influence_class,lifecycle_state,effective_from_ms,effective_until_ms,expires_at_ms,review_after_ms,superseded_by,priority_class,confidence,confidence_basis,?2,?3,?4,derivation FROM memories WHERE id=?1 ON CONFLICT(id) DO UPDATE SET quarantined_at=excluded.quarantined_at,reason=excluded.reason,sensitivity=excluded.sensitivity,derivation=excluded.derivation", rusqlite::params![&request.memory_id, now, &request.reason_ref, classify_sensitivity(true)]).map_err(|e| e.to_string())?;
+                tx.execute("INSERT INTO memory_quarantine (id,tier,content,keywords,score,created_at,updated_at,access_count,embedding_q,scope_id,inject_count,content_hash,embed_model,source_ids,authority,influence_class,lifecycle_state,effective_from_ms,effective_until_ms,expires_at_ms,review_after_ms,superseded_by,priority_class,confidence,confidence_basis,quarantined_at,reason,sensitivity,derivation,artifact_family,producer,record_type) SELECT id,tier,content,keywords,score,created_at,updated_at,access_count,embedding_q,scope_id,inject_count,content_hash,embed_model,source_ids,authority,influence_class,lifecycle_state,effective_from_ms,effective_until_ms,expires_at_ms,review_after_ms,superseded_by,priority_class,confidence,confidence_basis,?2,?3,?4,derivation,artifact_family,producer,record_type FROM memories WHERE id=?1 ON CONFLICT(id) DO UPDATE SET quarantined_at=excluded.quarantined_at,reason=excluded.reason,sensitivity=excluded.sensitivity,derivation=excluded.derivation", rusqlite::params![&request.memory_id, now, &request.reason_ref, classify_sensitivity(true)]).map_err(|e| e.to_string())?;
                 purge_identified_vector(&tx, &request.memory_id)?;
                 tx.execute(
                     "DELETE FROM memories WHERE id=?1",
@@ -10164,13 +10199,17 @@ impl MemoryStore {
                     "INSERT INTO memory_quarantine
                         (id, tier, content, keywords, score, created_at, updated_at, access_count,
                          embedding_q, scope_id, content_hash, source_ids, authority,
-                         influence_class, quarantined_at, reason, sensitivity, derivation)
-                     VALUES (?1, ?2, ?3, ?4, 0.5, ?5, ?5, 0, ?6, ?7, ?8, ?9, 'A0', 'unresolved', ?5, ?10, ?11, ?12)
+                         influence_class, quarantined_at, reason, sensitivity, derivation,
+                         artifact_family, producer, record_type)
+                     VALUES (?1, ?2, ?3, ?4, 0.5, ?5, ?5, 0, ?6, ?7, ?8, ?9, 'A0', 'unresolved', ?5, ?10, ?11, ?12,
+                         ?13, ?14, ?15)
                      ON CONFLICT(id) DO UPDATE SET
                         content = excluded.content, keywords = excluded.keywords,
                         embedding_q = excluded.embedding_q, source_ids = excluded.source_ids,
                         quarantined_at = excluded.quarantined_at, reason = excluded.reason,
-                        sensitivity = excluded.sensitivity, derivation = excluded.derivation",
+                        sensitivity = excluded.sensitivity, derivation = excluded.derivation,
+                        artifact_family = excluded.artifact_family, producer = excluded.producer,
+                        record_type = excluded.record_type",
                     rusqlite::params![
                         id,
                         tier_json,
@@ -10188,6 +10227,9 @@ impl MemoryStore {
                             "conflictsWith": hit.existing_id,
                         })
                         .to_string(),
+                        metadata.artifact_family,
+                        metadata.producer,
+                        metadata.record_type,
                     ],
                 )
                 .map_err(|e| {
@@ -10742,6 +10784,8 @@ impl MemoryStore {
 
     pub fn backup_cortex(&self) -> Result<CortexBackupV1, String> {
         let conn = self.db.lock();
+        crate::cortex_lifecycle::add_quarantine_record_columns(&conn)
+            .map_err(|e| format!("backup quarantine schema failed: {e}"))?;
         let mut memories = Vec::new();
         let mut statement = conn
             .prepare(
@@ -10765,8 +10809,9 @@ impl MemoryStore {
             .prepare(
                 "SELECT id, tier, content, keywords, score, created_at, updated_at, access_count,
                         embedding_q, scope_id, inject_count, content_hash, embed_model,
-                        source_ids, 'memory' AS artifact_family, 'manual' AS producer,
-                        'memory' AS record_type, authority, influence_class, lifecycle_state,
+                        source_ids, COALESCE(artifact_family, 'memory'),
+                        COALESCE(producer, 'manual'), COALESCE(record_type, 'memory'),
+                        authority, influence_class, lifecycle_state,
                         effective_from_ms, effective_until_ms, expires_at_ms, review_after_ms,
                         superseded_by, priority_class, confidence, confidence_basis,
                         sensitivity, derivation, quarantined_at, reason
@@ -12534,6 +12579,15 @@ fn restore_backup_row(
                 row.id
             )
         })?;
+        // The default triple is also what a backup of a row without a record
+        // carries, so it is not written back as one.
+        let recorded = MemoryRecordMetadata {
+            artifact_family: row.artifact_family.clone(),
+            producer: row.producer.clone(),
+            record_type: row.record_type.clone(),
+        };
+        let recorded =
+            Some(recorded).filter(|recorded| *recorded != MemoryRecordMetadata::default());
         tx.execute(
             "INSERT INTO memory_quarantine
              (id, tier, content, keywords, score, created_at, updated_at, access_count,
@@ -12541,14 +12595,16 @@ fn restore_backup_row(
               source_ids, authority, influence_class,
               lifecycle_state, effective_from_ms, effective_until_ms, expires_at_ms,
               review_after_ms, superseded_by, priority_class, confidence, confidence_basis,
-              sensitivity, derivation, quarantined_at, reason)
+              sensitivity, derivation, quarantined_at, reason,
+              artifact_family, producer, record_type)
              VALUES
               (:id, :tier, :content, :keywords, :score, :created_at, :updated_at, :access_count,
                :embedding_q, :scope_id, :inject_count, :content_hash, :embed_model,
                :source_ids, :authority, :influence_class,
                :lifecycle_state, :effective_from_ms, :effective_until_ms, :expires_at_ms,
                :review_after_ms, :superseded_by, :priority_class, :confidence, :confidence_basis,
-               :sensitivity, :derivation, :quarantined_at, :reason)",
+               :sensitivity, :derivation, :quarantined_at, :reason,
+               :artifact_family, :producer, :record_type)",
             rusqlite::named_params! {
                 ":id": row.id,
                 ":tier": row.tier,
@@ -12579,6 +12635,9 @@ fn restore_backup_row(
                 ":derivation": row.derivation,
                 ":quarantined_at": quarantined_at,
                 ":reason": reason,
+                ":artifact_family": recorded.as_ref().map(|r| r.artifact_family.as_str()),
+                ":producer": recorded.as_ref().map(|r| r.producer.as_str()),
+                ":record_type": recorded.as_ref().map(|r| r.record_type.as_str()),
             },
         )
         .map_err(|error| format!("backup restore of {} failed: {error}", row.id))?;

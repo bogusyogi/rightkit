@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Fixed (data loss): a memory restored from quarantine came back as a plain `memory` record, so learned preferences and insights stopped being delivered. Quarantine now keeps the record's family, producer and type (three new nullable columns on `memory_quarantine`, added on open; no row is rewritten and the schema version is unchanged) and restore and backup carry them. Rows quarantined earlier have no record of their type. Not compiled.
 - Fixed (secret exposure): a text too close to an existing memory was put in quarantine without the secret check, so a key or password in it was written to the store and its backups. Every write is now checked first; such a text is refused with `memory_secret_refused`, which names the kind of secret, and nothing is stored. Not compiled.
 
 - Fixed (data loss): a memory that differs from another only in a number, path, identifier, negation or the case of an identifier was dropped as its duplicate and reported as stored. It is now kept in quarantine and the error names both. One that says what it replaces (`supersedes`) is not held against that memory, and restoring from quarantine now puts the text beside the one it differs from. Answers name the memory a text joined: `memory push` gives `already-stored` (same text) or `deduplicated`, with `dedup.joinedTo`; `put` gives `joined`; the lifecycle receipt `joined`; `import` counts `imported`, `joined` and `inQuarantine` and no longer stops at a conflict. Not compiled.

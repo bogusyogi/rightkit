@@ -2,7 +2,10 @@
 //! Fixture embeddings isolate admission policy from model availability/inference.
 
 use rightkit_context_runtime::cortex_lifecycle::{agent_memory_push, resolve_memory};
-use rightkit_context_runtime::store::provenance_support_count;
+use rightkit_context_runtime::store::{
+    provenance_support_count, MemoryLifecycleOperation, MemoryLifecycleOperationV1,
+    VerifiedMemoryActor,
+};
 use rightkit_context_runtime::{ApprovedProposalAdmissionV1, MemDb, MemoryStore};
 use rightkit_db::rusqlite;
 use rightkit_memory_core::{Embedder, HashEmbedder, MemoryTier};
@@ -507,4 +510,56 @@ fn a_conflicting_text_with_a_secret_is_refused_and_never_waits_in_quarantine() {
     assert!(error.starts_with("memory_secret_refused"), "{error}");
     assert_eq!(count(&store, "memories"), 1);
     assert_eq!(count(&store, "memory_quarantine"), 0);
+}
+
+fn lifecycle(store: &MemoryStore, operation: MemoryLifecycleOperation, id: &str) {
+    let actor =
+        VerifiedMemoryActor::from_execution_context("human", "A1", "manifest", "session", "trace")
+            .unwrap();
+    store
+        .execute_lifecycle_operation(
+            &MemoryLifecycleOperationV1 {
+                operation,
+                memory_id: id.to_owned(),
+                replacement_id: None,
+                scope_id: None,
+                expected_content_sha256: None,
+                reason_ref: "review".to_owned(),
+                content: None,
+                tier: None,
+            },
+            &actor,
+        )
+        .expect("lifecycle operation");
+}
+
+fn record_of(store: &MemoryStore, id: &str) -> (String, String, String) {
+    store
+        .db()
+        .lock()
+        .query_row(
+            "SELECT artifact_family, producer, record_type FROM memories WHERE id=?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_restore_from_quarantine_gives_back_what_the_record_was() {
+    let (_dir, store) = hash_store();
+    let id = put(&store, "insight", ORIGINAL, SCOPE, &[]);
+    store
+        .db()
+        .lock()
+        .execute(
+            "UPDATE memories SET artifact_family='adapt', producer='adapt_native',
+                    record_type='insight_issue' WHERE id=?1",
+            [&id],
+        )
+        .unwrap();
+    let before = record_of(&store, &id);
+    lifecycle(&store, MemoryLifecycleOperation::Quarantine, &id);
+    assert!(store.restore_quarantined(&id).unwrap());
+    assert_eq!(record_of(&store, &id), before);
 }
