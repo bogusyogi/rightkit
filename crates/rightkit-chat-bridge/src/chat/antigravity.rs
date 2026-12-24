@@ -223,12 +223,21 @@ pub fn local_session(found: AgSession) -> LocalSession {
 pub fn add_sessions(sessions: &mut Vec<LocalSession>, terminal: bool) {
     let now_ms = super::envelope::now_ms();
     for found in list_sessions(SESSION_LIMIT) {
-        let recent =
-            found.updated_ms > 0 && super::roster::within_terminal_window(found.updated_ms, now_ms);
-        if !(found.running || (terminal && recent)) || sessions.iter().any(|s| s.id == found.id) {
+        // A chat of the app (`register_host`) is already here as a bare registered row: the index
+        // says what the chat is doing, the registration only which process has it.
+        if let Some(row) = sessions.iter_mut().find(|s| s.id == found.id) {
+            if row.kind == KIND && row.pid.is_some() {
+                let pid = row.pid;
+                *row = local_session(found);
+                row.pid = pid;
+            }
             continue;
         }
-        sessions.push(local_session(found));
+        let recent =
+            found.updated_ms > 0 && super::roster::within_terminal_window(found.updated_ms, now_ms);
+        if found.running || (terminal && recent) {
+            sessions.push(local_session(found));
+        }
     }
 }
 
@@ -237,6 +246,92 @@ pub fn find_session(id: &str, terminal: bool) -> Option<LocalSession> {
     let mut found: Vec<LocalSession> = Vec::new();
     add_sessions(&mut found, terminal);
     found.into_iter().find(|s| s.id == id)
+}
+
+/// Records the Antigravity app this command runs under as the process of the chat that
+/// `ANTIGRAVITY_CONVERSATION_ID` names, so that a send from that chat goes out as that chat,
+/// marked unverified like a Codex chat's (one app runs every conversation). The app is known by its
+/// own language server above the caller, and the conversation by its record. Does nothing for a
+/// command that runs under `agy` or outside Antigravity; an error is the record's store.
+pub fn register_host() -> std::io::Result<()> {
+    let Ok(id) = std::env::var("ANTIGRAVITY_CONVERSATION_ID") else {
+        return Ok(());
+    };
+    if id.is_empty() {
+        return Ok(());
+    }
+    let Some(pid) = host_pid() else {
+        return Ok(());
+    };
+    let Some(found) = find_session(&id, true) else {
+        return Ok(());
+    };
+    let updated = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(0));
+    super::store::Store::open_default()?.register_session(&super::store::RegisteredSession {
+        id,
+        kind: KIND.to_string(),
+        name: found.name,
+        cwd: found.cwd,
+        pid,
+        updated,
+    })
+}
+
+/// The Antigravity app above this command: the first ancestor whose child is its own language
+/// server.
+fn host_pid() -> Option<u32> {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    // An `agy` run by the app is its own chat: nothing above it is looked at.
+    let pids: Vec<Pid> = super::caller_ancestors()?
+        .iter()
+        .take_while(|a| !super::is_agy(&a.name))
+        .map(|a| Pid::from_u32(a.pid))
+        .collect();
+    let mut system = System::new().ok()?;
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&pids),
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
+    );
+    let exe = |pid: Pid| {
+        system
+            .process(pid)
+            .and_then(|p| p.exe())
+            .map(Path::to_path_buf)
+    };
+    pids.windows(2).find_map(|pair| match pair {
+        [server, app] => {
+            let expected = language_server_of(&exe(*app)?)?;
+            (exe(*server)? == expected).then(|| app.as_u32())
+        }
+        _ => None,
+    })
+}
+
+/// Where the app at `app` keeps its language server.
+fn language_server_of(app: &Path) -> Option<PathBuf> {
+    let name = app.file_name()?.to_str()?;
+    if cfg!(windows) {
+        return name.eq_ignore_ascii_case("Antigravity.exe").then(|| {
+            app.with_file_name("resources")
+                .join("bin")
+                .join("language_server.exe")
+        });
+    }
+    let macos = app.parent()?;
+    let contents = macos.parent()?;
+    let bundled = name == "Antigravity"
+        && macos.file_name()? == "MacOS"
+        && contents.file_name()? == "Contents"
+        && contents.parent()?.file_name()? == "Antigravity.app";
+    bundled.then(|| {
+        contents
+            .join("Resources")
+            .join("bin")
+            .join("language_server")
+    })
 }
 
 /// What agy's JSON output says: `(status, error)`, either of which may be absent.

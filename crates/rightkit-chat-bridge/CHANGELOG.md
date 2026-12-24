@@ -1,5 +1,6 @@
 # Changelog
 ## 0.3.0
+- `chat::antigravity::register_host`, from a host, written, not compiled: a chat of the Antigravity app, known by the app's language server above the caller, can send; its messages are marked unverified, like a Codex chat's. Its roster row stays the conversation index's row.
 - Additive, from a host, written, not compiled: feature `reply-watch`, `reply_source::StoreReplies`.
 - `claude_watch` (Windows), moved from a host, not compiled: which Claude folder change remembers, mirrors or handles an account switch. Adds `rightkit-file-watch`.
 - Fixed, not compiled: the user's answer to a long pop-up question is no longer cut out of the words stamped into a message. The question stood there twice and in full; it is now there once, shortened.
