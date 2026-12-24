@@ -5,6 +5,7 @@
 - Fixed: a refused `templates.save` (wrong `kind`, `slots` or `default_model`) had already replaced the base file of the stored template. The file is now copied last. Not compiled.
 - **Breaking**: requires `rightkit-media-gen` 0.3.0, whose types are in this crate's API.
 - **Breaking**, security: locking a character with `upload: true` needs the user's one-time approval of its images (`character_upload`; `register_approval_kinds` registers the kind). `confirm_fal_upload` grants nothing.
+- Fixed: `character_batch` with `upload: true` was always refused. It now hands `approval_token` and `approval_nonce` to its lock; an upload that needs approval fails the whole call with the lock input as `details.request`, and so does an approved run whose lock fails. Not compiled.
 - The swap preflight names the approval kind (`approval_kind`) in place of `confirm_field`.
 - Security: character images, image references, template base files, swap slots and `content_root` refuse a network or device path from its text, before the disk is asked (`rightkit_media_gen::caller_path`, 0.2.5). On Windows, looking at such a path contacts that server.
 - Added `register_approval_kinds()` (feature `commands`): registers the `recipes`, `recipe_templates` and `video_templates` approval kinds, so `studio.approvals.challenge` resolves a stored draft's inputs (#1516).
