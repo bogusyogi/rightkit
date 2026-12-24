@@ -195,10 +195,10 @@ public enum DictationFinalizer {
             let decodeMS = max(0, Int((CFAbsoluteTimeGetCurrent() - decodeStartedAt) * 1_000) - modelWaitMS)
             var commandResult = parser.parse(text)
             if let forcedAction {
-                // The spoken command already chose the action, so words the parser read as a
-                // second command without a wake word are dictation.
-                let tookDictation = commandResult.action != nil && commandResult.transcriptText.isEmpty
-                    && !parser.isWakeCommand(text)
+                // The spoken command already chose the action, so words left empty by the parser
+                // are dictation, unless they are that same command or one with a wake word.
+                let tookDictation = commandResult.transcriptText.isEmpty && commandResult.action != forcedAction
+                    && text.contains { $0.isLetter || $0.isNumber } && !parser.isWakeCommand(text)
                 commandResult = IOSVoiceCommandResult(
                     transcriptText: tookDictation ? text : commandResult.transcriptText,
                     action: forcedAction

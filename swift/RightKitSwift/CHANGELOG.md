@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Fixed, not compiled: words the parser reads as nothing, such as "Okay.", were lost when a spoken stop ended the recording.
 - Fixed, not compiled: a script or meta refresh could take `SandboxedHTMLView` to a remote page inside the app. It now navigates only to `about:blank` and `about:srcdoc`. Images, scripts, styles and fetches inside the page still load.
 - Fixed, not compiled: `MessageLinkNormalizer` turned URLs and paths inside inline code, `~~~` fences and unclosed (still streaming) fences into Markdown links. Code now passes through as written; a code span that is wholly a path or URL still becomes a link.
 - Fixed, not compiled: ordinary dictation such as "Shortcut for this would be to press command K" or "start test" ran a command and lost the recording. Without a wake word, a launch target must now match exactly (no near matches) and a shortcut name has at most four words. A launch command saves its words before the audio is removed, and a forced action keeps the raw text.

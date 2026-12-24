@@ -100,6 +100,18 @@ final class DictationFinalizerTests: XCTestCase {
         XCTAssertEqual(forced.copied, ["open messages"])
     }
 
+    func testWordsBeforeASpokenStopAreKept() async {
+        let fake = FakeServices()
+        _ = await fake.run("Okay.", forcedAction: .copyTranscript)
+        XCTAssertEqual(fake.saved, ["Okay."])
+        XCTAssertEqual(fake.copied, ["Okay."])
+
+        let leftover = FakeServices()
+        _ = await leftover.run("stop", forcedAction: .copyTranscript)
+        XCTAssertEqual(leftover.saved, [])
+        XCTAssertEqual(leftover.copied, ["previous"])
+    }
+
     func testLostOwnershipKeepsTheAudio() async {
         let fake = FakeServices()
         let outcome = await fake.run("hello", ownership: { false })
