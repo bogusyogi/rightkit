@@ -146,7 +146,7 @@ let package = Package(
         .testTarget(name: "RightKitImportQueueTests", dependencies: ["RightKitImportQueue", "RightKitStore"], path: "swift/RightKitSwift/Tests/RightKitImportQueueTests"),
         // Setup flow of an onboarding screen: step restore, microphone check, model actions.
         .target(name: "RightKitOnboarding", dependencies: ["RightKitAudio", "RightKitSpeech", "RightKitStore"], path: "swift/RightKitSwift/Sources/RightKitOnboarding"),
-        .testTarget(name: "RightKitOnboardingTests", dependencies: ["RightKitOnboarding", "RightKitSpeech"], path: "swift/RightKitSwift/Tests/RightKitOnboardingTests"),
+        .testTarget(name: "RightKitOnboardingTests", dependencies: ["RightKitOnboarding", "RightKitSpeech", "RightKitStore"], path: "swift/RightKitSwift/Tests/RightKitOnboardingTests"),
         .target(name: "RightKitLiveActivity", path: "swift/RightKitSwift/Sources/RightKitLiveActivity"),
         .testTarget(name: "RightKitLiveActivityTests", dependencies: ["RightKitLiveActivity"], path: "swift/RightKitSwift/Tests/RightKitLiveActivityTests"),
         .target(name: "RightKitWatchBridge", path: "swift/RightKitSwift/Sources/RightKitWatchBridge"),

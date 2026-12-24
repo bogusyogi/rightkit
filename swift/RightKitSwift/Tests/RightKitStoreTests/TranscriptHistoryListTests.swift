@@ -22,3 +22,22 @@ private struct Row: TranscriptHistoryItem {
     #expect(SetupStepRange(count: 5).clamp(9) == 4)
     #expect(SetupStepRange(count: 5).clamp(-1) == 0)
 }
+
+@Test func aConfirmedDeletionEndsSelectionAndAnEmptyOneDoesNothing() {
+    var selection = TranscriptSelection()
+    let row = Row(text: "one")
+    selection.toggleMode()
+    selection.tap(row)
+    var calls: [(Set<UUID>, String)] = []
+    selection.delete(.selected(ids: [])) { calls.append(($0, $1)) }
+    #expect(calls.isEmpty)
+    #expect(selection.isSelecting)
+    #expect(selection.ids == [row.id])
+
+    let request = TranscriptDeletionRequest.selected(ids: selection.ids)
+    selection.delete(request) { calls.append(($0, $1)) }
+    #expect(calls.map(\.0) == [[row.id]])
+    #expect(calls.map(\.1) == [request.traceSource])
+    #expect(!selection.isSelecting)
+    #expect(selection.ids.isEmpty)
+}

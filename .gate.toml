@@ -278,6 +278,9 @@ tests = [
 [workspace.rightkit-build-script]
 features = "swift,windows-resources"
 
+[workspace.rightkit-dictation-core]
+features = "settings-store"
+
 [workspace.rightkit-dictation-ffi]
 features = "session"
 

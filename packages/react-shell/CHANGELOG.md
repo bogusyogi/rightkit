@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- `useHashTarget` runs `watchHashTarget` (module level, same behaviour), now tested. Not run.
 - `cssVar(name, fallback)`: a CSS custom property's value on the document root. `showStartFailure` is exported from the root entry. Additive. Written, not compiled.
 - `useHashTarget(hash, run)` (`./headless`): runs on mount while the hash matches and on each change to it. `isThemeChoice(value)`: a stored value is a theme choice. Rules moved from a host app; additive. Written, not compiled.
 - `useStoredThemeChoice(store)` (`./react`): a picker reads the stored choice instead of mirroring it. Moved from a host app; additive. Written, not compiled.

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.8.24
+- Test (macOS): `LaunchHandoff::splash_closed` with a stale token. Not run.
 - Additive, moved from a host, not compiled: `startup::{ParkMode::for_platform, hidden_run_needs_hub, exit_after_helper, exit_unless_started}`, `run_support::report_surface_ready_in`, `close_policy::DESKTOP_MAIN_HIDES_TO_TRAY`, `ForwardedLaunch::page_load_ready`, `Presentation::owner_reveal`, `LaunchHandoff::splash_closed` (macOS) and `HostServicesBuilder::update_or_log`.
 - Additive, moved from a host, not compiled: `blocking_task::{run, run_value}`, a command's work on the blocking pool with the join error named.
 - Security (feature `engine`): a failed `rk_shell_engine_call` or `rk_shell_engine_call_tagged` sent the engine's message to the webview unscrubbed. It is now scrubbed, and left out without feature `logs`. `details`, engine event frames and `hello` are unchanged. Not compiled or run.
