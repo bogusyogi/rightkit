@@ -1,7 +1,7 @@
 //! The UI preference store: the `rightkit_settings_*` host commands served by `rightkit-tauri-shell`
 //! (feature `host-services`) over a `rightkit-app-settings` [`Document`] in the data folder.
 //!
-//! The app supplies only the file, the namespace and the limits. Revisions,
+//! The app supplies only the file, the namespace and the schema version. Revisions,
 //! compare-and-set, size limits, change events and the newer-schema refusal are the owners'.
 
 use std::sync::{Arc, OnceLock};
@@ -18,11 +18,12 @@ pub struct SettingsConfig {
     /// The version the app writes the document under; a higher stored version is refused, never
     /// overwritten.
     pub schema_version: u32,
-    /// Largest serialized value of one key.
-    pub max_value_bytes: usize,
-    /// Largest serialized document.
-    pub max_document_bytes: usize,
 }
+
+/// Largest serialized value of one key: snippets and saved searches are the big ones.
+const MAX_VALUE_BYTES: usize = 256 * 1024;
+/// Largest serialized document.
+const MAX_DOCUMENT_BYTES: usize = 2 * 1024 * 1024;
 
 /// What one preference key holds.
 #[derive(Clone, Copy)]
@@ -153,8 +154,8 @@ fn ui_schema(config: &SettingsConfig) -> StaticSchema {
     StaticSchema::new(config.schema_version)
         .descriptor(json!({ "keys": keys }))
         .keys(PREFERENCE_KEYS.iter().map(|(name, _, _)| *name))
-        .max_value_bytes(config.max_value_bytes)
-        .max_document_bytes(config.max_document_bytes)
+        .max_value_bytes(MAX_VALUE_BYTES)
+        .max_document_bytes(MAX_DOCUMENT_BYTES)
         .validate_with(|candidate| {
             for (key, value) in candidate {
                 let kind = kind_of(key).ok_or_else(|| format!("unknown preference {key:?}"))?;
