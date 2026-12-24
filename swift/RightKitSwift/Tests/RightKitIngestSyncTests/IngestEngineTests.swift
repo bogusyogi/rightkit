@@ -38,3 +38,16 @@ private func configuration() -> IngestConfiguration {
         )
     }
 }
+
+@Test @MainActor func aSharedFileWithALongNameIsStoredAndReportedSo() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let root = try RightKitAppRoot(root: folder, name: "Test")
+    let store = QueueStore(root: root, artifacts: ArtifactStore(root: root), configuration: configuration()) { _ in nil }
+    let source = folder.appendingPathComponent("staged.m4a")
+    try Data("audio".utf8).write(to: source)
+
+    #expect(store.addImportedFile(at: source, originalName: String(repeating: "n", count: 240) + ".m4a"))
+    #expect(store.jobs.first?.importedFileName?.hasSuffix(".m4a") == true)
+    #expect(!store.addImportedFile(at: folder.appendingPathComponent("gone.m4a")))
+}
