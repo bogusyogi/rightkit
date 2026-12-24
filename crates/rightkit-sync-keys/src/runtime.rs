@@ -269,7 +269,8 @@ pub struct SyncRuntime {
     /// A wipe was started and has not finished. A pass in progress stops at its next step, and no round runs.
     wiping: OnceLock<Arc<AtomicBool>>,
     carried: Mutex<Option<JournalRound>>,
-    requested_from: Mutex<Option<String>>,
+    /// The computer asked for the key, and its answer once fetched. It gives the answer once, so it is kept until a code matches.
+    requested: Mutex<Option<(String, Option<Vec<u8>>)>>,
 }
 
 fn fail(code: &'static str, message: impl Into<String>) -> Failure {
@@ -325,7 +326,7 @@ impl SyncRuntime {
             stop: AtomicBool::new(false),
             wiping: OnceLock::new(),
             carried: Mutex::new(None),
-            requested_from: Mutex::new(None),
+            requested: Mutex::new(None),
         }
     }
 
@@ -766,10 +767,7 @@ impl SyncRuntime {
                 &json!({ "reveal": b64(&reveal) }),
             )
             .map_err(peer_fail)?;
-        *self
-            .requested_from
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(device);
+        *self.requested.lock().unwrap_or_else(|e| e.into_inner()) = Some((device, None));
         Ok(
             json!({ "code": crate::format_code(&code), "next": "type this code on the approving computer, then type the code it shows here" }),
         )
@@ -777,8 +775,8 @@ impl SyncRuntime {
 
     fn key_accept(&self, params: &Value) -> Result<Value, Failure> {
         let typed = need(params, "typedCode")?;
-        let device = self
-            .requested_from
+        let (device, fetched) = self
+            .requested
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
@@ -789,23 +787,28 @@ impl SyncRuntime {
                 )
             })?;
         self.require_direct_local(&device)?;
-        let answer = self
-            .host
-            .peer_json(&device, "sync.key.transfer", &json!({}))
-            .map_err(peer_fail)?;
-        if answer["ready"] != true {
-            return Ok(
-                json!({ "pending": true, "next": "the approving computer has not typed this computer's code yet" }),
-            );
-        }
-        let transfer = unb64(answer["transfer"].as_str().unwrap_or(""))?;
+        let transfer = match fetched {
+            Some(transfer) => transfer,
+            None => {
+                let answer = self
+                    .host
+                    .peer_json(&device, "sync.key.transfer", &json!({}))
+                    .map_err(peer_fail)?;
+                if answer["ready"] != true {
+                    return Ok(
+                        json!({ "pending": true, "next": "the approving computer has not typed this computer's code yet" }),
+                    );
+                }
+                let transfer = unb64(answer["transfer"].as_str().unwrap_or(""))?;
+                *self.requested.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((device, Some(transfer.clone())));
+                transfer
+            }
+        };
         self.keys()
             .request_accept(typed, &transfer)
             .map_err(|e| fail("sync_code_refused", e))?;
-        *self
-            .requested_from
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = None;
+        *self.requested.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(json!({ "installed": true }))
     }
 

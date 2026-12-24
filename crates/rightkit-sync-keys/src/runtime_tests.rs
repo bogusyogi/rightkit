@@ -298,6 +298,34 @@ fn a_computer_with_sync_off_obeys_a_wipe_and_refuses_everything_else() {
 }
 
 #[test]
+fn a_mistyped_code_can_be_typed_again() {
+    let ((owner, approving), (target, runtime)) = (computer("typo-owner"), computer("typo-target"));
+    owner.keys.create().unwrap();
+    *target.peer.lock().unwrap() = Some(approving);
+    let asked = runtime
+        .call("sync.key.request", &json!({ "device": "typo-owner" }))
+        .unwrap();
+    let typed = json!({ "typedCode": asked["code"] });
+    approving.call("sync.key.approve", &typed).unwrap();
+    let shown = approving.call("sync.key.show", &json!({})).unwrap();
+    let right = json!({ "typedCode": shown["code"] });
+
+    let digits = shown["code"].as_str().unwrap().replace(' ', "");
+    let wrong = (digits.parse::<u32>().unwrap() + 1) % 1_000_000;
+    let wrong = json!({ "typedCode": format!("{wrong:06}") });
+    assert_eq!(
+        runtime.call("sync.key.accept", &wrong).unwrap_err().0,
+        "sync_code_refused"
+    );
+    assert_eq!(
+        runtime.call("sync.key.accept", &right).unwrap()["installed"],
+        true
+    );
+    assert!(target.keys.enrolled());
+    clean(&[owner, target]);
+}
+
+#[test]
 fn the_deadman_does_not_count_the_time_sync_was_off() {
     let (host, runtime) = computer("off");
     host.keys.create().unwrap();
