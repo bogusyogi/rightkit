@@ -90,9 +90,7 @@ fn normalize_lexical(path: &FsPath) -> PathBuf {
     out
 }
 
-fn validated_delivery(
-    delivery: Vec<StoredDeliveryTarget>,
-) -> Result<Vec<StoredDeliveryTarget>, StatusCode> {
+fn validated_delivery(delivery: Vec<DeliveryTarget>) -> Result<Vec<DeliveryTarget>, StatusCode> {
     if delivery.iter().any(|target| target.kind.trim().is_empty()) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -125,19 +123,23 @@ async fn delete_schedule_handler(
     enforce_trusted_source_authority(&headers)?;
     require_license_feature(&state, "schedules")?;
     let root = schedule_workspace_root(&q);
-    let mut schedules = load_api_schedules(&root).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let removed = schedules.remove(&id).ok_or(StatusCode::NOT_FOUND)?;
-    save_api_schedules(&root, &schedules).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    crate::api_clients::supervisor_seed_startup_residency(
-        schedules.values().filter(|entry| !entry.paused).count(),
-    );
+    let (removed, unpaused) = schedule_store(&root)
+        .update(|records| {
+            let removed = records.remove(&id).ok_or(StatusCode::NOT_FOUND)?;
+            Ok::<_, StatusCode>((removed, unpaused_count(records)))
+        })
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
+    crate::api_clients::supervisor_seed_startup_residency(unpaused);
     crate::scheduler::disable_workflow_schedule_compat(&state, &root, &id);
     record_schedule_admin_audit(
         &root,
         &id,
         "delete",
         "persisted",
-        schedule_admin_audit_details(&removed, None),
+        // A record that cannot be read can still be deleted.
+        entry_of(&removed).map_or(Value::Null, |entry| {
+            schedule_admin_audit_details(&entry, None)
+        }),
     )
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(serde_json::json!({
@@ -170,32 +172,35 @@ fn schedule_admin_audit_store_path(root: &FsPath) -> PathBuf {
         .join("schedule-admin-audit.json")
 }
 
-pub fn load_api_schedules(root: &FsPath) -> Result<HashMap<String, StoredScheduleEntry>, String> {
-    let path = schedules_store_path(root);
-    if !path.exists() {
-        return Ok(HashMap::new());
-    }
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| format!("failed to read schedules '{}': {e}", path.display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("invalid schedules '{}': {e}", path.display()))
+fn unpaused_count(records: &Map<String, Value>) -> usize {
+    records
+        .values()
+        .filter(|record| record.get("paused").and_then(Value::as_bool) != Some(true))
+        .count()
 }
 
-pub fn save_api_schedules(
+pub(crate) fn schedule_store(root: &FsPath) -> ScheduleStore {
+    ScheduleStore::new(schedules_store_path(root))
+}
+
+pub fn load_api_schedules(root: &FsPath) -> Result<HashMap<String, ScheduleEntry>, String> {
+    Ok(schedule_store(root).entries()?)
+}
+
+/// Change the record of schedule `id` as stored; a schedule that is not there is `NOT_FOUND`.
+/// Returns the record as it is now.
+fn change_schedule(
     root: &FsPath,
-    schedules: &HashMap<String, StoredScheduleEntry>,
-) -> Result<(), String> {
-    let path = schedules_store_path(root);
-    let text = serde_json::to_string_pretty(schedules)
-        .map_err(|e| format!("failed to serialize schedules: {e}"))?;
-    rightkit_fs::atomic_write_with(
-        &path,
-        rightkit_fs::AtomicOptions {
-            create_parents: true,
-            ..rightkit_fs::AtomicOptions::default()
-        },
-        |f| std::io::Write::write_all(f, text.as_bytes()),
-    )
-    .map_err(|e| format!("failed to write '{}': {e}", path.display()))
+    id: &str,
+    change: impl FnOnce(&mut Value) -> Result<(), StatusCode>,
+) -> Result<ScheduleEntry, StatusCode> {
+    schedule_store(root)
+        .update(|records| {
+            let record = records.get_mut(id).ok_or(StatusCode::NOT_FOUND)?;
+            change(record)?;
+            entry_of(record).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+        })
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
 }
 
 pub fn load_api_schedule_runs(root: &FsPath) -> Result<StoredScheduleRunState, String> {
@@ -255,4 +260,49 @@ pub fn save_schedule_admin_audit(
         |f| std::io::Write::write_all(f, text.as_bytes()),
     )
     .map_err(|e| format!("failed to write '{}': {e}", path.display()))
+}
+
+#[cfg(test)]
+mod schedule_store_tests {
+    use super::*;
+
+    fn bot(id: &str) -> Value {
+        json!({
+            "id": id, "cron_expr": "0 9 * * *", "prompt": "p", "time_zone": "UTC", "paused": true,
+            "botProfile": {"id": "b", "enabled": true},
+            "trigger": {"kind": "cron", "expression": "0 9 * * *", "time_zone": "UTC"},
+            "lifecycle": {"paused": true, "overlap": "skip", "misfire": "skip", "retryLimit": 2},
+            "fromTomorrow": {"a": [1, 2]}
+        })
+    }
+
+    #[test]
+    fn resuming_one_schedule_touches_nothing_else() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = schedules_store_path(dir.path());
+        std::fs::create_dir_all(path.parent().expect("state dir")).expect("state dir");
+        std::fs::write(
+            &path,
+            json!({"one": bot("one"), "two": bot("two")}).to_string(),
+        )
+        .expect("schedules");
+
+        let entry = change_schedule(dir.path(), "one", |record| {
+            set_paused(record, false);
+            Ok(())
+        })
+        .expect("resumed");
+        assert!(!entry.paused);
+
+        let mut resumed = bot("one");
+        resumed["paused"] = false.into();
+        resumed["lifecycle"]["paused"] = false.into();
+        let records = schedule_store(dir.path()).records().expect("records");
+        assert_eq!(records["one"], resumed);
+        assert_eq!(records["two"], bot("two"));
+        assert_eq!(
+            change_schedule(dir.path(), "three", |_| Ok(())).err(),
+            Some(StatusCode::NOT_FOUND)
+        );
+    }
 }

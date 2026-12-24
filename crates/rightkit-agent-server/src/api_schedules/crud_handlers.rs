@@ -22,7 +22,7 @@ struct CreateScheduleRequest {
     #[serde(default)]
     execution_backend: Option<String>,
     #[serde(default)]
-    delivery: Vec<StoredDeliveryTarget>,
+    delivery: Vec<DeliveryTarget>,
     #[serde(default)]
     script_allowlist: Vec<String>,
     #[serde(default)]
@@ -55,7 +55,7 @@ struct PatchScheduleRequest {
     #[serde(default)]
     execution_backend: Option<Option<String>>,
     #[serde(default)]
-    delivery: Option<Vec<StoredDeliveryTarget>>,
+    delivery: Option<Vec<DeliveryTarget>>,
     #[serde(default)]
     script_allowlist: Option<Vec<String>>,
     #[serde(default)]
@@ -125,7 +125,7 @@ async fn create_schedule(
     enforce_trusted_source_authority(&headers)?;
     require_license_feature(&state, "schedules")?;
     let root = schedule_workspace_root(&q);
-    let mut schedules = load_api_schedules(&root).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let schedules = load_api_schedules(&root).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let id = req
         .id
         .as_deref()
@@ -190,7 +190,7 @@ async fn create_schedule(
     } else {
         validated_cron_expr(&req.cron_expr, &time_zone)?
     };
-    let entry = StoredScheduleEntry {
+    let entry = ScheduleEntry {
         id: id.clone(),
         cron_expr,
         prompt: validated_prompt(&req.prompt)?,
@@ -207,50 +207,34 @@ async fn create_schedule(
         recipe_params: BTreeMap::new(),
         max_runtime_seconds: req.max_runtime_seconds.filter(|v| *v > 0),
     };
-    schedules.insert(id.clone(), entry.clone());
-    save_api_schedules(&root, &schedules).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    // DL-009: publish durable scheduled-work count into the singleton
-    // supervisor immediately, so idle refresh protects newly-created work.
-    crate::api_clients::supervisor_seed_startup_residency(
-        schedules.values().filter(|entry| !entry.paused).count(),
-    );
-    if req.trigger.is_some() || req.lifecycle.is_some() {
-        let mut raw =
-            serde_json::to_value(&schedules).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        if let Some(record) = raw.get_mut(&id).and_then(serde_json::Value::as_object_mut) {
+    let unpaused = schedule_store(&root)
+        .update(|records| {
+            if records.contains_key(&id) {
+                return Err(StatusCode::CONFLICT);
+            }
+            let mut record = json!({});
+            set_entry(&mut record, &entry);
             if let Some(trigger) = req.trigger {
-                record.insert("trigger".into(), trigger);
+                record["trigger"] = trigger;
             }
             if let Some(lifecycle) = req.lifecycle {
-                record.insert(
-                    "lifecycle".into(),
-                    serde_json::to_value(lifecycle)
-                        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-                );
+                record["lifecycle"] = serde_json::to_value(lifecycle)
+                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
             }
-        }
-        let text =
-            serde_json::to_string_pretty(&raw).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        rightkit_fs::atomic_write_with(
-            &root
-                .join(rightkit_agent_config::state_dir_name())
-                .join("schedules.json"),
-            rightkit_fs::AtomicOptions {
-                create_parents: true,
-                ..rightkit_fs::AtomicOptions::default()
-            },
-            |f| std::io::Write::write_all(f, text.as_bytes()),
-        )
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    }
-    let runtime_entry = entry.scheduler_entry();
+            records.insert(id.clone(), record);
+            Ok(unpaused_count(records))
+        })
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
+    // DL-009: publish durable scheduled-work count into the singleton
+    // supervisor immediately, so idle refresh protects newly-created work.
+    crate::api_clients::supervisor_seed_startup_residency(unpaused);
     // An untrusted workspace gets no workflow mapping (scheduler R41): the schedule is stored and
     // its occurrences fail visibly with `untrusted_workspace` until the workspace is trusted.
     if rightkit_agent_config::is_workspace_trusted(&root) {
-        crate::scheduler::ensure_workflow_schedule_mapping(&state, &root, &runtime_entry)
+        crate::scheduler::ensure_workflow_schedule_mapping(&state, &root, &entry)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        crate::scheduler::sync_workflow_schedule_compat(&state, &root, &runtime_entry);
+        crate::scheduler::sync_workflow_schedule_compat(&state, &root, &entry);
     }
     record_schedule_admin_audit(
         &root,
@@ -282,60 +266,57 @@ async fn patch_schedule_handler(
     require_license_feature(&state, "schedules")?;
     let root = schedule_workspace_root(&q);
     let changed_fields = schedule_patch_changed_fields(&req);
-    let mut schedules = load_api_schedules(&root).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let schedule = schedules.get_mut(&id).ok_or(StatusCode::NOT_FOUND)?;
-    let next_time_zone = req
-        .time_zone
-        .as_deref()
-        .map(normalize_schedule_time_zone)
-        .transpose()?
-        .unwrap_or_else(|| schedule.time_zone.clone());
-    let next_cron = req
-        .cron_expr
-        .as_deref()
-        .map(|cron| validated_cron_expr(cron, &next_time_zone))
-        .transpose()?
-        .unwrap_or_else(|| schedule.cron_expr.clone());
-    schedule.cron_expr = next_cron;
-    schedule.time_zone = next_time_zone;
-    if let Some(prompt) = req.prompt {
-        schedule.prompt = validated_prompt(&prompt)?;
-    }
-    if let Some(skills) = req.skills {
-        schedule.skills = clean_string_list(skills);
-    }
-    if let Some(workdir) = req.workdir {
-        schedule.workdir = validated_optional_workdir(workdir.as_deref(), &root)?;
-    }
-    if let Some(toolset) = req.toolset {
-        schedule.toolset = clean_optional_string(toolset.as_deref());
-    }
-    if let Some(execution_backend) = req.execution_backend {
-        schedule.execution_backend = clean_optional_string(execution_backend.as_deref());
-    }
-    if let Some(delivery) = req.delivery {
-        schedule.delivery = validated_delivery(delivery)?;
-    }
-    if let Some(script_allowlist) = req.script_allowlist {
-        schedule.script_allowlist = clean_string_list(script_allowlist);
-    }
-    if let Some(mode) = req.mode {
-        schedule.mode = validated_mode(&mode)?;
-    }
-    if let Some(paused) = req.paused {
-        schedule.paused = paused;
-    }
-    if let Some(max_runtime) = req.max_runtime_seconds {
-        schedule.max_runtime_seconds = max_runtime.filter(|v| *v > 0);
-    }
-    let updated_entry = schedule.clone();
+    let updated_entry = change_schedule(&root, &id, |record| {
+        let mut schedule = entry_of(record).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let next_time_zone = req
+            .time_zone
+            .as_deref()
+            .map(normalize_schedule_time_zone)
+            .transpose()?
+            .unwrap_or_else(|| schedule.time_zone.clone());
+        let next_cron = req
+            .cron_expr
+            .as_deref()
+            .map(|cron| validated_cron_expr(cron, &next_time_zone))
+            .transpose()?
+            .unwrap_or_else(|| schedule.cron_expr.clone());
+        schedule.cron_expr = next_cron;
+        schedule.time_zone = next_time_zone;
+        if let Some(prompt) = req.prompt {
+            schedule.prompt = validated_prompt(&prompt)?;
+        }
+        if let Some(skills) = req.skills {
+            schedule.skills = clean_string_list(skills);
+        }
+        if let Some(workdir) = req.workdir {
+            schedule.workdir = validated_optional_workdir(workdir.as_deref(), &root)?;
+        }
+        if let Some(toolset) = req.toolset {
+            schedule.toolset = clean_optional_string(toolset.as_deref());
+        }
+        if let Some(execution_backend) = req.execution_backend {
+            schedule.execution_backend = clean_optional_string(execution_backend.as_deref());
+        }
+        if let Some(delivery) = req.delivery {
+            schedule.delivery = validated_delivery(delivery)?;
+        }
+        if let Some(script_allowlist) = req.script_allowlist {
+            schedule.script_allowlist = clean_string_list(script_allowlist);
+        }
+        if let Some(mode) = req.mode {
+            schedule.mode = validated_mode(&mode)?;
+        }
+        if let Some(max_runtime) = req.max_runtime_seconds {
+            schedule.max_runtime_seconds = max_runtime.filter(|v| *v > 0);
+        }
+        set_entry(record, &schedule);
+        if let Some(paused) = req.paused {
+            set_paused(record, paused);
+        }
+        Ok(())
+    })?;
     let schedule_json = schedule_entry_json(&updated_entry);
-    save_api_schedules(&root, &schedules).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    crate::scheduler::sync_workflow_schedule_compat(
-        &state,
-        &root,
-        &updated_entry.scheduler_entry(),
-    );
+    crate::scheduler::sync_workflow_schedule_compat(&state, &root, &updated_entry);
     record_schedule_admin_audit(
         &root,
         &id,
