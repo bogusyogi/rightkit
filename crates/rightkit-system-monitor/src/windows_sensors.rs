@@ -915,6 +915,89 @@ fn cpu_temperature_loop(host: &Host) {
 
 const CPU_TEMPERATURE_PACE: Duration = Duration::from_secs(120);
 
+/// The published JSON object of one machine sample and battery reading: what is unavailable is
+/// left out, a number that is not finite is written as 0. `fan_name` words the n-th fan, from 1.
+pub fn published_json(
+    machine: Option<&Machine>,
+    battery: Reading<crate::monitor::WindowsBattery>,
+    fan_name: impl Fn(usize) -> String,
+) -> String {
+    let number = |value: f64| if value.is_finite() { value } else { 0.0 };
+    let quoted = |text: &str| {
+        let mut out = String::new();
+        rightkit_app_settings::push_json_string(&mut out, text);
+        out
+    };
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(machine) = machine {
+        if let Reading::Value(rate) = &machine.network {
+            let kind = quoted(&rate.kind);
+            parts.push(format!(
+                "\"network\":{{\"interface\":{kind},\"kind\":{kind},\"down\":{},\"up\":{}}}",
+                number(rate.down),
+                number(rate.up)
+            ));
+        }
+        if let Reading::Value(fans) = &machine.fans
+            && !fans.is_empty()
+        {
+            let rows: Vec<String> = fans
+                .iter()
+                .enumerate()
+                .map(|(n, fan)| {
+                    let name = quoted(&fan_name(n + 1));
+                    match fan {
+                        Fan::Rpm(rpm) => format!("{{\"name\":{name},\"rpm\":{rpm}}}"),
+                        Fan::Percent(pct) => format!("{{\"name\":{name},\"percent\":{pct}}}"),
+                    }
+                })
+                .collect();
+            parts.push(format!("\"fans\":[{}]", rows.join(",")));
+        }
+        if let Reading::Value(temps) = &machine.temperature
+            && !temps.is_empty()
+        {
+            let rows: Vec<String> = temps
+                .iter()
+                .map(|t| {
+                    format!(
+                        "{{\"name\":{},\"celsius\":{:.1}}}",
+                        quoted(t.source),
+                        number(f64::from(t.celsius))
+                    )
+                })
+                .collect();
+            parts.push(format!("\"temperatures\":[{}]", rows.join(",")));
+        }
+        if let Some(pressure) = machine.memory.as_ref().and_then(|m| m.pressure()) {
+            parts.push(format!("\"memoryPressure\":\"{pressure}\""));
+        }
+    }
+    if let Reading::Value(battery) = battery {
+        let mut extra = String::new();
+        if let Some(watts) = battery.watts {
+            extra.push_str(&format!(",\"watts\":{:.1}", number(f64::from(watts))));
+        }
+        if let Some(celsius) = battery.celsius {
+            extra.push_str(&format!(",\"celsius\":{:.1}", number(f64::from(celsius))));
+        }
+        if let Some(minutes) = battery.minutes {
+            extra.push_str(&format!(",\"minutes\":{minutes},\"toFull\":false"));
+        }
+        if let Some(health) = battery.health {
+            extra.push_str(&format!(",\"health\":{:.3}", number(f64::from(health))));
+        }
+        if let Some(cycles) = battery.cycles {
+            extra.push_str(&format!(",\"cycles\":{cycles}"));
+        }
+        parts.push(format!(
+            "\"battery\":{{\"percent\":{},\"charging\":{}{extra}}}",
+            battery.percent, battery.charging
+        ));
+    }
+    format!("{{{}}}", parts.join(","))
+}
+
 #[cfg(test)]
 mod latch_tests {
     use super::{Latch, Transition};

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.6
+- Additive, moved from a host, written, not compiled: `windows_sensors::published_json`, a machine sample and battery reading as published JSON.
 - Moved from a host, written, not compiled: `cli` (`procs`, `monitor`, `gpu-temperature`, status, worker process rows).
 - Fix: `drive_watch` tells two drives of one model apart by their serial numbers, which it now also saves in `drive-health.json`. Before, they shared one row, and a healthy drive could hide the warning of a failing one. Written, not compiled.
 - Additive, moved from a host: `history_worker::HistoryWorker`, the sampling thread a preference turns on and off. Written, not compiled.
