@@ -15,6 +15,7 @@ import {
   type PermissionMode,
 } from "@rightkit/agent-ui-core/lib/daemon";
 import { sanitizeError } from "../../components/sanitizeError.js";
+import { prependToDraft } from "./prependToDraft.js";
 import { useStreamingStore } from "@rightkit/agent-ui-core/state/streamingStore";
 import { useReferenceStore } from "@rightkit/agent-ui-core/state/referenceStore";
 import { useComposerStore } from "@rightkit/agent-ui-core/state/composerStore";
@@ -452,8 +453,7 @@ export function useAppInteractionActions({
         restoredText = await rewindSession(config, selected.id);
       }
       setMessages((rows) => rows.slice(0, targetRawIndex));
-      composerState.setComposer(restoredText ?? targetMessage.content ?? "");
-      useReferenceStore.getState().clear();
+      prependToDraft(restoredText ?? targetMessage.content ?? "");
       useReferenceStore
         .getState()
         .addReferences((targetMessage.attachments ?? []).map(fromReferenceMeta));

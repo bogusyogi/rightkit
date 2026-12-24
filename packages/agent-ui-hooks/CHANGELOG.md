@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- Editing a sent or queued message keeps the unsent draft, its attachments and references: the message goes ahead of it instead of replacing it. Not compiled.
 - A session that can no longer be saved ends the turn and says why; it stayed working for ever. Not compiled.
 - An interim answer (after a steer, a Stop hook or a goal step) no longer ends the turn: working stops on `sessionTurnFinished`, so a queued message is not sent into a running turn. The transcript poll after a send is removed. Not compiled.
 - `useAppInteractionActions` runs slash commands through the shared `runCommand`; behaviour is unchanged.
