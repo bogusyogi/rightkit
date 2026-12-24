@@ -653,6 +653,7 @@ pub(crate) async fn delete_session_handler(
         if let Some(tx) = &live.interrupt_tx {
             let _ = tx.send(true);
         }
+        live.kill_background_shells();
     }
 
     // CR-17: release the per-session compaction coordinator.
@@ -1795,6 +1796,7 @@ pub(crate) async fn kill_session(
     if let Some(tx) = &live.interrupt_tx {
         let _ = tx.send(true);
     }
+    live.kill_background_shells();
     // DFX-03: a kill is scoped to the session's whole subtree. Every live descendant (a
     // background sub-agent included) is interrupted, so none keeps running its tools after
     // the session that started it was killed.
@@ -1802,6 +1804,7 @@ pub(crate) async fn kill_session(
         if let Some(tx) = &descendant.interrupt_tx {
             let _ = tx.send(true);
         }
+        descendant.kill_background_shells();
     }
     if let Some(store) = state.storage.clone() {
         let now = now_iso();
@@ -2031,6 +2034,7 @@ pub(crate) async fn patch_session(
                 if let Some(interrupt) = &live.interrupt_tx {
                     let _ = interrupt.send(true);
                 }
+                live.kill_background_shells();
                 lock_recover(&state.sessions, "sessions").remove(&id);
                 state
                     .resume_session(&id)
@@ -2170,6 +2174,7 @@ async fn apply_live_session_status(
             if let Some(tx) = &live.interrupt_tx {
                 let _ = tx.send(true);
             }
+            live.kill_background_shells();
         }
         crate::daemon_state::set_session_config_grant(id, false);
     } else if status == "running" {
@@ -2599,5 +2604,90 @@ mod stored_row_permission_mode_tests {
         assert_eq!(response["session"]["id"], "fork-child");
         assert_eq!(response["session"]["permissionMode"], "plan");
         assert_eq!(response["session"]["driverKind"], "claude");
+    }
+}
+
+#[cfg(test)]
+mod removed_session_shell_tests {
+    use super::*;
+    use rightkit_agent_coding_tools::background_shell::{
+        spawn_background, spawn_background_program_with_kind_and_target, BgExecutionTarget,
+        BgStatus,
+    };
+    use rightkit_agent_coding_tools::process_resource_authority as authority;
+    use rightkit_agent_engine_core::conduit::ConduitReceive;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_removed_session_ends_its_shells_but_not_its_terminal() {
+        let _ = authority::install_process_resource_profile(authority::ResourceProfile::Expanded);
+        let state = crate::scratch_state::scratch_daemon();
+        let workspace = std::env::temp_dir();
+        let (program, flag, command) = if cfg!(windows) {
+            ("cmd", "/C", "ping -n 60 127.0.0.1")
+        } else {
+            ("sh", "-c", "sleep 60")
+        };
+        for way in ["delete", "kill", "archive"] {
+            let id = format!("removed-shells-{way}");
+            let live =
+                state.create_session(&id, None, &workspace.to_string_lossy(), "shells", None);
+            // Let the engine's watcher serve one interrupt first. While the flag stays up it does
+            // not fire again, as for the shells of a finished turn: only the removal can end them.
+            let mut events = live.conduit.subscribe();
+            live.interrupt_tx
+                .as_ref()
+                .expect("an engine session")
+                .send(true)
+                .expect("the engine listens");
+            tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                loop {
+                    match events.recv().await {
+                        ConduitReceive::Event(
+                            ProtocolEvent::OrchestrationObservationRecorded { observation, .. },
+                        ) if observation.kind == "background_shell_cancel" => break,
+                        ConduitReceive::Closed => panic!("the interrupt was not handled"),
+                        _ => {}
+                    }
+                }
+            })
+            .await
+            .expect("the watcher serves the interrupt");
+            let shell = spawn_background(command.into(), &workspace, &live.background_shells, None)
+                .expect("shell");
+            let terminal = spawn_background_program_with_kind_and_target(
+                program.into(),
+                vec![flag.into(), command.into()],
+                command.into(),
+                &workspace,
+                &live.background_shells,
+                None,
+                BgExecutionTarget::default(),
+                false,
+                "terminalSession",
+            )
+            .expect("terminal");
+            let found = |shell_id: &str| {
+                lock_recover(&live.background_shells, "test.background_shells")[shell_id].clone()
+            };
+            assert!(found(&shell).status() == BgStatus::Running, "{way}");
+            match way {
+                "delete" => {
+                    delete_session_handler(State(state.clone()), Path(id), HeaderMap::new())
+                        .await
+                        .expect("delete");
+                }
+                "kill" => {
+                    kill_session(State(state.clone()), Path(id), HeaderMap::new())
+                        .await
+                        .expect("kill");
+                }
+                _ => apply_live_session_status(&state, &id, "archived")
+                    .await
+                    .expect("archive"),
+            }
+            // `kill` answers true only if nothing signalled the process before.
+            assert!(!found(&shell).kill(), "{way}: the shell was left running");
+            assert!(found(&terminal).kill(), "{way}: the terminal was signalled");
+        }
     }
 }

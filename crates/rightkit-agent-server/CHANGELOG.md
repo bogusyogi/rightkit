@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A coding worker still at work after 5 minutes was stopped and started again on its half-done edits, up to the retry limit. It now has the configured `max-wall-clock-minutes`. Not compiled.
+- A cron schedule with a set hour ran twice when the clocks went back and was skipped when they went forward. It now runs once each time. Not compiled.
+- Deleting, killing, archiving, evicting or restarting a session now ends its background shells itself, those of finished turns too; interactive terminals are left alone. The engine's stop no longer ends a finished turn's shells. Not compiled. (audit viewright-005-7)
 - **Data loss:** closing the app or losing the connection while a prompt was being sent left its turn open, and a later rewind could undo your own edits. The turn now ends with the request. Not compiled.
 - A late turn end, an old driver process or a second agent could end the running turn, which then lost restore points. Each end now closes its own turn. Not compiled.
 - A file rewind or redo names the folder that keeps what it replaced (`keptDir` in the reply, a line in the terminal). Not compiled.
@@ -16,6 +19,9 @@
 - A hook file that was invalid or changed since approval showed as no hooks in the status, list and test routes. They now return the error. Not compiled. (audit viewright-009-10)
 
 ## 0.4.0
+- **Security, breaking:** a running session switched to bypass (`/yolo`, Shift+Tab, the `permission-mode` route) went on working in your folder, without the worktree a bypass session gets. In a repository with a commit the switch is now refused (403, `bypass_refused_not_isolated`) unless the session has its own worktree; start a new session in bypass mode. Sandboxed workspaces, and folders that are no repository or have no commit, switch as before. Not compiled.
+- **Security, breaking:** a bypass session in a repository with a commit whose worktree git could not make (a submodule, Linux without Landlock) ran in the workspace itself. It is now refused: every prompt, scheduled run or sub-agent task is answered with "Session refused" and the reason, and no engine starts. A folder that is no git repository or has no commit runs in place, as before. Not compiled.
+- **Security:** `run --worktree` and `apply` went to whatever repository the folder's git config named, and `run --worktree` made folders there and added to its `info/exclude` outside the sandbox. A repository other than the one whose `.git` is nearest above the folder is now refused, and `info/exclude` is written only after the sandboxed `git worktree add` has succeeded. Not compiled.
 - Fixed: a conductor run's goal and summary were remembered in global scope, so another repository could recall them. They are now kept in the run's workspace scope. Not compiled.
 - Fixed: the terminal's live shell output stopped updating after 64 KiB. It now follows the command to its end. Not compiled.
 - Fixed: `--oss` and `--local-provider` without a subcommand were usage errors. They now start the session, also with `-p`. Not compiled.

@@ -8,7 +8,6 @@
 
 use rightkit_fs::digest::{sha256_bytes, Sha256Hasher};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -5284,17 +5283,13 @@ impl MemoryStore {
 
     pub fn ingest_skills(&self, workspace: &Path) -> (usize, usize, usize) {
         let skills_dir = workspace.join("tools").join("skills");
-        let args = [
-            OsStr::new("-C"),
-            workspace.as_os_str(),
-            OsStr::new("ls-files"),
-            OsStr::new("--"),
-            OsStr::new("tools/skills/"),
-        ];
-        let options = rightkit_child_process::RunOptions::new(std::time::Duration::from_secs(30))
+        let args = ["ls-files", "--", "tools/skills/"];
+        let options = rightkit_child_process::CaptureOptions::new()
+            .timeout(std::time::Duration::from_secs(30))
             .stdout_cap(16 * 1024 * 1024)
             .stderr_cap(16 * 1024 * 1024);
-        let Ok(out) = rightkit_child_process::run("git", args, &options) else {
+        // The workspace's config may name a program; a read must start none.
+        let Ok(out) = rightkit_child_process::run_git_read(workspace, args, &options) else {
             return (0, 0, 0);
         };
         if out.timed_out {

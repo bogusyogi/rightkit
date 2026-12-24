@@ -164,7 +164,7 @@ impl DaemonState {
             let message = TranscriptMessage::Assistant {
                 id: format!("assistant-{}", now_millis()),
                 created_at: now_iso(),
-                content: missing_provider_key_message(),
+                content: live.no_engine_reply(),
                 reasoning_content: None,
                 tool_calls: Vec::new(),
                 pinned: false,
@@ -261,7 +261,7 @@ impl DaemonState {
             let message = TranscriptMessage::Assistant {
                 id: format!("assistant-{}", now_millis()),
                 created_at: now_iso(),
-                content: missing_provider_key_message(),
+                content: live.no_engine_reply(),
                 reasoning_content: None,
                 tool_calls: Vec::new(),
                 pinned: false,

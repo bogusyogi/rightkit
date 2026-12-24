@@ -1024,7 +1024,7 @@ pub(crate) async fn run_subagent_start_hooks(
     report.errors
 }
 
-fn subagent_wall_clock_ceiling(state: &DaemonState) -> std::time::Duration {
+pub(crate) fn subagent_wall_clock_ceiling(state: &DaemonState) -> std::time::Duration {
     std::time::Duration::from_secs(
         (lock_recover(&state.settings, "settings").max_wall_clock_minutes as u64).max(1) * 60,
     )
@@ -2010,7 +2010,11 @@ impl DaemonState {
                         },
                     );
                     record_subagent_transcript_artifact(&state, &fork, false);
-                    return Err::<String, String>("no engine for sub-agent".into());
+                    return Err::<String, String>(
+                        live.isolation_refusal
+                            .clone()
+                            .unwrap_or_else(|| "no engine for sub-agent".into()),
+                    );
                 }
 
                 // Wait for the sub-agent to complete by listening to its conduit.

@@ -85,7 +85,8 @@ fn update_host(
         update_auth_config(updates).map_err(|e| e.to_string())?,
     );
     let transport = TauriUpdateTransport::new(app.clone(), updater_config(app)?)
-        .map_err(|_| "the update transport could not be configured".to_string())?;
+        .map_err(|_| "the update transport could not be configured".to_string())?
+        .with_suite_keys();
     UpdateHost::new(
         UpdatePolicy::right_suite(updates.product).map_err(|e| e.to_string())?,
         LicenseAuthority::new(provider),
