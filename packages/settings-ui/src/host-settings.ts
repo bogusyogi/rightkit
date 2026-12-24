@@ -1,6 +1,67 @@
 // Settings read from and written to a host process: a polled snapshot, a send that routes protected keys through the host's
 // owner check, and an owner-gated key upload. Commands, the owner check and the wording are the host's. Imports only `react`.
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Account } from "./account-logins-logic.js";
+import { codedError } from "./errors.js";
+import { OWNER_CHECK_CODES, quietSign, signOwnerChallenge, type OwnerSign, type OwnerSignature } from "./owner-pin-logic.js";
+import type { Permission } from "./permissions-logic.js";
+import type { ProtectedAsk } from "./pin-rows-logic.js";
+import type { HelperRegistration } from "./service-rows-logic.js";
+import type { ServiceUpdateState } from "./service-updates-logic.js";
+import type { AppReference, WindowManagementState } from "./window-shortcuts-logic.js";
+
+/** The desktop habits a macOS host runs, with what each still needs. */
+export interface HostConveniences {
+  accessibility: boolean;
+  inputMonitoring: boolean;
+  wanted: boolean;
+  fnStatus: "off" | "running" | "needsAccessibility" | "needsInputMonitoring" | "failed";
+  fnDetail: string;
+  active: boolean;
+  runningApps: AppReference[];
+  autoQuitApps: AppReference[];
+  cutPasteResults: { name: string; ok: boolean; detail: string }[];
+  windowManagement?: WindowManagementState;
+  settingsHotkey?: { shortcut: string; display: string; error: string };
+}
+
+/** The snapshot a desktop host publishes for its settings pages. */
+export interface DesktopHostState {
+  platform?: string;
+  permissions: Permission[];
+  permissionErrors: Record<string, string>;
+  conveniences?: HostConveniences;
+  version: string;
+  settings: Record<string, string | number | boolean>;
+  options: Record<string, string[]>;
+  displays: { id: string; name: string }[];
+  accounts: Account[];
+  gauges: GaugeRow[];
+  providerOrder: string[];
+  launcherStatus: string | null;
+  launcherStatusProblem?: boolean;
+  clipboardStatus: string | null;
+  screenshotStatus?: string | null;
+  clipboardCount: number;
+  clipboardBytes: number;
+  windowManagement?: WindowManagementState;
+  autoQuit?: { autoQuitApps: AppReference[]; runningApps: AppReference[] };
+  settingsHotkey?: { shortcut: string; display: string; error: string };
+  helper?: HelperRegistration;
+  helperError?: string | null;
+  membrane?: string;
+  hubProcess: string;
+  engineService: string;
+  updates: ServiceUpdateState;
+}
+
+export interface GaugeRow {
+  id: string;
+  name: string;
+  glyph: string;
+  connected: boolean;
+  order: number;
+}
 
 export interface HostSnapshotClient<S> {
   read(): Promise<S>;
@@ -62,6 +123,8 @@ export function useHostSnapshot<S>(client: HostSnapshotClient<S>, pollMs: number
 
 export type HostCommand = Record<string, unknown>;
 
+const refused = (status?: string): boolean => status === "rejected" || status === "not_saved";
+
 export interface GuardedSendClient<R extends { status?: string }> {
   send(command: HostCommand): Promise<R>;
   /** True for a setting that needs the owner. Such a `set` never goes through `send`. */
@@ -81,11 +144,128 @@ export function createGuardedSend<R extends { status?: string }>(client: Guarded
     void client
       .send(command)
       .then((result) => {
-        const refused = result?.status === "rejected" || result?.status === "not_saved";
         const silent = command.command === "set" && result?.status === "pending";
-        if (refused || silent) setError(client.notSavedMessage(result));
+        if (refused(result?.status) || silent) setError(client.notSavedMessage(result));
       })
       .catch((e) => setError(String(e)));
+  };
+}
+
+/** Which owner checks the owner allows: the platform's and the PIN, the platform's only, or the PIN only. */
+export type OwnerCheckMode = "both" | "hello" | "pin";
+
+export interface SettingAnswer {
+  status?: string;
+  reason?: string;
+}
+
+export interface ProtectedSettingsHost {
+  isProtected(key: string): boolean;
+  /** The setting's name as the platform's check shows it. */
+  label(key: string): string;
+  /** The platform's check that signs a challenge; null where the host checks the owner while it writes. */
+  signer(): OwnerSign | null;
+  challenge(key: string, value: unknown): Promise<{ needed?: boolean; kind?: string; challenge?: string; action?: string; client?: string }>;
+  write(key: string, value: unknown, pin: string | null): Promise<unknown>;
+  writeSigned(key: string, value: unknown, proof: OwnerSignature): Promise<unknown>;
+  /** Writes a setting that needs no owner. */
+  send(key: string, value: unknown): Promise<SettingAnswer | null>;
+  ownerKeys(): Promise<{ ownerCheck?: { enrolled?: boolean } }>;
+}
+
+export interface ProtectedSettingsWords {
+  signCancelled: string;
+  signUnavailable: string;
+  signNotAccepted: string;
+  /** The platform's check failed and a PIN is not allowed. */
+  platformOnly: string;
+  notSavedMessage(answer: SettingAnswer): string;
+}
+
+/** Writes owner-only settings: the platform's check first, then a PIN where one is allowed. One per window. */
+export function createProtectedSettings(host: ProtectedSettingsHost) {
+  let mode: OwnerCheckMode = "both";
+  let listener: ((ask: ProtectedAsk | null) => void) | null = null;
+
+  /** False only when the platform's check alone is allowed and a key for it is enrolled. */
+  const pinOffered = async (): Promise<boolean> => {
+    if (mode !== "hello") return true;
+    try {
+      return (await host.ownerKeys()).ownerCheck?.enrolled !== true;
+    } catch {
+      return true;
+    }
+  };
+
+  /** Null once the setting is written, else why the PIN is needed. Without a challenge the host decides on the plain write. */
+  const writeWithCheck = async (sign: OwnerSign, words: ProtectedSettingsWords, key: string, value: unknown): Promise<string | null> => {
+    const issued = await host.challenge(key, value).catch(() => null);
+    if (issued === null || issued.needed === false) {
+      await host.write(key, value, null);
+      return null;
+    }
+    const { kind, challenge, client, action } = issued;
+    if (kind !== "settings" || !challenge || !action || !client) return words.signUnavailable;
+    const { proof, answer } = await signOwnerChallenge(quietSign(sign), {
+      op: "settings", kind, challenge, client, action, key, label: host.label(key), value,
+    });
+    if (!proof) return answer.reason === "cancelled" ? words.signCancelled : words.signUnavailable;
+    try {
+      await host.writeSigned(key, value, proof);
+      return null;
+    } catch (e) {
+      if (codedError(e, ["unlock_needs_auth", "pin_not_set"])) return words.signNotAccepted;
+      throw e;
+    }
+  };
+
+  /** Resolves when the setting is written or a PIN was asked for through `onAsk`. */
+  const set = async (words: ProtectedSettingsWords, key: string, value: unknown, pin?: string): Promise<void> => {
+    if (!pin && mode === "pin" && listener) {
+      listener({ key, value, problem: null });
+      return;
+    }
+    const sign = pin ? null : host.signer();
+    if (sign) {
+      const problem = await writeWithCheck(sign, words, key, value);
+      if (problem !== null && !(await pinOffered())) throw new Error(words.platformOnly);
+      if (problem !== null && !listener) throw new Error(problem);
+      listener?.(problem === null ? null : { key, value, problem });
+      return;
+    }
+    try {
+      await host.write(key, value, pin || null);
+      listener?.(null);
+    } catch (e) {
+      const coded = codedError(e, OWNER_CHECK_CODES);
+      if (!coded || !listener) throw e;
+      if (!pin && !(await pinOffered())) throw new Error(words.platformOnly);
+      listener({ key, value, problem: pin || coded.code !== "unlock_needs_auth" ? coded.message : null });
+    }
+  };
+
+  return {
+    mode: (): OwnerCheckMode => mode,
+    /** Takes the stored choice; anything unknown allows both. */
+    setMode: (value: unknown): void => {
+      mode = value === "hello" || value === "pin" ? value : "both";
+    },
+    pinOffered,
+    /** Hears each PIN that is needed, and null once it no longer is. Returns the stop. */
+    onAsk: (show: (ask: ProtectedAsk | null) => void): (() => void) => {
+      listener = show;
+      return () => {
+        listener = null;
+      };
+    },
+    set,
+    /** Writes any setting: an owner-only one through `set`, another one through `send`, failing when it was not saved. */
+    write: async (words: ProtectedSettingsWords, key: string, value: unknown): Promise<unknown> => {
+      if (host.isProtected(key)) return set(words, key, value);
+      const answer = await host.send(key, value);
+      if (answer && (refused(answer.status) || answer.status === "pending")) throw new Error(words.notSavedMessage(answer));
+      return answer;
+    },
   };
 }
 
@@ -111,6 +291,22 @@ export interface OwnerKeyClient<S, P> {
   /** The owner-check message inside a failure, or null for any other failure. */
   ownerProblem(failure: unknown): string | null;
 }
+
+/** SHA-256 in hex over the domain and the fields, a line each: what the owner signs for a new key. */
+export async function ownerKeyDigest(domain: string, { keyId, teamId, p8 }: OwnerKeyFields): Promise<string> {
+  const bytes = new TextEncoder().encode(`${domain}\n${keyId}\n${teamId}\n${p8.trim()}`);
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** `OwnerKeyClient.prove` over a host challenge and the platform's owner check. `ops` names the two operations. */
+export const ownerKeyProof =
+  (host: { ops: Record<OwnerKeyPlan["op"], string>; issue(request: { op: string; digest: string | null }): Promise<{ challenge: string; client: string }>; sign: OwnerSign }) =>
+  async (plan: OwnerKeyPlan): Promise<OwnerSignature | null> => {
+    const kind = host.ops[plan.op];
+    const { challenge, client } = await host.issue({ op: kind, digest: plan.digest ?? null });
+    return (await signOwnerChallenge(host.sign, { op: plan.op === "set" ? `${kind}:${plan.digest}` : kind, challenge, client })).proof;
+  };
 
 const say = (e: unknown): string => (typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
 

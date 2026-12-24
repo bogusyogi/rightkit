@@ -1042,3 +1042,15 @@ fn memory_pressure_metric() -> Metric<String> {
         label: label.into(),
     }
 }
+
+/// The `count` processes of `list` using the most memory, largest first.
+pub fn top_by_memory(mut list: Vec<ProcessInfo>, count: usize) -> Vec<ProcessInfo> {
+    list.sort_by(|a, b| {
+        b.memory
+            .value
+            .unwrap_or(0)
+            .cmp(&a.memory.value.unwrap_or(0))
+    });
+    list.truncate(count);
+    list
+}

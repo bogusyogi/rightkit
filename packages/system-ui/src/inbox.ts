@@ -82,8 +82,11 @@ export type Elapsed =
   | { unit: "days"; count: number };
 
 export function elapsedSince(seconds: number, nowMs: number = Date.now()): Elapsed {
-  if (!seconds) return { unit: "never" };
-  const gap = Math.max(0, Math.floor(nowMs / 1000) - seconds);
+  return seconds ? elapsed(Math.max(0, Math.floor(nowMs / 1000) - seconds)) : { unit: "never" };
+}
+
+/** A gap in seconds, in the largest unit it fills. */
+export function elapsed(gap: number): Exclude<Elapsed, { unit: "never" }> {
   if (gap < 60) return { unit: "justNow" };
   if (gap < 3600) return { unit: "minutes", count: Math.floor(gap / 60) };
   if (gap < 86_400) return { unit: "hours", count: Math.floor(gap / 3600) };
@@ -139,6 +142,31 @@ export const snoozeSeconds = {
   tomorrow: untilTomorrowMorning,
   week: (): number => 7 * 86_400,
 };
+
+/** The active items, read once: no poll and no status. `items` stays null until the list arrives. */
+export function useActiveInbox(client: Pick<InboxClient, "list">) {
+  const [items, setItems] = useState<InboxItem[] | null>(null);
+  const [truncated, setTruncated] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const host = useRef(client);
+  useEffect(() => {
+    let current = true;
+    host.current
+      .list("active")
+      .then((answer) => {
+        if (!current) return;
+        setItems(answer.items);
+        setTruncated(answer.truncated);
+      })
+      .catch(() => {
+        if (current) setFailed(true);
+      });
+    return () => {
+      current = false;
+    };
+  }, []);
+  return { items, truncated, failed };
+}
 
 /** The inbox list for the chosen filter, the assistant's status, and the actions on an item. */
 export function useInbox(client: InboxClient) {

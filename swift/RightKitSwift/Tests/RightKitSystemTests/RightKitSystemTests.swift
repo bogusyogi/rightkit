@@ -204,6 +204,23 @@ final class RightKitSystemTests: XCTestCase {
         XCTAssertEqual(tracker.observe(id: "a", percent: 85), [80])
     }
 
+    func testAPassReportsWhatIsHighAtLaunchAndHoldsALevelUntilItClears() {
+        var tracker = RightKitThresholdTracker(thresholds: [70, 90], holdsUntilClear: true)
+        func pass(_ readings: [(id: String, percent: Double)]) -> [String] {
+            tracker.observeAll(readings, launchLevel: 70).map { "\($0.id)\($0.threshold)" }
+        }
+        XCTAssertEqual(pass([("a", 75), ("b", 95)]), ["b90"])
+        XCTAssertEqual(pass([("a", 95), ("b", 80), ("c", 75)]), ["a90", "c70"])
+        XCTAssertEqual(pass([("b", 95)]), [])
+        XCTAssertEqual(pass([("a", 95), ("b", 10)]), ["a90"])
+        XCTAssertEqual(pass([("b", 75)]), ["b70"])
+    }
+
+    func testASavedOrderPutsItsIdsFirst() {
+        XCTAssertEqual(RightKitSavedOrder.arrange(["a", "b", "c"], by: ["c", "x", "a"], id: { $0 }), ["c", "a", "b"])
+        XCTAssertEqual(RightKitSavedOrder.remember(["b", "a"], keeping: ["a", "x"]), ["b", "a", "x"])
+    }
+
     func testStaleReadingForgetsAndMutedStillUpdates() {
         var tracker = RightKitThresholdTracker()
         _ = tracker.observe(id: "a", percent: 10)

@@ -3,30 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Route {
-    Command,
-    Handoff,
-    Dictation,
-    Other(String),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CardEvent {
-    Listening,
-    Partial(String),
-    Final(String),
-    Routed(Route),
-    TaskState { task_id: String, state: String },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VoiceFrame {
-    pub seq: u64,
-    pub utterance_id: Option<String>,
-    pub event: CardEvent,
-}
+use crate::{SessionEvent, SessionEventFrame, SessionRoute};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -51,7 +28,7 @@ pub struct Card {
     pub phase: Phase,
     pub words: String,
     pub utterance_id: Option<String>,
-    pub route: Option<Route>,
+    pub route: Option<SessionRoute>,
     pub task_id: Option<String>,
     pub task_state: Option<String>,
     pub notice: Option<String>,
@@ -90,14 +67,14 @@ impl Card {
         *self = Self::default();
     }
 
-    pub fn apply(&mut self, frame: &VoiceFrame) -> bool {
+    pub fn apply(&mut self, frame: &SessionEventFrame) -> bool {
         if frame.seq != 0 && frame.seq <= self.seq {
             return false;
         }
         if frame.seq != 0 {
             self.seq = frame.seq;
         }
-        if let Some(id) = &frame.utterance_id {
+        if let Some(id) = frame.utterance_id.as_ref().filter(|id| !id.is_empty()) {
             if self.utterance_id.as_deref() != Some(id.as_str()) {
                 self.words.clear();
                 self.route = None;
@@ -108,7 +85,7 @@ impl Card {
             }
         }
         match &frame.event {
-            CardEvent::Listening => {
+            SessionEvent::Listening => {
                 self.words.clear();
                 self.route = None;
                 self.task_id = None;
@@ -116,24 +93,24 @@ impl Card {
                 self.notice = None;
                 self.phase = Phase::Listening;
             }
-            CardEvent::Partial(text) => {
+            SessionEvent::Partial { text } => {
                 self.words.clone_from(text);
                 self.phase = Phase::Hearing;
             }
-            CardEvent::Final(text) => {
+            SessionEvent::Final { text } => {
                 self.words.clone_from(text);
                 self.phase = Phase::Heard;
             }
-            CardEvent::Routed(route) => {
+            SessionEvent::Routed { route } => {
                 self.phase = match route {
-                    Route::Command => Phase::Ran,
-                    Route::Dictation => Phase::Typed,
-                    Route::Handoff => Phase::Working,
-                    Route::Other(_) => Phase::Heard,
+                    SessionRoute::Command => Phase::Ran,
+                    SessionRoute::Dictation => Phase::Typed,
+                    SessionRoute::Handoff => Phase::Working,
+                    SessionRoute::Other(_) => Phase::Heard,
                 };
                 self.route = Some(route.clone());
             }
-            CardEvent::TaskState { task_id, state } => {
+            SessionEvent::TaskState { task_id, state } => {
                 self.task_id = Some(task_id.clone());
                 self.task_state = Some(state.clone());
                 self.phase = phase_for_task_state(state);

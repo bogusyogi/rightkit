@@ -1,6 +1,15 @@
 # Changelog
 
 ## 0.5.0
+- **Breaking:** `rank5_edges::NodeSpan` has `name`, `BoundEdge` has `target_name` and `ExistingEdge` has `name` and `site_column`.
+- Fixed: `rank5_edges::reconcile` removed correct edges when one line held several references; it removes only an edge that sends a confirmed name to a target nothing on that line confirms, at the confirmed column when the edge has one.
+- Fixed: a resident process searched every later task against the task-seed index of the first indexed read of a generation. The index is now keyed on the nodes it was built from.
+- Fixed: `recall` cut its candidates in node-id order, so a seed could be missing from its own answer; candidates are in traversal order, seeds first.
+- Fixed: `expand` in both directions listed an edge once per level that met it and spent its ceilings on the copies.
+- Fixed: `path` searched depth-first on one edge budget and could report no path where a short one exists; it takes the shortest path first, then searches breadth-first and names each ceiling once. A `path` without both ends is refused instead of answering found with an empty path.
+- Fixed: `resolve` with `previousEvidence` always answered `stale`: an indexed read did not load the candidates, and their evidence properties were not read.
+- **Breaking:** `security::redact_for_egress` and `security::MAX_SECURITY_{INPUT,OUTPUT}_BYTES` are removed; `lib_redaction::redact_for_egress` is the one redaction. The removed function left the token after `Bearer ` in place and panicked on text outside ASCII.
+- Fixed: redaction covers an `Authorization:` line, a whole private key block rather than its first line, a bearer token containing `+`, `/` or `=`, a `gh*_` token carrying a JWT, an `Authorization:` value with an unclosed quote, a URL password that also occurs earlier in the URL or has no user name, short JWT segments, and a 40-character run ending in `=` or bounded by `_`.
 
 - Fixed: `search` with a byte bound that cannot hold its next candidate gave a cursor back to that same candidate, so a caller following cursors never ended. The candidate is now named in `candidate_byte_ceiling` and passed; when the answer does not fit even without it, there is no cursor and `byte_bound_too_small` says to ask with a larger `maxBytes`.
 - Fixed: a page whose receipts did not fit is cut again to fill the room that is left, instead of ending nearly empty; and a paged answer is no longer refused as `blueprint_oversized` while what it repeats on every page can still be dropped. The dropped entries are `byte_ceiling` omissions, evidence keeps its path and hash, and a tight page may hold one item in all. `staleSources.pathsCount` holds the full count when the list of changed files is cut; the label used to count what was left.

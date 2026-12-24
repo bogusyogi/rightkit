@@ -14,6 +14,8 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// The largest published state file read: 16 MiB.
@@ -50,16 +52,62 @@ pub fn open_published_state(path: &Path, namespace: &str) -> Result<Option<Store
     if !path.exists() {
         return Ok(None);
     }
-    let options = StoreOptions::new(Schema::new(namespace, 1))
+    Store::<Value>::open_read_only(path, published_options(namespace))
+        .map(Some)
+        .map_err(|error| error.to_string())
+}
+
+fn published_options(namespace: &str) -> StoreOptions {
+    StoreOptions::new(Schema::new(namespace, 1))
         .format(FileFormat::Flat)
         .defaults_provider(|| json!({}))
         .on_corrupt(OnCorrupt::Refuse)
         .sidecars(false)
         .max_bytes(PUBLISHED_MAX_BYTES)
-        .utf8_bom(true);
-    Store::<Value>::open_read_only(path, options)
-        .map(Some)
-        .map_err(|error| error.to_string())
+        .utf8_bom(true)
+}
+
+/// A loop's poll of a published state file: did anything change since the last call? Call it on a
+/// timer from one `static`.
+pub struct FileChanges {
+    view: Mutex<Option<Store<Value>>>,
+    present: AtomicBool,
+}
+
+impl FileChanges {
+    pub const fn new() -> Self {
+        FileChanges {
+            view: Mutex::new(None),
+            present: AtomicBool::new(false),
+        }
+    }
+
+    /// True when the file appeared, went away or changed keys; `report` is told the keys. The
+    /// first call only opens the view, also of a file that does not exist yet, and answers whether
+    /// it could.
+    pub fn changed(&self, path: &Path, namespace: &str, report: impl FnOnce(&[String])) -> bool {
+        let present = path.exists();
+        let mut view = self.view.lock().unwrap_or_else(|e| e.into_inner());
+        if view.is_none() {
+            *view = Store::open_read_only(path, published_options(namespace)).ok();
+            self.present.store(present, Ordering::Relaxed);
+            return view.is_some();
+        }
+        let toggled = self.present.swap(present, Ordering::Relaxed) != present;
+        view.as_ref().is_some_and(|store| {
+            let polled = store.poll_external().ok();
+            if let Some(change) = polled.as_ref().filter(|change| !change.keys.is_empty()) {
+                report(&change.keys);
+            }
+            toggled || polled.is_some_and(|change| !change.keys.is_empty())
+        })
+    }
+}
+
+impl Default for FileChanges {
+    fn default() -> Self {
+        FileChanges::new()
+    }
 }
 
 /// A frontend-owned envelope document at `path` under `namespace`.

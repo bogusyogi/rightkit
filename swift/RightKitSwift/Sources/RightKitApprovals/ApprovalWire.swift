@@ -1,7 +1,7 @@
 import Foundation
 
 /// The grant the owner picks for one approval. The raw wire word is part of the protocol.
-public enum ApprovalGrant: Sendable, Equatable {
+public enum ApprovalGrant: Sendable, Equatable, CaseIterable {
     case once
     case conversation
     case alwaysHere
@@ -24,6 +24,9 @@ public enum ApprovalClass: Sendable, Equatable {
     case running
 
     public var refusesScopeWide: Bool { self != .ordinary }
+
+    /// The grants the owner may give, in the order they are offered.
+    public var grants: [ApprovalGrant] { refusesScopeWide ? [.once] : ApprovalGrant.allCases }
 
     public static func of(_ operation: StructuredOperation?) -> ApprovalClass {
         guard let operation else { return .destruction }
@@ -179,6 +182,15 @@ public struct ChatConfirmRequest: Identifiable, Sendable, Hashable {
     }
 }
 
+extension ChatConfirmRequest {
+    /// The sender as `name (role)`. A guest's role reads `guest`, which a name that already ends in it gives up.
+    public func senderLabel(guest: String) -> String {
+        let suffix = " (\(guest))"
+        let name = senderName.hasSuffix(suffix) ? String(senderName.dropLast(suffix.count)) : senderName
+        return "\(name) (\(senderRole == "guest" ? guest : senderRole))"
+    }
+}
+
 /// A row of the computer's chat confirm reply.
 public struct ChatConfirmRow: Decodable, Sendable {
     public let id: String
@@ -221,5 +233,25 @@ public struct MandateExceeded: Sendable, Equatable {
         currency = value("currency")
         payee = operation.destination ?? value("payee")
         executor = value("executor")
+    }
+}
+
+extension MandateExceeded {
+    public enum Field: Sendable, Equatable {
+        case payee, requested, perActLimit, used, executor
+        case cumulativeLimit(period: String)
+    }
+
+    /// What the owner is shown, in order, without the empty fields. An amount is the reported number and its currency.
+    public var rows: [(field: Field, value: String)] {
+        let all: [(field: Field, value: String)] = [
+            (.payee, payee), (.requested, amount(requested)), (.perActLimit, amount(perActLimit)),
+            (.cumulativeLimit(period: period), amount(cumulativeLimit)), (.used, amount(used)), (.executor, executor),
+        ]
+        return all.filter { !$0.value.isEmpty }
+    }
+
+    private func amount(_ minor: String) -> String {
+        minor.isEmpty || currency.isEmpty ? minor : "\(minor) \(currency)"
     }
 }
