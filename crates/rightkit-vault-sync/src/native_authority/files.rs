@@ -479,13 +479,13 @@ mod tests {
         TransportError::Rejected("unexpected native file response".into())
     }
     impl NativeFiles {
-        fn request(
+        fn request<'a>(
             &self,
             post: bool,
-            path: &str,
-            body: Option<&mut dyn Read>,
+            path: &'a str,
+            body: Option<&'a mut dyn Read>,
             content_length: Option<u64>,
-            sha256_hex: Option<&str>,
+            sha256_hex: Option<&'a str>,
             read_limit: u64,
         ) -> std::result::Result<FileResponse, TransportError> {
             self.store
