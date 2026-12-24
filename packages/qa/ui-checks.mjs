@@ -11,8 +11,18 @@ const collector = (appRoot) => {
   return { violations, add };
 };
 
-const sourcesIn = (appRoot, pattern) =>
-  globSync(pattern, { cwd: appRoot }).map((f) => resolve(appRoot, f));
+// A check that was given nothing to read has not passed: every list must hold something, every pattern
+// must match a file and every named file must exist. Each helper refuses these by name.
+const sourcesIn = (appRoot, patterns, add) => {
+  const list = [patterns].flat();
+  if (list.length === 0) add(resolve(appRoot), 0, "no-input", "sources lists no pattern");
+  const files = list.flatMap((pattern) => {
+    const found = globSync(pattern, { cwd: appRoot }).map((f) => resolve(appRoot, f));
+    if (found.length === 0) add(resolve(appRoot, pattern), 0, "no-input", "sources matches no file");
+    return found;
+  });
+  return [...new Set(files)];
+};
 
 function report(tag, violations) {
   console.error(`[${tag}] ${violations.length} violation(s):`);
@@ -42,12 +52,12 @@ const NAMEABLE = /aria-label|aria-labelledby|title=|\{\.\.\./;
 export function checkA11yContract({
   appRoot,
   announcer,
-  blockingPrompts = [],
+  blockingPrompts,
   stylesheet = "src/index.css",
   sources = "src/**/*.tsx",
 }) {
-  const files = sourcesIn(appRoot, sources);
   const { violations, add } = collector(appRoot);
+  const files = sourcesIn(appRoot, sources, add);
 
   for (const file of files) {
     const src = readFileSync(file, "utf8");
@@ -142,9 +152,14 @@ export function checkA11yContract({
     });
   }
 
-  for (const rel of blockingPrompts) {
+  // Leaving blockingPrompts out means the host has none; an empty list is a list that lost its files.
+  if (blockingPrompts?.length === 0) add(resolve(appRoot), 0, "no-input", "blockingPrompts lists no file");
+  for (const rel of blockingPrompts ?? []) {
     const path = resolve(appRoot, rel);
-    if (!existsSync(path)) continue;
+    if (!existsSync(path)) {
+      add(path, 0, "missing-file", "blocking prompt not found");
+      continue;
+    }
     const source = readFileSync(path, "utf8");
     if (!/aria-live=["{]?["']?assertive/.test(source)) {
       add(path, 0, "blocking-prompt-silent", "run-blocking prompt has no assertive live region");
@@ -166,7 +181,9 @@ export function checkA11yContract({
   }
 
   const cssPath = resolve(appRoot, stylesheet);
-  if (!/:focus-visible/.test(readFileSync(cssPath, "utf8"))) {
+  if (!existsSync(cssPath)) {
+    add(cssPath, 0, "missing-file", "stylesheet not found");
+  } else if (!/:focus-visible/.test(readFileSync(cssPath, "utf8"))) {
     add(cssPath, 0, "missing-focus-visible", `no :focus-visible styling in ${basename(stylesheet)}`);
   }
 
@@ -309,8 +326,8 @@ function dimensionsFromClasses(rawText) {
 const INTERACTIVE_TAG = /^(button|a|input|select)$/;
 
 export function checkTargetSize({ appRoot, floorPx = 24, sources = "src/**/*.tsx" }) {
-  const files = sourcesIn(appRoot, sources);
   const { violations, add } = collector(appRoot);
+  const files = sourcesIn(appRoot, sources, add);
   const exemptions = [];
 
   for (const file of files) {
@@ -374,6 +391,10 @@ export function checkMotion({ appRoot, stylesheet = "src/index.css", sources = "
   const { violations, add } = collector(appRoot);
 
   const cssPath = resolve(appRoot, stylesheet);
+  if (!existsSync(cssPath)) {
+    add(cssPath, 0, "missing-file", "stylesheet not found");
+    return report("motion", violations);
+  }
   const css = readFileSync(cssPath, "utf8");
 
   const mediaIdx = css.indexOf("@media (prefers-reduced-motion: reduce)");
@@ -418,7 +439,7 @@ export function checkMotion({ appRoot, stylesheet = "src/index.css", sources = "
     }
   }
 
-  const files = sourcesIn(appRoot, sources);
+  const files = sourcesIn(appRoot, sources, add);
 
   for (const file of files) {
     const src = readFileSync(file, "utf8");
@@ -530,12 +551,27 @@ function rgbOf(value) {
 }
 
 export function checkContrast({ appRoot, stylesheet, palettes, pairs }) {
-  const css = readFileSync(resolve(appRoot, stylesheet), "utf8");
-  const colourSets = palettes ? JSON.parse(readFileSync(resolve(appRoot, palettes), "utf8")) : {};
+  const { violations, add } = collector(appRoot);
+  const cssPath = resolve(appRoot, stylesheet);
+  const palettePath = palettes ? resolve(appRoot, palettes) : null;
+  if (!pairs?.length) add(resolve(appRoot), 0, "no-input", "pairs lists no colour pair");
+  if (!existsSync(cssPath)) add(cssPath, 0, "missing-file", "stylesheet not found");
+  if (palettePath && !existsSync(palettePath)) add(palettePath, 0, "missing-file", "palettes file not found");
+  if (violations.length) return report("contrast", violations);
+
+  const css = readFileSync(cssPath, "utf8");
+  const colourSets = palettePath ? JSON.parse(readFileSync(palettePath, "utf8")) : {};
+  if (palettePath && Object.keys(colourSets).length === 0) add(palettePath, 0, "no-input", "palettes file lists no palette");
 
   const failures = [];
   let checked = 0;
-  for (const theme of extractThemes(css, colourSets)) {
+  const themes = extractThemes(css, colourSets);
+  for (const [fg, bg, , what] of pairs) {
+    if (!themes.some((theme) => theme.tokens[fg] && theme.tokens[bg])) {
+      add(cssPath, 0, "no-input", `no theme defines both ${fg} and ${bg} (${what})`);
+    }
+  }
+  for (const theme of themes) {
     for (const [fg, bg, floor, what] of pairs) {
       const f = theme.tokens[fg];
       const b = theme.tokens[bg];
@@ -557,6 +593,7 @@ export function checkContrast({ appRoot, stylesheet, palettes, pairs }) {
     }
     return 1;
   }
+  if (violations.length) return report("contrast", violations);
   console.log(`[contrast] ok — ${checked} token pairs clear WCAG AA across all themes`);
   return 0;
 }
@@ -589,6 +626,18 @@ export function checkOrphanModules({ cwd = process.cwd(), src = "src", entries, 
     .filter((f) => /\.tsx?$/.test(f) && existsSync(resolve(cwd, f)));
 
   const fileset = new Set(files);
+
+  const unread = [];
+  if (files.length === 0) unread.push(`src matches no tracked module: ${src}`);
+  if (entry.size === 0) unread.push("entries lists no module");
+  for (const f of entry) if (!fileset.has(f)) unread.push(`entries names no tracked module: ${f}`);
+  // An empty baseline is the normal case; a name in it that is no module is stale.
+  for (const f of known) if (!fileset.has(f)) unread.push(`baseline names no tracked module: ${f}`);
+  if (unread.length > 0) {
+    console.error(`[orphan-modules] FAIL, ${unread.length} input(s) with nothing to check:`);
+    for (const problem of unread) console.error(`  ${problem}`);
+    return 1;
+  }
 
   const imports = new Map();
   for (const f of files) {
@@ -657,9 +706,15 @@ export function checkMarkupContract({ appRoot, tag, surfaces, passed }) {
     return readFileSync(p, "utf8");
   }
 
-  for (const { file, checks } of surfaces) {
+  if (!surfaces?.length) add(resolve(appRoot), 0, "no-input", "surfaces lists no file");
+  for (const { file, checks } of surfaces ?? []) {
     const content = read(file);
-    for (const { needle, allOf = [needle], rule, detail } of checks) {
+    if (!checks?.length) add(resolve(appRoot, file), 0, "no-input", "surface lists no check");
+    for (const { needle, allOf = [needle], rule, detail } of checks ?? []) {
+      if (allOf.length === 0 || allOf.some((wanted) => !wanted)) {
+        add(resolve(appRoot, file), 0, "no-input", `check ${rule} names no text to find`);
+        continue;
+      }
       if (allOf.every((wanted) => content.includes(wanted))) continue;
       const first = allOf.length === 1 ? allOf[0].split("\n")[0] : null;
       const line = first === null ? 0 : content.split("\n").findIndex((l) => l.includes(first)) + 1;
@@ -713,8 +768,7 @@ export function checkColourRoles({ appRoot, tokens, values = {}, aliases = {}, r
     if (theme[name] !== value) add(tokenFile, 0, "colour-roles", `token "${name}" is ${theme[name]}, expected ${value}`);
   }
   const allowed = new Set(allowedFiles);
-  const files = reserved ? sourcesIn(appRoot, sources) : [];
-  if (reserved && files.length === 0) add(resolve(appRoot, "."), 0, "colour-roles", `no source matches ${sources}`);
+  const files = reserved ? sourcesIn(appRoot, sources, add) : [];
   for (const file of files) {
     if (allowed.has(relative(appRoot, file).split(path.sep).join("/"))) continue;
     if (readFileSync(file, "utf8").includes(reserved)) add(file, 0, "colour-roles", `uses ${reserved}, which is reserved`);
