@@ -2,6 +2,7 @@
 
 ## 0.4.1 (unpublished)
 
+- Additive, moved from a host, not compiled: `Origin::of_caller`.
 - Security, additive: `redact::sign_in_codes` finds the sign-in codes of a mail and `redact::mask_values` masks them in each part of it, with every other secret; `redact::SecretScan` looks for a secret in a text that comes in pieces. Not compiled.
 - Security, additive: `redact::redact_window` masks a part of a text with what stands around it in view; `redact::secrets`, `redact::mask`, `redact::visible`, `redact::into_text` and `redact::CONTEXT` for several parts of one text. `redact` keeps its form; it now also masks the key lines before a PEM END marker whose BEGIN was cut off, looks for a PEM block's end over at most 64 KiB, and finds ASCII secrets in text that holds NUL bytes, as UTF-16 does. Written, not run.
 

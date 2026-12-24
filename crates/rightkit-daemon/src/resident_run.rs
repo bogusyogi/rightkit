@@ -75,6 +75,15 @@ impl ResidentSignals {
         self.ready.load(Ordering::SeqCst)
     }
 
+    /// What a doctor reports as `ready` and `reason`: ready once the host is and no request has
+    /// stalled for `stalled_s` seconds.
+    pub fn health(&self, stalled_s: Option<u64>) -> (bool, Option<String>) {
+        (
+            self.ready() && stalled_s.is_none(),
+            stalled_s.map(|secs| format!("engine stalled for {secs} s")),
+        )
+    }
+
     /// A caller's `shutdown` request: logged, passed to `note` and obeyed.
     pub fn shutdown_requested(
         &self,
@@ -420,4 +429,21 @@ pub fn run_resident<A: ResidentApp>(spec: &'static ResidentSpec, app: &mut A) ->
     );
     crate::stop::release_console_hold();
     0
+}
+
+#[cfg(test)]
+mod health_tests {
+    use super::*;
+
+    #[test]
+    fn a_ready_host_is_unready_while_a_request_stalls() {
+        let signals = ResidentSignals::new(StopSource::new());
+        assert_eq!(signals.health(None), (false, None));
+        signals.ready.store(true, Ordering::SeqCst);
+        assert_eq!(signals.health(None), (true, None));
+        assert_eq!(
+            signals.health(Some(31)),
+            (false, Some("engine stalled for 31 s".to_string()))
+        );
+    }
 }

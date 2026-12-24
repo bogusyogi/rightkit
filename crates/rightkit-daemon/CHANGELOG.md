@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.12
+- Additive, moved from a host, not compiled: `resident_run::ResidentSignals::health`, the doctor's ready and reason while a request stalls.
 - Additive, moved from a host: `suite_peer_policy`, `SUITE_MAC_TEAM_ID` and `SUITE_WINDOWS_SIGNER_COMMON_NAME`, the one signer policy for a host that admits only suite-signed peers. Same two signers as before. Not compiled or run.
 
 ## 0.9.11
