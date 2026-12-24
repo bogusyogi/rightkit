@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- The composer's `clear()` also leaves prompt history, so the next arrow key no longer brings the old draft back. Not compiled.
 - **Breaking:** `saveSkill` and `updateMarketplaceSkill` take `expectedFingerprint`; `SkillReadResponse` and `SkillSaveResponse` have `fingerprint`.
 
 - `SkillVersionRecord` has `previousContent`, the text a quarantine replaced.

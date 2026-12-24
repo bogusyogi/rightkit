@@ -60,7 +60,7 @@ export const useComposerStore = create<ComposerStoreState>((set, get) => ({
 
   clear() {
     useReferenceStore.getState().clear();
-    set({ composer: "", attachments: [] });
+    set({ composer: "", attachments: [], promptHistoryIndex: null, promptHistoryDraft: "" });
   },
 
   rememberPrompt(value) {
