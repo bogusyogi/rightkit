@@ -46,26 +46,31 @@ fn is_keeper_header(row: &Row) -> bool {
         })
 }
 
-/// Whether a row names columns: one for the password and one for what it belongs to.
+/// Whether a row names columns: a password and two things it belongs to (one alone can be a
+/// record's own words), or a column of another product's card or identity export.
 fn is_header(row: &Row) -> bool {
     let named = |names: &[&str]| {
-        row.cells.iter().any(|cell| {
-            names
-                .iter()
-                .any(|name| cell.trim().eq_ignore_ascii_case(name))
-        })
+        row.cells
+            .iter()
+            .filter(|cell| {
+                names
+                    .iter()
+                    .any(|name| cell.trim().eq_ignore_ascii_case(name))
+            })
+            .count()
     };
-    named(&["password", "pwd", "login_password"])
-        && named(&[
-            "title",
-            "name",
-            "url",
-            "login",
-            "username",
-            "login name",
-            "login_username",
-            "web site",
-        ])
+    let belongs_to = named(&[
+        "title",
+        "name",
+        "url",
+        "login",
+        "username",
+        "login name",
+        "login_username",
+        "web site",
+    ]);
+    (named(&["password", "pwd", "login_password"]) > 0 && belongs_to > 1)
+        || named(&["cc_number", "issue_date"]) > 0
 }
 
 fn is_http(cell: &str) -> bool {
@@ -260,6 +265,7 @@ mod tests {
             "Title,Login,Password,URL,Notes\nExample,ada,pw-made-up,https://example.com,\n",
             "\"url\",\"username\",\"password\",\"httpRealm\",\"formActionOrigin\",\"guid\"\n",
             "Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\n",
+            "type,account_name,account_holder,cc_number,code,expiration_month\n",
             "Example,ada,pw-made-up,https://example.com,\n",
             "Example,ada,pw-made-up,https://example.com,,\n",
         ] {
