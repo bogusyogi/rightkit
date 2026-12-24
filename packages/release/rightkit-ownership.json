@@ -4995,6 +4995,17 @@
       ]
     },
     {
+      "package": "rightkit-social-triggers",
+      "capability": "social-triggers",
+      "summary": "Engagement-triggered actions: comment-keyword rules, proposals a person approves, per-account approval pacing and outcome recording, over host store, text gate and private-reply ports.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-speech-client",
       "capability": "shared-speech-service",
       "summary": "Client and contract for the Orthic Labs shared speech service (one resident engine per machine), built on rightkit-daemon. Wire-compatible with HeardRight's v1 host.",

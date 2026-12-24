@@ -14065,6 +14065,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-social-triggers"
+version = "0.1.0"
+dependencies = [
+ "rightkit-channel-memory",
+ "rightkit-fs",
+ "rightkit-social-inbox",
+ "rightkit-social-publish",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-speech-client"
 version = "0.5.5"
 dependencies = [
