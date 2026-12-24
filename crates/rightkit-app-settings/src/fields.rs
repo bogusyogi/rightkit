@@ -139,6 +139,23 @@ impl Bounds {
     }
 }
 
+/// A change sent from elsewhere as a setter's argument, without document bounds: a list keeps
+/// its text items and drops the rest.
+pub fn change_arg(value: &Value) -> CommandArg {
+    match value {
+        Value::String(text) => CommandArg::Text(text.clone()),
+        Value::Number(number) => number.as_f64().map_or(CommandArg::Null, CommandArg::Number),
+        Value::Array(items) => CommandArg::List(
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect(),
+        ),
+        Value::Bool(flag) => CommandArg::Bool(*flag),
+        _ => CommandArg::Null,
+    }
+}
+
 pub fn integer(value: &Value) -> Result<i64, ParseError> {
     match value {
         Value::Number(number) => number

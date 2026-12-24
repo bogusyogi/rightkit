@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Additive (feature `project`): `project` module for HTML composition projects, with templates supplied by the host. `scaffold` writes `index.html` and `meta.json` (one-pass `{{id}}` fill, so a value is never filled again; overwrite guard; atomic writes), `plan` returns the render plan (sizes 16-7680 as the renderer accepts, network and device paths refused by text, paths contained in the project folder, including rooted paths on Windows), and `scan::parse_tags` is the tolerant tag scanner. Written, not compiled.
+
 ## 0.4.2
 
 - Additive (feature `encode`): `EncodeOverrides { vp9_crf, audio_codec }` with `render_with_overrides` and `render_with_fallback_overrides`, so a `RenderJob` render can set the VP9 CRF and use Opus audio (bogusyogi/rightkit#803). `RenderJob`, `render` and `render_with_fallback` and their defaults are unchanged.

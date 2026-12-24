@@ -11,6 +11,7 @@
 - `win::read_path_bufs`, `win::read_image`, `win::bmp_file`, `win::Offered`/`win::offered`, `drag::drag_paths` and `drag::drag_text`. Moved from Pulse's `windows/src/send_sys.rs` and `send_drag.rs`. Not compiled.
 - Additive, moved from a host. `strip`: `StripScroll` (scroll position of a strip of equal cards: clamp, reveal the selected card, wheel) and `StripGeometry` (run, limit, step, selection move). Not compiled or run.
 - `win::set_paths` and `win::hdrop_bytes` take any `AsRef<OsStr>` paths (`String` as before, or `PathBuf`), so a path that is not valid Unicode is written unchanged.
+- Additive, moved from a host. `win::OpenRules` (one-act clipboard opens with the host's retries, size limit and picture folder) and `shelf::file_rows`. Not compiled or run.
 
 ## 0.4.2
 
