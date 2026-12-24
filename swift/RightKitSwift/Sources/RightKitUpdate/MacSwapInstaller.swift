@@ -219,6 +219,14 @@ public struct MacSwapInstaller: Sendable {
         }
     }
 
+    /// A new empty folder in the temporary folder, named `prefix` and a UUID.
+    public static func makeWorkDirectory(prefix: String) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(prefix)\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
     /// `CFBundleShortVersionString+CFBundleVersion`, read from disk (not from a cached `Bundle`).
     public static func buildKey(of bundle: URL) -> String? {
         let plist = bundle.appendingPathComponent("Contents/Info.plist")

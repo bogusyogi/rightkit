@@ -2,6 +2,7 @@
 
 ## 0.1.4
 
+- Windows: `hello_key` no longer replaces a Windows Hello key. A failed or unreadable `remote.owner.key.status`, or a key Windows cannot open, is now an error (it read as "no key", and `proof` then created a new key over the enrolled one). `proof` creates a key only when Windows says there is none, and enrols the key this computer already holds when the engine does not list it. `bind_key` returns the status error instead of `no_key`. Written, not compiled.
 - Verification now goes through `rightkit-credentials` `os_auth`. macOS offers the account password and Apple Watch as well as Touch ID; only a person's own cancel is `Ok(false)` (a failed, locked-out or timed-out check is now an error); a second call while a prompt is open is refused; nothing is prompted while `RIGHTKIT_NO_KEYCHAIN` is set; on Windows a given owner window no longer falls back to a prompt with no owner.
 
 ## 0.1.3

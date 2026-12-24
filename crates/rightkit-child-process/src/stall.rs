@@ -105,7 +105,7 @@ pub struct Cooldown {
 }
 
 impl Cooldown {
-    pub fn new(every: Duration) -> Self {
+    pub const fn new(every: Duration) -> Self {
         Self { every, last: None }
     }
     /// True (and records `now`) when the action may run.

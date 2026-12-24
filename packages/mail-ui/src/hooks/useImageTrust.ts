@@ -4,13 +4,11 @@
 import { useCallback } from "react";
 import { useAppStore } from "../store/index.js";
 import { setPref } from "../lib/preferences.js";
-import { resolveImageRule, emailDomain, type ImageRule } from "../lib/imageTrust.js";
+import { emailDomain, type ImageRule } from "../lib/imageTrust.js";
 
-function applyRule(rule: ImageRule | null) {
-  const s = useAppStore.getState();
-  if (rule === "show") s.setShowImages(true);
-  else if (rule === "block") s.setShowImages(false);
-  else s.setShowImages(s.imagePolicy);
+/** A rule just changed: it decides again, over what was chosen for the open conversation. */
+function applyRules() {
+  useAppStore.getState().setShowImages(null);
 }
 
 export function useImageTrust() {
@@ -24,7 +22,7 @@ export function useImageTrust() {
     else delete next[key];
     s.setSenderImageTrust(next);
     setPref("senderImageTrust", next);
-    applyRule(resolveImageRule(addr, next, s.domainImageTrust));
+    applyRules();
   }, []);
 
   /** Set (or clear) a domain-level rule; sender rules win ties. */
@@ -37,7 +35,7 @@ export function useImageTrust() {
     else delete next[domain];
     s.setDomainImageTrust(next);
     setPref("domainImageTrust", next);
-    applyRule(resolveImageRule(addr, s.senderImageTrust, next));
+    applyRules();
   }, []);
 
   return { setSenderImageRule, setDomainImageRule };

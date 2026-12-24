@@ -29,8 +29,9 @@
 //! provider not configured.
 //!
 //! Pricing: `estimate_usd` has no key parameter in the `Provider` trait, so it reads a positive `params.estimate_usd`
-//! (stamped by the caller from [`Higgsfield::quote_usd`]) or else asks the estimate endpoint with the key found in the
-//! process environment. With neither it returns `price_unknown`; nothing is hard-coded.
+//! (stamped by the caller from [`Higgsfield::quote_usd`]) or else asks the estimate endpoint with the key of the
+//! host's [`crate::Context::production`] (its credential store, then the environment). With neither it returns
+//! `price_unknown`; nothing is hard-coded.
 use super::{
     request_may_have_reached, status_may_have_run, unknown_outcome, Durations, GenRequest, Kind,
     ModelInfo, Output, PollOutcome, Provider, ProviderError, SubmitOutcome,
@@ -122,6 +123,32 @@ impl Higgsfield {
             _ => Err(ProviderError::new(
                 "price_unknown",
                 "higgsfield estimate reply had no usable usd price",
+                false,
+            )),
+        }
+    }
+
+    /// The price: the caller's `params.estimate_usd`, else the estimate endpoint with `ctx`'s key.
+    fn estimate_in(
+        &self,
+        ctx: &crate::Context,
+        env: crate::credentials::EnvReader,
+        req: &GenRequest,
+    ) -> Result<f64, ProviderError> {
+        plan(req)?;
+        if let Some(u) = req.params.get("estimate_usd").and_then(Value::as_f64) {
+            if u.is_finite() && u > 0.0 && u <= MAX_ESTIMATE_USD {
+                return Ok(u);
+            }
+            return Err(bad("params.estimate_usd must be a positive price"));
+        }
+        let key = crate::credentials::get_with_env(ctx, "higgsfield", env)
+            .map_err(|e| ProviderError::new("price_unknown", e.message, false))?;
+        match key {
+            Some(key) => self.quote_usd(req, &key),
+            None => Err(ProviderError::new(
+                "price_unknown",
+                "higgsfield prices come from its estimate endpoint, which needs the API key",
                 false,
             )),
         }
@@ -501,21 +528,11 @@ impl Provider for Higgsfield {
     }
 
     fn estimate_usd(&self, req: &GenRequest) -> Result<f64, ProviderError> {
-        plan(req)?;
-        if let Some(u) = req.params.get("estimate_usd").and_then(Value::as_f64) {
-            if u.is_finite() && u > 0.0 && u <= MAX_ESTIMATE_USD {
-                return Ok(u);
-            }
-            return Err(bad("params.estimate_usd must be a positive price"));
-        }
-        match crate::credentials::env_key(&|k| std::env::var(k).ok(), "higgsfield") {
-            Some(key) => self.quote_usd(req, &key),
-            None => Err(ProviderError::new(
-                "price_unknown",
-                "higgsfield prices come from its estimate endpoint, which needs the API key",
-                false,
-            )),
-        }
+        self.estimate_in(
+            &crate::Context::production(),
+            &|k| std::env::var(k).ok(),
+            req,
+        )
     }
 
     fn submit(&self, req: &GenRequest, api_key: &str) -> Result<SubmitOutcome, ProviderError> {
@@ -658,6 +675,46 @@ mod tests {
         assert!(check_key("id:secret").is_ok());
         assert!(check_key("secret-only").is_err());
         assert!(check_key(":x").is_err());
+    }
+
+    #[test]
+    fn a_stored_key_prices_the_request() {
+        use crate::credentials::CredentialSource;
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let h = Higgsfield::new(&format!("http://{}", listener.local_addr().unwrap()));
+        // A loopback estimate endpoint: read the whole request, answer one price.
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let (mut seen, mut chunk) = (Vec::new(), [0u8; 4096]);
+            loop {
+                let n = stream.read(&mut chunk).unwrap();
+                seen.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&seen).to_ascii_lowercase();
+                if n == 0 || (text.contains("\r\n\r\n") && text.ends_with('}')) {
+                    break;
+                }
+            }
+            let body = r#"{"usd":"0.094"}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            String::from_utf8_lossy(&seen).into_owned()
+        });
+        let creds = std::sync::Arc::new(crate::test_store::MemCreds::new());
+        let ctx = crate::Context::new(std::env::temp_dir().join("rightkit-higgsfield-unused"))
+            .with_credentials(creds.clone());
+        let r = req(KLING_STD_T2V, Kind::Video, json!({}));
+        assert_eq!(
+            h.estimate_in(&ctx, &|_| None, &r).unwrap_err().code,
+            "price_unknown"
+        );
+        creds.set("higgsfield", "id:secret").unwrap();
+        assert_eq!(h.estimate_in(&ctx, &|_| None, &r).unwrap(), 0.094);
+        assert!(server.join().unwrap().contains("Key id:secret"));
     }
 
     #[test]

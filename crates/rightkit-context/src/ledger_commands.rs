@@ -20,7 +20,6 @@ const SCHEMA_LEDGER_OUTLINE: &str = "membrane.ledger.outline.v1";
 const SCHEMA_LEDGER_READ: &str = "membrane.ledger.read.v1";
 const MAX_HITS: usize = 100;
 const CANDIDATE_POOL: usize = 100;
-const POOL_MULTIPLIER: usize = 8;
 
 pub fn run(command: &LedgerCommand, roots: EnrolledRoots<'_>) -> DispatchOutcome {
     match command {
@@ -152,32 +151,15 @@ fn search(args: &LedgerSearchArgs, roots: EnrolledRoots<'_>) -> DispatchOutcome 
         Ok(db) => db,
         Err(outcome) => return outcome,
     };
-    let max_pool = args.limit * POOL_MULTIPLIER;
-    let mut pool = if args.literal {
+    let pool = if args.literal {
         CANDIDATE_POOL
     } else {
         args.limit
     };
-    let candidates = loop {
-        let candidates = match doc_spine::recall(&db, &args.query, pool) {
-            Ok(hits) => hits,
-            Err(error) if is_busy_text(&error) => {
-                return refusal(SCHEMA_LEDGER_SEARCH, "busy", &error)
-            }
-            Err(error) => return DispatchOutcome::UserError(format!("ledger search: {error}")),
-        };
-        if args.literal
-            || candidates.len() < pool
-            || pool >= max_pool
-            || candidates
-                .iter()
-                .filter(|hit| in_root(&db, &root_key, &hit.doc_id))
-                .count()
-                >= args.limit
-        {
-            break candidates;
-        }
-        pool = (pool * 2).min(max_pool);
+    let candidates = match doc_spine::recall_in_root(&db, &args.query, &root_key, pool) {
+        Ok(hits) => hits,
+        Err(error) if is_busy_text(&error) => return refusal(SCHEMA_LEDGER_SEARCH, "busy", &error),
+        Err(error) => return DispatchOutcome::UserError(format!("ledger search: {error}")),
     };
     let mut hits = Vec::new();
     for hit in candidates

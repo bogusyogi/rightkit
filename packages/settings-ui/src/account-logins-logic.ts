@@ -127,6 +127,36 @@ export function readingAge(lastReadAt: string, nowMs: number): { unit: "minutes"
   return { unit: "days", value: Math.floor(minutes / 1440) };
 }
 
+/** How fresh an account's reading is: why the last one failed (`at` is epoch seconds), or its age; null when there is nothing to say. */
+export function accountFreshness(account: Account, nowMs: number): { failed: string; at: number | null } | { failed: null; age: NonNullable<ReturnType<typeof readingAge>> } | null {
+  if (account.needsRenewal) return null;
+  if (account.lastError) {
+    const at = account.lastReadAt ? Date.parse(account.lastReadAt) : NaN;
+    return { failed: account.lastError, at: Number.isNaN(at) ? null : at / 1000 };
+  }
+  const age = account.lastReadAt ? readingAge(account.lastReadAt, nowMs) : null;
+  return age && { failed: null, age };
+}
+
+/** The accounts that were ever read or are signed in now, and those never seen. */
+export function splitSeen(accounts: readonly ClaudeAccount[]): { seen: ClaudeAccount[]; unseen: ClaudeAccount[] } {
+  const isSeen = (account: ClaudeAccount) => account.active || account.capturedAt != null;
+  return { seen: accounts.filter(isSeen), unseen: accounts.filter((account) => !isSeen(account)) };
+}
+
+/** A usage window now: `live` until it resets. */
+export function windowState(window: ClaudeWindow | undefined): { state: "live" | "reset" | "none"; left: ReturnType<typeof timeLeft>; percent: number } {
+  const left = window ? timeLeft(window.resetsAt) : null;
+  const percent = window ? Math.round(Math.min(Math.max(window.usedFraction, 0), 1) * 100) : 0;
+  return { state: left ? "live" : window ? "reset" : "none", left, percent };
+}
+
+/** Another computer's reading of an account in whole numbers; `minutes` is its age, null when unknown. */
+export const elsewhereReading = (account: ComputerClaudeUsage["claudeAccounts"][number]) => ({
+  limits: account.limits.map((limit) => ({ label: limit.label, percent: Math.round(limit.used_percent) })),
+  minutes: account.age_seconds === null ? null : Math.floor(account.age_seconds / 60),
+});
+
 /** The name field of an account: it follows the stored name until edited, and only a changed name is saved. */
 export function useAccountRename(name: string, rename: (name: string) => void) {
   const [editing, setEditing] = useState(false);

@@ -9,6 +9,45 @@ export interface FactQuestion {
   key: string;
 }
 
+export interface FactProfileStatus {
+  enabled: boolean;
+  switches: { health: boolean; money: boolean };
+  entries?: number;
+  stale?: number;
+  proposals?: number;
+}
+
+export interface FactEntry {
+  id: string;
+  area: string;
+  key: string;
+  value: string;
+  source: string;
+  sourceRef: string;
+  trueFrom: string | null;
+  state: "confirmed" | "proposed" | "stale";
+  sensitivity: string;
+  reviewBy: string | null;
+  history: { value: string }[];
+}
+
+export interface FactProposal extends FactEntry {
+  proposalId: string;
+}
+
+export interface FactList {
+  entries: FactEntry[];
+  proposals: FactProposal[];
+  switches: { health: boolean; money: boolean };
+}
+
+export interface FactPrompt extends FactQuestion {
+  prompt: string | null;
+  reason: "unanswered" | "stale";
+  current: string | null;
+  proposals: { proposalId: string; value: string; source: string }[];
+}
+
 export interface FactFiling {
   request: string;
   summary: string;
@@ -35,6 +74,16 @@ export interface FactProfileMessages {
 }
 
 export const factId = (question: FactQuestion): string => `${question.area}/${question.key}`;
+
+/** The facts held, by area, in the order the areas first appear. */
+export function factsByArea(entries: readonly FactEntry[]): [string, FactEntry[]][] {
+  const areas = new Map<string, FactEntry[]>();
+  for (const entry of entries) areas.set(entry.area, [...(areas.get(entry.area) ?? []), entry]);
+  return [...areas];
+}
+
+/** The name of an area the host has no word for. */
+export const areaName = (slug: string): string => slug.charAt(0).toUpperCase() + slug.slice(1);
 
 /** Asks for the answer to every waiting request. A failed read is asked again on the next run. */
 export function checkFilings(

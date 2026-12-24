@@ -11,6 +11,11 @@ public enum StorageDuplicateRules {
         }
     }
 
+    /// How many copies could go.
+    public static func extraCount(_ groups: [StorageDuplicateGroup]) -> Int {
+        groups.reduce(0) { $0 + $1.extras.count }
+    }
+
     /// The bytes that moving the extras of these groups would free.
     public static func reclaimable(_ groups: [StorageDuplicateGroup]) -> Int64 {
         groups.reduce(Int64(0)) { $0 + Int64($1.extras.count) * $1.size_bytes }

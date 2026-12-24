@@ -83,3 +83,19 @@ export function resolveImageRule(
   const domain = emailDomain(addr);
   return senderRules[addr] ?? senderRules[key] ?? (domain ? domainRules[domain] : undefined) ?? null;
 }
+
+/** Whether one message's remote images load: what the reader chose for the open conversation, else
+ *  the rule for that message's sender, else the policy. */
+export function imagesShownFor(
+  state: {
+    showImages: boolean | null;
+    imagePolicy: boolean;
+    senderImageTrust: Record<string, ImageRule>;
+    domainImageTrust: Record<string, ImageRule>;
+  },
+  from: string,
+): boolean {
+  if (state.showImages !== null) return state.showImages;
+  const rule = resolveImageRule(from, state.senderImageTrust, state.domainImageTrust);
+  return rule ? rule === "show" : state.imagePolicy;
+}

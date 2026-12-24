@@ -2144,6 +2144,7 @@
         "./inbox",
         "./labels",
         "./levels",
+        "./memoryEngine",
         "./metrics",
         "./monitorModel",
         "./needsYou",
@@ -3750,7 +3751,7 @@
       "pkId": "PK85",
       "id": "ci/consumers/rightkit-context-core/src/main.rs",
       "files": {
-        "Cargo.toml": "639ad9ac257b47161dd4bf889dc43e3305a47fd3a464e59beb8bdc3fd5534b24",
+        "Cargo.toml": "1bd1b965a2076b82cfd57438b0cce130a5b352ac0f25306f2635da015c2f16e9",
         "README.md": "2d88a97c604b733cda0c7b9c16e03adf5c4e04412ba9c9587d107049499a7df3",
         "src/main.rs": "53e9982f855344b26fb515b929d9a03103e14e674a6a0ca39c0dbb2adeecad01"
       }
@@ -4050,7 +4051,7 @@
       "pkId": "PK120",
       "id": "ci/consumers/rightkit-text-polish/src/main.rs",
       "files": {
-        "Cargo.toml": "e87ffa4707d29b3d3d9eaed50095c1cef3ea9e4c7332a9554826ef48c92d2418",
+        "Cargo.toml": "abdc96ed59d539d6c70a0270e51ccaa254c93aec940eecce3d68ef76a8053642",
         "README.md": "d515951235d11b8f43da37d3a6a7f985ab3543d8a9d36605c18077f703569411",
         "src/main.rs": "b8a75a1cd619f5c93075e4ae20da2184e52cc09c3f4a5b8ec84a243dd60dc4c9"
       }
@@ -4122,7 +4123,7 @@
       "pkId": "PK255",
       "id": "ci/consumers/rightkit-ai-keys/src/main.rs",
       "files": {
-        "Cargo.toml": "c4aede1415a1d6555dead85c6c4f7313652c9ae827de0129bf0d8aed10c30d04",
+        "Cargo.toml": "d437b4b777113f1b8c3f0975c6bfb3b2e85ed5af2dfae41925122d8ff7aefba6",
         "README.md": "969c6d39fd38a65bf266fa311e44e4f1801211851640317be94ac692e522aee5",
         "src/main.rs": "c9567fdecec000edf806ec458059eba29045f3fd768af8e4e1aa71c5354acbce"
       }
@@ -5192,6 +5193,15 @@
         "Cargo.toml": "140d9205f604f3be85b85dce68f7661784ca00bc612947b55bfcddd6b4fa219e",
         "README.md": "6d4523c845818e68730b804e5834d792afa158ad68cfd03568b703cd99f89f46",
         "src/main.rs": "05d2368f59e75c6c88ec44d4163c69434a61439e156ba169e481e920362c3da2"
+      }
+    },
+    "rightkit-device-link-host": {
+      "pkId": "PK296",
+      "id": "ci/consumers/rightkit-device-link-host/src/main.rs",
+      "files": {
+        "Cargo.toml": "8577dce8b998895ac2e4a3c58f8e5e8178dd3c70d9679d80497879a968f56b01",
+        "README.md": "dc58e116c0bbae8481e3866ede790db147cd20aa4155619cfe42872ea9f3531d",
+        "src/main.rs": "27437b51c3ea9627018c9194fce3739e1dfe28d1b782b282b2fdb4c8b3bb2fa5"
       }
     }
   }

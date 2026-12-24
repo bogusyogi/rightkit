@@ -1,5 +1,7 @@
 mod backfill;
 pub(crate) use backfill::*;
+mod label_refresh;
+pub(crate) use label_refresh::*;
 mod outbox;
 pub(crate) use outbox::*;
 // Background sync scheduler. A single tokio task polls the connected accounts on

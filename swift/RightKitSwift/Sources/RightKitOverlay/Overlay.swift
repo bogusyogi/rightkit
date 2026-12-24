@@ -530,6 +530,12 @@ open class RightKitOverlayPanel: NSPanel {
             .contains(windowPoint: point, windowHeight: frame.height)
     }
 
+    /// Where the pointer is in the panel, measured from its top left corner.
+    public var pointerFromTopLeft: CGPoint {
+        let mouse = NSEvent.mouseLocation
+        return CGPoint(x: mouse.x - frame.minX, y: frame.maxY - mouse.y)
+    }
+
     /// Makes the whole panel transparent to the mouse (`true`) or interactive (`false`). The
     /// default panel is interactive. Assigning only on change avoids re-sending the window's event
     /// mask to WindowServer when the value is unchanged, which matters when called per mouse event.
@@ -637,7 +643,10 @@ public final class RightKitOverlayContentView: NSView {
 @MainActor
 public final class RightKitOverlayPointerTracker {
     private weak var panel: RightKitOverlayPanel?
-    private let pollInterval: TimeInterval
+    /// May change while running: a slower poll while nothing is near the pointer.
+    public var pollInterval: TimeInterval {
+        didSet { if pollInterval != oldValue, timer != nil { startPolling() } }
+    }
     private let onPointer: (@MainActor (CGPoint) -> Void)?
     /// False for a tracker built without a panel: it then runs until stopped instead of stopping
     /// itself when the (absent) panel is gone.
@@ -692,12 +701,17 @@ public final class RightKitOverlayPointerTracker {
             MainActor.assumeIsolated { self?.tick() }
             return event
         }
+        startPolling()
+        tick()
+    }
+
+    private func startPolling() {
+        timer?.invalidate()
         let timer = Timer(timeInterval: pollInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
-        tick()
     }
 
     /// Idempotent: removes both monitors and the timer.
@@ -718,14 +732,27 @@ public final class RightKitOverlayPointerTracker {
 }
 
 extension RightKitOverlayDisplays {
+    /// The display id of `screen`, or a number made from its origin when macOS gives none.
+    @MainActor
+    public static func id(of screen: NSScreen) -> RightKitOverlayDisplayID {
+        if let number = number(of: screen) { return number }
+        let origin = screen.frame.origin
+        return CGDirectDisplayID(truncatingIfNeeded: Int(origin.x) * 31 + Int(origin.y))
+    }
+
+    @MainActor
+    private static func number(of screen: NSScreen) -> RightKitOverlayDisplayID? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)
+            .map { CGDirectDisplayID($0.uint32Value) }
+    }
+
     /// The attached screens that have a display id, in `NSScreen.screens` order.
     @MainActor
     public static func current() -> [RightKitOverlayDisplay] {
         NSScreen.screens.compactMap { screen in
-            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-            else { return nil }
-            return RightKitOverlayDisplay(id: CGDirectDisplayID(number.uint32Value),
-                                          frame: screen.frame, visibleFrame: screen.visibleFrame)
+            number(of: screen).map {
+                RightKitOverlayDisplay(id: $0, frame: screen.frame, visibleFrame: screen.visibleFrame)
+            }
         }
     }
 }

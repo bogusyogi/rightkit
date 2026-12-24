@@ -67,7 +67,14 @@ pub(super) fn gmail_delete_label(ctx: &EngineCtx, params: Value) -> Result<Value
             &secret,
             &refresh,
             &p.label_id,
-        ))
+        ))?;
+        // Gmail has deleted it. A row that cannot be removed here goes with the next label refresh.
+        if let Err(e) = write_op(ctx, "forget_label", |c| {
+            db::forget_label(c, &p.account_id, &p.label_id)
+        }) {
+            crate::write_perf_diag(&format!("forget_label_failed reason={e}"));
+        }
+        Ok(())
     })())
 }
 

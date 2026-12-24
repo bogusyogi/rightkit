@@ -218,6 +218,24 @@ export function createI18n<C extends Catalog>(english: C, options: I18nOptions<C
 
   function useI18n(): I18nValue<C> { return useContext(Context); }
 
+  /** Shows the host's stored language choice, a tag or "system"; the default language when it names none. Nothing until it is known. */
+  function useLocaleChoice(choice: unknown, onError: (cause: unknown) => void): void {
+    const { setLocale } = useI18n();
+    const failed = useRef(onError);
+    failed.current = onError;
+    useEffect(() => {
+      if (typeof choice !== "string") return;
+      const locale = normalizeLocale(choice === "system" ? navigator.language : choice) ?? defaultLocale;
+      setLocale(locale).catch((cause) => failed.current(cause));
+    }, [choice, setLocale]);
+  }
+
+  /** The tag for dates and numbers: the system's full regional tag while it is of the shown language, else the shown language. */
+  const dateLocale = (): Locale => {
+    const lang = document.documentElement.lang;
+    return normalizeLocale(navigator.language) === lang ? navigator.language : lang;
+  };
+
   /**
    * Synchronous lookup for code outside React (command handlers, plain modules). Reads only the
    * catalogs already loaded (the default locale, plus every locale passed to `loadLocale` or set
@@ -233,5 +251,5 @@ export function createI18n<C extends Catalog>(english: C, options: I18nOptions<C
   };
   const isLoaded = (locale: Locale): boolean => catalogs.has(locale);
 
-  return { Provider, I18nProvider: Provider, useI18n, loadLocale: load, mergeCatalog: (override: unknown) => mergeCatalog(english, override), defaultLocale, t, isLoaded, locales, normalizeLocale };
+  return { Provider, I18nProvider: Provider, useI18n, useLocaleChoice, dateLocale, loadLocale: load, mergeCatalog: (override: unknown) => mergeCatalog(english, override), defaultLocale, t, isLoaded, locales, normalizeLocale };
 }

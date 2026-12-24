@@ -4,6 +4,9 @@
 - Fix: an unfinished "Download all mail" kept its page token across a full sync, so it finished as complete without the bodies of the mail that sync stored as headers. A full sync now restarts the walk from the newest mail, also for a page already in flight. Not compiled. (audit rightkit-005-4)
 - Fix: a photo with an EXIF orientation showed sideways once cached: the re-encode dropped the tag without applying it. Images cached before this stay as they are until evicted or cleared. Not compiled. (audit rightkit-005-2)
 - Fix: a label change overtook an older queued one of the same thread, and the older one, replayed later, undid it. It is now queued behind the older one, and after a 5xx or a refusal the queue leaves that thread's later changes for the next pass. Not compiled. (audit rightkit-005-1)
+- Fix: with more than 100 outbox rows a due message could stay unsent; the drains now read every row. Not compiled. (audit viewright-004-4)
+- Fix: a label deleted in Gmail or in the app stayed listed. The label list is now read again every 15 minutes, and a label deleted in the app is removed at once. Not compiled. (audit viewright-004-7)
+- Added: `people.merge_contacts` (account, contact, duplicates). `people.update_contact` keeps the labels of numbers and addresses. Not compiled. (audit 029-1)
 - Fix: `workspace.update_event` takes only the changed fields (`EventPatch`). Editing an event emptied its description and location on Google.
 - Fix: queuing or scheduling a message and removing its local copy is one transaction. A copy that cannot be removed answers `not queued`; it used to stay beside the queued message. (bogusyogi/mailright#81)
 

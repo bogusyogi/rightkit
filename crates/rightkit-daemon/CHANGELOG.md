@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.9.11
+- Additive, moved from a host: `host_link::HostLink`, a program's calls to its own host (checked executable, kept poll connection, unreachable, unknown or refused), and `WindowsPublisherRefusal::reason_code`. Not compiled.
+- Additive, moved from a host: `instance_mutex::is_restricted_path`. Not compiled.
 - Additive, moved from a host, not compiled: `helper_status::HelperStatus`, one status line for a helper and a watch that reports its changes.
 - Windows `instance_mutex::InstanceLock::acquire_newest_wins`: asks the window of an older copy to close and waits for the lock. Moved from a host. Not compiled.
 - Windows `ui_records`: finding the UI executable, reading state records, the relay heartbeat and a stalled engine phase for a `UiSupervisor` host. Moved from a host. Not compiled.

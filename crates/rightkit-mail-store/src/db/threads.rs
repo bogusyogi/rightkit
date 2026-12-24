@@ -263,6 +263,8 @@ pub struct MessageView {
     pub auth: Option<rightkit_mail::trust::AuthStatus>,
     /// The account's own unsent draft (Gmail DRAFT label).
     pub draft: bool,
+    /// Gmail's SENT label: the account itself sent it. A From address proves no such thing.
+    pub sent: bool,
 }
 
 pub fn get_thread_messages(
@@ -285,7 +287,8 @@ pub fn get_thread_messages(
            ) THEN 1 ELSE 0 END AS is_html,
            m.has_attachments, m.auth_results,
            EXISTS(SELECT 1 FROM json_each(COALESCE(m.label_ids, '[]')) WHERE value='DRAFT') AS draft,
-           m.snippet
+           m.snippet,
+           EXISTS(SELECT 1 FROM json_each(COALESCE(m.label_ids, '[]')) WHERE value='SENT') AS sent
          FROM messages m
          WHERE m.account_id=?1 AND m.thread_id=?2
          ORDER BY m.internal_date ASC",
@@ -314,6 +317,7 @@ pub fn get_thread_messages(
                     .as_deref()
                     .map(rightkit_mail::trust::parse_auth_results),
                 draft: r.get::<_, i64>(14)? != 0,
+                sent: r.get::<_, i64>(16)? != 0,
             })
         },
     )

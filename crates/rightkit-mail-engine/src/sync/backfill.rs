@@ -7,7 +7,7 @@ const CONTACTS_SYNC_INTERVAL_MS: i64 = 6 * 60 * 60 * 1000; // 6h
 const REPAIR_CHUNK_PAUSE: std::time::Duration = std::time::Duration::from_millis(5);
 
 /// Log why a step stopped. A locked database is expected and is not logged.
-fn note_store_error(step: &str, error: &str) {
+pub(super) fn note_store_error(step: &str, error: &str) {
     if !crate::db_gate::is_locked_error(error) {
         crate::write_perf_diag(&format!("SYNC {step}_failed reason={error}"));
     }

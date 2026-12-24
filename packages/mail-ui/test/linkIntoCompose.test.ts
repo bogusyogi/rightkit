@@ -1,0 +1,31 @@
+// A link from a workspace view when no message is open.
+import test from "node:test";
+import assert from "node:assert/strict";
+
+test("a Drive link opens a new message that holds a link, not its source", async () => {
+  const stored = new Map<string, string>();
+  const scope = globalThis as unknown as { window?: unknown; localStorage?: unknown };
+  const before = { window: scope.window, localStorage: scope.localStorage };
+  scope.localStorage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+    removeItem: (key: string) => void stored.delete(key),
+  };
+  scope.window = { localStorage: scope.localStorage, addEventListener: () => {}, matchMedia: () => ({ matches: false, addEventListener: () => {} }) };
+  try {
+    const { useAppStore } = await import("../src/store/index");
+    const { mailWorkspaceHost } = await import("../src/workspaceHost");
+    const opened: { bodyHtml?: string; body: string }[] = [];
+    useAppStore.setState({
+      compose: null,
+      activeAccount: "me@example.com",
+      aliasSigs: { "me@example.com": "" },
+      openDraft: (draft) => void opened.push(draft),
+    });
+    mailWorkspaceHost.linkIntoCompose('<a href="https://example.com/f">file</a>');
+    assert.equal(opened[0].bodyHtml, '<a href="https://example.com/f">file</a><br><br>');
+    assert.ok(!opened[0].body.includes("<a"));
+  } finally {
+    Object.assign(scope, before);
+  }
+});

@@ -26,6 +26,8 @@ pub mod dictation_tray;
 pub mod engine_cache;
 pub mod file_transcribe;
 pub mod hotkey_gates;
+#[cfg(feature = "tauri")]
+pub mod launch_notices;
 pub mod model_update_prompt_events;
 pub mod onboarding_gates;
 pub mod onboarding_hotkeys;
@@ -33,9 +35,12 @@ pub mod pill_looks;
 #[cfg(feature = "tauri")]
 pub mod renderer_events;
 pub mod settings_effects;
+pub mod settings_import;
 pub mod settings_policy;
 #[cfg(feature = "tauri")]
 pub mod shell_events;
+#[cfg(all(feature = "tauri", target_os = "windows"))]
+pub mod user_hotkeys;
 pub mod vocabulary_commands;
 pub mod whisper_host;
 

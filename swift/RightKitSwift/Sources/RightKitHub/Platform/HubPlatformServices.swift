@@ -124,7 +124,12 @@ public protocol HubPlatformServices: Sendable {
     /// Asks the user to choose one installed app and returns its id and name, or nil when the user
     /// cancels. Throws `HubPlatformError.unsupported` where the platform has no app chooser, and
     /// `HubPlatformError.failed` when the chosen app has no id.
-    func chooseApp(prompt: String) async throws -> HubChosenApp?
+    /// - Parameter button: The word on the panel's confirm button.
+    func chooseApp(prompt: String, button: String) async throws -> HubChosenApp?
+
+    /// Asks the user to choose existing files and returns their absolute paths, empty when the user
+    /// cancels. Throws `HubPlatformError.unsupported` where the platform has no file chooser.
+    func chooseFiles(multiple: Bool) async throws -> [String]
 
     /// Decodes image bytes (PNG, JPEG, GIF, WebP where the platform reads them) into an image the
     /// hub can draw, never larger than `maxPixel` on its longest side and never scaled up. Returns
@@ -147,7 +152,15 @@ public extension HubPlatformServices {
     }
 
     func chooseApp(prompt: String) async throws -> HubChosenApp? {
+        try await chooseApp(prompt: prompt, button: "Choose")
+    }
+
+    func chooseApp(prompt: String, button: String) async throws -> HubChosenApp? {
         throw HubPlatformError.unsupported("chooseApp")
+    }
+
+    func chooseFiles(multiple: Bool) async throws -> [String] {
+        throw HubPlatformError.unsupported("chooseFiles")
     }
 
     func decodeImage(_ data: Data, maxPixel: Int) async -> HubImage? {
