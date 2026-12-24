@@ -912,7 +912,15 @@ pub fn job_cancel_with(ctx: &Context, providers: Providers, input: &Value) -> Ge
     }
     let job = store::cancel(&db, id)?;
     if job.status == "cancelled" {
-        ledger::release_unreconciled(&mut db, id)?;
+        // A runner that holds the job may be waiting for a paid request's reply. The reservation
+        // stays until that reply settles it: releasing it now would lose the charge and, with it,
+        // the result.
+        let reply_awaited = job.provider_job_id.is_none()
+            && find_provider(providers, &job.provider).is_ok_and(|p| p.needs_key())
+            && jobs::try_lock(ctx, id)?.is_none();
+        if !reply_awaited {
+            ledger::release_unreconciled(&mut db, id)?;
+        }
         let req: GenRequest = serde_json::from_str(&job.request_json)
             .map_err(|e| GenError::new("bad_request", e.to_string()))?;
         find_provider(providers, &job.provider)?
@@ -1392,6 +1400,8 @@ mod tests {
         idempotent: bool,
         /// Poll fails with this error.
         poll_error: Option<ProviderError>,
+        /// Run once while the next `submit_job` is out.
+        mid_submit: Option<Box<dyn FnOnce() + Send>>,
     }
 
     struct Fake(Arc<Mutex<State>>);
@@ -1464,6 +1474,10 @@ mod tests {
                 .unwrap()
                 .keys
                 .push(idempotency_key.to_string());
+            let hook = self.0.lock().unwrap().mid_submit.take();
+            if let Some(hook) = hook {
+                hook();
+            }
             self.submit(r, key)
         }
         fn submit_is_idempotent(&self) -> bool {
@@ -2190,6 +2204,26 @@ mod tests {
         let v = jobs::resolve_job(&e.ctx, &id, "abandon").unwrap();
         assert_eq!(v["status"], "failed");
         assert_eq!(ledger_row(&e, &id, 1), (1.0, Some(1.0)));
+    }
+
+    #[test]
+    fn cancelling_while_a_paid_submit_is_out_keeps_the_charge_and_the_result() {
+        for sync in [true, false] {
+            let e = env();
+            e.st.lock().unwrap().sync = sync;
+            let id = new_job(&e, None);
+            let (ctx, st, job) = (e.ctx.clone(), e.st.clone(), id.clone());
+            e.st.lock().unwrap().mid_submit = Some(Box::new(move || {
+                let providers: Vec<Box<dyn Provider>> = vec![Box::new(Fake(st))];
+                job_cancel_with(&ctx, &providers, &json!({"job_id": job})).unwrap();
+            }));
+            let v = run_job_with(&e.ctx, &e.providers, &id, &fast()).unwrap();
+            assert_eq!(v["status"], "cancelled");
+            assert_eq!(ledger_row(&e, &id, 1), (1.0, Some(1.0)));
+            // A result that came with the reply is indexed.
+            let assets = store::open(&e.ctx).unwrap().artifacts(&id).unwrap();
+            assert_eq!(assets.len(), usize::from(sync));
+        }
     }
 
     #[test]

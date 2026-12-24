@@ -125,6 +125,21 @@ fn emit_with(
     }
 }
 
+/// A keyed job cancelled while its request was out keeps its reservation (`job_cancel`). A reply
+/// that leaves no other way to settle it counts it as spent: the provider may have run it.
+fn settle_cancelled(
+    db: &mut Db,
+    provider: &dyn Provider,
+    job_id: &str,
+    attempt: i64,
+    usd: f64,
+) -> GenResult<()> {
+    if provider.needs_key() && store::get_job(db, job_id)?.status == "cancelled" {
+        ledger::reconcile(db, job_id, attempt, usd)?;
+    }
+    Ok(())
+}
+
 fn fail_job(db: &Db, opts: &RunOptions, job_id: &str, error: &JobError) -> GenResult<()> {
     store::mark_failed(db, job_id, error)?;
     emit(db, opts, job_id, "failed", Some(&error.message));
@@ -304,6 +319,8 @@ pub fn run_job_with(
                     let until = Instant::now() + wait;
                     while Instant::now() < until {
                         if store::get_job(&db, job_id)?.is_terminal() {
+                            // Cancelled between sends: nothing has left this machine.
+                            ledger::reconcile(&mut db, job_id, attempt, 0.0)?;
                             continue 'run;
                         }
                         std::thread::sleep(
@@ -315,6 +332,18 @@ pub fn run_job_with(
                 match sent {
                     Ok(SubmitOutcome::Accepted { provider_job_id }) => {
                         store::set_provider_id(&db, job_id, &provider_job_id)?;
+                        // Cancelled while the request was out: the provider now has the job.
+                        if provider.needs_key()
+                            && store::get_job(&db, job_id)?.status == "cancelled"
+                        {
+                            let stopped = provider.can_cancel()
+                                && provider
+                                    .cancel_job(&req, Some(&provider_job_id), job_id)
+                                    .is_ok();
+                            let spent = if stopped { 0.0 } else { job.est_usd };
+                            ledger::reconcile(&mut db, job_id, attempt, spent)?;
+                            continue 'run;
+                        }
                         emit(&db, opts, job_id, "submitted", Some("accepted by provider"));
                         delay = opts.poll_initial;
                     }
@@ -330,6 +359,7 @@ pub fn run_job_with(
                         if e.ambiguous && !idempotent {
                             // The request may have been delivered: hold the job and
                             // its reservation; a second send could charge twice.
+                            settle_cancelled(&mut db, provider, job_id, attempt, job.est_usd)?;
                             return outcome_unknown(
                                 &db,
                                 opts,
@@ -342,6 +372,7 @@ pub fn run_job_with(
                         if e.retryable && idempotent {
                             // Replaying is free and safe: keep the reservation and
                             // stay recoverable; the next pass replays this same attempt.
+                            settle_cancelled(&mut db, provider, job_id, attempt, job.est_usd)?;
                             store::set_error(&db, job_id, &j)?;
                             return recoverable(&db, opts, job_id, &e.message);
                         }
