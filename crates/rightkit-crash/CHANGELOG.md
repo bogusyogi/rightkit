@@ -2,6 +2,8 @@
 
 ## 0.4.6
 
+- Additive, written, not compiled: `attach_report_sink` and `CrashConfig::with_attached_sink`, a report receiver attached after the hook is installed. Moved from a host.
+- Additive, written, not compiled: `diag_list` (the new-OS-report pass and the merged diagnostics list). Moved from a host.
 - Additive, moved from a host, not compiled: `WindowErrorReport::kind_name`. (bogusyogi/coderight#567)
 
 ## 0.4.5

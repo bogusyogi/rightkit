@@ -239,6 +239,28 @@ pub fn build_params(envelope: &TaskEnvelope, recipe: &str, seal: &str) -> Accept
     Ok(body)
 }
 
+/// [`build_envelope`] for this computer, sealed by the host (`seal` answers its MAC over [`seal_text`]).
+pub fn sealed_body(
+    trigger: EngineTrigger,
+    rule_id: &str,
+    revision: u64,
+    occurrence: &str,
+    recipe: &str,
+    device_id: String,
+    seal: impl FnOnce(&str) -> AcceptResult<String>,
+) -> AcceptResult<Value> {
+    let envelope = build_envelope(
+        trigger,
+        rule_id,
+        revision,
+        occurrence,
+        device_id,
+        local_platform(),
+    );
+    let seal = seal(&seal_text(&envelope, recipe)?)?;
+    build_params(&envelope, recipe, &seal)
+}
+
 /// One card of a brief, cleaned and capped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BriefCard {

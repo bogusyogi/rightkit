@@ -155,7 +155,16 @@ unsafe extern "system" fn on_console_event(event: u32) -> i32 {
     // Close (2), logoff (5) and shutdown (6): returning would end the process before the watcher
     // acts. This runs on its own thread, so the watcher and the ordered stop go on meanwhile.
     if event >= 2 {
-        std::thread::sleep(CLOSE_HANDLER_BOUND);
+        let bound = match CONSOLE_HOLD_MS.load(std::sync::atomic::Ordering::SeqCst) {
+            0 => CLOSE_HANDLER_BOUND,
+            ms => Duration::from_millis(ms),
+        };
+        let started = Instant::now();
+        while started.elapsed() < bound
+            && !CONSOLE_RELEASED.load(std::sync::atomic::Ordering::SeqCst)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
     1 // handled: the default handler (which ends the process) is not run
 }
@@ -166,6 +175,30 @@ extern "system" {
         handler: Option<unsafe extern "system" fn(u32) -> i32>,
         add: i32,
     ) -> i32;
+}
+
+#[cfg(windows)]
+static CONSOLE_HOLD_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(windows)]
+static CONSOLE_RELEASED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// How long a Windows close, logoff or shutdown handler holds the process (5 s unless set).
+/// Does nothing elsewhere.
+pub fn set_console_hold(bound: Duration) {
+    #[cfg(windows)]
+    CONSOLE_HOLD_MS.store(
+        u64::try_from(bound.as_millis()).unwrap_or(u64::MAX),
+        std::sync::atomic::Ordering::SeqCst,
+    );
+    #[cfg(not(windows))]
+    let _ = bound;
+}
+
+/// The ordered stop has ended: a handler holding the process returns now. Does nothing
+/// elsewhere.
+pub fn release_console_hold() {
+    #[cfg(windows)]
+    CONSOLE_RELEASED.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// Install OS stop-signal handlers that trigger `source` (see the module docs). The watcher thread

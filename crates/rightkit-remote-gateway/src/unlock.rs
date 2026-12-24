@@ -155,7 +155,7 @@ pub fn effectful(tool: &str) -> bool {
 }
 
 /// The refusal of a tool whose own switch is off, so a tool that cannot run anyway asks nothing.
-fn tool_switch(settings: &Settings, tool: &str) -> Result<()> {
+pub(crate) fn tool_switch(settings: &Settings, tool: &str) -> Result<()> {
     match tool {
         "screen.act" => settings.require_screen_act(),
         "apps.launch" => settings.require_launch(),
