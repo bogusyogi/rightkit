@@ -97,6 +97,14 @@ extension AgentSessionScreenModel {
         return activeWorkspace.source == labels.generalChatSource ? labels.generalChatTitle : activeWorkspace.name
     }
 
+    /// Clears the last start failure and returns the name a fork of the open chat starts with.
+    public func prepareFork(
+        _ sessions: AgentSessionStore<TranscriptMessage, UsageState>, suffix: String
+    ) -> String {
+        startError = nil
+        return conversationTitle(sessions) + suffix
+    }
+
     public func runtimeStorageDirectory(_ workspaces: LocalWorkspaceStore) -> String? {
         activeWorkspace.map {
             workspaces.url(for: $0).appendingPathComponent(labels.runtimeDirectory).path

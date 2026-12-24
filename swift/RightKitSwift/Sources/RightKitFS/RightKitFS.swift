@@ -314,3 +314,15 @@ public struct RightKitAppRoot: Sendable {
     /// Lowercase hex SHA-256 of a file, streamed.
     public static func sha256(of url: URL) throws -> String { try RKFiles.sha256(of: url) }
 }
+
+extension RightKitAppRoot {
+    /// Where unsent drafts live: unreadable whenever the device is locked.
+    public static func drafts(app: String) throws -> RightKitAppRoot {
+        try RightKitAppRoot(app: app, fileProtection: .complete)
+    }
+
+    /// Where history and logs live: readable in the background once the device has been unlocked.
+    public static func history(app: String) throws -> RightKitAppRoot {
+        try RightKitAppRoot(app: app, fileProtection: .completeUntilFirstUserAuthentication)
+    }
+}
