@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## Unreleased
+- Added, not compiled: `RightKitApprovals` holds the remote gateway's owner-only lists (`RemoteGatewayPolicy` and `HostCommandRules.remoteGateway(userSettable:userSettablePrefixes:)`), so a host no longer copies them; tests compare them with `rightkit-remote-gateway`. Also `OwnerSigningReasons` with `OwnerApprovalSigning.answer(_:reasons:signed:)`, and `OwnerPromptValue.text(_:on:off:unknown:)`.
 - Added, not compiled: `RightKitTrashClient.requirement(teamID:identifier:)` (`RightKitPrivilegedTrash`): the code signing requirement string a helper client checks, so a host no longer writes it by hand.
 - Added, not compiled: `StorageHealthReport.driveLines(for:)` with `StorageDriveLines` and `StorageDriveLine` (`RightKitStorageClient`): the drive-health lines and present temperatures of a set of volumes, as typed values the host words.
 
