@@ -56,3 +56,10 @@ export function historySummary(count: number, bytes: number, labels: {
   const size = labels.sizeMB(bytes < 1024 * 1024 && bytes > 0 ? labels.sizeUnderOne : (bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0));
   return { items, size };
 }
+
+/** How a privileged helper is registered with the system. */
+export type HelperRegistration = "notRegistered" | "requiresApproval" | "enabled" | "notFound";
+
+/** `on` also while the system waits for the approval. */
+export const helperState = (helper: HelperRegistration | undefined): { on: boolean; level: "ok" | "warn" | "off" } =>
+  helper === "enabled" ? { on: true, level: "ok" } : helper === "requiresApproval" ? { on: true, level: "warn" } : { on: false, level: "off" };

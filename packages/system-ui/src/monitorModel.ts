@@ -141,6 +141,17 @@ export function sensorCounts(system: SystemReadings | null): { fanCount: number;
   return { fanCount, sensorCount: fanCount + (system?.temperatures?.length ?? 0) + (system?.battery ? 1 : 0) };
 }
 
+/** True when no temperature reading names the processor. */
+export const lacksCpuTemperature = (system: SystemReadings | null): boolean =>
+  !(system?.temperatures ?? []).some((r) => /cpu|core|package/i.test(r.name));
+
+/** What the order of the list means for the column it is sorted by. */
+export function sortOrder(sort: SortKey, dir: SortDir): "aToZ" | "zToA" | "newest" | "oldest" | "highest" | "lowest" {
+  if (sort === "name") return dir === "asc" ? "aToZ" : "zToA";
+  if (sort === "started") return dir === "desc" ? "newest" : "oldest";
+  return dir === "desc" ? "highest" : "lowest";
+}
+
 /** State, polling and process actions for the process monitor. The host's view renders them. */
 export function useMonitorModel({ onWatchSensors, messages }: MonitorModelOptions) {
   useActivityLease();

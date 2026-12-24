@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { squarify } from "./chart.js";
+import { shortPath } from "./cleanupScreen.js";
 import { systemHost } from "./host.js";
 import { api, bytes, isStale, isWindows, ago, type CleanupFinding, type CleanupReport, type FileIdentity, type Folder, type Growth, type HealthReport, type Inspect, type ChangedRange, type InterruptedScan, type Row, type Volume } from "./api.js";
 import { readKept, writeKept } from "./kept.js";
@@ -6,7 +8,6 @@ import { dateLocale, useSystemLabels } from "./labels.js";
 import { upTo } from "./views/storageEstimate.js";
 import { clearVisibleInterval, visibleInterval } from "./visible.js";
 
-const shortPath = (path: string) => path.replace(/^\/Users\/[^/]+/, "~");
 export const VISIBLE_GROUPS = 6;
 export const VISIBLE_NOTES = 3;
 
@@ -29,6 +30,31 @@ const SNAPSHOT_SECS = 6 * 60 * 60;
 const isOld = (secs: number) => Date.now() / 1000 - secs > SNAPSHOT_SECS;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** What a note is about: a command to run, something in use, or plain information. */
+export function noteKind(f: Pick<CleanupFinding, "action" | "reason">): "command" | "active" | "info" {
+  const text = `${f.action} ${f.reason}`.toLowerCase();
+  if (text.includes("xcrun") || text.includes("terminal") || text.includes("command")) return "command";
+  return text.includes("in use") || text.includes("running") ? "active" : "info";
+}
+
+export const compressible = (path: string): boolean => /\.(jpe?g|png|mp4|m4v|mov)$/i.test(path);
+
+/** The largest rows that take space, each with its treemap tile. */
+export function treemapTiles(rows: readonly Row[], width: number, height: number, limit = 40) {
+  const items = rows.filter((r) => r.bytes > 0).slice(0, limit);
+  const tiles = squarify(items.map((r) => r.bytes), width, height);
+  return items.map((row, i) => ({ row, tile: tiles[i] }));
+}
+
+/** Allocated minus logical size when it is at least a megabyte, and the row's percentage of its folder. */
+export function sizeFacts(row: Row, info: Inspect | null, parentBytes: number | null) {
+  const difference = info?.logical_bytes == null ? 0 : row.bytes - info.logical_bytes;
+  return {
+    difference: Math.abs(difference) >= 1_000_000 ? difference : null,
+    share: parentBytes ? (row.bytes / parentBytes) * 100 : null,
+  };
+}
 
 export const actionable = (r: Row) => !r.summary;
 

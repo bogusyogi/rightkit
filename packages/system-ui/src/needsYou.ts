@@ -2,7 +2,9 @@
 // The wire types, the answer rules and the state of each card and of the list. The host draws every card and owns every word.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { errText } from "@rightkit/settings-ui/core";
+import { signOwnerChallenge, type OwnerSign } from "@rightkit/settings-ui/owner-pin-logic";
 import { clearVisibleInterval, visibleInterval } from "./visible.js";
+import { useVisiblePoll } from "./visiblePoll.js";
 
 export type RequestKind =
   | "question"
@@ -97,6 +99,16 @@ export interface ApprovalItem {
   answers: Answer[];
 }
 
+/** An answered request that let its task go on. */
+export interface NeedsWake {
+  requestId: string;
+  revision: number;
+  taskId: string;
+  stepId: string;
+  wakesTask: boolean;
+  result: unknown;
+}
+
 export interface NeedsClient {
   list(): Promise<{ requests: NeedsPending[] }>;
   get(requestId: string): Promise<NeedsView>;
@@ -120,6 +132,7 @@ export interface NeedsOwner {
 export type NeedsFailure = { kind: "text"; text: string } | { kind: "key"; key: "cancelFailed" | "loadFailed" | "pinRequired" };
 
 const REFRESH_MS = 5_000;
+const COUNT_MS = 15_000;
 const SCOPE_REFUSED_CLASSES = ["send", "publish", "delete"];
 
 function failure(e: unknown, key?: "cancelFailed" | "loadFailed"): NeedsFailure {
@@ -154,6 +167,43 @@ export function toResponse(field: NeedsField, raw: string): ResponseField {
   if (field.field_type === "number") return { name: field.name, value: { form: "inline", value: Number(raw) } };
   if (field.field_type === "boolean") return { name: field.name, value: { form: "inline", value: raw === "true" } };
   return { name: field.name, value: { form: "inline", value: raw } };
+}
+
+/** How the owner agreed to an approval; a denial needs no proof. */
+export type ApprovalProof = { method: "pin"; pin?: string } | { method: "os" } | { method: "sig"; sig: unknown } | Record<string, never>;
+
+export interface ApprovalAnswersHost<T> {
+  answer(id: string, digest: string, answer: Answer, proof: ApprovalProof): Promise<T>;
+  /** The platform's check that signs a challenge; null where the host asks the owner itself. */
+  signer(): OwnerSign | null;
+  /** The remote requests waiting, with the client each belongs to. */
+  waiting(): Promise<{ items?: { id?: string; client?: string }[] }>;
+}
+
+/** `NeedsClient`'s two ways to answer an approval: with the PIN, or with the platform's owner check. */
+export const approvalAnswers = <T>(host: ApprovalAnswersHost<T>, words: { gone: string; cancelled: string; failed: string }) => ({
+  approve: (id: string, digest: string, answer: Answer, pin?: string): Promise<T> =>
+    host.answer(id, digest, answer, answer === "deny" ? {} : { method: "pin", pin }),
+  approveOwner: async (id: string, digest: string, answer: Answer): Promise<T> => {
+    const sign = host.signer();
+    if (!sign) return host.answer(id, digest, answer, { method: "os" });
+    const client = (await host.waiting()).items?.find((row) => row.id === id)?.client;
+    if (client === undefined) throw new Error(words.gone);
+    const signed = await signOwnerChallenge(sign, { op: "approve", challenge: id, digest, client });
+    if (!signed.proof) throw new Error(signed.answer.reason === "cancelled" ? words.cancelled : words.failed);
+    return host.answer(id, digest, answer, { method: "sig", sig: signed.proof.sig });
+  },
+});
+
+/** How many requests and approvals wait, for a badge. A list that cannot be read counts as empty. */
+export function useNeedsCount(client: Pick<NeedsClient, "list" | "approvals">): number {
+  const [count, setCount] = useState(0);
+  const read = async () => {
+    const [needs, asks] = await Promise.all([client.list().catch(() => ({ requests: [] })), client.approvals().catch(() => ({ approvals: [] }))]);
+    return needs.requests.length + asks.approvals.length;
+  };
+  useVisiblePoll(read, COUNT_MS, (outcome) => { if (outcome.ok) setCount(outcome.value); });
+  return count;
 }
 
 /** The list: requests, approvals and the stopped state, read every few seconds. `finished` runs after a card answers. */

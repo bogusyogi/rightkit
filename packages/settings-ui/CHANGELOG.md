@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.9.0
+- `createProtectedSettings` (owner-only settings behind the platform check or a PIN), `recoverOwnerPin`, `quietSign` and `hasErrorCode`; `micSelectOptions` takes its two marker words as optional. Moved from an app; additive. Written, not compiled.
+- The logic of a desktop host's settings pages, moved from an app: owner signing (`signOwnerChallenge`, `deviceOwnerProof`, `bindOwnerKey`), coded errors, shortcut rebinding, model lanes, the command catalogue, account freshness, nearby-sharing commands, launcher list edits, and the types and rules of the fact, review and key-sync pages. Additive. Written, not compiled.
 - **Breaking**, fix: `useHistoryKey` asks before a shorter period deletes records: `confirmRetention`, `acceptRetention` and `cancelRetention`. `HistoryKeyClient.setRetention` takes `mayDelete` and resolves a `HistoryRetentionChange`.
 - Fix: after a refused, cancelled or failed change `useHistoryKey` shows the period the host has stored, also after quick changes in a row.
 - `mergeSections` throws when the standard sections repeat an id, as it already did for the app's sections. An app section that repeats a standard id still replaces it.

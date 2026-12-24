@@ -82,8 +82,11 @@ export type Elapsed =
   | { unit: "days"; count: number };
 
 export function elapsedSince(seconds: number, nowMs: number = Date.now()): Elapsed {
-  if (!seconds) return { unit: "never" };
-  const gap = Math.max(0, Math.floor(nowMs / 1000) - seconds);
+  return seconds ? elapsed(Math.max(0, Math.floor(nowMs / 1000) - seconds)) : { unit: "never" };
+}
+
+/** A gap in seconds, in the largest unit it fills. */
+export function elapsed(gap: number): Exclude<Elapsed, { unit: "never" }> {
   if (gap < 60) return { unit: "justNow" };
   if (gap < 3600) return { unit: "minutes", count: Math.floor(gap / 60) };
   if (gap < 86_400) return { unit: "hours", count: Math.floor(gap / 3600) };

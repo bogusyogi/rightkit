@@ -4,6 +4,9 @@
 // keys, backend ids and all wording are inputs; this file holds no product name and no copy.
 // Moved from HeardRight `components/settings/speech/SpeechRecognitionSettingsImpl.tsx`.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { downloadPercent, useDownloadProgress, type DownloadProgress, type HostListen } from "./dictation-host.js";
+import { errText } from "./errors.js";
+import { useHostAction, useHostRead } from "./host-read.js";
 
 export type ModelPhase = "" | "downloading" | "extracting" | "preparing";
 
@@ -400,4 +403,113 @@ export function useSpeechModels<B extends string, S extends LocalModelStatusLike
     pickAltTarget,
     dismissAltError: () => setAltDl((d) => ({ ...d, error: "" })),
   };
+}
+
+export const localModelReady = (status: LocalModelStatusLike): boolean => status.installed && !status.replacement_required;
+export const altModelReady = (status: AltModelStatus): boolean => status.installed && status.prepared;
+
+/** The host calls of a settings page with one local and one alternate model. Keep the object stable (module level). */
+export interface ModelLanesClient<S extends LocalModelStatusLike> {
+  localStatus(): Promise<S>;
+  altStatus(): Promise<AltModelStatus>;
+  downloadLocal(): Promise<S>;
+  downloadAlt(): Promise<unknown>;
+  /** Runs after a local install. Failures are ignored. */
+  afterLocalInstall(): Promise<unknown>;
+  /** Warms the selected engine. Failures are ignored. */
+  prewarm(): Promise<unknown>;
+  onLocalProgress: HostListen<DownloadProgress>;
+  onAltProgress: HostListen<DownloadProgress>;
+}
+
+export interface ModelLane {
+  state: "error" | "loading" | "downloading" | "ready" | "missing";
+  /** Why the status could not be read. */
+  error: string | null;
+  percent: number | null;
+}
+
+/** The backend and language each lane saves when it is chosen. */
+type LaneChoice = { backend: string; language: string };
+
+/**
+ * The two lanes without the shared download store, tiers and automatic switch of `useSpeechModels`: a status that cannot be
+ * read is shown, a finished download selects nothing, and choosing a lane saves its backend, then its language.
+ */
+export function useModelLanes<S extends LocalModelStatusLike>(
+  client: ModelLanesClient<S>,
+  choices: { local: LaneChoice; alt: LaneChoice },
+  patch: (key: "asr_backend" | "dictation_language", value: string) => Promise<unknown>,
+) {
+  const describe = { describe: errText };
+  const local = useHostRead(client.localStatus, describe);
+  const alt = useHostRead(client.altStatus, describe);
+  const { run, error, setError } = useHostAction(errText);
+  const [busy, setBusy] = useState<"local" | "alt" | null>(null);
+  const localProgress = useDownloadProgress(client.onLocalProgress);
+  const altProgress = useDownloadProgress(client.onAltProgress);
+
+  const loadLocal = local.load;
+  const loadAlt = alt.load;
+  const load = useCallback(() => {
+    void loadLocal();
+    void loadAlt();
+  }, [loadLocal, loadAlt]);
+  useEffect(load, [load]);
+
+  const download = <T,>(which: "local" | "alt", work: () => Promise<T>, done: (value: T) => void) => {
+    setBusy(which);
+    setError(null);
+    void run(work, done).finally(() => setBusy(null));
+  };
+  const choose = async ({ backend, language }: LaneChoice) => {
+    await patch("asr_backend", backend);
+    await patch("dictation_language", language);
+  };
+  const lane = (read: { value: unknown; error: string | null }, ready: boolean, downloading: boolean, progress: DownloadProgress | null): ModelLane => ({
+    state: read.error ? "error" : read.value === null ? "loading" : downloading || progress ? "downloading" : ready ? "ready" : "missing",
+    error: read.error,
+    percent: downloadPercent(progress),
+  });
+
+  return {
+    local: lane(local, local.value !== null && localModelReady(local.value), busy === "local", localProgress),
+    alt: lane(alt, alt.value !== null && altModelReady(alt.value), busy === "alt", altProgress),
+    load,
+    error,
+    setError,
+    downloadLocal: () =>
+      download("local", client.downloadLocal, (status) => {
+        local.setValue(status);
+        local.setError(null);
+        void client.afterLocalInstall().catch(() => undefined);
+      }),
+    downloadAlt: () => download("alt", client.downloadAlt, load),
+    useLocal: async () => {
+      await choose(choices.local);
+      void client.prewarm().catch(() => undefined);
+    },
+    useAlt: () => choose(choices.alt),
+  };
+}
+
+/** Whether the model in use can take a dictation; null while it is read. Asks once `enabled`, and again on `retry`. */
+export function useSpeechModelReady(
+  client: Pick<ModelLanesClient<LocalModelStatusLike>, "localStatus" | "altStatus">,
+  usesAlt: boolean,
+  enabled: boolean,
+) {
+  const [attempt, setAttempt] = useState(0);
+  const [model, setModel] = useState<{ ready: boolean; error?: unknown } | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let current = true;
+    setModel(null);
+    void (usesAlt ? client.altStatus().then(altModelReady) : client.localStatus().then(localModelReady)).then(
+      (ready) => { if (current) setModel({ ready }); },
+      (error: unknown) => { if (current) setModel({ ready: false, error }); },
+    );
+    return () => { current = false; };
+  }, [client, enabled, usesAlt, attempt]);
+  return { model, retry: () => setAttempt((n) => n + 1) };
 }
