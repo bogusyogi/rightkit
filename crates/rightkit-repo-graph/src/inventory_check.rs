@@ -195,11 +195,10 @@ pub fn run(root: &Path, db_path: &Path, budget: Duration) -> InventoryCheck {
     // Git's dirty and untracked lists: a path the index does not hold is a possible new caller.
     let ignore = crate::graph::RepoIgnore::for_root(root);
     for entry in dirty {
-        let leaf = entry.path.rsplit('/').next().unwrap_or(&entry.path);
         if known.contains(entry.path.as_str()) {
             continue;
         }
-        if entry.status == "deleted" || ignore.file_ignored(&entry.path, leaf) {
+        if entry.status == "deleted" || !ignore.admits_file(&entry.path) {
             continue;
         }
         stale.insert(entry.path);

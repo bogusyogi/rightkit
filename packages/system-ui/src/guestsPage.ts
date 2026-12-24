@@ -16,10 +16,13 @@ export interface GuestRecord {
   approvedAtMs: number | null;
   leaseExpiresAtMs: number;
   lastSeenMs: number | null;
+  platform?: string;
+  mintedBy?: string;
+  refused?: string[];
 }
 
 export interface GuestLink extends JoinCreated {
-  linux?: Record<string, { size: number; sha256: string; glibc: string; command: string }>;
+  linux?: Record<string, { url?: string; size: number; sha256: string; glibc: string; command: string }>;
   linuxUnavailable?: string;
 }
 

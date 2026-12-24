@@ -29,7 +29,19 @@ impl CachedAppRoot {
             &|key| env(key),
         )
         .ok()?;
-        let wanted = dirs.local;
+        self.at(app, dirs.local)
+    }
+
+    /// The same for a Windows host that needs only `%LOCALAPPDATA%`: `base` is its value and the
+    /// app's local folder is `<base>/<vendor>/<app>`. A relative `base` is refused.
+    pub fn resolve_below(&self, app: &str, vendor: &str, base: PathBuf) -> Option<PathBuf> {
+        if !base.is_absolute() {
+            return None;
+        }
+        self.at(app, base.join(vendor).join(app))
+    }
+
+    fn at(&self, app: &str, wanted: PathBuf) -> Option<PathBuf> {
         let mut resolved = self.0.lock().unwrap_or_else(|e| e.into_inner());
         match resolved.as_ref() {
             Some((from, root)) if *from == wanted => return Some(root.clone()),

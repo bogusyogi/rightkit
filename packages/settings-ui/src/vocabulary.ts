@@ -18,6 +18,12 @@ export interface VocabularySuggestionLike {
   seen: number;
 }
 
+/** A correction the dictation host learned from an edit. */
+export interface HeardSuggestion extends VocabularySuggestionLike {
+  heard_as: string;
+  created_at_ms: number;
+}
+
 export interface VocabularyPort<E extends VocabularyTerm, S extends VocabularySuggestionLike> {
   list(): Promise<E[]>;
   listSuggestions(): Promise<S[]>;

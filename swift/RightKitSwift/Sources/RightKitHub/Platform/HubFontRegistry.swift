@@ -13,6 +13,38 @@ public struct HubFontRegistration: Sendable, Equatable {
     public var registered: Bool { name != nil }
 }
 
+/// Files of a package's resource bundle. `Bundle.module` traps when its bundle is absent, so the
+/// folders beside the app and the executable are searched first; the main bundle is the fallback.
+public struct HubResourceBundle: Sendable {
+    private let bundleName: String
+    private let module: @Sendable () -> Bundle
+
+    public init(name: String, module: @escaping @Sendable () -> Bundle) {
+        self.bundleName = name
+        self.module = module
+    }
+
+    private var modulePresent: Bool {
+        var folders: [URL] = [Bundle.main.bundleURL]
+        if let resources = Bundle.main.resourceURL { folders.append(resources) }
+        if let executable = CommandLine.arguments.first, !executable.isEmpty {
+            folders.append(URL(fileURLWithPath: executable).deletingLastPathComponent())
+        }
+        return folders.contains { FileManager.default.fileExists(atPath: $0.appendingPathComponent(bundleName).path) }
+    }
+
+    private func read(_ name: String, _ ext: String, in bundle: Bundle) -> Data? {
+        let url = bundle.url(forResource: name, withExtension: ext)
+            ?? bundle.url(forResource: name, withExtension: ext, subdirectory: "Resources")
+        return url.flatMap { try? Data(contentsOf: $0) }
+    }
+
+    public func data(_ name: String, _ ext: String) -> Data? {
+        if modulePresent, let data = read(name, ext, in: module()) { return data }
+        return read(name, ext, in: Bundle.main)
+    }
+}
+
 /// The font name this process registered, kept once and shared by every page that draws in it.
 public final class HubFontRegistry: @unchecked Sendable {
     public static let shared = HubFontRegistry()

@@ -23,7 +23,43 @@ pub enum Route {
     Nearby,
 }
 
+/// What sort of machine a device is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Phone,
+    Computer,
+    Browser,
+    Terminal,
+    Server,
+    Unknown,
+}
+
 impl Device {
+    /// The kind the device says it is.
+    pub fn kind(&self) -> Kind {
+        match self.device_type.as_deref() {
+            Some("mobile") => Kind::Phone,
+            Some("desktop") => Kind::Computer,
+            Some("web") => Kind::Browser,
+            Some("headless") => Kind::Terminal,
+            Some("server") => Kind::Server,
+            _ => Kind::Unknown,
+        }
+    }
+
+    /// [`Device::kind`], else what the model names; for a picture of it.
+    pub fn shape(&self) -> Kind {
+        match self.kind() {
+            Kind::Unknown => match self.device_model.as_deref() {
+                Some("iOS" | "Android") => Kind::Phone,
+                Some("macOS" | "Windows") => Kind::Computer,
+                Some("Linux") => Kind::Server,
+                _ => Kind::Unknown,
+            },
+            kind => kind,
+        }
+    }
+
     pub fn is_paired(&self) -> bool {
         self.protocol.as_deref() == Some("mesh")
     }
@@ -127,6 +163,24 @@ impl Transfer {
         self.state == "active" || self.state == "waiting"
     }
 
+    pub fn is_waiting(&self) -> bool {
+        self.state == "waiting"
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.direction == "send"
+    }
+
+    /// The number of the file in progress and the count, when there is more than one.
+    pub fn file_position(&self) -> Option<(usize, usize)> {
+        (self.files_total > 1).then(|| {
+            (
+                (self.files_done + 1).min(self.files_total),
+                self.files_total,
+            )
+        })
+    }
+
     pub fn is_queued(&self) -> bool {
         self.state == "queued"
     }
@@ -174,6 +228,13 @@ pub struct State {
     pub chat: Option<Chat>,
     pub chat_enabled: bool,
     pub chat_links: Vec<ChatLink>,
+}
+
+impl State {
+    /// The system keeps the service off the local network.
+    pub fn network_blocked(&self) -> bool {
+        self.local_network.as_deref() == Some("blocked")
+    }
 }
 
 fn text(value: &Value, key: &str) -> Option<String> {

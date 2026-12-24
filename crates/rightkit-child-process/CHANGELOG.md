@@ -2,11 +2,14 @@
 
 ## 0.5.20
 - Fixed (macOS and Linux): `tokio_support::terminate_tree` returned success without a signal when the leader had already exited but not been waited for, so members of its group kept running. It now stops them. Not compiled or run.
+- Fixed: `output_detached_within` no longer waits for ever when something the command left running keeps its output open; the caller gets what was printed until then. Not compiled or run.
+- Additive, moved from a host, written, not compiled: `ArgLimit`, `limit_for`, `status_detached_within`, `output_detached_within` and `sibling::find_beside`; `Cooldown::new` is now `const`.
 - `UsageSampler`: this process's usage once per interval, with the CPU percent since the sample before. Moved from a host.
 
 - Additive, from a host: `show`. Written, not compiled.
 - Additive, moved from a host: `ReadLedger`, bytes read per named reader against the process total. Not compiled or run.
 - Moved from a host, written, not compiled: `sibling::launch`, an alias launcher for the program beside this one.
+- Additive, moved from an app, written, not compiled: `run_or_stderr`. Written, not compiled.
 - Fixed (macOS and Linux): the parent-death watchdog could keep a pipe that another thread opened just before the fork, so the reader of that pipe saw no end until the watched child left. It now closes those too.
 - Fixed (macOS): the parent-death watchdog left once the group leader exited, so a member that ignored `SIGTERM` kept running. After the supervisor's exit it now waits until the group is empty, or sends `SIGKILL` after two seconds. A leader that exits first (also before the watchdog registered it) now leaves the watchdog waiting 200 ms for the supervisor's exit, as on Linux. A supervisor that exits later than that is unchanged: the leader left on its own and members it left running are not signalled. A leader id of 0 or 1, or the supervisor's own group, is now refused (`InvalidInput`). Not compiled or run.
 - Fixed: jobs of a terminal could outlive a killed host when the shell died before the session watchdog had recorded them. On macOS a job is now proven by its original parent; everywhere the first second is scanned every 25 ms.

@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-device-link-host",
+  "capabilities": [
+    {
+      "capability": "device-link-host",
+      "summary": "One computer's device link as a service: pairing, paired devices, the device circle, the mesh, the phone door, the mailbox and relay admission.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}
