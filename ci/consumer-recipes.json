@@ -631,7 +631,7 @@
       },
       "files": {
         "ci/consumers/npm/license/README.md": "edd3164d9251bf2f682e90f53c25f349ba67c10154d15f0c24af12248c308ebd",
-        "ci/consumers/npm/license/consumer.mjs": "b798bb25c8d9c0f98eb359ae59ffc9a1c4f33d5dfec3cd7b639fa106603798fc",
+        "ci/consumers/npm/license/consumer.mjs": "cbf6425b6aa19bf824d526bca3cb7b2f251b1af8a44eff72711405c736cdf39f",
         "ci/consumers/npm/license/package.json": "d02c3f3180a19f21c6de5b4fc2a74e967d2060e1d6bad8ea45ef292b7408f9ab",
         "ci/consumers/npm/license/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -777,7 +777,7 @@
       },
       "files": {
         "ci/consumers/npm/react-shell/README.md": "d51b10ec9fcfceb2f58ad6ec3a9f3f3e902781d00650a5c2f6e66e99c14b0302",
-        "ci/consumers/npm/react-shell/consumer.mjs": "be8b6929cda50ff7e48a3f5c397dd11abb97780a12837db3eb99e6cb28ee8f41",
+        "ci/consumers/npm/react-shell/consumer.mjs": "8d921578422925c4a5f6a659eb9c1d67a364a90ae3784a8e6065f6edcb7c9556",
         "ci/consumers/npm/react-shell/package.json": "224cfe19f2262b6feedfa5e7e8e31e33cf4fca4f6ef1bb02bdb876433f504192",
         "ci/consumers/npm/react-shell/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
