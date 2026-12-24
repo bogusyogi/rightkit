@@ -50,4 +50,5 @@ rightkit-time = { version = "0.1.0", path = "../rightkit-time" }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+rightkit-file-watch = { version = "0.4.5", default-features = false, path = "../rightkit-file-watch" }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading"] }

@@ -1,7 +1,7 @@
 //! Forwarding a hook to an installed program: find its binary, give it the user folders a harness
 //! may have dropped from the environment, and run it on this process's standard streams.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
@@ -133,4 +133,66 @@ pub fn run(command: &mut Command, fail_open: bool) -> io::Result<ExitCode> {
         Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
         None => ExitCode::from(1),
     })
+}
+
+/// What one hook runs.
+#[derive(Clone, Copy, Debug)]
+pub struct Route<'a> {
+    /// Run this program installed beside the located one, not the located one. A missing one
+    /// answers success.
+    pub sibling: Option<&'a str>,
+    pub args: &'a [&'a OsStr],
+    /// Also pass the arguments left over, after `args`.
+    pub pass_rest: bool,
+    /// Answer success for a program that started, and for one that could not.
+    pub fail_open: bool,
+}
+
+/// Whether this program's file name starts with `prefix` (lower case), in any case.
+#[must_use]
+pub fn started_as(prefix: &str) -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| {
+            exe.file_stem()
+                .map(|stem| stem.to_string_lossy().to_lowercase())
+        })
+        .is_some_and(|stem| stem.starts_with(prefix))
+}
+
+/// [`run`] for `route`, answering success when the program is not installed. `label` starts the
+/// line that says it could not be started.
+pub fn dispatch(
+    program: &Program<'_>,
+    route: &Route<'_>,
+    rest: impl Iterator<Item = OsString>,
+    label: &str,
+) -> ExitCode {
+    let Some(located) = program.locate() else {
+        return ExitCode::SUCCESS;
+    };
+    let mut command = if let Some(sibling) = route.sibling {
+        let path = located.with_file_name(format!("{sibling}{}", std::env::consts::EXE_SUFFIX));
+        if !path.is_file() {
+            return ExitCode::SUCCESS;
+        }
+        rightkit_child_process::command_std(&path)
+    } else {
+        rightkit_child_process::command_std(&located)
+    };
+    command.args(route.args);
+    if route.pass_rest {
+        command.args(rest);
+    }
+    match run(&mut command, route.fail_open) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("{label}: could not start {}: {error}", located.display());
+            if route.fail_open {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
+        }
+    }
 }

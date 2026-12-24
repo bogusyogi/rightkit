@@ -31,6 +31,7 @@ mod process_table;
 mod process_unix;
 #[cfg(windows)]
 mod process_windows;
+mod read_ledger;
 mod registry;
 mod restart;
 pub mod reveal;
@@ -88,6 +89,7 @@ pub use parent_tie::{tie_group_to_parent, tie_session_to_parent};
 pub use power::{PowerAssertion, PowerKind};
 pub use process_handle::ProcessHandle;
 pub use process_table::{process_table, ProcessEntry};
+pub use read_ledger::ReadLedger;
 pub use registry::{owned_count, terminate_all_owned, TerminateAllReport};
 pub use restart::{
     ConsecutiveFailures, Generation, RestartMode, RestartOutcome, RestartPermit, RestartPolicy,

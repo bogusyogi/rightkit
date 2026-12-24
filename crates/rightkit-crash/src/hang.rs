@@ -730,6 +730,12 @@ fn write_log_tail(dir: &Path, files: &[PathBuf], max: u64, secrets: &[String]) -
     Some(path)
 }
 
+/// Runs `job` on its own thread named `name`, so a hang callback's slow work does not hold the
+/// watchdog. The job is lost when the thread cannot start.
+pub fn run_off_thread(name: &str, job: impl FnOnce() + Send + 'static) {
+    drop(std::thread::Builder::new().name(name.into()).spawn(job));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

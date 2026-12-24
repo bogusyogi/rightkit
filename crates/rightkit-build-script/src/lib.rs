@@ -12,6 +12,8 @@ pub mod swift;
 pub mod tauri;
 #[cfg(feature = "windows-resources")]
 pub mod windows;
+#[cfg(feature = "windows-icon")]
+pub mod windows_icon;
 
 use std::fs;
 use std::path::Path;
