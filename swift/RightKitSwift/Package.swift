@@ -248,7 +248,7 @@ let package = Package(
         .testTarget(name: "RightKitSettingsModelTests", dependencies: ["RightKitSettingsModel"]),
         // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
         .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials", "RightKitLauncher"], swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "RightKitClipboardStoreTests", dependencies: ["RightKitClipboardStore"]),
+        .testTarget(name: "RightKitClipboardStoreTests", dependencies: ["RightKitClipboardStore", "RightKitAppleCredentials"]),
         // AI subscription usage readings: credential files and response parsing. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
         .target(name: "RightKitAIUsage", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitAIUsageTests", dependencies: ["RightKitAIUsage"]),

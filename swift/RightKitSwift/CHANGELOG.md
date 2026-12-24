@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Data loss fixed: `ClipDisk` delete then undo destroyed a clip when encryption was on and the key could not be loaded. Undo now puts back the stored bytes, which needs no key, and delete leaves a file it cannot read. Not compiled.
 - Data loss fixed, not compiled: `ClipSeal` had no key when encryption was turned on in a session that began with it off and nothing sealed. New clips were dropped, pins and boards were lost at the next start, and Delete followed by Undo destroyed a clip. The first write now loads or creates the key.
 - Fixed, not compiled: `CloudSyncPush.run` answers iOS when its time is up; it waited for the pass that was already running.
 - Fixed, not compiled: `PromptTemplateSyncHost.setEnabled(true)` shows the result of the first pass; the status stayed "Off".
