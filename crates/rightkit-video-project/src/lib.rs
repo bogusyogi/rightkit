@@ -15,6 +15,7 @@
 //! - `engine` (feature `engine-commands`): the support layer engine command modules share (JSON and
 //!   transcript files, analysis layout, clip ranges, flat settings files, project font, media tools).
 //! - `channel_recipe` (feature `channel-recipe`): the typed check of a channel recipe body.
+//! - [`finishing`]: which finishing settings are in force, and the filters they turn into.
 //! - `cmd` (feature `engine-commands`): `projects.create`, `slot.fill`, `storage.status` and
 //!   `storage.clear` handlers.
 
@@ -28,6 +29,7 @@ pub mod cmd;
 #[cfg(feature = "engine-commands")]
 pub mod engine;
 pub mod error;
+pub mod finishing;
 pub mod fsutil;
 pub mod ingest;
 pub mod lock;

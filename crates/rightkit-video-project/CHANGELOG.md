@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.5 (unpublished)
+- `finishing` and, under `engine-commands`, `cmd::colour` (`colour.get`, `colour.set`, `colour.scopes`, `colour.chain`), moved from CutRight: settings precedence (project, recipe, app), the burn and caption-style rules, framing approval, the saved encoder and the finishing filters. The application passes its app-wide keys, default presets, refusal words and cache cap. `engine-commands` now adds `rightkit-color`.
+
 ## 0.1.4 (unpublished)
 
 - `batch` under `engine-commands` owns delivery state, resume, finishing pins, QA evidence matching, and covers. Hosts keep their existing schema string and supply settings, render, QA, and thumbnail integrations. Manifests written before finishing pins still load.

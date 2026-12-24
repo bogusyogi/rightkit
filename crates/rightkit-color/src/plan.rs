@@ -145,6 +145,42 @@ pub fn escape_filter_path(path: &Path) -> Result<String, ColorError> {
     Ok(s.replace(':', "\\:"))
 }
 
+/// The files named by `file='...'` options in a filter chain (the generated `.cube` LUTs), with
+/// the escaping of [`escape_filter_path`] taken off.
+pub fn filter_files(filter: &str) -> Vec<PathBuf> {
+    const OPEN: &str = "file='";
+    let mut found = Vec::new();
+    let mut rest = filter;
+    while let Some(at) = rest.find(OPEN) {
+        let after = &rest[at + OPEN.len()..];
+        let Some(end) = after.find('\'') else {
+            break;
+        };
+        found.push(PathBuf::from(after[..end].replace("\\:", ":")));
+        rest = &after[end + 1..];
+    }
+    found
+}
+
+/// Merges `-flag value` encoder arguments keyed by flag (the first fragment wins), so a value
+/// shared by several flags, such as `bt709`, is never dropped from the later ones.
+pub fn merge_encoder_args(into: &mut Vec<String>, args: &[String]) {
+    let mut i = 0;
+    while i < args.len() {
+        let flag = &args[i];
+        let value = args
+            .get(i + 1)
+            .filter(|v| flag.starts_with('-') && !v.starts_with('-'));
+        if !into.iter().any(|a| a == flag) {
+            into.push(flag.clone());
+            if let Some(v) = value {
+                into.push(v.clone());
+            }
+        }
+        i += if value.is_some() { 2 } else { 1 };
+    }
+}
+
 fn write_cube(env: &BuildEnv<'_>, name: &str, cube: &Cube3d) -> Result<PathBuf, ColorError> {
     let path = env
         .work_dir
@@ -729,6 +765,30 @@ mod tests {
                 "the colour LUT {} is not a valid .cube file: LUT_3D_SIZE 99 out of range 2..=65",
                 invalid.display()
             )
+        );
+    }
+
+    #[test]
+    fn filter_files_reverses_the_escaping() {
+        let path = "C:/Users/a b/x.cube";
+        let chain = format!(
+            "format=yuv420p,lut3d=file='{}':interp=tetrahedral",
+            escape_filter_path(Path::new(path)).unwrap()
+        );
+        assert_eq!(filter_files(&chain), vec![PathBuf::from(path)]);
+    }
+
+    #[test]
+    fn merged_encoder_args_keep_each_flag_once_with_its_value() {
+        let owned = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut into = owned(&["-color_primaries", "bt709"]);
+        merge_encoder_args(
+            &mut into,
+            &owned(&["-color_primaries", "bt2020", "-color_trc", "bt709"]),
+        );
+        assert_eq!(
+            into,
+            owned(&["-color_primaries", "bt709", "-color_trc", "bt709"])
         );
     }
 
