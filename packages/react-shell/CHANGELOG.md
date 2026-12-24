@@ -1,4 +1,6 @@
 # Changelog
+## Unreleased
+- `useStoredThemeChoice(store)` (`./react`): a picker reads the stored choice instead of mirroring it. Moved from a host app; additive. Written, not compiled.
 
 ## 0.9.5
 

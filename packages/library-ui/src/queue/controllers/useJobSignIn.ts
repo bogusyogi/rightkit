@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import type { JobInfo } from "../contract.js";
+import { formatInvokeError } from "../lib/errorMessage.js";
 
 export interface JobSignInClient {
   signIn: (platform: string, url: string) => Promise<unknown>;
@@ -11,6 +12,16 @@ export interface JobSignInClient {
 /** The browsers cookies can be imported from, in the order offered; the first is the default. The host words them. */
 export const SIGN_IN_BROWSERS = ["edge", "chrome", "firefox", "brave"] as const;
 export type SignInBrowser = (typeof SIGN_IN_BROWSERS)[number];
+
+/** Opens the sign-in a job asks for, without the rest of the cookie controls; a job that asks for none is left alone. */
+export function openJobSignIn(
+  client: Pick<JobSignInClient, "signIn">,
+  job: Pick<JobInfo, "needs_auth" | "input">,
+  onError: (message: string) => void,
+): void {
+  if (!job.needs_auth) return;
+  client.signIn(job.needs_auth, job.input).catch((e) => onError(formatInvokeError(e)));
+}
 
 /** Sign-in and cookie import for a job that needs authentication. */
 export function useJobSignIn(args: {
