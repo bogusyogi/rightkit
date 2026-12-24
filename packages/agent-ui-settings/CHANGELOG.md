@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
-- A Claude account name that reduces to nothing (`!!!`) enabled an add button that did nothing; `useClaudeAccounts` now returns `canAdd` and `ready` (in place of `pending`) and exports `canAddClaudeAccount`. New subpath `components/settings/tabs/permissions/permissionRulePending`. Not compiled.
+- A Claude account name that reduces to nothing (`!!!`) enabled an add button that did nothing; `useClaudeAccounts` now returns `canAdd` and `ready` (in place of `pending`) and exports `canAddClaudeAccount`. New subpath `components/settings/tabs/permissions/permissionRulePending`. `useMemoryEditor` returns `askReRead`, `keepDraft` and `confirmReRead` in place of `setConfirmLeave`. Not compiled.
 - Added rules moved from the desktop app: `registryHealthState` (new subpath `components/settings/marketplace/registryHealth`), `mcpRowState`, `canInstall` on `skillRowState`, `isScopeDisabled` on `useSkillMarketplaceSearch`, `toolsetDeleteKey`, `isToolsetDeleting`, `verdictOutcome`, `useSkillsView` (new subpath `components/settings/tabs/skills/useSkillsView`), `consentDomains`, `probeResultMessage` and `chatSmokeResultMessage`. The host passes the wording. Not compiled.
 - **Breaking:** `useMcpDiscover` returns `rowState` and `selectedState` in place of `isServerInstalled` and `selectedInstalled`; `skillInvocationLabel` replaces `skillInvocation`. Not compiled.
 - `telegramRules` exports `readinessOrWarn`: a missing or unknown verdict reads as `warn`. Not compiled.
