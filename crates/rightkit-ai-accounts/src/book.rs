@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use rightkit_app_settings::Outcome;
 use serde_json::{Value, json};
 
 use crate::desktop::{state_base, write_private};
@@ -550,6 +551,18 @@ pub fn apply_command(
     true
 }
 
+/// The account command a signed owner may send as text: only `forgetClaudeAccount`, and a
+/// failed `apply` is invalid. `None`, without running `apply`, for any other command.
+pub fn apply_owner_command(name: &str, apply: impl FnOnce() -> bool) -> Option<Outcome> {
+    (name == "forgetClaudeAccount").then(|| {
+        if apply() {
+            Outcome::Applied
+        } else {
+            Outcome::Rejected("invalid")
+        }
+    })
+}
+
 // ------------------------------------------------------------------ for the hub
 
 /// Who is signed in, as the host's reader knows it.
@@ -687,4 +700,25 @@ pub fn published_json(signed_in: SignedIn<'_>, folders: &[(String, u64)]) -> Str
         })
         .collect();
     Value::Array(rows).to_string()
+}
+
+#[cfg(test)]
+mod owner_command_tests {
+    use super::*;
+
+    #[test]
+    fn an_owner_may_only_forget_and_a_failed_apply_is_invalid() {
+        assert_eq!(
+            apply_owner_command("forgetClaudeAccount", || true),
+            Some(Outcome::Applied)
+        );
+        assert_eq!(
+            apply_owner_command("forgetClaudeAccount", || false),
+            Some(Outcome::Rejected("invalid"))
+        );
+        assert_eq!(
+            apply_owner_command("renameClaudeAccount", || panic!("applied")),
+            None
+        );
+    }
 }

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.0
+- Additive, moved from a host, not compiled: `hub::state::{Route::named, FileNote, Transfer::file_note, Transfer::done_file_count}` and `hub::cards::Quick::route`.
 - `hub::state::Device::route` reads the named route from `named_route`; same answers. Not compiled or run.
 - Additive, moved from a host, not compiled: `transport::{UNREACHABLE, useful_detail, platform_name}`.
 - Additive, moved from a host, not compiled: `hub::state::{IncomingNote, Incoming::notes, Device::named_route}` and `hub::cards::{Ring::face, RingFace, RingWord, close_policy}`.

@@ -18,6 +18,17 @@ pub fn first_listed<'a>(listing: &str, known: &[(&str, &'a str)]) -> Option<&'a 
     })
 }
 
+/// The programs known to use the middle mouse button, for [`first_listed`].
+pub const MIDDLE_BUTTON_PROGRAMS: &[(&str, &str)] = &[
+    ("logioptionsplus", "Logitech Options+"),
+    ("xmousebuttoncontrol", "X-Mouse Button Control"),
+    ("autohotkey", "AutoHotkey"),
+];
+
+/// The running program that competes for the middle mouse button.
+#[cfg(windows)]
+pub static MIDDLE_BUTTON: Contender = Contender::new(MIDDLE_BUTTON_PROGRAMS);
+
 /// What the user decided about a competing program.
 #[cfg(windows)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +116,14 @@ impl Contender {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_middle_button_program_is_named_from_its_image() {
+        assert_eq!(
+            first_listed("\"AutoHotkey64.exe\",\"8\"", MIDDLE_BUTTON_PROGRAMS),
+            Some("AutoHotkey")
+        );
+    }
 
     #[test]
     fn the_first_known_process_in_the_listing_wins() {

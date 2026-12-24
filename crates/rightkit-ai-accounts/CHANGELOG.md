@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.7
+- Additive, moved from a host, not compiled: `book::apply_owner_command`.
 - Additive, moved from a host, not compiled: `usage_live::{RingCard, source_name}`, what the card of a ring holds by the name it is shown under, and the name of the place a reading came from.
 - Additive, moved from a host, not compiled: `profile_watch::ProfileWatch::found`, the named scan behind the watcher's switch.
 - Additive, moved from a host, not compiled: `usage_live::{LineState, SessionState}`, `Usage::line_state`, `LimitWindow::{known_fraction, known_pace}`, `AgentSession::state`, `switcher::Slot::can_switch`, `switcher::Phase::busy` and `published_usage::card_account`.

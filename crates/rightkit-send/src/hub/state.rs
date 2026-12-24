@@ -23,6 +23,18 @@ pub enum Route {
     Nearby,
 }
 
+impl Route {
+    /// The route a service's word names; `None` for any other word.
+    pub fn named(word: &str) -> Option<Self> {
+        match word {
+            "nearby" => Some(Route::Nearby),
+            "direct" => Some(Route::Direct),
+            "relay" => Some(Route::Relay),
+            _ => None,
+        }
+    }
+}
+
 /// What sort of machine a device is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -94,12 +106,7 @@ impl Device {
 
     /// The route the service named for it; `None` when it named none.
     pub fn named_route(&self) -> Option<Route> {
-        match self.path.as_deref() {
-            Some("nearby") => Some(Route::Nearby),
-            Some("direct") => Some(Route::Direct),
-            Some("relay") => Some(Route::Relay),
-            _ => None,
-        }
+        self.path.as_deref().and_then(Route::named)
     }
 
     /// One word to name it by where there is little room.
@@ -213,6 +220,15 @@ pub enum Phase {
     Waiting,
 }
 
+/// What a sending card says beside its byte count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileNote<'a> {
+    /// The file in progress and the count.
+    Position(usize, usize),
+    /// The name of the file in progress.
+    Current(&'a str),
+}
+
 /// How a transfer's card stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -282,6 +298,23 @@ impl Transfer {
                 self.files_total,
             )
         })
+    }
+
+    /// The position among several files, else the current file's name when it has one.
+    pub fn file_note(&self) -> Option<FileNote<'_>> {
+        match self.file_position() {
+            Some((file, count)) => Some(FileNote::Position(file, count)),
+            None => self
+                .current
+                .as_deref()
+                .filter(|name| !name.is_empty())
+                .map(FileNote::Current),
+        }
+    }
+
+    /// How many files a finished transfer counts as, never none.
+    pub fn done_file_count(&self) -> usize {
+        self.files_total.max(1)
     }
 
     pub fn is_queued(&self) -> bool {
@@ -591,5 +624,45 @@ mod tests {
         assert!(!offline.takes_paste(true, false));
         assert!(!offline.takes_paste(false, true));
         assert!(device("macOS", Some("relay"), Some("mesh")).takes_paste(false, false));
+    }
+}
+
+#[cfg(test)]
+mod file_note_tests {
+    use super::*;
+
+    #[test]
+    fn a_position_outranks_the_current_name_and_done_counts_one() {
+        let mut transfer = Transfer {
+            id: "1".into(),
+            direction: "send".into(),
+            peer: String::new(),
+            state: "active".into(),
+            total_bytes: 0,
+            done_bytes: 0,
+            files_total: 0,
+            files_done: 0,
+            current: Some(String::new()),
+            saved_to: None,
+            saved_files: Vec::new(),
+            error: None,
+            message: None,
+            clipboard: false,
+            retryable: false,
+        };
+        assert_eq!(transfer.file_note(), None);
+        assert_eq!(transfer.done_file_count(), 1);
+        transfer.current = Some("a.txt".into());
+        assert_eq!(transfer.file_note(), Some(FileNote::Current("a.txt")));
+        transfer.files_total = 3;
+        assert_eq!(transfer.file_note(), Some(FileNote::Position(1, 3)));
+        assert_eq!(transfer.done_file_count(), 3);
+    }
+
+    #[test]
+    fn only_named_routes_are_read() {
+        assert_eq!(Route::named("relay"), Some(Route::Relay));
+        assert_eq!(Route::named("direct"), Some(Route::Direct));
+        assert_eq!(Route::named("other"), None);
     }
 }

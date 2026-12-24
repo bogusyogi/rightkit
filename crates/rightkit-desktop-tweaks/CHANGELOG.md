@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.2
+- Moved from a host, not compiled: `auto_quit::Policy` gains `enabled` and reads `apps` only while it is true; `tasklist::{MIDDLE_BUTTON_PROGRAMS, MIDDLE_BUTTON}`.
 - Additive, moved from a host, not compiled: `WindowShortcuts::clear_windows`.
 - Additive, moved from a host, not compiled: `key_router` (Windows) and `tasklist::Contest::{of_setting, wanted, answer_setting}`.
 - Windows `keys::alt_chord` for a host's own Alt shortcuts, and `keys::foreground_class` is public. Not compiled.
