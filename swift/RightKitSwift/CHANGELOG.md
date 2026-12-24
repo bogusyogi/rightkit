@@ -13,6 +13,7 @@
 
 ## 0.13.1 - 2026-12-23
 - Speech: hesitation removal drops only "uh". "um" is a word in some languages and no language is known there. Not compiled.
+- Added, not compiled: `MemorySyncRevoked` decodes `published` and `olderKeysMissing` (both optional, so an older host stays valid), and `MemorySyncModel.revokeOutcome` says whether the revoked computer erased its copy, did not answer, or was not told to erase. The sentences stay in the host.
 - Fixed: the dictation pill could stay hovered when the pointer left just as its state or hint changed, so the capsule stayed expanded and an error stayed on screen. The hover is now read from the pointer. Not compiled.
 - Security fix: a disk image from another developer team with the same bundle id as an installed app was offered as Replace with no warning, or replaced it silently with update-without-asking on. It is now asked about with the `DiskImageInstallCard.Warning.differentPublisher` warning (source-breaking for an exhaustive switch), and an app never replaces itself with one. Not compiled.
 - Security fix: with update-without-asking on, a disk image replaced an installed copy whose developer team could not be read (unsigned, ad-hoc) without a question. It is now asked about. Not compiled.
