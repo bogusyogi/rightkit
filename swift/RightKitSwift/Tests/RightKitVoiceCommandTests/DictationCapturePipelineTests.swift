@@ -42,6 +42,7 @@ private final class FakeCaptureHost: DictationCaptureHost, RecordingSessionHost 
     var decodeFails = false
     var systemEndsProcessing = false
     var retrySaveFails = false
+    var savesBeforeExpiry = false
     var seals: [Bool] = []
     var endings: [DictationCaptureEnding] = []
     var calls: [String] = []
@@ -135,7 +136,14 @@ private final class FakeCaptureHost: DictationCaptureHost, RecordingSessionHost 
     func performContinued(
         _ work: @escaping @MainActor @Sendable () async -> DictationStopOutcome<String>
     ) async -> DictationContinuedResult<DictationStopOutcome<String>> {
-        systemEndsProcessing ? .aborted : .unavailable
+        if savesBeforeExpiry {
+            // What the finalizer does on a save: store the transcript, then drop the audio.
+            latestTranscript = "hello"
+            latestTranscriptID = UUID()
+            try? FileManager.default.removeItem(at: audioFile)
+            return .aborted
+        }
+        return systemEndsProcessing ? .aborted : .unavailable
     }
     func didFinish(_ outcome: DictationTerminalOutcome<String>) { finished.append(outcome) }
     func submitStopToOwner(source: String) throws { calls.append("submitStop") }
@@ -252,6 +260,16 @@ final class DictationCapturePipelineTests: XCTestCase {
         XCTAssertEqual(host.endings, [.interrupted])
         guard case .failed(let failure) = host.finished.last else { return XCTFail("no retryable failure") }
         XCTAssertEqual(failure.audioURL, host.audioFile)
+    }
+
+    func testExpiryAfterTheSaveEndsAsSaved() async throws {
+        let host = try await recordingHost()
+        host.savesBeforeExpiry = true
+        let text = try await DictationCapturePipeline.stop(host, source: "button")
+        XCTAssertEqual(text, "hello")
+        XCTAssertEqual(host.snapshot.phase, .ready)
+        XCTAssertEqual(host.snapshot.resultID, host.latestTranscriptID)
+        XCTAssertEqual(host.endings, [.spokenCommandCopy(preview: "hello", copied: true)])
     }
 
     func testJournalStaysOpenWhenItIsTheOnlyCopy() async throws {

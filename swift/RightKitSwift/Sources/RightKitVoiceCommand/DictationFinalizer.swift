@@ -271,6 +271,8 @@ public enum DictationFinalizer {
             guard services.save(transcriptForSave, polished.text, result.engine) else {
                 throw TranscriptPersistenceFailed(message: services.saveFailedMessage)
             }
+            // At once: a missing capture tells the pipeline the transcript was saved.
+            removeCapture()
             services.mark("saved", [:])
             services.didSave()
             try requireOwnership()
@@ -292,7 +294,6 @@ public enum DictationFinalizer {
             ])
             await services.endSurface(clipboardCopied ? .copied(preview: polished.text) : .ready(preview: polished.text))
             try requireOwnership()
-            removeCapture()
             return .copied(
                 text: transcriptForSave,
                 sessionID: sessionID,

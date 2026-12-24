@@ -359,6 +359,8 @@ public enum DictationCapturePipeline {
             )
         }
         let outcome: DictationStopOutcome<H.EngineTag>
+        let transcriptBefore = host.latestTranscriptID
+        var savedBeforeExpiry = false
         switch await host.performContinued(work) {
         case .completed(let continued):
             try requireCurrent(host, sessionID, operationGeneration)
@@ -376,9 +378,23 @@ public enum DictationCapturePipeline {
             // A user cancel also lands here, having already moved the generation.
             try requireCurrent(host, sessionID, operationGeneration)
             host.trace("continued_processing_aborted", ["session_id": sessionID])
-            await host.endSurface(.interrupted, sessionID: sessionID)
+            // The finalizer removes the audio only when nothing is left to keep.
+            if let retryURL, !FileManager.default.fileExists(atPath: retryURL.path) {
+                savedBeforeExpiry = host.latestTranscriptID != transcriptBefore
+                if savedBeforeExpiry {
+                    let text = host.latestTranscript
+                    let copied = host.copyToClipboard(text, sessionID: sessionID)
+                    await host.endSurface(.spokenCommandCopy(preview: text, copied: copied), sessionID: sessionID)
+                    outcome = .commandOnly(action: .copyTranscript, sessionID: sessionID)
+                } else {
+                    await host.endSurface(.cancelled(initialSilence: false), sessionID: sessionID)
+                    outcome = .cancelled(sessionID: sessionID)
+                }
+            } else {
+                await host.endSurface(.interrupted, sessionID: sessionID)
+                outcome = .failed(status: "Transcription was interrupted.", sessionID: sessionID, audioURL: retryURL)
+            }
             try requireCurrent(host, sessionID, operationGeneration)
-            outcome = .failed(status: "Transcription was interrupted.", sessionID: sessionID, audioURL: retryURL)
         }
         if retryURL == nil {
             switch outcome {
@@ -395,6 +411,7 @@ public enum DictationCapturePipeline {
         host.startedAt = nil
         host.recordingURL = nil
         publish(host, outcome)
+        if savedBeforeExpiry { host.writeSnapshot { $0.resultID = host.latestTranscriptID } }
         host.trace("dictation_stopped", ["source": source, "session_id": sessionID])
         host.didFinish(outcome.terminal)
         switch outcome {
