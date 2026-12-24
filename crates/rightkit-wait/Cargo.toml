@@ -17,4 +17,4 @@ path = "src/lib.rs"
 tokio = ["dep:tokio"]
 
 [dependencies]
-tokio = { workspace = true, optional = true }
+tokio = { version = "1", default-features = false, features = ["time"], optional = true }

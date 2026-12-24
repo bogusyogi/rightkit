@@ -21,7 +21,7 @@ continuous_reason = "thread-spawn: per-call pipe drain threads (capture.rs Outpu
 tokio = ["dep:tokio"]
 
 [dependencies]
-tokio = { workspace = true, optional = true }
+tokio = { version = "1", optional = true, default-features = false, features = ["process", "rt", "time"] }
 zeroize = "1.9"
 
 [target.'cfg(unix)'.dependencies]
@@ -33,6 +33,6 @@ windows = { workspace = true }
 [dev-dependencies]
 tempfile = "3"
 # `#[tokio::test]` in tests/tokio_support.rs (the `tokio` feature supplies the rest).
-tokio = { workspace = true }
+tokio = { version = "1", default-features = false, features = ["rt", "macros"] }
 
 # One Cargo workspace and lock per crate (rightkit#1285).

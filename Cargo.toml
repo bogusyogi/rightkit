@@ -95,7 +95,8 @@ windows = { version = "0.62.2", default-features = false, features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 # Features take their own time to compile once per list, so every crate asks for the same one. `test-util` stays with the tests that use it.
-tokio = { version = "1.54.1", features = ["full"] }
+# sidecar, mesh, http, wait and child-process keep their own short tokio lists: phones or small helpers build them.
+tokio = { version = "1.53.3", features = ["full"] }
 windows-sys = { version = "0.61.2", features = [
   "Win32_Foundation",
   "Win32_Globalization",

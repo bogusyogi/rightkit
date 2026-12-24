@@ -15,7 +15,7 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # Optional async JSON-lines readers and writers over tokio::io (feature `tokio`): io-util only, no runtime, no spawn.
-tokio = { workspace = true, optional = true }
+tokio = { version = "1.54.1", default-features = false, features = ["io-util"], optional = true }
 
 [features]
 default = []

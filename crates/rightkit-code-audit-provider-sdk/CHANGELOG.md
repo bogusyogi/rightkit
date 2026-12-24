@@ -2,7 +2,7 @@
 
 ## 0.1.2
 
-- `tokio` or `windows-sys` comes from the shared RightKit feature list. The API and behaviour are unchanged.
+- `tokio` comes from the shared RightKit entry with the same `full` list and minimum version. No source change.
 
 ## 0.1.1 (unpublished)
 

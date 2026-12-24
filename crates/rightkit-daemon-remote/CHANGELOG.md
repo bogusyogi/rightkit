@@ -2,7 +2,7 @@
 
 ## 0.1.1
 
-- `tokio` or `windows-sys` comes from the shared RightKit feature list. The API and behaviour are unchanged.
+- `tokio` (feature `remote`/`relay`) now asks for the `full` feature list and at least 1.53.3. No source change.
 
 ## 0.1.0 (unpublished)
 

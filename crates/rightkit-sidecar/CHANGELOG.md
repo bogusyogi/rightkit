@@ -2,7 +2,7 @@
 
 ## 0.3.5
 
-- `tokio` or `windows-sys` comes from the shared RightKit feature list. The API and behaviour are unchanged.
+- `windows-sys` now asks for the shared RightKit feature list, which is longer. `tokio` still asks for `io-util` only. No source change.
 
 ## 0.3.4
 
