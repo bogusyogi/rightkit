@@ -41,6 +41,17 @@ final class HubOwnerChannelTests: XCTestCase {
         XCTAssertNil(host.open(envelope("{}", counter: 2, key: key, ts: now)))
     }
 
+    func testAnAbandonedKeyIsNeverHandedOver() throws {
+        var host = HubOwnerHost(domain: domain)
+        let pipe = try XCTUnwrap(host.prepare())
+        host.abandon()
+        XCTAssertFalse(host.holdsPendingKey)
+        try host.handOver(to: 42)
+        try pipe.fileHandleForWriting.close()
+        XCTAssertEqual(pipe.fileHandleForReading.readDataToEndOfFile(), Data())
+        XCTAssertFalse(host.holdsKey)
+    }
+
     func testHexNeedsWholePairsOfDigits() {
         XCTAssertEqual(HubOwnerMessage.bytes(hex: "00fF"), Data([0, 255]))
         XCTAssertNil(HubOwnerMessage.bytes(hex: "0"))

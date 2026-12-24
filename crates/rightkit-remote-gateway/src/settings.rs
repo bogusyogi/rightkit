@@ -243,8 +243,9 @@ pub const HARD_AGENT_BROWSER_MINUTES: u64 = 240;
 ///
 /// This list is the source of truth. The Windows app takes it through `rightkit-notch-settings`.
 /// The settings generator compares a manifest with the generated copy in `@rightkit/config`
-/// (`packages/config/scripts/protected-keys.mjs` writes it). The owner app (`HubBridge.swift`
-/// `protectedKeys`) and the hub (`api.ts` `PROTECTED_KEYS`) keep copies.
+/// (`packages/config/scripts/protected-keys.mjs` writes it). `RightKitSwift` keeps a copy for the Mac
+/// owner app (`RightKitApprovals/RemoteGatewayPolicy.swift` `protectedKeys`), as does the hub
+/// (`api.ts` `PROTECTED_KEYS`).
 pub const PROTECTED_KEYS: &[&str] = &[
     KEY_CHAT_UNLOCK,
     KEY_CHAT_UNLOCK_MINUTES,
@@ -318,7 +319,7 @@ pub fn is_protected(key: &str) -> bool {
 }
 
 /// The prefixes that make any key under them owner-only (`is_protected`), so a later addition is
-/// protected by default. Mirrored in `HubBridge.swift` and `api.ts`.
+/// protected by default. Mirrored in `RightKitApprovals/RemoteGatewayPolicy.swift` and `api.ts`.
 pub const PROTECTED_PREFIXES: &[&str] = &["remoteFormFill", "remoteScreen", "agentDomains"];
 
 /// Defaults, as docs/settings.md states them.

@@ -1059,7 +1059,7 @@ package = [
 dir = "."
 kind = "node"
 systems = ["macos"]
-extra_reads = ["Package.swift", "swift/RightKitSwift", "scripts/ci/publish-swift.mjs", "scripts/swift-root-manifest.mjs", "scripts/mesh-ffi-header.mjs", "crates/rightkit-mesh-ffi/src/lib.rs", "crates/rightkit-mesh-ffi/include"]
+extra_reads = ["Package.swift", "swift/RightKitSwift", "scripts/ci/publish-swift.mjs", "scripts/swift-root-manifest.mjs", "scripts/mesh-ffi-header.mjs", "crates/rightkit-mesh-ffi/src/lib.rs", "crates/rightkit-mesh-ffi/include", "crates/rightkit-remote-gateway/src/settings.rs", "crates/rightkit-remote-gateway/src/owner_settings.rs"]
 timeout_s = 3600
 # The link probe one folder down takes RightKitSwift by path: it must still build against it (its own run-probe.sh reads the binary).
 tests = ["node scripts/ci/publish-swift.mjs qualify", "xcrun swift build --package-path swift/RightKitSwift/LinkProbes/SpeechNoApple"]

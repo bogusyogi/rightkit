@@ -1,4 +1,5 @@
 #if os(macOS)
+import Combine
 import Foundation
 
 /// What a permission row is about, which decides how its status is read and what asking for it does.
@@ -89,6 +90,7 @@ public final class RightKitPermissionList {
     private var engineGrants: [String: RightKitPermissionStatus]?
     private var refreshing = false
     private var refreshAgain = false
+    private var grantSwitches: [AnyCancellable] = []
 
     /// `engine` answers `screen.permissions.status` and `screen.permissions.request` with
     /// `{"grants": [{"id", "status"}]}`, or nil when it does not run.
@@ -232,6 +234,16 @@ public final class RightKitPermissionList {
         }
         refresh()
         onChange?()
+    }
+
+    /// Asks for the missing engine grants each time one of `switches` turns on; a present value does not count.
+    public func requestEngineGrants<Switch: Publisher>(whenTurnedOn switches: [Switch])
+    where Switch.Output == Bool, Switch.Failure == Never {
+        grantSwitches = switches.map {
+            $0.dropFirst().removeDuplicates().filter { $0 }.sink { [weak self] _ in
+                Task { @MainActor in self?.requestMissingEngineGrants() }
+            }
+        }
     }
 
     /// Asks for every engine grant that is not given yet.

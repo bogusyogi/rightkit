@@ -21,6 +21,18 @@ final class RightKitSettingAccessTests: XCTestCase {
         XCTAssertEqual(box.names, ["a", "b"])
     }
 
+    func testAnIdOrTheFallback() {
+        let box = Box()
+        let chosen = RightKitSettingAccess<Box>.idOr(
+            "any", get: { $0.names.first }, set: { $0.names = $1.map { [$0] } ?? [] })
+        XCTAssertEqual(chosen.get(box) as? String, "any")
+        XCTAssertFalse(chosen.set(box, 1))
+        XCTAssertTrue(chosen.set(box, "7"))
+        XCTAssertEqual(chosen.get(box) as? String, "7")
+        XCTAssertTrue(chosen.set(box, "any"))
+        XCTAssertTrue(box.names.isEmpty)
+    }
+
     func testLoosening() {
         let order: [Any] = ["deny", "ask", "allow"]
         XCTAssertFalse(RightKitSettingChange.loosens(wanted: "deny", current: "allow", order: order))
