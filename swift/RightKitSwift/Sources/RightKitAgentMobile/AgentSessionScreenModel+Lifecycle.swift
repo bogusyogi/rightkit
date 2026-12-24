@@ -159,10 +159,12 @@ extension AgentSessionScreenModel {
 
     private func relaunch(_ id: String, host: AgentSessionScreenHost) async {
         if !homeVisible { host.drafts.save(composer, scope: host.draftScope(id)) }
+        let stoppedTurn = model.isTurnActive
         let revision = supersedeLaunch()
         await model.shutDown()
         guard revision == launchRevision, !homeVisible, let record = host.sessions.record(id: id) else { return }
         await resume(record, host: host)
+        if stoppedTurn, model.currentSessionId == id { model.markTurnStopped() }
     }
 
     private func resumeTarget(

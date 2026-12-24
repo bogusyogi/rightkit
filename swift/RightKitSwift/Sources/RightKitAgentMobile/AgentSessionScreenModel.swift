@@ -252,7 +252,12 @@ extension AgentSessionScreenModel {
             homeDraft = initialMessage
             return
         }
-        guard model.state == .ready || model.state == .running else { return }
+        /// The words wait in the chat that was created, whose empty draft the screen loads.
+        func keep() {
+            composer = initialMessage
+            host.drafts.save(initialMessage, scope: host.draftScope(created))
+        }
+        guard model.state == .ready || model.state == .running else { return keep() }
         do {
             let attachments = try materialize(files(), host: host)
             let message = AgentComposerText.message(
@@ -262,6 +267,7 @@ extension AgentSessionScreenModel {
             accepted()
             await model.send(message, continuedProcessing: host.continuedProcessing)
         } catch {
+            keep()
             startError = labels.attachFailed(error.localizedDescription)
         }
     }

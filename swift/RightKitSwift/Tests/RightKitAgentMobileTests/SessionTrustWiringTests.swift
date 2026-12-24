@@ -34,6 +34,8 @@ private final class ScriptedEngine: @unchecked Sendable {
     private var holdsCheckpoints = false
     private var refusesToOpen = false
     private var holdsOpening = false
+    private var stopsToLose = 0
+    private var failsCheckpoints = false
     private var opening = false
 
     var isOpening: Bool { lock.withLock { opening } }
@@ -53,6 +55,8 @@ private final class ScriptedEngine: @unchecked Sendable {
             refusesToOpen = false
             holdsOpening = false
             opening = false
+            stopsToLose = 0
+            failsCheckpoints = false
         }
     }
 
@@ -60,6 +64,9 @@ private final class ScriptedEngine: @unchecked Sendable {
     func holdCheckpoints(_ hold: Bool) { lock.withLock { holdsCheckpoints = hold } }
     func refuseToOpen(_ refuse: Bool) { lock.withLock { refusesToOpen = refuse } }
     func holdOpening(_ hold: Bool) { lock.withLock { holdsOpening = hold } }
+    /// The stop the real engine loses when it arrives before the turn has lowered the flag.
+    func loseNextStop() { lock.withLock { stopsToLose = 1 } }
+    func failCheckpoints(_ fail: Bool) { lock.withLock { failsCheckpoints = fail } }
 
     /// The last step of opening an engine: its tool names are asked for.
     func toolNames() -> UnsafeMutablePointer<CChar>? {
@@ -101,7 +108,9 @@ private final class ScriptedEngine: @unchecked Sendable {
     }
 
     func stop(_ handle: OpaquePointer?) {
-        lock.withLock { _ = stopped.insert(Int(bitPattern: handle)) }
+        lock.withLock {
+            if stopsToLose > 0 { stopsToLose -= 1 } else { stopped.insert(Int(bitPattern: handle)) }
+        }
     }
 
     func checkpoint(_ handle: OpaquePointer?) -> UnsafeMutablePointer<CChar>? {
@@ -109,7 +118,7 @@ private final class ScriptedEngine: @unchecked Sendable {
         lock.withLock { checkpointsWaiting += 1 }
         block { !running.contains(id) && !holdsCheckpoints }
         lock.withLock { checkpointsWaiting -= 1 }
-        return strdup("state")
+        return lock.withLock { failsCheckpoints } ? nil : strdup("state")
     }
 }
 
@@ -384,6 +393,7 @@ struct SessionTrustWiringTests {
         #expect(scripted.turns == [Turn(text: "go", trust: trusted, stopped: true)])
         #expect(scripted.opened == [trusted, untrusted])
         #expect(screen.session.model.state == .ready)
+        #expect(screen.session.model.lastTurnStopped)
     }
 
     /// Fails when `trustChanged` does not hand the grant to the conversation, or a turn does not take it up.
@@ -485,13 +495,203 @@ struct SessionTrustWiringTests {
         scripted.holdTurns(false)
         await send.value
 
+        #expect(screen.session.model.queuedInstructions.map(\.text) == ["two"])
+        #expect(screen.session.model.canResumeQueue)
         scripted.refuseToOpen(false)
         await screen.session.model.send("three")
 
-        #expect(scripted.turns.map(\.text) == ["one", "three"])
+        #expect(scripted.turns.map(\.text) == ["one", "two", "three"])
+    }
+
+    @Test func aMessageQueuedWhileAFailedTurnWasPreparedStaysAheadOfANewerOne() async throws {
+        let screen = try await Screen(trust: untrusted)
+        defer { screen.close() }
+        await screen.decide(trusted)
+        scripted.holdCheckpoints(true)
+        let send = Task { await screen.session.model.send("one") }
+        await until { scripted.isCheckpointWaiting }
+        await screen.session.model.send("two")
+        scripted.refuseToOpen(true)
+        scripted.holdCheckpoints(false)
+        await send.value
+        screen.takeReturns()
+
+        #expect(screen.session.composer == "one")
         #expect(screen.session.model.queuedInstructions.map(\.text) == ["two"])
-        await screen.session.model.resumeQueue()
-        #expect(scripted.turns.map(\.text) == ["one", "three", "two"])
+        #expect(screen.session.model.canResumeQueue)
+        scripted.refuseToOpen(false)
+        await screen.session.model.send("one")
+        #expect(scripted.turns.map(\.text) == ["two", "one"])
+    }
+
+    @Test func stopHoldsEvenWhenTheEngineLosesTheFirstOne() async throws {
+        let screen = try await Screen(trust: trusted)
+        defer { screen.close() }
+        scripted.holdTurns(true)
+        let send = Task { await screen.session.model.send("go") }
+        await until { scripted.isRunningATurn }
+        scripted.loseNextStop()
+
+        await screen.session.model.interrupt()
+        await send.value
+
+        #expect(scripted.turns == [Turn(text: "go", trust: trusted, stopped: true)])
+    }
+
+    @Test func suspendHoldsEvenWhenTheEngineLosesTheFirstStop() async throws {
+        let screen = try await Screen(trust: trusted)
+        defer { screen.close() }
+        scripted.holdTurns(true)
+        let send = Task { await screen.session.model.send("go") }
+        await until { scripted.isRunningATurn }
+        scripted.loseNextStop()
+
+        await screen.session.model.suspend()
+        await send.value
+
+        #expect(scripted.turns == [Turn(text: "go", trust: trusted, stopped: true)])
+    }
+
+    @Test func aSuspendWhileTheEngineReopensHoldsTheMessage() async throws {
+        let screen = try await Screen(trust: untrusted)
+        defer { screen.close() }
+        await screen.decide(trusted)
+        scripted.holdOpening(true)
+        let send = Task { await screen.session.model.send("one") }
+        await until { scripted.isOpening }
+        let suspending = Task { await screen.session.model.suspend() }
+        await until { screen.session.model.suspensions == 1 }
+        scripted.holdOpening(false)
+        await suspending.value
+        await send.value
+        screen.takeReturns()
+
+        #expect(scripted.turns.isEmpty)
+        #expect(screen.session.composer == "one")
+    }
+
+    @Test func aSuspendJustBeforeTheTurnStartsHoldsTheMessage() async throws {
+        let screen = try await Screen(trust: trusted)
+        defer { screen.close() }
+        scripted.holdCheckpoints(true)
+        let send = Task { await screen.session.model.send("one") }
+        await until { scripted.isCheckpointWaiting }
+        let suspending = Task { await screen.session.model.suspend() }
+        await until { screen.session.model.suspensions == 1 }
+        scripted.holdCheckpoints(false)
+        await suspending.value
+        await send.value
+        screen.takeReturns()
+
+        #expect(scripted.turns.isEmpty)
+        #expect(screen.session.model.messages.isEmpty)
+        #expect(screen.session.composer == "one")
+    }
+
+    /// The other chat opens while the first chat's checkpoint is still being answered.
+    @Test func aCheckpointAnsweredLateSavesItsOwnChatsMessages() async throws {
+        let screen = try await Screen(trust: trusted)
+        defer { screen.close() }
+        await screen.session.model.send("one")
+        let first = try #require(screen.session.model.currentSessionId)
+        let sessions = screen.host.sessions
+        let other = sessions.create(workspaceId: screen.project.id, providerAccountId: screen.account.id, model: "m")
+        sessions.checkpoint(
+            id: other.id, checkpointJson: nil, messages: [TranscriptMessage(id: "b", role: .user, text: "other")])
+        let saved = try #require(sessions.record(id: other.id))
+        scripted.holdCheckpoints(true)
+        let save = Task { await screen.session.model.checkpointNow() }
+        await until { scripted.isCheckpointWaiting }
+
+        screen.session.model.showSavedHistory(saved)
+        scripted.holdCheckpoints(false)
+        await save.value
+
+        #expect(sessions.record(id: first)?.messages.map(\.text) == ["one"])
+    }
+
+    @Test func aGrantIsNotTakenUpWithoutACheckpointToReopenFrom() async throws {
+        let screen = try await Screen(trust: untrusted)
+        defer { screen.close() }
+        await screen.session.model.send("one")
+        let id = try #require(screen.session.model.currentSessionId)
+        await screen.decide(trusted)
+        scripted.failCheckpoints(true)
+        await screen.session.model.send("two")
+
+        #expect(screen.host.sessions.record(id: id)?.checkpointJson == "state")
+        #expect(screen.host.sessions.record(id: id)?.messages.map(\.text) == ["one", "two"])
+        scripted.failCheckpoints(false)
+        await screen.session.model.send("three")
+        #expect(scripted.turns.map(\.trust) == [untrusted, untrusted, trusted])
+    }
+
+    @Test func anIdleEngineThatCannotBeCheckpointedIsKept() async throws {
+        let screen = try await Screen(trust: trusted)
+        defer { screen.close() }
+        screen.session.model.isSessionOnScreen = false
+        scripted.failCheckpoints(true)
+
+        await screen.session.model.stopIdleEngine()
+
+        #expect(screen.session.model.engineState == .running)
+    }
+
+    @Test func aRevokeOfAnIdleStoppedEngineReopensUntrusted() async throws {
+        let screen = try await Screen(trust: trusted)
+        defer { screen.close() }
+        screen.session.model.isSessionOnScreen = false
+        await screen.session.model.stopIdleEngine()
+        #expect(screen.session.model.engineState == .stoppedIdle)
+
+        await screen.decide(untrusted)
+        await screen.session.model.send("one")
+
+        #expect(scripted.opened == [trusted, untrusted])
+        #expect(scripted.turns.map(\.trust) == [untrusted])
+    }
+
+    @Test func aLaunchThatFailsPutsTheWordsBack() async throws {
+        let screen = try await Screen(trust: trusted)
+        defer { screen.close() }
+        screen.session.composer = "words"
+        let message = try #require(screen.session.beginLauncherMessage())
+        scripted.refuseToOpen(true)
+
+        await screen.session.finishLauncherMessage(message, host: screen.host, attachments: { [] }, accepted: {})
+
+        let id = try #require(screen.session.model.currentSessionId)
+        #expect(screen.draft(of: id) == "words")
+        // What the screen does when the open chat changes.
+        screen.session.loadDraft(sessionID: id, host: screen.host)
+        #expect(screen.session.composer == "words")
+    }
+
+    /// The project sheet records the decision, then tells the model which project changed.
+    @Test func aDecisionAboutAnotherProjectLeavesTheOpenChat() async throws {
+        let screen = try await Screen(trust: trusted)
+        defer { screen.close() }
+        screen.decisions.record(untrusted, for: "another")
+
+        await screen.session.trustChanged(for: "another", host: screen.host)
+
+        #expect(scripted.opened == [trusted])
+        #expect(screen.session.model.state == .ready)
+    }
+
+    @Test func aRevokeFromTheProjectSheetOnTheLauncherClosesTheChat() async throws {
+        let screen = try await Screen(trust: trusted)
+        defer { screen.close() }
+        let id = try #require(screen.session.model.currentSessionId)
+        screen.session.returnHome(host: screen.host)
+
+        await screen.decide(untrusted)
+
+        #expect(screen.session.model.currentSessionId == nil)
+        #expect(scripted.opened == [trusted])
+        let record = try #require(screen.host.sessions.record(id: id))
+        await screen.session.resume(record, host: screen.host)
+        #expect(scripted.opened == [trusted, untrusted])
     }
 
     @Test func aRevokeDuringTheReopenGivesTheMessageBack() async throws {
