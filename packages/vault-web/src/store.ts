@@ -12,11 +12,12 @@
 // closes between steps sees either the old state or the new one.
 //
 // The sync records (the sync state, this browser's sealed device keys, its roster pin and a recovery record) live in the
-// `sync` store under explicit keys. A sync step writes them with the vault in one write (`commitSync`).
+// `sync` store under explicit keys. A sync step writes them with the vault in one write (`syncStep`).
 //
-// Tab rule: every tab has its own store and its own unlocked core on the same records. Each write of the vault leaves a new
-// `generation`, and only on the generation it was planned on (`expect`). A sync step replaces the whole vault, so it is
-// refused when another tab wrote after this one read: it would delete what that tab saved.
+// Tab rule: every tab has its own store and its own unlocked core on the same records. One tab at a time reads the vault,
+// writes it or runs a sync step (`StoreBackend.exclusive`), and each write leaves a new `generation`. A sync step replaces
+// the whole vault, so it is refused as `stale` when another tab wrote after this one read: it would delete what that tab
+// saved.
 import {
   isEnvelope,
   isId,
@@ -61,13 +62,17 @@ export interface SyncRecords {
   readonly recoveryRecord?: string;
 }
 
+/** What a sync step leaves to be stored. */
+export interface SyncResult {
+  readonly persisted: Omit<PersistedVault, "queue">;
+  readonly state: string;
+}
+
 /** One change inside a write. `put` without a key is for stores keyed by a field of the record. */
 export type StoreOp =
   | { readonly op: "put"; readonly store: StoreName; readonly key?: string; readonly value: unknown }
   | { readonly op: "delete"; readonly store: StoreName; readonly key: string }
-  | { readonly op: "clear"; readonly store: StoreName }
-  /** Refuse the whole write as `stale` unless the record under `key` is `value` when the write runs. */
-  | { readonly op: "expect"; readonly store: StoreName; readonly key: string; readonly value: string | undefined };
+  | { readonly op: "clear"; readonly store: StoreName };
 
 /**
  * The storage a `CiphertextStore` runs on. The browser's IndexedDB is one (`idb.ts`); a test double is another
@@ -78,6 +83,8 @@ export interface StoreBackend {
   /** The record under `key`, or `undefined` when there is none. */
   get(store: StoreName, key: string): Promise<unknown>;
   write(ops: readonly StoreOp[]): Promise<void>;
+  /** Run `work` while no other tab or worker runs its own on the same storage. Not reentrant. */
+  exclusive<T>(work: () => Promise<T>): Promise<T>;
 }
 
 export class StoreError extends Error {
@@ -95,14 +102,13 @@ function check<T>(value: unknown, guard: (v: unknown) => v is T, what: string): 
   return value;
 }
 
-/** Another tab wrote the vault after this one read it. */
-export const staleError = (): StoreError => new StoreError("stale", "This vault changed in another tab. Unlock it again.");
+const staleError = (): StoreError => new StoreError("stale", "This vault changed in another tab. Unlock it again.");
 
 export class CiphertextStore {
   /** Every operation runs after the one before it, so a check reads the queue the previous write left. One owner per store. */
   private chain: Promise<unknown> = Promise.resolve();
-  /** The generation of the vault this store read or wrote last. */
-  private seen: string | undefined;
+  /** The vault this store read or wrote last, and its generation then. */
+  private seen: { readonly vaultId: string; readonly generation: string | undefined } | undefined;
 
   constructor(private readonly backend: StoreBackend) {}
 
@@ -113,90 +119,70 @@ export class CiphertextStore {
 
   /** The whole stored vault, for the core to open. Undefined when there is no header. Read as one consistent pass. */
   readVault(): Promise<PersistedVault | undefined> {
-    return this.serial(async () => {
-      for (;;) {
-        const generation = await this.generationNow();
-        const meta = await this.readMetaNow();
-        if (meta === undefined) return undefined;
-        const collections = await this.backend.getAll("collections");
-        const revisions = await this.backend.getAll("revisions");
-        const queue = await this.readPendingNow();
-        // Another tab wrote between these reads: they may not belong together.
-        if ((await this.generationNow()) !== generation) continue;
-        const vault = {
-          meta,
-          collections: collections.map((c) => check(c, isStoredCollection, "collection record")),
-          revisions: revisions.map((r) => check(r, isStoredRevision, "revision")),
-          queue,
-        };
-        this.seen = generation;
-        return vault;
-      }
+    return this.alone(async () => {
+      const meta = await this.readMetaNow();
+      if (meta === undefined) return undefined;
+      const collections = await this.backend.getAll("collections");
+      const revisions = await this.backend.getAll("revisions");
+      const queue = await this.readPendingNow();
+      const vault = {
+        meta,
+        collections: collections.map((c) => check(c, isStoredCollection, "collection record")),
+        revisions: revisions.map((r) => check(r, isStoredRevision, "revision")),
+        queue,
+      };
+      this.seen = { vaultId: meta.vaultId, generation: await this.generationNow() };
+      return vault;
     });
   }
 
-  /** Whether the stored vault is still the one this store read or wrote last. */
-  isCurrent(): Promise<boolean> {
-    return this.serial(async () => (await this.generationNow()) === this.seen);
-  }
-
   /**
-   * Apply what a core operation changed, all or nothing. Every record is shape-checked before the write opens. It only
-   * adds to what another tab wrote. Refused as `stale` when that tab removed the vault, or when a new header would replace
-   * the one it wrote.
+   * Apply what a core operation changed, all or nothing. Every record is shape-checked before the write opens. It lands
+   * beside what another tab wrote. Refused as `stale` when that tab removed or replaced the vault, or changed it since a
+   * delta that carries a header was made.
    */
   apply(delta: PersistDelta): Promise<void> {
-    return this.serial(async () => {
+    return this.alone(async () => {
       if (delta.meta) check(delta.meta, isVaultMeta, "vault header");
       delta.putCollections.forEach((c) => check(c, isStoredCollection, "collection record"));
       delta.putRevisions.forEach((r) => check(r, isStoredRevision, "revision"));
       delta.enqueue.forEach((p) => check(p, isPendingOp, "pending operation"));
       delta.deleteRevisionIds.forEach((id) => check(id, isId, "revision id"));
       delta.dequeue.forEach((id) => check(id, isId, "operation id"));
-      while (!(await this.applyNow(delta))) {
-        // Another tab wrote after the checks: they run again on what it left.
+
+      const held = (await this.readMetaNow())?.vaultId;
+      const generation = await this.generationNow();
+      const current = held === this.seen?.vaultId && generation === this.seen?.generation;
+      const other = this.seen !== undefined && held !== this.seen.vaultId;
+      if (delta.meta ? held !== undefined && !current : other) throw staleError();
+
+      // The queue as it will be once this write lands. A revision still in it keeps its row.
+      const leaving = new Set(delta.dequeue);
+      const remaining = new Set((await this.readPendingNow()).filter((p) => !leaving.has(p.opId)).map((p) => p.revisionId));
+      for (const p of delta.enqueue) remaining.add(p.revisionId);
+      for (const id of delta.deleteRevisionIds) {
+        if (remaining.has(id)) throw new StoreError("invalid", "Refused to delete a revision that a queued operation still names.");
       }
-    });
-  }
-
-  /** False, with nothing written, when another tab wrote after the checks. */
-  private async applyNow(delta: PersistDelta): Promise<boolean> {
-    const generation = await this.generationNow();
-    const current = generation === this.seen;
-    const held = (await this.readMetaNow()) !== undefined;
-    if (!current && held === (delta.meta !== undefined)) throw staleError();
-
-    // The queue as it will be once this write lands. A revision still in it keeps its row.
-    const leaving = new Set(delta.dequeue);
-    const remaining = new Set((await this.readPendingNow()).filter((p) => !leaving.has(p.opId)).map((p) => p.revisionId));
-    for (const p of delta.enqueue) remaining.add(p.revisionId);
-    for (const id of delta.deleteRevisionIds) {
-      if (remaining.has(id)) throw new StoreError("invalid", "Refused to delete a revision that a queued operation still names.");
-    }
-    const putting = new Set(delta.putRevisions.map((r) => r.revisionId));
-    for (const p of delta.enqueue) {
-      if (!putting.has(p.revisionId) && (await this.backend.get("revisions", p.revisionId)) === undefined) {
-        throw new StoreError("invalid", "Refused to queue a revision whose bytes are not stored.");
+      const putting = new Set(delta.putRevisions.map((r) => r.revisionId));
+      for (const p of delta.enqueue) {
+        if (!putting.has(p.revisionId) && (await this.backend.get("revisions", p.revisionId)) === undefined) {
+          throw new StoreError("invalid", "Refused to queue a revision whose bytes are not stored.");
+        }
       }
-    }
 
-    const ops: StoreOp[] = [];
-    if (delta.meta) ops.push({ op: "put", store: "meta", key: META_KEY, value: delta.meta });
-    for (const c of delta.putCollections) ops.push({ op: "put", store: "collections", value: c });
-    for (const r of delta.putRevisions) ops.push({ op: "put", store: "revisions", value: r });
-    for (const id of delta.deleteRevisionIds) ops.push({ op: "delete", store: "revisions", key: id });
-    for (const p of delta.enqueue) ops.push({ op: "put", store: "pending", value: p });
-    for (const id of delta.dequeue) ops.push({ op: "delete", store: "pending", key: id });
-    if (ops.length === 0) return true;
-    try {
-      const written = await this.writeOn(generation, ops);
+      const ops: StoreOp[] = [];
+      if (delta.meta) ops.push({ op: "put", store: "meta", key: META_KEY, value: delta.meta });
+      for (const c of delta.putCollections) ops.push({ op: "put", store: "collections", value: c });
+      for (const r of delta.putRevisions) ops.push({ op: "put", store: "revisions", value: r });
+      for (const id of delta.deleteRevisionIds) ops.push({ op: "delete", store: "revisions", key: id });
+      for (const p of delta.enqueue) ops.push({ op: "put", store: "pending", value: p });
+      for (const id of delta.dequeue) ops.push({ op: "delete", store: "pending", key: id });
+      if (ops.length === 0) return;
+      const written = await this.writeNext(ops);
+      const vaultId = delta.meta?.vaultId ?? held;
       // A store that had missed another tab's write still has.
-      if (current || !held) this.seen = written;
-      return true;
-    } catch (error) {
-      if (error instanceof StoreError && error.code === "stale") return false;
-      throw error;
-    }
+      if (vaultId !== undefined && (current || delta.meta)) this.seen = { vaultId, generation: written };
+    });
   }
 
   /** Every queued operation, oldest first by creation time. */
@@ -229,7 +215,7 @@ export class CiphertextStore {
 
   /** The sync records of this browser. Read as one pass. */
   readSync(): Promise<SyncRecords> {
-    return this.serial(async () => {
+    return this.alone(async () => {
       const get = (key: string): Promise<unknown> => this.backend.get("sync", key);
       const state = await get(SYNC_KEYS.state);
       const keys = await get(SYNC_KEYS.deviceKeys);
@@ -249,7 +235,7 @@ export class CiphertextStore {
    * the recovery record, in one write. Refused when a vault is already held.
    */
   beginRecovery(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin, record: string): Promise<void> {
-    return this.serial(async () => {
+    return this.alone(async () => {
       check(record, isSyncText, "recovery record");
       await this.begin(meta, deviceKeys, pin, [{ op: "put", store: "sync", key: SYNC_KEYS.recovery, value: record }]);
     });
@@ -260,30 +246,36 @@ export class CiphertextStore {
    * sync pass opens from these. Refused when a vault is already held.
    */
   beginJoined(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin): Promise<void> {
-    return this.serial(() => this.begin(meta, deviceKeys, pin, []));
+    return this.alone(() => this.begin(meta, deviceKeys, pin, []));
   }
 
   private async begin(meta: VaultMeta, deviceKeys: Envelope, pin: SyncPin, more: readonly StoreOp[]): Promise<void> {
     check(meta, isVaultMeta, "vault header");
     check(deviceKeys, isEnvelope, "device keys");
     check(pin, isSyncPin, "pin");
-    const generation = await this.generationNow();
     if ((await this.readMetaNow()) !== undefined) throw new StoreError("invalid", "This browser already holds a vault.");
-    this.seen = await this.writeOn(generation, [
+    const generation = await this.writeNext([
       { op: "put", store: "meta", key: META_KEY, value: meta },
       { op: "put", store: "sync", key: SYNC_KEYS.deviceKeys, value: deviceKeys },
       { op: "put", store: "sync", key: SYNC_KEYS.pin, value: pin },
       ...more,
     ]);
+    this.seen = { vaultId: meta.vaultId, generation };
   }
 
   /**
-   * One sync step's result in one write: the vault as the core now holds it (its queue is empty after a pass) and the
-   * sync state. Storage never holds one without the other. Refused as `stale` when another tab wrote the vault since this
-   * store read it: the core does not hold what that tab saved.
+   * Run one sync step and store its result in one write: the vault as the core now holds it (its queue is empty after a
+   * pass) and the sync state. Storage never holds one without the other, and no other tab writes between the start of the
+   * step and that write. Refused as `stale`, before `step` runs, when another tab wrote the vault since this store read it:
+   * the core does not hold what that tab saved.
    */
-  commitSync(vault: Omit<PersistedVault, "queue">, state: string): Promise<void> {
-    return this.serial(async () => {
+  syncStep<R extends SyncResult>(step: () => R): Promise<R> {
+    return this.alone(async () => {
+      const seen = this.seen;
+      const held = (await this.readMetaNow())?.vaultId;
+      if (seen === undefined || held !== seen.vaultId || (await this.generationNow()) !== seen.generation) throw staleError();
+      const result = step();
+      const { persisted: vault, state } = result;
       check(vault.meta, isVaultMeta, "vault header");
       vault.collections.forEach((c) => check(c, isStoredCollection, "collection record"));
       vault.revisions.forEach((r) => check(r, isStoredRevision, "revision"));
@@ -297,18 +289,19 @@ export class CiphertextStore {
       for (const c of vault.collections) ops.push({ op: "put", store: "collections", value: c });
       for (const r of vault.revisions) ops.push({ op: "put", store: "revisions", value: r });
       ops.push({ op: "put", store: "sync", key: SYNC_KEYS.state, value: state });
-      this.seen = await this.writeOn(this.seen, ops);
+      this.seen = { vaultId: vault.meta.vaultId, generation: await this.writeNext(ops) };
+      return result;
     });
   }
 
   /** Drop the recovery record: the person has the new code. */
   endRecovery(): Promise<void> {
-    return this.serial(() => this.backend.write([{ op: "delete", store: "sync", key: SYNC_KEYS.recovery }]));
+    return this.alone(() => this.backend.write([{ op: "delete", store: "sync", key: SYNC_KEYS.recovery }]));
   }
 
   /** Remove every record, in one write. For sign-out on a shared computer. */
   wipe(): Promise<void> {
-    return this.serial(() => this.backend.write(STORE_NAMES.map((store): StoreOp => ({ op: "clear", store }))));
+    return this.alone(() => this.backend.write(STORE_NAMES.map((store): StoreOp => ({ op: "clear", store }))));
   }
 
   /** Stored collections, read and checked. Used by the vault's own readers and by tests. */
@@ -316,15 +309,11 @@ export class CiphertextStore {
     return this.serial(async () => (await this.backend.getAll("collections")).map((c) => check(c, isStoredCollection, "collection record")));
   }
 
-  /** Write on `generation` and leave a new one, or refuse as `stale`. */
-  private async writeOn(generation: string | undefined, ops: readonly StoreOp[]): Promise<string> {
-    const next = crypto.randomUUID();
-    await this.backend.write([
-      { op: "expect", store: "sync", key: SYNC_KEYS.generation, value: generation },
-      ...ops,
-      { op: "put", store: "sync", key: SYNC_KEYS.generation, value: next },
-    ]);
-    return next;
+  /** Write the vault and leave a new generation. */
+  private async writeNext(ops: readonly StoreOp[]): Promise<string> {
+    const generation = crypto.randomUUID();
+    await this.backend.write([...ops, { op: "put", store: "sync", key: SYNC_KEYS.generation, value: generation }]);
+    return generation;
   }
 
   private async generationNow(): Promise<string | undefined> {
@@ -340,6 +329,11 @@ export class CiphertextStore {
   private async readPendingNow(): Promise<PendingOp[]> {
     const rows = await this.backend.getAll("pending");
     return rows.map((p) => check(p, isPendingOp, "pending operation")).sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  /** After this store's earlier operations, and while no other tab works on the vault. */
+  private alone<T>(work: () => Promise<T>): Promise<T> {
+    return this.serial(() => this.backend.exclusive(work));
   }
 
   private serial<T>(work: () => Promise<T>): Promise<T> {

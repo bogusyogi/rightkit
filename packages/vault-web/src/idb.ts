@@ -1,6 +1,6 @@
 // The browser's IndexedDB as a `StoreBackend`. Opened by the crypto worker, never by the UI thread. Every `write` is one
 // readwrite transaction over the stores it touches, so the rows and the queue change land together or not at all.
-import { type StoreBackend, StoreError, type StoreName, type StoreOp, staleError } from "./store.js";
+import { type StoreBackend, StoreError, type StoreName, type StoreOp } from "./store.js";
 
 /**
  * The app's own names for its database. `name` is the IndexedDB database the vault lives in: renaming it changes the
@@ -34,6 +34,7 @@ const finished = (tx: IDBTransaction): Promise<void> =>
 export function openIndexedDb(factory: IDBFactory, names: IndexedDbNames): Promise<StoreBackend> {
   return new Promise((resolve, reject) => {
     const open = factory.open(names.name, DB_VERSION);
+    const lockName = `vault:${names.name}`;
     open.onupgradeneeded = () => {
       const db = open.result;
       const names = db.objectStoreNames;
@@ -47,14 +48,26 @@ export function openIndexedDb(factory: IDBFactory, names: IndexedDbNames): Promi
       if (!names.contains("cursors")) db.createObjectStore("cursors", { keyPath: "scope" });
       if (!names.contains("sync")) db.createObjectStore("sync");
     };
-    open.onsuccess = () => resolve(new IndexedDbBackend(open.result));
+    open.onsuccess = () => resolve(new IndexedDbBackend(open.result, lockName));
     open.onerror = () => reject(new StoreError("unavailable", "The browser storage failed."));
     open.onblocked = () => reject(new StoreError("blocked", names.blocked));
   });
 }
 
 class IndexedDbBackend implements StoreBackend {
-  constructor(private readonly db: IDBDatabase) {}
+  constructor(
+    private readonly db: IDBDatabase,
+    private readonly lockName: string,
+  ) {}
+
+  /** A Web Lock: held across the tabs and workers of this origin, and released when its worker ends. */
+  exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const locks: LockManager | undefined = globalThis.navigator?.locks;
+    if (locks === undefined) return Promise.reject(new StoreError("unavailable", "This browser cannot keep two tabs apart."));
+    return new Promise<T>((resolve, reject) => {
+      locks.request(this.lockName, () => work().then(resolve, reject)).catch(reject);
+    });
+  }
 
   getAll(store: StoreName): Promise<unknown[]> {
     return request<unknown[]>(this.db.transaction(store, "readonly").objectStore(store).getAll());
@@ -69,19 +82,10 @@ class IndexedDbBackend implements StoreBackend {
     if (names.length === 0) return;
     const tx = this.db.transaction(names, "readwrite");
     const done = finished(tx);
-    let stale = false;
     try {
       for (const op of ops) {
         const target = tx.objectStore(op.store);
-        if (op.op === "expect") {
-          const found = target.get(op.key);
-          // The transaction runs its requests in order and no other tab's write between them.
-          found.onsuccess = () => {
-            if (found.result === op.value) return;
-            stale = true;
-            tx.abort();
-          };
-        } else if (op.op === "put") {
+        if (op.op === "put") {
           if (op.key === undefined) target.put(op.value);
           else target.put(op.value, op.key);
         } else if (op.op === "delete") {
@@ -101,8 +105,6 @@ class IndexedDbBackend implements StoreBackend {
       await done.catch(() => undefined);
       throw new StoreError("unavailable", "The browser storage failed.");
     }
-    await done.catch((error: unknown) => {
-      throw stale ? staleError() : error;
-    });
+    await done;
   }
 }

@@ -79,7 +79,7 @@ test("a sync step writes the state and the whole vault in one write, and the rec
   await store.beginRecovery(META, KEYS, PIN, "RECORD");
   const before = backend.batches.length;
 
-  await store.commitSync({ meta: META, collections: [], revisions: [revision("rev_1")] }, "STATE-1");
+  await store.syncStep(() => ({ persisted: { meta: META, collections: [], revisions: [revision("rev_1")] }, state: "STATE-1" }));
   assert.equal(backend.batches.length, before + 1);
   const batch = backend.batches[backend.batches.length - 1] ?? [];
   assert.ok(batch.some((op) => op.op === "put" && op.store === "sync" && op.key === SYNC_KEYS.state));
@@ -87,7 +87,7 @@ test("a sync step writes the state and the whole vault in one write, and the rec
   assert.equal((await store.readSync()).syncState, "STATE-1");
   assert.equal((await store.readSync()).recoveryRecord, "RECORD");
 
-  await store.commitSync({ meta: META, collections: [], revisions: [] }, "STATE-2");
+  await store.syncStep(() => ({ persisted: { meta: META, collections: [], revisions: [] }, state: "STATE-2" }));
   assert.equal((await store.readSync()).syncState, "STATE-2");
   assert.equal((await store.readSync()).recoveryRecord, "RECORD");
   await store.endRecovery();
@@ -99,9 +99,9 @@ test("a failed sync write leaves the previous state and vault as they were", asy
   const backend = new Backend();
   const store = new CiphertextStore(backend);
   await store.beginRecovery(META, KEYS, PIN, "RECORD");
-  await store.commitSync({ meta: META, collections: [], revisions: [revision("rev_1")] }, "STATE-1");
+  await store.syncStep(() => ({ persisted: { meta: META, collections: [], revisions: [revision("rev_1")] }, state: "STATE-1" }));
   backend.failWrites = true;
-  await assert.rejects(store.commitSync({ meta: META, collections: [], revisions: [] }, "STATE-2"), StoreError);
+  await assert.rejects(store.syncStep(() => ({ persisted: { meta: META, collections: [], revisions: [] }, state: "STATE-2" })), StoreError);
   backend.failWrites = false;
   assert.equal((await store.readSync()).syncState, "STATE-1");
   assert.equal((await store.readSync()).recoveryRecord, "RECORD");
@@ -109,13 +109,21 @@ test("a failed sync write leaves the previous state and vault as they were", asy
 });
 
 /** What a tab writes when a person saves an item in it. */
-const SAVED: PersistDelta = {
-  putCollections: [],
-  putRevisions: [revision("rev_other")],
-  deleteRevisionIds: [],
-  enqueue: [{ opId: "op_other", revisionId: "rev_other", attempts: 0, createdAt: 1 }],
-  dequeue: [],
-};
+function saved(name: string, createdAt: number): PersistDelta {
+  return {
+    putCollections: [],
+    putRevisions: [revision(`rev_${name}`)],
+    deleteRevisionIds: [],
+    enqueue: [{ opId: `op_${name}`, revisionId: `rev_${name}`, attempts: 0, createdAt }],
+    dequeue: [],
+  };
+}
+
+/** A step of a core that holds these revisions and sent whatever it had queued. */
+const stepWith = (...names: string[]) => () => ({
+  persisted: { meta: META, collections: [], revisions: names.map((name) => revision(`rev_${name}`)) },
+  state: "STATE-1",
+});
 
 /** Two tabs that both opened the same stored vault. */
 async function twoTabs(): Promise<{ backend: Backend; a: CiphertextStore; b: CiphertextStore }> {
@@ -123,53 +131,68 @@ async function twoTabs(): Promise<{ backend: Backend; a: CiphertextStore; b: Cip
   const a = new CiphertextStore(backend);
   const b = new CiphertextStore(backend);
   await a.beginJoined(META, KEYS, PIN);
-  await a.readVault();
   await b.readVault();
   return { backend, a, b };
 }
 
 const isStale = (e: unknown): boolean => e instanceof StoreError && e.code === "stale";
 
-test("a sync step in one tab never removes what another tab saved", async () => {
+test("a sync step in one tab does not run while it misses what another tab saved", async () => {
   const { a, b } = await twoTabs();
-  await b.apply(SAVED);
-  assert.equal(await a.isCurrent(), false);
-  await assert.rejects(a.commitSync({ meta: META, collections: [], revisions: [] }, "STATE-1"), isStale);
+  await b.apply(saved("other", 1));
+  let ran = false;
+  await assert.rejects(a.syncStep(() => { ran = true; return stepWith()(); }), isStale);
+  assert.equal(ran, false);
   const vault = await a.readVault();
   assert.deepEqual(vault?.queue.map((p) => p.opId), ["op_other"]);
   assert.deepEqual(vault?.revisions.map((r) => r.revisionId), ["rev_other"]);
-  // It has read what the other tab saved, so its next step may replace the vault.
-  await a.commitSync({ meta: META, collections: [], revisions: [revision("rev_other")] }, "STATE-1");
-  assert.equal(await b.isCurrent(), false);
+  // It has read what the other tab saved, so its step may replace the vault now. The other tab has to read first.
+  await a.syncStep(stepWith("other"));
+  await assert.rejects(b.syncStep(stepWith()), isStale);
 });
 
-test("a save from a tab that missed another tab's write lands, and that tab still may not sync", async () => {
+test("a save made in another tab during a sync step waits for it and survives it", async () => {
   const { a, b } = await twoTabs();
-  await b.apply(SAVED);
-  await a.apply({ ...SAVED, putRevisions: [revision("rev_mine")], enqueue: [{ opId: "op_mine", revisionId: "rev_mine", attempts: 0, createdAt: 2 }] });
+  let save: Promise<void> | undefined;
+  await a.syncStep(() => {
+    save = b.apply(saved("other", 1));
+    return stepWith("mine")();
+  });
+  await save;
+  const vault = await a.readVault();
+  assert.deepEqual(vault?.revisions.map((r) => r.revisionId), ["rev_mine", "rev_other"]);
+  assert.deepEqual(vault?.queue.map((p) => p.opId), ["op_other"]);
+});
+
+test("a tab that missed another tab's write may save, and still may not sync", async () => {
+  const { a, b } = await twoTabs();
+  await b.apply(saved("other", 1));
+  await a.apply(saved("mine", 2));
   assert.deepEqual((await b.pending()).map((p) => p.opId), ["op_other", "op_mine"]);
-  await assert.rejects(a.commitSync({ meta: META, collections: [], revisions: [] }, "STATE-1"), isStale);
+  await assert.rejects(a.syncStep(stepWith("mine")), isStale);
 });
 
-test("two saves at the same moment in two tabs both land", async () => {
-  const { a, b } = await twoTabs();
-  await Promise.all([
-    b.apply(SAVED),
-    a.apply({ ...SAVED, putRevisions: [revision("rev_mine")], enqueue: [{ opId: "op_mine", revisionId: "rev_mine", attempts: 0, createdAt: 2 }] }),
-  ]);
-  assert.deepEqual((await a.pending()).map((p) => p.opId), ["op_other", "op_mine"]);
-  // At most one of them holds everything that is stored.
-  assert.equal([await a.isCurrent(), await b.isCurrent()].filter(Boolean).length <= 1, true);
-});
-
-test("a tab neither writes to a vault another tab removed nor replaces one it made", async () => {
-  const { a, b } = await twoTabs();
+test("a tab neither revives a vault another tab removed nor writes into the next one", async () => {
+  const { backend, a, b } = await twoTabs();
   await b.wipe();
-  await assert.rejects(a.apply(SAVED), isStale);
-  await assert.rejects(a.commitSync({ meta: META, collections: [], revisions: [] }, "STATE-1"), isStale);
-  assert.equal(await a.readMeta(), undefined);
-  const made: PersistDelta = { ...SAVED, meta: META, putRevisions: [], enqueue: [] };
+  await assert.rejects(a.apply(saved("late", 1)), isStale);
+  await assert.rejects(a.syncStep(stepWith()), isStale);
+  assert.equal(backend.count("meta"), 0);
+  const next = { ...META, vaultId: "vault_2" };
+  const made: PersistDelta = { meta: next, putCollections: [], putRevisions: [], deleteRevisionIds: [], enqueue: [], dequeue: [] };
   await b.apply(made);
-  await assert.rejects(a.apply({ ...made, meta: { ...META, vaultId: "vault_2" } }), isStale);
-  assert.equal((await a.readMeta())?.vaultId, "vault_1");
+  await assert.rejects(a.apply(saved("late", 1)), isStale);
+  await assert.rejects(a.apply({ ...made, meta: META }), isStale);
+  assert.equal((await a.readMeta())?.vaultId, "vault_2");
+  assert.equal(backend.count("revisions"), 0);
+});
+
+test("a vault stored before generations existed is not revived after a wipe either", async () => {
+  const backend = new Backend();
+  await backend.write([{ op: "put", store: "meta", key: "vault", value: META }]);
+  const a = new CiphertextStore(backend);
+  await a.readVault();
+  await new CiphertextStore(backend).wipe();
+  await assert.rejects(a.syncStep(stepWith()), isStale);
+  assert.equal(backend.count("meta"), 0);
 });
