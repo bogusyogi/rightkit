@@ -642,7 +642,7 @@ mod file_tests {
         let state = crate::scratch_state::scratch_daemon();
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join("a.txt"), "a\n").unwrap();
-        // The terminal records the canonical path, on Windows with its `\\\\?\\` prefix.
+        // The terminal records the canonical path, on Windows with its `\\?\` prefix.
         let canonical = std::fs::canonicalize(folder.path()).unwrap();
         crate::main_runtime::trust_workspace(&canonical.to_string_lossy().replace('\\', "/"))
             .unwrap();
