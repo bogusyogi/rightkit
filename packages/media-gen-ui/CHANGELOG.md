@@ -4,6 +4,7 @@
 
 - **Breaking**, security: an upload of local files to fal, and an avatar at an unpublished price, run through the host's `approveDraft`, which mints a one-time token for exactly those files or that request. The panels no longer send `confirm_fal_upload` or `confirm_unpublished_price`; both are gone from `GenerateRequest` and the avatar input, and `FAL_UPLOAD_CONFIRM_FIELD` is removed. Needs an engine on `rightkit-media-gen` 0.3.0.
 - `ApprovalKind` has the kinds the engine asks for: `fal_upload`, `character_upload`, `avatar_twin`, `avatar_photo`, `avatar_prompt`, `voice_clone`. The host's `approveDraft` must take them, with `params`.
+- A route with no price reads `price unknown`: `RouteAlternative.est_usd` and `PaidChoice.est_usd` are `number | null`.
 - `approveRefused(refusal, request)` runs a refused request after the user agreed; `submitGeneration` and `submitCloud` take the refusal as a last argument.
 
 ## 0.2.1

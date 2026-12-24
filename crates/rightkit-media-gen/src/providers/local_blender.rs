@@ -798,9 +798,18 @@ impl LocalBlender {
                 });
             }
         }
-        if kind == Kind::Video {
-            let _ = self.ffmpeg_handle()?;
-        }
+        // The worker never launches ffmpeg: it asks the host (`encode-request.json`) and the monitor runs the
+        // owner handle. A missing encoder is refused here, before the render, not after its last frame.
+        let encoder = if kind == Kind::Video {
+            let ffmpeg = self.ffmpeg_handle()?;
+            let listing = h264::probe_listing(&ffmpeg).map_err(unavailable)?;
+            let pick = h264::decide(&listing, None, false);
+            let transparent = req.params.get("transparent").and_then(Value::as_bool);
+            codec_args(transparent.unwrap_or(false), pick).map_err(unavailable)?;
+            Some((ordinary_path(ffmpeg.ffmpeg_path()), pick))
+        } else {
+            None
+        };
         self.test_key("")?;
         let job = self.job_json(req, job_id, recipe, kind, &worker, &dir)?;
         let job_bytes = serde_json::to_vec_pretty(&job).map_err(|e| unavailable(e.to_string()))?;
@@ -857,15 +866,6 @@ impl LocalBlender {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // The worker never launches ffmpeg: it asks the host (`encode-request.json`) and the monitor runs the owner handle.
-        let encoder = if kind == Kind::Video {
-            let ffmpeg = self.ffmpeg_handle()?;
-            let listing = h264::probe_listing(&ffmpeg).map_err(unavailable)?;
-            let pick = h264::decide(&listing, None, false);
-            Some((ordinary_path(ffmpeg.ffmpeg_path()), pick))
-        } else {
-            None
-        };
         if let Some(assets) = &self.config.assets {
             command.command_mut().env(ASSETS_ENV, ordinary_path(assets));
         }
