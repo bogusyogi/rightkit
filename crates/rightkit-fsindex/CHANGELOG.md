@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.6.8
-- Fixed: a name search ignores case in letters beyond ASCII too ("für" finds "FÜR.pdf"). Composed and decomposed accents still differ. Not compiled.
+- Fixed: a name search ignores case in letters beyond ASCII too ("für" finds "FÜR.pdf"), and composed and decomposed accents match (a decomposed "Für.pdf" too). Not compiled.
 - Fixed: a folder replaced by another of the same name (an app update) no longer keeps its old contents in the index; a changed file id lists it again. Not compiled.
 - Fixed: a change on a drive mounted below an indexed volume no longer pulls the drive into that volume's index, and a drive that is a root of its own gets its live updates (the longest root wins). Not compiled.
 - Additive, from a host: `supervisor::system`. Written, not compiled.

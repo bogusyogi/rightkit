@@ -13,6 +13,7 @@
 
 use crate::error::{Error, Result};
 use std::borrow::Cow;
+use unicode_normalization::UnicodeNormalization;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -64,7 +65,7 @@ impl Query {
             }
             q.tokens.push(Token {
                 text: t
-                    .chars()
+                    .nfc()
                     .flat_map(char::to_lowercase)
                     .collect::<String>()
                     .into_bytes(),
@@ -103,12 +104,13 @@ impl Query {
     }
 }
 
-/// `name` with its non-ASCII letters in lower case. ASCII keeps its case, which scoring reads.
+/// `name` composed (NFC, as the query is: macOS names are often decomposed) with its non-ASCII letters in lower case. ASCII
+/// keeps its case, which scoring reads.
 fn lower_beyond_ascii(name: &[u8]) -> Cow<'_, [u8]> {
     match std::str::from_utf8(name) {
         Ok(text) if !text.is_ascii() => {
             let mut lowered = String::with_capacity(text.len());
-            for c in text.chars() {
+            for c in text.nfc() {
                 if c.is_ascii() {
                     lowered.push(c);
                 } else {
@@ -402,6 +404,18 @@ mod tests {
             ("für", "FÜR.pdf"),
             ("ÉTÉ", "été.txt"),
             ("'über", "ÜBER.pdf"),
+        ] {
+            let q = Query::parse(query).unwrap();
+            assert!(q.score_name(name.as_bytes()).is_some(), "{query} {name}");
+        }
+    }
+
+    #[test]
+    fn composed_and_decomposed_accents_match() {
+        for (query, name) in [
+            ("für", "Fu\u{308}r.pdf"),
+            ("fu\u{308}r", "FÜR.pdf"),
+            ("'über", "U\u{308}ber.pdf"),
         ] {
             let q = Query::parse(query).unwrap();
             assert!(q.score_name(name.as_bytes()).is_some(), "{query} {name}");
