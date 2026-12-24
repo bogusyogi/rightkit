@@ -197,7 +197,7 @@ extra_tests = ["cargo test -p rightkit-mcp --locked --release --features agent_m
 features = "host"
 
 [workspace.rightkit-agent-tools]
-features = "grants-sqlite"
+features = "file-commands,grants-sqlite"
 # The demo set builds the same right-ctl program as the default set: its test runs here, then the default program is put back.
 extra_reads = ["qa/go/programs", "qa/go/go.mod"]
 extra_build = [
