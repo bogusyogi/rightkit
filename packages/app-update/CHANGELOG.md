@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.13 (unpublished)
+- `relaunchForUpdate` takes `linux: { platform, relaunch }`: the restart on Linux, where the shell has no helper. Additive. Moved from RightPass.
 
 - `runStatusAction(kind, port)` (`./react`): which host operation each `statusAction` kind runs. Moved from a host app; additive. Written, not compiled.
 - `createAppUpdateClient()` in `./native`: the Pro version, the restart after an install and a failed restart leaving the update ready.

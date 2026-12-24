@@ -3,6 +3,8 @@ package journeys
 // What a journey's test program and a release suite share: the app's switch that arms them and what counts as blocked.
 
 import (
+	"flag"
+	"fmt"
 	"os"
 	"testing"
 )
@@ -58,5 +60,17 @@ func RunSuite(t *testing.T, env, why string, units []Unit) {
 		if skipped {
 			t.Errorf("%s did not run and pass: it was skipped", unit.Name)
 		}
+	}
+}
+
+// RefuseTimeout ends a test program whose journeys env arms while -test.timeout is set: a binary killed by its timeout
+// closes no session and restores neither the owner's data nor the clipboard. Call it in TestMain after flag.Parse.
+func RefuseTimeout(env string) {
+	timeout := flag.Lookup("test.timeout")
+	if Armed(env) && (timeout == nil || timeout.Value.String() != "0s") {
+		fmt.Fprintln(os.Stderr, "BLOCKED: run these journeys with -test.timeout=0 (go test -timeout=0). A test binary "+
+			"killed by its timeout closes no session and restores neither the owner's data nor the clipboard. "+
+			"Nothing was touched.")
+		os.Exit(1)
 	}
 }

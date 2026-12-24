@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- `contentView` (which view fills the window) and `revealKeys` (what drops a revealed value). Moved from RightPass.
 - Security, not compiled: `shownSecrets` never lists the secrets the vault uses itself.
 Additive. Moved from RightPass's views; the app still supplies every word.
 - Approvals: `APPROVAL_DURATION_SECONDS`, `APPROVAL_USES`, `spanText`, `timeLeftText`, `approvalLifetime`, `canRevokeAgent`.

@@ -95,6 +95,12 @@ export interface PageAgentOptions {
   showBanner: (show: boolean) => void;
 }
 
+// The extension API the script runs under: Firefox's `browser`, or Chromium's `chrome`. Both are promise-based in MV3.
+export function extensionApi<T>(): T {
+  const scope = globalThis as unknown as { browser?: T; chrome?: T };
+  return (scope.browser ?? scope.chrome) as T;
+}
+
 // The types of what an app's content script reaches when the build puts this module ahead of it as `pageRules`.
 export interface PageRules {
   originOf: typeof originOf;
@@ -103,6 +109,7 @@ export interface PageRules {
   capturedPassword: typeof capturedPassword;
   startPageAgent: typeof startPageAgent;
   pageNotice: typeof pageNotice;
+  extensionApi: typeof extensionApi;
 }
 
 // The lock notice on a page, as a `showBanner` for startPageAgent. A closed shadow root, styled through the style object

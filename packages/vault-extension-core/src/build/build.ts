@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 export const CORE_PACKAGE = "@rightkit/vault-extension-core";
 export const VENDOR_DIR = "vendor/rightkit-vault-extension-core";
 // What page.js exports for a content script, which reaches them through `pageRules`.
-export const PAGE_RULE_NAMES = ["originOf", "submitTargetOf", "visibleToPerson", "capturedPassword", "startPageAgent", "pageNotice"] as const;
+export const PAGE_RULE_NAMES = ["originOf", "submitTargetOf", "visibleToPerson", "capturedPassword", "startPageAgent", "pageNotice", "extensionApi"] as const;
 
 // The page rules as one classic-script const. page.js is an ES module of plain declarations: no import anywhere, and every
 // export a function or a const, whose export keyword is stripped here.

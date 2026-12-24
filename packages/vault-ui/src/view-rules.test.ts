@@ -1,3 +1,5 @@
+import { contentView } from "./session.js";
+import { revealKeys } from "./reveal.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createConfirm } from "./confirm.js";
@@ -83,4 +85,24 @@ test("offers, names, labels and refusals", async () => {
   const refusal = pairingRefusal({ burned: "gone" }, "failed");
   assert.deepEqual([refusal("burned", new Error("x")), refusal("other", new Error("code: words")), refusal("other", new Error(""))], ["gone", "Words", "failed"]);
   await assert.rejects(shellTransport(undefined, "no shell")("doctor", {}), /no shell/);
+});
+
+test("reveal keys: a new revision drops a secret and a time code but not a counter code; another item drops all", () => {
+  const before = revealKeys({ id: "a", revision: 1 }), after = revealKeys({ id: "a", revision: 2 }), other = revealKeys({ id: "b", revision: 1 });
+  assert.notEqual(after.secret("password"), before.secret("password"));
+  assert.notEqual(after.totp, before.totp);
+  assert.equal(after.hotp, before.hotp);
+  for (const key of [other.secret("password"), other.totp, other.hotp]) assert.equal([before.secret("password"), before.totp, before.hotp].includes(key), false);
+  assert.notEqual(before.secret("password"), before.secret("pin"));
+});
+
+test("content view: settings always, then error, loading, locked, open; only an unlocked status is unlocked", () => {
+  const locked = { unlocked: false }, open = { unlocked: true };
+  assert.deepEqual(contentView(true, "error", undefined), { view: "settings", unlocked: false });
+  assert.deepEqual(contentView(true, "open", open), { view: "settings", unlocked: true });
+  assert.deepEqual(contentView(false, "error", open), { view: "error", unlocked: true });
+  assert.deepEqual(contentView(false, "loading", locked), { view: "loading", unlocked: false });
+  assert.deepEqual(contentView(false, "open", undefined), { view: "loading", unlocked: false });
+  assert.deepEqual(contentView(false, "locked", locked), { view: "locked", unlocked: false, status: locked });
+  assert.deepEqual(contentView(false, "open", open), { view: "open", unlocked: true });
 });
