@@ -9,6 +9,8 @@
 - Fixed: a save holds the text of a header or footer that is still open, and typing there marks the document as changed.
 - Fixed: comments that share words with another, or sit on a link or field, stay in the file. After an edit of their paragraph they are attached to the whole paragraph.
 - Fixed: comments added after a save are kept in a file that had none, a reply or a resolved thread marks the document as changed, and undo brings a comment back with its text.
+- Fixed: a new comment on words that carry one keeps the older one, a comment without a mark can be deleted in the rail, and deleting the last comment empties the file's comment parts.
+- Fixed: text typed in a header is kept when a footer is opened next or the header is removed and brought back, and a redraw of the pages no longer rebuilds the open header.
 - Fixed: Delete and the find and link keys act only in the editor that has the focus.
 
 ## 0.2.2

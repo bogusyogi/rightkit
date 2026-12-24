@@ -3,7 +3,7 @@ import type { Comment } from '@eigenpal/docx-editor-core/types/content';
 import type { PagedEditorRef } from '../PagedEditor';
 import type { Document } from '@eigenpal/docx-editor-core/types/document';
 import { PENDING_COMMENT_ID } from '../commentFactories';
-import { readCommentPlaces, type CommentPlaces } from '../commentPlaces';
+import { readCommentPlaces, readCoveredComments, type CommentPlaces } from '../commentPlaces';
 
 interface FloatingCommentBtn {
   top: number;
@@ -83,6 +83,7 @@ export function useCommentManagement({
   const markedIdsRef = useRef(new Set<number>());
   const removedRef = useRef(new Map<number, Comment[]>());
   const commentPlacesRef = useRef<CommentPlaces>(new Map());
+  const listedRef = useRef<Comment[]>(comments);
 
   /** Ids of the comments with a mark in the text. Null while there is no view. */
   const readMarkedIds = useCallback(() => {
@@ -104,22 +105,36 @@ export function useCommentManagement({
     (document: Document) => {
       markedIdsRef.current = readMarkedIds() ?? new Set();
       removedRef.current.clear();
+      listedRef.current = [];
       const { content } = document.package.document;
       commentPlacesRef.current = readCommentPlaces(content, markedIdsRef.current);
     },
     [readMarkedIds]
   );
 
-  /** Take a comment and its replies off the list. Undo brings the mark back, and with it the thread. */
-  const removeCommentThread = useCallback(
-    (id: number) => {
-      const isInThread = (c: Comment) => c.id === id || c.parentId === id;
-      const thread = commentsRef.current.filter(isInThread);
-      if (thread.length > 0) removedRef.current.set(id, thread);
-      setComments((prev) => prev.filter((c) => !isInThread(c)));
+  /** Call before a new comment mark is put on a range: the comments it replaces stay in the file. */
+  const keepCoveredComments = useCallback(
+    (from: number, to: number) => {
+      const doc = pagedEditorRef.current?.getView()?.state.doc;
+      if (!doc) return;
+      for (const [id, paraId] of readCoveredComments(doc, from, to)) {
+        markedIdsRef.current.delete(id);
+        if (paraId) commentPlacesRef.current.set(id, paraId);
+      }
     },
-    [setComments]
+    [pagedEditorRef]
   );
+
+  // Remember each thread that leaves the list, whoever took it off: undo can bring its mark back.
+  useEffect(() => {
+    const isListed = new Set(comments.map((c) => c.id));
+    for (const { id } of listedRef.current) {
+      if (isListed.has(id)) continue;
+      const thread = listedRef.current.filter((c) => c.id === id || c.parentId === id);
+      removedRef.current.set(id, thread);
+    }
+    listedRef.current = comments;
+  }, [comments]);
 
   // Follow the marks: a comment whose text was deleted leaves the list and comes back when undo
   // restores the text. Called debounced from the document-change handler so the user doesn't see
@@ -146,11 +161,7 @@ export function useCommentManagement({
     if (gone.size === 0 && back.length === 0) return;
 
     const isGone = (c: Comment) => gone.has(c.id) || (c.parentId != null && gone.has(c.parentId));
-    for (const id of gone) {
-      const thread = current.filter((c) => c.id === id || c.parentId === id);
-      removedRef.current.set(id, thread);
-      onCommentDeleteRef.current?.(thread[0]);
-    }
+    for (const c of current) if (gone.has(c.id)) onCommentDeleteRef.current?.(c);
     setComments((prev) => [...prev.filter((c) => !isGone(c)), ...back]);
   }, [readMarkedIds, setComments]);
 
@@ -178,7 +189,7 @@ export function useCommentManagement({
     cleanOrphanedCommentsTimerRef,
     cleanOrphanedComments,
     noteMarkedComments,
-    removeCommentThread,
+    keepCoveredComments,
     commentPlacesRef,
   };
 }

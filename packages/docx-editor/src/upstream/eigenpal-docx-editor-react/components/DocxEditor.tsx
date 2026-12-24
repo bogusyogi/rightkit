@@ -581,7 +581,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     cleanOrphanedCommentsTimerRef,
     cleanOrphanedComments,
     noteMarkedComments,
-    removeCommentThread,
+    keepCoveredComments,
     commentPlacesRef,
   } = useCommentManagement({
     commentsProp,
@@ -1071,6 +1071,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     scrollContainerRef,
     editorContentRef,
     i18n,
+    keepCoveredComments,
     onAddComment: useCallback(
       ({ from, to, yPos }: { from: number; to: number; yPos: number | null }) => {
         setCommentSelectionRange({ from, to });
@@ -1149,6 +1150,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     comments,
     setComments,
     editComments,
+    keepCoveredComments,
     setShowCommentsSidebar,
     contentChangeSubscribersRef,
     selectionChangeSubscribersRef,
@@ -1231,8 +1233,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     },
     onCommentDelete: (id) => {
       const target = comments.find((c) => c.id === id);
-      removeCommentThread(id);
-      if (historyStateRef.current) onChange?.(historyStateRef.current);
+      editComments((prev) => prev.filter((c) => c.id !== id && c.parentId !== id));
       // Remove the comment mark from PM to clear the yellow highlight
       const view = pagedEditorRef.current?.getView();
       if (view) {
@@ -1609,6 +1610,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
           hfEditPosition={hfEditPosition}
           hfEditIsFirstPage={hfEditIsFirstPage}
           onHeaderFooterDoubleClick={handleHeaderFooterDoubleClick}
+          keepCoveredComments={keepCoveredComments}
           onHeaderFooterEdit={() => {
             if (historyStateRef.current) onChange?.(historyStateRef.current);
           }}

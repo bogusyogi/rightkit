@@ -16,6 +16,7 @@ import { readDocxFileFromInput, type DocxInput } from '../../../coreUtils';
 import type { EditorView } from 'prosemirror-view';
 import type { PagedEditorRef } from '../PagedEditor';
 import { defineNewLists, type NewLists } from '../newLists';
+import { emptyComments } from '../emptyComments';
 import { restoreCommentPlaces, type CommentPlaces } from '../commentPlaces';
 
 /**
@@ -92,11 +93,11 @@ export function useFileIO({
         // Sync React comments state (including new replies) back to the document model
         agentDoc.package.document.comments = comments;
 
-        // Before the replies: theirs goes where the parent's is.
+        // Before the replies, which are put beside what they answer.
         restoreCommentPlaces(
           agentDoc.package.document.content,
           commentPlacesRef.current,
-          new Set(comments.map((c) => c.id))
+          new Set(comments.filter((c) => c.parentId == null).map((c) => c.id))
         );
 
         // Inject commentRangeStart/End for reply comments that share the parent's range.
@@ -130,10 +131,11 @@ export function useFileIO({
           };
         }
 
-        const buffer = await defineNewLists(
+        let buffer = await defineNewLists(
           await agent.toBuffer(selectiveOptions),
           newListsRef.current
         );
+        if (comments.length === 0) buffer = await emptyComments(buffer);
 
         // The engine keeps the new bytes on the document it saved. An edit made meanwhile has its
         // own copy of that document, which must not be written into the older bytes next time.

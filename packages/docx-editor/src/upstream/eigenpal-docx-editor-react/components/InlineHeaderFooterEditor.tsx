@@ -207,6 +207,10 @@ export const InlineHeaderFooterEditor = forwardRef<
     };
   }, [targetElement, parentElement]);
 
+  // A redraw of the pages moves the overlay. That must not rebuild the editor: the text typed since
+  // it opened, its undo history and the cursor live in it.
+  const isPlaced = overlayPos !== null;
+
   // Create ProseMirror editor when the container is available
   // (overlayPos starts null → first render returns null → container ref not set)
   useEffect(() => {
@@ -263,7 +267,7 @@ export const InlineHeaderFooterEditor = forwardRef<
       viewRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [overlayPos]); // Re-run when position is computed (container becomes available)
+  }, [isPlaced]); // Re-run when position is computed (container becomes available)
 
   // Close options dropdown when clicking outside
   useEffect(() => {

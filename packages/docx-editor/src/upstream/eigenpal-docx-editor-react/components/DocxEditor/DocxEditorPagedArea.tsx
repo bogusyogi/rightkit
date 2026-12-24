@@ -55,6 +55,7 @@ export function DocxEditorPagedArea({
   hfEditPosition,
   hfEditIsFirstPage,
   onHeaderFooterDoubleClick,
+  keepCoveredComments,
   onHeaderFooterEdit,
   onRemoveHeaderFooter,
   onBodyClick,
@@ -117,6 +118,7 @@ export function DocxEditorPagedArea({
   hfEditPosition: 'header' | 'footer' | null;
   hfEditIsFirstPage: boolean;
   onHeaderFooterDoubleClick: (position: 'header' | 'footer', pageNumber?: number) => void;
+  keepCoveredComments: (from: number, to: number) => void;
   onHeaderFooterEdit: () => void;
   onRemoveHeaderFooter: () => void;
   onBodyClick: () => void;
@@ -265,6 +267,7 @@ export function DocxEditorPagedArea({
                 const { from, to } = view.state.selection;
                 if (from !== to) {
                   setCommentSelectionRange({ from, to });
+                  keepCoveredComments(from, to);
                   const pendingMark = view.state.schema.marks.comment.create({
                     commentId: PENDING_COMMENT_ID,
                   });
@@ -322,6 +325,7 @@ export function DocxEditorPagedArea({
           if (!targetEl || !parentEl) return null;
           return (
             <InlineHeaderFooterEditor
+              key={`${hfEditPosition} ${hfEditIsFirstPage}`}
               ref={hfEditorRef}
               headerFooter={activeHf}
               position={hfEditPosition}

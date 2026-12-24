@@ -1,5 +1,6 @@
 import type { Document } from '@eigenpal/docx-editor-core/types/document';
 import type { Paragraph } from '@eigenpal/docx-editor-core/types/content';
+import type { Node as TextNode } from 'prosemirror-model';
 
 /** The paragraph a comment begins in, by comment id. */
 export type CommentPlaces = Map<number, string>;
@@ -25,6 +26,26 @@ export function readCommentPlaces(body: Body, markedIds: Set<number>): CommentPl
     if (paragraph?.paraId) places.set(node.id, paragraph.paraId);
   });
   return places;
+}
+
+/**
+ * The comments whose whole mark lies in a range, with their paragraph. A new comment there takes
+ * the mark's place: the text holds one comment mark at a time.
+ */
+export function readCoveredComments(doc: TextNode, from: number, to: number): Map<number, string | null> {
+  const covered = new Map<number, string | null>();
+  const outside = new Set<number>();
+  doc.descendants((node, pos, parent) => {
+    if (!node.isInline) return;
+    for (const mark of node.marks) {
+      if (mark.type.name !== 'comment') continue;
+      const id = mark.attrs.commentId as number;
+      if (pos < from || pos + node.nodeSize > to) outside.add(id);
+      else if (!covered.has(id)) covered.set(id, (parent?.attrs.paraId as string) ?? null);
+    }
+  });
+  for (const id of outside) covered.delete(id);
+  return covered;
 }
 
 /**

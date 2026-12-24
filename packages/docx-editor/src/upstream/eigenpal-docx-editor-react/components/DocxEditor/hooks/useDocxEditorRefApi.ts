@@ -42,6 +42,7 @@ export function useDocxEditorRefApi({
   comments,
   setComments,
   editComments,
+  keepCoveredComments,
   setShowCommentsSidebar,
   contentChangeSubscribersRef,
   selectionChangeSubscribersRef,
@@ -63,6 +64,7 @@ export function useDocxEditorRefApi({
   setComments: React.Dispatch<React.SetStateAction<Comment[]>>;
   /** A change of the comments alone, which the host must save too. */
   editComments: React.Dispatch<React.SetStateAction<Comment[]>>;
+  keepCoveredComments: (from: number, to: number) => void;
   setShowCommentsSidebar: React.Dispatch<React.SetStateAction<boolean>>;
   contentChangeSubscribersRef: React.RefObject<Set<(doc: Document) => void>>;
   selectionChangeSubscribersRef: React.RefObject<Set<(state: SelectionState | null) => void>>;
@@ -121,6 +123,7 @@ export function useDocxEditorRefApi({
 
         const comment = createComment(options.text, options.author);
         const commentMark = schema.marks.comment.create({ commentId: comment.id });
+        keepCoveredComments(from, to);
         view.dispatch(view.state.tr.addMark(from, to, commentMark));
         setComments((prev) => [...prev, comment]);
         setShowCommentsSidebar(true);

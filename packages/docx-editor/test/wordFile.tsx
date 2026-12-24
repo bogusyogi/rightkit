@@ -85,12 +85,13 @@ export async function press(on: Element, key: string, shiftKey = false) {
 
 export async function openWord(buffer: ArrayBuffer) {
   const ref = createRef<DocxEditorRef>();
-  const comments: { current: Comment[] } = { current: [] };
+  const comments: { current: Comment[]; set: (list: Comment[]) => void } = { current: [], set: () => {} };
   let changes = 0;
   let toolbar: DocxHostToolbarContext;
   function Pane() {
     const [list, setList] = useState<Comment[]>([]);
     comments.current = list;
+    comments.set = setList;
     return (
       <DocxEditor ref={ref} documentBuffer={buffer} comments={list} onCommentsChange={setList} onChange={() => (changes += 1)} renderToolbar={(context) => { toolbar = context; return null; }} />
     );
@@ -103,8 +104,8 @@ export async function openWord(buffer: ArrayBuffer) {
   return {
     container,
     headerEditor,
-    openHeader: async () => {
-      fireEvent.click(container.querySelector(".layout-page-header")!, { detail: 2 });
+    openHeader: async (part: "header" | "footer" = "header") => {
+      fireEvent.click(container.querySelector(`.layout-page-${part}`)!, { detail: 2 });
       await pause(50);
     },
     pageSetup: async () => { act(() => toolbar.pageSetup()); await pause(200); },
