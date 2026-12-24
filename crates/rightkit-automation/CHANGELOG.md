@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.7.15
+- Security, Windows quick fill: a focus move between reading the field and starting to watch it was not seen, so a username or password could be typed into another field. The field is now read again after watching starts, also after Tab, and a difference stops the fill. Not compiled.
 - macOS: a focus recheck still in progress was answered as "the editor changed", so a dictation was refused although focus had not moved. It now reads as pending and the caller waits. Not compiled.
 - Security: a launch spec that is a network or device path (two leading slashes in any mix) is refused from its text, before the disk is asked. On Windows `is_file()` contacted that server before the allowlist, and the allowlist compares only the file name.
 
