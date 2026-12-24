@@ -133,9 +133,13 @@ fn ask_naming(
         "program": request.program,
         "args": request.args,
     });
-    if let (Some((path, overwrite)), Some(map)) = (target, params.as_object_mut()) {
-        map.insert("target".to_owned(), json!(path));
-        map.insert("overwrite".to_owned(), json!(overwrite));
+    // An inject always says where it writes; null is "printed".
+    if let (Action::Inject, Some(map)) = (request.action, params.as_object_mut()) {
+        map.insert("target".to_owned(), json!(target.map(|(path, _)| path)));
+        map.insert(
+            "overwrite".to_owned(),
+            json!(target.map(|(_, overwrite)| overwrite)),
+        );
     }
     let response = engine
         .call("vault.owner.request", params)

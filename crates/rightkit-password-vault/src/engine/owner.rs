@@ -254,6 +254,13 @@ fn request(
             "`args` belong to `run`, up to 256 of them",
         ));
     }
+    // An older client sends no `target` and writes a file after an approval that cannot name it.
+    if action == "inject" && params.get("target").is_none() {
+        return Err(refuse(
+            "invalid",
+            "`inject` needs `target`: the file it writes, or null to print",
+        ));
+    }
     let target = records::optional_text(params, "target")?;
     if target
         .as_deref()
@@ -488,6 +495,12 @@ mod tests {
             Some(&json!(file.to_str()))
         );
         assert_eq!(named.pointer("/requests/0/overwrite"), Some(&json!(true)));
+        let old =
+            json!({ "action": "inject", "refs": [{ "item": "Database", "field": "password" }] });
+        assert_eq!(
+            code(ask(4, "vault.owner.request", old)).as_deref(),
+            Some("invalid")
+        );
 
         // Another connection gets nothing and does not use it up; the right one gets it once.
         let expired = json!({ "state": "expired" });
