@@ -1,0 +1,19 @@
+[package]
+name = "rightkit-content-records"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Content records: reusable media with stable occurrence ids, per-platform cooldowns, expiry, withdrawal, caption and CTA variants, and experiment verdicts, over a host-implemented ContentStore."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_content_records"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-social-publish = { version = "0.2.0", path = "../rightkit-social-publish" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }
