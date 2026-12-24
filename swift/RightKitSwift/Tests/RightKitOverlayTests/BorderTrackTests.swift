@@ -77,6 +77,14 @@ final class BorderTrackTests: XCTestCase {
         XCTAssertEqual(RightKitCutoutRest.freeOffset(ofMiddle: 200, cutoutWidth: 180, overlap: 12, bar: 100), 72)
     }
 
+    func testOnlyTheTopEdgeStandsBesideACutout() {
+        func beside(_ position: CGFloat) -> Bool {
+            track.isBesideCutout(position, cutoutWidth: 180, overlap: 12, bar: 100) { $0 == 72 }
+        }
+        XCTAssertTrue(beside(700))
+        XCTAssertFalse(beside(1100))
+    }
+
     func testAlongDisplayMeasuresFromTheDisplayStart() {
         let panel = NSRect(x: 100, y: 200, width: 300, height: 50)
         XCTAssertEqual(RightKitScreenEdge.top.alongDisplay(10, of: panel, on: frame), 110)

@@ -145,6 +145,15 @@ public struct RightKitBorderTrack: Equatable, Sendable {
         return along - length(of: edge) / 2
     }
 
+    /// Whether a bar at `position` stands beside a cutout in the top edge. `freelyNear` judges its
+    /// offset, measured from the cutout.
+    public func isBesideCutout(_ position: CGFloat, cutoutWidth: CGFloat, overlap: CGFloat, bar: CGFloat,
+                               freelyNear: (_ freeOffset: CGFloat) -> Bool) -> Bool {
+        guard place(at: position).edge == .top else { return false }
+        return freelyNear(RightKitCutoutRest.freeOffset(ofMiddle: offsetFromMiddle(position),
+                                                        cutoutWidth: cutoutWidth, overlap: overlap, bar: bar))
+    }
+
     public func distance(to edge: RightKitScreenEdge, of point: CGPoint) -> CGFloat {
         switch edge {
         case .top:    return max(0, point.y)
