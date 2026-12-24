@@ -308,6 +308,10 @@ features = "mesh"
 extra_b = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send --locked --release --features bonjour --lib --no-run" }]
 extra_tests = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send --locked --release --features bonjour --lib bonjour::" }]
 # The application picks the SQLite library; Windows has none of its own to link.
+
+[workspace.rightkit-speech-client]
+features = "dictation"
+
 [workspace.rightkit-bench]
 extra_b = [{ systems = ["macos", "linux"], cmd = "cargo test -p rightkit-bench --locked --release --features sqlite --lib --no-run" }]
 extra_tests = [{ systems = ["macos", "linux"], cmd = "cargo test -p rightkit-bench --locked --release --features sqlite --lib sqlite::" }]
