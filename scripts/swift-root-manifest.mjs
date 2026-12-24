@@ -34,6 +34,9 @@ const field = (args, name) => {
   return m ? m[1] : null;
 };
 
+// A conditional `.target(name:condition:)` inside a dependency list is a reference, not a declaration.
+const declared = (targets) => targets.filter((t) => !t.reference);
+
 function parse(file) {
   const raw = read(file);
   const text = stripComments(raw);
@@ -49,6 +52,7 @@ function parse(file) {
     resources: (field(args, "resources") ?? "").replace(/\s+/g, ""),
     linker: (args.match(/linkerSettings:\s*\[[^\]]*\]/) ?? [""])[0].replace(/\s+/g, ""),
     path: field(args, "path")?.replace(/"/g, "") ?? null,
+    reference: /^\s*name:\s*"[^"]*"\s*,\s*condition:/.test(args),
   }));
   return {
     tools: raw.match(/swift-tools-version:\s*([\d.]+)/)?.[1],
@@ -70,8 +74,8 @@ const root = parse("Package.swift");
   assert.ok(nested.targets.length >= 30, "parser found the targets");
   const names = (m) => m.targets.map((t) => `${t.kind}:${t.name}`).sort();
   assert.deepEqual(names(root), names(nested));
-  const rootTargets = new Map(root.targets.map((t) => [t.name, t]));
-  for (const t of nested.targets) {
+  const rootTargets = new Map(declared(root.targets).map((t) => [t.name, t]));
+  for (const t of declared(nested.targets)) {
     const r = rootTargets.get(t.name);
     assert.deepEqual(r.dependencies, t.dependencies, `dependencies of ${t.name}`);
     assert.equal(r.resources, t.resources, `resources of ${t.name}`);
@@ -87,7 +91,7 @@ const root = parse("Package.swift");
 }
 
 {
-  for (const t of root.targets) {
+  for (const t of declared(root.targets)) {
     const folder = t.kind === "testTarget" ? "Tests" : "Sources";
     assert.equal(t.path, `${PKG_DIR}/${folder}/${t.name}`, `path of ${t.name}`);
     assert.ok(fs.statSync(path.join(ROOT, t.path)).isDirectory(), `${t.path} must exist`);
@@ -96,7 +100,7 @@ const root = parse("Package.swift");
 }
 
 {
-  for (const t of root.targets) {
+  for (const t of declared(root.targets)) {
     for (const rel of strings(t.resources)) {
       assert.ok(fs.existsSync(path.join(ROOT, t.path, rel)), `${t.name} resource ${rel}`);
     }

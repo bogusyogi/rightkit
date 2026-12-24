@@ -240,7 +240,7 @@ let package = Package(
         .target(name: "RightKitSystem"),
         .testTarget(name: "RightKitSystemTests", dependencies: ["RightKitSystem"]),
         .target(name: "CRightKitEngine"),
-        .target(name: "RightKitEngineClient"),
+        .target(name: "RightKitEngineClient", dependencies: [.target(name: "RightKitSystem", condition: .when(platforms: [.macOS]))]),
         .target(name: "RightKitEngine", dependencies: ["CRightKitEngine", "RightKitEngineClient"]),
         .target(name: "RightKitHub", dependencies: ["RightKitEngineClient"]),
         // Swift 5 mode: the monitors hand transcript readers and store caches to their own read queues.
@@ -255,8 +255,8 @@ let package = Package(
         // Zstandard's single-file decoder (BSD-3-Clause; provenance in its README), for Claude Desktop's cache.
         .target(name: "CRightKitZstd", exclude: ["LICENSE", "README.md"]),
         // AI subscription usage readings: the sources, their credentials, response parsing and the account book. Swift twin of rightkit-ai-accounts, so readings work with the engine off.
-        .target(name: "RightKitAIUsage", dependencies: ["CRightKitZstd", "RightKitAgentSessions", "RightKitAppleCredentials", "RightKitCredentials", "RightKitHTTP", "RightKitSystem"], swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "RightKitAIUsageTests", dependencies: ["RightKitAIUsage"]),
+        .target(name: "RightKitAIUsage", dependencies: ["CRightKitZstd", "RightKitAgentSessions", "RightKitAppleCredentials", "RightKitCredentials", "RightKitHTTP", "RightKitSystem", .target(name: "RightKitApprovals", condition: .when(platforms: [.macOS]))], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitAIUsageTests", dependencies: ["RightKitAIUsage", "RightKitAgentSessions", "RightKitSystem", .target(name: "RightKitApprovals", condition: .when(platforms: [.macOS]))]),
         .target(name: "RightKitHubQA", dependencies: ["RightKitHub"]),
         .testTarget(name: "RightKitEngineClientTests", dependencies: ["RightKitEngineClient"]),
         .testTarget(name: "RightKitHubTests", dependencies: ["RightKitHub", "RightKitHubQA"]),
