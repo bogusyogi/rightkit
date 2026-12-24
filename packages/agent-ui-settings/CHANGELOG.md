@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Rules CodeRight's settings tabs held are exported here: MCP approval, sign-in, target path and pending state; LSP paths and lists; driver kinds and repair command (the provider's login command); role order and fallback; budget fields; permission order; memory editor view and `canSave`; sandbox, network and local-model checks; remote, Telegram, device, skill, plugin and toolset rules. `useDriverDiscovery` returns `diagnostic`, `useLinkComputer` returns `canLink`, `pluginFacts` returns `hasMetadata` and `timeoutSeconds`. Not compiled.
 
 - A failed CLI sign-in said nothing; `useProvidersTab` now waits for `onLoginCliProvider` and shows its error. Not compiled.
 - Breaking: `useSkillMarketplaceSearch` no longer takes `installedSlugs` nor returns `selectedIsInstalled`; use `skillRowState`.

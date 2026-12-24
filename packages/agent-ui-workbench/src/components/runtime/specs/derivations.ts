@@ -91,3 +91,24 @@ export function canRecordConstitutionDecision(draft: { rule: string }, pending: 
 export function specEvidenceState(evidence: { verdictPassed?: boolean | null; shippable?: boolean }) {
   return evidence.verdictPassed === false ? "failed" : evidence.shippable ? "shippable" : "open";
 }
+
+export function specStatusTone(status: string): "good" | "danger" | "neutral" {
+  if (status === "done" || status === "implementing") return "good";
+  return status === "blocked" ? "danger" : "neutral";
+}
+
+/** Anything between a pass and a block is a warning. */
+export function specAnalysisTone(status: string): "good" | "warn" | "danger" {
+  if (status === "pass") return "good";
+  return status === "block" ? "danger" : "warn";
+}
+
+export function constitutionVerdictTone(verdict: string): "good" | "warn" | "danger" {
+  if (verdict === "compliant") return "good";
+  return verdict === "overridden" ? "warn" : "danger";
+}
+
+/** Picking a constitution source fills the decision form with its path and hash. */
+export function constitutionSourceDraft(source: { path: string; bodySha256: string }) {
+  return { sourcePath: source.path, sourceSha256: source.bodySha256 };
+}

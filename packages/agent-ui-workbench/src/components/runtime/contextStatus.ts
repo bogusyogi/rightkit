@@ -20,6 +20,13 @@ export type ContextStatusView = {
   rows: Array<{ key: string; value: string }>;
 };
 
+/** The hosts CodeRight knows how to name in a context status reply. */
+export const CONTEXT_HOSTS: readonly string[] = ["pulse", "coderight", "none"];
+
+export function contextStateLabel(state: string): string {
+  return state.charAt(0).toUpperCase() + state.slice(1);
+}
+
 const MAX_ROWS = 24;
 const MAX_VALUE_CHARS = 160;
 

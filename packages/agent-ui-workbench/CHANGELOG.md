@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Rules CodeRight's runtime and spec panels held are exported here: artifact row fallbacks, recipe, schedule, review-room, webhook and benchmark rules, status tones, percent and hash formatting, list limits, the lab-view picker entry and the file viewer's `notice`. Not compiled.
 - After a failed save the file viewer's Save stayed disabled until another edit; it can be pressed again. Not compiled.
 - Added foldTranscriptEvents, previewToolArguments with the tool output limits, referencePresentation, scoreTier and mopRateTier.
 - Fixed: a benchmark runs only with 1 to 20 repeats; the file viewer saves only a ready, changed buffer and returns canSave and canRevert; useCopyState clears the opposite flag.

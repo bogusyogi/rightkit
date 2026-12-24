@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { listen } from "@rightkit/agent-ui-core/host/tauriHost";
-import type { RoomEvent, RoomSnapshot } from "./reviewRoom.js";
+import { isCouncilJoinLink, type RoomEvent, type RoomSnapshot } from "./reviewRoom.js";
 
 /** The host's room commands. Pass a stable object: `refresh` follows its identity. */
 export interface ReviewRoomTransport {
@@ -75,5 +75,23 @@ export function useReviewRoom(transport: ReviewRoomTransport) {
     }
   }
 
-  return { joinLink, setJoinLink, snapshot, draft, setDraft, pending, error, dispositionById, join, say, refresh };
+  const canJoin = !pending && isCouncilJoinLink(joinLink);
+  // A sealed room takes no more interjections.
+  const canSay = Boolean(snapshot) && !snapshot?.sealed && !pending && Boolean(draft.trim());
+
+  return {
+    joinLink,
+    setJoinLink,
+    snapshot,
+    draft,
+    setDraft,
+    pending,
+    error,
+    dispositionById,
+    canJoin,
+    canSay,
+    join,
+    say,
+    refresh,
+  };
 }
