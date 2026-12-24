@@ -1,10 +1,10 @@
 # Changelog
 
 ## 0.2.3
+
 - Fixed: a comment inside a tracked change could be saved as a reply to another comment with the same number, and be deleted with it.
 - Fixed: Print and Save as PDF hold every page of a document of 8 pages or more. Pages away from the view came out blank or were left off.
 - Fixed: a crafted Word file could pass the size check before opening, through shifted or miscounted ZIP records or a part larger than it declares. All are refused.
-
 - Fixed: Print and Save as PDF no longer load anything from the network that a Word file names.
 - Ships its own host-toolbar editor adapter, so an app needs no patch and no bundler alias for `@eigenpal/docx-editor-react`.
 - Fixed: undo and redo act only in the document that has the focus, one edit at a time and in order, also for headers, footers, page setup and notes. Before, undo in one document could take back work in another.
