@@ -51,6 +51,38 @@ export function moveOutcome(result: CleanupApplyResult | CleanupRestoreResult) {
   return { kind, skipped: skippedLines(result.skipped), warnings };
 }
 
+/** The words of the note after a move; sizes are in bytes. */
+export interface MovedNoteWords {
+  done(bytes: number, items: number): string;
+  partly(bytes: number, items: number, skipped: number): string;
+  warned(bytes: number, items: number): string;
+  /** One drive's free space before and after; the lines are followed by `freeSpaceCaveat`. */
+  freeSpaceLine(volume: CleanupVolumeFree): string;
+  freeSpaceCaveat: string;
+}
+
+/** The note after a move: a clean one reports the free space, any other lists what was skipped and the warnings. */
+export function movedNote(result: CleanupApplyResult, words: MovedNoteWords): CleanupNote {
+  const { kind, skipped, warnings } = moveOutcome(result);
+  const { moved_bytes: size, moved_items: items } = result;
+  if (kind === "done") {
+    const freed = result.free_space ?? [];
+    const detail = freed.length ? `${freed.map((v) => words.freeSpaceLine(v)).join(" ")} ${words.freeSpaceCaveat}` : undefined;
+    return { tone: "ok", text: words.done(size, items), detail };
+  }
+  const text = kind === "partly" ? words.partly(size, items, skipped.length) : words.warned(size, items);
+  return { tone: "warn", text, detail: [...skipped, ...warnings].join("\n") };
+}
+
+/** The note after a restore. The skipped items are listed beside the move itself, so only the warnings are here. */
+export function restoredNote(result: CleanupRestoreResult, words: Pick<MovedNoteWords, "done" | "partly" | "warned">): CleanupNote {
+  const { kind, skipped, warnings } = moveOutcome(result);
+  const { restored_bytes: size, restored_items: items } = result;
+  if (kind === "done") return { tone: "ok", text: words.done(size, items) };
+  const text = kind === "partly" ? words.partly(size, items, skipped.length) : words.warned(size, items);
+  return { tone: "warn", text, detail: warnings.join("\n") };
+}
+
 export type MovedItemState = "restored" | "interrupted" | "inTrash" | "gone";
 
 export const movedItemState = (i: CleanupActivityItem): MovedItemState =>
@@ -61,6 +93,16 @@ export function restoreState(a: Activity) {
   const left = a.items.filter((i) => !i.restored);
   return { left: left.length, restored: a.items.length - left.length, canRestore: left.some((i) => movedItemState(i) === "inTrash") };
 }
+
+/** The restore button of a past move; null when the move holds nothing. `issue` is why the last restore left items. */
+export function restoreControl(a: Activity, issue: string | undefined, busy: boolean): { action: "retry" | "restored" | "restore"; disabled: boolean } | null {
+  if (a.items.length === 0) return null;
+  const { left, canRestore } = restoreState(a);
+  return { action: issue ? "retry" : left === 0 ? "restored" : "restore", disabled: busy || !canRestore };
+}
+
+/** The items of a past move whose outcome is not confirmed and which were not restored. */
+export const interruptedItems = (a: Pick<Activity, "items">): CleanupActivityItem[] => a.items.filter((i) => !i.restored && i.interrupted);
 
 /** What a past move has to warn about: it was interrupted, items were left unconfirmed or items were skipped. */
 export function runProblems(a: Pick<Activity, "unknown" | "skipped" | "recovered">): { interrupted: boolean; unknown: number; skipped: number } | null {
@@ -225,6 +267,16 @@ export function useCleanupScreen({ autoScan = true, notes }: { autoScan?: boolea
       .sort((a, b) => b.bytes - a.bytes);
   }, [report]);
 
+  const heading: "looking" | "nothing" | "canGo" = !report ? "looking" : eligible.length === 0 ? "nothing" : "canGo";
+  /** True when any size on the screen is only a floor. */
+  const partial = all.some((f) => f.partial);
+  /** The next page of a group of `total` rows; null when every row shows. */
+  const pageMore = (title: string, total: number) => {
+    const at = limit(title);
+    if (total <= at) return null;
+    return { shown: at, next: Math.min(ROW_PAGE, total - at), show: () => setShown((s) => ({ ...s, [title]: at + ROW_PAGE })) };
+  };
+
   const toggle = (id: string) =>
     setSelected((prev) => {
       const next = new Set(prev);
@@ -299,6 +351,9 @@ export function useCleanupScreen({ autoScan = true, notes }: { autoScan?: boolea
     bounds,
     limit,
     setShown,
+    heading,
+    partial,
+    pageMore,
     eligible,
     safe,
     review,
