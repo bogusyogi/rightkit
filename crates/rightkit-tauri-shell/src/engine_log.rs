@@ -5,6 +5,7 @@
 //! wires the sinks to it and [`attach`](EngineLog::attach)es it once the runtime is installed.
 //! Events before that are dropped.
 
+use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -63,6 +64,13 @@ impl EngineLog {
             let _ = runtime.writer().append(record);
         }
     }
+}
+
+/// Delete `<dir>/<name>`, the engine log file an app wrote itself before its engine events moved
+/// into the shell runtime's log. Diagnostic data only, so a file that is absent or cannot be
+/// removed is left as it is.
+pub fn remove_retired_log(dir: &Path, name: &str) {
+    let _ = std::fs::remove_file(dir.join(name));
 }
 
 fn redacted(level: Level, event: &str, source: &str, key: &str, text: &str) -> EventRecord {

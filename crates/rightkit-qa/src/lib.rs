@@ -110,6 +110,8 @@ pub mod media;
 /// Play an owner's recording as an app's microphone input through a virtual loopback device.
 pub mod mic;
 pub mod mock;
+/// A test run's read-only use of the owner's real model store: proof it did not change, private copies, an isolated suite.
+pub mod model_store;
 /// A real system drag and drop onto an app window, started outside the app (X11 XDND on Linux).
 pub mod os_drop;
 /// Journey helpers for native overlay windows the app reports itself: step report, hit-box and open/close waits.
@@ -127,6 +129,8 @@ pub mod retention;
 /// `rightkit-qa run-tests`: compile test binaries in the broker, run them outside it, write one receipt.
 pub mod run_tests;
 pub mod scenario;
+/// `Control::click_settled`: a click that waits for stillness and checks nothing covers the target.
+mod settled_click;
 pub mod settings;
 /// Signing evidence of a gate-signed QA run: parse `RIGHTKIT_QA_SIGNING_EVIDENCE` and require a launched file to hash to its signed record.
 pub mod signing;

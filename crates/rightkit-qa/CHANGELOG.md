@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.11.0
+- Additive, moved from an app's UI suite, not compiled or run: `model_store` (`named_store`, `read_unchanged`, `IsolatedSuite`, `isolate`: the owner's model store read with a before and after check, private copies linked into an isolated suite); `Control::click_settled` (a click that waits for stillness and checks nothing covers the target); `installed::is_installed_product` (refusal that ignores installed-QA mode); `embedded::run_data_store_identifier` (one WebKit data store per QA run).
 - Breaking: removed `capture_journey`, `desktop_delivery`, `event_log`, `frametrace`, `journey`, `onboarding_qa`, `page_audit`, `proof`, `soak` and `tart`. No app used them; QA is written in Go (`qa/go`). The unused script `qa/go/measure/channel_priority.py` went with them.
 - `Scenario::load` refuses a step with `always` or `when` and names the file and the step. Both were ignored: a restore step marked `always` did not run after a failure, and a `when` step ran every time (bogusyogi/prana#774).
 - More journey pieces moved out of an app, additive. Names, selectors and words come from the caller:

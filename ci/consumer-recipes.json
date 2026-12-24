@@ -448,6 +448,7 @@
         "./bin/rightkit-linux-setup.mjs",
         "./cargo-contract.mjs",
         "./cargo-target.mjs",
+        "./clear-staged-dir.mjs",
         "./cli/right-release.mjs",
         "./command-resolve.mjs",
         "./config-inspect.mjs",
