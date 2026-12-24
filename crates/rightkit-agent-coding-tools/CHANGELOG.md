@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Windows: the `lsp` tool picked the shell script npm installs beside `typescript-language-server.cmd` and `pyright-langserver.cmd`, which cannot be started, and reported the server as available. A bare name now means `.exe` or `.cmd`. Not compiled.
 - `read_file` recorded a file as fully read although it had cut a long line (and, with the fixed caps, counted the "line truncated" rows as lines), so `write_file` could drop text never shown. A read with a cut line is partial now; `edit_file` still works on such a file. Not compiled.
 - **Security:** a PTY child (`shell` with `execution_channel: "pty"`, the operator terminal) inherited provider keys, daemon tokens and licence variables on the Linux and Windows backends and on the streamed Windows PTY without a sandbox. Every PTY now drops what a piped launch drops, with or without `set_scrub_inherited_credentials`; the streamed Windows PTY without a sandbox leaves such a name set to an empty value. Not compiled.
 - Linux: a confined vendor driver could not open `/dev/null` or read the name-lookup files, so it failed or could not resolve hosts. It gets the device and `/etc` file lists the Strict shell already has: write `/dev/null`, `/dev/zero`, `/dev/full`; read `/dev/urandom`, `/dev/random` and `/etc/{gitconfig,alternatives,ld.so.cache,passwd,group,nsswitch.conf,hosts,resolv.conf,localtime}`. Not compiled.
