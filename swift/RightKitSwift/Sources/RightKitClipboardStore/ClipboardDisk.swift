@@ -175,6 +175,7 @@ public struct ClipDisk: Sendable {
         }
     }
 
+    /// Keeps each file's bytes as stored, so undo needs no key. A file that cannot be read is not removed.
     public func stash(ids: [String], dir: URL, undo: ClipUndo) {
         let manager = FileManager.default
         for id in ids {
@@ -192,7 +193,8 @@ public struct ClipDisk: Sendable {
                         continue
                     }
                 }
-                if let data = seal.read(url) { undo.store(id: id, ext: ext, data: data) }
+                guard let data = try? Data(contentsOf: url) else { continue }
+                undo.store(id: id, ext: ext, data: data)
                 try? manager.removeItem(at: url)
             }
             try? manager.removeItem(at: Self.thumbURL(dir, id))
@@ -203,7 +205,7 @@ public struct ClipDisk: Sendable {
         Self.ensureLayout(dir)
         for item in undo.items {
             let kept = undo.take(id: item.id)
-            for (ext, data) in kept.payload { try? write(data, to: Self.payloadURL(dir, item.id, ext)) }
+            for (ext, data) in kept.payload { try? seal.atomicWrite(data, to: Self.payloadURL(dir, item.id, ext)) }
             if let file = kept.moved {
                 let target = Self.payloadURL(dir, item.id, "png")
                 try? FileManager.default.removeItem(at: target)
