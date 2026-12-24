@@ -2,6 +2,12 @@
 
 ## 0.3.0
 
+- Fixed: a video negative whose third byte falls inside a multi-byte character panicked (`n[..3]`); the check now uses `str::get`. Written, not compiled.
+- Fixed: the video constraint list recognised only an upper-case `NO ` prefix, so "no tattoos" became "NO no tattoos"; the check is now case-insensitive, as the no-X renderer is. Written, not compiled.
+- Fixed: Seedance timestamps past 59 s read "00:75"; they now read minutes and seconds ("01:15"), and a negative time reads 00:00. Written, not compiled.
+- Fixed, security: `content_root` taken from the host's environment variable refuses a network or device path, as the input `content_root` does. Written, not compiled.
+- Changed: references over the model's limit are still cut, but the composed `meta.reference_warning` says how many were not sent, the draft's `warnings` carries it, and `meta.references.types` lists only the references sent. A model with a limit of 0 sends none instead of panicking. Written, not compiled.
+- Changed: when a later batch decision is refused, `batch_review`'s error `details` name `applied_draft_ids` (decisions already written and kept) and the failed draft and decision. Written, not compiled.
 - Fixed: a refused `templates.save` (wrong `kind`, `slots` or `default_model`) had already replaced the base file of the stored template. The file is now copied last. Not compiled.
 - **Breaking**: requires `rightkit-media-gen` 0.3.0, whose types are in this crate's API.
 - **Breaking**, security: locking a character with `upload: true` needs the user's one-time approval of its images (`character_upload`; `register_approval_kinds` registers the kind). `confirm_fal_upload` grants nothing.
