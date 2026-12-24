@@ -175,7 +175,6 @@ fn receipt(seq: u64, verdict: u8) -> (&'static str, Vec<u8>) {
 /// [`MailItem`]s as JSON over a [`MailQueue`].
 pub struct Mail<N: MailNames> {
     queue: MailQueue,
-    trust: Arc<dyn PeerTrust>,
     names: PhantomData<fn() -> N>,
 }
 
@@ -194,8 +193,7 @@ impl<N: MailNames> Mail<N> {
             kept_ms: N::KEPT_MS,
         };
         Mail {
-            queue: MailQueue::new(mesh, trust.clone(), keys, root.join(N::STATE_FILE), host),
-            trust,
+            queue: MailQueue::new(mesh, trust, keys, root.join(N::STATE_FILE), host),
             names: PhantomData,
         }
     }
