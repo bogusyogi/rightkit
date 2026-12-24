@@ -1052,7 +1052,7 @@
     "rightkit-vault-provider": "0.1.0",
     "rightkit-vault-provider-ffi": "0.1.0",
     "rightkit-vault-ssh": "0.2.0",
-    "rightkit-vault-sync": "0.1.7",
+    "rightkit-vault-sync": "0.1.8",
     "rightkit-vault-wasm": "0.3.0",
     "rightkit-vault-workload": "0.1.1",
     "rightkit-video-delivery": "0.1.0",
@@ -2988,7 +2988,8 @@
       "0.1.2",
       "0.1.4",
       "0.1.5",
-      "0.1.6"
+      "0.1.6",
+      "0.1.7"
     ],
     "rightkit-vault-wasm": [
       "0.1.0",
