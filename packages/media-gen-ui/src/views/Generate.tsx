@@ -427,6 +427,7 @@ export function Generate({ kind: viewKind, onNavigate }: { kind: MediaKind; onNa
   }
 
   async function useFallback(text: string) {
+    if (busy) return;
     setError(null);
     // The fallback offers the first other voice route the engine lists, in its list order.
     const fb = voiceFallback(app.models, text);
