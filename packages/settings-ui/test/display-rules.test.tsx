@@ -5,6 +5,18 @@ import { deviceSyncRows, type SyncRowsWords } from "../src/device-sync.js";
 import { licensePlanSlot } from "../src/sections.js";
 import { createStoredPrefs, useStoredPrefs } from "../src/stored-prefs.js";
 
+// Node 26 has its own `localStorage` global, undefined without --localstorage-file, and it hides jsdom's.
+const stored = new Map<string, string>();
+Object.defineProperty(globalThis, "localStorage", {
+  configurable: true,
+  value: {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, String(value)),
+    removeItem: (key: string) => void stored.delete(key),
+    clear: () => stored.clear(),
+  },
+});
+
 afterEach(() => {
   cleanup();
   localStorage.clear();
