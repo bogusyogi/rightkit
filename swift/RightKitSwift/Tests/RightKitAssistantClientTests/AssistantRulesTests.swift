@@ -1,5 +1,6 @@
 import XCTest
 @testable import RightKitAssistantClient
+import RightKitPresentation
 
 final class AssistantRulesTests: XCTestCase {
     func testEachRefusalCodeHasItsCaseAndOthersKeepTheComputersWords() {
@@ -38,7 +39,7 @@ final class AssistantRulesTests: XCTestCase {
     }
 
     func testTheMisfirePolicyOfASchedule() {
-        func policy(_ word: String) -> MisfirePolicy? {
+        func policy(_ word: String) -> ScheduleMisfire? {
             PhoneSchedule(id: "s", label: "l", misfire: word, runs: [], engineDigest: "e").misfirePolicy
         }
         XCTAssertEqual(policy("skip"), .skip)

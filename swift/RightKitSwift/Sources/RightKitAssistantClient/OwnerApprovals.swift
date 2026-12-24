@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import RightKitMeshClient
+import RightKitPresentation
 
 public struct HeldApproval: Identifiable, Sendable, Hashable {
     public let id: String
@@ -43,7 +44,7 @@ public struct PhoneSchedule: Identifiable, Sendable, Hashable {
     public var nextRuns: [Date] { runs.map { Date(timeIntervalSince1970: Double($0)) } }
 
     /// Nil when the computer names no policy this build knows.
-    public var misfirePolicy: MisfirePolicy? { MisfirePolicy(word: misfire) }
+    public var misfirePolicy: ScheduleMisfire? { ScheduleMisfire(rawValue: misfire) }
 }
 
 public struct PhoneRule: Identifiable, Sendable, Hashable {
