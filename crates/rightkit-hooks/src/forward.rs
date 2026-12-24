@@ -199,8 +199,25 @@ pub fn started_as(prefix: &str) -> bool {
         .is_some_and(|stem| stem.starts_with(prefix))
 }
 
+/// On Unix a route that neither fails open nor is quiet replaces this process with the program: a
+/// forwarder left waiting would be the program's parent, where a harness expects itself.
+fn start(command: &mut Command, route: &Route<'_>) -> io::Result<ExitCode> {
+    #[cfg(unix)]
+    if !route.fail_open && !route.quiet {
+        use std::os::unix::process::CommandExt;
+        return Err(command.exec());
+    }
+    let stderr = if route.quiet {
+        Stdio::null()
+    } else {
+        Stdio::inherit()
+    };
+    run_with(command, route.fail_open, stderr)
+}
+
 /// [`run`] for `route`, answering success when the program is not installed. `label` starts the
-/// line that says it could not be started.
+/// line that says it could not be started. On Unix a route that neither fails open nor is quiet
+/// does not return once the program starts.
 pub fn dispatch(
     program: &Program<'_>,
     route: &Route<'_>,
@@ -222,12 +239,7 @@ pub fn dispatch(
     if route.pass_rest {
         command.args(rest);
     }
-    let stderr = if route.quiet {
-        Stdio::null()
-    } else {
-        Stdio::inherit()
-    };
-    match run_with(&mut command, route.fail_open, stderr) {
+    match start(&mut command, route) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("{label}: could not start {}: {error}", located.display());
@@ -313,5 +325,40 @@ mod tests {
         std::os::unix::fs::symlink("direct", root.join("bin/tool")).unwrap();
         assert_eq!(beside(&root.join("bin/tool"), "helper"), Some(helper));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_plain_route_takes_this_processs_place() {
+        const CHILD: &str = "RK_FORWARD_TAKES_PLACE";
+        if rightkit_env::var_os(CHILD).is_some() {
+            let shell = Program {
+                name: "sh",
+                unix_install: "/bin/sh",
+                installed_first: true,
+                ..PROGRAM
+            };
+            let args = ["-c", "echo \"pid=$$;\""].map(OsStr::new);
+            let route = Route {
+                sibling: None,
+                args: &args,
+                pass_rest: false,
+                fail_open: false,
+                quiet: false,
+            };
+            dispatch(&shell, &route, std::iter::empty(), "test");
+            return;
+        }
+        let child = rightkit_child_process::command_std(std::env::current_exe().unwrap())
+            .args(["a_plain_route_takes_this_processs_place", "--nocapture"])
+            .env(CHILD, "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let output = child.wait_with_output().unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains(&format!("pid={pid};")), "{text}");
     }
 }
