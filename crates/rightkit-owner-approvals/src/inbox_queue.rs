@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::unlock::{CallFailure, PinStep};
-use crate::worker::{Choice, PinAsk, Shell, first, locked, spawn};
+use crate::worker::{CardKind, CardRef, Choice, PinAsk, Shell, first, locked, spawn};
 
 const POLL_EVERY: Duration = Duration::from_secs(2);
 const SHOW_FOR: Duration = Duration::from_secs(45);
@@ -48,7 +48,8 @@ pub trait InboxHost: Shell {
     fn slot_taken(&self) -> bool;
     fn sign_approval(&self, id: &str, digest: &str, client: &str) -> Result<Value, String>;
     fn log_error(&self, event: &str, fields: &[(&str, &str)]);
-    fn show(&self, card: &InboxCard<'_>);
+    fn show(&self, of: &CardRef, card: &InboxCard<'_>);
+    /// Takes down an inbox card; another card in the same place stays.
     fn close(&self);
     fn open(&self, place: Place);
 }
@@ -61,6 +62,16 @@ enum Shown {
         digest: String,
         key: String,
     },
+}
+
+impl Shown {
+    /// Names this card in a [`CardRef`].
+    fn name(&self) -> String {
+        match self {
+            Self::Alert(item) => format!("alert:{item}"),
+            Self::Need(key) | Self::Approval { key, .. } => key.clone(),
+        }
+    }
 }
 
 pub struct InboxQueue {
@@ -149,8 +160,9 @@ impl InboxQueue {
     }
 
     fn put(&self, host: &impl InboxHost, shown: Shown, card: &InboxCard<'_>) {
+        let of = CardRef::new(CardKind::Inbox, shown.name());
         *locked(&self.showing) = Some((shown, Instant::now()));
-        host.show(card);
+        host.show(&of, card);
     }
 
     fn poll_alert(&self, host: &impl InboxHost) -> bool {
@@ -272,10 +284,12 @@ impl InboxQueue {
         }
     }
 
-    /// `false` when no card of this queue is up; any press takes it down.
-    pub fn choose(&'static self, host: &'static impl InboxHost, choice: Option<Choice>) -> bool {
-        let Some((card, _)) = locked(&self.showing).take() else {
-            return false;
+    /// `id` is the drawn card's; any press takes that card down, and nothing happens when another
+    /// is up.
+    pub fn choose(&'static self, host: &'static impl InboxHost, id: &str, choice: Option<Choice>) {
+        let taken = locked(&self.showing).take_if(|(card, _)| card.name() == id);
+        let Some((card, _)) = taken else {
+            return;
         };
         host.close();
         match card {
@@ -291,7 +305,6 @@ impl InboxQueue {
                 answer_approval(host, id, digest, choice);
             }
         }
-        true
     }
 }
 
@@ -427,4 +440,42 @@ fn spawn_call(
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worker::scripted::Scripted;
+
+    impl InboxHost for Scripted {
+        fn enabled(&self) -> bool {
+            true
+        }
+        fn slot_taken(&self) -> bool {
+            false
+        }
+        fn sign_approval(&self, _: &str, _: &str, _: &str) -> Result<Value, String> {
+            Err("no key".to_string())
+        }
+        fn log_error(&self, _: &str, _: &[(&str, &str)]) {}
+        fn show(&self, of: &CardRef, _: &InboxCard<'_>) {
+            self.draw(of);
+        }
+        fn close(&self) {
+            self.take_down(&[CardKind::Inbox]);
+        }
+        fn open(&self, _: Place) {}
+    }
+
+    #[test]
+    fn a_press_on_a_replaced_card_leaves_the_current_one() {
+        let queue: &'static InboxQueue = Box::leak(Box::default());
+        let host = Scripted::new();
+        let row = json!({"approvals": [{"id": "b", "digest": "d"}]});
+        host.reply("approval.list", row);
+        assert!(queue.poll_approval(host));
+        queue.choose(host, "approval:a:d", Some(Choice::Decline));
+        assert!(queue.card_up());
+        assert!(!host.called("approval.answer"));
+    }
 }
