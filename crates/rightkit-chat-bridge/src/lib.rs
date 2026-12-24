@@ -14,3 +14,5 @@
 
 pub mod chat;
 pub mod claude_chats;
+#[cfg(feature = "reply-watch")]
+pub mod reply_source;

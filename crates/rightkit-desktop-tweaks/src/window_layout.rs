@@ -166,6 +166,39 @@ impl Action {
         }
     }
 
+    /// The id of the group a settings list shows the action in.
+    pub fn group(self) -> &'static str {
+        match self {
+            Action::LeftHalf
+            | Action::RightHalf
+            | Action::TopHalf
+            | Action::BottomHalf
+            | Action::CenterHalf
+            | Action::TopLeft
+            | Action::TopRight
+            | Action::BottomLeft
+            | Action::BottomRight => "halvesAndQuarters",
+            Action::FirstThird
+            | Action::CenterThird
+            | Action::LastThird
+            | Action::FirstTwoThirds
+            | Action::CenterTwoThirds
+            | Action::LastTwoThirds => "thirds",
+            Action::FirstFourth
+            | Action::SecondFourth
+            | Action::ThirdFourth
+            | Action::LastFourth
+            | Action::FirstThreeFourths
+            | Action::LastThreeFourths => "fourths",
+            Action::Maximize | Action::AlmostMaximize | Action::MaximizeHeight => "maximize",
+            Action::Larger | Action::Smaller | Action::Center | Action::Restore => {
+                "sizeAndPosition"
+            }
+            Action::NextDisplay | Action::PreviousDisplay => "displays",
+            Action::NudgeLeft | Action::NudgeRight | Action::NudgeUp | Action::NudgeDown => "nudge",
+        }
+    }
+
     pub fn from_id(id: &str) -> Option<Action> {
         ALL.iter().copied().find(|action| action.id() == id)
     }

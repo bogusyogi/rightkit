@@ -102,6 +102,8 @@ pub mod confine;
 pub mod docs;
 pub mod docs_write;
 pub mod domains;
+#[cfg(feature = "engine-door")]
+pub mod engine_door;
 pub mod files;
 pub mod files_fetch;
 pub mod files_write;

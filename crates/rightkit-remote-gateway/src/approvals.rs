@@ -31,6 +31,7 @@ use rightkit_approvals::rules::{self, Decision, Limits};
 use rightkit_approvals::{
     Binding, Error, Grant, MemoryStore, Origin as Asker, Record, Request, Retention, State, Store,
 };
+use rightkit_owner_approvals::phone_challenge::{ANSWERS, ONE_TIME_ANSWERS, answer_word};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -827,6 +828,73 @@ pub fn pending_held() -> Result<Vec<Item>> {
         .collect())
 }
 
+/// The pending requests as an owner surface reads them: `{"items":[..]}`, each with the `digest`
+/// a decision must quote, and `detail` only when the request has one.
+pub fn pending_rows() -> Result<Value> {
+    let rows: Vec<Value> = pending_held()?
+        .iter()
+        .map(|item| {
+            let mut row = json!({
+                "id": item.id, "kind": item.kind, "scope": item.scope, "origin": item.origin,
+                "client": item.client, "bind": item.bind, "summary": item.summary, "state": item.state,
+                "created": item.created, "decided": item.decided, "lastUsed": item.last_used,
+                "digest": item_digest(item),
+            });
+            if !item.detail.is_null() {
+                row["detail"] = item.detail.clone();
+            }
+            row
+        })
+        .collect();
+    Ok(json!({ "items": rows }))
+}
+
+/// Whether `client` names an agent this computer runs: `agent`, an `agent:` key
+/// (`unlock::client_key`), or a name containing `act_mark`.
+pub fn is_agent_client(client: &str, act_mark: &str) -> bool {
+    client == "agent" || client.starts_with("agent:") || client.contains(act_mark)
+}
+
+/// Denies every pending request an agent raised ([`is_agent_client`]) and counts those denied. A
+/// list that cannot be read withdraws nothing.
+pub fn withdraw_agent_requests(act_mark: &str) -> usize {
+    let Ok(items) = pending_held() else {
+        return 0;
+    };
+    let mut withdrawn = 0usize;
+    for item in items {
+        if !is_agent_client(&item.client, act_mark) {
+            continue;
+        }
+        if decide_held(&item.id, false, &item_digest(&item)).unwrap_or(false) {
+            withdrawn += 1;
+        }
+    }
+    withdrawn
+}
+
+/// Denies the pending request `id`, named by what it was filed with.
+pub fn decline_held(
+    kind: &str,
+    scope: &str,
+    origin: Origin,
+    bind: &str,
+    summary: &str,
+    id: &str,
+) -> Result<()> {
+    let shown = request_digest(kind, scope, origin.as_str(), bind, summary);
+    decide_held(id, false, &shown).map(|_| ())
+}
+
+/// Whether this computer can prove its owner: an enrolled approver or owner-check key, or a PIN.
+pub fn local_proof() -> bool {
+    let key = super::approval_sig::status().is_ok_and(|status| {
+        status["enrolled"].as_bool() == Some(true)
+            || status["ownerCheck"]["enrolled"].as_bool() == Some(true)
+    });
+    key || super::unlock::pin_is_set().unwrap_or(false)
+}
+
 /// The engine's `remote.approvals.decide`: records the owner's answer to the pending request `id`
 /// in engine memory. `digest` is `request_digest` of the item the owner was shown; a request whose
 /// own digest differs is refused `approval_changed` and stays pending. **Only the engine calls
@@ -1219,6 +1287,143 @@ pub fn serve_revoke(family: &str) -> Result<usize> {
         super::unlock::forget_all_tokens()?;
     }
     Ok(removed)
+}
+
+// ---- the owner's approval list and answers, for a host's own client ---------------------------------------
+
+/// The class of an act's scope, by the words in it.
+pub fn owner_class(scope: &str) -> &'static str {
+    if scope.contains("send") {
+        "send"
+    } else if scope.contains("publish") {
+        "publish"
+    } else if scope.contains("delete") {
+        "delete"
+    } else if scope == "owner.run" {
+        "run"
+    } else if scope.contains("pay") {
+        "payment"
+    } else {
+        "act"
+    }
+}
+
+/// `wide` is an ALLOW list: a scope outside it is approved each time.
+fn scope_barred(wide: &[&str], scope: &str) -> bool {
+    !wide.contains(&scope)
+}
+
+/// The digest a decision on `item` must quote.
+pub fn item_digest(item: &Item) -> String {
+    request_digest(
+        &item.kind,
+        &item.scope,
+        &item.origin,
+        &item.bind,
+        &item.summary,
+    )
+}
+
+fn waiting_acts() -> Result<Vec<Item>> {
+    Ok(pending_held()?
+        .into_iter()
+        .filter(|item| item.kind == "act")
+        .collect())
+}
+
+/// The waiting acts, each with its class, digest and the answers it takes.
+pub fn owner_list(wide: &[&str]) -> Result<Value> {
+    let rows: Vec<Value> = waiting_acts()?
+        .iter()
+        .map(|item| {
+            let barred = scope_barred(wide, &item.scope);
+            json!({
+                "id": item.id,
+                "scope": item.scope,
+                "class": owner_class(&item.scope),
+                "origin": item.origin,
+                "summary": item.summary,
+                "created": item.created,
+                "digest": item_digest(item),
+                "detail": item.detail,
+                "answers": if barred { json!(ONE_TIME_ANSWERS) } else { json!(ANSWERS) },
+            })
+        })
+        .collect();
+    Ok(json!({ "approvals": rows }))
+}
+
+/// Answers the waiting act `id` (already checked as a plain id by the host) from `{digest, answer|grant,
+/// method?, pin?, sig?}`. `wide` are the scopes that may be allowed for longer and `wide_refused` is what an
+/// attempt to allow another one is told. Returns `{id, state, applied}` once the decision is recorded.
+pub fn owner_answer(id: &str, params: &Value, wide: &[&str], wide_refused: &str) -> Result<Value> {
+    let digest = params
+        .get("digest")
+        .and_then(Value::as_str)
+        .filter(|d| !d.is_empty())
+        .ok_or_else(|| Refusal::new("bad_input", "digest is required"))?;
+    let answer = answer_word(params);
+    if !ANSWERS.contains(&answer) {
+        return Err(Refusal::new(
+            "bad_answer",
+            "answer must be once, conversation, always or deny",
+        ));
+    }
+    let item = waiting_acts()?
+        .into_iter()
+        .find(|item| item.id == id)
+        .ok_or_else(|| Refusal::new("not_found", "that request is gone, answered or expired"))?;
+    if item_digest(&item) != digest {
+        return Err(Refusal::new(
+            "digest_changed",
+            "the request changed after it was shown, so the answer is void; review it again",
+        ));
+    }
+    if answer != "deny" && answer != "once" && scope_barred(wide, &item.scope) {
+        return Err(Refusal::new("scope_wide_refused", wide_refused));
+    }
+    let approve = answer != "deny";
+    let method = params.get("method").and_then(Value::as_str);
+    let pin = params.get("pin").and_then(Value::as_str);
+    let sig = params.get("sig");
+    let decided = if answer == "conversation" || answer == "always" {
+        decide_wide(id, answer == "always", digest, method, pin, sig)
+    } else {
+        decide_signed(id, approve, digest, method, pin, sig)
+    }?;
+    if !decided {
+        return Err(Refusal::new(
+            "not_found",
+            "that request is gone, answered or expired",
+        ));
+    }
+    Ok(json!({
+        "id": id,
+        "state": if approve { "approved" } else { "denied" },
+        "applied": answer,
+    }))
+}
+
+fn scope_param(params: &Value) -> Result<&str> {
+    params
+        .get("scope")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| Refusal::new("bad_input", "scope is required"))
+}
+
+/// Revokes the standing grants of `{scope}`.
+pub fn owner_revoke(params: &Value) -> Result<Value> {
+    let scope = scope_param(params)?;
+    let revoked = revoke_act_grants(scope)?;
+    Ok(json!({ "scope": scope, "revoked": revoked }))
+}
+
+/// Whether `{scope}` holds a standing grant.
+pub fn owner_check(params: &Value) -> Result<Value> {
+    let scope = scope_param(params)?;
+    let granted = act_granted(scope)?;
+    Ok(json!({ "scope": scope, "granted": granted }))
 }
 
 #[cfg(test)]

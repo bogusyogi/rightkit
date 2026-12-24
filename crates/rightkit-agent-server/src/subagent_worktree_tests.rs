@@ -55,6 +55,22 @@ impl Layout {
         }
     }
 
+    /// The workspaces in which the sandbox lets git make a worktree that is kept, and the others. A
+    /// linked worktree beside its repository needs two writable folders, and on Windows there is one.
+    fn by_sandbox(&self) -> (Vec<&PathBuf>, Vec<&PathBuf>) {
+        if cfg!(windows) {
+            (
+                vec![&self.root, &self.linked],
+                vec![&self.sub, &self.beside],
+            )
+        } else {
+            (
+                vec![&self.root, &self.linked, &self.beside],
+                vec![&self.sub],
+            )
+        }
+    }
+
     /// The names of the worktrees git knows, without the two made above.
     fn added(&self) -> Vec<String> {
         std::fs::read_dir(self.root.join(".git/worktrees"))
@@ -157,7 +173,8 @@ async fn without_a_request_a_second_child_gets_its_own_worktree_where_git_can_ma
         let alone = default_subagent_worktree(text(workspace), "coder", "b", 1).await;
         assert_eq!(alone, Ok(None));
     }
-    for (workspace, id) in [(&layout.root, "b1"), (&layout.linked, "b2")] {
+    let (own, shared) = layout.by_sandbox();
+    for (workspace, id) in own.iter().zip(["b1", "b2", "b3"]) {
         let place = default_subagent_worktree(text(workspace), "coder", id, 2)
             .await
             .unwrap()
@@ -165,9 +182,9 @@ async fn without_a_request_a_second_child_gets_its_own_worktree_where_git_can_ma
         assert!(Path::new(&place).starts_with(workspace));
         assert!(Path::new(&place).join("sub/file.txt").is_file());
     }
-    assert_eq!(layout.added().len(), 2);
+    assert_eq!(layout.added().len(), own.len());
 
-    for workspace in [&layout.sub, &layout.beside] {
+    for workspace in shared {
         let reason = default_subagent_worktree(text(workspace), "coder", "b", 2)
             .await
             .unwrap_err();
@@ -176,7 +193,7 @@ async fn without_a_request_a_second_child_gets_its_own_worktree_where_git_can_ma
             "{reason}"
         );
     }
-    assert_eq!(layout.added().len(), 2);
+    assert_eq!(layout.added().len(), own.len());
 }
 
 /// Every check passes and git itself fails: the child shares the workspace, it does not fail.
@@ -281,7 +298,8 @@ async fn two_children_at_once_in_a_subfolder_share_it_and_their_results_say_why(
 #[tokio::test]
 async fn a_child_that_started_alone_is_told_when_another_joined_it() {
     let layout = Layout::new();
-    for workspace in [&layout.sub, &layout.beside] {
+    let (own, shared) = layout.by_sandbox();
+    for workspace in shared {
         let mut ledger = RunBudgetLedger::new(RunSubagentBudget {
             concurrent_max: 2,
             cumulative_max: 2,
@@ -306,7 +324,7 @@ async fn a_child_that_started_alone_is_told_when_another_joined_it() {
         assert_eq!(told.await, Some(reason));
     }
     // Where the later child gets a worktree of its own, there is nothing to tell.
-    for workspace in [&layout.root, &layout.linked] {
+    for workspace in own {
         assert_eq!(shared_with_a_later_child(text(workspace), 1, 2).await, None);
     }
 }

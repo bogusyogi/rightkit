@@ -89,6 +89,22 @@ pub struct Tool {
     pub title: &'static str,
 }
 
+/// The chosen ids that are offered (`id`, title) and shown now, in the chosen order, at most `max`.
+pub fn chosen_tools(
+    offered: &[(&'static str, &'static str)],
+    chosen: &[String],
+    shown: impl Fn(&str) -> bool,
+    max: usize,
+) -> Vec<Tool> {
+    chosen
+        .iter()
+        .filter_map(|id| offered.iter().find(|(known, _)| *known == id.as_str()))
+        .filter(|(id, _)| shown(id))
+        .take(max)
+        .map(|&(id, title)| Tool { id, title })
+        .collect()
+}
+
 /// An entry of the side ring.
 pub struct Slot<M> {
     pub id: String,

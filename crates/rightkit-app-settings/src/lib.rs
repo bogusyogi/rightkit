@@ -38,6 +38,7 @@ pub use hub_commands::{
     parse_hub_command, parse_value_like, same_value, show_value, wait_for_setting, wake_owner,
     CommandArg, CommandFolder, CommandLimits, HubCommand, PendingCommand, SendError,
 };
+pub use hub_commands::{is_hidden_char, CommandQueue, QueueHost, QueueRefusal, Safer};
 pub use manifest::{Kind, Manifest, ManifestError, Mismatch, Setting, Target};
 pub use options::{
     migrated_default, DefaultsProvider, FileFormat, FlatMigration, KeyOrder, KeyValidator,
