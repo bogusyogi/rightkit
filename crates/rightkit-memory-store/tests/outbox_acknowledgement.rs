@@ -71,11 +71,13 @@ fn a_batch_another_request_acknowledged_first_is_not_an_error() {
         std::thread::spawn(move || db.flush_context_event_outbox())
     };
     std::thread::sleep(Duration::from_millis(300));
-    db.lock()
+    let acknowledged = db
+        .lock()
         .execute("DELETE FROM membrane_event_outbox", [])
         .unwrap();
+    assert_eq!(acknowledged, 1, "the batch was queued");
     drop(events);
-    flush.join().unwrap().unwrap();
+    assert_eq!(flush.join().unwrap().unwrap(), 0);
     drop(db);
     let _ = std::fs::remove_dir_all(&folder);
 }

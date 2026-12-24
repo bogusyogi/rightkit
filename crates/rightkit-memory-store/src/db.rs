@@ -806,7 +806,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("memory.db");
         let backup = dir.join("memory.db.pre-v2.bak");
-        drop(open_store(&backup).unwrap());
+        open_store(&backup)
+            .unwrap()
+            .execute_batch("CREATE TABLE memories (id TEXT, content TEXT); INSERT INTO memories VALUES ('1', 'before');")
+            .unwrap();
         // A plain store leaves its backups as they are.
         drop(open_store(&path).unwrap());
         assert!(!seal_unfinished(&path));
@@ -815,7 +818,9 @@ mod tests {
         assert!(seal_unfinished(&path));
         let error = settle_interrupted_seal(&path, None).unwrap_err();
         assert!(error.contains("its key is not known"), "{error}");
-        assert!(backup.exists());
+        assert!(!store_is_sealed(&backup));
+        settle_interrupted_seal(&path, Some(&[7; 32])).unwrap();
+        assert!(store_is_sealed(&backup) && !seal_unfinished(&path));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
