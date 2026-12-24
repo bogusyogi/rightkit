@@ -103,14 +103,11 @@ pub(crate) fn skill_effect_denial_for_tool_call(
 ) -> Option<String> {
     // What a skill says about the shell holds for the command of another tool too.
     let shell = shell_call_of(call);
-    [Some(call), shell.as_ref()]
-        .into_iter()
-        .flatten()
-        .find_map(|call| {
-            triggered_skills_for_tool_call(skill_dirs, workspace_root, call)
-                .iter()
-                .find_map(|matched| skill_effect_denial_for_matched_skills(matched, call))
-        })
+    std::iter::once(call).chain(&shell).find_map(|call| {
+        triggered_skills_for_tool_call(skill_dirs, workspace_root, call)
+            .iter()
+            .find_map(|matched| skill_effect_denial_for_matched_skills(matched, call))
+    })
 }
 
 pub(crate) fn skill_toolset_ceiling_observations(

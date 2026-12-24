@@ -99,6 +99,12 @@ pub(crate) fn approval_effects(input: &EffectInputs<'_>) -> ApprovalEffects {
         | CapabilityClass::Media
         | CapabilityClass::Secrets => outside_effects(input),
         CapabilityClass::GitWrite => git_effects(input),
+        CapabilityClass::ProcessControl if input.tool_name == "repl" => ApprovalEffects {
+            changes: Vec::new(),
+            changes_summary: "Runs code; what it changes is not known in advance".into(),
+            leaves_sandbox: unknown("The engine cannot tell what the code reaches"),
+            can_be_undone: unknown("The engine cannot tell whether this can be undone"),
+        },
         CapabilityClass::ProcessControl => ApprovalEffects {
             changes: Vec::new(),
             changes_summary: "Stops or controls a running process".into(),

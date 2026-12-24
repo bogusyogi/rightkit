@@ -120,13 +120,6 @@ impl SessionEngine {
             let mut verdict = evaluate(request, path.as_deref());
             let by_abac = verdict.policy_source.starts_with("abac:");
             if !arguments.stated {
-                // Bypass never asks. There only the tool's `path` is held to the protected files.
-                if self.permission_mode == PermissionMode::Bypass
-                    && verdict.policy_source.starts_with("deny-glob:")
-                    && *path != own_path
-                {
-                    continue;
-                }
                 // Nothing is known about what the tool does with its arguments, so doubt asks: when
                 // a value other than its `path` looks like a protected file, and when an ABAC allow
                 // does not hold for all of them.
@@ -134,6 +127,10 @@ impl SessionEngine {
                     verdict.policy_source.starts_with("deny-glob:") && *path != own_path;
                 let not_covered = allowed_by_abac && !by_abac && !is_hard_denial(&verdict);
                 if looks_protected || not_covered {
+                    // Bypass never asks: there only the tool's `path` is held to the protected files.
+                    if self.permission_mode == PermissionMode::Bypass {
+                        continue;
+                    }
                     verdict = PermissionVerdict::new(
                         PermissionDecision::Ask,
                         "what this tool does with its arguments is not known",

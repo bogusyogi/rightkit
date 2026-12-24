@@ -213,7 +213,7 @@ const ROWS: &[Row] = &[
     },
     Row {
         tools: &["invoke_skill"],
-        other: &["file"],
+        other: &["file", "args"],
         ..NONE
     },
     Row {
