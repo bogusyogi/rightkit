@@ -128,3 +128,27 @@ async fn a_failed_post_is_not_sent_again() {
     assert!(answer.unwrap_err().delivery_uncertain());
     assert_eq!(seen.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn an_attachment_larger_than_a_json_answer_downloads() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 4096];
+        let _ = std::io::Read::read(&mut stream, &mut request).unwrap();
+        let body = format!("{{\"data\":\"{}\"}}", "A".repeat(36 * 1024 * 1024));
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        // The client may hang up as soon as it sees a length it will not take.
+        let _ = std::io::Write::write_all(&mut stream, head.as_bytes());
+        let _ = std::io::Write::write_all(&mut stream, body.as_bytes());
+    });
+    let g = Google::for_loopback(&address).unwrap();
+    let bytes = crate::attachments::download_attachment_with(&g, "m1", "a1")
+        .await
+        .unwrap();
+    assert_eq!(bytes.len(), 27 * 1024 * 1024);
+}

@@ -280,7 +280,7 @@ fn json_call(req: Request, access: &str) -> Request {
     req.bearer(access).deadline(REQUEST_DEADLINE)
 }
 
-/// A bulk call (Drive media): a long per-attempt budget and a larger body cap.
+/// A bulk call (Drive media, attachments, raw messages): a long per-attempt budget and a larger body cap.
 fn bulk_call(req: Request, access: &str) -> Request {
     req.bearer(access)
         .timeout(BULK_TIMEOUT)
@@ -432,6 +432,20 @@ impl Google {
         let full = with_query(url, query);
         let resp = self
             .send_authed(|access| json_call(Request::get(full.clone()), access))
+            .await?;
+        parse_json(url, &resp)
+    }
+
+    /// [`Google::get_json`] for an answer that carries a whole attachment or message: a bulk call's
+    /// time and body limits.
+    pub async fn get_bulk_json<T: DeserializeOwned>(
+        &self,
+        url: &str,
+        query: &[(&str, String)],
+    ) -> Result<T, GoogleError> {
+        let full = with_query(url, query);
+        let resp = self
+            .send_authed(|access| bulk_call(Request::get(full.clone()), access))
             .await?;
         parse_json(url, &resp)
     }
