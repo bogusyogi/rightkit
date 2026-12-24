@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## 0.13.1 - 2026-12-23
+- Fixed, not compiled: `WebKitRenderBridge` reported a failed render when a page started a new navigation while loading, such as a script redirect. A cancelled load is now waited out.
 - Fixed, not compiled: `RightKitScreenLock.lock()` ran the CGSession helper, which current macOS no longer has, so the screen never locked. It now uses the login framework's lock call, which is private API.
 - Fixed, not compiled: `UsageInsightsStore` cut days, weeks and months in UTC. Without a `calendar` argument it now uses the current time zone.
 - Fixed, not compiled: `RightKitTextExpander` deleted the keyword and then dropped the paste when a key was pressed in the next 80 ms. After the delete, only a change of app, field or secure input stops the paste, and `didExpand` is called after it.

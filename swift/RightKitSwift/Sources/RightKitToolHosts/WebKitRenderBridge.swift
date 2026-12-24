@@ -128,12 +128,20 @@ public final class WebKitRenderBridge: NSObject, WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        finish(["error": error.localizedDescription])
+        fail(error)
     }
 
     public func webView(
         _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error
     ) {
+        fail(error)
+    }
+
+    /// A cancelled load is one the page replaced, for instance by a script redirect: the next
+    /// load, or the timeout, ends the render.
+    private func fail(_ error: Error) {
+        let failure = error as NSError
+        if failure.domain == NSURLErrorDomain, failure.code == NSURLErrorCancelled { return }
         finish(["error": error.localizedDescription])
     }
 
