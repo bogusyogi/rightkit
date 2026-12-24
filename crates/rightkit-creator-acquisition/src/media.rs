@@ -35,6 +35,7 @@ pub fn media_import<S: AcquisitionStore>(
         require_channel(tx, &req.scope)?;
         let _now = time::now_secs(req.now.as_deref())?;
         let base = analysis_root(store_root, &req.scope)?;
+        require_own_folder(store_root, &base)?;
         let (mut stored, mut duplicates) = (0_i64, 0_i64);
         let mut ids = Vec::new();
         for m in &req.media {
@@ -128,13 +129,7 @@ pub fn prune<S: AcquisitionStore>(
         let now = time::format_instant(now_secs);
         let today = now[..10].to_string();
         let base = analysis_root(store_root, &req.scope)?;
-        // A linked account folder would put files outside the store within reach of a delete.
-        if base.exists() && !rightkit_fs::is_within(store_root, &base) {
-            return Err((
-                "media_unsafe",
-                format!("{} is not inside the store", base.display()),
-            ));
-        }
+        require_own_folder(store_root, &base)?;
         let due = tx.media_due(&req.scope, &today)?;
         let mut receipts = Vec::new();
         let mut files_removed = 0_i64;
@@ -204,6 +199,26 @@ pub fn refuse_reference_media<S: AcquisitionStore>(
     match found {
         None => Ok(()),
         Some((media_id, usage)) => Err(reference_refusal(&media_id, &usage, target)),
+    }
+}
+
+/// An account folder that is a link, or sits under one, would put other files within reach of a prune.
+/// A folder that does not exist yet holds nothing and passes.
+fn require_own_folder(store_root: &Path, base: &Path) -> Result<(), Fail> {
+    let Ok(real) = fs::canonicalize(base) else {
+        return Ok(());
+    };
+    let expected = fs::canonicalize(store_root)
+        .ok()
+        .zip(base.strip_prefix(store_root).ok())
+        .map(|(root, rest)| root.join(rest));
+    if expected == Some(real) {
+        Ok(())
+    } else {
+        Err((
+            "media_unsafe",
+            format!("{} is a link to another folder", base.display()),
+        ))
     }
 }
 
