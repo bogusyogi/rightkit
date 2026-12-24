@@ -2,6 +2,18 @@
 
 ## 0.4.0
 
+- **Fixed:** the search index could read "Indexing" for good after an older message changed; it now finishes. Not compiled. (audit viewright-004-1)
+- **Fixed:** hybrid search found no keyword match for a word with punctuation, such as `follow-up`; it now does. Not compiled. (audit viewright-004-2)
+- **Fixed:** unread and folder badges and label counts counted snoozed threads that the lists hide; they no longer do. Not compiled. (audit viewright-004-3)
+- **Fixed:** with more than 100 outbox rows a due message could stay unsent; a drain now reads every row (`db::list_outbox_all`). Not compiled. (audit viewright-004-4)
+- **Fixed:** removing an account left its correspondents' names and addresses in the database; they are now removed with it. Not compiled. (audit viewright-004-5)
+- **Fixed:** an account removed during download-all and added again skipped part of the archive; removal now clears its cursors and marks. Not compiled. (audit viewright-004-6)
+- **Fixed:** addresses of accounts removed earlier stayed in the database; they are now deleted once, when the store is opened. Not compiled. (audit viewright-004-5)
+- **Fixed:** an account added again within 6 hours of its removal had no contacts. Not compiled. (audit viewright-004-6)
+- **Fixed:** a label deleted in Gmail stayed listed; a full sync now drops the user labels that Gmail no longer lists. Not compiled. (audit viewright-004-7)
+- **Fixed:** that label also stayed listed between full syncs. New `db::replace_labels` and `db::forget_label` for the engine to call. Not compiled. (audit viewright-004-7)
+- **Fixed:** a contact whose name has non-ASCII capitals was not found by name; search now folds both sides the same way. Not compiled. (audit viewright-004-8)
+- **Fixed:** adding a connected account again replaced its custom name; the name is now kept. Not compiled. (audit viewright-004-9)
 - **Breaking:** `db::audit` returns `Result<(), String>`; it used to drop a failed insert. `db::apply_sync_work` stores a sync result, its audit record and its cursor in one transaction, and `safety::guard` refuses an action it cannot record. (bogusyogi/mailright#81)
 - `db::semantic::model_install::metered()`: whether an automatic model download should wait because the connection is metered. Requires `rightkit-models` 0.7.10.
 - **Fixed: the search index counts each message once.** Two workers that held the same batch both added it to `indexed_count`, so "indexed of total" went past the total.

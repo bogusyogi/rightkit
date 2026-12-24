@@ -55,6 +55,21 @@ public struct RightKitActivityCadence {
     }
 }
 
+/// Whether somebody sees the host's surface. Posts `revealed` each time it comes into view.
+@MainActor
+public final class RightKitRevealFlag {
+    public let revealed: Notification.Name
+    public var isVisible = false {
+        didSet {
+            if isVisible, !oldValue { NotificationCenter.default.post(name: revealed, object: nil) }
+        }
+    }
+
+    public init(revealed: Notification.Name) {
+        self.revealed = revealed
+    }
+}
+
 public enum RightKitActivityLease {
     /// The poll interval: at most a second while the host is `visible` or a file in `folder` is fresh.
     public static func seconds(

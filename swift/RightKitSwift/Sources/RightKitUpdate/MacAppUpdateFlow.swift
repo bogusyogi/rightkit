@@ -48,6 +48,16 @@ public struct MacUpdatePrompt: Equatable, Sendable {
         case extracting(Double)
         case installing
         case restart
+
+        /// One bar over the whole install: the download up to 85%, the unpacking the next 10%. Nil when nothing runs.
+        public var progress: Double? {
+            switch self {
+            case .available, .restart: nil
+            case .downloading(let share): (share ?? 0) * 0.85
+            case .extracting(let share): 0.85 + min(max(share, 0), 1) * 0.1
+            case .installing: 1
+            }
+        }
     }
 
     public var version: String

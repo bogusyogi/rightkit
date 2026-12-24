@@ -105,6 +105,107 @@ export async function collectSince<R>(
   return all;
 }
 
+export interface HistoryStats {
+  /** Null while unread or after a failed read. The same for the two below. */
+  wordsToday: number | null;
+  dictationsWeek: number | null;
+  terms: number | null;
+}
+
+/** Words dictated today, dictations of the last seven days without the cancelled ones, and the size of the vocabulary. */
+export function useHistoryStats<R extends DeliveryRecordLike>(
+  client: {
+    query(query: HistoryWindowQuery): Promise<HistoryWindowPage<R>>;
+    terms(): Promise<readonly unknown[]>;
+    isCancelled(row: R): boolean;
+  },
+  active: boolean,
+  revision: number,
+): HistoryStats {
+  const latest = useRef(client);
+  latest.current = client;
+  const [stats, setStats] = useState<HistoryStats>({ wordsToday: null, dictationsWeek: null, terms: null });
+  useEffect(() => {
+    if (!active) return;
+    let stale = false;
+    const put = (part: Partial<HistoryStats>) => { if (!stale) setStats((s) => ({ ...s, ...part })); };
+    const host = latest.current;
+    void collectSince(host.query, dateRange("week").from).then(
+      (all) => {
+        const items = all.filter((item) => !host.isCancelled(item));
+        const today = startOfDay(Date.now());
+        put({
+          wordsToday: items.filter((item) => item.delivered_at_ms >= today).reduce((sum, item) => sum + wordCount(item.transcript), 0),
+          dictationsWeek: items.length,
+        });
+      },
+      () => put({ wordsToday: null, dictationsWeek: null }),
+    );
+    void host.terms().then((terms) => put({ terms: terms.length }), () => put({ terms: null }));
+    return () => { stale = true; };
+  }, [active, revision]);
+  return stats;
+}
+
+/** While `active`, calls `changed` for every event of the given registrations. Keep `listeners` stable (module level). */
+export function useHistoryChanges(active: boolean, listeners: readonly ((onChange: () => void) => Promise<() => void>)[], changed: () => void): void {
+  const latest = useRef(changed);
+  latest.current = changed;
+  useEffect(() => {
+    if (!active) return;
+    const stops = listeners.map((listen) => listen(() => latest.current()));
+    return () => {
+      stops.forEach((stop) => void stop.then((off) => off(), () => undefined));
+    };
+  }, [active, listeners]);
+}
+
+export interface HistoryExportClient {
+  /** The save dialog; no path when it was cancelled. */
+  pickPath(options: { defaultPath: string; filters?: { name: string; extensions: string[] }[] }): Promise<string | null | undefined>;
+  /** Resolves the number of exported records. */
+  exportAll(path: string): Promise<number>;
+  writeText(path: string, contents: string): Promise<unknown>;
+  exportDiagnostics(path: string): Promise<unknown>;
+}
+
+export type HistoryExportOutcome =
+  | { kind: "exportedAll" | "exportedSelected"; count: number }
+  | { kind: "diagnosticsExported" }
+  | { kind: "exportFailed" | "diagnosticsFailed"; reason: unknown };
+
+/** The save-dialog exports of a history. `names` are file name prefixes; the day (UTC) and the extension follow. A cancelled dialog reports nothing. */
+export function createHistoryExport(client: HistoryExportClient, names: { history: string; diagnostics: string }) {
+  const dated = (prefix: string, extension: string) => `${prefix}-${new Date().toISOString().slice(0, 10)}.${extension}`;
+  return {
+    /** `selected` is null to export everything. */
+    async run(format: { name: string; extension: string }, selected: { count: number; contents: () => string } | null): Promise<HistoryExportOutcome | null> {
+      try {
+        const path = await client.pickPath({
+          defaultPath: dated(names.history, format.extension),
+          filters: [{ name: format.name, extensions: [format.extension] }],
+        });
+        if (!path) return null;
+        if (!selected) return { kind: "exportedAll", count: await client.exportAll(path) };
+        await client.writeText(path, selected.contents());
+        return { kind: "exportedSelected", count: selected.count };
+      } catch (reason) {
+        return { kind: "exportFailed", reason };
+      }
+    },
+    async diagnostics(): Promise<HistoryExportOutcome | null> {
+      try {
+        const path = await client.pickPath({ defaultPath: dated(names.diagnostics, "txt") });
+        if (!path) return null;
+        await client.exportDiagnostics(path);
+        return { kind: "diagnosticsExported" };
+      } catch (reason) {
+        return { kind: "diagnosticsFailed", reason };
+      }
+    },
+  };
+}
+
 export interface DeliveryHistoryClient<R, T, V> {
   query(query: HistoryWindowQuery): Promise<HistoryWindowPage<R>>;
   copy(text: string): Promise<unknown>;
@@ -263,7 +364,8 @@ export function useDeliveryHistory<R extends DeliveryRecordLike, T, V>(
     ).finally(() => setLoadingMore(false));
   };
 
-  const shownText = (row: R): string => (original[row.delivery_id] && row.raw_transcript ? row.raw_transcript : row.transcript);
+  const showsOriginal = (row: R): boolean => original[row.delivery_id] === true && !!row.raw_transcript;
+  const shownText = (row: R): string => (showsOriginal(row) && row.raw_transcript ? row.raw_transcript : row.transcript);
 
   const copy = (row: R) => {
     latest.current.client.copy(shownText(row)).then(
@@ -325,7 +427,7 @@ export function useDeliveryHistory<R extends DeliveryRecordLike, T, V>(
     filtered: app !== "" || date !== "all" || term !== "",
     appLabel: app === "" ? null : apps.get(app) ?? app,
     appOptions, items, groups, total, hasMore, status, error, load, loadMore, loadingMore, cancelled, retention, recovery,
-    original,
+    original, showsOriginal, shownText,
     toggleOriginal: (id: string) => setOriginal((m) => ({ ...m, [id]: !m[id] })),
     copied, copy,
     editing, draft, setDraft, saving, startFix, saveFix, cancelFix: () => setEditing(null),

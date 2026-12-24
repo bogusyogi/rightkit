@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use rightkit_device_link_core::link_inbound::{JournalFailure, RequestJournal, Submitted};
 use rightkit_device_link_core::{LinkError, ReplayEntry, ReplayOutcome, ReplayRecord, ReplayStore};
 use rightkit_job_queue::JobResult;
 use serde_json::Value;
@@ -84,6 +85,36 @@ impl JournalLink for Journal {
 
     fn record_link_refusal(&self, entry: &ReplayEntry, reason: &str) -> JobResult<LinkSubmit> {
         Journal::record_linked_refusal(self, &entry_in(entry), reason).map(LinkSubmit::from)
+    }
+}
+
+fn failure(error: rightkit_job_queue::JobError) -> JournalFailure {
+    JournalFailure {
+        code: error.code.to_string(),
+        message: error.message.to_string(),
+    }
+}
+
+impl RequestJournal for Journal {
+    fn record_refusal(&self, entry: &ReplayEntry, reason: &str) -> Result<(), JournalFailure> {
+        self.record_link_refusal(entry, reason)
+            .map(drop)
+            .map_err(failure)
+    }
+
+    fn submit_request(
+        &self,
+        body: &Value,
+        entry: &ReplayEntry,
+    ) -> Result<Submitted, JournalFailure> {
+        match self.submit_link(body, entry).map_err(failure)? {
+            LinkSubmit::Accepted(receipt) => Ok(Submitted::Accepted(receipt)),
+            LinkSubmit::Duplicate { outcome, receipt } => Ok(Submitted::Duplicate {
+                outcome,
+                receipt: receipt.unwrap_or(Value::Null),
+            }),
+            LinkSubmit::Mismatch => Ok(Submitted::Mismatch),
+        }
     }
 }
 

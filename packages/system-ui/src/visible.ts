@@ -45,3 +45,9 @@ export function clearVisibleInterval(id: number | null | undefined) {
   clearInterval(id);
   wakers.delete(id);
 }
+
+/** Runs `run` every `ms` while the window is shown; returns what stops it. */
+export function everyVisible(run: () => void, ms: number): () => void {
+  const id = visibleInterval(run, ms);
+  return () => clearVisibleInterval(id);
+}

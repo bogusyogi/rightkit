@@ -128,6 +128,14 @@ public final class ChatThread {
         if let replying, Date.now.timeIntervalSince(replying.since) > 180 { self.replying = nil }
     }
 
+    /// Loads until cancelled. `interval` is asked before each wait.
+    public func watch(every interval: @MainActor () -> Duration) async {
+        while !Task.isCancelled {
+            await load()
+            try? await Task.sleep(for: interval())
+        }
+    }
+
     private func fetchTurns() async throws -> [ChatMessage] {
         let stamps = turns.compactMap(\.tsMs)
         let since = stamps.count == turns.count ? stamps.max() : nil

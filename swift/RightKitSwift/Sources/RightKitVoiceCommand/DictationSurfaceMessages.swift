@@ -79,6 +79,7 @@ public struct DictationSurfaceLabels: Sendable {
                 initialSilence ? silenceDiscarded : cancelled, phases.cancelled,
                 delay: initialSilence ? 2.0 : 1.5
             )
+        case .interrupted: return make(transcriptionFailed, phases.failed)
         }
     }
 

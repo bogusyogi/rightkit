@@ -10,6 +10,7 @@ import { compileMdx, type CompiledMdxModule, type MdxErrorKind } from "./mdxComp
 import { mdxBridgeScript } from "./mdxBridgeScript.js";
 import { readMdxThemeVars } from "./mdxTheme.js";
 import {
+  createMdxPrintRequest,
   isMdxCompileError,
   isMdxFindOpen,
   isMdxFindResult,
@@ -28,7 +29,7 @@ import { formatFromPath } from "@rightkit/document-core/documents/types";
 import { logEvent, logError } from "@rightkit/document-core/state/diagnostics";
 import { errorMessage } from "@rightkit/document-core/state/errors";
 import { toast } from "@rightkit/platform-ui/headless";
-import { printHtmlMarkup } from "@rightkit/document-core/app/documentPrinting";
+import { localOnlyPrintMarkup, printHtmlMarkup } from "@rightkit/document-core/app/documentPrinting";
 import { acquireResource } from "@rightkit/document-core/app/resourceCensus";
 import { usePreviewFrameSrc } from "@rightkit/document-core/documents/preview/usePreviewFrameSrc";
 import { documentEvent } from "@rightkit/document-core/host";
@@ -152,6 +153,9 @@ export function MdxPreviewFrame({
     modules: Record<string, CompiledMdxModule>;
   } | null>(null);
   const [frameLoaded, setFrameLoaded] = useState(false);
+  // The frame runs the file's own script and can post print content whenever it likes, so a reply
+  // counts only while the app's own print request is waiting, and only once.
+  const [printRequest] = useState(() => createMdxPrintRequest());
 
   const debouncedSource = useDebouncedValue(source, 150);
   const builtSrcDoc = useMemo(() => buildIframeSrcDoc(sessionId), [sessionId]);
@@ -171,6 +175,7 @@ export function MdxPreviewFrame({
     const onPrint = (event: Event) => {
       if (!active || !printPreview || !iframeRef.current) return;
       event.preventDefault();
+      printRequest.open();
       // Ask the frame for its rendered markup rather than printing it directly: the iframe is pinned
       // to the on-screen content-pane box, so contentWindow.print() would paginate against that fixed
       // viewport, not the full document (the isMdxPrintContent branch above handles the reply).
@@ -178,11 +183,12 @@ export function MdxPreviewFrame({
     };
     window.addEventListener(documentEvent("print"), onPrint);
     return () => window.removeEventListener(documentEvent("print"), onPrint);
-  }, [active, printPreview, sessionId]);
+  }, [active, printPreview, sessionId, printRequest]);
 
   // ── Compile: debounce source → call mdxCompiler → post the function-body to the iframe.
   useEffect(() => {
     let cancelled = false;
+    printRequest.cancel();
     setCompileState({ phase: "compiling" });
     setRuntimeError(null);
     setCompiledBundle(null);
@@ -214,7 +220,7 @@ export function MdxPreviewFrame({
     return () => {
       cancelled = true;
     };
-  }, [debouncedSource, documentPath, onError, onImportGranted]);
+  }, [debouncedSource, documentPath, onError, onImportGranted, printRequest]);
 
   // ── Theme: push the app's resolved colors into the frame on load and whenever the app theme
   // changes (<html data-theme> or the inline token styles applied by settings).
@@ -279,7 +285,8 @@ export function MdxPreviewFrame({
       // The frame replied to postMdxPrint with its own serialized document — print THAT in-flow
       // instead of the frame's viewport-sized iframe box (see mdxProtocol.ts for the rationale).
       if (isMdxPrintContent(data, sessionId)) {
-        void printHtmlMarkup(data.html).then((printed) => {
+        if (!printRequest.take()) return;
+        void printHtmlMarkup(localOnlyPrintMarkup(data.html)).then((printed) => {
           if (printed) return;
           logError("print:failed");
           toast("Couldn't open print dialog", "error");
@@ -289,7 +296,7 @@ export function MdxPreviewFrame({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [sessionId, documentPath, onOpenPath, resolveFindResult, onImportGranted]);
+  }, [sessionId, documentPath, onOpenPath, resolveFindResult, onImportGranted, printRequest]);
 
   // Reload handler — bumps nonce to remount the iframe (the bridge can't be hot-reloaded safely).
   // Not wired to a UI affordance in v1; the editor's "Reload" shortcut can be added later.

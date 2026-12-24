@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (unpublished; 0.2.7 was never published)
+- `useHistoryStats`, `useHistoryChanges`, `createHistoryExport`, and `showsOriginal` / `shownText` from `useDeliveryHistory`. Moved from an app; additive. Written, not compiled.
 - **Breaking**, fix: a shorter "Keep" asks first, with the number of rows it deletes. `LibraryRetention.set` takes `mayDelete` and resolves a `LibraryRetentionChange`.
 - Fix: when deleting the old rows fails, "Keep" shows the period the host has stored.
 - `useHistoryLibrary`: holding Delete or Backspace no longer confirms its own question and deletes the selected records. Each step needs a press of its own.
