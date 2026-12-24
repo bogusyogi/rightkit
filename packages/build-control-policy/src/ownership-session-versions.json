@@ -856,6 +856,7 @@
     "rightkit-connector-gen": "0.1.0",
     "rightkit-content-plan": "0.2.2",
     "rightkit-content-proof": "0.1.1",
+    "rightkit-content-views": "0.1.0",
     "rightkit-context": "0.3.0",
     "rightkit-context-client": "0.2.1",
     "rightkit-context-core": "0.2.1",
@@ -950,7 +951,9 @@
     "rightkit-media-gen-approvals": "0.2.0",
     "rightkit-media-gen-client": "0.1.2",
     "rightkit-media-gen-models": "0.2.0",
+    "rightkit-media-library": "0.1.0",
     "rightkit-media-pipeline": "0.3.0",
+    "rightkit-media-services": "0.1.0",
     "rightkit-memory": "0.4.0",
     "rightkit-memory-client": "0.3.0",
     "rightkit-memory-core": "0.2.2",
@@ -958,6 +961,7 @@
     "rightkit-mesh": "0.3.0",
     "rightkit-models": "0.7.10",
     "rightkit-motion": "0.4.2",
+    "rightkit-mpv": "0.1.0",
     "rightkit-notch-ui": "0.2.7",
     "rightkit-notifications": "0.1.4",
     "rightkit-now-playing": "0.1.0",
@@ -1703,7 +1707,9 @@
       "0.1.0",
       "0.1.1"
     ],
-    "rightkit-bench": ["0.2.1"],
+    "rightkit-bench": [
+      "0.2.1"
+    ],
     "rightkit-bot-messaging": [
       "0.3.1",
       "0.3.2",
@@ -1807,7 +1813,9 @@
       "0.2.1",
       "0.2.2"
     ],
-    "rightkit-context-core": ["0.2.0"],
+    "rightkit-context-core": [
+      "0.2.0"
+    ],
     "rightkit-context-federation": [
       "0.2.1",
       "0.2.2",
